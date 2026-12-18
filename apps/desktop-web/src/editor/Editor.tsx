@@ -17,14 +17,30 @@ import type { DecorationsReply, DiagnosticsReply, DocumentTransport, OpenedDocum
 import { type ConvenienceOptions, conveniences } from "./conveniences";
 import { blinkIdleMs, blinkTimeout } from "./blink";
 import { diagnosticsField, diagnosticsTooltip, setDiagnostics } from "./diagnostics";
-import { breakpointGutter, ghostField, providerDecorations, providerField, setBreakpoints, setProviderDecorations } from "./decorations";
+import {
+  breakpointGutter,
+  foregroundDecorations,
+  foregroundField,
+  ghostField,
+  providerDecorations,
+  providerField,
+  setBreakpoints,
+  setForegroundDecorations,
+  setProviderDecorations,
+} from "./decorations";
 import { type DebugMarks, debugField, setDebugMarks } from "./debugView";
+import { annotationGutter, setAnnotations } from "./annotations";
+import { changeGutter, setChanges } from "./changes";
+import { annotationLabels } from "../workbench/vcsHistoryModel";
+import { changeMarks } from "../workbench/diffModel";
+import type { WireAnnotation, WireDocumentChanges } from "../bridge/protocol";
 import { bindInline, type InlineSource } from "./inline";
 import { confirmedMapper, matchesField } from "./find";
 import { indentFolding } from "./folding";
-import { indentGuides, rainbow } from "./guides";
+import { indentGuides } from "./guides";
 import { mergeSpans, spanDecorations, spansField } from "./highlight";
 import type { SyncRegistry } from "./registry";
+import { stickyDefault, stickyScroll } from "./sticky";
 import { type SemanticBinding, type SemanticEvents, type SemanticSource, semantics as bindSemantics } from "./semantics";
 import { createFollower, hasFollower, leaderMirror } from "./split";
 import { DocumentSync, type JournalStore, type StateTarget, type SyncObserver } from "./sync";
@@ -85,6 +101,12 @@ interface Props {
     | undefined;
   /** The debugger's marks for a document; `events` says when they change. */
   debug?: { marks(doc: string): DebugMarks | null; events: Pick<SemanticEvents, "on"> } | undefined;
+  /** Version control change marks; `events` says when the core read them again. */
+  changes?: { get(doc: string): Promise<WireDocumentChanges | null>; events: Pick<SemanticEvents, "on"> } | undefined;
+  /** Per-line annotations (version control history), when turned on. */
+  annotations?:
+    | { get(doc: string): Promise<WireAnnotation>; events: Pick<SemanticEvents, "on">; open(repository: string, revision: string): void }
+    | undefined;
   /** Inline AI suggestions; `events` says when the core's suggestion changed. */
   inline?: { source: InlineSource; events: Pick<SemanticEvents, "on"> } | undefined;
   /** Drawing settings, read when the editor is created. */
@@ -95,7 +117,6 @@ interface Props {
 
 export interface DisplayOptions {
   indentGuides: boolean;
-  rainbowBrackets: boolean;
 }
 
 const PLAIN: ConvenienceOptions = { autoIndent: false, autoClose: false };
@@ -119,14 +140,16 @@ export function Editor({
   decorations,
   breakpoints,
   debug,
+  changes,
+  annotations,
   inline,
   display,
   views,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   // Callbacks may change identity; the editor is created once per document.
-  const callbacks = useRef({ onCaret, onReady, settings, diagnostics, decorations, breakpoints, debug });
-  callbacks.current = { onCaret, onReady, settings, diagnostics, decorations, breakpoints, debug };
+  const callbacks = useRef({ onCaret, onReady, settings, diagnostics, decorations, breakpoints, debug, changes, annotations });
+  callbacks.current = { onCaret, onReady, settings, diagnostics, decorations, breakpoints, debug, changes, annotations };
   const requestDiagnosticsRef = useRef<() => void>(() => undefined);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
@@ -210,7 +233,11 @@ export function Editor({
         void fetchDecorations?.(opened.doc, fromLine, toLine).then((reply) => {
           if (disposed || reply.revision !== sync.confirmedRevision) return;
           const set = providerDecorations(target.state, reply.items, sync.confirmedLen);
-          if (set) target.dispatch({ effects: setProviderDecorations.of(set) });
+          const colours = foregroundDecorations(target.state, reply.foreground, sync.confirmedLen);
+          const effects = [];
+          if (set) effects.push(setProviderDecorations.of(set));
+          if (colours) effects.push(setForegroundDecorations.of(colours));
+          if (effects.length) target.dispatch({ effects });
         }, () => undefined);
       }, 30);
     };
@@ -256,9 +283,44 @@ export function Editor({
       if (!disposed && dbg) target.dispatch({ effects: setDebugMarks.of(dbg.marks(opened.doc)) });
     };
     const unsubscribeDebug = dbg?.events.on(opened.doc, loadDebug);
+    // Change marks: drawn only for the revision the core diffed; while
+    // edits are on their way the old marks move with the text.
+    const vcsChanges = readOnly ? undefined : callbacks.current.changes;
+    const loadChanges = () => {
+      void vcsChanges?.get(opened.doc).then((reply) => {
+        if (disposed) return;
+        if (!reply) {
+          target.dispatch({ effects: setChanges.of(null) });
+          return;
+        }
+        if (reply.revision !== sync.confirmedRevision || sync.unconfirmed() > 0) return;
+        target.dispatch({ effects: setChanges.of(changeMarks(reply.hunks, reply.baseLines, reply.baseLabel, target.state.doc.lines)) });
+      }, () => undefined);
+    };
+    const unsubscribeChanges = vcsChanges?.events.on(opened.doc, loadChanges);
+    // Annotations: drawn only for the revision the core annotated.
+    const vcsAnnotations = readOnly ? undefined : callbacks.current.annotations;
+    const loadAnnotations = () => {
+      void vcsAnnotations?.get(opened.doc).then((reply) => {
+        if (disposed) return;
+        if (reply.state === "off" || reply.state === "failed") {
+          target.dispatch({ effects: setAnnotations.of(null) });
+          return;
+        }
+        if (reply.state !== "ready" || reply.revision !== sync.confirmedRevision || sync.unconfirmed() > 0) return;
+        const repository = reply.repository;
+        target.dispatch({
+          effects: setAnnotations.of({
+            labels: annotationLabels(reply.lines, reply.revisions),
+            open: (revision) => callbacks.current.annotations?.open(repository, revision),
+          }),
+        });
+      }, () => undefined);
+    };
+    const unsubscribeAnnotations = vcsAnnotations?.events.on(opened.doc, loadAnnotations);
     const ghost = inline && !readOnly ? bindInline(opened.doc, inline.source, sync, viewOrNull) : null;
     const unsubscribeInline = ghost && inline ? inline.events.on(opened.doc, ghost.refresh) : null;
-    const shown = display?.() ?? { indentGuides: true, rainbowBrackets: false };
+    const shown = display?.() ?? { indentGuides: true };
     semantic = semantics && !readOnly ? bindSemantics(semantics.source, sync, viewOrNull, semantics.unavailable) : null;
     const unsubscribeSemantic = semantic && semantics ? semantics.events.on(opened.doc, semantic.refresh) : null;
     const coreKeys = Prec.highest(
@@ -277,6 +339,7 @@ export function Editor({
           leaderMirror,
           ghost ? ghost.extensions : [],
           semantic ? semantic.extensions : [],
+          stickyScroll(stickyDefault()),
           coreKeys,
           // Multi-cursor: the core keeps every range (selections of record)
           // and one multi-range edit is one core undo step.
@@ -289,6 +352,8 @@ export function Editor({
           keymap.of([...defaultKeymap, ...foldKeymap]),
           bp && !diag.includes("no-gutter") ? breakpointGutter(toggleBreakpoint) : [],
           diag.includes("no-gutter") ? [] : lineNumbers(),
+          vcsAnnotations ? annotationGutter() : [],
+          vcsChanges && !diag.includes("no-gutter") ? changeGutter() : [],
           diag.includes("no-gutter") ? [] : foldGutter(),
           indentFolding,
           bracketMatching(),
@@ -297,9 +362,9 @@ export function Editor({
           diag.includes("no-active-line") ? [] : highlightActiveLine(),
           spansField,
           providerField,
+          foregroundField,
           ghostField,
           shown.indentGuides ? indentGuides : [],
-          shown.rainbowBrackets ? rainbow : [],
           matchesField,
           debugField,
           diagnosticsField,
@@ -390,6 +455,8 @@ export function Editor({
     requestDiagnostics();
     loadBreakpoints();
     loadDebug();
+    loadChanges();
+    loadAnnotations();
     if (!diag.includes("no-focus")) view!.focus();
     // One handle for the editor's life: `view` rebuilds a parked view.
     const handle: EditorHandle = {
@@ -409,6 +476,8 @@ export function Editor({
       unsubscribeSemantic?.();
       unsubscribeBreakpoints?.();
       unsubscribeDebug?.();
+      unsubscribeChanges?.();
+      unsubscribeAnnotations?.();
       unsubscribeInline?.();
       ghost?.dispose();
       semantic?.dispose();

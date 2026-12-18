@@ -11,10 +11,56 @@
 //! - references: whole-word occurrences in all open documents;
 //! - formatting: removes trailing spaces (`BAD_FORMAT` adds overlapping edits);
 //! - prepareRename / rename: the word, versioned edits in every open document;
+//! - workspace/symbol: every `fn NAME` in open documents whose name
+//!   contains the query (case-insensitive); the query `dep` also returns a
+//!   symbol in a file outside any workspace and one with a non-file URI;
 //! - codeAction: on an `ERROR` diagnostic, a quick fix with an edit, one that
 //!   needs `codeAction/resolve`, a command-only action and a disabled one.
+//! - semanticTokens/full(/delta): `fn`/`let` keywords, the names after them
+//!   (function, variable); deltas are one edit replacing the changed middle
+//!   (`BAD_DELTA` in the text sends an out-of-range edit); an unknown
+//!   previous result gets the whole set.
 
 use std::collections::HashMap;
+use std::sync::Mutex;
+
+/// The last token set sent per document (result id, data), for deltas.
+type TokenStore = HashMap<String, (u64, Vec<u32>)>;
+static TOKENS: Mutex<Option<TokenStore>> = Mutex::new(None);
+static NEXT_RESULT: Mutex<u64> = Mutex::new(0);
+
+fn token_data(doc: &Document) -> Vec<u32> {
+    // Types: 0 function, 1 variable, 2 keyword.
+    let mut out = Vec::new();
+    let (mut last_line, mut last_start) = (0u32, 0u32);
+    let mut push = |line: u32, start: u32, len: u32, ty: u32| {
+        let delta_line = line - last_line;
+        let delta_start = if delta_line == 0 {
+            start - last_start
+        } else {
+            start
+        };
+        out.extend([delta_line, delta_start, len, ty, 0]);
+        (last_line, last_start) = (line, start);
+    };
+    for (n, line) in doc.text().lines().enumerate() {
+        for (kw, ty) in [("fn ", 0), ("let ", 1)] {
+            if let Some(at) = line.find(kw) {
+                let col = line[..at].encode_utf16().count() as u32;
+                push(n as u32, col, kw.len() as u32 - 1, 2);
+                let name: String = line[at + kw.len()..]
+                    .chars()
+                    .take_while(|c| is_word(*c))
+                    .collect();
+                if !name.is_empty() {
+                    let start = line[..at + kw.len()].encode_utf16().count() as u32;
+                    push(n as u32, start, name.encode_utf16().count() as u32, ty);
+                }
+            }
+        }
+    }
+    out
+}
 
 use ide_text::{Document, Utf16Position};
 use serde_json::{Value, json};
@@ -31,8 +77,22 @@ pub fn capabilities() -> Value {
         "signatureHelpProvider": { "triggerCharacters": ["(", ","] },
         "referencesProvider": true,
         "documentFormattingProvider": true,
+        "documentRangeFormattingProvider": true,
         "renameProvider": { "prepareProvider": true },
         "codeActionProvider": { "resolveProvider": true },
+        "workspaceSymbolProvider": true,
+        "documentSymbolProvider": true,
+        "documentHighlightProvider": true,
+        "semanticTokensProvider": {
+            "legend": { "tokenTypes": ["function", "variable", "keyword"], "tokenModifiers": [] },
+            "full": { "delta": true },
+        },
+        "foldingRangeProvider": true,
+        "implementationProvider": true,
+        "codeLensProvider": { "resolveProvider": true },
+        "callHierarchyProvider": true,
+        "typeHierarchyProvider": true,
+        "inlayHintProvider": true,
     })
 }
 
@@ -178,6 +238,340 @@ pub fn handle(method: &str, params: &Value, docs: &HashMap<String, Open>) -> Opt
             }
             item
         }
+        "textDocument/documentSymbol" => {
+            // `fn` and `mod` lines; indented ones are children of the last
+            // unindented symbol, which spans to its closing `}` line.
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let text = doc.text();
+            let mut top: Vec<Value> = Vec::new();
+            let mut offset = 0usize;
+            for line in text.split_inclusive('\n') {
+                let chars = line.chars().count();
+                let trimmed = line.trim_start();
+                let indent = line.chars().count() - trimmed.chars().count();
+                let found = ["fn ", "mod "]
+                    .iter()
+                    .find(|k| trimmed.starts_with(**k))
+                    .map(|k| (k.len(), if *k == "fn " { 12 } else { 2 }));
+                if let Some((skip, kind)) = found {
+                    let name: String = trimmed[skip..]
+                        .chars()
+                        .take_while(|c| is_word(*c))
+                        .collect();
+                    let start = offset + indent + skip;
+                    let line_end = offset + line.trim_end_matches('\n').chars().count();
+                    let symbol = json!({
+                        "name": name, "kind": kind,
+                        "range": range(doc, offset + indent, line_end),
+                        "selectionRange": range(doc, start, start + name.chars().count()),
+                        "children": [],
+                    });
+                    match top.last_mut() {
+                        Some(parent) if indent > 0 => {
+                            parent["children"].as_array_mut().unwrap().push(symbol)
+                        }
+                        _ => top.push(symbol),
+                    }
+                } else if line.starts_with('}')
+                    && let Some(parent) = top.last_mut()
+                {
+                    parent["range"]["end"] = pos(doc, offset + 1);
+                }
+                offset += chars;
+            }
+            Value::Array(top)
+        }
+        "textDocument/semanticTokens/full" | "textDocument/semanticTokens/full/delta" => {
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let data = token_data(doc);
+            let id = {
+                let mut next = NEXT_RESULT.lock().unwrap();
+                *next += 1;
+                *next
+            };
+            let mut store = TOKENS.lock().unwrap();
+            let store = store.get_or_insert_with(HashMap::new);
+            let previous = params["previousResultId"]
+                .as_str()
+                .and_then(|p| p.parse::<u64>().ok());
+            let answer = match (method.ends_with("delta"), store.get(uri), previous) {
+                (true, Some((last, old)), Some(p)) if *last == p => {
+                    if doc.text().contains("BAD_DELTA") {
+                        json!({ "resultId": id.to_string(),
+                                "edits": [{ "start": old.len() + 5, "deleteCount": 1, "data": [] }] })
+                    } else {
+                        let prefix = old.iter().zip(&data).take_while(|(a, b)| a == b).count();
+                        let max_suffix = old.len().min(data.len()) - prefix;
+                        let suffix = old
+                            .iter()
+                            .rev()
+                            .zip(data.iter().rev())
+                            .take(max_suffix)
+                            .take_while(|(a, b)| a == b)
+                            .count();
+                        json!({ "resultId": id.to_string(), "edits": [{
+                            "start": prefix,
+                            "deleteCount": old.len() - prefix - suffix,
+                            "data": data[prefix..data.len() - suffix],
+                        }] })
+                    }
+                }
+                _ => json!({ "resultId": id.to_string(), "data": data }),
+            };
+            store.insert(uri.to_owned(), (id, data));
+            answer
+        }
+        // A lens per `fn NAME` (resolved later to "N references", the
+        // calls `NAME(`); `fn main` also gets a resolved run lens with a
+        // server command.
+        "textDocument/codeLens" => {
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let text = doc.text();
+            let mut out = Vec::new();
+            for (i, _) in text.match_indices("fn ") {
+                let name: String = text[i + 3..].chars().take_while(|c| is_word(*c)).collect();
+                let c = text[..i].chars().count();
+                let r = range(doc, c, c + 2);
+                out.push(json!({ "range": r, "data": { "uri": uri, "name": name } }));
+                if name == "main" {
+                    out.push(json!({ "range": r, "command": {
+                        "title": "$(play) Run", "command": "rust-analyzer.runSingle", "arguments": [] } }));
+                }
+            }
+            Value::Array(out)
+        }
+        "codeLens/resolve" => {
+            let data = &params["data"];
+            let (uri, name) = (
+                data["uri"].as_str().unwrap_or_default(),
+                data["name"].as_str().unwrap_or_default(),
+            );
+            let Some(Open { doc, .. }) = docs.get(uri) else {
+                return Some(params.clone());
+            };
+            let text = doc.text();
+            let needle = format!("{name}(");
+            let calls: Vec<Value> = text
+                .match_indices(&needle)
+                .filter(|(i, _)| !text[..*i].ends_with("fn "))
+                .map(|(i, _)| {
+                    let c = text[..i].chars().count();
+                    json!({ "uri": uri, "range": range(doc, c, c + name.chars().count()) })
+                })
+                .collect();
+            let mut lens = params.clone();
+            lens["command"] = json!({
+                "title": format!("{} references", calls.len()),
+                "command": "editor.action.showReferences",
+                "arguments": [uri, params["range"]["start"], calls],
+            });
+            lens
+        }
+        // Implementations of NAME: every `impl NAME for X` line.
+        "textDocument/implementation" => {
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let (start, end) = word_at(doc, at(doc, params));
+            let word = doc.slice_to_string(start..end);
+            let text = doc.text();
+            let needle = format!("impl {word} for ");
+            let out: Vec<Value> = text
+                .match_indices(&needle)
+                .map(|(i, _)| {
+                    let c = text[..i].chars().count();
+                    json!({ "uri": uri, "range": range(doc, c, c + needle.chars().count() - 5) })
+                })
+                .collect();
+            Value::Array(out)
+        }
+        // Call and type hierarchy over `fn` names in this document: the
+        // item is the word at the caret; callers are `fn`s whose line calls
+        // it, callees are words followed by `(` on its own line; a type's
+        // supertypes are the X in `impl X for TYPE`, subtypes the reverse.
+        "textDocument/prepareCallHierarchy" | "textDocument/prepareTypeHierarchy" => {
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let (start, end) = word_at(doc, at(doc, params));
+            if start == end {
+                return Some(Value::Null);
+            }
+            let name = doc.slice_to_string(start..end);
+            json!([{ "name": name, "kind": 12, "uri": uri,
+                     "range": range(doc, start, end), "selectionRange": range(doc, start, end) }])
+        }
+        "callHierarchy/incomingCalls"
+        | "callHierarchy/outgoingCalls"
+        | "typeHierarchy/supertypes"
+        | "typeHierarchy/subtypes" => {
+            let item = &params["item"];
+            let item_uri = item["uri"].as_str().unwrap_or_default();
+            let name = item["name"].as_str().unwrap_or_default().to_owned();
+            let Some(Open { doc, .. }) = docs.get(item_uri) else {
+                return Some(Value::Null);
+            };
+            let text = doc.text();
+            let mut out = Vec::new();
+            let mut offset = 0usize;
+            let mut current_fn: Option<(String, usize)> = None;
+            for line in text.split_inclusive('\n') {
+                let chars = line.chars().count();
+                if let Some(at) = line.find("fn ") {
+                    let n: String = line[at + 3..].chars().take_while(|c| is_word(*c)).collect();
+                    let c = offset + line[..at + 3].chars().count();
+                    current_fn = Some((n, c));
+                }
+                let item_at = |n: &str, c: usize| {
+                    json!({ "name": n, "kind": 12, "uri": item_uri,
+                            "range": range(doc, c, c + n.chars().count()),
+                            "selectionRange": range(doc, c, c + n.chars().count()) })
+                };
+                match method {
+                    "callHierarchy/incomingCalls" => {
+                        if let (Some(i), Some((caller, c))) =
+                            (line.find(&format!("{name}(")), &current_fn)
+                            && !line.contains(&format!("fn {name}("))
+                        {
+                            let call = offset + line[..i].chars().count();
+                            out.push(json!({ "from": item_at(caller, *c),
+                                             "fromRanges": [range(doc, call, call + name.chars().count())] }));
+                        }
+                    }
+                    "callHierarchy/outgoingCalls" => {
+                        if current_fn.as_ref().is_some_and(|(n, _)| *n == name)
+                            && !line.contains("fn ")
+                        {
+                            for (i, _) in line.match_indices('(') {
+                                let callee: String = line[..i]
+                                    .chars()
+                                    .rev()
+                                    .take_while(|c| is_word(*c))
+                                    .collect::<Vec<_>>()
+                                    .into_iter()
+                                    .rev()
+                                    .collect();
+                                if let Some(def) = text.find(&format!("fn {callee}(")) {
+                                    let c = text[..def + 3].chars().count();
+                                    out.push(
+                                        json!({ "to": item_at(&callee, c), "fromRanges": [] }),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    _ => {
+                        let sub = method.ends_with("subtypes");
+                        if let Some(i) = line.find("impl ") {
+                            let rest = &line[i + 5..];
+                            if let Some((a, b)) = rest.split_once(" for ") {
+                                let b: String = b.chars().take_while(|c| is_word(*c)).collect();
+                                let (this, other) = if sub {
+                                    (a, b.as_str())
+                                } else {
+                                    (b.as_str(), a)
+                                };
+                                if this == name {
+                                    let col = if sub {
+                                        rest.len() - rest.trim_start_matches(a).len() + a.len() + 5
+                                    } else {
+                                        0
+                                    };
+                                    let c = offset + line[..i + 5 + col].chars().count();
+                                    out.push(item_at(other, c));
+                                }
+                            }
+                        }
+                    }
+                }
+                offset += chars;
+            }
+            Value::Array(out)
+        }
+        "textDocument/foldingRange" => {
+            // Each line ending in `{` folds to its matching `}` line.
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let text = doc.text();
+            let mut open_lines = Vec::new();
+            let mut out = Vec::new();
+            for (n, line) in text.lines().enumerate() {
+                if line.trim_end().ends_with('{') {
+                    open_lines.push(n);
+                }
+                if line.trim_start().starts_with('}')
+                    && let Some(start) = open_lines.pop()
+                    && n > start
+                {
+                    out.push(json!({ "startLine": start, "endLine": n }));
+                }
+            }
+            Value::Array(out)
+        }
+        "textDocument/inlayHint" => {
+            // `let name = ` gets a `: i32` type hint after the name, within
+            // the asked range.
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let r = &params["range"];
+            let line_of = |p: &Value| p["line"].as_u64().unwrap_or(0) as usize;
+            let (first, last) = (line_of(&r["start"]), line_of(&r["end"]));
+            let mut out = Vec::new();
+            for (n, line) in doc.text().lines().enumerate() {
+                if n < first || n > last {
+                    continue;
+                }
+                if let Some(at) = line.find("let ") {
+                    let name: String = line[at + 4..].chars().take_while(|c| is_word(*c)).collect();
+                    let col = line[..at + 4].encode_utf16().count() + name.encode_utf16().count();
+                    out.push(json!({
+                        "position": { "line": n, "character": col },
+                        "label": [{ "value": ": " }, { "value": "i32" }],
+                        "kind": 1,
+                    }));
+                }
+            }
+            Value::Array(out)
+        }
+        "textDocument/documentHighlight" => {
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let (start, end) = word_at(doc, at(doc, params));
+            if start == end {
+                return Some(Value::Null);
+            }
+            let word = doc.slice_to_string(start..end);
+            let chars: Vec<char> = doc.text().chars().collect();
+            let wlen = word.chars().count();
+            let mut out = Vec::new();
+            let mut i = 0;
+            while i + wlen <= chars.len() {
+                let hit = chars[i..i + wlen].iter().copied().eq(word.chars())
+                    && (i == 0 || !is_word(chars[i - 1]))
+                    && chars.get(i + wlen).is_none_or(|c| !is_word(*c));
+                if hit {
+                    let after: String = chars[i + wlen..].iter().take(3).collect();
+                    let write = after.starts_with(" =") && !after.starts_with(" ==");
+                    out.push(json!({
+                        "range": range(doc, i, i + wlen),
+                        "kind": if write { 3 } else { 2 },
+                    }));
+                    i += wlen;
+                } else {
+                    i += 1;
+                }
+            }
+            Value::Array(out)
+        }
         "textDocument/hover" => {
             let Some(Open { doc, .. }) = open else {
                 return Some(Value::Null);
@@ -239,6 +633,37 @@ pub fn handle(method: &str, params: &Value, docs: &HashMap<String, Open>) -> Opt
                 None => Value::Null,
             }
         }
+        "workspace/symbol" => {
+            let query = params["query"].as_str().unwrap_or_default().to_lowercase();
+            let mut uris: Vec<&String> = docs.keys().collect();
+            uris.sort();
+            let mut out = Vec::new();
+            for u in uris {
+                let doc = &docs[u].doc;
+                let text = doc.text();
+                for (i, _) in text.match_indices("fn ") {
+                    let name: String = text[i + 3..].chars().take_while(|c| is_word(*c)).collect();
+                    if name.is_empty() || !name.to_lowercase().contains(&query) {
+                        continue;
+                    }
+                    let start = doc.byte_to_char(i + 3);
+                    out.push(json!({
+                        "name": name, "kind": 12, "containerName": "fake",
+                        "location": { "uri": u, "range": range(doc, start, start + name.chars().count()) },
+                    }));
+                }
+            }
+            if query == "dep" {
+                out.push(json!({ "name": "dep_fn", "kind": 12,
+                    "location": { "uri": "file:///nonexistent-dependency/src/lib.rs",
+                                  "range": { "start": { "line": 3, "character": 4 },
+                                             "end": { "line": 3, "character": 10 } } } }));
+                out.push(
+                    json!({ "name": "virtual", "kind": 5, "location": { "uri": "untitled:x" } }),
+                );
+            }
+            Value::Array(out)
+        }
         "textDocument/references" => {
             let Some(Open { doc, .. }) = open else {
                 return Some(Value::Null);
@@ -258,12 +683,26 @@ pub fn handle(method: &str, params: &Value, docs: &HashMap<String, Open>) -> Opt
             }
             Value::Array(out)
         }
-        "textDocument/formatting" => {
+        "textDocument/formatting" | "textDocument/rangeFormatting" => {
             let Some(Open { doc, .. }) = open else {
                 return Some(Value::Null);
             };
             let mut edits = Vec::new();
-            for line in 0..doc.len_lines() {
+            let lines = match params.get("range") {
+                Some(r) => {
+                    let line = |p: &Value| p["line"].as_u64().unwrap_or(0) as usize;
+                    line(&r["start"])..line(&r["end"]) + 1
+                }
+                None => 0..doc.len_lines(),
+            };
+            // `TAB_SIZE` becomes the options it was asked with.
+            if let Some(i) = doc.text().find("TAB_SIZE") {
+                let c = doc.text()[..i].chars().count();
+                let o = &params["options"];
+                edits.push(json!({ "range": range(doc, c, c + 8),
+                    "newText": format!("tab={} spaces={}", o["tabSize"], o["insertSpaces"]) }));
+            }
+            for line in lines.clone().filter(|l| *l < doc.len_lines()) {
                 let text = doc.line(line).map(|l| l.to_string()).unwrap_or_default();
                 let body = text.trim_end_matches(['\n', '\r']);
                 let trimmed = body.trim_end_matches([' ', '\t']);
@@ -318,6 +757,9 @@ pub fn handle(method: &str, params: &Value, docs: &HashMap<String, Open>) -> Opt
             let Some(Open { doc, .. }) = open else {
                 return Some(json!([]));
             };
+            if let Some(only) = params["context"]["only"].as_array() {
+                return Some(scoped_actions(doc, uri, &params["range"], only));
+            }
             let diagnostics = params["context"]["diagnostics"]
                 .as_array()
                 .cloned()
@@ -347,6 +789,60 @@ pub fn handle(method: &str, params: &Value, docs: &HashMap<String, Open>) -> Opt
         }
         _ => return None,
     })
+}
+
+/// Code actions asked with `context.only`. The answer deliberately
+/// includes kinds that were not asked for, as some servers do, so the
+/// client's own filtering is tested.
+fn scoped_actions(doc: &Document, uri: &str, range: &Value, only: &[Value]) -> Value {
+    let asked = |k: &str| only.iter().any(|o| o == k);
+    let text = doc.text();
+    let edit = |r: Value, new_text: String| json!({ "changes": { uri: [ { "range": r, "newText": new_text } ] } });
+    let mut out = Vec::new();
+    if asked("refactor") || asked("refactor.extract") || asked("refactor.move") {
+        out.push(
+            json!({ "title": "Extract into variable", "kind": "refactor.extract.variable",
+            "edit": edit(range.clone(), "extracted".into()) }),
+        );
+        out.push(
+            json!({ "title": "Inline variable", "kind": "refactor.inline",
+            "edit": edit(range.clone(), "inlined".into()) }),
+        );
+        out.push(json!({ "title": "Move to module", "kind": "refactor.move",
+            "edit": edit(range.clone(), "moved".into()) }));
+        out.push(json!({ "title": "A quick fix", "kind": "quickfix",
+            "edit": edit(range.clone(), "fixed".into()) }));
+    }
+    // Imports: the leading `use` lines.
+    let lines: Vec<&str> = text.lines().collect();
+    let uses = lines.iter().take_while(|l| l.starts_with("use ")).count();
+    let block =
+        json!({ "start": { "line": 0, "character": 0 }, "end": { "line": uses, "character": 0 } });
+    if asked("source.organizeImports") && uses > 0 {
+        let mut sorted: Vec<&str> = lines[..uses].to_vec();
+        sorted.sort();
+        let new_text: String = sorted.iter().map(|l| format!("{l}\n")).collect();
+        out.push(
+            json!({ "title": "Organize imports", "kind": "source.organizeImports",
+            "edit": edit(block.clone(), new_text) }),
+        );
+    }
+    if asked("quickfix") && uses > 0 {
+        let kept: String = lines[..uses]
+            .iter()
+            .filter(|l| !l.contains("unused"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        out.push(
+            json!({ "title": "Remove all unused imports", "kind": "quickfix",
+            "edit": edit(block, kept) }),
+        );
+        out.push(
+            json!({ "title": "Add a missing semicolon", "kind": "quickfix",
+            "edit": edit(range.clone(), ";".into()) }),
+        );
+    }
+    Value::Array(out)
 }
 
 /// Whole-word occurrences of `word`, as char ranges.

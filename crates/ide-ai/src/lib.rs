@@ -13,6 +13,7 @@
 //! The editor core does not depend on this crate; the desktop app wires them.
 
 pub mod agent;
+pub mod agents;
 mod anthropic;
 pub mod catalog;
 pub mod commands;
@@ -23,15 +24,20 @@ mod endpoint;
 pub mod host;
 mod http;
 pub mod inline;
+pub mod interop;
+pub mod isolation;
 pub mod model;
 mod openai;
 pub mod permission;
+pub mod providers;
 pub mod registry;
+pub mod run;
 pub mod service;
 pub mod tools;
 pub mod wire;
+pub mod workflows;
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -40,7 +46,7 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, SendTimeoutError, bounded};
 use serde::Serialize;
 
 pub use anthropic::{AnthropicProvider, DEFAULT_API_VERSION};
-pub use endpoint::{Endpoint, Secret, SecretSource, process_env};
+pub use endpoint::{CREDENTIAL_PREFIX, Endpoint, Secret, SecretSource, process_env};
 pub use http::{MAX_EVENT_LINE_BYTES, MAX_STREAM_BYTES};
 pub use model::{
     Count, Exchange, ModelCapabilities, ModelRequest, Pricing, StopReason, StreamEvent, ToolCall,
@@ -194,23 +200,10 @@ impl AiRequest {
 
 /// Shared cancellation flag. Transports register hooks that abort blocked
 /// I/O, so cancelling stops the network read itself, not just the next
-/// loop iteration.
-#[derive(Clone, Default)]
-pub struct CancelToken(Arc<CancelInner>);
-
-#[derive(Default)]
-struct CancelInner {
-    cancelled: AtomicBool,
-    hooks: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
-}
-
-impl std::fmt::Debug for CancelToken {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("CancelToken")
-            .field(&self.is_cancelled())
-            .finish()
-    }
-}
+/// loop iteration. The platform's shared token
+/// ([`ide_contracts::CancelToken`]); converting either way shares the flag.
+#[derive(Clone, Default, Debug)]
+pub struct CancelToken(ide_contracts::CancelToken);
 
 impl CancelToken {
     pub fn new() -> Self {
@@ -219,28 +212,28 @@ impl CancelToken {
 
     /// Cancel and run every registered hook once.
     pub fn cancel(&self) {
-        if self.0.cancelled.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        let hooks = std::mem::take(&mut *self.0.hooks.lock().unwrap_or_else(|p| p.into_inner()));
-        for hook in hooks {
-            hook();
-        }
+        self.0.cancel();
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.0.cancelled.load(Ordering::SeqCst)
+        self.0.is_cancelled()
     }
 
     /// Run `hook` when cancelled (at once if already cancelled).
     pub fn on_cancel(&self, hook: impl FnOnce() + Send + 'static) {
-        let mut hooks = self.0.hooks.lock().unwrap_or_else(|p| p.into_inner());
-        if self.is_cancelled() {
-            drop(hooks);
-            hook();
-        } else {
-            hooks.push(Box::new(hook));
-        }
+        self.0.on_cancel(hook);
+    }
+}
+
+impl From<ide_contracts::CancelToken> for CancelToken {
+    fn from(token: ide_contracts::CancelToken) -> Self {
+        Self(token)
+    }
+}
+
+impl From<CancelToken> for ide_contracts::CancelToken {
+    fn from(token: CancelToken) -> Self {
+        token.0
     }
 }
 
@@ -700,6 +693,22 @@ impl AiProvider for MockProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancel_tokens_share_one_flag_and_hooks_with_the_platform_token() {
+        let shared = ide_contracts::CancelToken::new();
+        let token = CancelToken::from(shared.clone());
+        let ran = Arc::new(AtomicUsize::new(0));
+        let r = Arc::clone(&ran);
+        token.on_cancel(move || {
+            r.fetch_add(1, Ordering::SeqCst);
+        });
+        shared.cancel();
+        assert!(token.is_cancelled());
+        assert_eq!(ran.load(Ordering::SeqCst), 1);
+        let back: ide_contracts::CancelToken = token.into();
+        assert!(back.same_as(&shared));
+    }
 
     /// Tests that count running jobs must not overlap.
     static SERIAL: Mutex<()> = Mutex::new(());

@@ -1,7 +1,13 @@
 # 0002: UI framework: egui/eframe with a custom editor widget
 
-- Status: Proposed (implemented in the MVP). Role amended by [0029](./0029-frontend-roles-after-phase-2-5h.md): the WebView frontend is the default and gets all new UI work; egui is a lightweight fallback.
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint, as amended by [0029](./0029-frontend-roles-after-phase-2-5h.md) and [0044](./0044-native-workbench-and-editor.md). Before: Proposed (implemented in the MVP). Role amended by [0029](./0029-frontend-roles-after-phase-2-5h.md): the WebView frontend is the default and gets all new UI work; egui is a lightweight fallback.
 - Date: 2026-12-05
+
+:::note[Editor widget replaced]
+
+The custom editor widget this record chose is replaced by the host-independent editor view of [ADR 0044](./0044-native-workbench-and-editor.md) (NF-003, 2026-12-10). egui stays the application's toolkit; the editor view draws through one presenter call and holds no text, as this record required.
+
+:::
 
 ## Context
 

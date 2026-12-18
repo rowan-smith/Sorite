@@ -79,6 +79,50 @@ pub enum Event {
     },
     /// The explorer tree changed: re-read the folders shown.
     ExplorerChanged,
+    /// Local history or the recent file operations changed: re-read what
+    /// the history panel shows.
+    HistoryChanged,
+    /// The core's list of views, activities or status items changed:
+    /// read `presentation` again.
+    PresentationChanged,
+    /// A declarative view's data: the answer arrived (`stale: false`, read
+    /// `view_data`), or it is out of date (`stale: true`, ask again if the
+    /// view is still shown).
+    ViewDataChanged {
+        view: String,
+        stale: bool,
+    },
+    /// Repositories or their status changed: re-read the version control
+    /// state (explorer badges follow with `explorerChanged`).
+    VcsChanged,
+    /// A newer toolchain snapshot (or discovery state): re-read
+    /// `toolchain_list` if shown.
+    ToolchainsChanged,
+    /// Managed installations, their jobs or remembered consent changed:
+    /// re-read `toolchain_managed` if shown.
+    ManagedToolchainsChanged,
+    /// Comparisons or documents' change marks were read again: pull
+    /// `vcs_comparison` and `vcs_document_changes` for those shown.
+    VcsDiffChanged {
+        comparisons: Vec<String>,
+        documents: Vec<String>,
+    },
+    /// Operation runs or argument values changed: re-read
+    /// `vcs_operation_runs` and pending `vcs_choices`.
+    VcsOperationsChanged,
+    /// History views, document annotations, revision annotations or
+    /// revision details (`details`) changed: re-read those shown.
+    VcsHistoryChanged {
+        views: Vec<String>,
+        documents: Vec<String>,
+        annotations: Vec<String>,
+        details: bool,
+    },
+    /// The merge editor of these files changed (sides loaded, blocks
+    /// edited, resolved or closed): re-read `vcs_merge`.
+    VcsMergeChanged {
+        paths: Vec<String>,
+    },
     /// A document's file changed, vanished or was replaced on disk, or
     /// that was resolved.
     DiskChanged {
@@ -107,6 +151,12 @@ pub enum Event {
     SearchChanged,
     /// Trust or sharing of the open folder changed.
     PermissionsChanged {
+        workspace: crate::owner::WorkspaceInfo,
+    },
+    /// Folders were added to, removed from or reordered in the workspace:
+    /// re-read the explorer's top level. Documents only a removed folder
+    /// owned were closed (`documentClosed`).
+    RootsChanged {
         workspace: crate::owner::WorkspaceInfo,
     },
     /// Another folder was opened: every document of the old one is closed.

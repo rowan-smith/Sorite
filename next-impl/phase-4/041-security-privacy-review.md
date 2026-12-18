@@ -1,0 +1,112 @@
+# P4-041 — Security and privacy review of Phase 4
+
+**Task identifier:** P4-041. **Phase:** Phase 4 — Deep language intelligence, indexing and differentiation. **Priority:** P0.
+
+## Objective
+
+Review every capability added in Phase 4 against the security boundaries and fix what the review confirms.
+
+## Relevant architectural context
+
+Phase 4 spec 19. Boundaries: workspace trust and per-root permissions, native confirmations, bridge validation, sandbox and CSP, process supervision, AI sharing controls.
+
+## Dependencies and prerequisites
+
+P4-040.
+
+## Existing implementation to inspect or reuse
+
+architecture/security.md; all Phase 4 ADRs; bridge command list and contract digest; deny.toml and advisories.
+
+## Functional requirements
+
+- A threat review per subsystem: index store, evaluation hosts, analysis hosts, refactoring transactions, extensions, toolchain downloads, database credentials, remote and container execution, AI context and tools.
+- Audit of every new bridge command for validation and bounds; IPC fuzzing extended to them.
+- Path, symlink and junction handling for every new file access.
+- Dependency audit and licence check.
+- Resource-exhaustion review of every new parser and cache.
+- Fixes with regression tests for confirmed findings; residual risks listed for the owner.
+
+## Architectural and integration requirements
+
+- No boundary is weakened to pass a test or meet a number.
+
+## Performance and resource requirements
+
+- No work on the UI thread or the session owner thread beyond bounded bookkeeping.
+- Every queue, cache, job and output buffer has a stated bound and overload behaviour.
+- Nothing runs or polls while the feature is unused or its view is hidden.
+- Measurements are advisory and recorded with environment; no numeric CI gate (AGENTS.md).
+
+## Security and data-integrity requirements
+
+- Workspace trust and per-root permissions are enforced in the Rust host, never in the WebView.
+- No workspace-controlled code or configuration is executed without the execution permission.
+- No network access without the explicit consent this package defines.
+- Untrusted input (files, tool output, provider replies) is size-, depth- and time-bounded.
+
+## Platform compatibility requirements
+
+- Linux x86_64, macOS arm64 and x64, Windows x64. Record which evidence comes from CI runners and which from physical machines; never claim a platform that was not exercised.
+
+## Exclusions and scope boundaries
+
+- No external audit procurement.
+
+## Required automated and manual tests
+
+- Extended fuzzing runs; hostile fixtures per subsystem; permission-revocation tests.
+
+## Measurable acceptance criteria
+
+- Every finding has a disposition.
+- No open critical or high finding remains without an explicit owner decision.
+
+## Required documentation and ADR updates
+
+- architecture/security.md.
+- Ledger security section.
+
+## Known risks and limitations
+
+- Self-review has blind spots; recommend an independent review before any public release.
+
+## Completion and validation requirements
+
+- Read AGENTS.md, /.skills/README.md, the queue README in this directory, this file and the matching section of /docs/docs/roadmap/phase-4.md. Load only the skills named here: security, fuzz-testing, code-review.
+- Inspect the code named above before writing; names in this file are proposals unless marked existing. Reuse working functionality and do not repeat delivered work.
+- Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
+- Append a section for P4-041 to the ledger /docs/docs/roadmap/phase-4-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
+- Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4(041): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
+
+## Amendment 2026-12-10: platform foundations
+
+Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). Reviews the access model against the threats in /docs/docs/architecture/platform/security-model.md together with NF-025: host-established identity, delegation, confused-deputy and privilege-escalation cases, installation identity and grants, Tier 1 adapter consent and reauthorisation, and the boundary for untrusted extension content.
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. The review covers the unified-UI surfaces added in Phase 4: notification actions, contributed tool windows and settings pages, database credentials entry, Search Everywhere over indexes.
+
+## Amendment 2026-12-11: run configuration secrets (ADR 0063)
+
+Approved by the owner with ADR 0063. The review verifies, before production acceptance: secret storage permissions on Linux, Windows and macOS (credential store from Phase 3 036, private-file fallback); that secret values never appear in logs, previews, diagnostics, notifications or shared configuration files, at any length; and that a compound's Stop ends only processes its session owns.
+
+## Amendment 2026-12-11: debugger transports and attach (ADR 0066)
+
+Approved by the owner at the Phase 3 019 checkpoint. The review checks, on every platform: debug adapters that are servers listen on loopback only (and are refused otherwise); loopback is treated as reachable by every local process, so adapters run only for trusted folders, for the session's life, and with the adapter's own token where it has one; child sessions never widen what the parent was allowed to run; `runInTerminal` stays refused until an authorised, supervised implementation exists; and the attach policy (`ide_core::attach`) refuses other users', elevated and reused processes.
+
+## Amendment 2026-12-11: Docker services and Services foundations
+
+Approved by the owner on 2026-12-11 (/docs/docs/roadmap/docker-services.md; ADRs 0067, 0068, 0069; queue /next-impl/docker-services/). The threat review covers the Services subsystem and the Docker provider: effect-based permission classes, effective-endpoint validation, redirection by environment, CLI configuration, plugins or workspace programs, elevated container options, destructive confirmations, revocation, credential handling, sensitive logs and metadata, and that third parties and AI have no engine or execution access.
+
+## Amendment 2026-12-11: appearance and icon packs
+
+Requested by the owner on 2026-12-11; ADR 0065 accepted with conditions the same day (/docs/docs/adr/0065-appearance-packs-and-semantic-icons.md). Specification /docs/docs/architecture/appearance-packs.md; order of work /docs/docs/roadmap/appearance-packs.md#4-order-of-work-in-the-queues. Include the appearance pipeline: exact-bytes integrity, the SVG allow-list and bounds, worker containment, the hostile-pack corpus, reserved safety icons and colour roles and their backing, and the rule that workspaces cannot set appearance.
+
+## Amendment 2026-12-12: agentic operation (ADRs 0076, 0077)
+
+Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-operation.md, queue /next-impl/agentic/). Review agentic operation against /docs/docs/roadmap/agentic-operation-security.md (threats T1 to T23, mandatory tests 1 to 18): the charter rule, the DAP allow-list, the verified adapter inspection policy, breakpoint evaluation exclusions, alternative paths through existing agent tools, effective fingerprints, aggregate budgets, audit storage and fail-closed behaviour, HTTP destination binding and Docker ownership.
+
+## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
+
+Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12, queue /next-impl/agentic-workbench/). The security review includes the agentic workbench threats W1 to W14 (/docs/docs/roadmap/agentic-workbench-assessment.md) and the privacy of persisted conversations (decision D5).

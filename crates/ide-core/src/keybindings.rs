@@ -45,6 +45,9 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("debug.stepOut", "Shift+F11"),
     ("debug.toggleBreakpoint", "F9"),
     ("view.toggleDebug", "Ctrl+Shift+D"),
+    ("run.run", "Ctrl+F5"),
+    ("run.rerun", "Ctrl+Shift+F5"),
+    ("run.stop", "Ctrl+F2"),
     ("view.focusEditor", "Ctrl+1"),
     ("app.nextTab", "Ctrl+Tab"),
     ("app.previousTab", "Ctrl+Shift+Tab"),
@@ -156,6 +159,18 @@ impl fmt::Display for KeyChord {
     }
 }
 
+/// A base keymap an extension contributes (`contributes.keymaps`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BaseKeymap {
+    /// `publisher.extension/id`, the value of the `keymap` setting.
+    pub id: String,
+    pub label: String,
+    pub description: String,
+    pub extension: String,
+    /// Command id to chord; an empty chord unbinds.
+    pub bindings: BTreeMap<String, String>,
+}
+
 /// The effective shortcuts.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Keymap {
@@ -169,14 +184,74 @@ impl Keymap {
         overrides: &BTreeMap<String, String>,
         known: impl Fn(&str) -> bool,
     ) -> (Self, Vec<String>) {
+        Self::build_with(overrides, &[], known)
+    }
+
+    /// [`Keymap::build`] with frontend and extension commands' default
+    /// keys, which give way to built-in defaults (and to earlier entries)
+    /// using the same chord.
+    pub fn build_with(
+        overrides: &BTreeMap<String, String>,
+        contributed_defaults: &[(String, String)],
+        known: impl Fn(&str) -> bool,
+    ) -> (Self, Vec<String>) {
+        Self::build_layered(overrides, contributed_defaults, None, known)
+    }
+
+    /// [`Keymap::build_with`] over a base keymap (an extension's
+    /// `contributes.keymaps`, chosen with the `keymap` setting). The base
+    /// replaces the default chords of the commands it lists and takes its
+    /// chords from any other command; an empty chord unbinds. The user's
+    /// overrides still win. Entries for commands not registered yet are
+    /// skipped quietly (a frontend registers its own after start-up);
+    /// unreadable chords are reported.
+    pub fn build_layered(
+        overrides: &BTreeMap<String, String>,
+        contributed_defaults: &[(String, String)],
+        base: Option<(&str, &BTreeMap<String, String>)>,
+        known: impl Fn(&str) -> bool,
+    ) -> (Self, Vec<String>) {
         let mut warnings = Vec::new();
         let mut by_command: BTreeMap<String, KeyChord> = DEFAULT_BINDINGS
             .iter()
             .map(|(c, k)| ((*c).to_owned(), KeyChord::parse(k).expect("valid defaults")))
             .collect();
+        for (command, chord) in contributed_defaults {
+            match KeyChord::parse(chord) {
+                Ok(chord) => {
+                    if let Some((other, _)) = by_command.iter().find(|(_, k)| **k == chord) {
+                        warnings.push(format!(
+                            "keybindings: `{chord}` of `{command}` is already used by `{other}`"
+                        ));
+                    } else {
+                        by_command.insert(command.clone(), chord);
+                    }
+                }
+                Err(err) => warnings.push(format!("keybindings: `{command}`: {err}")),
+            }
+        }
+        if let Some((name, base)) = base {
+            for (command, chord) in base {
+                if !known(command) {
+                    continue;
+                }
+                if chord.trim().is_empty() {
+                    by_command.remove(command);
+                    continue;
+                }
+                match KeyChord::parse(chord) {
+                    Ok(chord) => {
+                        by_command.retain(|c, k| *k != chord || c == command);
+                        by_command.insert(command.clone(), chord);
+                    }
+                    Err(err) => warnings.push(format!("keymap {name}: `{command}`: {err}")),
+                }
+            }
+        }
         for (command, chord) in overrides {
             if !known(command) {
-                warnings.push(format!("keybindings: unknown command `{command}`"));
+                // Reported by `unknown_overrides` once every command is
+                // registered: a frontend registers its own after start-up.
                 continue;
             }
             if chord.trim().is_empty() {
@@ -205,6 +280,18 @@ impl Keymap {
             }
         }
         (Self { by_command }, warnings)
+    }
+
+    /// Warnings for overrides naming no command `known` accepts.
+    pub fn unknown_overrides(
+        overrides: &BTreeMap<String, String>,
+        known: impl Fn(&str) -> bool,
+    ) -> Vec<String> {
+        overrides
+            .keys()
+            .filter(|command| !known(command))
+            .map(|command| format!("keybindings: unknown command `{command}`"))
+            .collect()
     }
 
     pub fn chord_for(&self, command: &str) -> Option<&KeyChord> {
@@ -268,7 +355,11 @@ mod tests {
             Some(&KeyChord::parse("Ctrl+S").unwrap()),
             "an invalid override keeps the default"
         );
-        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert_eq!(warnings.len(), 1, "only the invalid chord: {warnings:?}");
+        assert_eq!(
+            Keymap::unknown_overrides(&overrides, |c| c != "no.such"),
+            ["keybindings: unknown command `no.such`"]
+        );
         let order: Vec<_> = map
             .bindings()
             .into_iter()

@@ -8,8 +8,7 @@
 //! Output is read incrementally from byte offsets in bounded chunks, so a
 //! chatty task never sends more than the page asks for.
 
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
+use std::hash::Hash;
 
 use ide_core::ProjectsState;
 use ide_core::languages::provider::{
@@ -292,7 +291,7 @@ fn wire_run(v: &RunView) -> WireRun {
             .map(|d| u32::try_from(d.as_millis()).unwrap_or(u32::MAX)),
         problems: v.problems.len(),
         passed: count(TestOutcome::Passed),
-        failed: count(TestOutcome::Failed),
+        failed: count(TestOutcome::Failed) + count(TestOutcome::Errored),
         skipped: count(TestOutcome::Skipped),
     }
 }
@@ -422,7 +421,9 @@ impl Owner {
                     name: bounded(&t.result.name),
                     outcome: match t.result.outcome {
                         TestOutcome::Passed => WireTestOutcome::Passed,
-                        TestOutcome::Failed => WireTestOutcome::Failed,
+                        // The frozen wire vocabulary has no `errored`: an
+                        // error is shown as a failure (Phase 3 026).
+                        TestOutcome::Failed | TestOutcome::Errored => WireTestOutcome::Failed,
                         TestOutcome::Skipped => WireTestOutcome::Skipped,
                     },
                     message: t.result.message.as_deref().map(bounded),
@@ -566,9 +567,12 @@ impl Owner {
         Ok(())
     }
 
-    /// What `tasksChanged` follows: discovery, tasks, runs and output sizes.
+    /// What `tasksChanged` followed before the core marked task changes
+    /// (PF-004); kept for the test that no change goes unmarked.
+    #[cfg(test)]
     pub(crate) fn tasks_fingerprint(&self) -> u64 {
-        let mut h = DefaultHasher::new();
+        use std::hash::Hasher as _;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
         self.discovery().hash(&mut h);
         for c in self.ide.task_configs() {
             c.id.0.hash(&mut h);
@@ -580,15 +584,6 @@ impl Owner {
             r.malformed.len().hash(&mut h);
         }
         h.finish()
-    }
-
-    /// After a poll: one `tasksChanged` when anything the panel shows moved.
-    pub(crate) fn report_task_changes(&mut self) {
-        let now = self.tasks_fingerprint();
-        if self.tasks_seen != now {
-            self.tasks_seen = now;
-            self.emit(crate::protocol::Event::TasksChanged);
-        }
     }
 }
 

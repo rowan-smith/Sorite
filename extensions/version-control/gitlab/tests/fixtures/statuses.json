@@ -1,0 +1,6 @@
+[
+  { "name": "build", "status": "success", "target_url": "https://gitlab.com/group/sub/proj/-/jobs/1", "description": null },
+  { "name": "test", "status": "failed", "target_url": "https://gitlab.com/group/sub/proj/-/jobs/2", "description": "exit code 1" },
+  { "name": "deploy", "status": "manual" },
+  { "name": "lint", "status": "running" }
+]

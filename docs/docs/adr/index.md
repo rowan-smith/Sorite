@@ -13,39 +13,104 @@ Each ADR records one significant decision: context, decision, alternatives, cons
 | Accepted | Approved by the owner |
 | Superseded | Replaced by a later ADR, which links back |
 
-No ADR is accepted yet. The MVP implements the proposed decisions so they can be evaluated against working code; changing one means writing a new ADR that supersedes it, not editing history.
+Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted, except those created after it that say "Proposed". The MVP implemented the proposed decisions so they can be evaluated against working code; changing one means writing a new ADR that supersedes it, not editing history.
 
 | ADR | Decision | Status |
 |---|---|---|
-| [0001](./0001-rust-workspace-boundaries.md) | Rust workspace with five library crates | Proposed |
-| [0002](./0002-ui-framework.md) | egui/eframe with a custom editor widget | Proposed |
-| [0003](./0003-text-storage.md) | Rope text storage with char offsets as the canonical unit | Proposed |
-| [0004](./0004-language-service-integration.md) | Tree-sitter for syntax, LSP for semantics, threads without an async runtime | Proposed |
-| [0005](./0005-extension-execution-model.md) | Declarative extensions now; out-of-process code later | Proposed |
-| [0006](./0006-profiles-and-service-lifecycle.md) | Profiles as defaults; lazy shared services with idle grace | Proposed |
-| [0007](./0007-workspace-trust.md) | Per-folder trust gating code execution | Proposed |
-| [0008](./0008-ai-boundary.md) | Separate AI crate, previewed user-initiated requests; core hosts AI through a trait (amended) | Proposed |
-| [0009](./0009-syntax-budgets.md) | 1 MiB syntax limit and per-keystroke parse budget | Proposed |
-| [0010](./0010-safe-document-persistence.md) | Pinned targets, bounded reads and content-checked atomic saves | Proposed |
-| [0011](./0011-trust-decisions-and-permission-epochs.md) | Nearest explicit trust decision, separate sharing permission, permission epochs | Proposed |
-| [0012](./0012-process-supervision.md) | `ide-process` supervisor owning process trees | Proposed |
-| [0013](./0013-bounded-transports.md) | Bounded LSP and AI transports | Proposed |
-| [0014](./0014-revision-safe-async-core.md) | Revision-safe asynchronous core | Proposed |
-| [0015](./0015-language-provider-contracts.md) | Versioned language provider contracts | Proposed |
-| [0016](./0016-shared-edit-transactions.md) | One transaction engine for user, language-server and AI edits | Proposed |
-| [0017](./0017-semantic-editor-features.md) | Semantic editor features over checked, negotiated LSP requests | Proposed |
-| [0018](./0018-tasks-and-terminal.md) | Supervised argv tasks with provider parsers, and a PTY terminal | Proposed |
-| [0019](./0019-rust-vertical-slice.md) | Static Cargo discovery, one rust-analyzer per Cargo workspace, artifacts from Cargo | Proposed |
-| [0020](./0020-dotnet-vertical-slice.md) | Static .NET discovery, SDK selection from disk, csharp-ls, TRX results | Proposed |
-| [0021](./0021-python-vertical-slice.md) | Python interpreters chosen by the user, Pyright, pytest JUnit results | Proposed |
-| [0022](./0022-debug-adapter-client.md) | A UI-free DAP client crate with suspend generations | Proposed |
-| [0023](./0023-predictive-debugging.md) | Deterministic predictive debugging per language provider | Proposed |
-| [0024](./0024-ai-adapters-and-context-engine.md) | Provider adapters, typed streams and a shared context engine | Proposed |
-| [0025](./0025-ai-editor-workflows.md) | Previewed AI requests, strict edit proposals and a scoped inline opt-in | Proposed |
-| [0026](./0026-ai-tools-and-agent.md) | Typed AI tools, a bounded agent and debugger assistance | Proposed |
+| [0001](./0001-rust-workspace-boundaries.md) | Rust workspace with five library crates | Accepted 2026-12-10 |
+| [0002](./0002-ui-framework.md) | egui/eframe with a custom editor widget | Accepted 2026-12-10 as amended by 0029 and 0044 |
+| [0003](./0003-text-storage.md) | Rope text storage with char offsets as the canonical unit | Accepted 2026-12-10 |
+| [0004](./0004-language-service-integration.md) | Tree-sitter for syntax, LSP for semantics, threads without an async runtime | Accepted 2026-12-10 |
+| [0005](./0005-extension-execution-model.md) | Declarative extensions now; out-of-process code later | Accepted 2026-12-10 (declarative part; runtime superseded by 0055) |
+| [0006](./0006-profiles-and-service-lifecycle.md) | Profiles as defaults; lazy shared services with idle grace | Accepted 2026-12-10 |
+| [0007](./0007-workspace-trust.md) | Per-folder trust gating code execution | Accepted 2026-12-10 |
+| [0008](./0008-ai-boundary.md) | Separate AI crate, previewed user-initiated requests; core hosts AI through a trait (amended) | Accepted 2026-12-10 |
+| [0009](./0009-syntax-budgets.md) | 1 MiB syntax limit and per-keystroke parse budget | Accepted 2026-12-10 |
+| [0010](./0010-safe-document-persistence.md) | Pinned targets, bounded reads and content-checked atomic saves | Accepted 2026-12-10 |
+| [0011](./0011-trust-decisions-and-permission-epochs.md) | Nearest explicit trust decision, separate sharing permission, permission epochs | Accepted 2026-12-10 |
+| [0012](./0012-process-supervision.md) | `ide-process` supervisor owning process trees | Accepted 2026-12-10 |
+| [0013](./0013-bounded-transports.md) | Bounded LSP and AI transports | Accepted 2026-12-10 |
+| [0014](./0014-revision-safe-async-core.md) | Revision-safe asynchronous core | Accepted 2026-12-10 |
+| [0015](./0015-language-provider-contracts.md) | Versioned language provider contracts | Accepted 2026-12-10 |
+| [0016](./0016-shared-edit-transactions.md) | One transaction engine for user, language-server and AI edits | Accepted 2026-12-10 |
+| [0017](./0017-semantic-editor-features.md) | Semantic editor features over checked, negotiated LSP requests | Accepted 2026-12-10 |
+| [0018](./0018-tasks-and-terminal.md) | Supervised argv tasks with provider parsers, and a PTY terminal | Accepted 2026-12-10 |
+| [0019](./0019-rust-vertical-slice.md) | Static Cargo discovery, one rust-analyzer per Cargo workspace, artifacts from Cargo | Accepted 2026-12-10 |
+| [0020](./0020-dotnet-vertical-slice.md) | Static .NET discovery, SDK selection from disk, csharp-ls, TRX results | Accepted 2026-12-10 |
+| [0021](./0021-python-vertical-slice.md) | Python interpreters chosen by the user, Pyright, pytest JUnit results | Accepted 2026-12-10 |
+| [0022](./0022-debug-adapter-client.md) | A UI-free DAP client crate with suspend generations | Accepted 2026-12-10 |
+| [0023](./0023-predictive-debugging.md) | Deterministic predictive debugging per language provider | Accepted 2026-12-10 |
+| [0024](./0024-ai-adapters-and-context-engine.md) | Provider adapters, typed streams and a shared context engine | Accepted 2026-12-10 |
+| [0025](./0025-ai-editor-workflows.md) | Previewed AI requests, strict edit proposals and a scoped inline opt-in | Accepted 2026-12-10 |
+| [0026](./0026-ai-tools-and-agent.md) | Typed AI tools, a bounded agent and debugger assistance | Accepted 2026-12-10 |
 | [0027](./0027-webview-frontend-candidate.md) | Tauri 2, React and CodeMirror 6 frontend over the Rust core (incremental migration; egui stays default until 014) | Accepted |
 | [0028](./0028-rendering-runtime-independence.md) | Rendering runtime independence; Wry as the WebView runtime, Servo deferred | Accepted |
-| [0029](./0029-frontend-roles-after-phase-2-5h.md) | Frontend roles after Phase 2.5H: WebView is the default frontend, egui a lightweight fallback | Accepted |
+| [0029](./0029-frontend-roles-after-phase-2-5h.md) | Frontend roles after Phase 2.5H: WebView is the default frontend, egui a lightweight fallback | Accepted; superseded in part by 0044 |
+| [0030](./0030-multi-root-workspaces.md) | Multi-root workspaces: ordered roots, one owner per path, per-root authority | Accepted 2026-12-10 |
+| [0031](./0031-shared-watcher-and-ignore-service.md) | One file watcher and one ignore service for every consumer | Accepted 2026-12-10 |
+| [0032](./0032-local-history-and-resource-transactions.md) | Local history and checked resource transactions | Accepted 2026-12-10 |
+| [0033](./0033-capability-and-command-contracts.md) | Versioned capability contracts and one command path | Accepted 2026-12-10 |
+| [0034](./0034-provider-neutral-version-control.md) | Provider-neutral version control with Git as the first provider | Accepted 2026-12-10 |
+| [0035](./0035-git-provider-cli-and-read-policy.md) | Git provider: the user's Git for status, in-process reads, no repository code on read | Accepted 2026-12-10 |
+| [0036](./0036-shared-diff-and-git-staging.md) | Diffs computed once in the shared layer; Git staging as a provider action on previewed content | Accepted 2026-12-10 |
+| [0037](./0037-shared-vcs-operation-framework.md) | Version control operations declared by providers, planned and enforced by the core; Git operations as argument vectors | Accepted 2026-12-10 |
+| [0038](./0038-shared-history-and-annotations.md) | History and annotations paged by the core for every provider; commit graph lanes supplied by the provider | Accepted 2026-12-10 |
+| [0039](./0039-shared-conflicts-merge-submodules-worktrees.md) | One shared three-way merge editor for every provider; Git submodules and worktrees stay Git operations | Accepted 2026-12-10 |
+| [0040](./0040-docked-views-and-workspace-layout.md) | Views in three docks by a page-side model; layout stored by the core per workspace | Accepted 2026-12-10 |
+| [0041](./0041-advanced-semantic-intelligence.md) | Advanced language features stay server-backed, revision-bound and reviewed | Accepted 2026-12-10 |
+| [0042](./0042-ecosystem-language-crates.md) | Language ecosystems move into their own crates, statically linked | Accepted 2026-12-10 |
+| [0043](./0043-supporting-files-in-the-core.md) | Supporting files are understood in the core, without servers | Accepted 2026-12-10 |
+| [0044](./0044-native-workbench-and-editor.md) | Native workbench (egui first) and host-independent editor, with WebViews on demand | Accepted in direction with amendments 2026-12-10; migration approved as a coordinated parallel track at the 013E checkpoint |
+| [0045](./0045-initial-renderer-and-caret.md) | Native application: glow on Linux, wgpu on Windows and macOS; mesh presenter, retained surface as reference; caret steady in software | Accepted provisionally 2026-12-11 (checkpoint A; until hardware verification) |
+| [0050](./0050-platform-contracts-crate.md) | One leaf crate (`ide-contracts`) for shared platform contract types | Accepted 2026-12-10 with clarifications |
+| [0051](./0051-contribution-registries.md) | Typed contribution registries with first-party registration | Accepted 2026-12-10 with clarifications |
+| [0052](./0052-core-invalidation-events.md) | The core emits typed, content-free invalidation events | Accepted 2026-12-10 with clarifications |
+| [0053](./0053-caller-identity-and-access-classes.md) | Caller identity and one access classification | Accepted 2026-12-10 with clarifications |
+| [0054](./0054-subsystem-ownership.md) | Subsystems own their state inside `ide-core`; no crate split | Accepted 2026-12-10 with clarifications |
+| [0055](./0055-extension-platform.md) | Extension platform: tiers, manifest format 4, activation, permissions; runtime undecided | Accepted 2026-12-10 |
+| [0056](./0056-ai-platform-and-interoperability.md) | AI as a platform capability; interoperability as a requirement, protocol undecided | Accepted 2026-12-10 |
+| [0057](./0057-execution-targets-and-remote-boundaries.md) | Execution targets and boundaries that keep remote development possible | Accepted 2026-12-10 |
+| [0058](./0058-unified-proposals.md) | One plain-data proposal model for text and file changes | Accepted 2026-12-10 with clarifications |
+| [0059](./0059-shared-toolchain-discovery.md) | One shared toolchain discovery service, probes as data | Accepted 2026-12-10 |
+| [0060](./0060-requirement-roles-and-resolution.md) | Requirement roles and pure resolution | Accepted 2026-12-10 |
+| [0061](./0061-managed-tool-installations.md) | Managed tool installations: catalogue, verification, consent | Accepted 2026-12-10 |
+| [0062](./0062-unified-ui-reference-and-progressive-delivery.md) | Unified UI: the owner's specification and prototype replace the Architect values; built progressively on the native workbench; Phase 5 becomes polish | Accepted 2026-12-11 (UI-008 checkpoint) |
+| [0063](./0063-run-configurations.md) | Run configurations owned by the core, stored shared, private and secret | Accepted 2026-12-11 with amendments |
+| [0064](./0064-unsafe-rust-exception-policy.md) | Unsafe Rust only as narrow, registered, CI-enforced exceptions | Accepted 2026-12-11 with amendments |
+| [0065](./0065-appearance-packs-and-semantic-icons.md) | Declarative appearance packs with semantic icon classification | Accepted 2026-12-11 with conditions |
+| [0066](./0066-debug-adapter-transports-and-child-sessions.md) | Debug adapters as loopback servers, through language servers, and their child sessions | Accepted 2026-12-11 with amendments |
+| [0067](./0067-services-contribution-contracts.md) | Services contribution contracts: lazy resource trees, actions, details, streams, metrics | Accepted 2026-12-11 with amendments |
+| [0068](./0068-service-connections-and-privileged-service-permissions.md) | Service connections and effect-based service permissions (Inspect, Operate, Destroy, Execute) | Accepted 2026-12-11 with amendments |
+| [0069](./0069-hosting-first-party-executable-providers.md) | Interim hosting of a first-party executable provider before a runtime exists | Accepted 2026-12-11 with amendments (interim; no runtime selected) |
+| [0070](./0070-extension-metadata-classification-and-discovery.md) | Extension metadata (manifest format 5), provenance-derived trust and one query model | Accepted 2026-12-11 with amendments |
+| [0071](./0071-first-party-functionality-as-bundled-extensions.md) | First-party functionality as bundled extensions; the core owns shared infrastructure | Accepted 2026-12-11 with amendments |
+| [0072](./0072-extension-deactivation-enablement-and-resource-attribution.md) | Genuine deactivation, enablement scopes and honest resource attribution | Accepted 2026-12-11 with amendments |
+| [0073](./0073-editor-decoration-providers-and-nesting-colour-roles.md) | Editor decoration providers (contract version 2) and nesting colour roles | Accepted 2026-12-11 with clarifications |
+| [0074](./0074-declarative-extension-settings.md) | Declarative extension settings: values, groups, richer controls and navigation | Accepted 2026-12-11 with clarifications |
+| [0075](./0075-listing-providers.md) | Listing providers for tool-made views of source files | Accepted |
+| [0076](./0076-bounded-agent-sessions.md) | Bounded agent sessions for IDE operation | Accepted in principle 2026-12-12; formal acceptance at AG-006 |
+| [0077](./0077-controlled-agentic-debugging.md) | Controlled agentic debugging (replacement for the AI debugger-control exclusion) | Direction accepted in principle 2026-12-12; not in force before AG-006 |
+| [0078](./0078-extension-source-layout.md) | Source layout for first-party extensions | Accepted 2026-12-12 |
+| [0079](./0079-test-providers.md) | Test providers and the shared test explorer | Proposed |
+| [0080](./0080-workbench-tab-types-and-generic-surface-contributions.md) | Workspace tab types and generic workbench surface contributions | Accepted in principle 2026-12-12; formal at AW-010 |
+| [0081](./0081-conversations-agent-runs-and-execution-authority.md) | Conversations, agent runs and execution authority | Accepted in principle 2026-12-12; formal at AW-010 |
+| [0082](./0082-sorite-ai-bundled-extension.md) | Sorite AI as a bundled first-party extension | Accepted in principle 2026-12-12; formal at AW-010 |
+| [0083](./0083-coverage-and-continuous-testing.md) | Coverage through ecosystem tools, and opt-in continuous testing | Proposed |
+| [0084](./0084-preview-host-arrangement-per-platform.md) | Preview host arrangement per platform | Proposed (NF-021) |
+| [0085](./0085-dependency-graphs.md) | Dependency graphs with labelled facts, resolved only on request | Proposed |
+| [0086](./0086-package-operations.md) | Package operations planned by providers, run with consent, changes previewed in a copy | Accepted with amendments |
+| [0087](./0087-resource-monitor.md) | Resource monitor attributes process trees to their owners and samples only while shown | Accepted (with amendments) |
+| [0088](./0088-profiling.md) | Profiles through each ecosystem's profiler, read and kept privately by the core | Accepted 2026-12-15 |
+| [0089](./0089-http-client-documentation.md) | An HTTP client that sends only what the person asks, and a documentation viewer that runs nothing | Accepted 2026-12-15 (final after two reviews) |
+| [0090](./0090-welcome-recent-projects-templates.md) | Recent projects shared by windows, file-only project templates, and context menus from the command registry | Accepted with amendments 2026-12-15 |
+| [0091](./0091-credential-store.md) | One credential service over the operating system's store | Accepted with amendments 2026-12-16 |
+| [0092](./0092-ai-adapter-isolation-and-workflows.md) | AI adapters on their own threads; core-run workflows and checked tool schemas | Accepted with amendments 2026-12-16 |
+| [0093](./0093-out-of-process-ai-adapter-host.md) | An out-of-process host for production AI adapters (proposal; no implementation, no protocol selected) | Proposed 2026-12-16 |
+| [0094](./0094-hosted-git-services.md) | Hosted Git services (GitHub, GitLab) as a layer above version control providers; comments only, previewed | Accepted with decisions 2026-12-16 |
+| [0095](./0095-in-process-language-analysers.md) | In-process language analysers for trusted bundled extensions (analysis provider role, host-owned worker, budgets, LSP precedence) | Accepted with amendments 2026-12-16 |
+| [0096](./0096-embedded-languages.md) | Embedded languages: regions from annotations, semantic facts and host rules; virtual documents and source mappings | Accepted with amendments 2026-12-16 |
+| [0097](./0097-distribution-and-first-launch.md) | Preview distribution, build identity, settings folder migration and first launch | Accepted with decisions 2026-12-16 |
+| [0098](./0098-verification-policy-and-frontend-roles.md) | Verification policy and frontend roles (standing owner decisions) | Accepted 2026-12-17 |
 
 ## Template
 

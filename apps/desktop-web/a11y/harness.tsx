@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "../src/workbench/App";
 import { MemoryTransport, type Handlers } from "../src/bridge/memory";
 import { auditAccessibility } from "../src/perf/a11y";
+import { localCommand } from "../src/workbench/commandModel";
 
 const state = { revision: "1", lenUtf16: 13, dirty: false, selection: [0, 0] as [number, number], secondary: [] };
 const commands = [
@@ -18,9 +19,9 @@ const commands = [
 const handlers = {
   hello: () => ({
     protocol: 1,
-    capabilities: ["documents", "syntaxSpans", "commands", "workbenchState", "explorer", "fileOps", "searchFiles", "quickOpen", "debugger", "tasks", "terminal", "ai", "extensions", "permissions", "diagnostics"],
+    capabilities: ["documents", "syntaxSpans", "commands", "workbenchState", "explorer", "fileOps", "searchFiles", "quickOpen", "debugger", "tasks", "terminal", "ai", "extensions", "permissions", "diagnostics", "presentation"],
     generation: "g1",
-    workspace: { name: "ws", trusted: false, sharing: true },
+    workspace: { name: "ws", trusted: false, sharing: true, roots: [{ id: "r1", label: "ws", name: "ws", trusted: false, sharing: true }], definition: null, pending: false },
     notices: [],
     initialFile: "main.rs",
     perfStartup: false,
@@ -32,11 +33,50 @@ const handlers = {
     perfWorkload: null,
     diag: [],
     engine: { sandbox: "notApplicable", renderer: { software: false, reason: "", probe: false } },
+    contract: null,
+    contracts: [],
   }),
   list_commands: () =>
-    commands.map(([id, title, shortcut]) => ({ id, title, chord: null, shortcut, extension: null, core: false })),
+    commands.map(([id, title, shortcut]) => ({ ...localCommand(id, title), shortcut })),
+  // PF-010: the built-in views plus a test-only contributed tree.
+  presentation: () => ({
+    views: [
+      ...[
+        ["explorer", "Explorer", "left"],
+        ["search", "Search", "left"],
+        ["debug", "Run and Debug", "left"],
+        ["history", "Local History", "left"],
+        ["outline", "Outline", "left"],
+        ["toolchains", "Development Environment", "left"],
+        ["ai", "AI", "right"],
+        ["preview", "Markdown Preview", "right"],
+        ["problems", "Problems", "bottom"],
+        ["locations", "References", "bottom"],
+        ["tasks", "Tasks", "bottom"],
+        ["terminal", "Terminal", "bottom"],
+        ["output", "Output", "bottom"],
+      ].map(([id, title, dock]) => ({ id, title, icon: id, dock, requiresWorkspace: false, capabilities: [], kind: "builtIn", attribution: "built-in" })),
+      { id: "acme.views/items", title: "Acme Items", icon: "list-tree", dock: "bottom", requiresWorkspace: false, capabilities: [], kind: "tree", attribution: "extension acme.views" },
+    ],
+    activities: [],
+    status: [],
+  }),
+  view_data_request: () => ({
+    state: "ready",
+    page: {
+      rows: [
+        { id: "a", label: "<b>Alpha</b>", cells: [{ kind: "badge", value: "2" }], actions: [], children: [{ id: "a1", label: "One", cells: [], actions: [], children: [] }] },
+        { id: "b", label: "Beta", cells: [], actions: [{ title: "Open", command: "go.quickOpen", args: null }], children: [] },
+      ],
+      next: "2",
+      truncated: true,
+      attribution: "extension acme.views",
+    },
+  }),
+  view_data: () => ({ state: "idle" }),
+  view_data_release: () => null,
   workbench_state: () => ({
-    layout: { sidebarVisible: true, sidebarWidth: 260, panelVisible: true, panelHeight: 180, activity: "explorer" },
+    layout: { sidebarVisible: true, sidebarWidth: 260, panelVisible: true, panelHeight: 180, activity: "explorer", rightVisible: false, rightWidth: 320, rightActivity: "ai", panelActivity: "problems", docks: {}, order: [], zen: false },
     recent: [],
     editor: { autoIndent: true, autoClose: true, autoCompletion: true, completionDelayMs: 100, indentGuides: true, rainbowBrackets: false },
   }),
@@ -55,7 +95,7 @@ const handlers = {
     folder: "/home/user/.config/sorite/extensions",
     profile: "Generic",
     items: [
-      { id: "axiom.rust", name: "Rust", version: "0.3.0", bundled: true, state: { state: "enabled" } },
+      { id: "sorite.rust", name: "Rust", version: "0.3.0", bundled: true, state: { state: "enabled" } },
       { id: "me.hello", name: "Hello", version: "1.0.0", bundled: false, state: { state: "waiting", reason: "needs me.base" } },
       { id: "me.broken", name: "Broken", version: "", bundled: false, state: { state: "broken", reason: "invalid manifest" } },
     ],

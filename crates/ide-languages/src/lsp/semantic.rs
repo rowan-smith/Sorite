@@ -14,11 +14,13 @@ use lsp_types::{
     CodeAction, CodeActionContext, CodeActionOrCommand, CodeActionParams,
     CodeActionProviderCapability, CodeActionTriggerKind, CompletionContext, CompletionItem,
     CompletionParams, CompletionResponse, CompletionTriggerKind, Diagnostic,
-    DocumentFormattingParams, FormattingOptions, GotoDefinitionParams, GotoDefinitionResponse,
-    Hover, HoverParams, HoverProviderCapability, Location, OneOf, Position, PrepareRenameResponse,
-    Range, ReferenceContext, ReferenceParams, RenameParams, ServerCapabilities, SignatureHelp,
-    SignatureHelpContext, SignatureHelpParams, SignatureHelpTriggerKind, TextDocumentIdentifier,
-    TextDocumentPositionParams, TextEdit, Uri, WorkspaceEdit,
+    DocumentFormattingParams, DocumentHighlight, DocumentHighlightKind, DocumentHighlightParams,
+    DocumentSymbol, DocumentSymbolParams, DocumentSymbolResponse, FormattingOptions,
+    GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverParams, HoverProviderCapability,
+    Location, OneOf, Position, PrepareRenameResponse, Range, ReferenceContext, ReferenceParams,
+    RenameParams, ServerCapabilities, SignatureHelp, SignatureHelpContext, SignatureHelpParams,
+    SignatureHelpTriggerKind, TextDocumentIdentifier, TextDocumentPositionParams, TextEdit, Uri,
+    WorkspaceEdit, WorkspaceSymbolParams, WorkspaceSymbolResponse,
 };
 use serde_json::Value;
 
@@ -29,6 +31,26 @@ pub const MAX_COMPLETION_ITEMS: usize = 2_000;
 pub const MAX_LOCATIONS: usize = 5_000;
 /// Most code actions kept from one answer.
 pub const MAX_CODE_ACTIONS: usize = 200;
+/// Most symbols kept from one workspace symbol answer.
+pub const MAX_WORKSPACE_SYMBOLS: usize = 2_000;
+/// Longest workspace symbol query sent to a server, in bytes.
+pub const MAX_SYMBOL_QUERY: usize = 256;
+/// Most outline symbols kept from one document symbol answer.
+pub const MAX_OUTLINE_SYMBOLS: usize = 5_000;
+/// Deepest outline nesting kept (deeper children are dropped).
+pub const MAX_OUTLINE_DEPTH: usize = 32;
+/// Most occurrences kept from one document highlight answer.
+pub const MAX_HIGHLIGHTS: usize = 5_000;
+/// Folding ranges kept from one answer.
+pub const MAX_FOLDING_RANGES: usize = 5_000;
+/// Inlay hints kept from one answer (they are asked for the visible lines).
+pub const MAX_INLAY_HINTS: usize = 2_000;
+/// Code lenses kept from one answer.
+pub const MAX_CODE_LENSES: usize = 1_000;
+/// Semantic token data kept (five numbers per token).
+pub const MAX_SEMANTIC_TOKEN_DATA: usize = 5 * 200_000;
+/// Longest inlay hint label kept, in chars.
+pub const MAX_INLAY_LABEL: usize = 120;
 /// Most edits accepted from a formatting answer.
 pub const MAX_FORMAT_EDITS: usize = 50_000;
 
@@ -47,7 +69,43 @@ pub enum SemanticOp {
     Rename,
     CodeActions,
     CodeActionResolve,
+    /// `workspace/symbol`: not about one document; sent to each running
+    /// server of the workspace.
+    WorkspaceSymbols,
+    /// `textDocument/documentSymbol`: the outline of one document.
+    DocumentSymbols,
+    /// `textDocument/documentHighlight`: occurrences of the symbol at a
+    /// position in the same document.
+    DocumentHighlight,
+    /// `textDocument/foldingRange`: the server's foldable regions.
+    FoldingRanges,
+    /// `textDocument/inlayHint`: hints (types, parameter names) for a range.
+    InlayHints,
+    /// `textDocument/semanticTokens/full`.
+    SemanticTokens,
+    /// `textDocument/semanticTokens/full/delta`: changes since a result.
+    SemanticTokensDelta,
+    /// `textDocument/implementation`.
+    Implementation,
+    /// `textDocument/prepareCallHierarchy`, then incoming or outgoing calls.
+    PrepareCallHierarchy,
+    IncomingCalls,
+    OutgoingCalls,
+    /// `textDocument/prepareTypeHierarchy`, then supertypes or subtypes.
+    PrepareTypeHierarchy,
+    Supertypes,
+    Subtypes,
+    /// `textDocument/rangeFormatting`.
+    RangeFormatting,
+    /// `textDocument/codeLens`, then `codeLens/resolve` for lenses that
+    /// arrive without a command.
+    CodeLens,
+    CodeLensResolve,
 }
+
+/// `typeHierarchyProvider` is not a field of `ServerCapabilities` in the
+/// LSP types used here; the manager records it under this experimental key.
+pub const TYPE_HIERARCHY_KEY: &str = "sorite.typeHierarchyProvider";
 
 impl SemanticOp {
     pub fn method(self) -> &'static str {
@@ -59,10 +117,27 @@ impl SemanticOp {
             SemanticOp::Definition => "textDocument/definition",
             SemanticOp::References => "textDocument/references",
             SemanticOp::Formatting => "textDocument/formatting",
+            SemanticOp::RangeFormatting => "textDocument/rangeFormatting",
             SemanticOp::PrepareRename => "textDocument/prepareRename",
             SemanticOp::Rename => "textDocument/rename",
             SemanticOp::CodeActions => "textDocument/codeAction",
             SemanticOp::CodeActionResolve => "codeAction/resolve",
+            SemanticOp::WorkspaceSymbols => "workspace/symbol",
+            SemanticOp::DocumentSymbols => "textDocument/documentSymbol",
+            SemanticOp::DocumentHighlight => "textDocument/documentHighlight",
+            SemanticOp::FoldingRanges => "textDocument/foldingRange",
+            SemanticOp::InlayHints => "textDocument/inlayHint",
+            SemanticOp::SemanticTokens => "textDocument/semanticTokens/full",
+            SemanticOp::SemanticTokensDelta => "textDocument/semanticTokens/full/delta",
+            SemanticOp::Implementation => "textDocument/implementation",
+            SemanticOp::PrepareCallHierarchy => "textDocument/prepareCallHierarchy",
+            SemanticOp::IncomingCalls => "callHierarchy/incomingCalls",
+            SemanticOp::OutgoingCalls => "callHierarchy/outgoingCalls",
+            SemanticOp::PrepareTypeHierarchy => "textDocument/prepareTypeHierarchy",
+            SemanticOp::Supertypes => "typeHierarchy/supertypes",
+            SemanticOp::Subtypes => "typeHierarchy/subtypes",
+            SemanticOp::CodeLens => "textDocument/codeLens",
+            SemanticOp::CodeLensResolve => "codeLens/resolve",
         }
     }
 
@@ -76,10 +151,25 @@ impl SemanticOp {
             SemanticOp::Definition => "go to definition",
             SemanticOp::References => "find references",
             SemanticOp::Formatting => "formatting",
+            SemanticOp::RangeFormatting => "selection formatting",
             SemanticOp::PrepareRename => "rename",
             SemanticOp::Rename => "rename",
             SemanticOp::CodeActions => "code actions",
             SemanticOp::CodeActionResolve => "code action details",
+            SemanticOp::WorkspaceSymbols => "workspace symbols",
+            SemanticOp::DocumentSymbols => "outline",
+            SemanticOp::DocumentHighlight => "occurrences",
+            SemanticOp::FoldingRanges => "folding",
+            SemanticOp::InlayHints => "inlay hints",
+            SemanticOp::SemanticTokens | SemanticOp::SemanticTokensDelta => "semantic highlighting",
+            SemanticOp::Implementation => "go to implementations",
+            SemanticOp::PrepareCallHierarchy
+            | SemanticOp::IncomingCalls
+            | SemanticOp::OutgoingCalls => "call hierarchy",
+            SemanticOp::PrepareTypeHierarchy | SemanticOp::Supertypes | SemanticOp::Subtypes => {
+                "type hierarchy"
+            }
+            SemanticOp::CodeLens | SemanticOp::CodeLensResolve => "code lenses",
         }
     }
 
@@ -102,7 +192,13 @@ impl SemanticOp {
             SemanticOp::SignatureHelp => caps.signature_help_provider.is_some(),
             SemanticOp::Definition => one_of(&caps.definition_provider),
             SemanticOp::References => one_of(&caps.references_provider),
+            SemanticOp::CodeLens => caps.code_lens_provider.is_some(),
+            SemanticOp::CodeLensResolve => caps
+                .code_lens_provider
+                .as_ref()
+                .is_some_and(|c| c.resolve_provider == Some(true)),
             SemanticOp::Formatting => one_of(&caps.document_formatting_provider),
+            SemanticOp::RangeFormatting => one_of(&caps.document_range_formatting_provider),
             SemanticOp::Rename => one_of(&caps.rename_provider),
             SemanticOp::PrepareRename => matches!(
                 &caps.rename_provider,
@@ -120,8 +216,120 @@ impl SemanticOp {
                 Some(CodeActionProviderCapability::Options(options))
                     if options.resolve_provider == Some(true)
             ),
+            SemanticOp::WorkspaceSymbols => one_of(&caps.workspace_symbol_provider),
+            SemanticOp::DocumentSymbols => one_of(&caps.document_symbol_provider),
+            SemanticOp::DocumentHighlight => one_of(&caps.document_highlight_provider),
+            SemanticOp::FoldingRanges => !matches!(
+                caps.folding_range_provider,
+                None | Some(lsp_types::FoldingRangeProviderCapability::Simple(false))
+            ),
+            SemanticOp::InlayHints => one_of(&caps.inlay_hint_provider),
+            SemanticOp::SemanticTokens => token_options(caps).is_some_and(|o| {
+                matches!(
+                    o.full,
+                    Some(lsp_types::SemanticTokensFullOptions::Bool(true))
+                        | Some(lsp_types::SemanticTokensFullOptions::Delta { .. })
+                )
+            }),
+            SemanticOp::Implementation => !matches!(
+                caps.implementation_provider,
+                None | Some(lsp_types::ImplementationProviderCapability::Simple(false))
+            ),
+            SemanticOp::PrepareCallHierarchy
+            | SemanticOp::IncomingCalls
+            | SemanticOp::OutgoingCalls => !matches!(
+                caps.call_hierarchy_provider,
+                None | Some(lsp_types::CallHierarchyServerCapability::Simple(false))
+            ),
+            SemanticOp::PrepareTypeHierarchy | SemanticOp::Supertypes | SemanticOp::Subtypes => {
+                caps.experimental
+                    .as_ref()
+                    .is_some_and(|e| e.get(TYPE_HIERARCHY_KEY) == Some(&Value::Bool(true)))
+            }
+            SemanticOp::SemanticTokensDelta => token_options(caps).is_some_and(|o| {
+                matches!(
+                    o.full,
+                    Some(lsp_types::SemanticTokensFullOptions::Delta { delta: Some(true) })
+                )
+            }),
         }
     }
+}
+
+fn token_options(caps: &ServerCapabilities) -> Option<&lsp_types::SemanticTokensOptions> {
+    match caps.semantic_tokens_provider.as_ref()? {
+        lsp_types::SemanticTokensServerCapabilities::SemanticTokensOptions(o) => Some(o),
+        lsp_types::SemanticTokensServerCapabilities::SemanticTokensRegistrationOptions(o) => {
+            Some(&o.semantic_tokens_options)
+        }
+    }
+}
+
+/// The locations argument of a lens command (`[uri, position, locations]`).
+pub fn command_locations(command: &lsp_types::Command) -> Option<Vec<Location>> {
+    let value = command.arguments.as_ref()?.get(2)?;
+    serde_json::from_value(value.clone()).ok()
+}
+
+/// The server's token type and modifier names (the legend that token
+/// numbers index), if it offers semantic tokens.
+pub fn token_legend(caps: &ServerCapabilities) -> Option<(Vec<String>, Vec<String>)> {
+    let legend = &token_options(caps)?.legend;
+    Some((
+        legend
+            .token_types
+            .iter()
+            .map(|t| t.as_str().to_owned())
+            .collect(),
+        legend
+            .token_modifiers
+            .iter()
+            .map(|m| m.as_str().to_owned())
+            .collect(),
+    ))
+}
+
+/// Apply a semantic tokens delta to `data`. Refused (the caller asks for
+/// the whole set again) when an edit is out of range or overlaps another.
+pub fn apply_token_edits(
+    data: &mut Vec<u32>,
+    mut edits: Vec<lsp_types::SemanticTokensEdit>,
+) -> Result<(), String> {
+    edits.sort_by_key(|e| e.start);
+    let mut end = 0usize;
+    for e in &edits {
+        let (start, delete) = (e.start as usize, e.delete_count as usize);
+        if start < end || start + delete > data.len() {
+            return Err("a semantic tokens edit is out of range".into());
+        }
+        end = start + delete;
+    }
+    let inserted: usize = edits
+        .iter()
+        .map(|e| e.data.as_ref().map_or(0, Vec::len) * 5)
+        .sum();
+    if data.len() + inserted > MAX_SEMANTIC_TOKEN_DATA {
+        return Err("too many semantic tokens".into());
+    }
+    for e in edits.into_iter().rev() {
+        let flat: Vec<u32> = e
+            .data
+            .unwrap_or_default()
+            .into_iter()
+            .flat_map(|t| {
+                [
+                    t.delta_line,
+                    t.delta_start,
+                    t.length,
+                    t.token_type,
+                    t.token_modifiers_bitset,
+                ]
+            })
+            .collect();
+        let start = e.start as usize;
+        data.splice(start..start + e.delete_count as usize, flat);
+    }
+    Ok(())
 }
 
 /// How completion was started.
@@ -162,6 +370,11 @@ pub enum SemanticRequest {
         tab_size: u32,
         insert_spaces: bool,
     },
+    RangeFormatting {
+        range: Range,
+        tab_size: u32,
+        insert_spaces: bool,
+    },
     PrepareRename {
         position: Position,
     },
@@ -172,8 +385,43 @@ pub enum SemanticRequest {
     CodeActions {
         range: Range,
         diagnostics: Vec<Diagnostic>,
+        /// Kinds asked for (`None`: every kind). Servers may ignore it,
+        /// so callers filter the answer too.
+        only: Option<Vec<String>>,
     },
     CodeActionResolve(Box<CodeAction>),
+    /// Symbols matching `query` anywhere the server knows (its project and,
+    /// for some servers, dependencies). The document is ignored.
+    WorkspaceSymbols {
+        query: String,
+    },
+    DocumentSymbols,
+    DocumentHighlight {
+        position: Position,
+    },
+    FoldingRanges,
+    InlayHints {
+        range: Range,
+    },
+    SemanticTokens,
+    SemanticTokensDelta {
+        previous: String,
+    },
+    Implementation {
+        position: Position,
+    },
+    PrepareCallHierarchy {
+        position: Position,
+    },
+    IncomingCalls(Box<lsp_types::CallHierarchyItem>),
+    OutgoingCalls(Box<lsp_types::CallHierarchyItem>),
+    PrepareTypeHierarchy {
+        position: Position,
+    },
+    Supertypes(Box<lsp_types::TypeHierarchyItem>),
+    Subtypes(Box<lsp_types::TypeHierarchyItem>),
+    CodeLens,
+    CodeLensResolve(Box<lsp_types::CodeLens>),
 }
 
 impl SemanticRequest {
@@ -186,10 +434,27 @@ impl SemanticRequest {
             SemanticRequest::Definition { .. } => SemanticOp::Definition,
             SemanticRequest::References { .. } => SemanticOp::References,
             SemanticRequest::Formatting { .. } => SemanticOp::Formatting,
+            SemanticRequest::RangeFormatting { .. } => SemanticOp::RangeFormatting,
             SemanticRequest::PrepareRename { .. } => SemanticOp::PrepareRename,
             SemanticRequest::Rename { .. } => SemanticOp::Rename,
             SemanticRequest::CodeActions { .. } => SemanticOp::CodeActions,
             SemanticRequest::CodeActionResolve(_) => SemanticOp::CodeActionResolve,
+            SemanticRequest::WorkspaceSymbols { .. } => SemanticOp::WorkspaceSymbols,
+            SemanticRequest::DocumentSymbols => SemanticOp::DocumentSymbols,
+            SemanticRequest::DocumentHighlight { .. } => SemanticOp::DocumentHighlight,
+            SemanticRequest::FoldingRanges => SemanticOp::FoldingRanges,
+            SemanticRequest::InlayHints { .. } => SemanticOp::InlayHints,
+            SemanticRequest::SemanticTokens => SemanticOp::SemanticTokens,
+            SemanticRequest::SemanticTokensDelta { .. } => SemanticOp::SemanticTokensDelta,
+            SemanticRequest::Implementation { .. } => SemanticOp::Implementation,
+            SemanticRequest::PrepareCallHierarchy { .. } => SemanticOp::PrepareCallHierarchy,
+            SemanticRequest::IncomingCalls(_) => SemanticOp::IncomingCalls,
+            SemanticRequest::OutgoingCalls(_) => SemanticOp::OutgoingCalls,
+            SemanticRequest::PrepareTypeHierarchy { .. } => SemanticOp::PrepareTypeHierarchy,
+            SemanticRequest::Supertypes(_) => SemanticOp::Supertypes,
+            SemanticRequest::Subtypes(_) => SemanticOp::Subtypes,
+            SemanticRequest::CodeLens => SemanticOp::CodeLens,
+            SemanticRequest::CodeLensResolve(_) => SemanticOp::CodeLensResolve,
         }
     }
 
@@ -275,26 +540,150 @@ impl SemanticRequest {
                 },
                 work_done_progress_params: Default::default(),
             }),
+            SemanticRequest::RangeFormatting {
+                range,
+                tab_size,
+                insert_spaces,
+            } => serde_json::to_value(lsp_types::DocumentRangeFormattingParams {
+                text_document: document(),
+                range: *range,
+                options: FormattingOptions {
+                    tab_size: *tab_size,
+                    insert_spaces: *insert_spaces,
+                    ..Default::default()
+                },
+                work_done_progress_params: Default::default(),
+            }),
             SemanticRequest::PrepareRename { position } => serde_json::to_value(at(position)),
             SemanticRequest::Rename { position, new_name } => serde_json::to_value(RenameParams {
                 text_document_position: at(position),
                 new_name: new_name.clone(),
                 work_done_progress_params: Default::default(),
             }),
-            SemanticRequest::CodeActions { range, diagnostics } => {
-                serde_json::to_value(CodeActionParams {
-                    text_document: document(),
-                    range: *range,
-                    context: CodeActionContext {
-                        diagnostics: diagnostics.clone(),
-                        only: None,
-                        trigger_kind: Some(CodeActionTriggerKind::INVOKED),
-                    },
+            SemanticRequest::CodeActions {
+                range,
+                diagnostics,
+                only,
+            } => serde_json::to_value(CodeActionParams {
+                text_document: document(),
+                range: *range,
+                context: CodeActionContext {
+                    diagnostics: diagnostics.clone(),
+                    only: only.as_ref().map(|kinds| {
+                        kinds
+                            .iter()
+                            .map(|k| lsp_types::CodeActionKind::from(k.clone()))
+                            .collect()
+                    }),
+                    trigger_kind: Some(CodeActionTriggerKind::INVOKED),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            }),
+            SemanticRequest::CodeActionResolve(action) => serde_json::to_value(action),
+            SemanticRequest::DocumentSymbols => serde_json::to_value(DocumentSymbolParams {
+                text_document: document(),
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            }),
+            SemanticRequest::DocumentHighlight { position } => {
+                serde_json::to_value(DocumentHighlightParams {
+                    text_document_position_params: at(position),
                     work_done_progress_params: Default::default(),
                     partial_result_params: Default::default(),
                 })
             }
-            SemanticRequest::CodeActionResolve(action) => serde_json::to_value(action),
+            SemanticRequest::CodeLens => serde_json::to_value(lsp_types::CodeLensParams {
+                text_document: document(),
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            }),
+            SemanticRequest::CodeLensResolve(lens) => serde_json::to_value(lens),
+            SemanticRequest::Implementation { position } => {
+                serde_json::to_value(GotoDefinitionParams {
+                    text_document_position_params: at(position),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+            }
+            SemanticRequest::PrepareCallHierarchy { position } => {
+                serde_json::to_value(lsp_types::CallHierarchyPrepareParams {
+                    text_document_position_params: at(position),
+                    work_done_progress_params: Default::default(),
+                })
+            }
+            SemanticRequest::IncomingCalls(item) => {
+                serde_json::to_value(lsp_types::CallHierarchyIncomingCallsParams {
+                    item: (**item).clone(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+            }
+            SemanticRequest::OutgoingCalls(item) => {
+                serde_json::to_value(lsp_types::CallHierarchyOutgoingCallsParams {
+                    item: (**item).clone(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+            }
+            SemanticRequest::PrepareTypeHierarchy { position } => {
+                serde_json::to_value(lsp_types::TypeHierarchyPrepareParams {
+                    text_document_position_params: at(position),
+                    work_done_progress_params: Default::default(),
+                })
+            }
+            SemanticRequest::Supertypes(item) => {
+                serde_json::to_value(lsp_types::TypeHierarchySupertypesParams {
+                    item: (**item).clone(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+            }
+            SemanticRequest::Subtypes(item) => {
+                serde_json::to_value(lsp_types::TypeHierarchySubtypesParams {
+                    item: (**item).clone(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+            }
+            SemanticRequest::SemanticTokens => {
+                serde_json::to_value(lsp_types::SemanticTokensParams {
+                    text_document: document(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+            }
+            SemanticRequest::SemanticTokensDelta { previous } => {
+                serde_json::to_value(lsp_types::SemanticTokensDeltaParams {
+                    text_document: document(),
+                    previous_result_id: previous.clone(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+            }
+            SemanticRequest::FoldingRanges => serde_json::to_value(lsp_types::FoldingRangeParams {
+                text_document: document(),
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            }),
+            SemanticRequest::InlayHints { range } => {
+                serde_json::to_value(lsp_types::InlayHintParams {
+                    text_document: document(),
+                    range: *range,
+                    work_done_progress_params: Default::default(),
+                })
+            }
+            SemanticRequest::WorkspaceSymbols { query } => {
+                let mut end = query.len().min(MAX_SYMBOL_QUERY);
+                while !query.is_char_boundary(end) {
+                    end -= 1;
+                }
+                serde_json::to_value(WorkspaceSymbolParams {
+                    query: query[..end].to_owned(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+            }
         };
         value.unwrap_or(Value::Null)
     }
@@ -318,6 +707,231 @@ pub enum SemanticResponse {
     WorkspaceEdit(Option<WorkspaceEdit>),
     CodeActions(Vec<CodeActionOrCommand>),
     CodeAction(Box<CodeAction>),
+    Symbols {
+        symbols: Vec<SymbolMatch>,
+        /// More than [`MAX_WORKSPACE_SYMBOLS`] arrived.
+        truncated: bool,
+    },
+    Outline {
+        symbols: Vec<OutlineSymbol>,
+        /// Symbols were dropped (count or depth limit).
+        truncated: bool,
+    },
+    Highlights(Vec<Occurrence>),
+    /// Line ranges (0-based, inclusive) that fold, sorted by start.
+    Folds(Vec<Fold>),
+    Hints(Vec<Hint>),
+    /// The whole token set: five numbers per token, as the server sent it.
+    Tokens {
+        result_id: Option<String>,
+        data: Vec<u32>,
+    },
+    Lenses(Vec<lsp_types::CodeLens>),
+    Lens(Box<lsp_types::CodeLens>),
+    /// The item(s) at a position, for a hierarchy's second request.
+    CallItems(Vec<lsp_types::CallHierarchyItem>),
+    TypeItems(Vec<lsp_types::TypeHierarchyItem>),
+    /// Changes to the previous set (apply with [`apply_token_edits`]).
+    TokenEdits {
+        result_id: Option<String>,
+        edits: Vec<lsp_types::SemanticTokensEdit>,
+    },
+}
+
+/// One foldable region: `start_line` stays visible, the lines after it up
+/// to `end_line` (inclusive) fold.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Fold {
+    pub start_line: u32,
+    pub end_line: u32,
+    /// `comment`, `imports`, `region` or none.
+    pub kind: Option<String>,
+}
+
+/// One inlay hint, its label flattened to plain text.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Hint {
+    pub position: Position,
+    pub label: String,
+    /// `type` or `parameter` (or none).
+    pub kind: Option<String>,
+    pub pad_left: bool,
+    pub pad_right: bool,
+}
+
+fn tokens_response(
+    result_id: Option<String>,
+    tokens: Vec<lsp_types::SemanticToken>,
+) -> Result<SemanticResponse, String> {
+    if tokens.len() * 5 > MAX_SEMANTIC_TOKEN_DATA {
+        return Err("too many semantic tokens".into());
+    }
+    let data = tokens
+        .into_iter()
+        .flat_map(|t| {
+            [
+                t.delta_line,
+                t.delta_start,
+                t.length,
+                t.token_type,
+                t.token_modifiers_bitset,
+            ]
+        })
+        .collect();
+    Ok(SemanticResponse::Tokens { result_id, data })
+}
+
+fn folds(list: Vec<lsp_types::FoldingRange>) -> Vec<Fold> {
+    let mut out: Vec<Fold> = list
+        .into_iter()
+        .filter(|f| f.end_line > f.start_line)
+        .take(MAX_FOLDING_RANGES)
+        .map(|f| Fold {
+            start_line: f.start_line,
+            end_line: f.end_line,
+            kind: f.kind.map(|k| match k {
+                lsp_types::FoldingRangeKind::Comment => "comment".to_owned(),
+                lsp_types::FoldingRangeKind::Imports => "imports".to_owned(),
+                lsp_types::FoldingRangeKind::Region => "region".to_owned(),
+            }),
+        })
+        .collect();
+    // One fold per start line (the outermost), as editors show one marker.
+    out.sort_by(|a, b| {
+        (a.start_line, std::cmp::Reverse(a.end_line))
+            .cmp(&(b.start_line, std::cmp::Reverse(b.end_line)))
+    });
+    out.dedup_by_key(|f| f.start_line);
+    out
+}
+
+fn hints(list: Vec<lsp_types::InlayHint>) -> Vec<Hint> {
+    list.into_iter()
+        .take(MAX_INLAY_HINTS)
+        .filter_map(|h| {
+            let mut label = match h.label {
+                lsp_types::InlayHintLabel::String(s) => s,
+                lsp_types::InlayHintLabel::LabelParts(parts) => {
+                    parts.into_iter().map(|p| p.value).collect()
+                }
+            };
+            label.retain(|c| !c.is_control());
+            if label.trim().is_empty() {
+                return None;
+            }
+            if label.chars().count() > MAX_INLAY_LABEL {
+                label = label.chars().take(MAX_INLAY_LABEL - 1).collect::<String>() + "…";
+            }
+            let kind = h.kind.and_then(|k| {
+                if k == lsp_types::InlayHintKind::TYPE {
+                    Some("type".to_owned())
+                } else if k == lsp_types::InlayHintKind::PARAMETER {
+                    Some("parameter".to_owned())
+                } else {
+                    None
+                }
+            });
+            Some(Hint {
+                position: h.position,
+                label,
+                kind,
+                pad_left: h.padding_left == Some(true),
+                pad_right: h.padding_right == Some(true),
+            })
+        })
+        .collect()
+}
+
+/// One outline entry, flattened in document order with its depth.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutlineSymbol {
+    pub name: String,
+    pub detail: Option<String>,
+    /// LSP symbol kind number (1 = file ... 26 = type parameter).
+    pub kind: u32,
+    /// The whole symbol (for breadcrumbs: the symbols containing the caret).
+    pub range: Range,
+    /// Its name (where navigation goes).
+    pub selection: Range,
+    pub depth: usize,
+}
+
+/// One occurrence of the symbol under the caret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Occurrence {
+    pub range: Range,
+    /// Written to (assignment) rather than read or plain text.
+    pub write: bool,
+}
+
+fn symbol_kind_number(kind: lsp_types::SymbolKind) -> u32 {
+    serde_json::to_value(kind)
+        .ok()
+        .and_then(|v| v.as_u64())
+        .map_or(0, |n| n as u32)
+}
+
+/// Flatten a document symbol answer (hierarchical or the old flat form),
+/// bounded by [`MAX_OUTLINE_SYMBOLS`] and [`MAX_OUTLINE_DEPTH`].
+fn outline(response: Option<DocumentSymbolResponse>) -> (Vec<OutlineSymbol>, bool) {
+    fn walk(list: Vec<DocumentSymbol>, depth: usize, out: &mut Vec<OutlineSymbol>, cut: &mut bool) {
+        for s in list {
+            if out.len() >= MAX_OUTLINE_SYMBOLS {
+                *cut = true;
+                return;
+            }
+            out.push(OutlineSymbol {
+                name: s.name,
+                detail: s.detail,
+                kind: symbol_kind_number(s.kind),
+                range: s.range,
+                selection: s.selection_range,
+                depth,
+            });
+            if let Some(children) = s.children {
+                if depth + 1 >= MAX_OUTLINE_DEPTH {
+                    *cut |= !children.is_empty();
+                } else {
+                    walk(children, depth + 1, out, cut);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut cut = false;
+    match response {
+        None => {}
+        Some(DocumentSymbolResponse::Nested(list)) => walk(list, 0, &mut out, &mut cut),
+        #[allow(deprecated)] // `deprecated` field of the old form
+        Some(DocumentSymbolResponse::Flat(list)) => {
+            cut = list.len() > MAX_OUTLINE_SYMBOLS;
+            out.extend(
+                list.into_iter()
+                    .take(MAX_OUTLINE_SYMBOLS)
+                    .map(|s| OutlineSymbol {
+                        depth: usize::from(s.container_name.is_some()),
+                        name: s.name,
+                        detail: None,
+                        kind: symbol_kind_number(s.kind),
+                        range: s.location.range,
+                        selection: s.location.range,
+                    }),
+            );
+        }
+    }
+    (out, cut)
+}
+
+/// One `workspace/symbol` result, flattened from either answer form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SymbolMatch {
+    pub name: String,
+    pub kind: lsp_types::SymbolKind,
+    pub container: Option<String>,
+    pub uri: Uri,
+    /// Where the symbol starts; `None` when the server sent only a file
+    /// (`WorkspaceLocation`) and the symbol needs resolving to find it.
+    pub start: Option<Position>,
 }
 
 /// Decode the answer to `op`. A malformed answer is an error naming the
@@ -358,7 +972,7 @@ pub fn decode(op: SemanticOp, value: Value) -> Result<SemanticResponse, String> 
             locations.truncate(MAX_LOCATIONS);
             SemanticResponse::Locations(locations)
         }
-        SemanticOp::Formatting => {
+        SemanticOp::Formatting | SemanticOp::RangeFormatting => {
             let edits: Vec<TextEdit> =
                 parse::<Option<Vec<TextEdit>>>(op, value)?.unwrap_or_default();
             if edits.len() > MAX_FORMAT_EDITS {
@@ -378,6 +992,153 @@ pub fn decode(op: SemanticOp, value: Value) -> Result<SemanticResponse, String> 
             SemanticResponse::CodeActions(actions)
         }
         SemanticOp::CodeActionResolve => SemanticResponse::CodeAction(parse(op, value)?),
+        SemanticOp::DocumentSymbols => {
+            let (symbols, truncated) = outline(parse(op, value)?);
+            SemanticResponse::Outline { symbols, truncated }
+        }
+        SemanticOp::CodeLens => {
+            let mut lenses: Vec<lsp_types::CodeLens> =
+                parse::<Option<Vec<_>>>(op, value)?.unwrap_or_default();
+            lenses.truncate(MAX_CODE_LENSES);
+            SemanticResponse::Lenses(lenses)
+        }
+        SemanticOp::CodeLensResolve => SemanticResponse::Lens(parse(op, value)?),
+        SemanticOp::Implementation => {
+            let mut locations = locations(parse(op, value)?);
+            locations.truncate(MAX_LOCATIONS);
+            SemanticResponse::Locations(locations)
+        }
+        SemanticOp::PrepareCallHierarchy => SemanticResponse::CallItems(
+            parse::<Option<Vec<lsp_types::CallHierarchyItem>>>(op, value)?.unwrap_or_default(),
+        ),
+        SemanticOp::PrepareTypeHierarchy => SemanticResponse::TypeItems(
+            parse::<Option<Vec<lsp_types::TypeHierarchyItem>>>(op, value)?.unwrap_or_default(),
+        ),
+        // Callers: each call site in the caller's file.
+        SemanticOp::IncomingCalls => {
+            let calls: Vec<lsp_types::CallHierarchyIncomingCall> =
+                parse::<Option<Vec<_>>>(op, value)?.unwrap_or_default();
+            let mut out = Vec::new();
+            for call in calls {
+                let ranges = if call.from_ranges.is_empty() {
+                    vec![call.from.selection_range]
+                } else {
+                    call.from_ranges
+                };
+                out.extend(ranges.into_iter().map(|range| Location {
+                    uri: call.from.uri.clone(),
+                    range,
+                }));
+            }
+            out.truncate(MAX_LOCATIONS);
+            SemanticResponse::Locations(out)
+        }
+        // Callees: where each called item is declared.
+        SemanticOp::OutgoingCalls => {
+            let calls: Vec<lsp_types::CallHierarchyOutgoingCall> =
+                parse::<Option<Vec<_>>>(op, value)?.unwrap_or_default();
+            let mut out: Vec<Location> = calls
+                .into_iter()
+                .map(|c| Location {
+                    uri: c.to.uri,
+                    range: c.to.selection_range,
+                })
+                .collect();
+            out.truncate(MAX_LOCATIONS);
+            SemanticResponse::Locations(out)
+        }
+        SemanticOp::Supertypes | SemanticOp::Subtypes => {
+            let items: Vec<lsp_types::TypeHierarchyItem> =
+                parse::<Option<Vec<_>>>(op, value)?.unwrap_or_default();
+            let mut out: Vec<Location> = items
+                .into_iter()
+                .map(|t| Location {
+                    uri: t.uri,
+                    range: t.selection_range,
+                })
+                .collect();
+            out.truncate(MAX_LOCATIONS);
+            SemanticResponse::Locations(out)
+        }
+        SemanticOp::SemanticTokens | SemanticOp::SemanticTokensDelta => {
+            let answer: Option<lsp_types::SemanticTokensFullDeltaResult> = parse(op, value)?;
+            match answer {
+                None => SemanticResponse::Tokens {
+                    result_id: None,
+                    data: Vec::new(),
+                },
+                Some(lsp_types::SemanticTokensFullDeltaResult::Tokens(t)) => {
+                    tokens_response(t.result_id, t.data)?
+                }
+                Some(lsp_types::SemanticTokensFullDeltaResult::PartialTokensDelta { edits }) => {
+                    SemanticResponse::TokenEdits {
+                        result_id: None,
+                        edits,
+                    }
+                }
+                Some(lsp_types::SemanticTokensFullDeltaResult::TokensDelta(d)) => {
+                    SemanticResponse::TokenEdits {
+                        result_id: d.result_id,
+                        edits: d.edits,
+                    }
+                }
+            }
+        }
+        SemanticOp::FoldingRanges => SemanticResponse::Folds(folds(
+            parse::<Option<Vec<lsp_types::FoldingRange>>>(op, value)?.unwrap_or_default(),
+        )),
+        SemanticOp::InlayHints => SemanticResponse::Hints(hints(
+            parse::<Option<Vec<lsp_types::InlayHint>>>(op, value)?.unwrap_or_default(),
+        )),
+        SemanticOp::DocumentHighlight => {
+            let list: Vec<DocumentHighlight> =
+                parse::<Option<Vec<DocumentHighlight>>>(op, value)?.unwrap_or_default();
+            SemanticResponse::Highlights(
+                list.into_iter()
+                    .take(MAX_HIGHLIGHTS)
+                    .map(|h| Occurrence {
+                        range: h.range,
+                        write: h.kind == Some(DocumentHighlightKind::WRITE),
+                    })
+                    .collect(),
+            )
+        }
+        SemanticOp::WorkspaceSymbols => {
+            let mut symbols: Vec<SymbolMatch> =
+                match parse::<Option<WorkspaceSymbolResponse>>(op, value)? {
+                    None => Vec::new(),
+                    #[allow(deprecated)] // `deprecated` field of the old form
+                    Some(WorkspaceSymbolResponse::Flat(list)) => list
+                        .into_iter()
+                        .map(|s| SymbolMatch {
+                            name: s.name,
+                            kind: s.kind,
+                            container: s.container_name,
+                            uri: s.location.uri,
+                            start: Some(s.location.range.start),
+                        })
+                        .collect(),
+                    Some(WorkspaceSymbolResponse::Nested(list)) => list
+                        .into_iter()
+                        .map(|s| {
+                            let (uri, start) = match s.location {
+                                OneOf::Left(location) => (location.uri, Some(location.range.start)),
+                                OneOf::Right(location) => (location.uri, None),
+                            };
+                            SymbolMatch {
+                                name: s.name,
+                                kind: s.kind,
+                                container: s.container_name,
+                                uri,
+                                start,
+                            }
+                        })
+                        .collect(),
+                };
+            let truncated = symbols.len() > MAX_WORKSPACE_SYMBOLS;
+            symbols.truncate(MAX_WORKSPACE_SYMBOLS);
+            SemanticResponse::Symbols { symbols, truncated }
+        }
     })
 }
 
@@ -443,12 +1204,37 @@ impl TriggerCharacters {
 /// text with the caret at the final stop. Malformed input returns `None`,
 /// and the caller falls back to the item's label.
 pub fn expand_snippet(snippet: &str) -> Option<(String, usize)> {
+    expand_snippet_fields(snippet, &|_| None).map(|e| (e.text, e.caret))
+}
+
+/// A snippet expanded with its tab stops.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnippetExpansion {
+    pub text: String,
+    /// Where the caret goes when there are no fields to visit (char offset).
+    pub caret: usize,
+    /// Tab stops in visiting order (1, 2, … then 0): each is every place
+    /// that stop appears (linked), as char ranges in `text`.
+    pub fields: Vec<Vec<std::ops::Range<usize>>>,
+}
+
+/// Bounded number of tab stops kept per snippet.
+pub const MAX_SNIPPET_FIELDS: usize = 64;
+
+/// Expand a snippet keeping its tab stops; `variable` gives values for
+/// `$NAME` (for example `TM_SELECTED_TEXT`), `None` uses the default.
+pub fn expand_snippet_fields(
+    snippet: &str,
+    variable: &dyn Fn(&str) -> Option<String>,
+) -> Option<SnippetExpansion> {
     struct Parser<'a> {
         chars: std::iter::Peekable<std::str::Chars<'a>>,
         out: String,
         len: usize,
         final_stop: Option<usize>,
         first_stop: Option<(u32, usize)>,
+        stops: Vec<(u32, usize, usize)>,
+        variable: &'a dyn Fn(&str) -> Option<String>,
     }
     impl Parser<'_> {
         fn push(&mut self, c: char) {
@@ -505,12 +1291,14 @@ pub fn expand_snippet(snippet: &str) -> Option<(String, usize)> {
                 Some(c) if c.is_ascii_digit() => {
                     let n = self.number()?;
                     self.stop(n);
+                    self.stops.push((n, self.len, self.len));
                 }
                 Some('{') => {
                     self.chars.next();
                     if self.chars.peek().is_some_and(char::is_ascii_digit) {
                         let n = self.number()?;
                         self.stop(n);
+                        let start = self.len;
                         match self.chars.next()? {
                             '}' => {}
                             ':' => self.body(depth)?,
@@ -536,20 +1324,35 @@ pub fn expand_snippet(snippet: &str) -> Option<(String, usize)> {
                             }
                             _ => return None,
                         }
+                        self.stops.push((n, start, self.len));
                     } else {
                         let name = self.name();
                         if name.is_empty() {
                             return None;
                         }
+                        let value = (self.variable)(&name);
                         match self.chars.next()? {
                             '}' => {}
+                            ':' if value.is_some() => {
+                                // Skip the default: the variable has a value.
+                                let before = (self.out.clone(), self.len, self.stops.len());
+                                self.body(depth)?;
+                                (self.out, self.len) = (before.0, before.1);
+                                self.stops.truncate(before.2);
+                            }
                             ':' => self.body(depth)?,
                             _ => return None, // transforms are not supported
+                        }
+                        for c in value.unwrap_or_default().chars() {
+                            self.push(c);
                         }
                     }
                 }
                 Some(c) if c.is_ascii_alphabetic() || c == '_' => {
-                    self.name();
+                    let name = self.name();
+                    for c in (self.variable)(&name).unwrap_or_default().chars() {
+                        self.push(c);
+                    }
                 }
                 _ => self.push('$'),
             }
@@ -562,6 +1365,8 @@ pub fn expand_snippet(snippet: &str) -> Option<(String, usize)> {
         len: 0,
         final_stop: None,
         first_stop: None,
+        stops: Vec::new(),
+        variable,
     };
     while let Some(c) = parser.chars.next() {
         match c {
@@ -573,11 +1378,108 @@ pub fn expand_snippet(snippet: &str) -> Option<(String, usize)> {
             c => parser.push(c),
         }
     }
+    mirror_placeholders(&mut parser.out, &mut parser.stops);
+    if !parser.stops.is_empty() {
+        // Positions after mirroring (the first `$0`, the first lowest stop).
+        parser.final_stop = parser.stops.iter().find(|s| s.0 == 0).map(|s| s.1);
+        parser.first_stop = parser
+            .stops
+            .iter()
+            .filter(|s| s.0 != 0)
+            .min_by_key(|s| s.0)
+            .map(|s| (s.0, s.1));
+    }
     let caret = parser
         .final_stop
         .or(parser.first_stop.map(|(_, at)| at))
         .unwrap_or(parser.len);
-    Some((parser.out, caret))
+    // Group by stop number: 1, 2, … then 0 (the final stop).
+    let mut numbers: Vec<u32> = parser.stops.iter().map(|s| s.0).collect();
+    numbers.sort_by_key(|n| (*n == 0, *n));
+    numbers.dedup();
+    numbers.truncate(MAX_SNIPPET_FIELDS);
+    let fields = numbers
+        .into_iter()
+        .map(|n| {
+            parser
+                .stops
+                .iter()
+                .filter(|s| s.0 == n)
+                .map(|s| s.1..s.2)
+                .collect()
+        })
+        .collect();
+    Some(SnippetExpansion {
+        text: parser.out,
+        caret,
+        fields,
+    })
+}
+
+/// An empty `$n` repeats the placeholder text of `${n:…}` (so linked
+/// stops start equal). `stops` are (number, start, end) in parse order,
+/// as char offsets in `out`; they are moved past the inserted text.
+fn mirror_placeholders(out: &mut String, stops: &mut [(u32, usize, usize)]) {
+    let chars: Vec<char> = out.chars().collect();
+    let placeholder = |n: u32| {
+        stops
+            .iter()
+            .find(|s| s.0 == n && s.2 > s.1)
+            .map(|s| chars[s.1..s.2.min(chars.len())].iter().collect::<String>())
+    };
+    // (position, stop index, text)
+    let mut inserts: Vec<(usize, usize, String)> = stops
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.0 != 0 && s.1 == s.2)
+        .filter_map(|(i, s)| placeholder(s.0).map(|text| (s.1, i, text)))
+        .collect();
+    if inserts.is_empty() {
+        return;
+    }
+    inserts.sort_by_key(|(at, i, _)| (*at, *i));
+    // Text inserted before position `at` for stop `k` (ties: by parse order).
+    let shift = |at: usize, k: usize| -> usize {
+        inserts
+            .iter()
+            .filter(|(p, i, _)| *p < at || (*p == at && *i < k))
+            .map(|(_, _, t)| t.chars().count())
+            .sum()
+    };
+    let moved: Vec<(usize, usize)> = stops
+        .iter()
+        .enumerate()
+        .map(|(k, s)| {
+            let start = s.1 + shift(s.1, k);
+            let filled = inserts
+                .iter()
+                .find(|(_, i, _)| *i == k)
+                .map_or(0, |(_, _, t)| t.chars().count());
+            // An enclosing placeholder grows with what is inserted inside it.
+            let end = if s.2 > s.1 {
+                s.2 + shift(s.2, 0)
+            } else {
+                start + filled
+            };
+            (start, end)
+        })
+        .collect();
+    let mut text = String::with_capacity(out.len());
+    let mut next = inserts.iter().peekable();
+    for (pos, c) in chars.iter().enumerate() {
+        while let Some((_, _, t)) = next.next_if(|(p, _, _)| *p == pos) {
+            text.push_str(t);
+        }
+        text.push(*c);
+    }
+    for (_, _, t) in next {
+        text.push_str(t);
+    }
+    *out = text;
+    for (s, (start, end)) in stops.iter_mut().zip(moved) {
+        s.1 = start;
+        s.2 = end;
+    }
 }
 
 #[cfg(test)]
@@ -666,5 +1568,149 @@ mod tests {
             decode(SemanticOp::References, Value::Null).unwrap(),
             SemanticResponse::Locations(l) if l.is_empty()
         ));
+    }
+
+    #[test]
+    fn workspace_symbols_decode_both_forms_and_are_bounded() {
+        let flat = serde_json::json!([{ "name": "a", "kind": 12,
+            "location": { "uri": "file:///w/a.rs",
+                          "range": { "start": { "line": 1, "character": 2 },
+                                     "end": { "line": 1, "character": 3 } } } }]);
+        let SemanticResponse::Symbols { symbols, truncated } =
+            decode(SemanticOp::WorkspaceSymbols, flat).unwrap()
+        else {
+            panic!()
+        };
+        assert!(!truncated);
+        assert_eq!(symbols[0].start, Some(Position::new(1, 2)));
+        let nested = serde_json::json!([{ "name": "b", "kind": 5, "containerName": "m",
+            "location": { "uri": "file:///w/b.rs" } }]);
+        let SemanticResponse::Symbols { symbols, .. } =
+            decode(SemanticOp::WorkspaceSymbols, nested).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            (symbols[0].start, symbols[0].container.as_deref()),
+            (None, Some("m"))
+        );
+        let many: Vec<_> = (0..MAX_WORKSPACE_SYMBOLS + 5)
+            .map(|n| {
+                serde_json::json!({ "name": format!("s{n}"), "kind": 12,
+                "location": { "uri": "file:///w/a.rs" } })
+            })
+            .collect();
+        let SemanticResponse::Symbols { symbols, truncated } =
+            decode(SemanticOp::WorkspaceSymbols, Value::Array(many)).unwrap()
+        else {
+            panic!()
+        };
+        assert!(truncated);
+        assert_eq!(symbols.len(), MAX_WORKSPACE_SYMBOLS);
+        let long = "é".repeat(MAX_SYMBOL_QUERY);
+        let params =
+            SemanticRequest::WorkspaceSymbols { query: long }.params(&"file:///w".parse().unwrap());
+        assert!(params["query"].as_str().unwrap().len() <= MAX_SYMBOL_QUERY);
+    }
+
+    #[test]
+    fn folds_keep_the_outermost_per_line_and_hints_are_bounded_plain_text() {
+        let value = serde_json::json!([
+            { "startLine": 3, "endLine": 4 },
+            { "startLine": 1, "endLine": 9, "kind": "comment" },
+            { "startLine": 1, "endLine": 5 },
+            { "startLine": 7, "endLine": 7 },
+        ]);
+        let SemanticResponse::Folds(f) = decode(SemanticOp::FoldingRanges, value).unwrap() else {
+            panic!("folds");
+        };
+        let lines: Vec<_> = f.iter().map(|f| (f.start_line, f.end_line)).collect();
+        assert_eq!(lines, [(1, 9), (3, 4)]);
+        assert_eq!(f[0].kind.as_deref(), Some("comment"));
+
+        let long = "x".repeat(MAX_INLAY_LABEL * 2);
+        let value = serde_json::json!([
+            { "position": { "line": 0, "character": 1 }, "label": "a\u{1b}[31m", "kind": 2 },
+            { "position": { "line": 0, "character": 2 }, "label": "  " },
+            { "position": { "line": 0, "character": 3 }, "label": [{ "value": long }] },
+        ]);
+        let SemanticResponse::Hints(h) = decode(SemanticOp::InlayHints, value).unwrap() else {
+            panic!("hints");
+        };
+        assert_eq!(h.len(), 2, "blank labels are dropped");
+        assert_eq!(h[0].label, "a[31m", "control characters are removed");
+        assert_eq!(h[0].kind.as_deref(), Some("parameter"));
+        assert_eq!(h[1].label.chars().count(), MAX_INLAY_LABEL);
+    }
+
+    #[test]
+    fn token_edits_apply_in_order_and_refuse_bad_ranges() {
+        let tok = |n: u32| lsp_types::SemanticToken {
+            delta_line: n,
+            delta_start: 0,
+            length: 1,
+            token_type: 0,
+            token_modifiers_bitset: 0,
+        };
+        let mut data: Vec<u32> = (0..15).collect();
+        let edits = vec![
+            lsp_types::SemanticTokensEdit {
+                start: 10,
+                delete_count: 5,
+                data: None,
+            },
+            lsp_types::SemanticTokensEdit {
+                start: 0,
+                delete_count: 0,
+                data: Some(vec![tok(9)]),
+            },
+        ];
+        apply_token_edits(&mut data, edits).unwrap();
+        assert_eq!(data, [9, 0, 1, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        let before = data.clone();
+        let out_of_range = vec![lsp_types::SemanticTokensEdit {
+            start: 14,
+            delete_count: 2,
+            data: None,
+        }];
+        assert!(apply_token_edits(&mut data, out_of_range).is_err());
+        let overlapping = vec![
+            lsp_types::SemanticTokensEdit {
+                start: 0,
+                delete_count: 4,
+                data: None,
+            },
+            lsp_types::SemanticTokensEdit {
+                start: 2,
+                delete_count: 1,
+                data: None,
+            },
+        ];
+        assert!(apply_token_edits(&mut data, overlapping).is_err());
+        assert_eq!(data, before, "a refused delta leaves the set alone");
+    }
+
+    #[test]
+    fn snippet_fields_are_linked_and_ordered_with_the_final_stop_last() {
+        let e = expand_snippet_fields("for ${1:i} in ${2:0..n} { ${1}$0 }", &|_| None).unwrap();
+        // `${1}` repeats the placeholder; `$0` stays after it.
+        assert_eq!(e.text, "for i in 0..n { i }");
+        assert_eq!(
+            e.fields,
+            vec![vec![4..5, 16..17], vec![9..13], vec![17..17]]
+        );
+        assert_eq!(e.caret, 17);
+        // A mirror before its placeholder is filled too.
+        let e = expand_snippet_fields("$1 = ${1:x}; ${2:y}", &|_| None).unwrap();
+        assert_eq!(e.text, "x = x; y");
+        assert_eq!(e.fields, vec![vec![0..1, 4..5], vec![7..8]]);
+        let sel = |name: &str| (name == "TM_SELECTED_TEXT").then(|| "x + 1".to_owned());
+        let e = expand_snippet_fields("(${TM_SELECTED_TEXT:default})$0", &sel).unwrap();
+        assert_eq!(
+            (e.text.as_str(), e.fields.clone()),
+            ("(x + 1)", vec![vec![7..7]])
+        );
+        let e = expand_snippet_fields("${1|a,bb|}é$2", &|_| None).unwrap();
+        assert_eq!(e.fields, vec![vec![0..1], vec![2..2]]);
     }
 }

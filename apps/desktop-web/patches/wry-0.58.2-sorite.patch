@@ -13,7 +13,7 @@ index b6b94c6..df5106d 100644
  #[cfg(any(target_os = "macos", target_os = "ios"))]
  use objc2::rc::Retained;
 diff --git a/wry/src/webkitgtk/mod.rs b/wry/src/webkitgtk/mod.rs
-index 7e0774f..f0b2b15 100644
+index 7e0774f..106ea25 100644
 --- a/wry/src/webkitgtk/mod.rs
 +++ b/wry/src/webkitgtk/mod.rs
 @@ -53,6 +53,37 @@ use x11_dl::xlib::*;
@@ -54,7 +54,18 @@ index 7e0774f..f0b2b15 100644
  use crate::{
    Error, NewWindowFeatures, NewWindowOpener, NewWindowResponse, PageLoadEvent, PermissionKind,
    PermissionResponse, RGBA, Rect, Result, WebViewAttributes, proxy::ProxyConfig,
-@@ -426,6 +457,14 @@ impl InnerWebView {
+@@ -367,9 +398,8 @@ impl InnerWebView {
+       if let LoadEvent::Committed = event {
+         let mut pending_scripts_ = pending_scripts.lock().unwrap();
+         if let Some(pending_scripts) = pending_scripts_.take() {
+-          let cancellable: Option<&Cancellable> = None;
+           for script in pending_scripts {
+-            webview.run_javascript(&script, cancellable, |_result| {
++            run_script(webview, &script, |_result| {
+               #[cfg(feature = "tracing")]
+               if let Err(error) = _result {
+                 tracing::debug!("Exception during script eval: {error}");
+@@ -426,6 +456,14 @@ impl InnerWebView {
        builder = builder.web_context(web_context.context());
      }
  
@@ -69,6 +80,130 @@ index 7e0774f..f0b2b15 100644
      builder.build()
    }
  
+@@ -602,9 +640,8 @@ impl InnerWebView {
+           let is_audio = media_request.is_for_audio_device();
+           let is_video = media_request.is_for_video_device();
+ 
+-          #[cfg(feature = "v2_42")]
+-          let is_display = media_request.is_for_display_device();
+-          #[cfg(not(feature = "v2_42"))]
++          // (Sorite patch: the `v2_42` branch named a feature that neither
++          // this crate nor webkit2gtk 2.0 has, so it could never build.)
+           let is_display = !is_audio && !is_video;
+ 
+           if is_display {
+@@ -788,12 +825,10 @@ impl InnerWebView {
+     if let Some(pending_scripts) = &mut *self.pending_scripts.lock().unwrap() {
+       pending_scripts.push(js.into());
+     } else {
+-      let cancellable: Option<&Cancellable> = None;
+-
+       #[cfg(feature = "tracing")]
+       let span = SendEnteredSpan(tracing::debug_span!("wry::eval").entered());
+ 
+-      self.webview.run_javascript(js, cancellable, |result| {
++      run_script(&self.webview, js, |result| {
+         #[cfg(feature = "tracing")]
+         drop(span);
+ 
+@@ -803,13 +838,7 @@ impl InnerWebView {
+         }
+ 
+         if let Some(callback) = callback {
+-          let result = result
+-            .map(|r| r.js_value().and_then(|js| js.to_json(0)))
+-            .unwrap_or_default()
+-            .unwrap_or_default()
+-            .to_string();
+-
+-          callback(result);
++          callback(result.unwrap_or_default().unwrap_or_default());
+         }
+       });
+     }
+@@ -1564,3 +1593,30 @@ mod tests {
+     );
+   }
+ }
++
++/// Run `script` in the page's main world; the callback gets its value as
++/// JSON. (Sorite patch: WebKitGTK 2.40 replaced `run_javascript` with
++/// `evaluate_javascript`; `linux-body` enables 2.40, as Tauri does.)
++#[cfg(feature = "linux-body")]
++pub(crate) fn run_script(
++  webview: &WebView,
++  script: &str,
++  callback: impl FnOnce(std::result::Result<Option<String>, gtk::glib::Error>) + 'static,
++) {
++  let cancellable: Option<&Cancellable> = None;
++  webview.evaluate_javascript(script, None, None, cancellable, move |result| {
++    callback(result.map(|value| value.to_json(0).map(|json| json.to_string())))
++  });
++}
++
++#[cfg(not(feature = "linux-body"))]
++pub(crate) fn run_script(
++  webview: &WebView,
++  script: &str,
++  callback: impl FnOnce(std::result::Result<Option<String>, gtk::glib::Error>) + 'static,
++) {
++  let cancellable: Option<&Cancellable> = None;
++  webview.run_javascript(script, cancellable, move |result| {
++    callback(result.map(|r| r.js_value().and_then(|js| js.to_json(0)).map(|json| json.to_string())))
++  });
++}
+diff --git a/wry/src/webkitgtk/synthetic_mouse_events.rs b/wry/src/webkitgtk/synthetic_mouse_events.rs
+index 5f76cf4..1957d68 100644
+--- a/wry/src/webkitgtk/synthetic_mouse_events.rs
++++ b/wry/src/webkitgtk/synthetic_mouse_events.rs
+@@ -19,9 +19,9 @@ pub fn setup(webview: &WebView) {
+       8 => {
+         inhibit = true;
+         bf_state_c.set(BACK);
+-        webview.run_javascript(
++        super::run_script(
++          webview,
+           &create_js_mouse_event(webview, event, true, &bf_state_c),
+-          None::<&gtk::gio::Cancellable>,
+           |_| {},
+         );
+       }
+@@ -29,9 +29,9 @@ pub fn setup(webview: &WebView) {
+       9 => {
+         inhibit = true;
+         bf_state_c.set(FORWARD);
+-        webview.run_javascript(
++        super::run_script(
++          webview,
+           &create_js_mouse_event(webview, event, true, &bf_state_c),
+-          None::<&gtk::gio::Cancellable>,
+           |_| {},
+         );
+       }
+@@ -53,9 +53,9 @@ pub fn setup(webview: &WebView) {
+       8 => {
+         inhibit = true;
+         bf_state_c.remove(BACK);
+-        webview.run_javascript(
++        super::run_script(
++          webview,
+           &create_js_mouse_event(webview, event, false, &bf_state_c),
+-          None::<&gtk::gio::Cancellable>,
+           |_| {},
+         );
+       }
+@@ -63,9 +63,9 @@ pub fn setup(webview: &WebView) {
+       9 => {
+         inhibit = true;
+         bf_state_c.remove(FORWARD);
+-        webview.run_javascript(
++        super::run_script(
++          webview,
+           &create_js_mouse_event(webview, event, false, &bf_state_c),
+-          None::<&gtk::gio::Cancellable>,
+           |_| {},
+         );
+       }
 diff --git a/wry/src/webkitgtk/web_context.rs b/wry/src/webkitgtk/web_context.rs
 index de5da22..6a363ac 100644
 --- a/wry/src/webkitgtk/web_context.rs

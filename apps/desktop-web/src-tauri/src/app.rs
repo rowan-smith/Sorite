@@ -4,7 +4,7 @@
 //! handlers are the complete list of what the WebView may ask for; the
 //! capability file grants exactly these and no plugin.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -15,34 +15,46 @@ use tauri::ipc::Channel;
 use tauri::{Manager, RunEvent, Runtime, State, WindowEvent};
 
 use crate::contract::{
-    HelloArgs, PerfMarkArgs, PermissionArgs, QuitArgs, RendererReportArgs, SelftestReportArgs,
-    SwitchWorkspaceArgs,
+    HelloArgs, MoveRootArgs, PerfMarkArgs, PermissionArgs, QuitArgs, RendererReportArgs, RootArgs,
+    RootPermissionArgs, SelftestReportArgs, SwitchWorkspaceArgs,
 };
 use crate::documents::{
     Digest, OpenedDocument, RecoverableBuffer, Snapshot, SpansReply, SyncReply, TxnProbe, WireState,
 };
 use crate::owner::{
-    Hello, OwnerHandle, OwnerOptions, WorkspaceInfo, WorkspacePermission, WorkspaceSwitch,
+    Hello, MAX_QUEUED_PAYLOAD_BYTES, OwnerHandle, OwnerOptions, WorkspaceInfo, WorkspacePermission,
+    WorkspaceSwitch,
 };
 use crate::protocol::{BridgeError, Event};
+use crate::roots::RootsReply;
+use ide_core::trust::Permission;
 use sorite_session_host::commands::{CommandInfo, CommandRun};
 use sorite_session_host::contract::{
     AiAgentActionArgs, AiAgentStartArgs, AiAskArgs, AiAttachArgs, AiCommandArgs, AiEditArgs,
     AiEnabledArgs, AiIndexArgs, AiPreviewArgs, BreakpointArgs, CancelArgs, CloseArgs, CreateArgs,
     DebugActionArgs, DebugExpressionArgs, DebugFrameArgs, DebugReferenceArgs, DebugStartArgs,
     DebugTargetsArgs, DebugWatchArgs, DeleteArgs, DocArgs, ExecuteArgs, ExtensionToggleArgs,
-    FindArgs, GenerationArgs, LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, PathArgs,
-    PredictionArgs, ProbeArgs, ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs,
-    RenameArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs,
-    SearchArgs, SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs,
-    TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs,
-    TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs, ThemeArgs,
+    FileOperationArgs, FileOperationIdArgs, FindArgs, GenerationArgs, HistoryEnabledArgs,
+    HistoryFolderArgs, HistoryIdArgs, HistoryPathArgs, HistoryRestoreArgs, InspectionArgs,
+    LayoutArgs, LinesArgs, LocationActionArgs, MarkdownLinkArgs, OpenArgs, OpenSymbolArgs,
+    PathArgs, PredictionArgs, ProbeArgs, ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs,
+    ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs,
+    SaveTaskArgs, SearchArgs, SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs,
+    SymbolQueryArgs, SyncArgs, TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs,
+    TerminalArgs, TerminalInputArgs, TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs,
+    ThemeArgs, VcsAnnotateArgs, VcsAnnotateRevisionArgs, VcsApplyArgs, VcsCancelRunArgs,
+    VcsChoicesArgs, VcsChoicesStartArgs, VcsCompareArgs, VcsComparisonArgs, VcsHistoryArgs,
+    VcsHistoryFilterArgs, VcsHistoryIdArgs, VcsMergeTakeArgs, VcsOpenFolderArgs,
+    VcsOpenHistoryArgs, VcsPlanArgs, VcsRepoArgs, VcsRevisionArgs, VcsRevisionChangeArgs,
+    VcsRunArgs, ViewArgs, ViewDataArgs,
 };
 use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 
 /// Command-line options.
 #[derive(Debug, Default, Clone)]
 pub struct Args {
+    /// `--version`: print the build identity and exit (038).
+    pub version: bool,
     pub path: Option<PathBuf>,
     pub config: Option<PathBuf>,
     pub perf_startup: bool,
@@ -104,10 +116,12 @@ impl Default for EngineReport {
 pub const USAGE: &str = "\
 Usage: sorite-web [OPTIONS] [FOLDER]
 
-Phase 2.5 feasibility candidate (Tauri + React + CodeMirror).
+Sorite WebView workbench (Tauri 2 + Wry).
 
 Options:
-  --config <DIR>            Configuration directory (default: as the egui app)
+  --config <DIR>            Configuration directory (default: SORITE_CONFIG_DIR, else the
+                            platform's config folder + sorite, shared with the native app)
+  -V, --version             Print the version, channel and commit, then exit
   --perf-startup            Print startup timing as JSON once the editor is painted, then exit
   --perf-idle-memory <SECS> Print process-tree memory after SECS seconds, then exit
   --perf-typing <N>         Type N characters into the opened FILE, print timings, exit (no save)
@@ -172,12 +186,27 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
                     return Err("--diag switch too long".into());
                 }
             }
+            "-V" | "--version" => out.version = true,
             "-h" | "--help" => return Err(USAGE.into()),
             s if s.starts_with('-') => return Err(format!("unknown option {s}\n\n{USAGE}")),
             s => out.path = Some(s.into()),
         }
     }
     Ok(out)
+}
+
+/// What `--version` prints: `Sorite 0.1.0 · Development build · <commit>
+/// (WebView workbench, <os> <arch>, unsigned)`.
+pub fn version_line() -> String {
+    let info = ide_core::startup::build_info();
+    format!(
+        "{} {} (WebView workbench, {} {}, {})",
+        info.product,
+        info.summary(),
+        info.os,
+        info.arch,
+        if info.signed { "signed" } else { "unsigned" }
+    )
 }
 
 /// Managed state shared by the handlers.
@@ -214,11 +243,27 @@ pub enum DialogRequest {
         /// Label of the accepting button; the default button cancels.
         accept: String,
     },
+    /// Choose an existing file with this extension (no dot; empty: any
+    /// file).
+    PickFile {
+        title: String,
+        start: Option<PathBuf>,
+        extension: String,
+    },
+    /// Choose where to save a new file (the dialog asks before
+    /// overwriting).
+    SaveFile {
+        title: String,
+        start: Option<PathBuf>,
+        name: String,
+        extension: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DialogAnswer {
     Folder(Option<PathBuf>),
+    File(Option<PathBuf>),
     Confirmed(bool),
     /// No dialog could be shown (unattended run, no implementation on this
     /// platform yet, another dialog open). The request is refused.
@@ -532,7 +577,7 @@ async fn switch_workspace(
         .await
     {
         DialogAnswer::Folder(Some(folder)) => folder,
-        DialogAnswer::Folder(None) | DialogAnswer::Confirmed(_) => {
+        DialogAnswer::Folder(None) | DialogAnswer::File(_) | DialogAnswer::Confirmed(_) => {
             return Ok(WorkspaceSwitch::Cancelled);
         }
         DialogAnswer::Unavailable(reason) => return Err(BridgeError::Refused(reason)),
@@ -612,7 +657,30 @@ async fn set_workspace_permission(
             o.workspace_root().ok_or(BridgeError::NoWorkspace)
         })
         .await?;
-    if granted {
+    if granted && !confirm_grant(&host, permission, &root).await? {
+        return Ok(PermissionReply::Cancelled);
+    }
+    let workspace = host
+        .owner
+        .call(&generation, move |o| {
+            o.set_workspace_permission(permission, granted, &root)
+        })
+        .await?;
+    log::info!(
+        "permission changed: {permission:?} {}",
+        if granted { "granted" } else { "revoked" }
+    );
+    Ok(PermissionReply::Changed { workspace })
+}
+
+/// Ask natively before granting `permission` for `root`, worded by the
+/// host with the folder's real path.
+async fn confirm_grant(
+    host: &Host,
+    permission: WorkspacePermission,
+    root: &Path,
+) -> Result<bool, BridgeError> {
+    {
         let folder = root.display();
         let (title, message, accept) = match permission {
             WorkspacePermission::Trust => (
@@ -634,32 +702,209 @@ async fn set_workspace_permission(
                 "Allow Sharing",
             ),
         };
-        match host
-            .ask(DialogRequest::Confirm {
-                title: title.into(),
-                message,
-                accept: accept.into(),
+        confirm(host, title, message, accept).await
+    }
+}
+
+/// Add folders to the workspace, chosen in the native folder chooser.
+/// They are resolved in the background; `rootsChanged` follows.
+#[tauri::command]
+async fn add_workspace_folder(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<RootsReply, BridgeError> {
+    let generation = args.generation;
+    let start = host
+        .owner
+        .call(&generation, |o| {
+            Ok(o.ide
+                .workspace()
+                .and_then(|w| w.root().parent().map(PathBuf::from)))
+        })
+        .await?;
+    let Some(folder) = pick_path(
+        &host,
+        DialogRequest::PickFolder {
+            title: "Add Folder to Workspace".into(),
+            start,
+        },
+    )
+    .await?
+    else {
+        return Ok(RootsReply::Cancelled);
+    };
+    host.owner
+        .call(&generation, move |o| o.add_roots(vec![folder]))
+        .await
+}
+
+/// Remove a folder from the workspace (its files stay on disk).
+#[tauri::command]
+async fn remove_workspace_folder(
+    host: State<'_, Host>,
+    args: RootArgs,
+) -> Result<RootsReply, BridgeError> {
+    let RootArgs { generation, root } = args;
+    host.owner
+        .call(&generation, move |o| o.remove_root(&root))
+        .await
+}
+
+#[tauri::command]
+async fn move_workspace_folder(
+    host: State<'_, Host>,
+    args: MoveRootArgs,
+) -> Result<RootsReply, BridgeError> {
+    let MoveRootArgs {
+        generation,
+        root,
+        index,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.move_root(&root, index as usize))
+        .await
+}
+
+/// Open a saved workspace file, chosen natively. Unsaved documents are
+/// reported before the chooser appears; `force` discards them.
+#[tauri::command]
+async fn open_workspace_file(
+    host: State<'_, Host>,
+    args: SwitchWorkspaceArgs,
+) -> Result<RootsReply, BridgeError> {
+    let SwitchWorkspaceArgs { generation, force } = args;
+    if !force {
+        let paths = host
+            .owner
+            .call(&generation, |o| {
+                Ok(o.ide
+                    .unsaved_paths()
+                    .iter()
+                    .map(|p| o.relative_of(p))
+                    .collect::<Vec<_>>())
             })
-            .await
-        {
-            DialogAnswer::Confirmed(true) => {}
-            DialogAnswer::Confirmed(false) | DialogAnswer::Folder(_) => {
-                return Ok(PermissionReply::Cancelled);
-            }
-            DialogAnswer::Unavailable(reason) => return Err(BridgeError::Refused(reason)),
+            .await?;
+        if !paths.is_empty() {
+            return Ok(RootsReply::Unsaved { paths });
         }
     }
+    let start = host
+        .owner
+        .call(&generation, |o| {
+            Ok(o.ide
+                .workspace()
+                .and_then(|w| w.root().parent().map(PathBuf::from)))
+        })
+        .await?;
+    let Some(file) = pick_path(
+        &host,
+        DialogRequest::PickFile {
+            title: "Open Workspace".into(),
+            start,
+            extension: WORKSPACE_EXTENSION.into(),
+        },
+    )
+    .await?
+    else {
+        return Ok(RootsReply::Cancelled);
+    };
+    host.owner
+        .call(&generation, move |o| o.open_workspace_file(&file, force))
+        .await
+}
+
+/// Save the workspace's folders to a file, chosen natively.
+#[tauri::command]
+async fn save_workspace_file(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<RootsReply, BridgeError> {
+    let generation = args.generation;
+    let (start, name) = host
+        .owner
+        .call(&generation, |o| {
+            let primary = o.ide.workspace().ok_or(BridgeError::NoWorkspace)?;
+            let name = o
+                .ide
+                .workspace_definition()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| format!("{}.{WORKSPACE_EXTENSION}", primary.name()));
+            Ok((primary.root().parent().map(PathBuf::from), name))
+        })
+        .await?;
+    let Some(mut file) = pick_path(
+        &host,
+        DialogRequest::SaveFile {
+            title: "Save Workspace As".into(),
+            start,
+            name,
+            extension: WORKSPACE_EXTENSION.into(),
+        },
+    )
+    .await?
+    else {
+        return Ok(RootsReply::Cancelled);
+    };
+    if file.extension().is_none_or(|e| e != WORKSPACE_EXTENSION) {
+        let mut name = file.file_name().unwrap_or_default().to_os_string();
+        name.push(format!(".{WORKSPACE_EXTENSION}"));
+        file.set_file_name(name);
+    }
+    host.owner
+        .call(&generation, move |o| o.save_workspace_file(&file))
+        .await
+}
+
+/// Grant or revoke trust or sharing for one folder of the workspace, by
+/// its id. As for [`set_workspace_permission`], the host words the
+/// confirmation with that folder's real path.
+#[tauri::command]
+async fn set_root_permission(
+    host: State<'_, Host>,
+    args: RootPermissionArgs,
+) -> Result<PermissionReply, BridgeError> {
+    let RootPermissionArgs {
+        generation,
+        root,
+        permission,
+        granted,
+    } = args;
+    let id = root.clone();
+    let folder = host
+        .owner
+        .call(&generation, move |o| o.root_folder(&id))
+        .await?;
+    if granted && !confirm_grant(&host, permission, &folder).await? {
+        return Ok(PermissionReply::Cancelled);
+    }
+    let core = match permission {
+        WorkspacePermission::Trust => Permission::WorkspaceExecution,
+        WorkspacePermission::Sharing => Permission::ExternalSharing,
+    };
     let workspace = host
         .owner
         .call(&generation, move |o| {
-            o.set_workspace_permission(permission, granted, &root)
+            o.set_root_permission(&root, core, granted, &folder)
         })
         .await?;
     log::info!(
-        "permission changed: {permission:?} {}",
+        "folder permission changed: {permission:?} {}",
         if granted { "granted" } else { "revoked" }
     );
     Ok(PermissionReply::Changed { workspace })
+}
+
+/// File extension of saved workspaces.
+const WORKSPACE_EXTENSION: &str = "sorite-workspace";
+
+/// A folder or file chosen natively; `None` when the user cancelled.
+async fn pick_path(host: &Host, request: DialogRequest) -> Result<Option<PathBuf>, BridgeError> {
+    match host.ask(request).await {
+        DialogAnswer::Folder(path) | DialogAnswer::File(path) => Ok(path),
+        DialogAnswer::Confirmed(_) => Ok(None),
+        DialogAnswer::Unavailable(reason) => Err(BridgeError::Refused(reason)),
+    }
 }
 
 #[tauri::command]
@@ -681,9 +926,12 @@ async fn execute_command(
         generation,
         id,
         doc,
+        invocation,
     } = args;
     host.owner
-        .call(&generation, move |o| o.execute_command(&id, doc.as_deref()))
+        .call(&generation, move |o| {
+            o.execute_command_in(&id, doc.as_deref(), invocation.unwrap_or_default())
+        })
         .await
 }
 
@@ -727,6 +975,76 @@ async fn open_recent(
     Ok(reply)
 }
 
+/// Largest request (argument object) a command accepts, in bytes of its
+/// content, unless [`request_limit`] names a larger one. Arguments are held
+/// in memory while a request waits for the session owner, so every request
+/// is bounded before its command runs; queued document edits are bounded
+/// in total as well ([`MAX_QUEUED_PAYLOAD_BYTES`]).
+pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
+
+/// Largest request accepted by `command`.
+pub fn request_limit(command: &str) -> usize {
+    match command {
+        // Document edits (pastes, replace-all) are the only large requests.
+        "sync_document" => MAX_QUEUED_PAYLOAD_BYTES,
+        // A large paste into a terminal.
+        "terminal_input" => 4 * 1024 * 1024,
+        // Self-test reports (self-test mode only).
+        "selftest_report" => 8 * 1024 * 1024,
+        _ => MAX_REQUEST_BYTES,
+    }
+}
+
+/// Content bytes of a request body, counting up to `limit + 1` (the walk
+/// stops once the limit is exceeded). Strings and keys count their UTF-8
+/// length, every other value a few bytes, so the estimate tracks memory
+/// held rather than the JSON text.
+pub fn request_bytes(body: &tauri::ipc::InvokeBody, limit: usize) -> usize {
+    use serde_json::Value;
+    match body {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes.len(),
+        tauri::ipc::InvokeBody::Json(value) => {
+            let mut total = 0usize;
+            let mut stack = vec![value];
+            while let Some(v) = stack.pop() {
+                total = total.saturating_add(8);
+                match v {
+                    Value::String(s) => total = total.saturating_add(s.len()),
+                    Value::Array(items) => stack.extend(items.iter()),
+                    Value::Object(map) => {
+                        for (key, item) in map {
+                            total = total.saturating_add(key.len());
+                            stack.push(item);
+                        }
+                    }
+                    Value::Null | Value::Bool(_) | Value::Number(_) => {}
+                }
+                if total > limit {
+                    break;
+                }
+            }
+            total
+        }
+    }
+}
+
+/// Refuse oversized requests before their command runs (and before their
+/// arguments wait in the owner's queue).
+fn limit_request_size<R: Runtime>(
+    handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        let limit = request_limit(invoke.message.command());
+        if request_bytes(invoke.message.payload(), limit) > limit {
+            invoke
+                .resolver
+                .reject(BridgeError::invalid("request too large"));
+            return true;
+        }
+        handler(invoke)
+    }
+}
+
 #[tauri::command]
 async fn sync_document(host: State<'_, Host>, args: SyncArgs) -> Result<SyncReply, BridgeError> {
     let SyncArgs {
@@ -736,8 +1054,14 @@ async fn sync_document(host: State<'_, Host>, args: SyncArgs) -> Result<SyncRepl
         txn,
         updates,
     } = args;
+    // Held until the job has run (or is dropped unrun): bounds the edits
+    // waiting in the owner's queue across all requests.
+    let permit = host
+        .owner
+        .reserve_payload(sorite_session_host::documents::sync_payload_bytes(&updates))?;
     host.owner
         .call(&generation, move |o| {
+            let _permit = permit;
             o.sync_document(&doc, &base, txn.as_deref(), updates)
         })
         .await
@@ -889,6 +1213,54 @@ async fn semantic_state(
     let DocArgs { generation, doc } = args;
     host.owner
         .call(&generation, move |o| o.semantic_state(&doc))
+        .await
+}
+
+#[tauri::command]
+async fn semantic_outline(
+    host: State<'_, Host>,
+    args: DocArgs,
+) -> Result<Option<sorite_session_host::semantics::WireOutline>, BridgeError> {
+    let DocArgs { generation, doc } = args;
+    host.owner
+        .call(&generation, move |o| o.semantic_outline(&doc))
+        .await
+}
+
+#[tauri::command]
+async fn inspection(host: State<'_, Host>, args: InspectionArgs) -> Result<(), BridgeError> {
+    let InspectionArgs { generation, action } = args;
+    host.owner
+        .call(&generation, move |o| o.inspection(&action))
+        .await
+}
+
+#[tauri::command]
+async fn semantic_templates(
+    host: State<'_, Host>,
+    args: DocArgs,
+) -> Result<Vec<sorite_session_host::semantics::WireTemplate>, BridgeError> {
+    let DocArgs { generation, doc } = args;
+    host.owner
+        .call(&generation, move |o| o.semantic_templates(&doc))
+        .await
+}
+
+#[tauri::command]
+async fn semantic_tokens(
+    host: State<'_, Host>,
+    args: LinesArgs,
+) -> Result<Option<sorite_session_host::semantics::WireTokens>, BridgeError> {
+    let LinesArgs {
+        generation,
+        doc,
+        from_line,
+        to_line,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.semantic_tokens(&doc, from_line, to_line)
+        })
         .await
 }
 
@@ -1095,6 +1467,884 @@ async fn cancel_search(host: State<'_, Host>, args: GenerationArgs) -> Result<()
 }
 
 #[tauri::command]
+async fn presentation(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<sorite_session_host::presentation::WirePresentation, BridgeError> {
+    host.owner
+        .call(&args.generation, |o| Ok(o.presentation()))
+        .await
+}
+
+#[tauri::command]
+async fn view_data_request(
+    host: State<'_, Host>,
+    args: ViewDataArgs,
+) -> Result<sorite_session_host::presentation::WireViewData, BridgeError> {
+    let ViewDataArgs {
+        generation,
+        view,
+        page,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.view_data_request(&view, page.as_deref())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn view_data(
+    host: State<'_, Host>,
+    args: ViewArgs,
+) -> Result<sorite_session_host::presentation::WireViewData, BridgeError> {
+    let ViewArgs { generation, view } = args;
+    host.owner
+        .call(&generation, move |o| Ok(o.view_data(&view)))
+        .await
+}
+
+#[tauri::command]
+async fn view_data_release(host: State<'_, Host>, args: ViewArgs) -> Result<(), BridgeError> {
+    let ViewArgs { generation, view } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.view_data_release(&view);
+            Ok(())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn history_state(
+    host: State<'_, Host>,
+    args: HistoryPathArgs,
+) -> Result<sorite_session_host::history::WireHistory, BridgeError> {
+    let HistoryPathArgs { generation, path } = args;
+    host.owner
+        .call(&generation, move |o| o.history_state(&path))
+        .await
+}
+
+#[tauri::command]
+async fn set_history_enabled(
+    host: State<'_, Host>,
+    args: HistoryEnabledArgs,
+) -> Result<(), BridgeError> {
+    let HistoryEnabledArgs {
+        generation,
+        folder,
+        enabled,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.set_history_enabled(&folder, enabled)
+        })
+        .await
+}
+
+#[tauri::command]
+async fn history_text(
+    host: State<'_, Host>,
+    args: HistoryIdArgs,
+) -> Result<sorite_session_host::history::WireHistoryText, BridgeError> {
+    let HistoryIdArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.history_text(&id))
+        .await
+}
+
+#[tauri::command]
+async fn history_restore(
+    host: State<'_, Host>,
+    args: HistoryRestoreArgs,
+) -> Result<(), BridgeError> {
+    let HistoryRestoreArgs {
+        generation,
+        path,
+        id,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.history_restore(&path, &id))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_state(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<sorite_session_host::vcs::WireVcsState, BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner.call(&generation, move |o| o.vcs_state()).await
+}
+
+#[tauri::command]
+async fn toolchain_list(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<sorite_session_host::toolchains::WireToolchains, BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| o.toolchain_list())
+        .await
+}
+
+#[tauri::command]
+async fn toolchain_rediscover(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<(), BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| o.toolchain_rediscover())
+        .await
+}
+
+#[tauri::command]
+async fn toolchain_requirements(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<sorite_session_host::toolchains::WireRequirements, BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| o.toolchain_requirements())
+        .await
+}
+
+#[tauri::command]
+async fn toolchain_select(
+    host: State<'_, Host>,
+    args: sorite_session_host::contract::ToolchainSelectArgs,
+) -> Result<(), BridgeError> {
+    let sorite_session_host::contract::ToolchainSelectArgs {
+        generation,
+        project,
+        tool,
+        index,
+        executable,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.toolchain_select(&project, &tool, index, executable.as_deref())
+        })
+        .await
+}
+
+/// Set the user's override for a tool: the path comes from the native
+/// file picker, never from the page. `clear` removes the one set here.
+#[tauri::command]
+async fn toolchain_override(
+    host: State<'_, Host>,
+    args: sorite_session_host::contract::ToolchainOverrideArgs,
+) -> Result<(), BridgeError> {
+    let sorite_session_host::contract::ToolchainOverrideArgs {
+        generation,
+        tool,
+        clear,
+    } = args;
+    // A stale session is refused before any picker opens.
+    host.owner.call(&generation, |_| Ok(())).await?;
+    if tool.is_empty() || tool.len() > 64 {
+        return Err(BridgeError::invalid("tool"));
+    }
+    let path = if clear {
+        None
+    } else {
+        let Some(file) = pick_path(
+            &host,
+            DialogRequest::PickFile {
+                title: format!("Choose {tool}"),
+                start: None,
+                extension: String::new(),
+            },
+        )
+        .await?
+        else {
+            return Ok(());
+        };
+        Some(file)
+    };
+    host.owner
+        .call(&generation, move |o| {
+            o.toolchain_set_override(&tool, path.as_deref())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn toolchain_environment(
+    host: State<'_, Host>,
+    args: sorite_session_host::contract::ToolchainEnvironmentArgs,
+) -> Result<sorite_session_host::toolchains::WireTaskEnvironment, BridgeError> {
+    let sorite_session_host::contract::ToolchainEnvironmentArgs {
+        generation,
+        project,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.toolchain_environment(project.as_deref())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn toolchain_managed(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<sorite_session_host::managed::WireManaged, BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| o.toolchain_managed())
+        .await
+}
+
+#[tauri::command]
+async fn toolchain_plan(
+    host: State<'_, Host>,
+    args: sorite_session_host::contract::ToolchainPlanArgs,
+) -> Result<sorite_session_host::managed::WireInstallPlan, BridgeError> {
+    let sorite_session_host::contract::ToolchainPlanArgs {
+        generation,
+        tool,
+        version,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.toolchain_plan(&tool, version.as_deref())
+        })
+        .await
+}
+
+/// Install or repair a catalogued tool. The plan is shown in a native
+/// confirmation naming the download host, unless consent for its source
+/// was remembered; the page cannot confirm for the user.
+#[tauri::command]
+async fn toolchain_install(
+    host: State<'_, Host>,
+    args: sorite_session_host::contract::ToolchainInstallArgs,
+) -> Result<u64, BridgeError> {
+    let sorite_session_host::contract::ToolchainInstallArgs {
+        generation,
+        tool,
+        version,
+        repair,
+        remember,
+    } = args;
+    let (t, v) = (tool.clone(), version.clone());
+    let plan = host
+        .owner
+        .call(&generation, move |o| o.toolchain_plan(&t, v.as_deref()))
+        .await?;
+    let confirmed = if plan.remembered {
+        false
+    } else {
+        let title = if repair {
+            "Repair Tool"
+        } else {
+            "Install Tool"
+        };
+        let message = sorite_session_host::managed::confirmation_text(&plan, repair);
+        let button = if repair { "Repair" } else { "Install" };
+        if !confirm(&host, title, message, button).await? {
+            return Err(BridgeError::Refused(format!("{title}: cancelled")));
+        }
+        true
+    };
+    host.owner
+        .call(&generation, move |o| {
+            o.toolchain_install(&tool, version.as_deref(), repair, remember, confirmed)
+        })
+        .await
+}
+
+/// Remove a managed installation after a native confirmation.
+#[tauri::command]
+async fn toolchain_remove(
+    host: State<'_, Host>,
+    args: sorite_session_host::contract::ToolchainRemoveArgs,
+) -> Result<u64, BridgeError> {
+    let sorite_session_host::contract::ToolchainRemoveArgs { generation, folder } = args;
+    let f = folder.clone();
+    host.owner
+        .call(&generation, move |o| {
+            o.toolchain_installed_key(&f).map(|_| ())
+        })
+        .await?;
+    let message = format!("Sorite will delete the tool installed in {folder}.");
+    if !confirm(&host, "Remove Tool", message, "Remove").await? {
+        return Err(BridgeError::Refused("Remove Tool: cancelled".into()));
+    }
+    host.owner
+        .call(&generation, move |o| o.toolchain_remove(&folder, true))
+        .await
+}
+
+#[tauri::command]
+async fn toolchain_manage(
+    host: State<'_, Host>,
+    args: sorite_session_host::contract::ToolchainManageArgs,
+) -> Result<(), BridgeError> {
+    let sorite_session_host::contract::ToolchainManageArgs { generation, action } = args;
+    host.owner
+        .call(&generation, move |o| o.toolchain_manage(action))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_refresh(host: State<'_, Host>, args: GenerationArgs) -> Result<(), BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner.call(&generation, move |o| o.vcs_refresh()).await
+}
+
+#[tauri::command]
+async fn vcs_file_offer(
+    host: State<'_, Host>,
+    args: PathArgs,
+) -> Result<Option<sorite_session_host::vcs_diff::WireFileOffer>, BridgeError> {
+    let PathArgs { generation, path } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_file_offer(&path))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_compare(host: State<'_, Host>, args: VcsCompareArgs) -> Result<String, BridgeError> {
+    let VcsCompareArgs {
+        generation,
+        path,
+        left,
+        right,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_compare(&path, &left, &right))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_comparison(
+    host: State<'_, Host>,
+    args: VcsComparisonArgs,
+) -> Result<sorite_session_host::vcs_diff::WireComparison, BridgeError> {
+    let VcsComparisonArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_comparison(&id))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_close_comparison(
+    host: State<'_, Host>,
+    args: VcsComparisonArgs,
+) -> Result<(), BridgeError> {
+    let VcsComparisonArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_close_comparison(&id))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_apply_change(host: State<'_, Host>, args: VcsApplyArgs) -> Result<(), BridgeError> {
+    let VcsApplyArgs {
+        generation,
+        path,
+        action,
+        comparison,
+        selection,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.vcs_apply_change(&path, &action, comparison.as_deref(), selection.as_ref())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn vcs_document_changes(
+    host: State<'_, Host>,
+    args: DocArgs,
+) -> Result<Option<sorite_session_host::vcs_diff::WireDocumentChanges>, BridgeError> {
+    let DocArgs { generation, doc } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_document_changes(&doc))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_operations(
+    host: State<'_, Host>,
+    args: PathArgs,
+) -> Result<Vec<sorite_session_host::vcs_ops::WireOperationsOffer>, BridgeError> {
+    let PathArgs { generation, path } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_operations(&path))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_operation_choices(
+    host: State<'_, Host>,
+    args: VcsChoicesStartArgs,
+) -> Result<String, BridgeError> {
+    let VcsChoicesStartArgs {
+        generation,
+        target,
+        source,
+        args,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.vcs_operation_choices(&target, &source, &args)
+        })
+        .await
+}
+
+#[tauri::command]
+async fn vcs_choices(
+    host: State<'_, Host>,
+    args: VcsChoicesArgs,
+) -> Result<sorite_session_host::vcs_ops::WireChoices, BridgeError> {
+    let VcsChoicesArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_choices(&id))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_plan_operation(
+    host: State<'_, Host>,
+    args: VcsPlanArgs,
+) -> Result<sorite_session_host::vcs_ops::WirePlan, BridgeError> {
+    let VcsPlanArgs {
+        generation,
+        target,
+        operation,
+        args,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.vcs_plan_operation(&target, &operation, &args)
+        })
+        .await
+}
+
+/// Run a reviewed plan. A plan that contacts a remote, deletes or
+/// rewrites history is confirmed natively here first; the page cannot
+/// mark it confirmed.
+#[tauri::command]
+async fn vcs_run_operation(host: State<'_, Host>, args: VcsRunArgs) -> Result<String, BridgeError> {
+    let VcsRunArgs { generation, plan } = args;
+    let id = plan.clone();
+    let approval = host
+        .owner
+        .call(&generation, move |o| o.vcs_operation_approval(&id))
+        .await?;
+    let confirmed = match approval {
+        Some((title, message)) => {
+            if !confirm(&host, &title, message, &title).await? {
+                return Err(BridgeError::Refused(format!("{title}: cancelled")));
+            }
+            true
+        }
+        None => false,
+    };
+    host.owner
+        .call(&generation, move |o| o.vcs_run_operation(&plan, confirmed))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_cancel_operation(
+    host: State<'_, Host>,
+    args: VcsCancelRunArgs,
+) -> Result<bool, BridgeError> {
+    let VcsCancelRunArgs { generation, run } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_cancel_operation(&run))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_open_history(
+    host: State<'_, Host>,
+    args: VcsOpenHistoryArgs,
+) -> Result<String, BridgeError> {
+    let VcsOpenHistoryArgs {
+        generation,
+        repository,
+        path,
+        is_dir,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.vcs_open_history(repository.as_deref(), path.as_deref(), is_dir)
+        })
+        .await
+}
+
+#[tauri::command]
+async fn vcs_history(
+    host: State<'_, Host>,
+    args: VcsHistoryArgs,
+) -> Result<sorite_session_host::vcs_history::WireVcsHistory, BridgeError> {
+    let VcsHistoryArgs {
+        generation,
+        id,
+        from,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_history(&id, from))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_history_more(
+    host: State<'_, Host>,
+    args: VcsHistoryIdArgs,
+) -> Result<(), BridgeError> {
+    let VcsHistoryIdArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_history_more(&id))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_history_filter(
+    host: State<'_, Host>,
+    args: VcsHistoryFilterArgs,
+) -> Result<(), BridgeError> {
+    let VcsHistoryFilterArgs {
+        generation,
+        id,
+        filter,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_history_filter(&id, &filter))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_close_history(
+    host: State<'_, Host>,
+    args: VcsHistoryIdArgs,
+) -> Result<(), BridgeError> {
+    let VcsHistoryIdArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_close_history(&id))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_revision(
+    host: State<'_, Host>,
+    args: VcsRevisionArgs,
+) -> Result<sorite_session_host::vcs_history::WireRevisionDetail, BridgeError> {
+    let VcsRevisionArgs {
+        generation,
+        repository,
+        revision,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_revision(&repository, &revision))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_compare_revision_change(
+    host: State<'_, Host>,
+    args: VcsRevisionChangeArgs,
+) -> Result<String, BridgeError> {
+    let VcsRevisionChangeArgs {
+        generation,
+        repository,
+        revision,
+        index,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.vcs_compare_revision_change(&repository, &revision, index)
+        })
+        .await
+}
+
+#[tauri::command]
+async fn vcs_annotate(host: State<'_, Host>, args: VcsAnnotateArgs) -> Result<(), BridgeError> {
+    let VcsAnnotateArgs {
+        generation,
+        doc,
+        on,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_annotate(&doc, on))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_annotation(
+    host: State<'_, Host>,
+    args: DocArgs,
+) -> Result<sorite_session_host::vcs_history::WireAnnotation, BridgeError> {
+    let DocArgs { generation, doc } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_annotation(&doc))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_annotate_revision(
+    host: State<'_, Host>,
+    args: VcsAnnotateRevisionArgs,
+) -> Result<String, BridgeError> {
+    let VcsAnnotateRevisionArgs {
+        generation,
+        path,
+        revision,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.vcs_annotate_revision(&path, &revision)
+        })
+        .await
+}
+
+#[tauri::command]
+async fn vcs_revision_annotation(
+    host: State<'_, Host>,
+    args: VcsHistoryIdArgs,
+) -> Result<sorite_session_host::vcs_history::WireRevisionAnnotation, BridgeError> {
+    let VcsHistoryIdArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_revision_annotation(&id))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_open_merge(host: State<'_, Host>, args: PathArgs) -> Result<(), BridgeError> {
+    let PathArgs { generation, path } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_open_merge(&path))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_merge(
+    host: State<'_, Host>,
+    args: PathArgs,
+) -> Result<sorite_session_host::vcs_merge::WireMerge, BridgeError> {
+    let PathArgs { generation, path } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_merge(&path))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_merge_reset(host: State<'_, Host>, args: PathArgs) -> Result<(), BridgeError> {
+    let PathArgs { generation, path } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_merge_reset(&path))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_merge_resolve(host: State<'_, Host>, args: PathArgs) -> Result<(), BridgeError> {
+    let PathArgs { generation, path } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_merge_resolve(&path))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_close_merge(host: State<'_, Host>, args: PathArgs) -> Result<(), BridgeError> {
+    let PathArgs { generation, path } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_close_merge(&path))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_merge_take(host: State<'_, Host>, args: VcsMergeTakeArgs) -> Result<(), BridgeError> {
+    let VcsMergeTakeArgs {
+        generation,
+        path,
+        block,
+        take,
+        revision,
+    } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.vcs_merge_take(&path, block, &take, &revision)
+        })
+        .await
+}
+
+#[tauri::command]
+async fn vcs_open_folder(
+    host: State<'_, Host>,
+    args: VcsOpenFolderArgs,
+) -> Result<(), BridgeError> {
+    let VcsOpenFolderArgs {
+        generation,
+        path,
+        folder,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_open_folder(&path, &folder))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_close_revision_annotation(
+    host: State<'_, Host>,
+    args: VcsHistoryIdArgs,
+) -> Result<(), BridgeError> {
+    let VcsHistoryIdArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_close_revision_annotation(&id))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_operation_runs(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<Vec<sorite_session_host::vcs_ops::WireOperationRun>, BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| Ok(o.vcs_operation_runs()))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_changes(
+    host: State<'_, Host>,
+    args: VcsRepoArgs,
+) -> Result<Vec<sorite_session_host::vcs::WireVcsChange>, BridgeError> {
+    let VcsRepoArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_changes(&id))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_explain_ignore(
+    host: State<'_, Host>,
+    args: PathArgs,
+) -> Result<Option<sorite_session_host::vcs::WireIgnoreExplanation>, BridgeError> {
+    let PathArgs { generation, path } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_explain_ignore(&path))
+        .await
+}
+
+#[tauri::command]
+async fn vcs_ignore(host: State<'_, Host>, args: PathArgs) -> Result<(), BridgeError> {
+    let PathArgs { generation, path } = args;
+    host.owner
+        .call(&generation, move |o| o.vcs_ignore(&path))
+        .await
+}
+
+#[tauri::command]
+async fn history_deleted(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<sorite_session_host::history::WireDeletedFiles, BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| o.history_deleted())
+        .await
+}
+
+#[tauri::command]
+async fn clear_history(host: State<'_, Host>, args: HistoryFolderArgs) -> Result<(), BridgeError> {
+    let HistoryFolderArgs { generation, folder } = args;
+    host.owner
+        .call(&generation, move |o| o.clear_history(&folder))
+        .await
+}
+
+#[tauri::command]
+async fn file_operation(
+    host: State<'_, Host>,
+    args: FileOperationArgs,
+) -> Result<sorite_session_host::files::FileOpReply, BridgeError> {
+    let FileOperationArgs {
+        generation,
+        title,
+        ops,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.file_operation(&title, &ops))
+        .await
+}
+
+#[tauri::command]
+async fn file_operations(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<Vec<sorite_session_host::history::WireFileOperation>, BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| Ok(o.file_operations()))
+        .await
+}
+
+#[tauri::command]
+async fn undo_file_operation(
+    host: State<'_, Host>,
+    args: FileOperationIdArgs,
+) -> Result<(), BridgeError> {
+    let FileOperationIdArgs { generation, id } = args;
+    host.owner
+        .call(&generation, move |o| o.undo_file_operation(&id))
+        .await
+}
+
+#[tauri::command]
+async fn symbol_search(host: State<'_, Host>, args: SymbolQueryArgs) -> Result<u32, BridgeError> {
+    let SymbolQueryArgs { generation, query } = args;
+    host.owner
+        .call(&generation, move |o| o.symbol_search(&query))
+        .await
+}
+
+#[tauri::command]
+async fn cancel_symbol_search(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<(), BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| {
+            o.cancel_symbol_search();
+            Ok(())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn symbol_results(
+    host: State<'_, Host>,
+    args: GenerationArgs,
+) -> Result<Option<sorite_session_host::search::WireSymbols>, BridgeError> {
+    let GenerationArgs { generation } = args;
+    host.owner
+        .call(&generation, move |o| Ok(o.symbol_results()))
+        .await
+}
+
+#[tauri::command]
+async fn open_symbol(host: State<'_, Host>, args: OpenSymbolArgs) -> Result<(), BridgeError> {
+    let OpenSymbolArgs {
+        generation,
+        query_generation,
+        index,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.open_symbol(query_generation, index))
+        .await
+}
+
+#[tauri::command]
 async fn search_results(
     host: State<'_, Host>,
     args: GenerationArgs,
@@ -1135,6 +2385,53 @@ async fn keep_buffer(host: State<'_, Host>, args: DocArgs) -> Result<(), BridgeE
     let DocArgs { generation, doc } = args;
     host.owner
         .call(&generation, move |o| o.keep_buffer(&doc))
+        .await
+}
+
+#[tauri::command]
+async fn schema_download(host: State<'_, Host>, args: DocArgs) -> Result<String, BridgeError> {
+    let DocArgs { generation, doc } = args;
+    let id = doc.clone();
+    let url = host
+        .owner
+        .call(&generation, move |o| o.schema_download_url(&id))
+        .await?
+        .ok_or_else(|| BridgeError::Refused("this file has no schema to download".into()))?;
+    let message = format!(
+        "Sorite will download the schema at {url} and the schemas it references, and keep them in its \
+         cache. Nothing from your files is sent."
+    );
+    if !confirm(&host, "Download Schema", message, "Download").await? {
+        return Err(BridgeError::Refused("Download Schema: cancelled".into()));
+    }
+    host.owner
+        .call(&generation, move |o| o.schema_download(&doc, true))
+        .await
+}
+
+#[tauri::command]
+async fn markdown_preview(
+    host: State<'_, Host>,
+    args: DocArgs,
+) -> Result<Option<sorite_session_host::languages::WireMarkdownPreview>, BridgeError> {
+    let DocArgs { generation, doc } = args;
+    host.owner
+        .call(&generation, move |o| o.markdown_preview(&doc))
+        .await
+}
+
+#[tauri::command]
+async fn markdown_follow_link(
+    host: State<'_, Host>,
+    args: MarkdownLinkArgs,
+) -> Result<(), BridgeError> {
+    let MarkdownLinkArgs {
+        generation,
+        doc,
+        dest,
+    } = args;
+    host.owner
+        .call(&generation, move |o| o.markdown_follow_link(&doc, &dest))
         .await
 }
 
@@ -1862,7 +3159,7 @@ async fn confirm(
         .await
     {
         DialogAnswer::Confirmed(answer) => Ok(answer),
-        DialogAnswer::Folder(_) => Ok(false),
+        DialogAnswer::Folder(_) | DialogAnswer::File(_) => Ok(false),
         DialogAnswer::Unavailable(reason) => Err(BridgeError::Refused(reason)),
     }
 }
@@ -1899,9 +3196,32 @@ async fn set_extension_enabled(
         id,
         enabled,
     } = args;
+    let wanted = id.clone();
     host.owner
-        .call(&generation, move |o| o.set_extension_enabled(&id, enabled))
-        .await
+        .call(&generation, move |o| {
+            o.set_extension_enabled(&wanted, enabled)
+        })
+        .await?;
+    if !enabled {
+        return Ok(());
+    }
+    // Permissions it asks for are approved here, natively, never by the page.
+    let asked = id.clone();
+    let prompt = host
+        .owner
+        .call(&generation, move |o| Ok(o.extension_consent_prompt(&asked)))
+        .await?;
+    if let Some(prompt) = prompt {
+        let title = prompt.title.clone();
+        if !confirm(&host, &title, prompt.message, "Allow").await? {
+            return Err(BridgeError::Refused(format!("{title}: not allowed")));
+        }
+        let shown = prompt.key;
+        host.owner
+            .call(&generation, move |o| o.grant_extension(&id, &shown))
+            .await?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -2176,6 +3496,7 @@ pub fn build<R: Runtime>(
         config: args.config.clone(),
         workspace: args.path.clone(),
         capacity: None,
+        contract_digest: Some(crate::contract::contract_digest()),
         ..Default::default()
     });
     let idle_memory = args.perf_idle_memory;
@@ -2193,7 +3514,7 @@ pub fn build<R: Runtime>(
     host.mark("owner_ready");
     builder
         .manage(host)
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(limit_request_size(tauri::generate_handler![
             hello,
             subscribe,
             list_files,
@@ -2207,6 +3528,12 @@ pub fn build<R: Runtime>(
             recover_document,
             discard_recovery,
             set_workspace_permission,
+            add_workspace_folder,
+            remove_workspace_folder,
+            move_workspace_folder,
+            open_workspace_file,
+            save_workspace_file,
+            set_root_permission,
             list_commands,
             execute_command,
             workbench_state,
@@ -2286,6 +3613,9 @@ pub fn build<R: Runtime>(
             task_toolchain,
             select_toolchain,
             language_status,
+            schema_download,
+            markdown_preview,
+            markdown_follow_link,
             check_external_changes,
             disk_state,
             keep_buffer,
@@ -2293,6 +3623,71 @@ pub fn build<R: Runtime>(
             search_workspace,
             cancel_search,
             search_results,
+            symbol_search,
+            cancel_symbol_search,
+            symbol_results,
+            open_symbol,
+            history_state,
+            presentation,
+            view_data_request,
+            view_data,
+            view_data_release,
+            vcs_state,
+            vcs_refresh,
+            toolchain_list,
+            toolchain_rediscover,
+            toolchain_requirements,
+            toolchain_select,
+            toolchain_override,
+            toolchain_environment,
+            toolchain_managed,
+            toolchain_plan,
+            toolchain_install,
+            toolchain_remove,
+            toolchain_manage,
+            vcs_changes,
+            vcs_explain_ignore,
+            vcs_file_offer,
+            vcs_compare,
+            vcs_comparison,
+            vcs_close_comparison,
+            vcs_apply_change,
+            vcs_document_changes,
+            vcs_operations,
+            vcs_operation_choices,
+            vcs_choices,
+            vcs_plan_operation,
+            vcs_run_operation,
+            vcs_cancel_operation,
+            vcs_operation_runs,
+            vcs_open_history,
+            vcs_history,
+            vcs_history_more,
+            vcs_history_filter,
+            vcs_close_history,
+            vcs_revision,
+            vcs_compare_revision_change,
+            vcs_annotate,
+            vcs_annotation,
+            vcs_annotate_revision,
+            vcs_revision_annotation,
+            vcs_close_revision_annotation,
+            vcs_open_merge,
+            vcs_merge,
+            vcs_merge_take,
+            vcs_merge_reset,
+            vcs_merge_resolve,
+            vcs_close_merge,
+            vcs_open_folder,
+            vcs_ignore,
+            set_history_enabled,
+            history_text,
+            history_restore,
+            history_deleted,
+            clear_history,
+            file_operation,
+            file_operations,
+            undo_file_operation,
             list_folder,
             create_entry,
             rename_entry,
@@ -2300,6 +3695,10 @@ pub fn build<R: Runtime>(
             semantic_request,
             semantic_action,
             semantic_state,
+            semantic_outline,
+            semantic_templates,
+            inspection,
+            semantic_tokens,
             locations,
             location_action,
             attach_document,
@@ -2312,7 +3711,7 @@ pub fn build<R: Runtime>(
             renderer_report,
             selftest_report,
             quit
-        ])
+        ]))
         .setup(move |app| {
             app.state::<Host>().mark("host_setup");
             host_setup(app)?;
@@ -2392,6 +3791,19 @@ mod args_tests {
                 .chain(args.iter().copied())
                 .map(String::from),
         )
+    }
+
+    #[test]
+    fn version_is_printed_without_starting_anything() {
+        assert!(parse(&["--version"]).unwrap().version);
+        assert!(parse(&["-V"]).unwrap().version);
+        let line = version_line();
+        assert!(line.starts_with("Sorite "), "{line}");
+        assert!(
+            line.contains(ide_core::startup::build_info().version),
+            "{line}"
+        );
+        assert!(line.ends_with("unsigned)"), "{line}");
     }
 
     #[test]

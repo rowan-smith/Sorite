@@ -13,7 +13,7 @@ use ide_core::config::ConfigPaths;
 use ide_core::languages::LanguageId;
 use ide_core::languages::lsp::ServerConfig;
 use ide_core::languages::provider::TaskAction;
-use ide_core::tasks::{RunState, TaskCommand, TaskConfig};
+use ide_core::tasks::{TaskCommand, TaskConfig};
 use ide_core::trust::Permission;
 use ide_core::{Ide, IdeOptions};
 
@@ -62,6 +62,12 @@ fn fixture(parent: bool, child: bool) -> Fixture {
             command: built("ide-languages", "ide-fake-lsp"),
             args: Vec::new(),
             settings: None,
+            inherit_env: Vec::new(),
+            runtimes: Vec::new(),
+            env: Vec::new(),
+            initialization_options: None,
+            approved: None,
+            client_commands: Vec::new(),
         }),
     )];
     let mut ide = Ide::new(options);
@@ -139,11 +145,13 @@ fn a_restricted_child_inside_a_trusted_parent_runs_nothing_that_reaches_it() {
     let _ = (doc, child_doc);
 }
 
+// Links need Unix here (Windows symlinks need a privilege CI lacks).
+#[cfg(unix)]
 #[test]
 fn an_alias_of_the_restricted_child_is_refused_at_launch() {
+    use ide_core::tasks::RunState;
     let mut f = fixture(true, false);
     // A sibling folder is trusted; a link inside it leads to the child.
-    #[cfg(unix)]
     {
         std::os::unix::fs::symlink(&f.child, f.root.join("sibling/alias")).unwrap();
         let task = custom_task(&mut f.ide, Some("sibling/alias"));
@@ -210,19 +218,19 @@ fn content_of_a_child_with_sharing_off_is_never_shared() {
     assert!(matches!(refused, Err(HostError::Denied(_))), "{refused:?}");
     // Agent listing and search skip it.
     use ide_core::ai::ToolCall;
-    use ide_core::ai::tools::{ToolRegistry, ToolStart};
+    use ide_core::ai::tools::ToolStart;
     use ide_core::ai_tools::{AgentTools, ToolSession};
     let mut tools = AgentTools::new("m");
     let mut session = ToolSession {
         ide: &mut f.ide,
         tools: &mut tools,
     };
-    let registry = ToolRegistry::builtin();
+    let registry = ide_core::capabilities::builtin_tool_registry();
     for (id, name, args) in [
-        (1, "axiom__list_files__v1", serde_json::json!({})),
+        (1, "sorite__list_files__v1", serde_json::json!({})),
         (
             2,
-            "axiom__search_text__v1",
+            "sorite__search_text__v1",
             serde_json::json!({"query": "canary"}),
         ),
     ] {
@@ -269,7 +277,7 @@ fn content_of_a_child_with_sharing_off_is_never_shared() {
     let (def, input) = registry
         .parse(&ToolCall {
             id: "c3".into(),
-            name: "axiom__list_files__v1".into(),
+            name: "sorite__list_files__v1".into(),
             arguments: serde_json::json!({"folder": "child"}),
         })
         .unwrap();

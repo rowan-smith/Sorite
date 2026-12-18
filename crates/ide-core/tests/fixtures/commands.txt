@@ -1,0 +1,188 @@
+file.new | New File | File | file | Some("file") | Some("Ctrl+N") | [Workspace] | [Palette, MainMenu, ExplorerContext] | None | [] | frontend | frontend
+file.openFolder | Open Folder… | File | open | Some("folder") | Some("Ctrl+O") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+file.save | Save | File | file | Some("file") | Some("Ctrl+S") | [Editor] | [Palette, MainMenu, TabContext, Toolbar] | None | [] | refused(open a document first) | refused(open a document first)
+file.saveAll | Save All | File | other | Some("file") | Some("Ctrl+Alt+S") | [] | [Palette, MainMenu] | None | [] | core | core
+file.saveAs | Save As… | File | file | Some("file") | Some("Ctrl+Shift+S") | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
+file.close | Close Editor | File | close | None | Some("Ctrl+W") | [Editor] | [Palette, MainMenu, TabContext] | None | [] | frontend | frontend
+file.rename | Rename File… | File | file | None | None | [Workspace] | [Palette, MainMenu, ExplorerContext] | None | [] | frontend | frontend
+file.delete | Delete File… | File | file | None | None | [Workspace] | [Palette, MainMenu, ExplorerContext] | None | [] | frontend | frontend
+file.recover | Recover Unsaved Changes… | File | other | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+edit.undo | Undo | Edit | edit | None | Some("Ctrl+Z") | [Editor] | [Palette, MainMenu] | None | [] | refused(open a document first) | refused(open a document first)
+edit.redo | Redo | Edit | edit | None | Some("Ctrl+Shift+Z") | [Editor] | [Palette, MainMenu] | None | [] | refused(open a document first) | refused(open a document first)
+edit.undoLastChangeSet | Undo Last Multi-File Change | Edit | other | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+edit.selectAll | Select All | Edit | clipboard | None | Some("Ctrl+A") | [Editor] | [Palette, MainMenu] | None | [] | refused(open a document first) | refused(open a document first)
+edit.find | Find | Edit | edit | Some("search") | Some("Ctrl+F") | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
+edit.replace | Replace | Edit | edit | None | Some("Ctrl+H") | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
+search.findInFiles | Find in Files | Search | other | Some("search") | Some("Ctrl+Shift+F") | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
+go.quickOpen | Go to File… | Go | other | Some("search") | Some("Ctrl+P") | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
+go.toLine | Go to Line… | Go | navigate | None | Some("Ctrl+G") | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
+app.nextTab | Next Editor | View | other | None | Some("Ctrl+Tab") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+app.previousTab | Previous Editor | View | other | None | Some("Ctrl+Shift+Tab") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+view.toggleTheme | Toggle Light/Dark Theme | View | other | None | None | [] | [Palette, MainMenu] | None | [] | core | core
+view.commandPalette | Command Palette | View | other | None | Some("Ctrl+Shift+P") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+view.toggleProblems | Toggle Problems Panel | View | other | None | Some("Ctrl+Shift+M") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+workspace.trust | Trust This Workspace | Workspace | other | None | None | [Workspace] | [Palette, MainMenu] | None | [] | refused(no workspace is open) | -
+workspace.restrict | Restrict This Workspace | Workspace | other | None | None | [Workspace] | [Palette, MainMenu] | None | [] | refused(no workspace is open) | -
+workspace.allowSharing | Allow Sharing This Folder with AI | Workspace | other | None | None | [Workspace] | [Palette, MainMenu] | None | [] | refused(no workspace is open) | -
+workspace.denySharing | Turn Off Sharing This Folder with AI | Workspace | other | None | None | [Workspace] | [Palette, MainMenu] | None | [] | refused(no workspace is open) | -
+editor.triggerSuggest | Trigger Suggestions | Language | navigate | None | Some("Ctrl+Space") | [Editor] | [Palette, MainMenu] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
+editor.signatureHelp | Show Parameter Hints | Language | navigate | None | Some("Ctrl+Shift+Space") | [Editor] | [Palette, MainMenu] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
+editor.showHover | Show Hover | Language | navigate | None | Some("Ctrl+K") | [Editor] | [Palette, MainMenu] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
+language.gotoDefinition | Go to Definition | Language | navigate | None | Some("F12") | [Editor] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
+language.findReferences | Find References | Language | navigate | None | Some("Shift+F12") | [Editor] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
+language.goToImplementations | Go to Implementations | Language | navigate | None | None | [Editor] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
+language.showIncomingCalls | Show Incoming Calls | Language | navigate | None | None | [Editor] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
+language.showOutgoingCalls | Show Outgoing Calls | Language | navigate | None | None | [Editor] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
+language.showSupertypes | Show Supertypes | Language | navigate | None | None | [Editor] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
+language.showSubtypes | Show Subtypes | Language | navigate | None | None | [Editor] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
+language.renameSymbol | Rename Symbol… | Language | refactor | None | Some("F2") | [Editor] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
+language.formatDocument | Format Document | Language | format | None | Some("Shift+Alt+F") | [Editor] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
+language.formatSelection | Format Selection | Language | format | None | None | [Editor, Editor, Selection] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
+language.formatEmbeddedCode | Format Embedded Code | Language | format | None | None | [Editor] | [Palette, MainMenu, EditorContext] | None | [] | refused(open a document first) | refused(open a document first)
+language.quickFix | Quick Fix… | Language | refactor | None | Some("Ctrl+Period") | [Editor] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
+language.refactor | Refactor… | Language | refactor | None | None | [Editor] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
+language.extract | Extract… | Language | refactor | None | None | [Editor] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
+language.move | Move… | Language | refactor | None | None | [Editor] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
+language.organizeImports | Organize Imports | Language | refactor | None | None | [Editor] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
+language.removeUnusedImports | Remove Unused Imports | Language | refactor | None | None | [Editor] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
+language.fixAll | Fix All | Language | refactor | None | None | [Editor] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
+language.restartServers | Restart Language Servers | Language | other | None | None | [Workspace] | [Palette, MainMenu] | None | ["sorite.language.semantic"] | core | core
+tasks.runTask | Run Task… | Run | run | Some("play") | None | [Workspace, Trusted] | [Palette, MainMenu] | Trusted | ["sorite.language.tasks"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+tasks.build | Run Build Task | Run | run | Some("play") | Some("Ctrl+Shift+B") | [Workspace, Trusted] | [Palette, MainMenu, Toolbar] | Trusted | ["sorite.language.tasks"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+tasks.test | Run Test Task | Run | run | Some("play") | None | [Workspace, Trusted] | [Palette, MainMenu] | Trusted | ["sorite.language.tasks"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+tasks.configure | Configure Tasks… | Run | run | None | None | [Workspace] | [Palette, MainMenu] | None | ["sorite.language.tasks"] | frontend | frontend
+view.toggleTasks | Toggle Tasks Panel | View | other | None | Some("Ctrl+Shift+U") | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
+terminal.new | New Terminal | Terminal | other | Some("terminal") | Some("Ctrl+Shift+Backtick") | [Workspace, Trusted] | [Palette, MainMenu] | Trusted | [] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+debug.startOrContinue | Start or Continue Debugging | Debug | run | Some("debug") | Some("F5") | [Workspace, Trusted] | [Palette, MainMenu, Toolbar] | Trusted | ["sorite.language.debug"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+debug.stop | Stop Debugging | Debug | run | Some("stop") | Some("Shift+F5") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+debug.pause | Pause | Debug | run | None | Some("F6") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+debug.stepOver | Step Over | Debug | run | None | Some("F10") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+debug.stepInto | Step Into | Debug | run | None | Some("F11") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+debug.stepOut | Step Out | Debug | run | None | Some("Shift+F11") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+debug.toggleBreakpoint | Toggle Breakpoint | Debug | run | None | Some("F9") | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
+debug.stopAll | Stop All Debug Sessions | Debug | run | Some("stop") | None | [] | [Palette, MainMenu] | None | [] | refused(nothing is being debugged) | refused(nothing is being debugged)
+debug.stepInstruction | Step Instruction | Debug | run | None | None | [] | [Palette, MainMenu] | None | [] | refused(no debug session) | refused(no debug session)
+debug.removeAllBreakpoints | Remove All Breakpoints | Debug | run | None | None | [Workspace] | [Palette, MainMenu] | None | [] | core | core
+view.toggleDebug | Toggle Debug Panel | View | other | None | Some("Ctrl+Shift+D") | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
+run.run | Run | Run | run | Some("play") | Some("Ctrl+F5") | [Workspace, Trusted] | [Palette, MainMenu, Toolbar] | Trusted | ["sorite.language.tasks"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+run.debug | Debug | Run | run | Some("debug") | None | [Workspace, Trusted] | [Palette, MainMenu, Toolbar] | Trusted | ["sorite.language.debug"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+run.stop | Stop | Run | run | Some("stop") | Some("Ctrl+F2") | [Workspace] | [Palette, MainMenu, Toolbar] | None | [] | refused(nothing is running) | refused(nothing is running)
+run.rerun | Rerun | Run | run | Some("refresh") | Some("Ctrl+Shift+F5") | [Workspace, Trusted] | [Palette, MainMenu, Toolbar] | Trusted | ["sorite.language.tasks"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+run.editConfigurations | Edit Run Configurations… | Run | run | Some("settings") | None | [Workspace] | [Palette, MainMenu, Toolbar] | None | [] | frontend | frontend
+run.selectConfiguration | Select Run Configuration… | Run | run | None | None | [Workspace] | [Palette, MainMenu, Toolbar] | None | [] | frontend | frontend
+artifact.inspect | Inspect Artifact | View | file | None | None | [Workspace] | [Palette, MainMenu, ExplorerContext] | None | [] | frontend | frontend
+artifact.compare | Compare Artifacts… | View | other | None | None | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
+artifact.cancel | Cancel Artifact Inspection | View | other | None | None | [] | [Palette, MainMenu] | None | [] | refused(nothing is being inspected) | refused(nothing is being inspected)
+artifact.showListing | Show Compiler Listing… | View | navigate | None | None | [Editor, Workspace, Trusted] | [Palette, MainMenu, EditorContext] | Trusted | [] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+test.runAll | Run All Tests | Run | run | Some("play") | None | [Workspace, Trusted] | [Palette, MainMenu] | Trusted | ["sorite.language.tests"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+test.rerunFailed | Rerun Failed Tests | Run | run | Some("refresh") | None | [Workspace, Trusted] | [Palette, MainMenu] | Trusted | ["sorite.language.tests"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+test.discover | Discover Tests | Run | run | None | None | [Workspace, Trusted] | [Palette, MainMenu] | Trusted | ["sorite.language.tests"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+test.cancel | Cancel Test Runs | Run | run | Some("stop") | None | [] | [Palette, MainMenu] | None | [] | refused(no test is running) | refused(no test is running)
+test.runAtCursor | Run Test at Cursor | Run | run | Some("play") | None | [Editor, Workspace, Trusted] | [Palette, MainMenu, EditorContext] | Trusted | ["sorite.language.tests"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+test.debugAtCursor | Debug Test at Cursor | Run | run | Some("debug") | None | [Editor, Workspace, Trusted] | [Palette, MainMenu, EditorContext] | Trusted | ["sorite.language.tests"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+test.runWithCoverage | Run All Tests with Coverage | Run | run | Some("play") | None | [Workspace, Trusted] | [Palette, MainMenu] | Trusted | ["sorite.language.tests"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+test.importCoverage | Import Coverage Report… | Run | run | None | None | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
+test.compareCoverage | Compare Coverage… | Run | run | None | None | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
+test.clearCoverage | Clear Coverage | Run | run | None | None | [Workspace] | [Palette, MainMenu] | None | [] | refused(there is no coverage to clear) | refused(there is no coverage to clear)
+test.toggleContinuous | Toggle Continuous Testing (Experimental) | Run | run | None | None | [Workspace] | [Palette, MainMenu] | None | ["sorite.language.tests"] | core | core
+test.pauseContinuous | Pause or Resume Continuous Testing | Run | run | None | None | [Workspace] | [Palette, MainMenu] | None | ["sorite.language.tests"] | core | core
+dependencies.refresh | Refresh Dependencies | Workspace | other | None | None | [Workspace] | [Palette, MainMenu] | None | ["sorite.language.dependencies"] | refused(no project has a dependencies provider) | refused(no project has a dependencies provider)
+dependencies.resolve | Resolve Dependency Graph | Workspace | other | None | None | [Workspace, Trusted] | [Palette, MainMenu] | Trusted | ["sorite.language.dependencies"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+dependencies.cancel | Cancel Dependency Resolution | Workspace | other | None | None | [Workspace] | [Palette, MainMenu] | None | ["sorite.language.dependencies"] | refused(no dependency resolution is running) | refused(no dependency resolution is running)
+dependencies.goToCounterpart | Go to Lockfile Entry or Manifest | Workspace | navigate | None | None | [Editor] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.dependencies"] | refused(open a document first) | refused(open a document first)
+packages.search | Search Packages… | Workspace | other | None | None | [Workspace] | [Palette, MainMenu] | None | ["sorite.language.dependencies"] | frontend | frontend
+packages.add | Add Package… | Workspace | other | None | None | [Workspace] | [Palette, MainMenu] | None | ["sorite.language.dependencies"] | frontend | frontend
+packages.update | Update Package… | Workspace | other | None | None | [Workspace] | [Palette, MainMenu] | None | ["sorite.language.dependencies"] | frontend | frontend
+packages.remove | Remove Package… | Workspace | other | None | None | [Workspace] | [Palette, MainMenu] | None | ["sorite.language.dependencies"] | frontend | frontend
+packages.outdated | Check for Outdated Packages | Workspace | other | None | None | [Workspace] | [Palette, MainMenu] | None | ["sorite.language.dependencies"] | refused(no project has a dependencies provider) | refused(no project has a dependencies provider)
+packages.audit | Audit Packages for Vulnerabilities | Workspace | other | None | None | [Workspace] | [Palette, MainMenu] | None | ["sorite.language.dependencies"] | refused(no project has a dependencies provider) | refused(no project has a dependencies provider)
+packages.restore | Restore Packages | Workspace | other | None | None | [Workspace] | [Palette, MainMenu] | None | ["sorite.language.dependencies"] | refused(no project has a dependencies provider) | refused(no project has a dependencies provider)
+packages.cancel | Cancel Package Operations | Workspace | other | None | None | [Workspace] | [Palette, MainMenu] | None | ["sorite.language.dependencies"] | refused(no package operation is running) | refused(no package operation is running)
+profiling.profileSelected | Profile | Run | run | Some("play") | None | [Workspace, Trusted] | [Palette, MainMenu] | Trusted | ["sorite.language.profiling"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+profiling.stop | Stop Profiling | Run | run | Some("stop") | None | [Workspace] | [Palette, MainMenu] | None | [] | refused(nothing is being profiled) | refused(nothing is being profiled)
+profiling.importProfile | Import Profile… | Run | run | None | None | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
+profiling.exportProfile | Export Profile… | Run | run | None | None | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
+profiling.compareProfiles | Compare Profiles… | Run | run | None | None | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
+profiling.importBenchmark | Import Benchmark Results… | Run | run | None | None | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
+profiling.compareBenchmarks | Compare Benchmark Runs… | Run | run | None | None | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
+http.sendRequest | HTTP: Send Request | Run | run | Some("play") | None | [Editor] | [Palette, MainMenu] | None | [] | refused(no .http document is active) | refused(no .http document is active)
+http.cancelRequests | HTTP: Cancel Requests | Run | run | Some("stop") | None | [] | [Palette, MainMenu] | None | [] | refused(no request is being sent) | refused(no request is being sent)
+http.selectEnvironment | HTTP: Select Environment… | Run | run | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+http.copyAsCurl | HTTP: Copy Request as cURL | Run | run | None | None | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
+http.exportExchange | HTTP: Export Exchange… | Run | run | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+http.clearHistory | HTTP: Clear History | Run | run | None | None | [] | [Palette, MainMenu] | None | [] | core | core
+documentation.showSymbol | Documentation: Show for Symbol | View | navigate | None | None | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
+documentation.fetchPage | Documentation: Fetch Web Page… | View | other | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+vcs.showChangeRequests | Version Control: Show Pull and Merge Requests | Workspace | vcs | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+vcs.findHostedRepositories | Version Control: Find Hosted Repositories | Workspace | vcs | None | None | [] | [Palette, MainMenu] | None | [] | core | core
+vcs.signInToHost | Version Control: Sign In to GitHub or GitLab… | Workspace | vcs | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+vcs.signOutOfHost | Version Control: Sign Out of GitHub or GitLab… | Workspace | vcs | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+vcs.commentOnChangeRequest | Version Control: Comment on Pull or Merge Request… | Workspace | vcs | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+edit.cut | Cut | Edit | clipboard | Some("copy") | None | [Editor] | [Palette, MainMenu, EditorContext] | None | [] | frontend | frontend
+edit.copy | Copy | Edit | clipboard | Some("copy") | None | [Editor] | [Palette, MainMenu, EditorContext] | None | [] | frontend | frontend
+edit.paste | Paste | Edit | clipboard | Some("copy") | None | [Editor] | [Palette, MainMenu, EditorContext] | None | [] | frontend | frontend
+file.newFolder | New Folder… | File | file | Some("folder") | None | [Workspace] | [Palette, MainMenu, ExplorerContext] | None | [] | frontend | frontend
+file.duplicate | Duplicate | File | file | None | None | [Workspace, ExplorerFile] | [Palette, MainMenu, ExplorerContext] | None | [] | frontend | frontend
+file.copyPath | Copy Path | File | path | Some("copy") | None | [] | [Palette, MainMenu, TabContext, ExplorerContext] | None | [] | frontend | frontend
+file.copyRelativePath | Copy Relative Path | File | path | Some("copy") | None | [] | [Palette, MainMenu, TabContext, ExplorerContext] | None | [] | frontend | frontend
+file.revealInOs | Reveal in File Manager | File | path | None | None | [] | [Palette, MainMenu, TabContext, ExplorerContext] | None | [] | frontend | frontend
+file.openInTerminal | Open in Terminal | File | path | Some("terminal") | None | [Workspace, Trusted] | [Palette, MainMenu, ExplorerContext] | Trusted | [] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+search.findInFolder | Find in Folder… | Search | path | None | None | [Workspace] | [Palette, MainMenu, ExplorerContext] | None | [] | frontend | frontend
+tabs.closeOthers | Close Others | View | close | None | None | [] | [Palette, MainMenu, TabContext] | None | [] | frontend | frontend
+tabs.closeToTheRight | Close to the Right | View | close | None | None | [] | [Palette, MainMenu, TabContext] | None | [] | frontend | frontend
+tabs.closeSaved | Close Saved | View | close | None | None | [] | [Palette, MainMenu, TabContext] | None | [] | frontend | frontend
+tabs.closeAll | Close All | View | close | None | None | [] | [Palette, MainMenu, TabContext] | None | [] | frontend | frontend
+tabs.pin | Pin Tab | View | tabs | None | None | [] | [Palette, MainMenu, TabContext] | None | [] | frontend | frontend
+tabs.reopenClosed | Reopen Closed Editor | View | tabs | None | None | [] | [Palette, MainMenu, TabContext] | None | [] | frontend | frontend
+tabs.splitRight | Split Right | View | tabs | None | None | [] | [Palette, MainMenu, TabContext] | None | [] | frontend | frontend
+project.new | New Project… | File | open | Some("folder") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+project.clone | Clone Repository… | File | open | Some("folder") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+project.openRecent | Open Recent… | File | open | Some("folder") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+app.newWindow | New Window | View | open | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+app.showWelcome | Welcome | View | other | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+recent.open | Open | File | open | None | None | [] | [RecentProjectContext] | None | [] | frontend | frontend
+recent.openInNewWindow | Open in New Window | File | open | None | None | [] | [RecentProjectContext] | None | [] | frontend | frontend
+recent.togglePin | Pin or Unpin | File | project | None | None | [] | [RecentProjectContext] | None | [] | frontend | frontend
+recent.setLabel | Set Label… | File | project | None | None | [] | [RecentProjectContext] | None | [] | frontend | frontend
+recent.relocate | Locate… | File | project | None | None | [] | [RecentProjectContext] | None | [] | frontend | frontend
+recent.remove | Remove from Recent | File | project | None | None | [] | [RecentProjectContext] | None | [] | frontend | frontend
+recent.copyPath | Copy Path | File | path | None | None | [] | [RecentProjectContext] | None | [] | frontend | frontend
+recent.reveal | Reveal in File Manager | File | path | None | None | [] | [RecentProjectContext] | None | [] | frontend | frontend
+recent.clear | Clear Recent Projects | File | project | None | None | [] | [Palette, MainMenu, RecentProjectContext] | None | [] | core | core
+settings.export | Export Settings… | File | other | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+settings.import | Import Settings… | File | other | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+editor.changeLineEndings | Change Line Endings… | Language | other | None | None | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
+editor.changeLanguage | Change Language Mode… | Language | other | None | None | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
+editor.changeIndentation | Change Indentation… | Language | other | None | None | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
+vcs.switchBranch | Switch Branch… | Workspace | vcs | None | None | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
+workspace.showTrust | Workspace Trust… | Workspace | other | None | None | [Workspace] | [Palette, MainMenu] | None | [] | frontend | -
+language.showStatus | Language Services… | Language | other | None | None | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
+view.showActivity | Show Notifications and Activity | View | other | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+view.focusEditor | Focus Editor | View | other | None | Some("Ctrl+1") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+ai.explainSelection | AI: Explain Selection | AI | ai | Some("sparkle") | None | [Editor, Selection] | [Palette, MainMenu, EditorContext] | None | [] | frontend | frontend
+ai.toggleChat | AI: Toggle Chat | AI | ai | Some("sparkle") | Some("Ctrl+Shift+I") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+ai.inlineSuggest | AI: Inline Suggestion | AI | ai | Some("sparkle") | Some("Alt+Backslash") | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
+ai.allowInline | AI: Allow Inline Suggestions in This Folder… | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+ai.stopInline | AI: Stop Inline Suggestions | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+ai.editSelection | AI: Edit Selection… | AI | ai | Some("sparkle") | None | [Editor, Selection] | [Palette, MainMenu, EditorContext] | None | [] | frontend | frontend
+ai.explainSymbol | AI: Explain Symbol | AI | ai | Some("sparkle") | None | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
+ai.explainDiagnostic | AI: Explain Diagnostics | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+ai.suggestFix | AI: Suggest Fix | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+ai.generateTests | AI: Generate Tests | AI | ai | Some("sparkle") | None | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
+ai.reviewChanges | AI: Review Changes | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+ai.explainBuildFailure | AI: Explain Build Failure | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+ai.explainTestFailure | AI: Explain Test Failure | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+ai.explainDebuggerState | AI: Explain Debugger State | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+ai.explainPrediction | AI: Explain Prediction | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+ai.suggestDebugFix | AI: Suggest Fix from Debugger | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+ai.generateCommitMessage | AI: Generate Commit Message | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | refused(AI is not set up. Add an [ai] section to <tmp>/config/settings.toml (see the AI documentation).) | refused(AI is not set up. Add an [ai] section to <tmp>/config/settings.toml (see the AI documentation).)
+ai.explainConflict | AI: Explain Merge Conflict | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | refused(Explain merge conflict: open a document first) | refused(Explain merge conflict: open a document first)
+ai.explainCoverage | AI: Explain Coverage | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | refused(AI is not set up. Add an [ai] section to <tmp>/config/settings.toml (see the AI documentation).) | refused(AI is not set up. Add an [ai] section to <tmp>/config/settings.toml (see the AI documentation).)
+ai.explainProfile | AI: Explain Profile | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | refused(Explain profile: record or import a profile first) | refused(Explain profile: record or import a profile first)
+ai.explainDependencies | AI: Explain Dependencies and Vulnerabilities | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | refused(Explain dependencies and vulnerabilities: open a file of a project whose dependencies Sorite reads) | refused(Explain dependencies and vulnerabilities: open a file of a project whose dependencies Sorite reads)
+ai.explainArtifact | AI: Explain Artifact | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | refused(Explain artifact: open and inspect a compiled artifact first) | refused(Explain artifact: open and inspect a compiled artifact first)
+ai.allowDebuggerSharing | AI: Allow Sharing Debugger State… | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+ai.stopDebuggerSharing | AI: Stop Sharing Debugger State | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+ai.toggleAgent | AI: Toggle Agent | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+extensions.manage | Manage Extensions | Extensions | other | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+sorite.todo-highlights/insert-todo | Insert TODO Comment | Extensions | other | None | None | [Editor] | [Palette] | None | [] | refused(open a document first) | refused(open a document first)

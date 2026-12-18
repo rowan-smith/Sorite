@@ -1,0 +1,8 @@
+{
+  "name": "util",
+  "version": "0.1.0",
+  "dependencies": {
+    "ms": "2.0.0",
+    "is-number": "^7.0.0"
+  }
+}

@@ -339,7 +339,8 @@ fn missing_cargo_and_untrusted_folders_never_run() {
     assert!(ide.task_runs().is_empty());
     assert!(!f.root.join("target").exists());
 
-    // Trusted, but Cargo cannot be found on the task's PATH.
+    // Trusted, but the task sets its own PATH without Cargo: the program
+    // is looked up there, so the run fails before anything starts.
     ide.set_workspace_trust(true).unwrap();
     let empty = f._dir.path().join("empty-bin");
     fs::create_dir_all(&empty).unwrap();
@@ -350,11 +351,45 @@ fn missing_cargo_and_untrusted_folders_never_run() {
         secret: false,
     });
     ide.update_task(config).unwrap();
-    // The toolchain check refuses with setup guidance before anything runs.
-    let err = ide.run_task(&build).unwrap_err();
+    let run = ide.run_task(&build).unwrap();
+    wait(
+        &mut ide,
+        "the run to fail",
+        Duration::from_secs(30),
+        |ide| {
+            ide.task_run(run)
+                .is_some_and(|r| matches!(r.state, RunState::Failed(_)))
+        },
+    );
+    let RunState::Failed(reason) = ide.task_run(run).unwrap().state else {
+        unreachable!()
+    };
+    assert!(reason.contains("was not found on PATH"), "{reason}");
+    assert!(!f.root.join("target").exists());
+
+    // A machine where the toolchain service finds no Cargo: the toolchain
+    // check refuses with setup guidance before anything runs.
+    let machine = f._dir.path().join("machine");
+    fs::create_dir_all(&machine).unwrap();
+    let mut env = std::collections::BTreeMap::new();
+    env.insert("PATH".to_owned(), empty.to_string_lossy().into_owned());
+    let mut host = ide_toolchains::Host::new(
+        ide_toolchains::Os::current(),
+        ide_toolchains::Arch::current(),
+        Some(machine.clone()),
+        env,
+    );
+    host.system_root = Some(machine);
+    let mut options = IdeOptions::new(ConfigPaths::at(f._dir.path().join("config2")));
+    options.toolchain_host = Some(host);
+    let mut bare = Ide::new(options);
+    bare.open_workspace(&f.root).unwrap();
+    bare.set_workspace_trust(true).unwrap();
+    discover(&mut bare);
+    let err = bare.run_task(&build).unwrap_err();
     assert!(err.contains("Install Rust with rustup"), "{err}");
     assert!(err.contains("never installs"), "{err}");
-    assert!(ide.task_runs().is_empty());
+    assert!(bare.task_runs().is_empty());
     assert!(!f.root.join("target").exists());
 }
 
@@ -489,4 +524,98 @@ fn rust_analyzer_serves_the_cargo_workspace_with_one_server() {
         }
         navigated == Some(lib) && ide.caret_display(lib) == Some((2, 8))
     });
+}
+
+#[test]
+#[ignore = "requires cargo on PATH"]
+fn features_examples_and_package_facts_from_the_manifest() {
+    let f = fixture();
+    // `calc` gains features (one gating code), a build script, an example
+    // and an inherited edition.
+    f.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"calc\", \"app\"]\nresolver = \"2\"\n\n[workspace.package]\nedition = \"2021\"\nrust-version = \"1.70\"\n",
+    );
+    f.write(
+        "calc/Cargo.toml",
+        "[package]\nname = \"calc\"\nversion = \"0.1.0\"\nedition.workspace = true\nrust-version.workspace = true\n\n[features]\ndefault = [\"double\"]\ndouble = []\nloud = []\n",
+    );
+    f.write(
+        "calc/build.rs",
+        "fn main() {\n    println!(\"cargo:rerun-if-changed=build.rs\");\n}\n",
+    );
+    f.write(
+        "calc/src/lib.rs",
+        &format!(
+            "{CALC_LIB}
+/// Twice `a`, only with feature `double`.
+#[cfg(feature = \"double\")]
+pub fn double(a: i32) -> i32 {{
+    a * 2
+}}
+
+/// Fails to build on its own: `loud` without `double` uses it.
+#[cfg(feature = \"loud\")]
+pub fn shout(a: i32) -> i32 {{
+    double(a)
+}}
+"
+        ),
+    );
+    f.write(
+        "calc/examples/tour.rs",
+        "fn main() {\n    println!(\"tour={}\", calc::double(calc::add(1, 2)));\n}\n",
+    );
+    let mut ide = ide(&f, true);
+    discover(&mut ide);
+    let ProjectsState::Ready(report) = ide.projects() else {
+        unreachable!()
+    };
+    let facts = report.projects[0]
+        .targets
+        .iter()
+        .find(|t| t.kind == TargetKind::Package && t.name == "calc")
+        .unwrap_or_else(|| panic!("{:?}", report.projects[0].targets));
+    assert_eq!(
+        facts.frameworks,
+        [
+            "edition 2021",
+            "rust 1.70",
+            "build script",
+            "feature double (default)",
+            "feature loud"
+        ]
+    );
+    assert!(!f.root.join("Cargo.lock").exists(), "nothing was run");
+
+    let (example, state) = run(&mut ide, "example:calc/tour");
+    assert!(succeeded(&state), "{state:?}\n{}", stdout(&ide, example));
+    assert!(stdout(&ide, example).contains("tour=6"));
+
+    let (all, state) = run(&mut ide, "check:all-features");
+    assert!(succeeded(&state), "{state:?}\n{}", stdout(&ide, all));
+    let (alone, state) = run(&mut ide, "feature:calc/double");
+    assert!(succeeded(&state), "{state:?}\n{}", stdout(&ide, alone));
+
+    // `loud` on its own does not build: the error is the feature's.
+    let (loud, state) = run(&mut ide, "feature:calc/loud");
+    assert!(
+        matches!(state, RunState::Exited { success: false, .. }),
+        "{state:?}"
+    );
+    let view = ide.task_run(loud).unwrap();
+    let error = view
+        .problems
+        .iter()
+        .find(|p| p.diagnostic.severity == TaskSeverity::Error)
+        .unwrap_or_else(|| panic!("{:?}", view.problems));
+    assert!(error.diagnostic.message.contains("double"), "{error:?}");
+    assert_eq!(
+        error.location.as_deref(),
+        Some(f.root.join("calc/src/lib.rs").as_path())
+    );
+    // Workspace-wide `--no-default-features` still builds: `app` depends
+    // on `calc` with its default features, so Cargo unifies `double` in.
+    let (none, state) = run(&mut ide, "check:no-default-features");
+    assert!(succeeded(&state), "{state:?}\n{}", stdout(&ide, none));
 }

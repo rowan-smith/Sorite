@@ -1,0 +1,310 @@
+---
+title: Extension management
+---
+
+# Extension management
+
+:::info[Status]
+**Accepted direction, partly implemented.** Done: manifest format 5 and derived trust (EM-002), categories, the display status and the query (EM-003), and the view model (EM-004); evidence in the [extension management ledger](../../roadmap/extension-management-validation.md). The owner accepted ADRs [0070](../../adr/0070-extension-metadata-classification-and-discovery.md), [0071](../../adr/0071-first-party-functionality-as-bundled-extensions.md) and [0072](../../adr/0072-extension-deactivation-enablement-and-resource-attribution.md) on 2026-12-11 with amendments, which this page includes. [ADR 0073](../../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md) (decoration providers) was accepted the same day with clarifications; [ADR 0074](../../adr/0074-declarative-extension-settings.md) (extension settings) was accepted the same day with clarifications. Plan, audit and placement: [Extension management and modularity](../../roadmap/extension-management.md).
+:::
+
+Sorite is the platform; languages, version control systems, services, themes and other specialised capabilities are extensions to it, including Sorite's own. This page defines what an extension tells the manager about itself, what the manager derives from trusted data, how the user finds and filters extensions, what "disabled" guarantees and what the manager can honestly measure.
+
+It builds on the [extension platform](./extension-platform.md) (tiers, format 4, activation, permissions, identity) and changes none of its rules: everything here is data and bookkeeping; no extension code runs.
+
+## Metadata (manifest format 5)
+
+Format 5 adds metadata fields to format 4. Formats 1 to 4 keep loading unchanged; they are upgraded in memory with derived categories and empty optional fields.
+
+```toml
+manifest_version = 5
+id = "sorite.rust"
+name = "Rust"
+version = "0.4.0"
+publisher = "sorite"
+description = "Rust files, Cargo projects, rust-analyzer and lldb-dap."
+categories = ["languages", "debuggers", "build-tools"]
+tags = ["rust", "cargo", "rust-analyzer"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"   # or "person"
+url = "https://sorite.dev"
+
+[compatibility]
+platforms = ["linux", "macos", "windows"]   # omitted: all
+```
+
+| Field | Rule | Existing equivalent |
+|---|---|---|
+| `authors` | 0 to 16 entries; `name` ≤ 128 bytes; `kind` person or organisation; optional https `url`. No e-mail addresses. | none |
+| `publisher` | unchanged: the id namespace. Never a trust signal on its own. | existing |
+| `categories` | 0 to 4 ids from the vocabulary below; unknown id is a warning and ignored | none (command `category` is unrelated and stays) |
+| `tags` | 0 to 16; `[a-z0-9-]`, ≤ 32 bytes; deduplicated | none |
+| `license` | SPDX expression, ≤ 128 bytes. EM-002 evaluates validation options (an existing maintained crate, or checked display text) before any bespoke parser; `NOASSERTION` allowed | none |
+| `repository`, `homepage` | https URLs, ≤ 512 bytes; shown, never fetched | none |
+| `[compatibility] platforms` | subset of linux, macos, windows; a mismatch makes the extension Incompatible with the reason | `host.api` covers API compatibility |
+| `description`, `version`, `requires`, `conflicts` | unchanged | existing |
+
+**Never in the manifest:** bundled, official, verified, install origin, install time, digest or signer. Those come from the host (below).
+
+## Trusted classification
+
+```mermaid
+flowchart LR
+  P[Provenance from the host] --> T{Trust}
+  B[Build's bundled list] --> T
+  S[Signer, once signing exists] -.-> T
+  T --> Bundled
+  T --> Official
+  T --> ThirdParty[Third party]
+  T -.-> Verified
+```
+
+- **Bundled**: `Provenance::BuiltIn`, i.e. the manifest is in this build's `BUNDLED_EXTENSIONS`.
+- **Official**: bundled, or (later) signed by a Sorite trust anchor. Today official = bundled.
+- **Verified**: reserved. Requires the signing and registry work the owner has deferred; the filter exists but matches nothing and the UI does not show the badge.
+- **Third party**: everything else. A `sorite` publisher in a user folder is refused by the existing id rule.
+
+Origin and provenance shown in details: source (built in, or folder path), content digest, first-seen and last-changed time (new fields on `InstallRecord`), signer (none), grants per workspace.
+
+## Categories
+
+`languages`, `services`, `version-control`, `themes`, `icon-packs`, `databases`, `frameworks`, `build-tools`, `debuggers`, `testing`, `code-quality`, `formatters`, `ai`, `remote-development`, `productivity`, `keymaps`, and `editor` (editor enhancements, approved with ADR 0073), and `other`.
+
+Categories are for discovery only and never grant or restrict a capability. The vocabulary is versioned with the host API. When a manifest declares none, the registry derives them from contributions: languages → `languages`, themes → `themes`, `sorite.vcs.*` binding → `version-control`, debug role → `debuggers`, `sorite.files.format` → `formatters`, and so on; else `other`.
+
+## Finding extensions
+
+One pure, bounded query in `ide-extensions` (`ExtensionQuery`): the core parses it, matches records and sorts; frontends only render.
+
+| Term | Matches |
+|---|---|
+| free text | case-insensitive substring of name, id, description, author, publisher, category or tag |
+| `@bundled`, `@official`, `@verified`, `@thirdparty` | trust |
+| `@installed`, `@enabled`, `@disabled`, `@active`, `@inactive`, `@failed`, `@incompatible`, `@permissions` | status (below); `@installed` matches every local record and exists for a future catalogue |
+| `@category:x`, `@tag:x` | category or tag id; `@tag:` also matches categories, so `@tag:languages` works |
+| `@author:x`, `@publisher:x` | substring of an author name or publisher id |
+
+Authors, publishers, categories and tags are searchable and sortable through this one model (`@sort:author`, `@sort:publisher`, `@sort:category`). Both supported frontends send the query text to the core and render its result; neither filters or sorts on its own.
+| `@sort:name\|author\|publisher\|category\|status\|version\|memory\|cpu\|activation` | ordering; resource sorts only where measured |
+
+Different keys combine with AND; repeated values of the same key combine with OR (`@category:languages @category:themes`). Unknown terms are reported in the view and ignored. Bounds: 256 bytes, 16 terms. Free words must each match (AND). Double quotes keep a value with spaces together (`@author:"Acme Ltd"`). Keys and values are case-insensitive. An unknown category id is reported and matches nothing. A resource sort is accepted but reported as unavailable until EM-015 measures something, and the result is ordered by name. Ties are ordered by name, then id, and records without the sorted value (no author, no publisher) go last. `ExtensionQuery::to_text` writes the canonical text back, so chips and text stay one state.
+
+Selectable chips in the view write the same terms into the query, so the text and the chips are one state. Clear filters empties both.
+
+## Status
+
+The display status is derived from the existing `ExtensionState` and `Lifecycle`; nothing new is stored.
+
+| Status | Derived from |
+|---|---|
+| Disabled | `ExtensionState::Disabled` (user, workspace override or profile) |
+| Incompatible | `Incompatible` (host API, platform) |
+| Failed | `Invalid`, `Conflict`, `MissingDependency`, `Lifecycle::Failed` (reason shown) |
+| Awaiting permissions | `NeedsConsent` |
+| Inactive | `Enabled` and `Lifecycle::Inactive` (resolved, waiting for an activation event) |
+| Active | `Lifecycle::Active` (or Activating/Deactivating, shown as transient) |
+
+"Installed" and "Enabled" are filters over these, not statuses: every record is installed; enabled = Inactive or Active.
+
+### Activation events
+
+Existing: `onStartup`, `onLanguage`, `onCommand`, `onView`, `onWorkspaceContains`. Added: `onProject:<kind>` (project model kind detected, after P4-007 or the current discovery) and `onServiceKind:<id>` (Services, ADR 0067). Bundled extensions drop `onStartup`.
+
+Rules (owner amendment 4):
+
+- **Detection is data.** The declarative detection metadata of an enabled but inactive extension (file extensions, file names, root markers, `onWorkspaceContains` paths, project and service kinds, grammar names) stays registered when it is resolved, so language discovery, syntax highlighting, project detection and workspace restoration work exactly as before without activating anything.
+- **Expensive initialisation is lazy.** Provider initialisation (servers, toolchain probes, caches) happens on first use, never at registration.
+- **No cycles.** Activation events are evaluated by the core from detection data, never by another extension's activation. An activation that would be triggered, directly or through `requires`, by its own consequence is refused and reported; dependency resolution already rejects `requires` cycles.
+- **First-use latency is measured** (below): start-up work is not simply moved onto the first interaction.
+
+## Disable contract
+
+Disabling an extension (globally, for a workspace or through a profile) goes through one **disable plan** before anything changes:
+
+1. **Dependents**: enabled extensions that require it are listed; the user disables them too or cancels.
+2. **Active operations owned by it**: running tasks, debug sessions, refactorings, Services operations. The user stops them, or disabling waits for them to end. Unsaved documents are never closed; they switch to plain text or a supporting-file language.
+3. **Apply** in this order: refuse new activations and new work, cancel outstanding extension-owned operations, terminate exclusively owned subprocesses, remove watchers, release provider caches, unregister contributions and capabilities, mark the invalidations. User configuration and grants are kept.
+
+```mermaid
+stateDiagram-v2
+  Active --> Deactivating: disable (generation g ends)
+  Deactivating --> Deactivating: disable again (no-op)
+  Deactivating --> Disabled: all exclusively owned work ended
+  Deactivating --> DisableFailed: bound exceeded or teardown error
+  DisableFailed --> Deactivating: retry
+  Disabled --> Activating: enable (generation g+1)
+```
+
+**Correctness under asynchrony** (owner amendment 2):
+
+- Every activation has a **generation**. Work started by an extension carries its generation; when deactivation begins, the generation ends and the core rejects new work from it.
+- A result that arrives from a cancelled operation or an ended generation is **dropped at the boundary**: it cannot publish diagnostics, register capabilities, change workspace state or fill a cache. The check is in the core, not in the provider.
+- Deactivation is **idempotent** (a second disable while deactivating is a no-op), **bounded** (each step has a timeout; a subprocess that ignores cancellation is terminated after its grace period) and **safe under rapid cycles** (enable during deactivation waits for it to finish, then starts a new generation).
+- The extension is reported **Disabled only when its exclusively owned work has ended**. If a step fails or a bound is exceeded, it is reported as *disable failed* with the reason and the work still running, and it stays prevented from activating.
+- Tests: cancellation, timeouts, partial teardown failure, stale results of an older generation, and 100 rapid enable and disable cycles with no leaked process, watcher, task or cache entry.
+
+**Shared resources** (owner amendment 3):
+
+| Kind | Example | On disable |
+|---|---|---|
+| Extension-owned runtime state | provider caches, decoration caches, a language server only it uses, its watchers | released |
+| Shared infrastructure ownership | a server or watcher several extensions use; the index coordinator | its ownership is released; the resource stays while another active extension owns it |
+| Persisted data | indexes, toolchain snapshots, local history | kept, unless it is useless without the extension and the user asks to clear it |
+| User configuration and grants | settings, credentials, approvals | kept |
+| Things the user owns outside Sorite | containers, external services, processes Sorite did not start | never touched |
+
+Every core subsystem that holds per-extension state implements the deactivation step for what it owns (ADR 0054); the registry knows owners by the qualified provider id prefix (`sorite.rust/…`) already carried by `ide-process` `Owner.provider`.
+
+**Fallbacks** that cannot be disabled: plain text, supporting-file languages (ADR 0043), the minimal core theme, the procedural icon family, the default keymap.
+
+**Compiled in is not loaded.** A disabled bundled extension leaves its code in the binary and nothing else: no registrations, no state, no work. Removing code is a build option (Cargo features); unloading code exists only with a runtime (Stage D).
+
+## Enablement scopes
+
+Two kinds of input decide whether an extension runs: **preferences** (what the user wants) and **restrictions** (what is allowed). Preferences are layered; restrictions are not preferences and nothing overrides them.
+
+| Layer | Stored in | Kind |
+|---|---|---|
+| 1. Profile default | profile extension defaults (existing) | preference, lowest |
+| 2. Global user preference | user settings `disabled_extensions` (existing) | preference |
+| 3. Workspace user preference | user-owned configuration keyed by workspace identity; never read from the workspace's files | preference, highest |
+| Restrictions | security policy, compatibility (host API, platform), permissions not granted, workspace trust, invalid or conflicting packages | restriction |
+
+```mermaid
+flowchart LR
+  P[Profile default] --> G[Global preference] --> W[Workspace preference] --> R{Restrictions allow?}
+  R -->|yes| D[Dependencies resolve] --> E[Enabled]
+  R -->|no| X[Not enabled, reason shown]
+```
+
+- The highest layer that states a preference wins among preferences. A workspace preference may therefore enable what is globally disabled, or disable what is globally enabled.
+- Restrictions are applied after preferences and always win: a workspace preference can never override a security restriction, a compatibility requirement, a missing permission or workspace trust. An extension enabled by preference but blocked by a restriction shows why (Incompatible, Awaiting permissions, or not trusted here).
+- Dependencies resolve last; an extension whose required extension ends up disabled is Failed with the reason.
+- The view shows the effective state and which layer decided it, and lets the user change the global or the workspace preference.
+
+## Diagnostics and resources
+
+| Measure | Source | Honesty rule |
+|---|---|---|
+| Activation reason and duration | registry, timed around registration | exact |
+| Errors and failures | registry notes, provider errors | exact |
+| Permission grants | `Grants` | exact |
+| Owned subprocesses, memory, CPU | `ide-process` owners + OS (Linux `/proc`; macOS and Windows when implemented in safe code) | per process; a process shared by several extensions is marked **shared** with its owners listed |
+| Background tasks and operations | owner-tagged jobs | count and kind |
+| In-process memory | bounded caches that report their size | otherwise **shared** (core) or **unavailable**; never estimated |
+| In-process CPU | none | **unavailable** until a runtime accounts it |
+
+Resource sampling runs only while the Extensions view or a details page shows it, at most once a second, and stops when it closes.
+
+## Performance validation
+
+Measured before (EM-001 baseline) and after each stage (owner amendment 5), with environment, on the corpus:
+
+- cold and warm start;
+- total process-tree memory, idle and with a workspace open;
+- idle CPU;
+- first-use activation latency (opening the first file of a language, the first VCS action), so start-up work is not hidden in interaction;
+- Extensions view opening and filtering;
+- deactivation of a language extension, Git and a decoration extension;
+- 100 repeated enable and disable cycles (time, and memory before and after);
+- workspace switching.
+
+Improvements are reported only where measured. The numbers are advisory and never a CI gate.
+
+## Frontends
+
+The core owns lifecycle, enablement, the query, filtering, sorting and details. The native view (built in NF-022, as agreed) and the WebView list both use the same core contracts; neither implements its own lifecycle or filtering.
+
+The contract (EM-004) is two calls, both built on request and never kept, so nothing is computed while no view is open:
+
+- `Ide::extensions_view(query)` returns `ExtensionsView`: rows in the query's order, chip counts over every installed record, the parsed query, its problems and whether its sort is measured. A row has the name, id, version, authors, publisher, categories, tags, trust, status with its reason, and `has_settings`.
+- `Ide::extension_details(id)` returns `ExtensionDetails`: the description, authors, licence, links and platforms. It also lists dependencies (each marked satisfied or not), reverse dependents, conflicts, contributions by kind, requested permissions with their reasons, grants per workspace (the open one first), origin (built in, or folder with digest and times), the signer (always none) and activation events.
+
+A frontend refetches both on `Invalidation::Extensions`. To come back from an extension's settings, it keeps a `ListState` (query, selection, scroll anchor) and passes it to `ExtensionsView::restore`.
+
+:::note[WebView]
+The WebView workbench has been feature-frozen since Phase 3 013E (fixes only), and the owner confirmed the freeze at NF-018. Its list shows the registry's records as they are and does no filtering or sorting of its own, so the rule above holds. It does not get the query (no bridge addition) unless the owner asks for one before its disposition at NF-028.
+:::
+
+## Editor enhancement extensions
+
+Rainbow brackets (`sorite.rainbow-brackets`) and rainbow indentation guides (`sorite.rainbow-indents`) are bundled extensions on the compiled-in first-party model, through `sorite.decorations` version 2 ([ADR 0073](../../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md), accepted with clarifications). Both are **disabled by default** and independent of each other.
+
+| | Rainbow Brackets | Rainbow Indents |
+|---|---|---|
+| Colours | brackets by nesting depth, skipping strings and comments (the provider's lexical rules) | guides by indentation depth |
+| Default | disabled | disabled |
+| Roles | `editor.bracketNesting.1-6` | `editor.indentNesting.1-6`, user-customisable in appearance settings |
+| Input | the document text, scanned from checkpoints with the provider's lexical rules | the document text and the language's tab size; guides at the indentation columns of the enclosing lines, so mixed and irregular indentation need no indent unit |
+| Options | bracket pairs, unmatched brackets in the error colour | highlight the active indentation scope (off by default), line or band style, band opacity |
+| When disabled | brackets use the base text style; generic bracket matching is unaffected | ordinary guides return if `editor.indent_guides` is on |
+| Migration | `editor.rainbow_brackets` initialises enablement only if no explicit extension preference exists; idempotent; never overrides a later choice; the old key is read as a deprecated alias, never written | new |
+
+Both compute only visible lines from valid incremental checkpoints (the contract and the cache are described in [themes and decorations](../theming.md#computed-decorations-and-nesting-roles); EM-005A); where the correct depth is not known yet, they omit the affected colouring rather than guess. Each keeps one generation-checked cache that is dropped on disable, and does no work while disabled. Colours follow theme roles, user overrides and high-contrast themes (ADR 0065 layering) and never carry meaning on their own. The Rust providers are authoritative; a frozen WebView TypeScript copy may remain only as a documented transitional exception.
+
+**Implementation (EM-005B).** Manifests `extensions/editor/rainbow/brackets` and `extensions/editor/rainbow/indents` (format 5, category `editor`, tags `editor` and `appearance`) bind the providers in `ide-editor-decorations`. "Off by default" is a host table (`config::DEFAULT_DISABLED_EXTENSIONS`); turning one on is stored in `enabled_extensions`, which with `disabled_extensions` is the explicit preference the migration respects (`Settings::migrate_legacy`). `editor.rainbow_brackets` is read, never written, and reads as the extension's enablement, so the WebView's TypeScript copy is now gated by enablement: that copy is the documented transitional exception, not maintained or extended, removed at NF-028. Settings previews come from `Ide::decoration_preview`. Native rendering of the computed kinds and retiring `rainbow_spans` belong to the native frontend thread. User guide: [editor appearance extensions](../../guides/editor-appearance.md).
+
+Markdown preview is a bundled extension enabled by default; future spell checking is an independently manageable bundled extension. Ordinary guides, bracket matching, folding and the minimap stay core settings.
+
+## Extension settings
+
+:::note[Accepted]
+This section follows [ADR 0074](../../adr/0074-declarative-extension-settings.md), accepted on 2026-12-11 with clarifications (included here). Out of scope: custom extension UI, an executable runtime, a replacement settings framework.
+:::
+
+Extension settings extend the existing `SettingContribution`, `SettingValue`, `SettingControl` and generated view. The host validates, stores, resolves and renders them; no extension ships frontend code for ordinary settings.
+
+| Topic | Rule |
+|---|---|
+| Storage | `[extensions."<id>".settings]` in user settings; workspace and language values in user-owned tables keyed by workspace identity and language id; never from workspace files |
+| Effective value | most specific first: workspace-specific language value, workspace value, language value, user value, default; only the declared scopes are offered; the view shows the effective value and its source layer |
+| Disabled extensions | declarations of every resolved extension are shown; editing stores values and activates nothing |
+| Groups | `[[contributes.setting_groups]]` with order; `group` and `order` on settings |
+| Visibility | `visible_when = { setting, equals }`, one equality within the same extension |
+| New controls | slider and step on bounded integers; reorderable lists; `colour`; `colour_sequence` (generic, bounded 2 to 12; when role-bound, one entry per contributed role: six for the rainbow extensions) |
+| Appearance | a colour setting with `role = "<prefix>"` edits the ADR 0065 user override of a role the extension contributes; default = theme; reset removes the override (never stores a copy of the theme colour); user scope only; no second colour store |
+| Validation | typed error per field on write; removed settings' stored values kept but ignored; invalid stored values fall back to default with a visible note |
+| Reset | removes the selected scope's override, restoring the inherited value; reset all affects only that extension's settings and owned appearance roles |
+| Persistence | existing safe (atomic) configuration writes; runtime applies a change only after it is persisted; a refused or failed write changes neither file nor runtime |
+| Sensitive values | ordinary settings never hold passwords, keys, tokens or credentials; such declarations are refused; the credential store is used instead; sensitive values never reach diagnostics, logs or the search index |
+| Disabled extensions | readable and editable without activation, providers or background work; host previews work without activation; the cog depends on visible settings, not enablement |
+| Accessibility | keyboard navigation throughout, accessible colour controls (names, text entry, contrast information), keyboard reordering of colours |
+| Changes | one `ExtensionSettings { extension, keys }` invalidation (vocabulary 1.6; named so it is not confused with the core settings); providers re-read only their keys; no restart |
+| Permissions | settings never change grants, trust or access |
+
+**Implementation (EM-004A).**
+
+- **Manifest.** Format 5 adds `setting_groups`, `group`, `order`, `visible_when`, `scopes` (a list, instead of format 4's single `scope`; `workspace` and `language` together also offer the workspace's value per language), integer `step` and `slider`, list `reorderable`, and the `colour` and `colour_sequence` value types. Formats 1 to 4 refuse them.
+- **Role ownership.** Which extension owns a role sequence is decided by the host, never by a manifest. The built-in table is `ide_contracts::colour_roles`: `editor.bracketNesting` belongs to `sorite.rainbow-brackets`, `editor.indentNesting` to `sorite.rainbow-indents`, six roles each, with dark and light fallbacks until themes define the roles (EM-005A). A setting may bind only roles its own extension owns, and never `safety.*`.
+- **Credentials.** A text or list setting whose id or title names a password, passphrase, secret, token, API key, access key, private key or credential is refused at validation.
+- **Model.** `ide_extensions::settings` holds the value store (`ExtensionSettingValues`), validation (`validate`, typed `SettingError`), resolution (`effective`, with the source `SettingLayer` and a note for an ignored value) and `ExtensionSettingsView` (groups in order, fields with value, default, source, writable layers, stored layers, visibility, note, roles and colour preview; search over titles, descriptions and ids).
+- **Host.** `Ide::extension_settings_view`, `extension_setting` (the read API for providers), `set_extension_setting`, `reset_extension_setting` and `reset_extension_settings`. Writes change a copy of the settings, save it atomically, and only then replace the running settings and mark the invalidation. Values stored under an old extension id are read for the new id and moved on the next write. Role-bound colours write `[appearance.overrides.colours]`; `Ide::set_appearance` refuses unknown and `safety.*` roles there.
+
+**Navigation.** A cog beside Enable/Disable, only for extensions with a visible setting, replaces the Extensions tool window's frame with that extension's settings. The frame header shows *Extensions > [name] > Settings*; choosing *Extensions* restores the list with its query, filters, sort, selection and scroll position. The tool window keeps its size; the settings view scrolls independently; changes apply immediately where supported. Settings > Extensions > [name] embeds the same component and model. Quick settings may use anchored popovers. The frame-replacement navigation is a shared workbench component.
+
+```mermaid
+flowchart LR
+  L[Extensions list] -- cog --> S[Extension settings]
+  S -- breadcrumb Extensions --> L
+  D[Settings dialog: Extensions > name] --> S2[Same settings component]
+```
+
+**First users.**
+
+| Rainbow Brackets | Rainbow Indents |
+|---|---|
+| Colour sequence bound to `editor.bracketNesting` (reorder, per-colour override, reset to theme) | Colour sequence bound to `editor.indentNesting` (reorder, per-colour override, reset to theme) |
+| Bracket pairs coloured: `()`, `[]`, `{}` (toggles) | Highlight active indentation scope (toggle) |
+| Unmatched brackets in the error role (toggle) | Guide style `line` or `band`, opacity slider (ADR 0073 addition) |
+| Live preview on a fixed nested sample | Live preview on a fixed indented sample |
+
+## VCS change markers
+
+The gutter marks for added, modified and deleted lines are named **VCS change markers** in editor features, settings and documentation. `Ide::vcs_document_changes()` is unchanged. Markers are provider-neutral; the provider chooses the baseline (Git: the index) and declares change actions. Revert, annotations, staging and navigation are offered only when the provider declares the capability; no Git-style index or staging is assumed. Disabling a VCS provider removes its markers and contributions. Synthetic-provider tests prove independence from Git (EM-005C); the regression test for disabling the real Git extension is in EM-009 and the Stage B checkpoint.
+
+**Implementation (EM-005C).** `ide_vcs::diff::Hunk::marker()` gives the marker kind (`ChangeMarker::Added`, `Modified`, `Deleted`) from the diff alone. The AI context source is `ContextRequest::VcsChanges` / `SourceKind::VcsChanges` (label `vcs-changes`); neither type is stored or serialised, so no alias is needed. Per-provider disabling does not exist before the disable contract (EM-008) and Git as a bundled extension (EM-009): until then the tests prove markers without Git and that turning version control off drops them.

@@ -139,11 +139,19 @@ fn plan_reply(body: &str) -> Vec<String> {
 
 const MAIN: &str = "fn main() {\n    old();\n}\n\nfn old() {}\n";
 
+/// AI requests are limited across the whole process (4 at once), so
+/// tests that run requests take turns rather than use up each other's
+/// slots.
+static SERIAL: Mutex<()> = Mutex::new(());
+
 struct Session {
     _dir: tempfile::TempDir,
     owner: OwnerHandle,
     g: String,
     events: mpsc::Receiver<Event>,
+    /// Dropped last (fields drop in order), after the owner has
+    /// cancelled this test's requests.
+    _serial: std::sync::MutexGuard<'static, ()>,
 }
 
 impl Session {
@@ -190,6 +198,9 @@ impl Session {
 }
 
 fn session(settings: Option<String>) -> Session {
+    let serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = tempfile::tempdir().unwrap();
     let ws = dir.path().join("ws");
     fs::create_dir_all(&ws).unwrap();
@@ -215,6 +226,7 @@ fn session(settings: Option<String>) -> Session {
         })
         .unwrap();
     Session {
+        _serial: serial,
         _dir: dir,
         owner,
         g,
@@ -493,7 +505,7 @@ fn the_agent_plans_waits_for_approval_and_its_proposal_is_reviewed() {
         ),
         Reply::Tool(Box::new(|_| {
             (
-                "axiom__read_range__v1".into(),
+                "sorite__read_range__v1".into(),
                 serde_json::json!({"path": "main.rs", "start_line": 1, "end_line": 5}),
             )
         })),
@@ -505,7 +517,7 @@ fn the_agent_plans_waits_for_approval_and_its_proposal_is_reviewed() {
                 .unwrap()
                 .to_owned();
             (
-                "axiom__propose_edit__v1".into(),
+                "sorite__propose_edit__v1".into(),
                 serde_json::json!({"explanation": "rename", "changes": [{"path": "main.rs",
                     "revision": revision, "edits": [{"start_line": 2, "end_line": 2,
                     "old_text": "    old();\n", "new_text": "    renamed();\n"}]}]}),

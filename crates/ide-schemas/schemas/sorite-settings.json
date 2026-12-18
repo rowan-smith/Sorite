@@ -1,0 +1,249 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://sorite.dev/schemas/settings.json",
+  "title": "Sorite settings",
+  "description": "Sorite's `settings.toml`. Unknown keys are refused when the file is loaded.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "profile": {"type": "string", "description": "Active profile id, such as `generic` or `rust`.", "default": "generic"},
+    "theme": {"type": "string", "deprecated": true, "description": "Legacy colour theme id, read and moved to `appearance.color_theme` on the next save."},
+    "appearance": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Icon packs, colour theme, icon size and per-entry icon overrides (`[appearance]`, user settings only).",
+      "properties": {
+        "file_icons": {"type": "string", "description": "File icon pack id."},
+        "project_icons": {"type": "string", "description": "Project icon pack id."},
+        "workbench_icons": {"type": "string", "description": "Workbench icon pack id."},
+        "symbol_icons": {"type": "string", "description": "Symbol icon pack id."},
+        "color_theme": {"type": "string", "description": "Colour theme id; unset uses the profile's default theme."},
+        "icon_size": {"enum": ["small", "medium", "large"], "description": "Icon size, scaled with the interface scale.", "default": "medium"},
+        "high_contrast": {"type": "boolean", "description": "Draw tones in the text colour and coloured assets as built-ins.", "default": false},
+        "overrides": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Per-entry icons that win over the selected pack.",
+          "properties": {
+            "names": {"type": "object", "description": "By file or folder name.", "additionalProperties": {"$ref": "#/definitions/appearanceAsset"}},
+            "extensions": {"type": "object", "description": "By extension, without the dot.", "additionalProperties": {"$ref": "#/definitions/appearanceAsset"}},
+            "folders": {"type": "object", "description": "By folder name.", "additionalProperties": {"$ref": "#/definitions/appearanceAsset"}},
+            "map": {"type": "object", "description": "By registry key, such as `role.test`.", "additionalProperties": {"$ref": "#/definitions/appearanceAsset"}},
+            "overlays": {"type": "object", "description": "Overlays by role or modifier key.", "additionalProperties": {"$ref": "#/definitions/appearanceAsset"}},
+            "colours": {"type": "object", "description": "Colour role overrides, such as `editor.bracketNesting.1` (roles an extension owns; never `safety.*`). Edited through the owning extension's colour settings.", "propertyNames": {"not": {"pattern": "^safety\\."}}, "additionalProperties": {"type": "string", "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"}}
+          }
+        }
+      }
+    },
+    "font_size": {"type": "number", "minimum": 6, "maximum": 72, "description": "Editor font size in points.", "default": 14},
+    "disabled_extensions": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "Ids of extensions that are turned off."},
+    "enabled_extensions": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "Ids of bundled extensions that are off by default (Rainbow Brackets, Rainbow Indents) and turned on."},
+    "extensions": {
+      "type": "object",
+      "description": "Values of extension settings (`[extensions.\"<id>\"]`), by extension id. Workspace and language values are kept here too, keyed by workspace identity and language id; nothing is read from workspace files.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "settings": {"$ref": "#/definitions/extensionValues"},
+          "language": {"type": "object", "description": "By language id.", "additionalProperties": {"$ref": "#/definitions/extensionValues"}},
+          "workspace": {"type": "object", "description": "By workspace identity.", "additionalProperties": {"$ref": "#/definitions/extensionValues"}},
+          "workspace_language": {"type": "object", "description": "By workspace identity, then language id.", "additionalProperties": {"type": "object", "additionalProperties": {"$ref": "#/definitions/extensionValues"}}}
+        }
+      }
+    },
+    "ai": {
+      "type": "object",
+      "description": "AI providers, routes and sharing (`[ai]`). AI is off unless `enabled` is true.",
+      "properties": {
+        "budgets": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Limits Sorite enforces on every AI request before anything is sent (`[ai.budgets]`).",
+          "properties": {
+            "context_tokens": {"type": "integer", "minimum": 1000, "maximum": 200000, "default": 24000, "description": "Most estimated tokens of context in one request."},
+            "context_items": {"type": "integer", "minimum": 1, "maximum": 64, "default": 16, "description": "Most pieces of context in one request."},
+            "agent_tokens": {"type": "integer", "minimum": 1000, "maximum": 2000000, "default": 200000, "description": "Most tokens (input and output) over one agent run."},
+            "agent_tool_calls": {"type": "integer", "minimum": 1, "maximum": 200, "default": 24, "description": "Most tool calls in one agent run."},
+            "agent_minutes": {"type": "integer", "minimum": 1, "maximum": 120, "default": 10, "description": "Longest an agent run may take, in minutes."},
+            "agent_cost": {"type": "number", "minimum": 0, "maximum": 1000, "default": 1.0, "description": "Most an agent run may cost, in the currency of the configured prices (applies only when prices are configured)."},
+            "session_tokens": {"type": "integer", "minimum": 0, "maximum": 100000000, "default": 0, "description": "Most tokens over the whole session, across every request (actual where the provider reports usage, otherwise estimated). 0 means no limit."}
+          }
+        }
+      }
+    },
+    "editor": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Editing conveniences (`[editor]`).",
+      "properties": {
+        "auto_indent": {"type": "boolean", "default": true, "description": "Copy indentation on new lines."},
+        "auto_close_brackets": {"type": "boolean", "default": true, "description": "Insert the closing bracket or quote."},
+        "auto_completion": {"type": "boolean", "default": true, "description": "Ask for completions while typing."},
+        "completion_delay_ms": {"type": "integer", "minimum": 0, "maximum": 2000, "description": "Typing pause before automatic completion."},
+        "indent_guides": {"type": "boolean", "description": "Vertical guides at each indentation level."},
+        "rainbow_brackets": {"type": "boolean", "deprecated": true, "description": "Deprecated: enable the Rainbow Brackets extension instead. Read once to initialise its enablement when there is no explicit choice; never written."},
+        "format_on_save": {"type": "boolean", "default": false, "description": "Format with the language server before saving."},
+        "tab_size": {"type": "integer", "minimum": 1, "maximum": 16, "default": 4, "description": "Indentation width in columns."},
+        "insert_spaces": {"type": "boolean", "default": true, "description": "Indent with spaces instead of tabs."}
+      }
+    },
+    "keymap": {"type": "string", "description": "Base keymap, `publisher.extension/id` of a contributed keymap, such as `sorite.keymap-intellij/intellij`; unset uses Sorite's keys. `[keybindings]` still win."},
+    "keybindings": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Shortcut overrides: command id to key chord such as `Ctrl+Shift+F`; an empty string removes the default."},
+    "prediction": {"type": "object", "description": "Predictive debugging (`[prediction]`)."},
+    "tests": {
+      "type": "object",
+      "description": "Tests (`[tests]`).",
+      "additionalProperties": false,
+      "properties": {
+        "continuous": {"type": "boolean", "description": "Run the affected tests after files change (experimental). Off by default."}
+      }
+    },
+    "resources": {
+      "type": "object",
+      "description": "The resource monitor (`[resources]`).",
+      "additionalProperties": false,
+      "properties": {
+        "sample_when_hidden": {"type": "boolean", "description": "Keep sampling processes while the Resources view is hidden. Off by default: a hidden monitor takes no samples."}
+      }
+    },
+    "startup": {
+      "type": "object",
+      "description": "What opens when Sorite starts without a folder named on the command line (`[startup]`).",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {"type": "string", "enum": ["welcome", "reopenLast", "restoreSession"], "default": "welcome", "description": "`welcome` shows the welcome page; `reopenLast` opens the most recent project; `restoreSession` also reopens its editor tabs. A folder named on the command line always wins. Running tasks, debug sessions, terminals and agents are never restored."},
+        "splash": {"type": "boolean", "default": true, "description": "Show the Sorite splash while starting, with the stages actually running. It is skipped when Sorite is ready before it would appear, and `--no-splash` or `--splash` on the command line wins. Applies from the next start."}
+      }
+    },
+    "hosting": {
+      "type": "object",
+      "description": "Hosted Git services: pull requests on GitHub and merge requests on GitLab (`[hosting]`). Nothing is read until you ask; tokens are kept in the system credential store, never here.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "default": true, "description": "Offer pull and merge requests for repositories whose remotes are on github.com, gitlab.com or an instance listed below."},
+        "instance": {
+          "type": "array",
+          "description": "Self-hosted instances (`[[hosting.instance]]`): GitHub Enterprise Server or self-managed GitLab.",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["provider", "url"],
+            "properties": {
+              "provider": {"type": "string", "enum": ["github", "gitlab"], "description": "Which service it is."},
+              "url": {"type": "string", "maxLength": 512, "description": "The instance's web address, without a path (`https://git.example.org`). HTTPS, or plain HTTP to this computer only."},
+              "api": {"type": "string", "maxLength": 512, "description": "The API base when it is not the usual one (`/api/v3` for GitHub, `/api/v4` for GitLab). Must be on the same host."}
+            }
+          }
+        }
+      }
+    },
+    "history": {"type": "object", "description": "Local history bounds and exclusions (`[history]`)."},
+    "language": {
+      "type": "object",
+      "description": "Per-language overrides by language id (`[language.rust]`).",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tab_size": {"type": "integer", "minimum": 1, "maximum": 16},
+          "insert_spaces": {"type": "boolean"},
+          "format_on_save": {"type": "boolean"}
+        }
+      }
+    },
+    "template": {
+      "type": "array",
+      "description": "Live and surround templates (`[[template]]`).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["prefix", "body"],
+        "properties": {
+          "prefix": {"type": "string", "description": "Typed before Tab to expand."},
+          "body": {"type": "string", "description": "Snippet text with `$1`, `${2:default}` and `$0` stops; `$TM_SELECTED_TEXT` surrounds."},
+          "description": {"type": "string"},
+          "languages": {"type": "array", "items": {"type": "string"}, "description": "Language ids; empty means every language."}
+        }
+      }
+    },
+    "inspections": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Severity overrides, profiles and suppressions (`[inspections]`).",
+      "properties": {
+        "profile": {"type": "string", "description": "Active inspection profile."},
+        "rules": {"type": "object", "additionalProperties": {"$ref": "#/definitions/level"}, "description": "Rule (`source/code`, `code` or `source`) to level."},
+        "profiles": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"$ref": "#/definitions/level"}}},
+        "suppress": {
+          "type": "array",
+          "items": {"type": "object", "additionalProperties": false, "required": ["rule", "path"], "properties": {"rule": {"type": "string"}, "path": {"type": "string", "description": "Glob relative to the workspace folder."}}}
+        }
+      }
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "File handling (`[files]`).",
+      "properties": {
+        "associations": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Glob to language id, such as `\"*.conf\" = \"toml\"`. Wins over every other detection."}
+      }
+    },
+    "schemas": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Schema associations and downloads (`[schemas]`).",
+      "properties": {
+        "associations": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Glob to schema: a bundled schema id, an https URL, or a path relative to the workspace folder."},
+        "enabled": {"type": "boolean", "default": true, "description": "Validate, complete and describe files with their schemas."}
+      }
+    },
+    "native": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The native app (`[native]`), read before its first window. The WebView app ignores it.",
+      "properties": {
+        "renderer": {"type": "string", "default": "auto", "description": "`auto`, `glow` or `wgpu`. Anything else is treated as `auto`, with a diagnostic."},
+        "caret": {"type": "string", "default": "auto", "description": "`auto` (blinks for 10 s after input on a GPU, steady on software rendering), `blink`, or `steady`."},
+        "transient_notifications": {"type": "array", "items": {"enum": ["info", "success", "warning", "error"]}, "uniqueItems": true, "default": ["error", "warning", "success", "info"], "description": "Notification levels that may appear briefly over the workbench; the others only go to the notification centre. Even then only errors and results you are waiting for appear."}
+      }
+    },
+    "toolchains": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Toolchain discovery (`[toolchains]`).",
+      "properties": {
+        "import_login_shell": { "type": "boolean", "default": false, "description": "Read PATH from your login shell once per session, to find tools that only shell profiles put on PATH. Off by default." },
+        "override": {
+          "type": "array",
+          "description": "Explicit executables or installation folders, which win over discovered ones.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["tool", "path"],
+            "properties": {
+              "tool": { "type": "string", "description": "Tool id, such as `node`, `python` or `rustc`." },
+              "path": { "type": "string", "description": "An executable, or a folder holding it directly or in `bin`." }
+            }
+          }
+        },
+        "sources": { "type": "array", "items": { "type": "string" }, "uniqueItems": true, "default": [], "description": "Catalogue sources Sorite may download tools from, such as `nodejs` or `dotnet`. Empty by default: every download source is off until listed here, and each download still asks for confirmation." }
+      }
+    }
+  },
+  "definitions": {
+    "level": {"enum": ["error", "warning", "info", "hint", "off"]},
+    "extensionValues": {"type": "object", "description": "Setting id to value; the extension's declaration validates it.", "additionalProperties": {"type": ["boolean", "integer", "string", "array"], "items": {"type": "string"}}},
+    "appearanceAsset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["glyph"],
+      "properties": {
+        "glyph": {"type": "string", "description": "Built-in glyph name."},
+        "badge": {"type": "string", "description": "Short badge drawn on the glyph."},
+        "tint": {"type": "string", "description": "`text` (default), `original`, or a tone such as `green` or `blue`."}
+      }
+    }
+  }
+}

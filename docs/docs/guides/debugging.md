@@ -4,21 +4,35 @@ title: Debug and predict
 
 # Debug and predict
 
-Sorite debugs Rust (lldb-dap), C# (netcoredbg) and Python (debugpy) through the Debug Adapter Protocol. Install the adapter yourself; see [setup](./setup-and-capabilities.md).
+Sorite debugs through the Debug Adapter Protocol with the adapter you install:
+
+| Language | Adapter |
+|---|---|
+| Rust, C and C++ | lldb-dap (GDB 14+ for C and C++ as a fallback) |
+| C# and .NET | netcoredbg (none for macOS on Apple silicon) |
+| Python | debugpy, in the chosen environment |
+| JavaScript and TypeScript (Node.js) | js-debug |
+| Java | not yet: planned in Phase 4 ([why](../languages/java.md)) |
+
+Which adapters were found is shown in [Setup and capabilities](./setup-and-capabilities.md). Platform results: [platform matrix](../roadmap/phase-3-acceptance.md#mv-3-matrix).
+
+![A Rust program paused at a breakpoint on line 11. The Debug tab shows the call stack, local variables and the prediction "prediction stops at line 11: calls are not followed".](/img/docs/guides/debugging/stopped-debugger-dark.png)
 
 ## Start
 
 1. Set breakpoints: click the gutter or press **F9** on a line.
-2. Rust and C#: build first (**Ctrl+Shift+B**). The executable becomes a target. Python: open the file to run.
-3. Open the Debug panel (**Ctrl+Shift+D**), check the **Target** and press **F5**.
+2. Compiled languages: build first (**Ctrl+Shift+B**); each executable the build reports becomes a target. Python and JavaScript: open the file or pick the run configuration.
+3. Pick the run configuration on the [toolbar](./toolbar.md) and press **F5**. The Debugger opens in the bottom dock (**Ctrl+Shift+D**).
 
-While paused: **F5** continue, **F10** step over, **F11** step into, **Shift+F11** step out, **F6** pause, **Shift+F5** stop. Open **Locals** to see variables; watch expressions run only when you press **Evaluate**.
+While paused: **F5** continue, **F10** step over, **F11** step into, **Shift+F11** step out, **F6** pause, **Shift+F5** stop. Open **Variables** to see values; watch expressions run only when you press **Evaluate**.
 
 :::warning
 
 Evaluating a watch runs code in your program and can change it. Opening a value marked "opening runs code" calls a getter.
 
 :::
+
+![The Run/Debug Configurations dialog for "cargo run --bin shop": name, where it is stored, project, target, program, arguments, working folder, environment, debug adapter and console.](/img/docs/guides/debugging/run-configurations-dark.png)
 
 ## Predictions
 
@@ -38,6 +52,25 @@ flowchart LR
 - Turn it off with **Predict next steps** in the Debug panel, or per language in `settings.toml` under `[prediction]`.
 
 Details and the subset each language models: [predictive debugging](../architecture/prediction.md).
+
+![Paused in discounted() at line 16: the editor shows "predicted: rounding = 50" and "predicted return: 3941", and the Debug tab says the prediction stops at line 17.](/img/docs/guides/debugging/predictions-dark.png)
+
+## The native Debugger
+
+In the native workbench the Debugger sits in the bottom dock (bug icon in the left bar's bottom group, or **Ctrl+Shift+D**). One debugger state drives the editor's gutter, the toolbar's **Stop** and **Restart**, and the dock, so they always agree.
+
+- **Toolbar:** Start, Continue, Pause, Step Over, Step Into, Step Out, Restart and Stop, with their keys in the tooltips. With several sessions, a **Session** chooser focuses one.
+- **Variables:** the call stack beside the variables tree. Arrow keys move, **Right** opens a value, **Left** closes it.
+- **Watches**, **Console** (type an expression and press **Enter** while paused), **Breakpoints** and **Threads** tabs.
+- **Breakpoints** lists each breakpoint with its kind (breakpoint, conditional, logpoint) and what the debugger said about it. You can switch one off without removing it. In the gutter a dot is a breakpoint, a ring is switched off or not set, **?** is conditional and **»** is a logpoint.
+- **Break on exceptions** (in **Breakpoints**) lists the exception filters the running debugger offers. **Add Function Breakpoint** breaks when a function of that name is entered; the list says whether the debugger could set it.
+- **Data breakpoints:** while paused, right-click a variable and pick **Break When Value Changes**, **Is Read** or **Is Accessed**. They last for the session, and only some debuggers offer them. **View Memory** in the same menu shows where the variable lives (native code).
+- **Loaded Sources** lists the scripts and modules the program loaded, when its debugger reports them. A source with a file opens in the editor; one the debugger serves (generated code) is shown read-only.
+- **Disassembly** shows the machine code from the paused instruction, with the source lines between instructions, and **Step Instruction** and **Step Into Instruction** when the debugger can step by instruction. **Memory** reads 256 bytes at an address you type (read only).
+- Each of these appears only when the running debugger supports it, and says so otherwise.
+- **Prediction details** keeps three things apart: what the paused program reported (observed), what the source alone says (which lines run), and what was predicted without running anything.
+
+Closing the dock does not end a session.
 
 ## Ask AI about the paused program
 

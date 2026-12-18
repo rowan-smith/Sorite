@@ -1,0 +1,153 @@
+---
+title: Editing in the native editor
+---
+
+import ThemedImage from '@theme/ThemedImage';
+import useBaseUrl from '@docusaurus/useBaseUrl';
+
+# Editing in the native editor
+
+This page covers the editing features of the native workbench's editor, Sorite's default. The WebView workbench's editor has the same features. Keys are the Windows and Linux defaults; macOS uses ⌘ for Ctrl and ⌥ for Alt. Every command is also in the command palette (**Ctrl+Shift+P**), and you can rebind it in the key map ([keyboard](./keyboard.md)).
+
+<ThemedImage
+  alt="A hover in a Rust file showing the signature of shop::basket_total and its documentation, with inlay type hints in the editor."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/editor/hover-light.png'),
+    dark: useBaseUrl('/img/docs/guides/editor/hover-dark.png'),
+  }}
+/>
+
+## Several carets and selections
+
+| To | Do |
+|---|---|
+| Add a caret above or below | **Ctrl+Alt+Up** / **Ctrl+Alt+Down** |
+| Add a caret where you click | **Alt+click** |
+| Select a column (rectangle) | **Alt+drag**. Each line gets its own selection, clipped to the line; the line under the pointer is the main one |
+| Go back to one caret | **Escape** |
+
+Typing, Enter, Backspace, Delete, Tab and paste act at every caret. Each action is one undo step. A caret at the end of a wrapped row, or at a boundary between left-to-right and right-to-left text, keeps its side through undo, redo and edits made elsewhere.
+
+:::note
+The core applies its typing rules (auto-indent, closing brackets and quotes, deleting a bracket pair) at every caret, as one undo step. Two cases differ from the WebView editor, which lets the main caret decide for all carets; the [limitations](../roadmap/limitations.md) list them.
+:::
+
+![Three carets at the ends of three lines, each typing the same "// in cents" comment.](/img/docs/guides/editor/multi-caret-dark.png)
+
+## Lines
+
+| Command | Key |
+|---|---|
+| Move Line Up / Down | **Alt+Up** / **Alt+Down** |
+| Copy Line Up | **Shift+Alt+Up** |
+| Duplicate Line (copy down) | **Shift+Alt+Down** |
+| Delete Line | **Ctrl+Shift+K** |
+
+They act on every line that has a caret or a selection, as one undo step. Neighbouring lines move together as one block.
+
+## Folding
+
+The fold markers in the gutter show which blocks can fold: **v** for an open block, **>** for a folded one. Click a marker, or use the keys:
+
+| Command | Key |
+|---|---|
+| Fold, Unfold | **Ctrl+Shift+[** / **Ctrl+Shift+]** |
+| Fold All, Unfold All | **Ctrl+Alt+[** / **Ctrl+Alt+]** |
+
+Blocks come from the language server's folding ranges when it provides them, and from indentation otherwise. A fold stays on its block while you edit above or inside it. Folding hides lines only; the text is unchanged.
+
+<ThemedImage
+  alt="Completion in a Rust file after “shop::w”: with_vat, a function fn(i64) -> i64, with its documentation “Adds 20% VAT to a net price in cents.”"
+  sources={{
+    light: useBaseUrl('/img/docs/guides/editor/completion-light.png'),
+    dark: useBaseUrl('/img/docs/guides/editor/completion-dark.png'),
+  }}
+/>
+
+## Guides, brackets and sticky scroll
+
+- **Indentation guides:** a thin line at each indentation level. On by default; set `indent_guides = false` under `[editor]` in `settings.toml` to turn them off. With the bundled Rainbow Indents extension on, its guides (coloured by level, as lines or bands, with the scope around the caret drawn stronger) replace these ([editor appearance extensions](./editor-appearance.md)).
+- **Rainbow brackets:** brackets coloured by nesting depth, with the bundled Rainbow Brackets extension ([editor appearance extensions](./editor-appearance.md)); off by default. Brackets in strings and comments are not coloured; an unmatched closing bracket is drawn in the error colour.
+- **Bracket matching:** the bracket at the caret and its partner are highlighted. A bracket with no partner, or the wrong one, is highlighted in the error colour.
+- **Sticky scroll:** the lines that open the blocks around the top of the view stay pinned there. Click one to go to it. **View › Toggle Sticky Scroll** turns it off.
+
+## Snippets and templates
+
+When a completion inserts a snippet, or a template expands, its tab stops are highlighted:
+
+- **Tab** moves to the next stop and **Shift+Tab** to the previous one.
+- A stop that appears in several places is edited everywhere at once.
+- **Escape**, moving the caret out of the stop, or reaching the last stop ends the snippet.
+
+**Live templates.** Type a template's prefix and press **Tab** to expand it. Add your own in `settings.toml`:
+
+```toml
+[[template]]
+prefix = "todo"
+body = "// TODO(${1:who}): $0"
+description = "A to-do comment"
+languages = ["rust", "typescript"]   # leave out for every language
+```
+
+**Surround With Template…** (Edit menu) wraps the selection with a template that uses `$TM_SELECTED_TEXT`. Brackets and quotes are built in.
+
+## Find and replace
+
+**Ctrl+F** opens the find bar, and **Ctrl+H** opens it with the replace field.
+
+- **Enter** and **Shift+Enter** go to the next and previous match.
+- The bar offers match case, whole word and regular expression.
+- Every match in the file is highlighted, and the bar shows which one is selected, such as *2 of 12*.
+- **Escape** closes the bar and returns to the editor.
+
+## Formatting
+
+**Format Document** and **Format Selection** ask the language server to format. With `format_on_save = true` under `[editor]` (or under a language's own section, such as `[language.rust]`), **Ctrl+S** formats first and then saves. The file is saved even if the server does not answer.
+
+**Format Embedded Code** formats the embedded code at the caret, such as SQL in a string under a `// language=sql` comment, with that language's own formatter. The result is written back through the string's escaping, checked, and applied as one undo step. A notification says how it went, including any part that was left unchanged.
+
+## Gutter
+
+From left to right, the gutter shows:
+
+1. Breakpoints.
+2. The debugger's position and predictions.
+3. Fold markers.
+4. Line numbers.
+5. Change marks: a bar beside lines added (green) or changed (the theme's information colour), and a small wedge where lines were deleted, all against the version control base (for Git, the index). The marks follow your edits until the next comparison.
+
+Clicking the breakpoint column sets or clears a breakpoint. Clicking a change mark shows the lines it replaced, with **Revert**; **Alt+F5** and **Shift+Alt+F5** move between changes ([version control](version-control.md#change-marks-in-the-editor)).
+
+## Language features
+
+What the language server knows is drawn in the text. Every result belongs to one revision of the file. While you type, the editor keeps showing the last results moved along with your edits, then asks again after a short pause.
+
+- **Semantic colours** replace the syntax colours where the server classifies a word. Deprecated symbols are struck through.
+- **Inlay hints** (types, parameter names) are drawn as small labels in the text. They are not part of the file: the caret steps over them, and copying never includes them.
+- **Occurrences**: when the caret rests on a symbol, its other uses in the file are tinted, more strongly where it is written.
+- **Code lenses** (such as *3 references* or *Run*) are drawn at the end of their line, after the text. A lens Sorite can carry out is drawn as a link: click it, or use **Code Lens Actions…** on its line. Lenses that would run a server command are shown but cannot be clicked.
+
+### Structure
+
+The **Structure** tool window on the right lists the file's symbols. Type in **Filter symbols** to narrow the list. With **Follow caret** on, the symbol you are in is selected as you move. Click a symbol to move the caret to its name, or use the arrow keys and press **Enter** to go there and return to the editor. **Show Structure** in the palette opens it.
+
+The breadcrumbs under the tabs end with the symbols around the caret, such as *impl Stock > total*. Click one to go to it.
+
+### Context menu
+
+Right-click in the editor, or press **Shift+F10** or the menu key, for the language commands (Go to Definition, Find References, Go to Implementations, the call and type hierarchies, Rename Symbol, the refactorings, Quick Fix, Organize Imports and the other source actions, Format Document, Format Selection and Format Embedded Code), the AI commands, and Cut, Copy, Paste, Surround With Template… and Code Lens Actions…. A right-click outside the selection moves the caret there first. The keyboard opens the menu below the caret. Commands that extensions add to the editor's context menu appear here too.
+
+### Links and schemas
+
+**Go to Definition** (**F12**, or Ctrl+click) on a Markdown link opens its target. A JSON or YAML file that names a remote schema shows **Schema: download** in the status bar. Clicking it, or **Download Schema** in the palette, asks before anything is downloaded.
+
+## Markdown preview
+
+With a Markdown file open, run **Open Markdown Preview** (palette, or **View** menu). The preview opens in a tab beside the file and follows it:
+
+- Moving the caret marks and scrolls to the block under it; clicking a block in the preview puts the caret there.
+- Edits show after a short pause.
+- A link to a file in the folder opens that file (at its heading, if the link names one); a web link is not opened, only noted.
+- **Tab** moves the keyboard into the preview and **Escape** returns it to the editor. **Reload** restarts a preview that stopped.
+
+Scripts in the file never run, and images show a placeholder. The preview runs in a separate, sandboxed process that ends when you close the tab, so it gives its memory back. It is available on Linux only for now; elsewhere the tab says so ([preview host](../architecture/preview-host.md)).

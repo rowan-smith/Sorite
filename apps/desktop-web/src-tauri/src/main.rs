@@ -13,6 +13,11 @@ fn main() {
             std::process::exit(2);
         }
     };
+    if args.version {
+        // Before any window, engine check or session (038).
+        println!("{}", sorite_web::app::version_line());
+        return;
+    }
     #[cfg(target_os = "linux")]
     if let Err(message) = linux::prepare_engine(&mut args) {
         linux::fatal(&message, !args.unattended());
@@ -113,6 +118,42 @@ mod system_dialogs {
                     accept != "Cancel" && result == rfd::MessageDialogResult::Custom(accept),
                 )
             }
+            DialogRequest::PickFile {
+                title,
+                start,
+                extension,
+            } => {
+                let mut dialog = rfd::FileDialog::new().set_title(title);
+                // No extension: any file (an executable has none on Unix).
+                if !extension.is_empty() {
+                    dialog = dialog.add_filter("Sorite workspace", &[extension.as_str()]);
+                }
+                if let Some(start) = start {
+                    dialog = dialog.set_directory(start);
+                }
+                if let Some(window) = window {
+                    dialog = dialog.set_parent(window);
+                }
+                DialogAnswer::File(dialog.pick_file())
+            }
+            DialogRequest::SaveFile {
+                title,
+                start,
+                name,
+                extension,
+            } => {
+                let mut dialog = rfd::FileDialog::new()
+                    .set_title(title)
+                    .set_file_name(name)
+                    .add_filter("Sorite workspace", &[extension.as_str()]);
+                if let Some(start) = start {
+                    dialog = dialog.set_directory(start);
+                }
+                if let Some(window) = window {
+                    dialog = dialog.set_parent(window);
+                }
+                DialogAnswer::File(dialog.save_file())
+            }
         }
     }
 }
@@ -124,7 +165,7 @@ mod linux {
     use std::time::{Duration, Instant};
 
     use sorite_web::app::{Args, DialogAnswer, DialogRequest, EngineReport, Host};
-    use sorite_web::renderer::{ProbeCache, decide, find_render_node};
+    use sorite_web::renderer::{ProbeCache, decide, find_gpu, inaccessible_render_nodes};
     use sorite_web::sandbox::{self, SandboxState};
     use tauri::Manager;
 
@@ -133,20 +174,18 @@ mod linux {
     pub fn prepare_engine(args: &mut Args) -> Result<(), String> {
         let disabled =
             std::env::var_os(sandbox::DISABLE_ENV).is_some_and(|v| !v.is_empty() && v != "0");
-        let state = sandbox::preflight(
-            Path::new(sandbox::BWRAP),
-            std::env::var_os("PATH").as_deref(),
-            Path::new("/.flatpak-info"),
-            disabled,
-        )
-        .map_err(|p| p.diagnostics())?;
+        let state = sandbox::preflight_current(disabled).map_err(|p| p.diagnostics())?;
         if state == SandboxState::OffByUser {
             eprintln!(
                 "warning: WebKit's sandbox is off ({}=1); web content runs with your full permissions",
                 sandbox::DISABLE_ENV
             );
         }
-        let node = find_render_node(Path::new("/dev/dri"), Path::new("/sys/class/drm"));
+        let node = find_gpu(
+            Path::new("/dev/dri"),
+            Path::new("/sys/class/drm"),
+            Path::new("/dev/dxg"),
+        );
         let config = args
             .config
             .clone()
@@ -162,6 +201,33 @@ mod linux {
             disable_hardware_acceleration: renderer.software,
         })
         .map_err(|_| "engine options were already set".to_owned())?;
+        let locked = inaccessible_render_nodes(Path::new("/dev/dri"));
+        if !locked.is_empty() {
+            renderer.reason.push_str(&format!(
+                "; {} exist but this user cannot open them (membership of the `render` group is the usual fix; Mesa's DRM and EGL permission warnings come from these)",
+                locked.join(", ")
+            ));
+        }
+        // One line a user can act on, next to Mesa's and GTK's own
+        // warnings (which name no cause or fix).
+        eprintln!(
+            "sorite: renderer {} ({}); GPU device {}; display {}",
+            if renderer.software {
+                "software compositing"
+            } else {
+                "GPU compositing"
+            },
+            renderer.reason,
+            node.as_ref().map_or_else(
+                || "none".to_owned(),
+                |n| format!(
+                    "{} ({})",
+                    n.name,
+                    n.driver.as_deref().unwrap_or("driver unknown")
+                )
+            ),
+            display_kind()
+        );
         log::info!(
             "sandbox {state:?}; renderer software={} ({})",
             renderer.software,
@@ -173,6 +239,29 @@ mod linux {
             node,
         };
         Ok(())
+    }
+
+    /// Wayland or X11 (and WSLg), for the renderer line.
+    fn display_kind() -> String {
+        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        let x11 = std::env::var_os("DISPLAY").is_some();
+        let backend = std::env::var("GDK_BACKEND").ok();
+        let wsl = std::env::var_os("WSL_DISTRO_NAME").is_some()
+            || std::fs::read_to_string("/proc/sys/kernel/osrelease")
+                .is_ok_and(|r| r.to_ascii_lowercase().contains("microsoft"));
+        let mut kind = match (wayland, x11) {
+            (true, true) => "Wayland (X11 also available)".to_owned(),
+            (true, false) => "Wayland".to_owned(),
+            (false, true) => "X11".to_owned(),
+            (false, false) => "none".to_owned(),
+        };
+        if let Some(b) = backend {
+            kind.push_str(&format!(", GDK_BACKEND={b}"));
+        }
+        if wsl {
+            kind.push_str(", WSL");
+        }
+        kind
     }
 
     /// Print `message` and show it in a dialog when a display is available,
@@ -335,6 +424,53 @@ mod linux {
                     });
                     dialog.show_all();
                 }
+                DialogRequest::PickFile {
+                    title,
+                    start,
+                    extension,
+                } => {
+                    let chooser = file_chooser(
+                        &title,
+                        parent.as_ref(),
+                        gtk::FileChooserAction::Open,
+                        "Open",
+                        start.as_deref(),
+                        &extension,
+                    );
+                    chooser.connect_response(move |chooser, response| {
+                        let file = (response == gtk::ResponseType::Accept)
+                            .then(|| chooser.filename())
+                            .flatten();
+                        answer(DialogAnswer::File(file));
+                        chooser.close();
+                    });
+                    chooser.show_all();
+                }
+                DialogRequest::SaveFile {
+                    title,
+                    start,
+                    name,
+                    extension,
+                } => {
+                    let chooser = file_chooser(
+                        &title,
+                        parent.as_ref(),
+                        gtk::FileChooserAction::Save,
+                        "Save",
+                        start.as_deref(),
+                        &extension,
+                    );
+                    chooser.set_current_name(&name);
+                    chooser.set_do_overwrite_confirmation(true);
+                    chooser.connect_response(move |chooser, response| {
+                        let file = (response == gtk::ResponseType::Accept)
+                            .then(|| chooser.filename())
+                            .flatten();
+                        answer(DialogAnswer::File(file));
+                        chooser.close();
+                    });
+                    chooser.show_all();
+                }
             }
         });
         if posted.is_err()
@@ -342,5 +478,36 @@ mod linux {
         {
             done(DialogAnswer::Unavailable("the window is gone".into()));
         }
+    }
+
+    /// A modal file chooser showing only `*.extension` files.
+    fn file_chooser(
+        title: &str,
+        parent: Option<&gtk::ApplicationWindow>,
+        action: gtk::FileChooserAction,
+        accept: &str,
+        start: Option<&Path>,
+        extension: &str,
+    ) -> gtk::FileChooserDialog {
+        use gtk::prelude::*;
+        let chooser = gtk::FileChooserDialog::with_buttons(
+            Some(title),
+            parent,
+            action,
+            &[
+                ("Cancel", gtk::ResponseType::Cancel),
+                (accept, gtk::ResponseType::Accept),
+            ],
+        );
+        chooser.set_modal(true);
+        if let Some(start) = start {
+            chooser.set_current_folder(start);
+        }
+        let filter = gtk::FileFilter::new();
+        filter.add_pattern(&format!("*.{extension}"));
+        filter.set_name(Some(&format!("Sorite workspaces (*.{extension})")));
+        chooser.add_filter(filter);
+        chooser.set_default_response(gtk::ResponseType::Accept);
+        chooser
     }
 }

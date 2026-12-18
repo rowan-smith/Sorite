@@ -18,7 +18,7 @@ use eframe::egui;
 use ide_ai::commands::AiCommand;
 use ide_core::text::{EditCommand, Selection};
 
-use super::{AxiomApp, Dialog};
+use super::{Dialog, SoriteApp};
 
 const TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -42,6 +42,16 @@ enum Until {
     NotActive(&'static str),
     /// The open folder has this name.
     Folder(&'static str),
+    /// The workspace search finished (done or failed).
+    SearchDone,
+    /// The lines around the caret carry the computed decorations of every
+    /// bound decoration provider (EM-006: rainbow extensions measured in
+    /// the window); at once when none is bound.
+    Decorated,
+    /// NF-021: the active document's Markdown preview shows its page.
+    PreviewShown,
+    /// NF-021: no preview tab is left (its host has been told to end).
+    NoPreview,
 }
 
 #[derive(Debug, Clone)]
@@ -67,7 +77,38 @@ enum Action {
     SwitchFolder(&'static str),
     /// Record frame intervals from now on (`true`) or stop.
     Frames(bool),
+    /// NF-021: open the active document's Markdown preview, as the
+    /// command does.
+    OpenPreview,
+    /// NF-021: close every preview tab, as its tab's close button does.
+    ClosePreviews,
+    /// Show the active document in two panes.
+    Split,
+    /// Carets at the ends of these lines (0-based), in the focused pane.
+    Carets(&'static [usize]),
+    /// Type through the editor view (every caret), as a key press would.
+    ViewType(&'static str),
+    /// Show a view in its dock, as its rail button does (UI-001).
+    ShowView(&'static str),
+    /// Search the workspace for this text, as the Search view does.
+    Search(&'static str),
+    /// Post this many notifications at once through the core, as busy
+    /// subsystems would (levels in turn; NF-018).
+    Notify(usize),
+    /// Caret to this many thousandths of the active document's lines, as
+    /// Go to Line would.
+    GotoLine(usize),
 }
+
+/// Go-to-line targets of the `decorations` workload, in thousandths of
+/// the file: spread over it, never in order.
+const JUMPS: [usize; 12] = [500, 120, 910, 330, 760, 50, 640, 280, 990, 430, 850, 200];
+
+/// Views the `panels` workload switches between, in its order: one per
+/// dock change, so each step builds or shows a different view.
+const PANELS: [&str; 8] = [
+    "search", "problems", "explorer", "terminal", "history", "output", "debug", "tasks",
+];
 
 #[derive(Debug, Clone)]
 struct Op {
@@ -242,8 +283,13 @@ impl XorShift {
 
 const MANY: &[&str] = MANY_100.split_at(50).0;
 
-/// The script of a workload, or `None` if the name is unknown. `split`
-/// has no egui counterpart (the egui app shows one view per document).
+/// Line ends that take a caret in `multiselect` (as the WebView's: ten
+/// carets, 100 lines apart).
+const TEN_CARETS: &[usize] = &[0, 100, 200, 300, 400, 500, 600, 700, 800, 900];
+
+/// The script of a workload, or `None` if the name is unknown. `lifecycle`
+/// and `ipc` measure the WebView page and its bridge and have no native
+/// counterpart.
 fn script(name: &str) -> Option<VecDeque<Op>> {
     let mut ops = VecDeque::new();
     match name {
@@ -372,6 +418,172 @@ fn script(name: &str) -> Option<VecDeque<Op>> {
             typing(&mut ops, 50, "type");
             ops.push_back(mark("end"));
         }
+        "split" => {
+            // Two views of the 900 KB file; typing in one shows in both.
+            ops.push_back(op(Action::Open("big.rs"), Until::Active("big.rs"), None));
+            ops.push_back(mark("start"));
+            ops.push_back(op(Action::Split, Until::Drawn, Some("split")));
+            ops.push_back(op(Action::CaretDown(1999), Until::Drawn, None));
+            for i in 0..100 {
+                let ch = if i % 6 == 5 { " " } else { "x" };
+                ops.push_back(op(Action::ViewType(ch), Until::Drawn, Some("type_both")));
+            }
+            ops.push_back(mark("end"));
+        }
+        "multiselect" => {
+            // Ten carets in the 900 KB file, typing 50 characters at each.
+            ops.push_back(op(Action::Open("big.rs"), Until::Active("big.rs"), None));
+            ops.push_back(op(Action::Carets(TEN_CARETS), Until::Drawn, None));
+            ops.push_back(mark("start"));
+            for i in 0..50 {
+                let ch = if i % 6 == 5 { " " } else { "x" };
+                ops.push_back(op(Action::ViewType(ch), Until::Drawn, Some("type")));
+            }
+            ops.push_back(mark("end"));
+        }
+        "panels" => {
+            // UI-001: switching tool windows, as the rail buttons do; ten
+            // rounds over eight views in the three docks.
+            ops.push_back(op(Action::Open("main.rs"), Until::Active("main.rs"), None));
+            ops.push_back(mark("start"));
+            for _ in 0..10 {
+                for view in PANELS {
+                    ops.push_back(op(Action::ShowView(view), Until::Drawn, Some("show_view")));
+                }
+            }
+            ops.push_back(mark("end"));
+        }
+        "search" => {
+            // UI-001: find in files over the generated folder, first and
+            // repeated, from the request to the frame after it finished.
+            ops.push_back(op(Action::ShowView("search"), Until::Drawn, None));
+            ops.push_back(mark("start"));
+            for query in ["fn ", "value", "fn ", "zz-no-match"] {
+                ops.push_back(op(Action::Search(query), Until::SearchDone, Some("search")));
+            }
+            ops.push_back(mark("end"));
+        }
+        "decorations" => {
+            // EM-006 owner review: the computed decoration providers (the
+            // rainbow extensions, as settings enable them) in the window,
+            // on the 900 KB Rust file. Steps that move end when the lines
+            // around the caret are decorated, so filling counts.
+            ops.push_back(op(Action::Open("big.rs"), Until::Active("big.rs"), None));
+            ops.push_back(op(Action::None, Until::Decorated, Some("open_decorated")));
+            ops.push_back(mark("start"));
+            ops.push_back(op(Action::Frames(true), Until::Drawn, None));
+            ops.push_back(op(
+                Action::CaretToEnd,
+                Until::Decorated,
+                Some("to_end_cold"),
+            ));
+            ops.push_back(op(Action::GotoLine(0), Until::Decorated, None));
+            for _ in 0..60 {
+                ops.push_back(op(
+                    Action::CaretDown(40),
+                    Until::Decorated,
+                    Some("scroll_page"),
+                ));
+            }
+            for at in JUMPS {
+                ops.push_back(op(
+                    Action::GotoLine(at),
+                    Until::Decorated,
+                    Some("goto_line"),
+                ));
+            }
+            ops.push_back(op(Action::GotoLine(500), Until::Decorated, None));
+            typing(&mut ops, 60, "type");
+            for i in 0..100 {
+                let ch = if i % 10 == 9 { "\n" } else { "y" };
+                ops.push_back(op(
+                    Action::ViewType(ch),
+                    Until::Decorated,
+                    Some("rapid_edit"),
+                ));
+            }
+            ops.push_back(op(Action::Frames(false), Until::Drawn, None));
+            ops.push_back(mark("end"));
+        }
+        "notifications" => {
+            // NF-018 (deferred from UI-006): bursts of notifications while
+            // typing, 600 in all (past the core's bound of 500, so the
+            // oldest are dropped), then the centre opened over them.
+            ops.push_back(op(Action::Open("main.rs"), Until::Active("main.rs"), None));
+            ops.push_back(op(Action::CaretDown(3), Until::Drawn, None));
+            ops.push_back(mark("start"));
+            ops.push_back(op(Action::Frames(true), Until::Drawn, None));
+            for _ in 0..12 {
+                ops.push_back(op(Action::Notify(50), Until::Drawn, Some("burst")));
+                typing(&mut ops, 10, "typing_under_load");
+            }
+            ops.push_back(op(
+                Action::ShowView("notifications"),
+                Until::Drawn,
+                Some("open_centre"),
+            ));
+            ops.push_back(op(Action::Frames(false), Until::Drawn, None));
+            ops.push_back(mark("end"));
+        }
+        "preview" => {
+            // NF-021: reclamation. The preview of a Markdown file is opened
+            // and closed 100 times; the driver
+            // (tools/perf/preview_reclamation.py) samples the process
+            // tree's memory before, while open and 30 s after the close of
+            // cycles 1, 20 and 100.
+            ops.push_back(op(
+                Action::Open("README.md"),
+                Until::Active("README.md"),
+                None,
+            ));
+            ops.push_back(op(
+                Action::None,
+                Until::Elapsed(Duration::from_secs(5)),
+                None,
+            ));
+            ops.push_back(mark("before"));
+            for cycle in 1..=100 {
+                let label = if cycle == 1 { "first_open" } else { "open" };
+                ops.push_back(op(Action::OpenPreview, Until::PreviewShown, Some(label)));
+                let marks = match cycle {
+                    1 => Some(("open_1", "after_1")),
+                    20 => Some(("open_20", "after_20")),
+                    100 => Some(("open_100", "after_100")),
+                    _ => None,
+                };
+                if let Some((open, _)) = marks {
+                    ops.push_back(mark(open));
+                }
+                ops.push_back(op(Action::ClosePreviews, Until::NoPreview, None));
+                if let Some((_, after)) = marks {
+                    ops.push_back(op(
+                        Action::None,
+                        Until::Elapsed(Duration::from_secs(30)),
+                        None,
+                    ));
+                    ops.push_back(mark(after));
+                }
+            }
+            ops.push_back(mark("end"));
+        }
+        "idle" => {
+            // A settled file for 10 s: what still happens (frames drawn).
+            ops.push_back(op(Action::Open("main.rs"), Until::Active("main.rs"), None));
+            ops.push_back(op(
+                Action::None,
+                Until::Elapsed(Duration::from_secs(5)),
+                None,
+            ));
+            ops.push_back(mark("start"));
+            ops.push_back(op(Action::Frames(true), Until::Drawn, None));
+            ops.push_back(op(
+                Action::None,
+                Until::Elapsed(Duration::from_secs(10)),
+                Some("idle_window"),
+            ));
+            ops.push_back(op(Action::Frames(false), Until::Drawn, None));
+            ops.push_back(mark("end"));
+        }
         "terminal" => {
             ops.push_back(op(Action::NewTerminal, Until::Drawn, None));
             ops.push_back(op(
@@ -484,13 +696,13 @@ impl Workload {
     }
 }
 
-impl AxiomApp {
+impl SoriteApp {
     fn relative(&self, path: &str) -> Option<PathBuf> {
         self.ide.workspace().map(|w| w.root().join(path))
     }
 
     fn diagnostics_of_active(&self) -> usize {
-        self.active
+        self.active()
             .and_then(|d| self.ide.document(d))
             .map_or(0, |d| d.diagnostics.len())
     }
@@ -533,7 +745,7 @@ impl AxiomApp {
             w.finished = true;
             return;
         };
-        let active_before = self.active;
+        let active_before = self.active();
         let diagnostics_before = self.diagnostics_of_active();
         let mut error = None;
         match &op.action {
@@ -557,9 +769,11 @@ impl AxiomApp {
                 Some(full) => self.open_file(&full),
                 None => error = Some("no workspace".to_owned()),
             },
-            Action::NextTab => self.cycle_tab(true),
+            Action::NextTab => {
+                self.run_shell_command(ide_core::commands::ids::NEXT_TAB);
+            }
             Action::CaretDown(lines) => {
-                if let Some(id) = self.active
+                if let Some(id) = self.active()
                     && let Some(doc) = self.ide.document(id)
                 {
                     let line = doc.text.char_to_line(doc.selection.head) + lines;
@@ -569,8 +783,19 @@ impl AxiomApp {
                     self.views.entry(id).or_default().scroll_to_caret = true;
                 }
             }
+            Action::GotoLine(at) => {
+                if let Some(id) = self.active()
+                    && let Some(doc) = self.ide.document(id)
+                {
+                    let lines = doc.text.len_lines();
+                    let line = (lines.saturating_sub(1) * at / 1000).min(lines.saturating_sub(1));
+                    let at = doc.text.line_to_char(line);
+                    self.ide.set_selection(id, Selection::caret(at));
+                    self.views.entry(id).or_default().scroll_to_caret = true;
+                }
+            }
             Action::CaretToEnd => {
-                if let Some(id) = self.active
+                if let Some(id) = self.active()
                     && let Some(doc) = self.ide.document(id)
                 {
                     let end = doc.text.len_chars();
@@ -579,19 +804,22 @@ impl AxiomApp {
                 }
             }
             Action::Type(text) => {
-                if let Some(id) = self.active {
+                if let Some(id) = self.active() {
                     self.ide.edit(id, EditCommand::Type((*text).into()));
                     self.views.entry(id).or_default().scroll_to_caret = true;
                 }
             }
             Action::NewTerminal => self.new_terminal(),
             Action::ShowChat => {
-                if !self.chat.open {
-                    self.toggle_chat();
-                }
+                self.show_view("ai");
             }
             Action::TerminalWrite(text) => {
-                match self.terminal.active.and_then(|id| self.ide.terminal(id)) {
+                match self
+                    .terminal
+                    .model
+                    .active
+                    .and_then(|id| self.ide.terminal(id))
+                {
                     Some(term) => {
                         if let Err(err) = term.write(text.as_bytes()) {
                             error = Some(err.to_string());
@@ -601,7 +829,7 @@ impl AxiomApp {
                 }
             }
             Action::ExplainLine2 => {
-                if let Some(id) = self.active
+                if let Some(id) = self.active()
                     && let Some(doc) = self.ide.document(id)
                 {
                     let from = doc.text.line_to_char(1);
@@ -610,10 +838,14 @@ impl AxiomApp {
                 }
                 self.ai_command(AiCommand::ExplainSelection);
             }
-            Action::ActivateTab(i) => match self.tabs.get(*i) {
-                Some(id) => self.show_document(*id),
-                None => error = Some(format!("no tab {i}")),
-            },
+            Action::ActivateTab(i) => {
+                match self.shell.groups.active_group().tabs.get(*i).copied() {
+                    Some(ide_workbench::model::shell::TabKey::Document(id)) => {
+                        self.show_document(id)
+                    }
+                    _ => error = Some(format!("no document tab {i}")),
+                }
+            }
             Action::SwitchFolder(name) => {
                 match self
                     .ide
@@ -625,13 +857,86 @@ impl AxiomApp {
                 }
             }
             Action::CloseActive => {
-                if let Some(id) = self.active {
+                if let Some(id) = self.active() {
                     self.close_document(id, true);
+                }
+            }
+            Action::Split => {
+                self.run_shell_command("view.splitEditor");
+            }
+            Action::Carets(lines) => {
+                if let Some(id) = self.active()
+                    && let Some(doc) = self.ide.document(id)
+                {
+                    let last = doc.text.len_lines().saturating_sub(1);
+                    let at: Vec<usize> = lines
+                        .iter()
+                        .map(|l| {
+                            let l = (*l).min(last);
+                            if l < last {
+                                doc.text.line_to_char(l + 1).saturating_sub(1)
+                            } else {
+                                doc.text.len_chars()
+                            }
+                        })
+                        .collect();
+                    self.views.entry(id).or_default().scripted_carets = Some(at);
+                }
+            }
+            Action::ViewType(text) => {
+                if let Some(id) = self.active() {
+                    let v = self.views.entry(id).or_default();
+                    v.scripted
+                        .push(ide_editor_view::Action::Text((*text).into()));
+                    v.scroll_to_caret = true;
+                }
+            }
+            Action::ShowView(view) => self.show_view(view),
+            Action::Notify(count) => {
+                use ide_core::notifications::{
+                    NotificationLevel, NotificationSource, NotificationSpec,
+                };
+                let levels = [
+                    NotificationLevel::Info,
+                    NotificationLevel::Success,
+                    NotificationLevel::Warning,
+                    NotificationLevel::Error,
+                ];
+                for i in 0..*count {
+                    self.ide.notify(NotificationSpec::new(
+                        levels[i % levels.len()],
+                        NotificationSource::Subsystem("perf"),
+                        format!("Load notification {i}"),
+                        "Posted by the notifications workload.",
+                    ));
+                }
+            }
+            Action::Search(text) => {
+                if let Err(err) = self.search.search_for(&mut self.ide, text) {
+                    error = Some(err);
                 }
             }
             Action::Frames(on) => {
                 let w = self.perf.workload.as_mut().expect("checked");
                 w.frames = on.then(|| (Vec::new(), Some(now)));
+            }
+            Action::OpenPreview => self.open_markdown_preview(),
+            Action::ClosePreviews => {
+                let open: Vec<(usize, ide_workbench::model::shell::TabKey)> = self
+                    .shell
+                    .groups
+                    .groups
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(g, group)| group.tabs.iter().map(move |t| (g, *t)))
+                    .filter(|(_, t)| matches!(t, ide_workbench::model::shell::TabKey::Preview(_)))
+                    .collect();
+                // Last group first: closing a group's only tab removes it.
+                for (group, tab) in open.into_iter().rev() {
+                    if let ide_workbench::model::shell::TabKey::Preview(doc) = tab {
+                        self.close_preview_tab(group, doc);
+                    }
+                }
             }
         }
         let w = self.perf.workload.as_mut().expect("checked");
@@ -648,24 +953,70 @@ impl AxiomApp {
         });
     }
 
+    /// Whether the lines around the caret carry each bound provider's
+    /// computed decorations (a Rust file has brackets and indented lines
+    /// on every screen). Measurement only: the editor draws whatever the
+    /// core returns.
+    fn decorated_around_caret(&self) -> bool {
+        use ide_core::contracts::decorations::ComputedKind;
+        use ide_core::decorations::DecorationKind;
+        let providers = self.ide.decoration_providers();
+        if providers.is_empty() {
+            return true;
+        }
+        let Some(id) = self.active() else {
+            return false;
+        };
+        let Some(doc) = self.ide.document(id) else {
+            return false;
+        };
+        let line = doc
+            .text
+            .char_to_line(doc.selection.head.min(doc.text.len_chars()));
+        let lines = line.saturating_sub(20)..(line + 20).min(doc.text.len_lines());
+        let found = self.ide.decorations(id, lines);
+        let (mut fg, mut guide) = (false, false);
+        for d in &found {
+            match &d.kind {
+                DecorationKind::Computed(ComputedKind::Foreground(_)) => fg = true,
+                DecorationKind::Computed(ComputedKind::Guide { .. }) => guide = true,
+                _ => {}
+            }
+        }
+        providers.iter().all(|p| {
+            if p.contains("bracket") {
+                fg
+            } else if p.contains("indent") {
+                guide
+            } else {
+                fg || guide
+            }
+        })
+    }
+
     fn workload_done(&self, running: &Running) -> bool {
         match &running.op.until {
             Until::Drawn => true,
+            Until::Decorated => self.decorated_around_caret(),
             Until::Elapsed(d) => running.applied.elapsed() >= *d,
             Until::Active(path) => {
                 let want = self.relative(path);
-                self.active
+                self.active()
                     .and_then(|d| self.ide.document(d))
                     .is_some_and(|d| Some(&d.path) == want.as_ref())
             }
-            Until::OtherTab => self.active != running.active_before,
+            Until::OtherTab => self.active() != running.active_before,
             Until::NotActive(path) => {
                 let gone = self.relative(path);
                 !self
-                    .active
+                    .active()
                     .and_then(|d| self.ide.document(d))
                     .is_some_and(|d| Some(&d.path) == gone.as_ref())
             }
+            Until::SearchDone => matches!(
+                self.ide.search_state(),
+                ide_core::search::SearchState::Done(_) | ide_core::search::SearchState::Failed(_)
+            ),
             Until::Folder(name) => self
                 .ide
                 .workspace()
@@ -673,13 +1024,29 @@ impl AxiomApp {
                 .unwrap_or(false),
             Until::TerminalShows(text) => self
                 .terminal
+                .model
                 .active
                 .and_then(|id| self.ide.terminal(id))
                 .is_some_and(|t| t.contents().contains(text)),
-            Until::AnswerShows(text) => self.ai.chat.turns.iter().any(|t| t.text.contains(text)),
+            Until::AnswerShows(text) => self
+                .ide
+                .ai()
+                .chat
+                .turns
+                .iter()
+                .any(|t| t.text.contains(text)),
+            Until::PreviewShown => self.active().is_some_and(|doc| {
+                self.previews
+                    .tabs
+                    .get(&ide_workbench::model::shell::TabKey::Preview(doc))
+                    .is_some_and(|t| {
+                        t.model.stage == ide_workbench::model::markdown_preview::Stage::Shown
+                    })
+            }),
+            Until::NoPreview => self.previews.tabs.is_empty(),
             Until::PreviewOpen => matches!(self.dialog, Some(Dialog::AiPreview { .. })),
             Until::MoreDiagnostics(n) => {
-                self.active.is_some()
+                self.active().is_some()
                     && self.diagnostics_of_active() >= running.diagnostics_before + n
             }
         }
@@ -715,7 +1082,8 @@ impl AxiomApp {
                     Until::Elapsed(d) => {
                         ctx.request_repaint_after(d.saturating_sub(r.applied.elapsed()));
                     }
-                    Until::Drawn => ctx.request_repaint(),
+                    // Filling runs in the core's turns, one per frame.
+                    Until::Drawn | Until::Decorated => ctx.request_repaint(),
                     _ => ctx.request_repaint_after(Duration::from_millis(100)),
                 },
                 _ => ctx.request_repaint(),
@@ -811,11 +1179,25 @@ mod tests {
                 "{name} measures something"
             );
         }
-        assert!(script("split").is_none(), "egui has no split view");
-        assert!(
-            script("multiselect").is_none(),
-            "egui has no multi-cursor editing"
-        );
+        // NF-009: the native editor has split panes and several carets, so
+        // the matrix runs these too.
+        // UI-001 and NF-018: native-only workloads.
+        for name in [
+            "split",
+            "multiselect",
+            "idle",
+            "panels",
+            "search",
+            "notifications",
+            "decorations",
+            "preview",
+        ] {
+            let ops = script(name).unwrap_or_else(|| panic!("{name}"));
+            assert!(
+                ops.iter().any(|o| o.label.is_some()),
+                "{name} measures something"
+            );
+        }
         assert!(Workload::new("nope").error.is_some());
     }
 

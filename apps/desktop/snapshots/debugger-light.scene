@@ -1,0 +1,13 @@
+below col 0 row 0 w to the edge h 20.25 #f8f9fbff
+below col 0 row 1 w to the edge h 1 #b0760040
+below col 0 row 1 w to the edge h 1 #e7edf8ff
+above mark col 0 row 1 filled #d1242fff
+above mark col 0 row 4 hollow #7a8599ff
+above mark col 1 row 1 filled #b07600ff
+caret col 8.75 row 1 w 0.25 h 1 #3d67baff
+glyphs row 0: #344055ff cols 9..14 #7a8599ff cols 6..7
+glyphs row 1: #344055ff cols 6..14
+glyphs row 2: #344055ff cols 9..14 #7a8599ff cols 6..7 #d1242fff cols 0..1
+glyphs row 3: #344055ff cols 9..14 #7a8599ff cols 6..7 #d1242fff cols 0..1
+glyphs row 4: #344055ff cols 9..14 #7a8599ff cols 6..7
+glyphs row 5: #7a8599ff cols 6..7

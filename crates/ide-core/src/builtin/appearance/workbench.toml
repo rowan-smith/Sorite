@@ -1,0 +1,109 @@
+# Built-in workbench icons (ADR 0065, NF-R13), in the mapping schema of packs
+# (docs/docs/architecture/appearance-packs.md section 6). Built-in glyphs
+# and badges only: no files are read. Generic keys must stay mapped (a test
+# checks every slot).
+
+[assets]
+menu = { glyph = "menu" }
+folder = { glyph = "folder" }
+search = { glyph = "search" }
+git = { glyph = "git" }
+play = { glyph = "play" }
+bug = { glyph = "bug" }
+settings = { glyph = "settings" }
+database = { glyph = "database" }
+bell = { glyph = "bell" }
+terminal = { glyph = "terminal" }
+alert = { glyph = "alert" }
+chevron = { glyph = "chevron" }
+down = { glyph = "down" }
+plus = { glyph = "plus" }
+minus = { glyph = "minus" }
+refresh = { glyph = "refresh" }
+target = { glyph = "target" }
+files = { glyph = "files" }
+collapse = { glyph = "collapse" }
+more = { glyph = "more" }
+close = { glyph = "close" }
+check = { glyph = "check" }
+shield = { glyph = "shield" }
+layers = { glyph = "layers" }
+file = { glyph = "file" }
+box = { glyph = "box" }
+table = { glyph = "table" }
+stop = { glyph = "stop" }
+pause = { glyph = "pause" }
+arrow = { glyph = "arrow" }
+external = { glyph = "external" }
+keyboard = { glyph = "keyboard" }
+sun = { glyph = "sun" }
+code = { glyph = "code" }
+filter = { glyph = "filter" }
+info = { glyph = "info" }
+eye = { glyph = "eye" }
+clock = { glyph = "clock" }
+output = { glyph = "output" }
+tasks = { glyph = "tasks" }
+sparkle = { glyph = "sparkle" }
+pin = { glyph = "pin" }
+split = { glyph = "split" }
+step-over = { glyph = "step-over" }
+step-into = { glyph = "step-into" }
+step-out = { glyph = "step-out" }
+restart = { glyph = "restart" }
+outline = { glyph = "outline" }
+extensions = { glyph = "extensions" }
+problems = { glyph = "problems" }
+
+[map]
+"resource.file" = "file"
+"workbench.menu" = "menu"
+"workbench.folder" = "folder"
+"workbench.search" = "search"
+"workbench.git" = "git"
+"workbench.play" = "play"
+"workbench.bug" = "bug"
+"workbench.settings" = "settings"
+"workbench.database" = "database"
+"workbench.bell" = "bell"
+"workbench.terminal" = "terminal"
+"workbench.alert" = "alert"
+"workbench.chevron" = "chevron"
+"workbench.down" = "down"
+"workbench.plus" = "plus"
+"workbench.minus" = "minus"
+"workbench.refresh" = "refresh"
+"workbench.target" = "target"
+"workbench.files" = "files"
+"workbench.collapse" = "collapse"
+"workbench.more" = "more"
+"workbench.close" = "close"
+"workbench.check" = "check"
+"workbench.shield" = "shield"
+"workbench.layers" = "layers"
+"workbench.file" = "file"
+"workbench.box" = "box"
+"workbench.table" = "table"
+"workbench.stop" = "stop"
+"workbench.pause" = "pause"
+"workbench.arrow" = "arrow"
+"workbench.external" = "external"
+"workbench.keyboard" = "keyboard"
+"workbench.sun" = "sun"
+"workbench.code" = "code"
+"workbench.filter" = "filter"
+"workbench.info" = "info"
+"workbench.eye" = "eye"
+"workbench.clock" = "clock"
+"workbench.output" = "output"
+"workbench.tasks" = "tasks"
+"workbench.sparkle" = "sparkle"
+"workbench.pin" = "pin"
+"workbench.split" = "split"
+"workbench.step-over" = "step-over"
+"workbench.step-into" = "step-into"
+"workbench.step-out" = "step-out"
+"workbench.restart" = "restart"
+"workbench.outline" = "outline"
+"workbench.extensions" = "extensions"
+"workbench.problems" = "problems"

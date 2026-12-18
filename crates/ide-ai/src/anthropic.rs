@@ -49,7 +49,9 @@ impl AnthropicProvider {
             return Err(AiError::NotConfigured("model is empty".into()));
         }
         let secret = secret.ok_or_else(|| {
-            AiError::NotConfigured("the Anthropic API needs an API key (api_key_env)".into())
+            AiError::NotConfigured(
+                "the Anthropic API needs an API key (api_key_env or api_key_store)".into(),
+            )
         })?;
         let version = version.unwrap_or(DEFAULT_API_VERSION);
         if version.is_empty()
@@ -126,18 +128,19 @@ impl AiProvider for AnthropicProvider {
         }
         let body = self.request_body(request)?;
         let secret = Some(&self.secret);
-        let agent = http::agent(&self.endpoint, self.timeouts);
-        http::close_on_cancel(&agent, cancel);
-        let response = agent
-            .post(self.url())
-            .header("Accept", "text/event-stream")
-            .header("Content-Type", "application/json")
-            .header("x-api-key", self.secret.expose())
-            .header("anthropic-version", &self.version)
-            .send(body.as_bytes())
-            .map_err(|err| http::network_error(&err, cancel, secret))?;
-        let status = response.status().as_u16();
-        let mut reader = response.into_body().into_reader();
+        let outgoing = http::request(
+            ide_process::outbound::Method::Post,
+            &self.endpoint,
+            &self.url(),
+            self.timeouts,
+        )
+        .header("Accept", "text/event-stream")
+        .header("Content-Type", "application/json")
+        .header("x-api-key", self.secret.expose())
+        .header("anthropic-version", self.version.clone());
+        let response = http::send(outgoing, Some(body.as_bytes()), cancel, secret)?;
+        let status = response.status();
+        let mut reader = response.into_reader();
         if !(200..300).contains(&status) {
             let text = http::read_error_body(&mut reader);
             return Err(http::status_error(status, &text, secret));

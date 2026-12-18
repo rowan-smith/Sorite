@@ -9,6 +9,7 @@ pub mod contract;
 pub mod renderer;
 pub mod sandbox;
 pub use sorite_session_host::{
-    ai, appearance, debug, diagnostics, disk, documents, editing, extensions, files, languages,
-    navigation, owner, protocol, search, semantics, tasks, terminal,
+    ai, appearance, debug, diagnostics, disk, documents, editing, extensions, files, history,
+    languages, managed, navigation, owner, presentation, protocol, roots, search, semantics, tasks,
+    terminal, toolchains, vcs, vcs_diff, vcs_history, vcs_merge, vcs_ops,
 };

@@ -3,7 +3,7 @@
 
 export type BridgeError = { "kind": "staleSession" } | { "kind": "busy" } | { "kind": "sessionEnded" } | { "kind": "noWorkspace" } | { "kind": "notFound", "detail": string } | { "kind": "invalid", "detail": string } | { "kind": "refused", "detail": string } | { "kind": "cancelled" };
 
-export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "aiChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
+export type Event = { "type": "changed" } | { "type": "documentChanged", doc: string, revision: string, } | { "type": "saved", doc: string, state: WireState | null, } | { "type": "saveFailed", doc: string, message: string, } | { "type": "documentRenamed", doc: string, path: string, language: string, } | { "type": "documentClosed", doc: string, } | { "type": "explorerChanged" } | { "type": "historyChanged" } | { "type": "presentationChanged" } | { "type": "viewDataChanged", view: string, stale: boolean, } | { "type": "vcsChanged" } | { "type": "toolchainsChanged" } | { "type": "managedToolchainsChanged" } | { "type": "vcsDiffChanged", comparisons: Array<string>, documents: Array<string>, } | { "type": "vcsOperationsChanged" } | { "type": "vcsHistoryChanged", views: Array<string>, documents: Array<string>, annotations: Array<string>, details: boolean, } | { "type": "vcsMergeChanged", paths: Array<string>, } | { "type": "diskChanged", doc: string, state: WireDiskState, } | { "type": "languageChanged", doc: string, } | { "type": "tasksChanged" } | { "type": "debugChanged" } | { "type": "aiChanged" } | { "type": "terminalsChanged" } | { "type": "terminalChanged", id: string, } | { "type": "searchChanged" } | { "type": "permissionsChanged", workspace: WorkspaceInfo, } | { "type": "rootsChanged", workspace: WorkspaceInfo, } | { "type": "workspaceChanged", workspace: WorkspaceInfo, } | { "type": "notice", level: NoticeLevel, text: string, } | { "type": "closeRequested" } | { "type": "diagnosticsChanged" } | { "type": "semanticChanged", doc: string, } | { "type": "navigate", doc: string, line: number, character: number, } | { "type": "locationsChanged" } | { "type": "reviewRequested" } | { "type": "appearanceChanged" } | { "type": "breakpointsChanged", doc: string, };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -19,17 +19,58 @@ capabilities: string[], generation: string,
 /**
  * File given on the command line, relative to the workspace.
  */
-initialFile: string | null, workspace: WorkspaceInfo | null, notices: Array<string>, };
+initialFile: string | null, workspace: WorkspaceInfo | null, notices: Array<string>, 
+/**
+ * Digest of the generated command contract the host was built with;
+ * a page built from another contract refuses to run (version skew).
+ * `None` when the transport does not know it.
+ */
+contract: string | null, 
+/**
+ * Capability contracts this build knows, with their versions.
+ */
+contracts: Array<WireContract>, };
 
 export type WorkspaceInfo = { name: string, trusted: boolean, 
 /**
  * Whether the folder's content may be sent to external services.
  */
-sharing: boolean, };
+sharing: boolean, 
+/**
+ * Every folder of the workspace, in order; `trusted` and `sharing`
+ * above are the first one's.
+ */
+roots: Array<RootInfo>, 
+/**
+ * File name of the saved workspace file it was opened from or saved
+ * to.
+ */
+definition: string | null, 
+/**
+ * Folders are being added or a workspace file is loading.
+ */
+pending: boolean, };
 
 export type WorkspaceSwitch = { "status": "unsaved", paths: Array<string>, } | { "status": "cancelled" } | { "status": "opened", workspace: WorkspaceInfo, };
 
 export type WorkspacePermission = "trust" | "sharing";
+
+export type RootInfo = { 
+/**
+ * Stable while the folder stays open (decimal).
+ */
+id: string, 
+/**
+ * Unique in the workspace; the first segment of wire paths when more
+ * than one folder is open.
+ */
+label: string, 
+/**
+ * The folder's own name.
+ */
+name: string, trusted: boolean, sharing: boolean, };
+
+export type RootsReply = { "status": "changed", workspace: WorkspaceInfo, } | { "status": "pending" } | { "status": "unsaved", paths: Array<string>, } | { "status": "cancelled" };
 
 export type PermissionReply = { "status": "changed", workspace: WorkspaceInfo, } | { "status": "cancelled" };
 
@@ -49,7 +90,31 @@ extension: string | null,
 /**
  * The core can run it (`execute_command`); otherwise the workbench must.
  */
-core: boolean, };
+core: boolean, description: string, 
+/**
+ * Palette and menu group.
+ */
+category: string, icon: string | null, 
+/**
+ * The shortcut before the user's overrides.
+ */
+defaultShortcut: string | null, 
+/**
+ * All must hold for the command to be available.
+ */
+when: Array<WireCommandContext>, 
+/**
+ * Where it is listed besides key bindings.
+ */
+menus: Array<WireMenu>, 
+/**
+ * It runs or starts tools: the folder must be trusted.
+ */
+needsTrust: boolean, 
+/**
+ * Capability contracts it relies on.
+ */
+capabilities: Array<string>, };
 
 export type WireChord = { primary: boolean, shift: boolean, alt: boolean, 
 /**
@@ -57,9 +122,45 @@ export type WireChord = { primary: boolean, shift: boolean, alt: boolean,
  */
 key: string, };
 
+export type WireCommandContext = "workspace" | "trusted" | "editor" | "selection" | "explorerFile" | "explorerFolder";
+
+export type WireMenu = "palette" | "mainMenu" | "toolbar" | "editorContext" | "explorerContext" | "tabContext";
+
+export type WireInvocation = { 
+/**
+ * The active editor has a non-empty selection.
+ */
+selection: boolean, 
+/**
+ * Invoked on a file (or folder) in the Explorer.
+ */
+explorerFile: boolean, explorerFolder: boolean, };
+
+export type WireContract = { id: string, version: number, 
+/**
+ * Why it is not available in this build, if it is not.
+ */
+unsupported: string | null, };
+
 export type CommandRun = "done";
 
-export type WireLayout = { sidebarVisible: boolean, sidebarWidth: number, panelVisible: boolean, panelHeight: number, activity: string, };
+export type WireLayout = { sidebarVisible: boolean, sidebarWidth: number, panelVisible: boolean, panelHeight: number, 
+/**
+ * The left sidebar's view.
+ */
+activity: string, rightVisible: boolean, rightWidth: number, rightActivity: string, panelActivity: string, 
+/**
+ * Views moved from their default place: id → `left`, `right`, `bottom`.
+ */
+docks: { [key in string]: string }, 
+/**
+ * View ids in the user's order.
+ */
+order: Array<string>, 
+/**
+ * Distraction-free.
+ */
+zen: boolean, };
 
 export type RecentFolder = { name: string, 
 /**
@@ -77,9 +178,16 @@ recent: Array<RecentFolder>,
  */
 editor: WireEditorSettings, };
 
-export type WireEditorSettings = { autoIndent: boolean, autoClose: boolean, autoCompletion: boolean, completionDelayMs: number, indentGuides: boolean, rainbowBrackets: boolean, };
+export type WireEditorSettings = { autoIndent: boolean, autoClose: boolean, autoCompletion: boolean, completionDelayMs: number, indentGuides: boolean, };
 
-export type WireQuery = { pattern: string, regex: boolean, caseSensitive: boolean, wholeWord: boolean, };
+export type WireQuery = { pattern: string, regex: boolean, caseSensitive: boolean, wholeWord: boolean, 
+/**
+ * Find in files only: which files to visit. Ignored by find in a
+ * document.
+ */
+scope?: WireSearchScope, };
+
+export type WireSearchScope = { include: Array<string>, exclude: Array<string>, includeIgnored: boolean, };
 
 export type WireSeverity = "error" | "warning" | "information" | "hint";
 
@@ -92,6 +200,10 @@ export type DiagnosticsReply = {
 revision: string, items: Array<WireDiagnostic>, truncated: boolean, };
 
 export type WireProblem = { severity: WireSeverity, message: string, source: string | null, 
+/**
+ * The rule's code; with `source` it names the rule for `inspection`.
+ */
+code: string | null, 
 /**
  * Zero-based line and UTF-16 column.
  */
@@ -163,7 +275,19 @@ layer: number,
  */
 background: boolean, style: WireDecorationStyle, tooltip: string | null, };
 
-export type DecorationsReply = { revision: string, items: Array<WireDecoration>, };
+export type WireForeground = { 
+/**
+ * UTF-16 `[from, to)`.
+ */
+from: number, to: number, colour: string, };
+
+export type DecorationsReply = { revision: string, items: Array<WireDecoration>, 
+/**
+ * Text drawn in a colour from the core's computed decorations
+ * (ADR 0073: Rainbow Brackets' nesting roles, the error colour for an
+ * unmatched bracket). The page draws them and computes none.
+ */
+foreground: Array<WireForeground>, };
 
 export type ExtensionsReply = { 
 /**
@@ -171,9 +295,19 @@ export type ExtensionsReply = {
  */
 folder: string, profile: string, items: Array<WireExtension>, };
 
-export type WireExtension = { id: string, name: string, version: string, bundled: boolean, state: WireExtensionState, };
+export type WireExtension = { id: string, name: string, version: string, bundled: boolean, state: WireExtensionState, 
+/**
+ * Its capability bindings and what became of each (active only).
+ */
+capabilities: Array<WireCapability>, };
 
-export type WireExtensionState = { "state": "enabled" } | { "state": "disabled" } | { "state": "waiting", reason: string, } | { "state": "broken", reason: string, };
+export type WireCapability = { contract: string, version: number, provider: string, languages: Array<string>, 
+/**
+ * Why it is not in use, if it is not.
+ */
+unavailable: string | null, };
+
+export type WireExtensionState = { "state": "enabled" } | { "state": "disabled" } | { "state": "waiting", reason: string, } | { "state": "broken", reason: string, } | { "state": "needsConsent", reason: string, } | { "state": "conflict", reason: string, };
 
 export type AiStateReply = { setup: WireSetup, chat: WireChat, preview: WirePreview | null, 
 /**
@@ -493,7 +627,68 @@ parsed: boolean,
 /**
  * The language has a grammar but the document is too large for it.
  */
-syntaxTooLarge: boolean, service: WireService, };
+syntaxTooLarge: boolean, service: WireService, 
+/**
+ * The schema a structured file (JSON, YAML, TOML) is checked with.
+ */
+schema: WireSchemaStatus | null, 
+/**
+ * A lockfile: generated by a tool (never regenerated by Sorite).
+ */
+generated: WireGenerated | null, 
+/**
+ * Indentation and save behaviour (EditorConfig or settings).
+ */
+editing: WireEditing, 
+/**
+ * The language server was declared by an extension (PF-014):
+ * "third-party, from <extension>".
+ */
+thirdParty: string | null, };
+
+export type WireSchemaStatus = { 
+/**
+ * Built-in schema name, URL or path.
+ */
+name: string, 
+/**
+ * Why it applies ("built in for `Cargo.toml`", "referenced by the file").
+ */
+provenance: string, 
+/**
+ * Why it is not used (not downloaded, outside the workspace, invalid).
+ */
+problem: string | null, 
+/**
+ * A URL that `schema_download` can fetch (after a native confirmation).
+ */
+downloadable: string | null, downloading: boolean, };
+
+export type WireMarkdownPreview = { revision: string, html: string, 
+/**
+ * Only the start of a very large file is shown.
+ */
+truncated: boolean, };
+
+export type WireGenerated = { tool: string, regenerate: string, };
+
+export type WireEditing = { 
+/**
+ * One indentation level: spaces or a tab.
+ */
+indentUnit: string, tabSize: number, 
+/**
+ * `.editorconfig` files that apply (empty: settings only).
+ */
+editorconfig: Array<string>, 
+/**
+ * `lf` or `crlf` when EditorConfig sets it.
+ */
+endOfLine: string | null, trimTrailingWhitespace: boolean, insertFinalNewline: boolean, 
+/**
+ * EditorConfig properties found but not applied, with why.
+ */
+unsupported: Array<string>, };
 
 export type WireService = { "state": "noServer" } | { "state": "disabled", server: string, } | { "state": "restricted", server: string, } | { "state": "outside" } | { "state": "starting", server: string, } | { "state": "running", server: string, } | { "state": "stopping", server: string, } | { "state": "stopped", server: string, } | { "state": "crashed", server: string, message: string, } | { "state": "failed", server: string, message: string, };
 
@@ -524,7 +719,7 @@ column: number, preview: string,
  */
 from: number, to: number, };
 
-export type WireSearch = { "status": "idle" } | { "status": "running" } | { "status": "done", hits: Array<WireHit>, 
+export type WireSearch = { "status": "idle" } | { "status": "running", hits: Array<WireHit>, total: number, filesSearched: number, } | { "status": "done", hits: Array<WireHit>, 
 /**
  * Hits the core found (may be more than `hits`).
  */
@@ -534,11 +729,543 @@ total: number, filesSearched: number,
  */
 truncated: string | null, } | { "status": "failed", message: string, };
 
+export type WireSymbol = { name: string, kind: string, container: string | null, 
+/**
+ * Workspace path, or the file name outside the workspace.
+ */
+path: string, 
+/**
+ * The file is outside every root (a dependency).
+ */
+external: boolean, 
+/**
+ * Zero-based line, when the server said where.
+ */
+line: number | null, server: string, };
+
+export type WireSymbols = { query: string, 
+/**
+ * Pass back to `open_symbol`.
+ */
+queryGeneration: number, symbols: Array<WireSymbol>, 
+/**
+ * Servers still answering (results stream in with `searchChanged`).
+ */
+pending: number, servers: number, truncated: boolean, errors: Array<string>, };
+
+export type WireLabel = { id: string, label: string, };
+
+export type WireVcsProvider = { id: string, label: string, 
+/**
+ * Shared capabilities (`status`, `ignore`).
+ */
+capabilities: Array<string>, 
+/**
+ * Provider-only capabilities (`git.index`).
+ */
+providerCapabilities: Array<WireLabel>, };
+
+export type WireRepoStatus = { "state": "loading" } | { "state": "ready", changes: number, truncated: boolean, details: Array<WireLabel>, } | { "state": "failed", message: string, } | { "state": "unavailable", reason: string, };
+
+export type WireRepository = { 
+/**
+ * Opaque; pass back to `vcs_changes`.
+ */
+id: string, provider: string, providerLabel: string, 
+/**
+ * Folder name, for people.
+ */
+name: string, 
+/**
+ * Workspace-relative root; "" when the repository encloses a folder.
+ */
+path: string, labels: Array<WireLabel>, revision: string | null, readOnly: boolean, initialised: boolean, workingTree: boolean, capabilities: Array<string>, providerCapabilities: Array<WireLabel>, status: WireRepoStatus, refreshing: boolean, };
+
+export type WireVcsState = { 
+/**
+ * Repositories are being looked for.
+ */
+discovering: boolean, providers: Array<WireVcsProvider>, 
+/**
+ * Providers not enabled, with the reason.
+ */
+refused: Array<string>, 
+/**
+ * Outermost first.
+ */
+repositories: Array<WireRepository>, };
+
+export type WireInstallation = { tool: string, ecosystem: string, 
+/**
+ * Kind label (`Compiler`, `Language server`…).
+ */
+kind: string, version: string | null, 
+/**
+ * Where the version came from, or why it is unknown.
+ */
+versionFrom: string, archs: Array<string>, root: string, executable: string, 
+/**
+ * How it was found (`rustup`, `PATH`, `user override`…).
+ */
+origin: string, 
+/**
+ * `ok`, `confined`, `broken`, `wrongArchitecture`, `inaccessible`.
+ */
+health: string, healthDetail: string | null, shim: boolean, 
+/**
+ * The one the core would choose for this tool.
+ */
+preferred: boolean, };
+
+export type WireToolDiagnostic = { tool: string, ecosystem: string, message: string, };
+
+export type WireShellImport = { "state": "off" } | { "state": "running" } | { "state": "done", shell: string, pathEntries: number, variables: number, millis: bigint, } | { "state": "failed", reason: string, };
+
+export type WireToolchains = { discovering: boolean, 
+/**
+ * Ecosystems discovery covers now.
+ */
+ecosystems: Array<string>, installations: Array<WireInstallation>, diagnostics: Array<WireToolDiagnostic>, 
+/**
+ * `terminal`, `desktop` or `unknown`.
+ */
+launch: string, shellImport: WireShellImport, millis: bigint, spawned: number, cancelled: boolean, 
+/**
+ * Bounds were hit (here or in discovery): not everything is listed.
+ */
+truncated: boolean, 
+/**
+ * The user's overrides (settings and those set here).
+ */
+overrides: Array<WireOverride>, 
+/**
+ * Tool ids an override can be set for.
+ */
+tools: Array<string>, };
+
+export type WireCandidate = { executable: string, version: string | null, origin: string, };
+
+export type WireRequirement = { tool: string, 
+/**
+ * `project` or `service`.
+ */
+role: string, 
+/**
+ * Workspace path of the file that states it.
+ */
+file: string | null, line: number | null, 
+/**
+ * As written.
+ */
+text: string, 
+/**
+ * The constraint in words.
+ */
+wanted: string, 
+/**
+ * `chosen`, `ambiguous` or `none`.
+ */
+outcome: string, chosen: WireCandidate | null, explanation: string, problems: Array<string>, 
+/**
+ * The tool's usable installations, for choosing one.
+ */
+candidates: Array<WireCandidate>, 
+/**
+ * The requirement that decides for this tool (others are checked
+ * against it).
+ */
+deciding: boolean, };
+
+export type WireFileProblem = { file: string, message: string, };
+
+export type WireProjectToolchains = { project: string, language: string, root: string, requirements: Array<WireRequirement>, fileProblems: Array<WireFileProblem>, };
+
+export type WireRequirements = { reading: boolean, projects: Array<WireProjectToolchains>, };
+
+export type WireVcsBadge = { 
+/**
+ * `modified`, `added`, `deleted`, `renamed`, `copied`,
+ * `typechanged`, `untracked`, `ignored`, `conflicted`.
+ */
+change: string, 
+/**
+ * A folder showing the strongest change below it.
+ */
+inherited: boolean, provider: string, 
+/**
+ * Provider states, for the tooltip.
+ */
+states: Array<WireLabel>, };
+
+export type WireVcsChange = { 
+/**
+ * Workspace-relative; "" when outside every folder.
+ */
+path: string, change: string, 
+/**
+ * The old path of a rename or copy.
+ */
+from: string | null, states: Array<WireLabel>, };
+
+export type WireIgnoreExplanation = { 
+/**
+ * Workspace-relative rule file, or None outside the workspace (then
+ * `display` names it).
+ */
+source: string | null, display: string, line: number, pattern: string, 
+/**
+ * A re-including rule: the path is not ignored.
+ */
+negated: boolean, 
+/**
+ * The rule matched this folder above the path.
+ */
+viaParent: string | null, 
+/**
+ * The repository tracks the path, so no rule ignores it.
+ */
+tracked: boolean, };
+
+export type WireDiffSide = { "kind": "buffer" } | { "kind": "disk" } | { "kind": "revision", revision: string, } | { "kind": "localCopy", id: string, };
+
+export type WireComparisonPreset = { id: string, label: string, left: WireDiffSide, right: WireDiffSide, };
+
+export type WireChangeAction = { id: string, label: string, left: WireDiffSide, right: WireDiffSide, 
+/**
+ * Single hunks and lines can be applied, not only the whole file.
+ */
+partial: boolean, };
+
+export type WireFileOffer = { provider: string, comparisons: Array<WireComparisonPreset>, actions: Array<WireChangeAction>, 
+/**
+ * The path before a rename.
+ */
+oldPath: string | null, };
+
+export type WireHunk = { oldStart: number, oldLen: number, newStart: number, newLen: number, };
+
+export type WireSideView = { side: WireDiffSide, label: string, 
+/**
+ * `text`, `binary`, `missing` or `tooLarge`.
+ */
+kind: string, text: string | null, size: number | null, };
+
+export type WireReadyComparison = { id: string, path: string, oldPath: string | null, provider: string, left: WireSideView, right: WireSideView, 
+/**
+ * None when a side is not text.
+ */
+hunks: Array<WireHunk> | null, 
+/**
+ * False when bounds made the diff coarse (one hunk).
+ */
+exact: boolean, lineEndingsDiffer: boolean, actions: Array<WireChangeAction>, 
+/**
+ * The editor holds unsaved changes to this file.
+ */
+unsaved: boolean, };
+
+export type WireComparison = { "state": "loading" } | { "state": "failed", message: string, } | { "state": "ready" } & WireReadyComparison;
+
+export type WireDocumentChanges = { 
+/**
+ * The buffer revision the hunks are for.
+ */
+revision: string, hunks: Array<WireHunk>, exact: boolean, baseLabel: string, 
+/**
+ * The base's lines of each hunk (at most 200 each).
+ */
+baseLines: Array<Array<string>>, };
+
+export type WireSelection = { 
+/**
+ * Zero-based lines of the left side.
+ */
+oldLines: Array<number>, 
+/**
+ * Zero-based lines of the right side.
+ */
+newLines: Array<number>, };
+
+export type WireOperationTarget = { provider: string, 
+/**
+ * Workspace-relative path of the repository root, or of the folder
+ * for initialise and clone.
+ */
+path: string, repository: boolean, };
+
+export type WireImpact = { network: boolean, destructive: boolean, rewritesHistory: boolean, runsRepositoryCode: boolean, changesWorkingTree: boolean, readOnly: boolean, };
+
+export type WireParamKind = { "kind": "text" } | { "kind": "multiline" } | { "kind": "flag" } | { "kind": "choice", source: string, custom: boolean, } | { "kind": "plan", source: string, actions: Array<string>, } | { "kind": "folder" };
+
+export type WireParam = { id: string, label: string, kind: WireParamKind, required: boolean, default: string | null, dependsOn: Array<string>, };
+
+export type WireOperationSpec = { id: string, label: string, group: WireLabel, params: Array<WireParam>, impact: WireImpact, };
+
+export type WireOperationsOffer = { target: WireOperationTarget, providerLabel: string, revision: string | null, operations: Array<WireOperationSpec>, };
+
+export type WireChoice = { value: string, label: string, detail: string | null, 
+/**
+ * A folder the item names, workspace-relative, when it is in an open
+ * folder (a submodule): show its history.
+ */
+path: string | null, 
+/**
+ * A folder the item names outside the open folders (a worktree):
+ * `vcs_open_folder` can add it.
+ */
+external: string | null, };
+
+export type WireChoices = { "state": "loading" } | { "state": "ready", choices: Array<WireChoice>, } | { "state": "failed", message: string, };
+
+export type WirePlan = { id: string, target: WireOperationTarget, operation: string, label: string, summary: string, 
+/**
+ * The commands it runs, credentials redacted.
+ */
+commands: Array<string>, affected: Array<string>, impact: WireImpact, repositoryCode: Array<string>, warnings: Array<string>, 
+/**
+ * Running it asks for native confirmation first.
+ */
+needsConfirmation: boolean, 
+/**
+ * Why it cannot run until the folder may run its code.
+ */
+needsPermission: string | null, };
+
+export type WireOperationRunState = { "state": "running", progress: string | null, } | { "state": "done", message: string, output: Array<string>, items: Array<WireChoice>, 
+/**
+ * What waits for continue or abort (`merge`, `rebase`).
+ */
+interrupted: string | null, conflicts: Array<string>, } | { "state": "failed", message: string, } | { "state": "cancelled" };
+
+export type WireOperationRun = { id: string, target: WireOperationTarget, label: string, summary: string, state: WireOperationRunState, };
+
+export type WireRevisionRef = { name: string, kind: WireLabel, current: boolean, };
+
+export type WireRevision = { id: string, shortId: string, parents: Array<string>, author: string, email: string, 
+/**
+ * Seconds since the Unix epoch.
+ */
+time: number, subject: string, refs: Array<WireRevisionRef>, 
+/**
+ * In a file's history: the file's name in this revision, relative to
+ * the repository.
+ */
+path: string | null, };
+
+export type WireGraphRow = { column: number, up: Array<number>, down: Array<number>, 
+/**
+ * `[column above, column below]`.
+ */
+through: Array<[number, number]>, };
+
+export type WireVcsHistoryFilter = { text: string, author: string, 
+/**
+ * Every branch, not only the current one.
+ */
+all: boolean, };
+
+export type WireVcsHistory = { id: string, 
+/**
+ * Changes when the list starts again (a new filter).
+ */
+generation: string, repository: string, repositoryName: string, provider: string, 
+/**
+ * `repository`, `folder` or `file`.
+ */
+scope: string, 
+/**
+ * What the view is of, repository-relative ("" for the repository).
+ */
+target: string, filter: WireVcsHistoryFilter, 
+/**
+ * Revisions in the view.
+ */
+total: number, from: number, revisions: Array<WireRevision>, 
+/**
+ * Lanes for `revisions` when the provider draws a graph for the view.
+ */
+graph: Array<WireGraphRow> | null, loading: boolean, more: boolean, capped: boolean, error: string | null, };
+
+export type WireRevisionChange = { 
+/**
+ * Repository-relative.
+ */
+path: string, oldPath: string | null, change: string, 
+/**
+ * Workspace path when the file is inside an open folder (it can be
+ * opened and compared).
+ */
+openPath: string | null, };
+
+export type WireRevisionDetail = { "state": "loading" } | { "state": "failed", message: string, } | { "state": "ready" } & WireReadyRevision;
+
+export type WireReadyRevision = { revision: WireRevision, committer: string, commitTime: number, message: string, messageTruncated: boolean, 
+/**
+ * The parent the changes are against (`:empty` before the first).
+ */
+comparedWith: string, changes: Array<WireRevisionChange>, changesTruncated: boolean, };
+
+export type WireAnnotatedRevision = { id: string, shortId: string, author: string, time: number, subject: string, 
+/**
+ * Repository-relative name of the file in that revision.
+ */
+path: string, };
+
+export type WireAnnotation = { "state": "off" } | { "state": "loading" } | { "state": "failed", message: string, } | { "state": "ready", 
+/**
+ * The buffer revision it is for.
+ */
+revision: string, repository: string, lines: Array<number>, revisions: Array<WireAnnotatedRevision>, };
+
+export type WireRevisionAnnotation = { "state": "loading" } | { "state": "failed", message: string, } | { "state": "ready", path: string, revision: string, repository: string, text: string, lines: Array<number>, revisions: Array<WireAnnotatedRevision>, };
+
+export type WireMergeSide = { 
+/**
+ * `base`, `ours` or `theirs`.
+ */
+role: string, label: string, detail: string | null, text: string | null, note: string | null, };
+
+export type WireSideRanges = { base: [number, number], ours: [number, number], theirs: [number, number], };
+
+export type WireMergeBlock = { 
+/**
+ * 0-based lines of the block, `<<<<<<<` to `>>>>>>>` (end exclusive).
+ */
+lines: [number, number], oursLabel: string, theirsLabel: string, hasBase: boolean, };
+
+export type WireReadyMerge = { path: string, repository: string, operation: WireLabel, kind: WireLabel, sides: Array<WireMergeSide>, textual: boolean, regions: Array<WireSideRanges>, canMergeAutomatically: boolean, 
+/**
+ * The open document holding the result.
+ */
+doc: string | null, 
+/**
+ * Its revision the blocks were read from.
+ */
+revision: string, blocks: Array<WireMergeBlock>, 
+/**
+ * 0-based lines still looking like conflict markers.
+ */
+unresolved: Array<number>, resolving: boolean, };
+
+export type WireMerge = { "state": "off" } | { "state": "loading" } | { "state": "failed", message: string, } | { "state": "ready" } & WireReadyMerge;
+
+export type WireHistoryEntry = { 
+/**
+ * Pass back to `history_text` and `history_restore`.
+ */
+id: string, 
+/**
+ * Milliseconds since the Unix epoch.
+ */
+time: number, label: string, bytes: number, };
+
+export type WireHistory = { "status": "off", folder: string, } | { "status": "excluded", folder: string, enabled: boolean, reason: string, } | { "status": "loading", folder: string, } | { "status": "ready", folder: string, enabled: boolean, entries: Array<WireHistoryEntry>, };
+
+export type WireDock = "left" | "right" | "bottom";
+
+export type WireViewKind = "builtIn" | "tree" | "table" | "list" | "form" | "text" | "markdown";
+
+export type WireView = { id: string, 
+/**
+ * Plain text.
+ */
+title: string, 
+/**
+ * A name from the page's icon set.
+ */
+icon: string | null, dock: WireDock, 
+/**
+ * Offered only with a folder open.
+ */
+requiresWorkspace: boolean, 
+/**
+ * Offered only when the host reports these capabilities.
+ */
+capabilities: Array<string>, kind: WireViewKind, 
+/**
+ * Who contributed it, shown by the page beside contributed content.
+ */
+attribution: string, };
+
+export type WireViewGroup = { id: string, title: string, views: Array<string>, };
+
+export type WireStatusItem = { id: string, 
+/**
+ * `true` on the right of the status bar.
+ */
+right: boolean, priority: number, command: string | null, 
+/**
+ * Drawn by the page's own code (`true`), or from a query's text.
+ */
+builtIn: boolean, tooltip: string | null, attribution: string, };
+
+export type WirePresentation = { views: Array<WireView>, activities: Array<WireViewGroup>, status: Array<WireStatusItem>, };
+
+export type WireCell = { "kind": "text", "value": string } | { "kind": "number", "value": number } | { "kind": "badge", "value": string } | { "kind": "icon", "value": string } | { "kind": "path", "value": string } | { "kind": "timestamp", "value": number };
+
+export type WireRowAction = { title: string, 
+/**
+ * A registered command, run through `execute_command`.
+ */
+command: string, args: unknown, };
+
+export type WireTreeRow = { id: string, label: string, cells: Array<WireCell>, actions: Array<WireRowAction>, children: Array<WireTreeRow>, };
+
+export type WireTreePage = { rows: Array<WireTreeRow>, 
+/**
+ * Cursor for the next page.
+ */
+next: string | null, 
+/**
+ * Something was cut or cleaned to fit the limits.
+ */
+truncated: boolean, attribution: string, };
+
+export type WireViewData = { "state": "idle" } | { "state": "pending" } | { "state": "ready", page: WireTreePage, } | { "state": "failed", error: string, };
+
+export type WireHistoryText = { "status": "loading" } | { "status": "ready", text: string, } | { "status": "failed", message: string, };
+
+export type WireDeletedFile = { 
+/**
+ * Workspace-relative path the file had.
+ */
+path: string, 
+/**
+ * Its newest copy.
+ */
+entry: WireHistoryEntry, };
+
+export type WireDeletedFiles = { "status": "loading" } | { "status": "listed", files: Array<WireDeletedFile>, };
+
+export type WireFileOperation = { 
+/**
+ * Pass back to `undo_file_operation`.
+ */
+id: string, title: string, 
+/**
+ * The steps, in order, with workspace-relative paths.
+ */
+steps: Array<string>, completed: number, 
+/**
+ * "Step N of M failed: why".
+ */
+failed: string | null, running: boolean, undone: boolean, undoable: boolean, };
+
 export type WireEntry = { name: string, 
 /**
  * Workspace-relative, `/`-separated.
  */
-path: string, folder: boolean, symlink: boolean, };
+path: string, folder: boolean, symlink: boolean, 
+/**
+ * Ignored by version control rules and not tracked: shown dimmed,
+ * still opens.
+ */
+ignored: boolean, 
+/**
+ * Version control badge (None while version control is off or the
+ * entry is unchanged).
+ */
+vcs: WireVcsBadge | null, };
 
 export type FolderReply = { "status": "loading" } | { "status": "listed", entries: Array<WireEntry>, 
 /**
@@ -552,11 +1279,15 @@ error: string | null, };
 
 export type FileOpReply = { "status": "started", path: string, } | { "status": "unsaved", name: string, };
 
-export type WireSemanticRequest = { "kind": "completion" } | { "kind": "hover", at: number, } | { "kind": "signatureHelp" } | { "kind": "definition" } | { "kind": "references" } | { "kind": "codeActions" };
+export type WireSemanticRequest = { "kind": "completion" } | { "kind": "hover", at: number, } | { "kind": "signatureHelp" } | { "kind": "definition" } | { "kind": "references" } | { "kind": "implementations" } | { "kind": "hierarchy", of: WireHierarchy, } | { "kind": "codeActions" } | { "kind": "actions", scope: WireActionScope, } | { "kind": "outline" } | { "kind": "occurrences", at: number, } | { "kind": "folds" } | { "kind": "inlayHints", from: number, to: number, } | { "kind": "formatRange", from: number, to: number, } | { "kind": "codeLenses" } | { "kind": "semanticTokens" };
+
+export type WireHierarchy = "incomingCalls" | "outgoingCalls" | "supertypes" | "subtypes";
+
+export type WireActionScope = "refactor" | "extract" | "move" | "organizeImports" | "removeUnusedImports" | "fixAll";
 
 export type SemanticReply = { "status": "requested" } | { "status": "stale" } | { "status": "unavailable", message: string, };
 
-export type WireSemanticAction = { "kind": "select", delta: number, } | { "kind": "accept" } | { "kind": "closeCompletion" } | { "kind": "closeHover" } | { "kind": "closeSignature" } | { "kind": "chooseCodeAction", index: number, } | { "kind": "closeCodeActions" };
+export type WireSemanticAction = { "kind": "select", delta: number, } | { "kind": "accept" } | { "kind": "closeCompletion" } | { "kind": "closeHover" } | { "kind": "closeSignature" } | { "kind": "chooseCodeAction", index: number, } | { "kind": "closeCodeActions" } | { "kind": "runLens", index: number, } | { "kind": "expandTemplate", index: number, revision: string, from: number, to: number, };
 
 export type WireCompletionEntry = { label: string, kind: string | null, detail: string | null, documentation: string | null, deprecated: boolean, };
 
@@ -598,7 +1329,110 @@ revision: string, completion: WireCompletion | null, hover: WireHover | null, si
 /**
  * The code-action menu at the selection (empty: none offered).
  */
-codeActions: Array<WireCodeAction> | null, };
+codeActions: Array<WireCodeAction> | null, 
+/**
+ * Set when an outline for this revision is ready (`semantic_outline`).
+ */
+outlineRevision: string | null, 
+/**
+ * Occurrences of the symbol last asked about, for this revision.
+ */
+occurrences: Array<WireOccurrence>, 
+/**
+ * The server's folding ranges for this revision (`None`: not asked,
+ * not ready, or out of date: the editor folds by indentation).
+ */
+folds: Array<WireFold> | null, 
+/**
+ * Inlay hints for this revision, with the UTF-16 range they cover.
+ */
+hintsRange: [number, number] | null, hints: Array<WireInlayHint>, 
+/**
+ * Set when semantic tokens for this revision are ready (`semantic_tokens`).
+ */
+tokensRevision: string | null, 
+/**
+ * Code lenses with a title, for this revision (`None`: not ready).
+ */
+lenses: Array<WireLens> | null, 
+/**
+ * Tab stops of the snippet a completion just inserted at this
+ * revision, in visiting order (each stop lists every place it
+ * appears, as UTF-16 ranges; the last is the exit).
+ */
+snippet: Array<Array<[number, number]>> | null, };
+
+export type WireOccurrence = { 
+/**
+ * UTF-16 `[from, to)`.
+ */
+from: number, to: number, write: boolean, };
+
+export type WireFold = { 
+/**
+ * 0-based lines: `startLine` stays visible, the rest up to `endLine` folds.
+ */
+startLine: number, endLine: number, };
+
+export type WireLens = { 
+/**
+ * Index for `runLens`.
+ */
+index: number, 
+/**
+ * UTF-16 offset of the lens's range start (drawn above its line).
+ */
+at: number, title: string, 
+/**
+ * Clicking does something (an allowlisted client command).
+ */
+runnable: boolean, };
+
+export type WireTemplate = { 
+/**
+ * Index for `expandTemplate`.
+ */
+index: number, prefix: string, description: string, 
+/**
+ * Wraps the selection (uses the selected text).
+ */
+surround: boolean, };
+
+export type WireInlayHint = { 
+/**
+ * UTF-16 offset the hint is drawn at.
+ */
+at: number, label: string, 
+/**
+ * `type`, `parameter` or none.
+ */
+kind: string | null, padLeft: boolean, padRight: boolean, };
+
+export type WireOutlineEntry = { name: string, detail: string | null, 
+/**
+ * LSP symbol kind (1 file ... 26 type parameter).
+ */
+kind: number, 
+/**
+ * The whole symbol, UTF-16 `[from, to)`.
+ */
+from: number, to: number, 
+/**
+ * Where its name starts (navigation target).
+ */
+nameAt: number, depth: number, };
+
+export type WireOutline = { 
+/**
+ * The core revision the offsets belong to.
+ */
+revision: string, entries: Array<WireOutlineEntry>, 
+/**
+ * The server answered more than the bounds allow.
+ */
+truncated: boolean, };
+
+export type WireTokens = { revision: string, types: Array<string>, modifiers: Array<string>, data: Array<number>, };
 
 export type WireCodeAction = { title: string, kind: string | null, preferred: boolean, 
 /**
@@ -636,7 +1470,12 @@ before: string, after: string, };
 
 export type WireReviewFile = { path: string, isNew: boolean, edits: Array<WireReviewEdit>, };
 
-export type WireReview = { title: string, explanation: string, evidence: Array<string>, files: Array<WireReviewFile>, };
+export type WireReview = { title: string, explanation: string, evidence: Array<string>, files: Array<WireReviewFile>, 
+/**
+ * File operations (a rename that moves a file, say) run after the
+ * text edits, in order; accepted or rejected with the whole change.
+ */
+operations: Array<string>, };
 
 export type ReviewOutcome = { "status": "applied" } | { "status": "cancelled" } | { "status": "conflicts", messages: Array<string>, };
 
@@ -652,7 +1491,17 @@ capabilities: string[], generation: string,
 /**
  * File given on the command line, relative to the workspace.
  */
-initialFile: string | null, workspace: WorkspaceInfo | null, notices: Array<string>, };
+initialFile: string | null, workspace: WorkspaceInfo | null, notices: Array<string>, 
+/**
+ * Digest of the generated command contract the host was built with;
+ * a page built from another contract refuses to run (version skew).
+ * `None` when the transport does not know it.
+ */
+contract: string | null, 
+/**
+ * Capability contracts this build knows, with their versions.
+ */
+contracts: Array<WireContract>, };
 
 export type EngineReport = { sandbox: SandboxState, renderer: Decision, };
 
@@ -769,11 +1618,21 @@ export type RecoveryArgs = { generation: string, key: string, };
 
 export type PermissionArgs = { generation: string, permission: WorkspacePermission, granted: boolean, };
 
+export type RootArgs = { generation: string, root: string, };
+
+export type MoveRootArgs = { generation: string, root: string, index: number, };
+
+export type RootPermissionArgs = { generation: string, root: string, permission: WorkspacePermission, granted: boolean, };
+
 export type ExecuteArgs = { generation: string, id: string, 
 /**
  * The active view's document, for commands that act on one.
  */
-doc: string | null, };
+doc: string | null, 
+/**
+ * Where it was invoked (selection, Explorer); absent means neither.
+ */
+invocation: WireInvocation | null, };
 
 export type LayoutArgs = { generation: string, layout: WireLayout, };
 
@@ -815,6 +1674,18 @@ export type ThemeArgs = { generation: string, id: string, };
 
 export type LinesArgs = { generation: string, doc: string, fromLine: number, toLine: number, };
 
+export type InspectionArgs = { generation: string, action: WireInspectionAction, };
+
+export type MarkdownLinkArgs = { generation: string, doc: string, 
+/**
+ * The link destination as written (`file.md#anchor`, `#anchor`).
+ */
+dest: string, };
+
+export type WireInspectionAction = { "kind": "level", rule: string, level: WireInspectionLevel | null, } | { "kind": "suppress", rule: string, path: string, } | { "kind": "profile", name: string, };
+
+export type WireInspectionLevel = "error" | "warning" | "info" | "hint" | "off";
+
 export type BreakpointArgs = { generation: string, doc: string, line: number, };
 
 export type PathArgs = { generation: string, 
@@ -841,6 +1712,176 @@ export type QuickOpenArgs = { generation: string, query: string, limit: number, 
 
 export type SearchArgs = { generation: string, query: WireQuery, };
 
+export type SymbolQueryArgs = { generation: string, query: string, };
+
+export type OpenSymbolArgs = { generation: string, queryGeneration: number, index: number, };
+
+export type HistoryPathArgs = { generation: string, 
+/**
+ * Workspace-relative file.
+ */
+path: string, };
+
+export type ViewDataArgs = { generation: string, view: string, 
+/**
+ * The cursor of a later page.
+ */
+page: string | null, };
+
+export type ViewArgs = { generation: string, view: string, };
+
+export type VcsRepoArgs = { generation: string, 
+/**
+ * A repository id from `vcs_state`.
+ */
+id: string, };
+
+export type VcsCompareArgs = { generation: string, 
+/**
+ * Workspace-relative file.
+ */
+path: string, left: WireDiffSide, right: WireDiffSide, };
+
+export type VcsComparisonArgs = { generation: string, 
+/**
+ * From `vcs_compare`.
+ */
+id: string, };
+
+export type VcsApplyArgs = { generation: string, 
+/**
+ * Workspace-relative file.
+ */
+path: string, 
+/**
+ * A provider action id from `vcs_file_offer` (`git.stage`).
+ */
+action: string, 
+/**
+ * With `selection`: the comparison the lines were chosen in.
+ */
+comparison: string | null, selection: WireSelection | null, };
+
+export type VcsChoicesStartArgs = { generation: string, target: WireOperationTarget, 
+/**
+ * A parameter's source (`git.branches`).
+ */
+source: string, 
+/**
+ * Arguments entered so far (a plan's items depend on them).
+ */
+args: { [key in string]: string }, };
+
+export type VcsChoicesArgs = { generation: string, id: string, };
+
+export type VcsPlanArgs = { generation: string, target: WireOperationTarget, 
+/**
+ * An operation id from `vcs_operations` (`git.commit`).
+ */
+operation: string, args: { [key in string]: string }, };
+
+export type VcsRunArgs = { generation: string, 
+/**
+ * A plan id from `vcs_plan_operation`.
+ */
+plan: string, };
+
+export type VcsCancelRunArgs = { generation: string, run: string, };
+
+export type VcsAnnotateArgs = { generation: string, doc: string, on: boolean, };
+
+export type VcsAnnotateRevisionArgs = { generation: string, 
+/**
+ * Workspace-relative file.
+ */
+path: string, revision: string, };
+
+export type VcsHistoryArgs = { generation: string, 
+/**
+ * From `vcs_open_history`.
+ */
+id: string, 
+/**
+ * The first revision wanted (the page keeps what it has).
+ */
+from: number, };
+
+export type VcsHistoryFilterArgs = { generation: string, id: string, filter: WireVcsHistoryFilter, };
+
+export type VcsHistoryIdArgs = { generation: string, id: string, };
+
+export type VcsOpenHistoryArgs = { generation: string, 
+/**
+ * A repository id from `vcs_state` (its whole history), or
+ */
+repository: string | null, 
+/**
+ * a workspace-relative file or folder.
+ */
+path: string | null, isDir: boolean, };
+
+export type VcsRevisionArgs = { generation: string, 
+/**
+ * A repository id from `vcs_state`.
+ */
+repository: string, revision: string, };
+
+export type VcsRevisionChangeArgs = { generation: string, repository: string, revision: string, 
+/**
+ * Index into the details' `changes`.
+ */
+index: number, };
+
+export type VcsMergeTakeArgs = { generation: string, 
+/**
+ * Workspace-relative file.
+ */
+path: string, 
+/**
+ * Index of the block in the latest `vcs_merge` reply.
+ */
+block: number, 
+/**
+ * `ours`, `theirs`, `both` or `base`.
+ */
+take: string, 
+/**
+ * The `revision` of that reply.
+ */
+revision: string, };
+
+export type VcsOpenFolderArgs = { generation: string, 
+/**
+ * Workspace-relative path the operations were for.
+ */
+path: string, 
+/**
+ * The `external` folder of an inspection item.
+ */
+folder: string, };
+
+export type HistoryEnabledArgs = { generation: string, 
+/**
+ * A workspace folder: "" for a single folder, else its label.
+ */
+folder: string, enabled: boolean, };
+
+export type HistoryIdArgs = { generation: string, id: string, };
+
+export type HistoryRestoreArgs = { generation: string, path: string, id: string, };
+
+export type HistoryFolderArgs = { generation: string, folder: string, };
+
+export type FileOperationArgs = { generation: string, 
+/**
+ * Shown in the list of recent operations ("Move 3 items", ...).
+ */
+title: string, ops: Array<WireResourceOp>, };
+
+export type FileOperationIdArgs = { generation: string, id: string, };
+
+export type WireResourceOp = { "kind": "createFile", path: string, } | { "kind": "createFolder", path: string, } | { "kind": "move", from: string, to: string, } | { "kind": "copy", from: string, to: string, } | { "kind": "duplicate", path: string, } | { "kind": "delete", path: string, discard: boolean, };
+
 export type TaskArgs = { generation: string, task: string, };
 
 export type TaskActionArgs = { generation: string, action: WireTaskAction, doc: string | null, };
@@ -854,6 +1895,96 @@ export type TaskResultArgs = { generation: string, run: string, kind: WireResult
 export type ProjectArgs = { generation: string, project: string, };
 
 export type SelectToolchainArgs = { generation: string, project: string, index: number | null, };
+
+export type ToolchainSelectArgs = { generation: string, project: string, tool: string, index: number | null, executable: string | null, };
+
+export type ToolchainOverrideArgs = { generation: string, tool: string, clear: boolean, };
+
+export type ToolchainEnvironmentArgs = { generation: string, project: string | null, };
+
+export type WireTaskEnvironment = { 
+/**
+ * Folders of the resolved tools, first on `PATH`.
+ */
+toolDirs: Array<WireToolDir>, 
+/**
+ * The whole `PATH`, in order.
+ */
+path: Array<string>, 
+/**
+ * Discovery had not finished: a quick discovery (nothing run) was used.
+ */
+quick: boolean, };
+
+export type WireToolDir = { tool: string, dir: string, };
+
+export type WireOverride = { tool: string, path: string, 
+/**
+ * Set from this view (it can be cleared here); otherwise it is in
+ * settings.toml.
+ */
+fromView: boolean, };
+
+export type ToolchainPlanArgs = { generation: string, tool: string, version: string | null, };
+
+export type ToolchainInstallArgs = { generation: string, tool: string, version: string | null, repair: boolean, remember: boolean, };
+
+export type ToolchainRemoveArgs = { generation: string, 
+/**
+ * The installation's folder as listed.
+ */
+folder: string, };
+
+export type ToolchainManageArgs = { generation: string, action: WireManagedAction, };
+
+export type WireManagedAction = { "kind": "cancel", job: bigint, } | { "kind": "forgetSource", source: string, };
+
+export type WireManaged = { root: string, installed: Array<WireManagedInstall>, jobs: Array<WireManagedJob>, 
+/**
+ * Sources downloads may come from (settings).
+ */
+enabledSources: Array<string>, 
+/**
+ * Sources the user said not to ask about again.
+ */
+rememberedSources: Array<string>, catalogue: Array<WireCatalogueTool>, };
+
+export type WireManagedInstall = { tool: string, version: string, arch: string, folder: string, source: string, url: string, sha256: string, licence: string, verification: string, 
+/**
+ * Seconds since the Unix epoch.
+ */
+installedAt: bigint, files: bigint, bytes: bigint, };
+
+export type WireManagedJob = { id: bigint, 
+/**
+ * `install`, `repair` or `remove`.
+ */
+action: string, tool: string, version: string, 
+/**
+ * `waiting`, `downloading`, `verifying`, `unpacking`, `placing`,
+ * `removing`; absent before the job starts.
+ */
+stage: string | null, bytes: bigint, total: bigint, done: boolean, 
+/**
+ * The outcome, or why it failed.
+ */
+message: string | null, failed: boolean, };
+
+export type WireCatalogueTool = { tool: string, ecosystem: string, 
+/**
+ * `download`, `guided`, `discover-only` or `bundle`.
+ */
+class: string, versions: Array<string>, licence: string, source: string | null, 
+/**
+ * The vendor's page for guided tools.
+ */
+guide: string | null, };
+
+export type WireInstallPlan = { tool: string, version: string, arch: string, source: string, host: string, url: string, size: bigint, licence: string, destination: string, verification: string, 
+/**
+ * No native confirmation will be shown (consent remembered).
+ */
+remembered: boolean, };
 
 export type SaveTaskArgs = { generation: string, draft: WireTaskDraft, };
 
@@ -941,6 +2072,12 @@ export interface Commands {
   recover_document: { args: RecoveryArgs; reply: OpenedDocument };
   discard_recovery: { args: RecoveryArgs; reply: null };
   set_workspace_permission: { args: PermissionArgs; reply: PermissionReply };
+  add_workspace_folder: { args: GenerationArgs; reply: RootsReply };
+  remove_workspace_folder: { args: RootArgs; reply: RootsReply };
+  move_workspace_folder: { args: MoveRootArgs; reply: RootsReply };
+  open_workspace_file: { args: SwitchWorkspaceArgs; reply: RootsReply };
+  save_workspace_file: { args: GenerationArgs; reply: RootsReply };
+  set_root_permission: { args: RootPermissionArgs; reply: PermissionReply };
   list_commands: { args: GenerationArgs; reply: Array<CommandInfo> };
   execute_command: { args: ExecuteArgs; reply: CommandRun };
   workbench_state: { args: GenerationArgs; reply: WorkbenchInfo };
@@ -965,6 +2102,10 @@ export interface Commands {
   semantic_request: { args: SemanticArgs; reply: SemanticReply };
   semantic_action: { args: SemanticActionArgs; reply: null };
   semantic_state: { args: DocArgs; reply: SemanticState };
+  semantic_outline: { args: DocArgs; reply: WireOutline | null };
+  semantic_templates: { args: DocArgs; reply: Array<WireTemplate> };
+  inspection: { args: InspectionArgs; reply: null };
+  semantic_tokens: { args: LinesArgs; reply: WireTokens | null };
   locations: { args: GenerationArgs; reply: LocationsReply | null };
   location_action: { args: LocationActionArgs; reply: null };
   attach_document: { args: DocArgs; reply: OpenedDocument };
@@ -1028,6 +2169,9 @@ export interface Commands {
   task_toolchain: { args: ProjectArgs; reply: ToolchainReply };
   select_toolchain: { args: SelectToolchainArgs; reply: null };
   language_status: { args: DocArgs; reply: WireLanguageStatus };
+  schema_download: { args: DocArgs; reply: string };
+  markdown_preview: { args: DocArgs; reply: WireMarkdownPreview | null };
+  markdown_follow_link: { args: MarkdownLinkArgs; reply: null };
   check_external_changes: { args: GenerationArgs; reply: null };
   disk_state: { args: DocArgs; reply: WireDiskState };
   keep_buffer: { args: DocArgs; reply: null };
@@ -1035,6 +2179,71 @@ export interface Commands {
   search_workspace: { args: SearchArgs; reply: null };
   cancel_search: { args: GenerationArgs; reply: null };
   search_results: { args: GenerationArgs; reply: WireSearch };
+  symbol_search: { args: SymbolQueryArgs; reply: number };
+  cancel_symbol_search: { args: GenerationArgs; reply: null };
+  symbol_results: { args: GenerationArgs; reply: WireSymbols | null };
+  open_symbol: { args: OpenSymbolArgs; reply: null };
+  history_state: { args: HistoryPathArgs; reply: WireHistory };
+  presentation: { args: GenerationArgs; reply: WirePresentation };
+  view_data_request: { args: ViewDataArgs; reply: WireViewData };
+  view_data: { args: ViewArgs; reply: WireViewData };
+  view_data_release: { args: ViewArgs; reply: null };
+  vcs_state: { args: GenerationArgs; reply: WireVcsState };
+  vcs_refresh: { args: GenerationArgs; reply: null };
+  toolchain_list: { args: GenerationArgs; reply: WireToolchains };
+  toolchain_rediscover: { args: GenerationArgs; reply: null };
+  toolchain_requirements: { args: GenerationArgs; reply: WireRequirements };
+  toolchain_select: { args: ToolchainSelectArgs; reply: null };
+  toolchain_override: { args: ToolchainOverrideArgs; reply: null };
+  toolchain_environment: { args: ToolchainEnvironmentArgs; reply: WireTaskEnvironment };
+  toolchain_managed: { args: GenerationArgs; reply: WireManaged };
+  toolchain_plan: { args: ToolchainPlanArgs; reply: WireInstallPlan };
+  toolchain_install: { args: ToolchainInstallArgs; reply: bigint };
+  toolchain_remove: { args: ToolchainRemoveArgs; reply: bigint };
+  toolchain_manage: { args: ToolchainManageArgs; reply: null };
+  vcs_changes: { args: VcsRepoArgs; reply: Array<WireVcsChange> };
+  vcs_explain_ignore: { args: PathArgs; reply: WireIgnoreExplanation | null };
+  vcs_ignore: { args: PathArgs; reply: null };
+  vcs_file_offer: { args: PathArgs; reply: WireFileOffer | null };
+  vcs_compare: { args: VcsCompareArgs; reply: string };
+  vcs_comparison: { args: VcsComparisonArgs; reply: WireComparison };
+  vcs_close_comparison: { args: VcsComparisonArgs; reply: null };
+  vcs_apply_change: { args: VcsApplyArgs; reply: null };
+  vcs_document_changes: { args: DocArgs; reply: WireDocumentChanges | null };
+  vcs_operations: { args: PathArgs; reply: Array<WireOperationsOffer> };
+  vcs_operation_choices: { args: VcsChoicesStartArgs; reply: string };
+  vcs_choices: { args: VcsChoicesArgs; reply: WireChoices };
+  vcs_plan_operation: { args: VcsPlanArgs; reply: WirePlan };
+  vcs_run_operation: { args: VcsRunArgs; reply: string };
+  vcs_cancel_operation: { args: VcsCancelRunArgs; reply: boolean };
+  vcs_operation_runs: { args: GenerationArgs; reply: Array<WireOperationRun> };
+  vcs_open_history: { args: VcsOpenHistoryArgs; reply: string };
+  vcs_history: { args: VcsHistoryArgs; reply: WireVcsHistory };
+  vcs_history_more: { args: VcsHistoryIdArgs; reply: null };
+  vcs_history_filter: { args: VcsHistoryFilterArgs; reply: null };
+  vcs_close_history: { args: VcsHistoryIdArgs; reply: null };
+  vcs_revision: { args: VcsRevisionArgs; reply: WireRevisionDetail };
+  vcs_compare_revision_change: { args: VcsRevisionChangeArgs; reply: string };
+  vcs_annotate: { args: VcsAnnotateArgs; reply: null };
+  vcs_annotation: { args: DocArgs; reply: WireAnnotation };
+  vcs_annotate_revision: { args: VcsAnnotateRevisionArgs; reply: string };
+  vcs_revision_annotation: { args: VcsHistoryIdArgs; reply: WireRevisionAnnotation };
+  vcs_close_revision_annotation: { args: VcsHistoryIdArgs; reply: null };
+  vcs_open_merge: { args: PathArgs; reply: null };
+  vcs_merge: { args: PathArgs; reply: WireMerge };
+  vcs_merge_take: { args: VcsMergeTakeArgs; reply: null };
+  vcs_merge_reset: { args: PathArgs; reply: null };
+  vcs_merge_resolve: { args: PathArgs; reply: null };
+  vcs_close_merge: { args: PathArgs; reply: null };
+  vcs_open_folder: { args: VcsOpenFolderArgs; reply: null };
+  set_history_enabled: { args: HistoryEnabledArgs; reply: null };
+  history_text: { args: HistoryIdArgs; reply: WireHistoryText };
+  history_restore: { args: HistoryRestoreArgs; reply: null };
+  history_deleted: { args: GenerationArgs; reply: WireDeletedFiles };
+  clear_history: { args: HistoryFolderArgs; reply: null };
+  file_operation: { args: FileOperationArgs; reply: FileOpReply };
+  file_operations: { args: GenerationArgs; reply: Array<WireFileOperation> };
+  undo_file_operation: { args: FileOperationIdArgs; reply: null };
   list_folder: { args: PathArgs; reply: FolderReply };
   create_entry: { args: CreateArgs; reply: FileOpReply };
   rename_entry: { args: RenameArgs; reply: FileOpReply };
@@ -1047,3 +2256,5 @@ export interface Commands {
   selftest_report: { args: SelftestReportArgs; reply: null };
   quit: { args: QuitArgs; reply: QuitReply };
 }
+
+export const CONTRACT_DIGEST = "ddfd5da07f682660";

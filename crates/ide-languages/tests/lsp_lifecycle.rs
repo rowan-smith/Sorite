@@ -36,6 +36,12 @@ fn fake_server(args: &[&str]) -> ServerConfig {
         command: PathBuf::from(env!("CARGO_BIN_EXE_ide-fake-lsp")),
         args: args.iter().map(|a| (*a).to_owned()).collect(),
         settings: None,
+        inherit_env: Vec::new(),
+        runtimes: Vec::new(),
+        env: Vec::new(),
+        initialization_options: None,
+        approved: None,
+        client_commands: Vec::new(),
     }
 }
 
@@ -52,6 +58,7 @@ fn key(root: &Path) -> ServiceKey {
     ServiceKey {
         root: root.to_path_buf(),
         server_id: "fake".into(),
+        target: ide_languages::lsp::ExecutionTarget::Local,
     }
 }
 
@@ -258,6 +265,12 @@ fn missing_server_is_reported_once_and_not_retried() {
         command: PathBuf::from("definitely-not-an-installed-language-server"),
         args: Vec::new(),
         settings: None,
+        inherit_env: Vec::new(),
+        runtimes: Vec::new(),
+        env: Vec::new(),
+        initialization_options: None,
+        approved: None,
+        client_commands: Vec::new(),
     };
     let mut manager = LanguageServiceManager::new(policy(100), || {});
     let u = uri(dir.path(), "a.rs");
@@ -640,6 +653,21 @@ fn unknown_responses_are_ignored_and_server_requests_refused() {
         policy(60_000),
         &doc,
     );
+    // The client says it handles server refresh requests; servers send
+    // none without it.
+    let initialize = std::fs::read_to_string(&record)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+        .find(|m| m["method"] == "initialize")
+        .expect("initialize recorded");
+    let workspace = &initialize["params"]["capabilities"]["workspace"];
+    for kind in ["inlayHint", "codeLens", "semanticTokens"] {
+        assert_eq!(
+            workspace[kind]["refreshSupport"], true,
+            "{kind}: {workspace}"
+        );
+    }
     // The client answers workspace/applyEdit with MethodNotFound.
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -1232,4 +1260,146 @@ fn a_late_answer_from_a_replaced_server_is_never_delivered() {
         "{done:?}"
     );
     manager.shutdown_all(Duration::from_secs(2));
+}
+
+/// Regression (csharp-ls 0.29 on a .NET 10 machine): a server that exits
+/// before the handshake finishes fails at once with the cause from its
+/// stderr, instead of being restarted into the same failure.
+#[cfg(unix)]
+#[test]
+fn a_server_exiting_before_it_starts_fails_once_with_its_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut config = fake_server(&[]);
+    config.command = PathBuf::from("/bin/sh");
+    config.args = vec![
+        "-c".into(),
+        "echo 'You must install or update .NET to run this application.' >&2; \
+         echo \"Framework: 'Microsoft.NETCore.App', version '11.0.0' (x64)\" >&2; \
+         echo 'Learn more:' >&2; exit 150"
+            .into(),
+    ];
+    let mut manager = LanguageServiceManager::new(policy(60_000), || {});
+    let doc = Document::from_text("x\n");
+    let u = uri(root, "a.cs");
+    manager
+        .open_document(&key(root), &config, u.clone(), "csharp", 0, || doc.text())
+        .unwrap();
+    let message = wait_for(&mut manager, &[(u.clone(), &doc)], |e| match e {
+        ManagerEvent::StateChanged {
+            state: ServiceState::Failed { message },
+            ..
+        } => Some(message.clone()),
+        ManagerEvent::StateChanged {
+            state: ServiceState::Crashed { message },
+            ..
+        } => panic!("restarted as a crash: {message}"),
+        _ => None,
+    });
+    assert!(message.contains("exit code 150"), "{message}");
+    assert!(message.contains("version '11.0.0'"), "{message}");
+    assert!(!message.contains("Learn more"), "{message}");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(manager.poll(Instant::now()).is_empty(), "not restarted");
+    assert_eq!(manager.spawn_count(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_server_killed_while_starting_is_restarted_as_a_crash() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut config = fake_server(&[]);
+    config.command = PathBuf::from("/bin/sh");
+    config.args = vec!["-c".into(), "kill -9 $$".into()];
+    let mut manager = LanguageServiceManager::new(policy(60_000), || {});
+    let doc = Document::from_text("x\n");
+    let u = uri(root, "a.rs");
+    manager
+        .open_document(&key(root), &config, u.clone(), "rust", 0, || doc.text())
+        .unwrap();
+    let message = wait_for(&mut manager, &[(u.clone(), &doc)], |e| match e {
+        ManagerEvent::StateChanged {
+            state: ServiceState::Crashed { message },
+            ..
+        } => Some(message.clone()),
+        ManagerEvent::StateChanged {
+            state: ServiceState::Failed { message },
+            ..
+        } => panic!("a killed server was not restarted: {message}"),
+        _ => None,
+    });
+    assert!(message.contains("signal 9"), "{message}");
+}
+
+#[test]
+fn server_commands_wait_longer_than_other_requests() {
+    // A command (JDT LS starting a debugger on a cold workspace) may wait
+    // for an import; other requests keep the short timeout.
+    for (command_timeout, answered) in [(2_000, true), (200, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut policy = policy(60_000);
+        policy.request_timeout = Duration::from_millis(100);
+        policy.command_timeout = Duration::from_millis(command_timeout);
+        let doc = Document::from_text("fn a() {}\n");
+        let (mut manager, k, u) = ready_service(
+            dir.path(),
+            &["--delay", "workspace/executeCommand=500"],
+            policy,
+            &doc,
+        );
+        manager
+            .execute_command(&k, "fake.echo", vec![serde_json::json!(7)], 9)
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let result = loop {
+            let events = manager.poll(Instant::now());
+            if let Some(result) = events.iter().find_map(|e| match e {
+                ManagerEvent::Command { tag: 9, result, .. } => Some(result.clone()),
+                _ => None,
+            }) {
+                break result;
+            }
+            assert!(Instant::now() < deadline, "no answer or timeout");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(result.is_ok(), answered, "{command_timeout} ms: {result:?}");
+        manager.close_document(&k, &u);
+        manager.shutdown_all(Duration::from_secs(2));
+    }
+}
+
+/// A stop asked while the server is still starting stands: the late answer
+/// to `initialize` does not make it running again, and the connection that
+/// the shutdown ends reads as stopped, never as a crash.
+#[test]
+fn a_stop_while_starting_is_not_undone_by_the_initialize_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let config = fake_server(&[]);
+    let mut manager = LanguageServiceManager::new(policy(60_000), || {});
+    let doc = Document::from_text("fn main() {}\n");
+    let u = uri(root, "main.rs");
+    manager
+        .open_document(&key(root), &config, u, "rust", 0, || doc.text())
+        .unwrap();
+    assert_eq!(
+        manager.status(&key(root)).unwrap().state,
+        ServiceState::Starting
+    );
+    manager.stop(&key(root));
+    let mut seen = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while manager.status(&key(root)).is_some() {
+        assert!(Instant::now() < deadline, "still known: {seen:?}");
+        for event in manager.poll(Instant::now()) {
+            match event {
+                ManagerEvent::StateChanged { state, .. } => seen.push(state),
+                ManagerEvent::Ready { .. } => panic!("a stopped server became ready"),
+                _ => {}
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(seen, [ServiceState::Stopped]);
 }

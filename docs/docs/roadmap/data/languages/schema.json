@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "sorite-language-compatibility",
+  "title": "Sorite language compatibility record (one file per language)",
+  "description": "Source of docs/docs/roadmap/language-compatibility.md. Checked by tools/docs/language_matrix.py, which also resolves every evidence reference.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "order", "package", "provisioning", "cells"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "description": "Equals the file name without .json" },
+    "name": { "type": "string" },
+    "order": { "type": "integer", "description": "Column order on the page" },
+    "package": { "type": "string", "description": "\"existing\" or the package that delivers the language" },
+    "provisioning": { "enum": ["managed", "guided", "discover-only", "none"] },
+    "cells": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["syntax", "language-versions", "sdk-versions", "targets-runtimes", "project-build", "semantic", "refactoring-inspections", "debugging-testing", "profiling-coverage", "package-management", "framework-intelligence", "os-architecture", "toolchain"],
+      "patternProperties": { "^.*$": { "$ref": "#/$defs/cell" } }
+    }
+  },
+  "$defs": {
+    "cell": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "summary"],
+      "properties": {
+        "status": { "enum": ["verified", "implemented", "partial", "unsupported", "planned"] },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "detail": { "type": "string" },
+        "evidence": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^(test:[A-Za-z0-9_./-]+::[A-Za-z0-9_]+|doc:[A-Za-z0-9_./-]+\\.mdx?#[A-Za-z0-9_-]+)$" }
+        },
+        "platforms": { "type": "array", "items": { "type": "string" } },
+        "package": { "type": "string" }
+      },
+      "allOf": [
+        { "if": { "properties": { "status": { "enum": ["verified", "implemented"] } } }, "then": { "required": ["evidence"], "properties": { "evidence": { "minItems": 1 } } } },
+        { "if": { "properties": { "status": { "const": "verified" } } }, "then": { "required": ["platforms"], "properties": { "platforms": { "minItems": 1 } } } },
+        { "if": { "properties": { "status": { "const": "planned" } } }, "then": { "required": ["package"] } }
+      ]
+    }
+  }
+}

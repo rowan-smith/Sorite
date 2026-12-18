@@ -4,6 +4,22 @@ title: Proposed backlog
 
 # Proposed backlog
 
+:::tip[Phase 3 accepted (2026-12-18)]
+
+The owner accepted Phase 3 at `29b47db9`. Items carried into Phase 4, 4H and FINAL-000 are listed in the [Phase 4 handoff](./phase-4-handoff.md); nothing below was closed by that acceptance unless it says so.
+
+:::
+
+:::info[Standing owner decisions (2026-12-17)]
+
+Recorded in [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md).
+
+**Verification policy.** No intermediate phase is gated on owner-run, manual hardware or physical-machine verification. Those checks (hardware performance, manual accessibility and screen readers, input methods, GPU, scaling, HiDPI and multi-monitor, physical install and launch, manual OS integration, the owner-run kit) are deferred, not waived, to the final Phase 5 production qualification checkpoint (FINAL-000). Automated correctness, security, integration and applicable CI verification stay mandatory and are not weakened.
+
+**Frontend roles.** The native frontend is the default desktop IDE. The WebView frontend is the foundation for the future browser and cloud IDE (its desktop host is not assumed cloud-ready). Both stay maintained, buildable and tested on the same shared core and contracts. No public release is authorised.
+
+:::
+
 Prioritised, independently mergeable tickets derived from the MVP's [limitations](./limitations.md) and [measurements](../performance.md). They have **not** been filed as GitHub issues yet; each section is written so it can be copied into the matching issue template.
 
 | Priority | Meaning |
@@ -12,6 +28,36 @@ Prioritised, independently mergeable tickets derived from the MVP's [limitations
 | P1 | Core development for daily use |
 | P2 | Platform capabilities |
 | P3 | Advanced intelligence and ecosystem |
+
+## Groomed status (2026-12-10)
+
+Reviewed when Phase 3A was approved. The ticket texts below are kept as written; this table says where each one stands. "Delivered" cites the record that says so. Items marked *not re-verified* were not checked against the code in this pass.
+
+| Ticket | Status | Where |
+|---|---|---|
+| P0-1 CI on three platforms | Delivered | CI runs Linux, macOS and Windows; extended tier at checkpoints ([Phase 3 ledger](./phase-3-validation.md)) |
+| P0-2 File watcher | Delivered | Phase 3 003 (`ide-core/src/watch.rs`) |
+| P0-3 Background syntax parsing | Delivered, *not re-verified* | `ide-languages/src/syntax_service.rs` |
+| P0-4 Accessible editor surface | Open, moved | egui editor text is still not exposed; the WebView editor is. Now NF-005 (accessibility foundation) |
+| P0-5 UI test harness | Delivered for egui | `apps/desktop/src/ui_tests.rs`; native frontend harness is NF-009 |
+| P1-1 Find and replace | Delivered, *not re-verified* | Phase 2 |
+| P1-2, P1-5, P2-2, P3-1, P3-2 | Delivered | [Phase 2 validation](./phase-2-validation.md) |
+| P1-3 Explorer file operations and dialogs | Delivered | Phase 3 004 (file transactions), native dialogs in the WebView host |
+| P1-4 Grapheme-aware movement | Delivered, *not re-verified* | `ide-text/src/grapheme.rs` |
+| P1-6 TypeScript language server | Queued | Phase 3 015 |
+| P1-7 Real tools on macOS and Windows | Done (2026-12-17) | Core real-tool slices and native desktop workflows on macOS and Windows CI ([MV-3](./phase-3-acceptance.md#mv-3-matrix)) |
+| P1-8 Fonts for CJK and emoji | Open, moved | Native frontend text stack (NF-002, NF-004); not needed by the WebView workbench |
+| P1-9 Open a Cargo workspace member at its root | Open | Unscheduled; fits Phase 3 017 |
+| P1-10 Asynchronous AI host reads and review preview | Open, placed | PF-015 moves run ownership into a core subsystem; PF-009 gives background callers snapshot reads |
+| P1-11 Validation on real macOS and Windows machines | Open | Hardware is unavailable; by owner decision this never blocks implementation and is recorded as pending verification. Mandatory before the default frontend switch (NF-027) |
+| P1-12 macOS terminal jobs; live revocation across windows | Open, *not re-verified* | Unscheduled; fits P4-040 |
+| P2-1 Out-of-process extension runtime | Replaced | Written evaluation PF-003, measured prototypes and owner decision P4-036. No runtime is selected without separate approval, and JSON-RPC is one candidate, not the plan |
+| P2-3 Read-only Git status | Delivered and exceeded | Phase 3 006 to 010 (provider-neutral version control) |
+| P2-4 Packaging and notices | Queued, gated | Phase 3 038; signing and publication need separate approval |
+| P2-5 Language-server context for AI | Queued | Phase 3 036 and P4-033, as registry entries (PF-009) |
+| P2-6 Migrate internal identifiers | Placed | Contract and extension ids in PF-013; application crate and binary names in NF-001 |
+| P1-13 Recoverable deletion and complete rollback | Open, required (2026-12-11) | Before destructive extension proposals or mature cross-project refactoring (ADR 0058) |
+| P2-7 Third-party component records | Open, required (2026-12-11) | Provenance, licence, integrity and redistribution records for every bundled component (ADR 0055); with P2-4 and Phase 3 038 |
 
 ## P0
 
@@ -132,8 +178,8 @@ Phase 2 delivered P1-2, P1-5, P2-2, P3-1 and P3-2 on the development branch (see
 
 ### P1-7 Real language tools on macOS and Windows
 
-- **Outcome:** the polyglot acceptance tests (`cargo test -p axiom-desktop acceptance -- --ignored`) run in CI on macOS and Windows runners with the real servers, build tools and adapters.
-- **Status:** the core real-tool tests pass on macOS and Windows in a manual CI job ([hardening task 010](./phase-2-hardening.md#010--real-platform-and-net-sdk-validation)); the desktop acceptance tests still run on Linux only.
+- **Outcome:** the polyglot acceptance tests run in CI on macOS and Windows runners with the real servers, build tools and adapters.
+- **Status:** done on 2026-12-17. The manual CI jobs `Real tools (os, slice, manual)` and `Native workflows (os, manual)` (dispatch input `real_tools_other_os`) run the core suites and the native desktop workflows (`cargo test -p sorite-desktop acceptance_tools -- --ignored`) on macOS and Windows; results and limits are in the [MV-3 matrix](./phase-3-acceptance.md#mv-3-matrix). Earlier: [hardening task 010](./phase-2-hardening.md#010--real-platform-and-net-sdk-validation).
 
 ### P1-8 Fonts for CJK and emoji
 
@@ -166,5 +212,91 @@ Follow-ups recorded by the [Phase 2 hardening](./phase-2-hardening.md) pass:
 
 ### P2-6 Migrate internal identifiers to Sorite
 
+- **Done 2026-12-17 (owner decision: hard rename before final Phase 3 acceptance).** Every project-owned name now uses Sorite, with no aliases or migration; see [Names and identifiers](../development/naming.md) and [ADR 0097](../adr/0097-distribution-and-first-launch.md#hard-rename). The plan below is kept as it was decided.
 - **Outcome:** config directory, environment variables and ids renamed with the migration in [Names and identifiers](../development/naming.md), if and when the name is final.
+- **Owner decision, 2026-12-16:** a dedicated branding cleanup before the first public release, scheduled in Phase 5 final readiness. The settings folder already moved in Phase 3 038.
+  - Rename the remaining internal executable (`axiom`) and application identifiers where appropriate.
+  - Change these together: command-line help, packaging, CI, benchmark scripts, preview-host discovery (`axiom-preview-host`) and the owner-run tooling.
+  - Keep existing configuration folders and environment variables working (`AXIOM_CONFIG_DIR` and the copied `axiom` folder).
+  - Don't rename internal Rust types or modules only for branding.
+  - The internal `axiom` executable stays unchanged during NF-027 verification. Distributed archives already call it `sorite-native`.
 
+
+## From the platform foundations plan
+
+Items the [Phase 3A plan](./phase-3a.md) deferred, superseded or left for a separate decision. None is scheduled beyond the package named.
+
+| Item | Status | Where |
+|---|---|---|
+| Generic bridge calls (audit R-25) | Superseded by ADR 0044 | Revisit only if NF-028 keeps the WebView workbench |
+| Third-party grammars (R-28) | Deferred | Evaluated in PF-003; decided with P4-035 and P4-036 |
+| Chrome theming, icons, typography (R-29) | Deferred | P5-002, on the presentation registry |
+| Extension identity verification beyond local provenance, signing, updates, revocation, marketplace (R-32) | Deferred by the owner | P4H-015 may assess; building needs separate approval |
+| `ide-lsp`, `ide-syntax`, `ide-structured` crates (R-33) | Deferred | 013D decides `ide-structured` by measurement; others when a consumer needs them |
+| Debug visualisers and database drivers as provider contracts (R-34) | Deferred | P4-026; P4-028 and P4-029 (gated) |
+| Executable extension runtime | Needs separate approval | PF-003 evaluates, P4-036 measures |
+| First real external AI agent or tool protocol adapter | Needs separate approval and its own ADR | The seam is PF-015 |
+| Remote transport and remote development | Needs separate approval | P4-039 decides the architecture; pending local edits are already settled (ADR 0057); the frontend side of the boundary and the list of local-workspace assumptions are in [native frontend](../architecture/native-frontend.md#local-workspace-assumptions) (NF-008) |
+| SDK and its licence; the seven licensing questions | For the owner or counsel | [Security model](../architecture/platform/security-model.md#licensing-questions-for-the-owner-or-counsel); design objective only |
+| AI control of the debugger | Excluded until the AG-006 access-policy decision; replacement model approved in principle 2026-12-12 ([plan](./agentic-operation.md), ADRs 0076, 0077); normal sessions only after AG-012 | Owner decisions 2026-12-10 and 2026-12-12 |
+| Migrating the remaining core subsystems to the ownership rule | Deferred | Each when next changed; P4-040 finishes |
+| Declarative view kinds beyond the first | Deferred | NF-022, P4-035 |
+| Language-service memory, persistent semantic intelligence, indexing, background resource coordination, allocation efficiency | Separate investigation, not superseded by Phase 3A | Phase 4 indexing and project-model packages; Phase 4H measurement and efficiency packages |
+| Physical-hardware measurements for the Phase 3A baseline and budgets | Pending verification | Recorded by PF-001 and PF-016; mandatory before the default frontend switch |
+| Dependabot findings in the reference hosts' lockfiles | Open owner decision since Phase 3 001 | Any time |
+| Removing a managed tool that an active task or debug session is using | Tracked (owner, 013E checkpoint) | Toolchain follow-up; today removal is refused only for the running language services |
+| Vendor signature verification for managed downloads (GPG checksum lists, Authenticode) | Tracked (owner, 013E checkpoint) | Pinned hashes are the trust anchor today; catalogue signing waits for release signing |
+| Toolchain behaviour on physical Windows and macOS machines | Pending verification (owner, 013E checkpoint) | Recorded by each checkpoint; never blocks a package |
+
+## From the frontend feasibility experiment
+
+Backend improvement candidates found by the [frontend feasibility experiment](./frontend-feasibility-ledger.md). They are independent of any frontend decision and none is scheduled.
+
+| Item | Why it matters |
+|---|---|
+| Core typing rules for several carets | Implemented in Phase 3 (NF-R12): `Document::execute_each_with` and `Ide::edit` apply the typing rules at every selection as one undo step; see [text architecture](../architecture/text.md#edits-undo-and-dirty-state). The core is checked against the WebView's multi-caret vectors with two listed differences. |
+
+## After Phase 5
+
+Deliberately deferred by the [remaining roadmap](./remaining-roadmap.md). The final acceptance (FINAL-001) turns these into tickets. None is scheduled.
+
+| Item | Why it is deferred |
+|---|---|
+| Embedding-based natural-language code search | Needs a vector index and model choice; assessed in writing in P4-019 |
+| Remote core agent (remote file editing over SSH, containers, WSL) | Changes the process, filesystem and trust model; P4-039 produces the contract and a decision first |
+| Kubernetes and cloud resource tooling | Outside the daily-driver core |
+| More version control providers (Subversion, Mercurial, Perforce) | The provider contract exists; each provider is its own project |
+| Extension marketplace, publication and paid infrastructure | Needs separate approval |
+| General availability of executable extensions | Depends on the owner's decision after P4-036 |
+| Collaborative editing | No foundation in the current architecture |
+| Visual designers, notebooks | Large, separate products |
+| Web and mobile targets | Not a desktop daily-driver need |
+| Team analytics over repository history | Privacy and scope concerns; P4-032 stays local and per user |
+| Automatic updates and crash-report upload | Distribution decisions after P4H-015 |
+| Additional languages (for example Go, Kotlin, Swift, PHP, Ruby) | After the six ecosystems are verified |
+| More database engines, data editing grids, schema migration tools | After the gated database capability proves useful |
+| A dedicated performance-inspection feature tied to profiles | The overlay in P4-032 comes first |
+| Context-aware development workflows | Not yet concrete enough to plan |
+| Structural search by natural language, automatic architectural refactoring | Speculative |
+
+### P1-13 Recoverable deletion and complete rollback
+
+- **Outcome:** a file deleted by a committed proposal or file operation can be recovered (contents, not only an open buffer), and every step of a committed proposal, deletions included, can be rolled back.
+- **Why:** owner requirement at the Phase 3A Stage B checkpoint (2026-12-11, ADR 0058). Required before destructive extension proposals or mature cross-project refactoring are offered.
+
+### P2-7 Third-party component records
+
+- **Outcome:** each bundled third-party component (crates, npm packages, fonts, grammars, schemas, downloaded toolchains in the catalogue) has a record of provenance, licence, integrity (digest) and redistribution terms, checked in CI.
+- **Why:** owner requirement at the Phase 3A Stage B checkpoint (2026-12-11, ADR 0055). Builds on the existing third-party notices artefact and licence checks.
+
+
+### P2-8 Intermittent macOS IPC fuzz timeout (moved to P4H-014)
+
+- **Outcome:** the cause of the one-off timeout in `ipc_fuzz::every_command_answers_malformed_and_hostile_payloads` (WebView session host, `apps/desktop-web/src-tauri/tests/ipc_fuzz.rs`) is found and fixed, or shown to be the runner, with evidence (for example the slow command named and timed over repeated macOS runs).
+- **Why:** owner requirement at the 036 final approval (2026-12-16). Extended run 49671778867 waited 20 s for one request on macOS; the re-run passed, which does not show the timeout cannot recur. Owner: Phase 3 queue; destination P4H-014 (reliability) if not resolved in Phase 3.
+- **039 (2026-12-16):** not reproduced. macOS runner runs took 1.5–4.1 s for the whole binary. On Linux the slowest answer was 8–16 ms, or 28–40 ms on one CPU shared with three busy loops. A request without an answer now names its command, payload and wait. Evidence: [acceptance trace, P2-8](./phase-3-acceptance.md#p2-8). **Moved to P4H-014 by the owner (2026-12-16)**: still unresolved and intermittent; the instrumentation, the 20 s limit and the assertions stay as they are.
+
+### P2-9 Intermittent ilspycmd decompile timeout under load
+
+- **Outcome:** decompiling a small assembly with `ilspycmd` finishes within the artifact tool limit (`TOOL_TIME`, 30 s in `crates/ide-core/src/artifacts.rs`) on a loaded machine, or the limit is changed with measured evidence and owner agreement; the test `dotnet_real::ilspycmd_decompiles_an_inspected_assembly` is never relaxed to pass.
+- **Why:** extended run 49744105375 (native branch, job ".NET SDK 11.0 (opt-in tests)") failed it with "took too long": the decompile ran past 30 s while the other eight tests in the binary were building with MSBuild on the same runner. In passing runs the same test finishes 13 to 21 s after the binary starts (49689703705, 49696490218, 49700886506), so the margin under CPU contention is small. Next steps: time `ilspycmd` cold and warm on the runner and locally, and decide between a longer limit for decompilers (as compilers already have 60 s) or measuring the limit from the process start rather than the job start. Owner: Phase 3 queue; destination P4H-014 (reliability) if not resolved in Phase 3.

@@ -1,0 +1,46 @@
+# Bundled SQL support. Data only: the analyser and plan inspector named here are
+# compiled into the IDE. No database is contacted and nothing is run;
+# connections, schema-aware completion and execution belong to the gated
+# database packages (P4-028, P4-029). Plan: docs/docs/roadmap/
+# language-extensions-inspectors.md.
+manifest_version = 5
+id = "sorite.sql"
+name = "SQL"
+version = "0.1.0"
+publisher = "sorite"
+description = "SQL files: lexical checks, outline, keyword completion, formatting, and offline inspection of saved execution plans (PostgreSQL EXPLAIN JSON, SQL Server .sqlplan)."
+categories = ["languages", "databases"]
+tags = ["sql", "postgresql", "sql-server", "sqlite", "mysql", "execution-plan"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+# Built in: active from start-up, as the other language modules. Data only.
+activation = ["onStartup"]
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.languages]]
+id = "sql"
+name = "SQL"
+icon = { badge = "SQL", tone = "blue" }
+extensions = ["sql"]
+
+# The analyser (ADR 0095): lexical diagnostics, outline, folding, keyword
+# completion and checked formatting. A lexer, not a parser: it never
+# reports syntax errors.
+[contributes.languages.providers]
+analysis = "sorite.sql/analysis"
+
+[[contributes.settings]]
+id = "dialect"
+title = "SQL dialect"
+description = "How SQL files are read: quoting, comments, parameters, batch separators and keywords. Generic SQL reports only what every dialect agrees on."
+scopes = ["workspace", "language"]
+value = { enum = { default = "generic", values = ["generic", "postgresql", "sqlserver", "sqlite", "mysql"] } }

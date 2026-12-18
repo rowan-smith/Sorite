@@ -6,13 +6,15 @@ import type { DiffBlock } from "../editor/reconcile";
 export type Prompt =
   | { kind: "close"; doc: string; path: string }
   | { kind: "reload"; doc: string; path: string }
-  | { kind: "switch"; paths: string[]; recent: number | null }
+  | { kind: "switch"; paths: string[]; recent: number | null; file?: boolean }
   | { kind: "quit"; paths: string[]; unconfirmed: boolean }
   | { kind: "saveAs"; path: string }
   | { kind: "create"; dir: string; folder: boolean }
   | { kind: "rename"; path: string; name: string }
+  | { kind: "moveTo"; path: string; copy: boolean }
   | { kind: "delete"; path: string; unsaved: string | null }
   | { kind: "goToLine" }
+  | { kind: "compareRevision"; path: string }
   | { kind: "aiInstruction"; doc: string };
 
 export interface PromptActions {
@@ -24,9 +26,11 @@ export interface PromptActions {
   quitWithoutSaving(): void;
   saveAs(path: string): void;
   goToLine(text: string): void;
+  compareRevision(revision: string): void;
   editSelection(instruction: string): void;
   create(name: string): void;
   rename(name: string): void;
+  moveTo(target: string): void;
   delete(discard: boolean): void;
 }
 
@@ -77,8 +81,8 @@ export function PromptBanner({ prompt, cancel, actions }: { prompt: Prompt; canc
     case "switch":
       return (
         <div className="banner" role="alertdialog" aria-label="Unsaved changes">
-          Unsaved changes in {prompt.paths.join(", ")}. Save them first, or discard them to open another folder.{" "}
-          <button type="button" onClick={actions.switchDiscarding}>Discard and open another folder</button> {cancelButton}
+          Unsaved changes in {prompt.paths.join(", ")}. Save them first, or discard them to open another {prompt.file ? "workspace" : "folder"}.{" "}
+          <button type="button" onClick={actions.switchDiscarding}>Discard and open another {prompt.file ? "workspace" : "folder"}</button> {cancelButton}
         </div>
       );
     case "quit":
@@ -97,6 +101,8 @@ export function PromptBanner({ prompt, cancel, actions }: { prompt: Prompt; canc
       );
     case "goToLine":
       return <NameForm label="Go to line (line or line:column)" initial="" submit={actions.goToLine} button="Go" cancel={cancelButton} />;
+    case "compareRevision":
+      return <NameForm label={`Compare ${prompt.path} on disk with revision (branch, tag or commit)`} initial="HEAD" submit={actions.compareRevision} button="Compare" cancel={cancelButton} />;
     case "aiInstruction":
       return <NameForm label="Change the selection with AI (instruction)" initial="" submit={actions.editSelection} button="Preview…" cancel={cancelButton} />;
     case "create":
@@ -111,6 +117,16 @@ export function PromptBanner({ prompt, cancel, actions }: { prompt: Prompt; canc
       );
     case "rename":
       return <NameForm label={`Rename ${prompt.path}`} initial={prompt.name} submit={actions.rename} button="Rename" cancel={cancelButton} />;
+    case "moveTo":
+      return (
+        <NameForm
+          label={`${prompt.copy ? "Copy" : "Move"} ${prompt.path} to`}
+          initial={prompt.path}
+          submit={actions.moveTo}
+          button={prompt.copy ? "Copy" : "Move"}
+          cancel={cancelButton}
+        />
+      );
     case "delete":
       return (
         <div className="banner" role="alertdialog" aria-label="Delete">

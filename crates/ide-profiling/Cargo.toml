@@ -1,0 +1,20 @@
+[package]
+name = "ide-profiling"
+description = "CPU profiles and benchmark results in established formats (folded stacks, Chrome .cpuprofile, speedscope, Java Flight Recorder JSON, perf script; Google Benchmark, pytest-benchmark, Criterion): bounded readers, one call-tree model, hotspots, flame-graph layout and comparisons that refuse unequal inputs. UI-free; never runs anything."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Chrome, speedscope and benchmark reports are JSON; already in the tree.
+serde.workspace = true
+serde_json.workspace = true
+# Rust symbols in `perf script` output (perf may not demangle Rust's v0
+# scheme); already in the tree through ide-artifacts-native.
+rustc-demangle.workspace = true
+
+[lints]
+workspace = true

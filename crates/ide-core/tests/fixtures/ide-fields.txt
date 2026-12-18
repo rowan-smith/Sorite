@@ -1,0 +1,137 @@
+# Fields of `Ide` (PF-006). A new feature is a subsystem (ADR 0054):
+# add a field here only with a reason in the same change.
+invalidations
+access
+paths
+settings
+associations
+profiles
+profile
+base_languages
+languages
+providers
+server_overrides
+projects
+stale_projects
+discovery
+providers_generation
+snapshot_limits
+settings_contributions
+capability_states
+extensions
+themes
+theme
+# Subsystem: pattern and computed editor decorations with their checkpoint
+# caches (EM-005A, ADR 0073).
+decorations
+commands
+trust
+roots
+next_root
+definition
+roots_generation
+root_requests
+documents
+next_document
+services
+reported_failures
+semantic
+tasks
+terminals
+debug
+prediction
+exclusions
+watch
+vcs
+tools
+managed
+symbols
+history
+resources
+# Subsystem: proposals waiting for review and change journals (PF-008, ADR 0058).
+proposals
+# Subsystem: capability registry, per-caller limits and query calls (PF-009, ADR 0051).
+capabilities
+# Kernel-owned AI session (PF-015, ADR 0056): every AI run in one state machine.
+# It acts through the core's checked interfaces (capabilities, proposals,
+# the access check), so it is lent the whole core by `Ide::with_ai`.
+ai
+# Registry: views, activities, status items and settings sections (PF-010, ADR 0051).
+# Read-only data the frontends lay out; no background work, so not a subsystem.
+presentation
+# Subsystem: output channels, notices and language-server logs (PF-011).
+output
+# Store: notifications with actions, targets and operation progress (NF-R8,
+# unified UI U13). Data only, no worker; operations are synced by the root.
+notifications
+# Subsystem: run and debug configurations, their files, selection and
+# secrets (Phase 3 018).
+run_configs
+# Subsystem: breakpoints kept per workspace, their options, function
+# breakpoints and exception filters (Phase 3 019).
+breakpoints
+# Subsystem: test trees, results with bounded history and test runs
+# (Phase 3 026).
+test_explorer
+# Subsystem: coverage runs, imported reports, editor marks and run
+# comparison (Phase 3 027).
+coverage
+# Subsystem: dependency graphs read from manifests and lockfiles, resolutions
+# by the ecosystem's tool, analysis and navigation spots (Phase 3 028).
+dependencies
+# Subsystem: the resource monitor's sampler, last sample and visibility
+# (Phase 3 030); attribution reads the other owners' records.
+resource_monitor
+# Subsystem: profile captures and benchmark runs kept for the session,
+# imports, exports and comparisons (Phase 3 031).
+profiling
+# Subsystem: the HTTP client's environment provider registry, selected
+# environment, requests in flight and session history (Phase 3 034).
+http
+# Subsystem: documentation pages fetched from the web on request
+# (Phase 3 034).
+documentation
+# Subsystem: recent projects shared by every window (035)
+recent
+# Subsystem: project template providers for new projects (035)
+scaffolds
+# Subsystem: appearance selection, built-in icon packs, overrides, the key
+# interner and classification rules (NF-R13, ADR 0065).
+appearance
+waker
+syntax
+supporting
+# Kernel: execution targets of the root folders (PF-006A, ADR 0057).
+targets
+pending_events
+background
+jobs
+resave
+permission_epoch
+workspace_epoch
+next_tag
+notices
+editorconfigs
+selections
+tool_selections
+saved_overrides
+requirements
+max_document_bytes
+journal
+next_untitled
+recovery
+search
+keymap
+agent_scans
+# Subsystem: compiled artifact inspection, its provider registry, open
+# artifacts, read-only virtual documents and cache (Phase 3 021).
+artifacts
+# Subsystem: the shared credential service, the operating system store
+# behind a worker thread with deadlines (Phase 3 036)
+credentials
+# Subsystem: hosted Git services (pull and merge requests) above the VCS
+# providers (Phase 3 037)
+hosting
+# Subsystem: in-process language analysers, their workers, stamps and
+# per-document results (ADR 0095).
+analysis

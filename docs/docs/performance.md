@@ -6,6 +6,12 @@ title: Performance baseline
 
 These are the first measured numbers for the MVP. They are a baseline for regressions, not a benchmark against other editors. Methods are in [benchmarking](./development/benchmarking.md).
 
+:::note[Names as recorded]
+
+These measurements were taken before the 2026-12-17 rename and keep the names of the time: `axiom` is today's `sorite` executable, `axiom-perf` is `sorite-perf`, and `AXIOM_DEBUG_REPAINT` is `SORITE_DEBUG_REPAINT`.
+
+:::
+
 :::warning[Read the environment before the numbers]
 
 All measurements ran on a 4-vCPU cloud VM with **no GPU**: the window was rendered by Mesa's software rasterizer (llvmpipe) under Xvfb. Software rendering adds memory and CPU that a GPU driver would not, and frame *presentation* latency was not measured. Results on desktop hardware will differ and still need to be collected.

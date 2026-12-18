@@ -23,6 +23,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TIERS_FILE = Path(__file__).with_name("test-tiers.toml")
+# Packages whose tests scan every crate's sources (`ide-toolchains`
+# `path_lookups`: no PATH lookups outside the toolchain service). They run
+# whenever any Rust package is tested, since a change anywhere can break them.
+REPOSITORY_SCANS = {"ide-toolchains"}
 
 # Paths that change nothing that is built or tested.
 INERT_PREFIXES = ("next-impl/", ".skills/")
@@ -35,6 +39,14 @@ ZERO_SHA = "0" * 40
 # anything below it also re-validates the candidate.
 WEB_PREFIX = "apps/desktop-web/"
 WEB_CORE_DEPENDENCY = "ide-core"
+# Test data generated from Rust rules outside the candidate that its page
+# tests read (NF-028: indentation, folding and sticky-scroll vectors).
+WEB_SHARED_DATA = ("crates/ide-workbench/tests/data/",)
+# The isolated preview host (NF-021): its own Cargo package outside the
+# workspace (it links the browser engine the workbench must not), built
+# on the patched Wry of the WebView candidate and the preview channel.
+PREVIEW_HOST_PREFIXES = ("apps/preview-host/", "apps/desktop-web/vendor/wry/")
+PREVIEW_CHANNEL = "ide-preview-channel"
 
 TIERS = ("none", "fast", "main", "deep", "extended")
 
@@ -141,25 +153,141 @@ def load_tiers(packages: dict, path: Path = TIERS_FILE) -> dict:
 # --- planning ----------------------------------------------------------------
 
 
-def classify(paths: list[str], packages: dict) -> dict:
-    """Map changed paths to affected packages and flags. Unknown paths widen to all."""
+# Shared files whose change can be traced to particular packages by comparing
+# the two versions (see `narrowed_owners`). Without both versions they still
+# select everything.
+NARROWABLE_FILES = ("Cargo.lock", "tools/ci/test-tiers.toml")
+
+
+def _lock_key(entry: dict) -> tuple:
+    return (entry["name"], entry.get("version", ""), entry.get("source", ""))
+
+
+def lock_affected_members(base_text: str, head_text: str, packages: dict) -> set:
+    """Workspace packages whose resolved dependency graph differs between two Cargo.lock files.
+
+    An entry counts as changed when it was added, removed, or its checksum or
+    dependency list differs. Every lock entry that reaches a changed entry,
+    in either version, is affected; the result is the workspace members
+    among them (entries without a source)."""
+    graphs = []
+    entries = []
+    for text in (base_text, head_text):
+        lock = tomllib.loads(text)
+        found = {}
+        for entry in lock.get("package", []):
+            found[_lock_key(entry)] = (entry.get("checksum", ""), tuple(sorted(entry.get("dependencies", []))))
+        entries.append(found)
+        by_name = {}
+        for key in found:
+            by_name.setdefault(key[0], []).append(key)
+        # Edges dependency -> dependant. A dependency string is "name",
+        # "name version" or "name version (source)".
+        reverse = {}
+        for key, (_, deps) in found.items():
+            for dep in deps:
+                parts = dep.split(" ", 2)
+                candidates = by_name.get(parts[0], [])
+                if len(parts) > 1:
+                    candidates = [c for c in candidates if c[1] == parts[1]]
+                for target in candidates:
+                    reverse.setdefault(target, set()).add(key)
+        graphs.append(reverse)
+    base, head = entries
+    changed = {key for key in set(base) | set(head) if base.get(key) != head.get(key)}
+    affected = set(changed)
+    queue = list(changed)
+    while queue:
+        key = queue.pop()
+        for reverse in graphs:
+            for dependant in reverse.get(key, ()):
+                if dependant not in affected:
+                    affected.add(dependant)
+                    queue.append(dependant)
+    return {key[0] for key in affected if not key[2] and key[0] in packages}
+
+
+def tier_affected_packages(base_text: str, head_text: str) -> set | None:
+    """Packages whose test classification differs between two test-tiers.toml files.
+
+    None when anything other than the [fast] and [deep] tables changed."""
+    base, head = tomllib.loads(base_text), tomllib.loads(head_text)
+    if {k: v for k, v in base.items() if k not in ("fast", "deep")} != {
+        k: v for k, v in head.items() if k not in ("fast", "deep")
+    }:
+        return None
+    result = set()
+    for tier in ("fast", "deep"):
+        old, new = base.get(tier, {}), head.get(tier, {})
+        for name in set(old) | set(new):
+            if sorted(old.get(name, [])) != sorted(new.get(name, [])):
+                result.add(name)
+    return result
+
+
+def narrowed_owners(path: str, read, packages: dict) -> set | None:
+    """Packages affected by a change to a NARROWABLE_FILES path, or None for all.
+
+    `read(path, side)` returns the file's text at "base" or "head", or None
+    when that version is unavailable (for example the file is new)."""
+    if read is None:
+        return None
+    base_text, head_text = read(path, "base"), read(path, "head")
+    if base_text is None or head_text is None:
+        return None
+    try:
+        if path == "Cargo.lock":
+            return lock_affected_members(base_text, head_text, packages)
+        found = tier_affected_packages(base_text, head_text)
+    except (tomllib.TOMLDecodeError, KeyError, TypeError):
+        return None
+    if found is None or not found <= set(packages):
+        return None
+    return found
+
+
+def _is_plan_test(path: str) -> bool:
+    """Unit tests of the CI tooling (tools/ci/test_*.py), which the Plan job runs."""
+    folder, _, name = path.rpartition("/")
+    return folder == "tools/ci" and name.startswith("test_") and name.endswith(".py")
+
+
+def classify(paths: list[str], packages: dict, read=None) -> dict:
+    """Map changed paths to affected packages and flags. Unknown paths widen to all.
+
+    With `read` (see `narrowed_owners`), a change to Cargo.lock or the test
+    tier table selects only the packages it affects."""
     owners = sorted(((pkg["dir"] + "/", name) for name, pkg in packages.items()), reverse=True)
     changed = set()
     everything = False
     docs = False
     dependencies = False
     web = False
+    preview_host = False
     for path in paths:
-        if path.startswith("docs/"):
+        if path.startswith(("docs/", "tools/docs/")):
             docs = True
             continue
+        if path.startswith(PREVIEW_HOST_PREFIXES):
+            preview_host = True
+        if path.startswith(WEB_SHARED_DATA):
+            web = True
         if path.startswith(WEB_PREFIX):
             web = True
             continue
+        if path.startswith(PREVIEW_HOST_PREFIXES):
+            continue
         if path in INERT_FILES or path.startswith(INERT_PREFIXES):
             continue
+        if _is_plan_test(path):
+            continue  # The Plan job runs these itself; no Rust job depends on them.
         if path in DEPENDENCY_FILES:
             dependencies = True
+        if path in NARROWABLE_FILES:
+            found = narrowed_owners(path, read, packages)
+            if found is not None:
+                changed |= found
+                continue
         owner = next((name for prefix, name in owners if path.startswith(prefix)), None)
         if owner is not None:
             changed.add(owner)
@@ -171,11 +299,13 @@ def classify(paths: list[str], packages: dict) -> dict:
             everything = True
     affected = set(packages) if everything else dependants(packages, changed)
     web = web or everything or WEB_CORE_DEPENDENCY in affected
+    preview_host = preview_host or everything or PREVIEW_CHANNEL in affected
     return {
         "packages": affected,
         "docs": docs or everything,
         "dependencies": dependencies or everything,
         "web": web,
+        "preview_host": preview_host,
     }
 
 
@@ -187,6 +317,7 @@ def plan(
     requested_tier: str | None = None,
     changed: list[str] | None = None,
     packages: dict | None = None,
+    read=None,
 ) -> dict:
     """Decide what to run. `changed=None` means the changed files are unknown."""
     packages = packages if packages is not None else load_workspace()
@@ -215,29 +346,99 @@ def plan(
 
     whole = tier == "extended" or (event == "workflow_dispatch") or changed is None
     if whole:
-        scope = {"packages": set(packages), "docs": True, "dependencies": True, "web": True}
+        scope = {"packages": set(packages), "docs": True, "dependencies": True, "web": True,
+                 "preview_host": True}
         if changed is None and not reason.endswith("run"):
             reason += "; changed files unknown, testing everything"
     else:
-        scope = classify(changed, packages)
+        scope = classify(changed, packages, read)
+        if scope["packages"]:
+            scope["packages"] |= REPOSITORY_SCANS & set(packages)
 
     selected = sorted(scope["packages"]) if tier != "none" else []
     rust = bool(selected)
-    return {
+    result = {
         "tier": tier,
         "reason": reason,
         "rust": rust,
         "packages": " ".join(selected),
-        "desktop_smoke": rust and tier in ("main", "deep", "extended") and "axiom-desktop" in selected,
+        "desktop_smoke": rust and tier in ("main", "deep", "extended") and "sorite-desktop" in selected,
         "other_os": rust and tier in ("deep", "extended"),
         "other_os_tests": rust and tier == "extended",
+        # Clippy on Windows and macOS for every Rust change, whatever the
+        # tier (ADR 0064): code behind platform conditions is only linted
+        # there. Changes to lint tables, the unsafe register, CI tooling
+        # or workflows count as Rust changes (they select every package).
+        "platform_lint": rust,
         "real_toolchains": tier == "extended",
         # The advisory database changes over time, so ready PRs always audit.
         "dependencies": tier in ("deep", "extended") or (tier != "none" and scope["dependencies"]),
         # Pull requests and main build documentation in the docs workflows.
         "docs": tier in ("fast", "extended") and scope["docs"],
         "web": tier != "none" and scope["web"],
+        "preview_host": tier != "none" and scope["preview_host"],
     }
+    result["required_jobs"] = required_jobs(result)
+    return result
+
+
+# Job names as they appear in a run (matrix legs expanded). test_selection
+# checks them against .github/workflows/ci.yml.
+OTHER_OS = ("macos-latest", "windows-latest")
+DOTNET_SDKS = ("10.0", "11.0")
+# The legs of the real-toolchain job (matrix `slice` values in ci.yml).
+REAL_TOOLCHAIN_SLICES = (
+    "fuzz", "core", "python", "java", "javascript", "cpp", "tests-coverage",
+    "dependencies-packages", "profiling", "debug-acceptance", "webview-acceptance",
+)
+
+
+def required_jobs(flags: dict) -> list[str]:
+    """Every job (and matrix leg) the plan selected: `CI result` fails when
+    one of them did not run and pass, so a skipped job never counts as
+    success where it applied."""
+    jobs = ["Unsafe boundary check"]
+    if flags["rust"]:
+        jobs.append("Rust (Linux)")
+    if flags["other_os"] or flags["platform_lint"]:
+        jobs += [f"Rust ({os})" for os in OTHER_OS]
+    if flags["real_toolchains"]:
+        jobs += [f"Real toolchains ({leg})" for leg in REAL_TOOLCHAIN_SLICES]
+        jobs += [f".NET SDK {sdk} (opt-in tests)" for sdk in DOTNET_SDKS]
+    if flags["dependencies"]:
+        jobs.append("Licences and advisories")
+    if flags["docs"]:
+        jobs.append("Documentation build")
+    if flags["web"]:
+        jobs.append("WebView candidate (Linux)")
+        if flags["other_os"]:
+            jobs += [f"WebView candidate ({os})" for os in OTHER_OS]
+    if flags.get("preview_host"):
+        jobs.append("Preview host (Linux)")
+    return jobs
+
+
+def git_reader(base: str, head: str):
+    """A `read(path, side)` for `classify` that reads files from two commits."""
+    # changed_files diffs base...head, so the old side is the merge base.
+    try:
+        base = subprocess.run(
+            ["git", "merge-base", base, head], cwd=ROOT, check=True, capture_output=True, text=True,
+        ).stdout.strip()
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return None
+    revs = {"base": base, "head": head}
+
+    def read(path: str, side: str) -> str | None:
+        try:
+            return subprocess.run(
+                ["git", "show", f"{revs[side]}:{path}"],
+                cwd=ROOT, check=True, capture_output=True, text=True,
+            ).stdout
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            return None
+
+    return read
 
 
 def changed_files(base: str, head: str) -> list[str] | None:
@@ -293,7 +494,12 @@ def test_commands(tier: str, selected: list[str], packages: dict | None = None) 
 def write_outputs(result: dict, path: str) -> None:
     with open(path, "a", encoding="utf-8") as out:
         for key, value in result.items():
-            text = str(value).lower() if isinstance(value, bool) else str(value)
+            if isinstance(value, bool):
+                text = str(value).lower()
+            elif isinstance(value, list):
+                text = json.dumps(value)
+            else:
+                text = str(value)
             out.write(f"{key}={text}\n")
 
 
@@ -324,7 +530,10 @@ def main(argv: list[str]) -> int:
         if args.command == "plan":
             load_tiers(load_workspace())
             changed = args.changed if args.changed is not None else changed_files(args.base, args.head)
-            result = plan(args.event, args.ref, args.draft, args.fork, args.tier or None, changed)
+            # Compare the old and new versions of shared files only for a
+            # real range; --changed lists have no versions to compare.
+            read = git_reader(args.base, args.head) if args.changed is None and changed is not None else None
+            result = plan(args.event, args.ref, args.draft, args.fork, args.tier or None, changed, read=read)
             print(json.dumps(result, indent=2))
             if args.github_output:
                 write_outputs(result, args.github_output)

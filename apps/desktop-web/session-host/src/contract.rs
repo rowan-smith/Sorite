@@ -53,6 +53,16 @@ pub struct DocArgs {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MarkdownLinkArgs {
+    pub generation: String,
+    pub doc: String,
+    /// The link destination as written (`file.md#anchor`, `#anchor`).
+    pub dest: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CloseArgs {
     pub generation: String,
     pub doc: String,
@@ -143,6 +153,9 @@ pub struct ExecuteArgs {
     pub id: String,
     /// The active view's document, for commands that act on one.
     pub doc: Option<String>,
+    /// Where it was invoked (selection, Explorer); absent means neither.
+    #[serde(default)]
+    pub invocation: Option<crate::commands::WireInvocation>,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -242,6 +255,15 @@ pub struct ThemeArgs {
     pub id: String,
 }
 
+/// Change how an inspection rule is shown (saved to settings.toml).
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InspectionArgs {
+    pub generation: String,
+    pub action: crate::diagnostics::WireInspectionAction,
+}
+
 /// Decorations for zero-based lines `[fromLine, toLine)` (at most 1000).
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Deserialize)]
@@ -261,6 +283,49 @@ pub struct BreakpointArgs {
     pub generation: String,
     pub doc: String,
     pub line: u32,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsRepoArgs {
+    pub generation: String,
+    /// A repository id from `vcs_state`.
+    pub id: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsCompareArgs {
+    pub generation: String,
+    /// Workspace-relative file.
+    pub path: String,
+    pub left: crate::vcs_diff::WireDiffSide,
+    pub right: crate::vcs_diff::WireDiffSide,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsComparisonArgs {
+    pub generation: String,
+    /// From `vcs_compare`.
+    pub id: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsApplyArgs {
+    pub generation: String,
+    /// Workspace-relative file.
+    pub path: String,
+    /// A provider action id from `vcs_file_offer` (`git.stage`).
+    pub action: String,
+    /// With `selection`: the comparison the lines were chosen in.
+    pub comparison: Option<String>,
+    pub selection: Option<crate::vcs_diff::WireSelection>,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -309,6 +374,23 @@ pub struct QuickOpenArgs {
     pub generation: String,
     pub query: String,
     pub limit: usize,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SymbolQueryArgs {
+    pub generation: String,
+    pub query: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpenSymbolArgs {
+    pub generation: String,
+    pub query_generation: u32,
+    pub index: usize,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -379,6 +461,94 @@ pub struct SelectToolchainArgs {
     pub generation: String,
     pub project: String,
     pub index: Option<usize>,
+}
+
+/// Choose the installation of a tool for a project: `index` into the
+/// requirement's `candidates`, with the `executable` the page saw there
+/// (a stale list is refused); no index forgets the choice.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolchainSelectArgs {
+    pub generation: String,
+    pub project: String,
+    pub tool: String,
+    pub index: Option<usize>,
+    pub executable: Option<String>,
+}
+
+/// Set the user's override for `tool` (the host asks for the path with
+/// its own file picker) or, with `clear`, remove the one set from the
+/// Development Environment view.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolchainOverrideArgs {
+    pub generation: String,
+    pub tool: String,
+    pub clear: bool,
+}
+
+/// The environment a task of `project` (none: a custom task) would get.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolchainEnvironmentArgs {
+    pub generation: String,
+    pub project: Option<String>,
+}
+
+/// A catalogued tool, at `version` (newest when absent).
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolchainPlanArgs {
+    pub generation: String,
+    pub tool: String,
+    pub version: Option<String>,
+}
+
+/// Install or repair a catalogued tool; the host confirms natively
+/// (naming the download host) unless consent for its source was
+/// remembered. `remember`: do not ask again for this source.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolchainInstallArgs {
+    pub generation: String,
+    pub tool: String,
+    pub version: Option<String>,
+    pub repair: bool,
+    pub remember: bool,
+}
+
+/// Remove a managed installation; the host confirms natively.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolchainRemoveArgs {
+    pub generation: String,
+    /// The installation's folder as listed.
+    pub folder: String,
+}
+
+/// Small changes to managed installations.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum WireManagedAction {
+    /// Stop a running job (downloads resume next time).
+    Cancel { job: u64 },
+    /// Forget remembered consent for a source.
+    ForgetSource { source: String },
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolchainManageArgs {
+    pub generation: String,
+    pub action: WireManagedAction,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -587,4 +757,239 @@ pub struct ExtensionToggleArgs {
     pub generation: String,
     pub id: String,
     pub enabled: bool,
+}
+
+/// A declarative view's data (`view_data_request`).
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ViewDataArgs {
+    pub generation: String,
+    pub view: String,
+    /// The cursor of a later page.
+    pub page: Option<String>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ViewArgs {
+    pub generation: String,
+    pub view: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryPathArgs {
+    pub generation: String,
+    /// Workspace-relative file.
+    pub path: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryEnabledArgs {
+    pub generation: String,
+    /// A workspace folder: "" for a single folder, else its label.
+    pub folder: String,
+    pub enabled: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryIdArgs {
+    pub generation: String,
+    pub id: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryRestoreArgs {
+    pub generation: String,
+    pub path: String,
+    pub id: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryFolderArgs {
+    pub generation: String,
+    pub folder: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileOperationArgs {
+    pub generation: String,
+    /// Shown in the list of recent operations ("Move 3 items", ...).
+    pub title: String,
+    pub ops: Vec<crate::history::WireResourceOp>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileOperationIdArgs {
+    pub generation: String,
+    pub id: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsChoicesStartArgs {
+    pub generation: String,
+    pub target: crate::vcs_ops::WireOperationTarget,
+    /// A parameter's source (`git.branches`).
+    pub source: String,
+    /// Arguments entered so far (a plan's items depend on them).
+    pub args: std::collections::BTreeMap<String, String>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsChoicesArgs {
+    pub generation: String,
+    pub id: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsPlanArgs {
+    pub generation: String,
+    pub target: crate::vcs_ops::WireOperationTarget,
+    /// An operation id from `vcs_operations` (`git.commit`).
+    pub operation: String,
+    pub args: std::collections::BTreeMap<String, String>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsRunArgs {
+    pub generation: String,
+    /// A plan id from `vcs_plan_operation`.
+    pub plan: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsCancelRunArgs {
+    pub generation: String,
+    pub run: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsOpenHistoryArgs {
+    pub generation: String,
+    /// A repository id from `vcs_state` (its whole history), or
+    pub repository: Option<String>,
+    /// a workspace-relative file or folder.
+    pub path: Option<String>,
+    pub is_dir: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsHistoryArgs {
+    pub generation: String,
+    /// From `vcs_open_history`.
+    pub id: String,
+    /// The first revision wanted (the page keeps what it has).
+    pub from: u32,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsHistoryIdArgs {
+    pub generation: String,
+    pub id: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsHistoryFilterArgs {
+    pub generation: String,
+    pub id: String,
+    pub filter: crate::vcs_history::WireVcsHistoryFilter,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsRevisionArgs {
+    pub generation: String,
+    /// A repository id from `vcs_state`.
+    pub repository: String,
+    pub revision: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsRevisionChangeArgs {
+    pub generation: String,
+    pub repository: String,
+    pub revision: String,
+    /// Index into the details' `changes`.
+    pub index: u32,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsAnnotateArgs {
+    pub generation: String,
+    pub doc: String,
+    pub on: bool,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsAnnotateRevisionArgs {
+    pub generation: String,
+    /// Workspace-relative file.
+    pub path: String,
+    pub revision: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsMergeTakeArgs {
+    pub generation: String,
+    /// Workspace-relative file.
+    pub path: String,
+    /// Index of the block in the latest `vcs_merge` reply.
+    pub block: u32,
+    /// `ours`, `theirs`, `both` or `base`.
+    pub take: String,
+    /// The `revision` of that reply.
+    pub revision: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcsOpenFolderArgs {
+    pub generation: String,
+    /// Workspace-relative path the operations were for.
+    pub path: String,
+    /// The `external` folder of an inspection item.
+    pub folder: String,
 }

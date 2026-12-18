@@ -1,0 +1,967 @@
+//! Language provider contracts.
+//!
+//! A *provider* is trusted code compiled into the IDE that answers one kind
+//! of language question: where projects are, which toolchain is installed,
+//! which language server gives semantics, which tasks a project offers and
+//! how to launch a debugger. Extension manifests are data: a language
+//! contribution names providers by [`ProviderId`], and the host resolves
+//! those names against its registry. A manifest can never name an
+//! executable or load code.
+//!
+//! Every method is synchronous and UI-free. Hosts call them from background
+//! workers with a [`CancelToken`], over a bounded [`WorkspaceSnapshot`], and
+//! treat [`ProviderError::Unsupported`] as an explicit "not available".
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use crate::capability::CapabilitySet;
+use crate::language::LanguageId;
+use crate::predict::{PredictInput, PredictResult, Value};
+use crate::server::ServerConfig;
+use crate::snapshot::WorkspaceSnapshot;
+use crate::task::{TaskAction, TaskPlan};
+
+/// Version of the provider contract implemented by this build. A language
+/// contribution declares the version it was written for and is refused if
+/// it is newer.
+/// Version 2 added task actions and output parsers ([`TaskPlan`]);
+/// version 3 added prediction ([`LanguageProvider::predict`]); 3.1 added the
+/// debuggee's environment and working folder to [`DebugConfig`]; 3.2 added
+/// adapters that are servers ([`AdapterTransport`]) and their child
+/// sessions; 3.3 added the tests role ([`ProviderRole::Tests`],
+/// [`crate::testing`]) and module debugging; 3.4 added coverage runs
+/// ([`LanguageProvider::coverage`], [`crate::testing::CoverageSetup`]); 3.5
+/// added the dependencies role ([`ProviderRole::Dependencies`],
+/// [`crate::dependencies`], with package details in
+/// [`crate::dependencies::PackageInfo`]); 3.6 added package operations
+/// ([`LanguageProvider::plan_package`], [`crate::packages`]); 3.7 added
+/// incomplete audits and unavailability markers to package operations; 3.8
+/// added profiling ([`ProviderRole::Profiling`],
+/// [`LanguageProvider::profile`], [`crate::profiling`]); 3.9 added capture
+/// conversion ([`crate::profiling::ProfilePlan::convert`]) and frame
+/// locations ([`LanguageProvider::locate_profile_frames`]); 3.10 added
+/// `perf script` captures ([`crate::profiling::CaptureFormat::PerfScript`]);
+/// 3.11 added [`crate::task::OutputParser::merged_output`]; 3.12 added
+/// in-process analysers ([`ProviderRole::Analysis`],
+/// [`LanguageProvider::analyser`], [`crate::analysis`], ADR 0095); 3.13
+/// made analyser formatting return [`crate::analysis::FormatOutcome`]
+/// (complete, partial, unchanged or refused, with bounded skipped
+/// regions). Only compiled-in bundled providers implement the analysis
+/// role, so the changed signature has no implementer outside this
+/// repository. 3.14 added string-literal codecs for embedded languages
+/// ([`ProviderRole::Literals`], [`LanguageProvider::literal_codec`],
+/// [`crate::embedded`], ADR 0096).
+pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
+
+/// The contract a language provider registration names in its
+/// [`ide_contracts::ProviderHeader`] (PF-011).
+pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
+
+/// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
+pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 14);
+
+/// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
+/// `sorite.rust/project`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ProviderId(Arc<str>);
+
+impl ProviderId {
+    /// Parse and validate a qualified provider id.
+    pub fn parse(text: &str) -> Result<Self, ProviderError> {
+        let valid_part = |part: &str| {
+            !part.is_empty()
+                && part.split(['-', '_']).all(|p| {
+                    !p.is_empty()
+                        && p.chars()
+                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+                })
+        };
+        let ok = text.len() <= 128
+            && text.split_once('/').is_some_and(|(owner, local)| {
+                owner.contains('.') && owner.split('.').all(valid_part) && valid_part(local)
+            });
+        if ok {
+            Ok(Self(Arc::from(text)))
+        } else {
+            Err(ProviderError::Invalid(format!(
+                "provider id `{text}` must be `publisher.extension/name` in lowercase"
+            )))
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The `publisher.extension` part.
+    pub fn owner(&self) -> &str {
+        self.0.split_once('/').map_or(&self.0, |(owner, _)| owner)
+    }
+}
+
+impl fmt::Display for ProviderId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// The questions a provider can answer. A language contribution names one
+/// provider per role.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ProviderRole {
+    Project,
+    Toolchain,
+    Semantic,
+    Tasks,
+    Debug,
+    /// Predictive debugging from a paused frame.
+    Prediction,
+    /// AI context and tools (tasks 008 and 019). No methods yet.
+    AiContext,
+    /// Test discovery and runs (Phase 3 026).
+    Tests,
+    /// Dependency graphs from manifests, lockfiles and the ecosystem's
+    /// resolver (Phase 3 028).
+    Dependencies,
+    /// Starting a program under the ecosystem's profiler (Phase 3 031).
+    Profiling,
+    /// In-process diagnostics, outline, folding, completion and
+    /// formatting from text alone (ADR 0095). Trusted bundled providers
+    /// only.
+    Analysis,
+    /// Decoding and encoding the language's string literals, so regions
+    /// of other languages inside them can be found and edited (ADR 0096).
+    Literals,
+}
+
+impl ProviderRole {
+    pub const ALL: [ProviderRole; 12] = [
+        ProviderRole::Project,
+        ProviderRole::Toolchain,
+        ProviderRole::Semantic,
+        ProviderRole::Tasks,
+        ProviderRole::Debug,
+        ProviderRole::Prediction,
+        ProviderRole::AiContext,
+        ProviderRole::Tests,
+        ProviderRole::Dependencies,
+        ProviderRole::Profiling,
+        ProviderRole::Analysis,
+        ProviderRole::Literals,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ProviderRole::Project => "project",
+            ProviderRole::Toolchain => "toolchain",
+            ProviderRole::Semantic => "semantic",
+            ProviderRole::Tasks => "tasks",
+            ProviderRole::Debug => "debug",
+            ProviderRole::Prediction => "prediction",
+            ProviderRole::AiContext => "ai_context",
+            ProviderRole::Tests => "tests",
+            ProviderRole::Dependencies => "dependencies",
+            ProviderRole::Profiling => "profiling",
+            ProviderRole::Analysis => "analysis",
+            ProviderRole::Literals => "literals",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ProviderError {
+    #[error("cancelled")]
+    Cancelled,
+    /// The provider does not offer this capability. Not a failure.
+    #[error("{provider} does not provide {role}")]
+    Unsupported {
+        provider: ProviderId,
+        role: &'static str,
+    },
+    #[error("{0}")]
+    Invalid(String),
+    #[error("{0}")]
+    Failed(String),
+    /// A registration the host's contract version refuses.
+    #[error("{0}")]
+    Contract(ide_contracts::ContractError),
+}
+
+impl ProviderError {
+    pub fn unsupported(provider: &ProviderId, role: ProviderRole) -> Self {
+        Self::Unsupported {
+            provider: provider.clone(),
+            role: role.label(),
+        }
+    }
+}
+
+/// Cooperative cancellation shared between the host and a provider call.
+/// The platform's shared token ([`ide_contracts::CancelToken`]); converting
+/// either way shares the same flag.
+#[derive(Debug, Clone, Default)]
+pub struct CancelToken(ide_contracts::CancelToken);
+
+impl CancelToken {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.0.cancel();
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.is_cancelled()
+    }
+
+    /// `Err(Cancelled)` once cancelled, for use with `?`.
+    pub fn check(&self) -> Result<(), ProviderError> {
+        if self.is_cancelled() {
+            Err(ProviderError::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl From<ide_contracts::CancelToken> for CancelToken {
+    fn from(token: ide_contracts::CancelToken) -> Self {
+        Self(token)
+    }
+}
+
+impl From<CancelToken> for ide_contracts::CancelToken {
+    fn from(token: CancelToken) -> Self {
+        token.0
+    }
+}
+
+/// A file name that marks a project root. `Suffix(".csproj")` matches any
+/// file ending in that suffix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootMarker {
+    File(&'static str),
+    Suffix(&'static str),
+}
+
+impl RootMarker {
+    pub fn matches(self, file_name: &str) -> bool {
+        match self {
+            RootMarker::File(name) => file_name == name,
+            RootMarker::Suffix(suffix) => {
+                file_name.len() > suffix.len() && file_name.ends_with(suffix)
+            }
+        }
+    }
+}
+
+/// A project found in a workspace snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectDescriptor {
+    /// Stable within a workspace: `provider id` + `#` + relative root.
+    pub id: String,
+    pub provider: ProviderId,
+    pub root: PathBuf,
+    pub language: LanguageId,
+    pub targets: Vec<ProjectTarget>,
+    /// The toolchain the user selected for this project (for example a
+    /// Python interpreter), set by the host from saved choices; never
+    /// set by discovery.
+    pub toolchain: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectTarget {
+    pub name: String,
+    pub kind: TargetKind,
+    /// The package that owns the target, when a project has several. For
+    /// .NET, the project file relative to the project root.
+    pub package: Option<String>,
+    /// Target frameworks, as written (for example `net10.0`); empty when
+    /// the ecosystem has none or they could not be read statically.
+    pub frameworks: Vec<String>,
+    /// Names of other targets this one references directly.
+    pub references: Vec<String>,
+    /// Facts that could not be read without evaluating the build (for
+    /// example a conditional property), shown rather than guessed.
+    pub unresolved: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TargetKind {
+    /// A package or project file as a whole.
+    #[default]
+    Package,
+    Solution,
+    Library,
+    Binary,
+    Test,
+    Example,
+}
+
+/// A toolchain the user could select, found without running anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolchainCandidate {
+    pub path: PathBuf,
+    /// e.g. `.venv (Python 3.13.1)` or `python3 on PATH`.
+    pub label: String,
+    /// Why it cannot be used (broken environment), if it cannot.
+    pub problem: Option<String>,
+}
+
+/// What a toolchain query found. Never installs anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolchainStatus {
+    Found {
+        name: String,
+        path: PathBuf,
+        /// `None` when finding the version would mean running a program.
+        version: Option<String>,
+    },
+    Missing {
+        name: String,
+        guidance: String,
+    },
+}
+
+/// Installations the host resolved through the shared toolchain service,
+/// by probe tool id (`cargo`, `dotnet`, `python`, `lldb-dap`): the one to
+/// use first, then the other usable ones. Providers never search `PATH`;
+/// a tool absent here was not found, and the host's toolchain view says
+/// where it looked.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResolvedTools {
+    tools: BTreeMap<String, Vec<ResolvedTool>>,
+}
+
+/// One usable installation of a tool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedTool {
+    pub path: PathBuf,
+    /// For people: version and where it came from, e.g. `3.12.1, pyenv`.
+    pub label: String,
+}
+
+impl ResolvedTools {
+    /// Most installations kept per tool.
+    pub const MAX_PER_TOOL: usize = 32;
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Add an installation of `tool` after those already listed (a path
+    /// listed twice is kept once).
+    pub fn push(&mut self, tool: &str, path: PathBuf, label: impl Into<String>) {
+        let list = self.tools.entry(tool.to_owned()).or_default();
+        if list.len() < Self::MAX_PER_TOOL && !list.iter().any(|t| t.path == path) {
+            list.push(ResolvedTool {
+                path,
+                label: label.into(),
+            });
+        }
+    }
+
+    /// Put `path` first for `tool` (the project's resolved choice).
+    pub fn prefer(&mut self, tool: &str, path: PathBuf, label: impl Into<String>) {
+        let list = self.tools.entry(tool.to_owned()).or_default();
+        list.retain(|t| t.path != path);
+        list.insert(
+            0,
+            ResolvedTool {
+                path,
+                label: label.into(),
+            },
+        );
+        list.truncate(Self::MAX_PER_TOOL);
+    }
+
+    /// The installation to use for `tool`.
+    pub fn get(&self, tool: &str) -> Option<&Path> {
+        self.all(tool).first().map(|t| t.path.as_path())
+    }
+
+    /// Every usable installation of `tool`, the one to use first.
+    pub fn all(&self, tool: &str) -> &[ResolvedTool] {
+        self.tools.get(tool).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tools.is_empty()
+    }
+}
+
+/// Inputs to toolchain discovery: the project, and the installations the
+/// host resolved for its ecosystem.
+#[derive(Debug, Clone)]
+pub struct ToolchainRequest {
+    pub project: Option<ProjectDescriptor>,
+    pub tools: ResolvedTools,
+}
+
+/// Semantic service configuration offered by a provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SemanticConfig {
+    pub server: ServerConfig,
+    pub capabilities: CapabilitySet,
+}
+
+/// A task a project offers, before it is resolved to a command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskDescriptor {
+    /// Stable within the project, e.g. `build` or `test:unit`.
+    pub id: String,
+    pub label: String,
+    pub provider: ProviderId,
+    /// [`ProjectDescriptor::id`].
+    pub project: String,
+    /// A target within the project, when the provider knows targets.
+    pub target: Option<String>,
+    pub action: TaskAction,
+}
+
+/// A typed command: program and arguments are never joined into a shell
+/// string.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invocation {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+    pub env: BTreeMap<String, String>,
+}
+
+/// A debug configuration as the user or a provider describes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DebugConfig {
+    pub name: String,
+    pub project: Option<String>,
+    pub request: DebugRequest,
+    /// The project's selected toolchain (for example the interpreter that
+    /// runs the program and the adapter).
+    pub toolchain: Option<PathBuf>,
+    /// Installations resolved by the host (the debug adapter, the runtime).
+    pub tools: ResolvedTools,
+    /// Variables the debuggee gets on top of what it inherits (a run
+    /// configuration's, secrets resolved). Contract 3.1: a provider
+    /// passes them to the adapter, or refuses the plan with an error that
+    /// says so; it never drops them.
+    pub env: BTreeMap<String, String>,
+    /// The debuggee's working folder (contract 3.1, same rule); `None`
+    /// keeps the provider's choice.
+    pub cwd: Option<PathBuf>,
+}
+
+impl DebugConfig {
+    /// An attach cannot change a running process's environment or working
+    /// folder: refuse them rather than drop them.
+    pub fn check_attach_options(&self) -> Result<(), ProviderError> {
+        if matches!(self.request, DebugRequest::Attach { .. })
+            && (!self.env.is_empty() || self.cwd.is_some())
+        {
+            return Err(ProviderError::Invalid(
+                "attaching to a running process cannot set its environment variables or working folder".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DebugRequest {
+    Launch { program: PathBuf, args: Vec<String> },
+    Attach { process_id: u32 },
+}
+
+/// What the debugger host will start: an adapter and its typed launch.
+/// Everything adapter-specific is decided here, by the provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchPlan {
+    pub adapter: Invocation,
+    /// `adapterID` sent in the protocol's `initialize`.
+    pub adapter_id: String,
+    pub request: DebugRequest,
+    /// The adapter's own `launch` (or `attach`) arguments.
+    pub arguments: serde_json::Value,
+    pub cwd: PathBuf,
+    /// Listing the paused frame's locals runs no program code with this
+    /// adapter (so the host may list them for prediction without being
+    /// asked). `false` when the adapter may call user code to show a
+    /// value (for example `__repr__` or a property getter).
+    pub locals_without_side_effects: bool,
+    /// How the host reaches the adapter (contract 3.2).
+    pub transport: AdapterTransport,
+}
+
+/// A command the host runs on a language server
+/// (`workspace/executeCommand`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerCommand {
+    pub command: String,
+    pub arguments: Vec<serde_json::Value>,
+}
+
+/// A language server command whose answer fills launch arguments before
+/// the debug session starts: each `(from, to)` copies the value at JSON
+/// pointer `from` in the answer to the member path `to` (such as
+/// `/classPaths`) of [`LaunchPlan::arguments`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerResolve {
+    pub command: ServerCommand,
+    pub copy: Vec<(String, String)>,
+}
+
+/// Bytes a language-server-started adapter wants before any protocol
+/// message: `prefix`, the string at JSON pointer `token` in the start
+/// command's answer, then `suffix` (java-debug's single-use
+/// `JavaDebug-Auth` token). Used only when the answer has that token; the
+/// token is never shown or logged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerHandshake {
+    pub token: String,
+    pub prefix: String,
+    pub suffix: String,
+}
+
+/// How the host reaches a debug adapter (contract 3.2).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum AdapterTransport {
+    /// The adapter speaks on its standard input and output.
+    #[default]
+    Stdio,
+    /// The adapter is a server: started from [`LaunchPlan::adapter`], it
+    /// prints the loopback port it listens on. Each session is one
+    /// connection, and the adapter may ask for child sessions
+    /// (`startDebugging`), which join the same server.
+    Server,
+    /// The adapter lives in `language`'s language server for the project
+    /// (as Java's does in JDT LS): the host keeps that server running for
+    /// the session, runs `resolve` in order, then `start`, whose answer is
+    /// the loopback port to connect to: a number, or an object with `port`
+    /// and optionally a loopback `host` and the `handshake` token.
+    /// [`LaunchPlan::adapter`] is not started.
+    LanguageServer {
+        language: String,
+        resolve: Vec<ServerResolve>,
+        start: ServerCommand,
+        handshake: Option<ServerHandshake>,
+    },
+}
+
+/// Trusted, compiled-in provider code. Methods default to
+/// [`ProviderError::Unsupported`]; a provider overrides those for the roles
+/// it lists in [`LanguageProvider::roles`].
+pub trait LanguageProvider: Send + Sync + fmt::Debug {
+    fn id(&self) -> &ProviderId;
+
+    /// The provider contract version this provider was written for.
+    fn contract(&self) -> ide_contracts::ContractVersion {
+        PROVIDER_CONTRACT
+    }
+
+    /// Who supplies it: compiled in, or declared by an extension's
+    /// manifest (PF-014), which the host treats as untrusted data.
+    fn origin(&self) -> ide_contracts::Origin {
+        ide_contracts::Origin::BuiltIn
+    }
+
+    fn roles(&self) -> &[ProviderRole];
+
+    /// Files that mark a project root, for locating a root without a
+    /// snapshot (for example a file given on the command line).
+    fn root_markers(&self) -> &[RootMarker] {
+        &[]
+    }
+
+    /// Files whose change can change the projects or tasks this provider
+    /// discovers (manifests, lockfiles, solution files). The host watches
+    /// them and runs discovery again when one changes.
+    fn manifest_files(&self) -> &[RootMarker] {
+        &[]
+    }
+
+    /// Commands of this provider's language server that the editor may
+    /// run itself from a code lens. Each must only show locations and take
+    /// `[uri, position, locations, ...]` (the VS Code convention); every
+    /// other server command is shown but never run.
+    fn client_lens_commands(&self) -> &[&'static str] {
+        &[]
+    }
+
+    /// The debug provider can launch one source file of a project as a
+    /// program (an interpreted language), so the host offers the active
+    /// file as a debug target.
+    fn debugs_single_files(&self) -> bool {
+        false
+    }
+
+    /// The toolchain service's tool id (from the probes) that this
+    /// toolchain provider's per-project choice names, such as `python`
+    /// for an interpreter. Lets the host migrate a choice saved before the
+    /// toolchain service (013D) into the service's per-project selection.
+    fn selection_tool(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Variables a task of this tasks provider gets that name the home
+    /// folder of a resolved tool, as `(variable, tool id)`: Java declares
+    /// `("JAVA_HOME", "java")` so Maven and Gradle use the JDK the
+    /// project resolved, not one a global `JAVA_HOME` names. The home is
+    /// the folder above the folder of the tool's executable, with links
+    /// resolved. A variable the task sets itself wins.
+    fn task_home_variables(&self) -> &[(&'static str, &'static str)] {
+        &[]
+    }
+
+    fn discover_projects(
+        &self,
+        _snapshot: &WorkspaceSnapshot,
+        _cancel: &CancelToken,
+    ) -> Result<Vec<ProjectDescriptor>, ProviderError> {
+        Err(ProviderError::unsupported(self.id(), ProviderRole::Project))
+    }
+
+    fn discover_toolchain(
+        &self,
+        _request: &ToolchainRequest,
+        _cancel: &CancelToken,
+    ) -> Result<ToolchainStatus, ProviderError> {
+        Err(ProviderError::unsupported(
+            self.id(),
+            ProviderRole::Toolchain,
+        ))
+    }
+
+    /// Toolchains the user can select for `project`: conventional
+    /// environments and the installations in `tools`. Lists files; runs
+    /// nothing.
+    fn toolchain_candidates(
+        &self,
+        _project: &ProjectDescriptor,
+        _tools: &ResolvedTools,
+    ) -> Vec<ToolchainCandidate> {
+        Vec::new()
+    }
+
+    /// Check a toolchain the user picked and return the path to store.
+    fn validate_toolchain(
+        &self,
+        _project: &ProjectDescriptor,
+        _path: &Path,
+    ) -> Result<PathBuf, ProviderError> {
+        Err(ProviderError::unsupported(
+            self.id(),
+            ProviderRole::Toolchain,
+        ))
+    }
+
+    fn semantic(&self) -> Result<SemanticConfig, ProviderError> {
+        Err(ProviderError::unsupported(
+            self.id(),
+            ProviderRole::Semantic,
+        ))
+    }
+
+    /// Answers to the language server's `workspace/configuration`
+    /// requests for `project` (for example its selected interpreter).
+    fn server_settings(&self, _project: &ProjectDescriptor) -> Option<serde_json::Value> {
+        None
+    }
+
+    fn tasks(&self, _project: &ProjectDescriptor) -> Result<Vec<TaskDescriptor>, ProviderError> {
+        Err(ProviderError::unsupported(self.id(), ProviderRole::Tasks))
+    }
+
+    /// The command for `task` and the parser for its output. The host still
+    /// validates the command before running it.
+    fn resolve_task(
+        &self,
+        _project: &ProjectDescriptor,
+        _task: &TaskDescriptor,
+    ) -> Result<TaskPlan, ProviderError> {
+        Err(ProviderError::unsupported(self.id(), ProviderRole::Tasks))
+    }
+
+    fn debug_plan(&self, _config: &DebugConfig) -> Result<LaunchPlan, ProviderError> {
+        Err(ProviderError::unsupported(self.id(), ProviderRole::Debug))
+    }
+
+    /// Debug a module of the selected interpreter as the program (`-m
+    /// pytest …`), for [`crate::testing::TestDebug::Module`]. The config's
+    /// request names the project root as its program.
+    fn debug_module_plan(
+        &self,
+        _config: &DebugConfig,
+        _module: &str,
+        _args: &[String],
+    ) -> Result<LaunchPlan, ProviderError> {
+        Err(ProviderError::unsupported(self.id(), ProviderRole::Debug))
+    }
+
+    // ---- tests (Phase 3 026) ------------------------------------------------
+
+    /// Files of `project` (the snapshot is of the project root) that may
+    /// hold tests, for static discovery. Lists; reads nothing.
+    fn test_files(
+        &self,
+        _project: &ProjectDescriptor,
+        _snapshot: &WorkspaceSnapshot,
+    ) -> Vec<crate::testing::TestFile> {
+        Vec::new()
+    }
+
+    /// The tests one file declares, from its text alone. Pure: no files,
+    /// no processes. `source.path` is relative to the project root.
+    fn discover_tests(
+        &self,
+        _project: &ProjectDescriptor,
+        _source: &crate::testing::TestSource,
+    ) -> Vec<crate::testing::TestItem> {
+        Vec::new()
+    }
+
+    /// The command for a test listing or run, and the parser for its
+    /// output. The host runs it as a task, with the task's trust checks.
+    fn resolve_tests(
+        &self,
+        _project: &ProjectDescriptor,
+        _request: &crate::testing::TestRequest,
+    ) -> Result<TaskPlan, ProviderError> {
+        Err(ProviderError::unsupported(self.id(), ProviderRole::Tests))
+    }
+
+    /// How a coverage run of `project` uses `folder`, the host's empty
+    /// run folder (contract 3.4). The run itself is
+    /// [`crate::testing::TestRequest::Coverage`] through
+    /// [`LanguageProvider::resolve_tests`]. Refuse with a reason the user
+    /// can act on when the ecosystem's coverage tool cannot be used here.
+    fn coverage(
+        &self,
+        _project: &ProjectDescriptor,
+        _folder: &Path,
+    ) -> Result<crate::testing::CoverageSetup, ProviderError> {
+        Err(ProviderError::unsupported(self.id(), ProviderRole::Tests))
+    }
+
+    // ---- analysis (ADR 0095) --------------------------------------------------
+
+    /// The in-process analyser of a provider with the
+    /// [`ProviderRole::Analysis`] role, built when the host first needs it
+    /// (lazy activation). The host owns the work: its worker, budgets,
+    /// precedence and stale-result removal.
+    fn analyser(&self) -> Option<std::sync::Arc<dyn crate::analysis::Analyser>> {
+        None
+    }
+
+    // ---- embedded languages (ADR 0096) --------------------------------------
+
+    /// The string-literal codec of a provider with the
+    /// [`ProviderRole::Literals`] role.
+    fn literal_codec(&self) -> Option<std::sync::Arc<dyn crate::embedded::LiteralCodec>> {
+        None
+    }
+
+    // ---- profiling (Phase 3 031) -------------------------------------------
+
+    /// How to start what `request` names under the ecosystem's profiler,
+    /// writing a capture into `request.folder` (contract 3.8). Refuse with
+    /// a reason the person can act on when the target is not this
+    /// ecosystem's or its profiler is not available.
+    fn profile(
+        &self,
+        _project: &ProjectDescriptor,
+        _request: &crate::profiling::ProfileRequest,
+    ) -> Result<crate::profiling::ProfilePlan, ProviderError> {
+        Err(ProviderError::unsupported(
+            self.id(),
+            ProviderRole::Profiling,
+        ))
+    }
+
+    /// Where the code of `frames` is, for frames of a capture made with
+    /// this provider's plan that name no file (contract 3.9): one entry
+    /// per frame, `None` when unknown. Only paths inside `project` are
+    /// useful; the host drops any other. Called off the owner thread,
+    /// with at most [`crate::profiling::MAX_LOCATED_FRAMES`] frames.
+    fn locate_profile_frames(
+        &self,
+        _project: &ProjectDescriptor,
+        _request: &crate::profiling::ProfileRequest,
+        frames: &[crate::profiling::FrameQuery],
+    ) -> Vec<Option<crate::profiling::FrameSource>> {
+        vec![None; frames.len()]
+    }
+
+    /// How to debug `selection`.
+    fn debug_tests(
+        &self,
+        _project: &ProjectDescriptor,
+        _selection: &crate::testing::TestSelection,
+    ) -> Result<crate::testing::TestDebug, ProviderError> {
+        Err(ProviderError::unsupported(self.id(), ProviderRole::Tests))
+    }
+
+    // ---- dependencies (Phase 3 028) -------------------------------------------
+
+    /// Manifests and lockfiles of `project` (the snapshot is of the project
+    /// root). Lists; reads nothing.
+    fn dependency_files(
+        &self,
+        _project: &ProjectDescriptor,
+        _snapshot: &WorkspaceSnapshot,
+    ) -> Vec<crate::dependencies::DependencyFile> {
+        Vec::new()
+    }
+
+    /// The graph the files say, with [`crate::dependencies::Facts::Declared`]
+    /// or [`crate::dependencies::Facts::Locked`]. Pure: no files, no
+    /// processes, no network.
+    fn read_dependencies(
+        &self,
+        _project: &ProjectDescriptor,
+        _files: &[crate::dependencies::DependencySource<'_>],
+    ) -> Result<crate::dependencies::DependencyGraph, ProviderError> {
+        Err(ProviderError::unsupported(
+            self.id(),
+            ProviderRole::Dependencies,
+        ))
+    }
+
+    /// The ecosystem tool that prints the graph it resolves. The host runs
+    /// it only on request, in a trusted folder; `folder` is the host's
+    /// private folder for an output file.
+    fn resolve_dependencies(
+        &self,
+        _project: &ProjectDescriptor,
+        _folder: &Path,
+    ) -> Result<crate::dependencies::ResolveCommand, ProviderError> {
+        Err(ProviderError::unsupported(
+            self.id(),
+            ProviderRole::Dependencies,
+        ))
+    }
+
+    /// Read what the resolving tool printed, with
+    /// [`crate::dependencies::Facts::Resolved`]. Pure.
+    fn read_resolved(
+        &self,
+        _project: &ProjectDescriptor,
+        _output: &crate::dependencies::ResolvedOutput<'_>,
+    ) -> Result<crate::dependencies::DependencyGraph, ProviderError> {
+        Err(ProviderError::unsupported(
+            self.id(),
+            ProviderRole::Dependencies,
+        ))
+    }
+
+    /// What `request` would run and change in `project` (Phase 3 029).
+    /// Plans only: nothing runs, nothing is fetched; `files` are the
+    /// project's dependency files with their text (for edits the provider
+    /// makes itself). `folder` is the host's private folder for an output
+    /// file. A request the ecosystem has no tool for is refused with
+    /// [`ProviderError::Invalid`] and the reason.
+    fn plan_package(
+        &self,
+        _project: &ProjectDescriptor,
+        _request: &crate::packages::PackageRequest,
+        _files: &[crate::dependencies::DependencySource<'_>],
+        _folder: &Path,
+    ) -> Result<crate::packages::PackagePlan, ProviderError> {
+        Err(ProviderError::unsupported(
+            self.id(),
+            ProviderRole::Dependencies,
+        ))
+    }
+
+    /// Read what the plan's last command printed for a query (search,
+    /// versions, outdated, audit). Pure. An audit that did not run is an
+    /// error, never an empty report.
+    fn read_package_output(
+        &self,
+        _project: &ProjectDescriptor,
+        _request: &crate::packages::PackageRequest,
+        _output: &crate::packages::PackageOutput<'_>,
+    ) -> Result<crate::packages::PackageAnswer, ProviderError> {
+        Err(ProviderError::unsupported(
+            self.id(),
+            ProviderRole::Dependencies,
+        ))
+    }
+
+    /// Read a local the debug adapter `adapter_id` reported (its type name
+    /// and display text) as an exact primitive value, or say why it cannot
+    /// be. Display text alone is never enough: the type must be one whose
+    /// text this adapter is known to render exactly.
+    fn prediction_value(
+        &self,
+        _adapter_id: &str,
+        _type_name: Option<&str>,
+        _value: &str,
+    ) -> Result<Value, String> {
+        Err("this language has no prediction".into())
+    }
+
+    /// Predict what the paused function does next, from its source and
+    /// observed locals only. Runs nothing and asks the debugger nothing;
+    /// bounded by [`PredictInput::limits`] and `cancel`.
+    fn predict(
+        &self,
+        _input: &PredictInput,
+        _cancel: &CancelToken,
+    ) -> Result<PredictResult, ProviderError> {
+        Err(ProviderError::unsupported(
+            self.id(),
+            ProviderRole::Prediction,
+        ))
+    }
+}
+
+/// The providers a language uses, by role, after resolution.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LanguageProviders {
+    pub by_role: BTreeMap<ProviderRole, ProviderId>,
+}
+
+impl LanguageProviders {
+    pub fn get(&self, role: ProviderRole) -> Option<&ProviderId> {
+        self.by_role.get(&role)
+    }
+}
+
+/// Find the nearest ancestor of `file` (at most `max_depth` levels) that
+/// contains a root marker, or the file's folder. Reads at most
+/// `max_entries` names per directory when suffix markers need a listing.
+pub fn project_root_for(
+    file: &Path,
+    markers: &[RootMarker],
+    max_depth: usize,
+    max_entries: usize,
+) -> PathBuf {
+    // A bare relative name such as `README.md` has the empty path as its
+    // parent, which no folder can be opened at: resolve against the
+    // current directory first.
+    let file = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
+    let parent = file.parent().map(Path::to_path_buf).unwrap_or_default();
+    let has_suffix = markers.iter().any(|m| matches!(m, RootMarker::Suffix(_)));
+    parent
+        .ancestors()
+        .take(max_depth)
+        .find(|dir| {
+            markers.iter().any(|m| match m {
+                RootMarker::File(name) => dir.join(name).exists(),
+                RootMarker::Suffix(_) => false,
+            }) || (has_suffix
+                && std::fs::read_dir(dir).is_ok_and(|entries| {
+                    entries.take(max_entries).flatten().any(|e| {
+                        let name = e.file_name();
+                        let name = name.to_string_lossy();
+                        markers.iter().any(|m| m.matches(&name))
+                    })
+                }))
+        })
+        .map_or(parent.clone(), Path::to_path_buf)
+}

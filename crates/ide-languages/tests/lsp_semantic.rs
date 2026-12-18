@@ -24,6 +24,12 @@ fn fake_server(args: &[&str]) -> ServerConfig {
         command: PathBuf::from(env!("CARGO_BIN_EXE_ide-fake-lsp")),
         args: args.iter().map(|a| (*a).to_owned()).collect(),
         settings: None,
+        inherit_env: Vec::new(),
+        runtimes: Vec::new(),
+        env: Vec::new(),
+        initialization_options: None,
+        approved: None,
+        client_commands: Vec::new(),
     }
 }
 
@@ -40,6 +46,7 @@ fn start(args: &[&str], text: &str) -> Service {
     let key = ServiceKey {
         root: dir.path().to_path_buf(),
         server_id: "fake".into(),
+        target: ide_languages::lsp::ExecutionTarget::Local,
     };
     let uri = path_to_uri(&dir.path().join("a.rs")).unwrap();
     let doc = Document::from_text(text);
@@ -323,6 +330,7 @@ fn hover_signature_references_format_rename_and_actions_decode() {
             SemanticRequest::CodeActions {
                 range,
                 diagnostics: vec![diagnostic],
+                only: None,
             },
             7,
         )

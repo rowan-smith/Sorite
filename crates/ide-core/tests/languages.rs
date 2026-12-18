@@ -50,6 +50,12 @@ impl LanguageProvider for FakeSemantic {
                 command: fake_server(),
                 args: Vec::new(),
                 settings: None,
+                inherit_env: Vec::new(),
+                runtimes: Vec::new(),
+                env: Vec::new(),
+                initialization_options: None,
+                approved: None,
+                client_commands: Vec::new(),
             },
             capabilities: CapabilitySet::empty(),
         })
@@ -127,6 +133,12 @@ fn ide_with(f: &Fixture, extra: Vec<String>, providers: Vec<Arc<dyn LanguageProv
             command: fake_server(),
             args: Vec::new(),
             settings: None,
+            inherit_env: Vec::new(),
+            runtimes: Vec::new(),
+            env: Vec::new(),
+            initialization_options: None,
+            approved: None,
+            client_commands: Vec::new(),
         }),
     )];
     options.extra_extensions = extra;
@@ -184,28 +196,28 @@ fn bundled_languages_are_independent_and_toggle_without_restart() {
     // The legacy format 1 bundled extensions still load beside format 2.
     assert!(
         ide.extensions()
-            .get("axiom.todo-highlights")
+            .get("sorite.todo-highlights")
             .unwrap()
             .is_active()
     );
 
-    ide.set_extension_enabled("axiom.csharp", false).unwrap();
+    ide.set_extension_enabled("sorite.csharp", false).unwrap();
     assert_eq!(language_of(&ide, cs), "plaintext");
     assert_eq!(language_of(&ide, rs), "rust", "others untouched");
     assert_eq!(language_of(&ide, py), "python");
-    ide.set_extension_enabled("axiom.csharp", true).unwrap();
+    ide.set_extension_enabled("sorite.csharp", true).unwrap();
     assert_eq!(language_of(&ide, cs), "csharp", "back without a restart");
 
     ide.syntax_spans(rs, 0..1);
     assert!(ide.wait_for_syntax(Duration::from_secs(10)));
     assert!(!ide.syntax_spans(rs, 0..1).is_empty());
-    ide.set_extension_enabled("axiom.rust", false).unwrap();
+    ide.set_extension_enabled("sorite.rust", false).unwrap();
     assert_eq!(language_of(&ide, rs), "plaintext");
     assert!(
         ide.syntax_spans(rs, 0..1).is_empty(),
         "highlighting removed"
     );
-    ide.set_extension_enabled("axiom.rust", true).unwrap();
+    ide.set_extension_enabled("sorite.rust", true).unwrap();
     ide.syntax_spans(rs, 0..1);
     assert!(ide.wait_for_syntax(Duration::from_secs(10)));
     assert!(
@@ -270,33 +282,33 @@ fn invalid_references_and_conflicts_are_reported_and_isolated() {
     let extra = vec![
         manifest(
             "test.unknown",
-            &language("bad-one", "b1", "project = \"axiom.go/project\""),
+            &language("bad-one", "b1", "project = \"sorite.go/project\""),
         ),
         manifest(
             "test.role",
-            &language("bad-two", "b2", "semantic = \"axiom.rust/project\""),
+            &language("bad-two", "b2", "semantic = \"sorite.rust/project\""),
         ),
         manifest(
             "test.contract",
             &format!(
                 "{}provider_contract = 99\n",
-                language("bad-three", "b3", "project = \"axiom.rust/project\"")
+                language("bad-three", "b3", "project = \"sorite.rust/project\"")
             ),
         ),
         manifest(
             "test.conflict",
-            &language("rusty", "rs", "project = \"axiom.rust/project\""),
+            &language("rusty", "rs", "project = \"sorite.rust/project\""),
         ),
         manifest(
             "test.good",
-            &language("good", "good", "project = \"axiom.python/project\""),
+            &language("good", "good", "project = \"sorite.python/project\""),
         ),
     ];
     let mut ide = ide_with(&f, extra, Vec::new());
     let events = ide.poll(Instant::now());
     let warnings = warnings(&events);
     for expected in [
-        "unknown project provider `axiom.go/project`",
+        "unknown project provider `sorite.go/project`",
         "does not offer semantic",
         "needs provider contract 99",
         "`.rs` is already mapped to `rust`",
@@ -374,8 +386,30 @@ fn project_discovery_is_lazy_mixed_isolated_and_follows_enablement() {
     );
     assert_eq!(ide.services_spawned(), 0, "discovery starts no service");
 
+    // Only a provider that says so offers a single source file as a debug
+    // target (Python); the innermost project wins.
+    let script = f.root.join("py/tool/main.py");
+    assert_eq!(
+        ide.single_file_debug_project(&script)
+            .map(|p| p.root.clone()),
+        Some(f.root.join("py"))
+    );
+    assert!(
+        ide.single_file_debug_project(&f.root.join("src/main.rs"))
+            .is_none()
+    );
+    assert!(
+        ide.single_file_debug_project(&f.root.join("dotnet/Program.cs"))
+            .is_none()
+    );
+    // Lens commands come from the generic list and the providers.
+    let lenses = ide.client_lens_commands();
+    assert!(lenses.contains(&"editor.action.showReferences"));
+    assert!(lenses.contains(&"rust-analyzer.showReferences"));
+    assert!(!lenses.contains(&"rust-analyzer.runSingle"));
+
     // Disabling a language re-runs discovery without its provider.
-    ide.set_extension_enabled("axiom.python", false).unwrap();
+    ide.set_extension_enabled("sorite.python", false).unwrap();
     assert_eq!(*ide.projects(), ProjectsState::Discovering);
     poll_until(&mut ide, |ide| {
         matches!(ide.projects(), ProjectsState::Ready(_))
@@ -406,7 +440,7 @@ fn root_lookup_uses_only_active_providers() {
     let mut ide = ide_with(&f, Vec::new(), Vec::new());
     let file = f.root.join("svc/src/Program.cs");
     assert_eq!(ide.project_root_for(&file), f.root.join("svc"));
-    ide.set_extension_enabled("axiom.csharp", false).unwrap();
+    ide.set_extension_enabled("sorite.csharp", false).unwrap();
     assert_eq!(ide.project_root_for(&file), f.root.join("svc/src"));
 }
 
@@ -415,27 +449,104 @@ fn dependants_wait_for_disabled_languages_and_settings_follow_activation() {
     let f = fixture(&[]);
     let extra = vec![manifest(
         "test.addon",
-        "requires = [\"axiom.rust\"]\n[[contributes.settings]]\nid = \"depth\"\ntitle = \"Depth\"\nvalue = { integer = { default = 2, min = 1, max = 5 } }\n",
+        "requires = [\"sorite.rust\"]\n[[contributes.settings]]\nid = \"depth\"\ntitle = \"Depth\"\nvalue = { integer = { default = 2, min = 1, max = 5 } }\n",
     )];
     let mut ide = ide_with(&f, extra, Vec::new());
     assert!(ide.extensions().get("test.addon").unwrap().is_active());
-    let settings: Vec<_> = ide
-        .contributed_settings()
-        .iter()
-        .map(|s| s.qualified_id(&s.item.id))
-        .collect();
-    assert_eq!(settings, ["test.addon/depth"]);
+    // Only the add-on's settings: bundled modules contribute their own
+    // (sorite.sql/dialect).
+    let addon = |ide: &ide_core::Ide| -> Vec<String> {
+        ide.contributed_settings()
+            .iter()
+            .map(|s| s.qualified_id(&s.item.id))
+            .filter(|id| id.starts_with("test.addon/"))
+            .collect()
+    };
+    assert_eq!(addon(&ide), ["test.addon/depth"]);
 
-    ide.set_extension_enabled("axiom.rust", false).unwrap();
+    ide.set_extension_enabled("sorite.rust", false).unwrap();
     assert!(matches!(
         ide.extensions().get("test.addon").unwrap().state,
         ExtensionState::MissingDependency(_)
     ));
-    assert!(
-        ide.contributed_settings().is_empty(),
-        "unregistered with its extension"
-    );
-    ide.set_extension_enabled("axiom.rust", true).unwrap();
+    assert!(addon(&ide).is_empty(), "unregistered with its extension");
+    ide.set_extension_enabled("sorite.rust", true).unwrap();
     assert!(ide.extensions().get("test.addon").unwrap().is_active());
-    assert_eq!(ide.contributed_settings().len(), 1);
+    assert_eq!(addon(&ide), ["test.addon/depth"]);
+}
+
+#[test]
+fn file_type_icons_come_from_language_modules_and_the_supporting_formats() {
+    use ide_core::languages::IconTone;
+    let f = fixture(&[]);
+    let mut extra = manifest(
+        "example.icons",
+        &language("iconic", "icn", "").replace(
+            "providers = {  }\n",
+            "icon = { badge = \"IC\", tone = \"teal\" }\n",
+        ),
+    );
+    extra = extra
+        .replace("manifest_version = 2", "manifest_version = 4")
+        .replace("engine = \"^0.1\"", "[host]\napi = \"^0.1\"");
+    let ide = ide_with(&f, vec![extra], Vec::new());
+    let icon = |path: &str| {
+        ide.languages()
+            .detect(std::path::Path::new(path))
+            .icon
+            .as_ref()
+            .map(|i| (i.badge().to_owned(), i.tone()))
+    };
+    for (path, badge, tone) in [
+        ("main.rs", "RS", IconTone::Orange),
+        ("Program.cs", "C#", IconTone::Green),
+        ("App.java", "J", IconTone::Red),
+        ("app.py", "PY", IconTone::Blue),
+        ("index.js", "JS", IconTone::Yellow),
+        ("index.ts", "TS", IconTone::Blue),
+        ("main.c", "C", IconTone::Blue),
+        ("main.cpp", "C++", IconTone::Blue),
+        ("package.json", "{}", IconTone::Yellow),
+        ("README.md", "M↓", IconTone::Blue),
+        ("Cargo.toml", "TML", IconTone::Muted),
+        ("x.icn", "IC", IconTone::Teal),
+    ] {
+        assert_eq!(icon(path), Some((badge.to_owned(), tone)), "{path}");
+    }
+    // No icon: frontends draw their generic one.
+    assert_eq!(icon("notes.txt"), None);
+    assert_eq!(icon("unknown.zzz"), None);
+}
+
+#[test]
+fn a_manifest_with_an_invalid_icon_is_refused_and_says_why() {
+    let f = fixture(&[]);
+    let extra = manifest(
+        "example.icons",
+        &language("iconic", "icn", "").replace(
+            "providers = {  }\n",
+            "icon = { badge = \"ICONIC\", tone = \"#00ff00\" }\n",
+        ),
+    )
+    .replace("manifest_version = 2", "manifest_version = 4")
+    .replace("engine = \"^0.1\"", "[host]\napi = \"^0.1\"");
+    let ide = ide_with(&f, vec![extra], Vec::new());
+    let states: Vec<_> = ide
+        .extensions()
+        .records()
+        .iter()
+        .map(|r| (r.id.clone(), r.state.clone()))
+        .collect();
+    assert!(
+        states
+            .iter()
+            .any(|(_, s)| matches!(s, ExtensionState::Invalid(why) if why.contains("icon"))),
+        "a manifest with an invalid icon is refused like any invalid contribution: {states:?}"
+    );
+    assert!(
+        ide.languages()
+            .detect(std::path::Path::new("x.icn"))
+            .id
+            .is_plain_text()
+    );
 }

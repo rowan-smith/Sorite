@@ -1,0 +1,108 @@
+# Where Rust tools live. Read by ide-toolchains (probe format 1).
+format = 1
+ecosystem = "rust"
+languages = ["rust"]
+watch = ["rust-toolchain", "rust-toolchain.toml"]
+
+[[tool]]
+id = "rustc"
+kind = "compiler"
+executables = ["rustc"]
+
+[[tool.location]]
+origin = { version-manager = "rustup" }
+roots = ["$RUSTUP_HOME/toolchains/*", "~/.rustup/toolchains/*"]
+
+[[tool.location]]
+origin = { version-manager = "rustup" }
+roots = ["$CARGO_HOME", "~/.cargo"]
+shim = true
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew/opt/rust", "/usr/local/opt/rust"]
+os = ["macos"]
+
+[[tool.version]]
+from = "file"
+file = "lib/rustlib/multirust-channel-manifest.toml"
+pattern = '\[pkg\.rustc\]\s*\nversion = "([0-9][^ "]*)'
+
+[[tool.version]]
+from = "path"
+pattern = 'toolchains/([0-9][^-/]*|stable|beta|nightly(?:-[0-9]{4}-[0-9]{2}-[0-9]{2})?)-'
+
+[[tool.version]]
+from = "command"
+args = ["--version"]
+pattern = 'rustc ([0-9][^ \s]*)'
+
+[[tool]]
+id = "cargo"
+kind = "build-tool"
+executables = ["cargo"]
+
+[[tool.location]]
+origin = { version-manager = "rustup" }
+roots = ["$RUSTUP_HOME/toolchains/*", "~/.rustup/toolchains/*"]
+
+[[tool.location]]
+origin = { version-manager = "rustup" }
+roots = ["$CARGO_HOME", "~/.cargo"]
+shim = true
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew/opt/rust", "/usr/local/opt/rust"]
+os = ["macos"]
+
+[[tool.version]]
+from = "file"
+file = "lib/rustlib/multirust-channel-manifest.toml"
+pattern = '\[pkg\.cargo\]\s*\nversion = "([0-9][^ "]*)'
+
+[[tool.version]]
+from = "path"
+pattern = 'toolchains/([0-9][^-/]*|stable|beta|nightly(?:-[0-9]{4}-[0-9]{2}-[0-9]{2})?)-'
+
+[[tool]]
+id = "rustup"
+kind = "package-manager"
+executables = ["rustup"]
+
+[[tool.location]]
+origin = { version-manager = "rustup" }
+roots = ["$CARGO_HOME", "~/.cargo"]
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew/opt/rustup", "/usr/local/opt/rustup"]
+os = ["macos"]
+
+[[tool.version]]
+from = "command"
+args = ["--version"]
+pattern = 'rustup ([0-9][^ \s]*)'
+
+[[tool]]
+id = "rust-analyzer"
+kind = "language-server"
+executables = ["rust-analyzer"]
+
+[[tool.location]]
+origin = { version-manager = "rustup" }
+roots = ["$RUSTUP_HOME/toolchains/*", "~/.rustup/toolchains/*"]
+
+[[tool.location]]
+origin = { version-manager = "rustup" }
+roots = ["$CARGO_HOME", "~/.cargo"]
+shim = true
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew", "/usr/local"]
+os = ["macos"]
+
+[[tool.version]]
+from = "path"
+pattern = 'toolchains/([0-9][^-/]*|stable|beta|nightly(?:-[0-9]{4}-[0-9]{2}-[0-9]{2})?)-'

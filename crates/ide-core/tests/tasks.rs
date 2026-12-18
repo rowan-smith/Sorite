@@ -173,17 +173,17 @@ fn environment_overrides_apply_and_secrets_stay_out_of_debug_and_snapshots() {
     let id = custom(
         &mut ide,
         "env",
-        &["getenv", "AXIOM_PLAIN", "AXIOM_TOKEN", "AXIOM_UNSET"],
+        &["getenv", "SORITE_PLAIN", "SORITE_TOKEN", "SORITE_UNSET"],
     );
     let mut config = ide.task_config(&id).unwrap().clone();
     config.env = vec![
         EnvOverride {
-            name: "AXIOM_PLAIN".into(),
+            name: "SORITE_PLAIN".into(),
             value: "visible".into(),
             secret: false,
         },
         EnvOverride {
-            name: "AXIOM_TOKEN".into(),
+            name: "SORITE_TOKEN".into(),
             value: "s3cr3t-value".into(),
             secret: true,
         },
@@ -193,12 +193,15 @@ fn environment_overrides_apply_and_secrets_stay_out_of_debug_and_snapshots() {
     let run = ide.run_task(&id).unwrap();
     wait_finished(&mut ide, run);
     let out = stdout(&ide, run);
-    assert!(out.contains("AXIOM_PLAIN=visible"), "{out}");
+    assert!(out.contains("SORITE_PLAIN=visible"), "{out}");
+    // The child gets it exactly (the whole value printed is what is
+    // masked), and the kept output never holds it (Phase 3 018).
     assert!(
-        out.contains("AXIOM_TOKEN=s3cr3t-value"),
+        out.lines().any(|l| l == "SORITE_TOKEN=******"),
         "the child gets it: {out}"
     );
-    assert!(out.contains("AXIOM_UNSET unset"));
+    assert!(!out.contains("s3cr3t-value"), "{out}");
+    assert!(out.contains("SORITE_UNSET unset"));
     // The program printed it, so redaction is the only defence here: the
     // snapshot never contains configured values, and redacts the output.
     let snapshot = ide.task_result_snapshot(run).unwrap();
@@ -215,6 +218,43 @@ fn environment_overrides_apply_and_secrets_stay_out_of_debug_and_snapshots() {
         secret: false,
     });
     assert!(ide.update_task(bad).is_err());
+}
+
+#[test]
+fn short_secrets_and_secrets_cut_by_the_line_limit_are_masked() {
+    // A 4-byte line limit keeps "SORITE_TOKEN=s3cr3t-value" in parts, so
+    // a part may end inside the value; a two-byte secret is masked too
+    // (ADR 0063 amendment 1).
+    let f = fixture(&[]);
+    let limits = TaskLimits {
+        max_line_bytes: 4,
+        ..TaskLimits::default()
+    };
+    let mut ide = ide(&f, limits, Vec::new(), Vec::new());
+    ide.set_workspace_trust(true).unwrap();
+    let id = custom(&mut ide, "env", &["getenv", "SORITE_TOKEN", "SORITE_PIN"]);
+    let mut config = ide.task_config(&id).unwrap().clone();
+    config.env = vec![
+        EnvOverride {
+            name: "SORITE_TOKEN".into(),
+            value: "s3cr3t-value".into(),
+            secret: true,
+        },
+        EnvOverride {
+            name: "SORITE_PIN".into(),
+            value: "42".into(),
+            secret: true,
+        },
+    ];
+    ide.update_task(config).unwrap();
+    let run = ide.run_task(&id).unwrap();
+    wait_finished(&mut ide, run);
+    let out = stdout(&ide, run);
+    assert!(out.contains("SORITE_TOKEN=******"), "{out}");
+    assert!(out.contains("SORITE_PIN=******"), "{out}");
+    for part in ["s3cr", "3t-value", "42"] {
+        assert!(!out.contains(part), "{part} in {out}");
+    }
 }
 
 #[test]
@@ -393,7 +433,7 @@ fn programs_and_working_directories_are_checked() {
         .add_custom_task(TaskConfig::custom(
             "missing",
             TaskAction::Build,
-            "definitely-not-an-axiom-program",
+            "definitely-not-an-sorite-program",
         ))
         .unwrap();
     let run = ide.run_task(&missing).unwrap();
@@ -576,6 +616,8 @@ impl OutputParser for FakeParser {
                 None => (message, None),
             };
             out.push(ParsedItem::Test(TestResult {
+                duration: None,
+                details: None,
                 name: name.into(),
                 outcome,
                 message,
@@ -751,4 +793,51 @@ fn terminals_need_trust_are_bounded_and_close_on_revoke() {
         ide.terminals().is_empty(),
         "revoking trust closes terminals"
     );
+}
+
+#[test]
+fn a_task_queued_while_a_manifest_change_rediscovers_waits_for_the_new_report() {
+    // Regression (Phase 3 003): the watcher dropped the project report when
+    // a build wrote a lock file, and a provider task queued meanwhile failed
+    // with "the task's provider or project is no longer available".
+    let f = fixture(&[("app/fake.proj", ""), ("app/src/main.fk", "one\n")]);
+    let mut ide = provider_ide(&f);
+    fs::write(f.root.join("Cargo.lock"), "# written by a build\n").unwrap();
+    wait(&mut ide, "the manifest change", |ide| {
+        !matches!(ide.projects(), ProjectsState::Ready(_))
+    });
+    let run = ide.run_task_action(TaskAction::Test).unwrap();
+    let state = wait_finished(&mut ide, run);
+    assert!(
+        matches!(
+            state,
+            RunState::Exited {
+                code: Some(101),
+                ..
+            }
+        ),
+        "{state:?}"
+    );
+    assert!(matches!(ide.projects(), ProjectsState::Ready(_)));
+}
+
+#[test]
+fn the_active_files_project_is_chosen_while_discovery_re_runs() {
+    let f = fixture(&[
+        ("a/fake.proj", ""),
+        ("b/fake.proj", ""),
+        ("b/src/main.fk", "one\n"),
+    ]);
+    let mut ide = provider_ide(&f);
+    fs::write(f.root.join("Cargo.lock"), "# written by a build\n").unwrap();
+    wait(&mut ide, "the manifest change", |ide| {
+        !matches!(ide.projects(), ProjectsState::Ready(_))
+    });
+    let file = f.root.join("b/src/main.fk");
+    let run = ide
+        .run_task_action_for(TaskAction::Test, Some(&file))
+        .unwrap();
+    let task = ide.task_run(run).unwrap().task.clone();
+    assert!(task.0.contains("#b#"), "{task:?}");
+    wait_finished(&mut ide, run);
 }

@@ -1,0 +1,83 @@
+//! Language server launch descriptions.
+
+use std::path::PathBuf;
+
+/// How to launch a language server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerConfig {
+    /// Stable id, e.g. `rust-analyzer`. One server instance runs per
+    /// workspace root and id.
+    pub id: String,
+    pub command: PathBuf,
+    /// Arguments. `{data}` in one is replaced by the host with a folder
+    /// private to this server and workspace folder, under the user's
+    /// configuration (JDT LS keeps its index there), never in the
+    /// workspace.
+    pub args: Vec<String>,
+    /// Answers to the server's `workspace/configuration` requests, by
+    /// dotted section (`python` answers both `python` and
+    /// `python.analysis`). `None`: every section is `null`.
+    pub settings: Option<serde_json::Value>,
+    /// Prefixes of environment variables the server needs from the IDE's
+    /// environment (for example `CARGO_` for rust-analyzer), passed on
+    /// besides the minimal set the process supervisor always passes.
+    /// Variables that look like secrets are never passed.
+    pub inherit_env: Vec<String>,
+    /// Tool ids (from the probes) of runtimes the server itself needs,
+    /// such as `node` for Pyright or `dotnet-runtime` for csharp-ls. The
+    /// host resolves each through the toolchain service, independent of
+    /// any project's choice, and fills [`Self::env`]. An entry may carry
+    /// a minimum version (`java>=21` for JDT LS).
+    pub runtimes: Vec<String>,
+    /// Variables set for the server process only (`PATH` with the
+    /// runtimes' folders first, `DOTNET_ROOT`…). Filled by the host from
+    /// [`Self::runtimes`]; never passed to project tasks.
+    pub env: Vec<(String, String)>,
+    /// `initializationOptions` sent in `initialize`, as data (a declared
+    /// adapter's options, PF-014). `None` sends none.
+    pub initialization_options: Option<serde_json::Value>,
+    /// The identity of the program the user approved
+    /// ([`ide_process::ExecutableIdentity`] text), for a program a
+    /// manifest declared. The host refuses to start or restart the server
+    /// when the program no longer matches. `None` for compiled-in servers.
+    pub approved: Option<String>,
+    /// Server-specific commands the editor carries out itself (code lens
+    /// commands such as `rust-analyzer.showReferences`), announced in
+    /// `initialize` as `experimental.commands.commands`. Some servers
+    /// leave out lenses whose command the client does not list. Filled by
+    /// the host from the provider; never a generic "run any command".
+    pub client_commands: Vec<String>,
+}
+
+impl ServerConfig {
+    /// A server started as `command args...`, with no settings. Named
+    /// configurations (rust-analyzer, csharp-ls, Pyright) live in their
+    /// ecosystem crates.
+    pub fn new(id: &str, command: impl Into<PathBuf>, args: &[&str]) -> Self {
+        Self {
+            id: id.to_owned(),
+            command: command.into(),
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
+            settings: None,
+            inherit_env: Vec::new(),
+            runtimes: Vec::new(),
+            env: Vec::new(),
+            initialization_options: None,
+            approved: None,
+            client_commands: Vec::new(),
+        }
+    }
+
+    /// The same server, needing these runtimes ([`Self::runtimes`]).
+    pub fn needing(mut self, runtimes: &[&str]) -> Self {
+        self.runtimes = runtimes.iter().map(|r| (*r).to_owned()).collect();
+        self
+    }
+
+    /// The same server, passing on variables with these prefixes
+    /// ([`Self::inherit_env`]).
+    pub fn inheriting(mut self, prefixes: &[&str]) -> Self {
+        self.inherit_env = prefixes.iter().map(|p| (*p).to_owned()).collect();
+        self
+    }
+}

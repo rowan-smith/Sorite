@@ -1,0 +1,41 @@
+# Where Git lives. Read by ide-toolchains (probe format 1). Activated
+# when a Git repository is found, not by a language.
+format = 1
+ecosystem = "git"
+
+[[tool]]
+id = "git"
+kind = "vcs-client"
+executables = ["git"]
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew", "/usr/local"]
+os = ["macos"]
+
+[[tool.location]]
+origin = { vendor = "xcode-select" }
+roots = ["/Library/Developer/CommandLineTools/usr"]
+os = ["macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["/usr", "/usr/local"]
+os = ["linux"]
+
+[[tool.location]]
+origin = "system"
+roots = ["${ProgramFiles}/Git", "$LOCALAPPDATA/Programs/Git"]
+bin = "cmd"
+os = ["windows"]
+
+[[tool.location]]
+origin = { package-manager = "scoop" }
+roots = ["~/scoop/apps/git/current"]
+bin = "cmd"
+os = ["windows"]
+
+[[tool.version]]
+from = "command"
+args = ["--version"]
+pattern = 'git version ([0-9][^\s]*)'

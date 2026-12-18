@@ -1,5 +1,6 @@
 //! Real debug adapters through the core: lldb-dap for a Cargo-built
-//! executable, debugpy for a Python file, netcoredbg for a .NET assembly.
+//! executable and for a CMake-built C++ executable, debugpy for a Python
+//! file, netcoredbg for a .NET assembly.
 //! Each launches, stops at a breakpoint, inspects a local, steps, resumes
 //! to the end and leaves no process behind.
 //!
@@ -7,6 +8,7 @@
 //! test needs its adapter installed by the user (CI's real-toolchains job
 //! installs them):
 //! - Rust: `cargo` and `lldb-dap` (or `lldb-dap-<version>`) on PATH;
+//! - C++: a C++ compiler, CMake and `lldb-dap`;
 //! - Python: `python3` with debugpy importable;
 //! - .NET: the .NET SDK and `netcoredbg` on PATH, and nuget.org.
 
@@ -190,7 +192,7 @@ fn debugpy_stops_inspects_steps_and_ends() {
     let main = f.root.join("main.py");
     f.ide.toggle_breakpoint(&main, 5).unwrap();
     f.ide
-        .debug_program("axiom.python/project#.", &main)
+        .debug_program("sorite.python/project#.", &main)
         .unwrap();
     wait(
         &mut f.ide,
@@ -263,6 +265,92 @@ fn lldb_dap_stops_inspects_steps_and_ends() {
         ide.debug_source_match(&main) != SourceMatch::Unknown
     });
     assert_eq!(f.ide.debug_source_match(&main), SourceMatch::Verified);
+    step_resume_and_end(&mut f.ide, &main, 6, 7);
+}
+
+/// A build output outside the project (`build.target-dir` or
+/// `CARGO_TARGET_DIR` elsewhere) still checks stops against the task's
+/// project sources.
+#[test]
+#[ignore = "requires cargo and lldb-dap"]
+fn lldb_dap_verifies_sources_when_the_build_lands_outside_the_project() {
+    let mut f = fixture(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"calc\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        ("src/main.rs", RUST_MAIN),
+    ]);
+    let outside = f.root.parent().unwrap().join("elsewhere");
+    fs::create_dir_all(f.root.join(".cargo")).unwrap();
+    fs::write(
+        f.root.join(".cargo/config.toml"),
+        format!(
+            "[build]\ntarget-dir = {:?}\n",
+            outside.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+    let build = run_task(&mut f.ide, "build");
+    let main = f.root.join("src/main.rs");
+    f.ide.toggle_breakpoint(&main, 6).unwrap();
+    f.ide.debug_artifact(build, "calc").unwrap();
+    wait(
+        &mut f.ide,
+        "the breakpoint",
+        Duration::from_secs(60),
+        |ide| paused_at(ide, &main, 6),
+    );
+    wait(&mut f.ide, "evidence", Duration::from_secs(10), |ide| {
+        ide.debug_source_match(&main) != SourceMatch::Unknown
+    });
+    assert_eq!(f.ide.debug_source_match(&main), SourceMatch::Verified);
+    step_resume_and_end(&mut f.ide, &main, 6, 7);
+}
+
+// The step stays inside `total`: stepping over its last statement leaves
+// the function, and where it lands is the compiler's line table (Linux
+// clang stops at the `}`, Apple clang back in `main`).
+const CPP_MAIN: &str = "#include <cstdio>
+
+int total(const int *items, int count) {
+    int result = 0;
+    for (int i = 0; i < count; i++) result += items[i];
+    int doubled = result * 2;
+    return doubled / 2;
+}
+
+int main() {
+    int items[] = {1, 2, 3};
+    int value = total(items, 3);
+    std::printf(\"value=%d\\n\", value);
+    return 0;
+}
+";
+
+#[test]
+#[ignore = "requires a C++ compiler, CMake and lldb-dap"]
+fn lldb_dap_debugs_a_cmake_built_cpp_program() {
+    let mut f = fixture(&[
+        (
+            "CMakeLists.txt",
+            "cmake_minimum_required(VERSION 3.21)\nproject(calc CXX)\nadd_executable(calc main.cpp)\n",
+        ),
+        ("main.cpp", CPP_MAIN),
+    ]);
+    run_task(&mut f.ide, "cmake:configure:Debug");
+    let build = run_task(&mut f.ide, "cmake:build:Debug");
+    let main = f.root.join("main.cpp");
+    f.ide.toggle_breakpoint(&main, 6).unwrap();
+    f.ide.debug_artifact(build, "calc").unwrap();
+    wait(
+        &mut f.ide,
+        "the breakpoint",
+        Duration::from_secs(60),
+        |ide| paused_at(ide, &main, 6),
+    );
+    assert!(f.ide.breakpoint_status(&main, 6).unwrap().verified);
+    assert_eq!(local(&mut f.ide, "result"), "6");
     step_resume_and_end(&mut f.ide, &main, 6, 7);
 }
 
@@ -346,7 +434,15 @@ fn open_locals(ide: &mut Ide) {
 }
 
 /// Predict at each stop, then compare with what actually happens.
-fn predict_then_run(f: &mut Fixture, source: &Path, lines: &Lines, open: bool, failure: &str) {
+/// `failure`: what the failing call reports; `None` for C and C++, where
+/// the failing step is undefined behaviour and must be predicted unknown.
+fn predict_then_run(
+    f: &mut Fixture,
+    source: &Path,
+    lines: &Lines,
+    open: bool,
+    failure: Option<&str>,
+) {
     // 1. A call: the prediction stops there and says why.
     wait(&mut f.ide, "main", Duration::from_secs(120), |ide| {
         paused_at(ide, source, lines.main)
@@ -462,6 +558,18 @@ fn predict_then_run(f: &mut Fixture, source: &Path, lines: &Lines, open: bool, f
         open_locals(&mut f.ide);
     }
     let result = predicted(&mut f.ide, lines.divide);
+    let Some(failure) = failure else {
+        assert!(
+            matches!(&result.end, PredictEnd::Unknown { line, reason } if *line == lines.divide && reason.contains("undefined behaviour")),
+            "{result:?}"
+        );
+        f.ide.debug_stop();
+        wait(&mut f.ide, "the end", Duration::from_secs(30), |ide| {
+            ide.debug_session().is_some_and(|s| !s.state().is_live())
+        });
+        assert_eq!(*f.ide.prediction(), PredictionView::Hidden);
+        return;
+    };
     assert!(
         matches!(&result.end, PredictEnd::Fails { line, message } if *line == lines.divide && message.contains(failure)),
         "{result:?}"
@@ -552,7 +660,13 @@ fn lldb_dap_predictions_match_the_run() {
     f.ide.debug_artifact(build, "calc").unwrap();
     // lldb-dap lists locals without running program code, so prediction
     // lists them itself.
-    predict_then_run(&mut f, &main, &lines, false, "attempt to divide by zero");
+    predict_then_run(
+        &mut f,
+        &main,
+        &lines,
+        false,
+        Some("attempt to divide by zero"),
+    );
 }
 
 const PYTHON_PREDICT: &str = "def classify(a, b):
@@ -597,7 +711,7 @@ fn debugpy_predictions_match_the_run() {
         f.ide.toggle_breakpoint(&main, line).unwrap();
     }
     f.ide
-        .debug_program("axiom.python/project#.", &main)
+        .debug_program("sorite.python/project#.", &main)
         .unwrap();
     // debugpy shows values with repr(), which can run program code, so
     // prediction uses locals only once the user opened them.
@@ -610,7 +724,7 @@ fn debugpy_predictions_match_the_run() {
         Duration::from_secs(30),
         |ide| matches!(ide.prediction(), PredictionView::Unavailable(why) if why.contains("Open Locals")),
     );
-    predict_then_run(&mut f, &main, &lines, true, "ZeroDivisionError");
+    predict_then_run(&mut f, &main, &lines, true, Some("ZeroDivisionError"));
 }
 
 const CSHARP_PREDICT: &str = "static int Classify(int a, int b)
@@ -652,5 +766,65 @@ fn netcoredbg_predictions_match_the_run() {
         f.ide.toggle_breakpoint(&program, line).unwrap();
     }
     f.ide.debug_artifact(build, "Calc").unwrap();
-    predict_then_run(&mut f, &program, &lines, true, "DivideByZeroException");
+    predict_then_run(
+        &mut f,
+        &program,
+        &lines,
+        true,
+        Some("DivideByZeroException"),
+    );
+}
+
+const CPP_PREDICT: &str = "#include <cstdio>
+
+int classify(int a, int b) {
+    int c = a * 2 - b;
+    if (c > 10) {
+        return c / 3;
+    }
+    int d = c % 4;
+    return d;
+}
+
+int divide(int a, int b) {
+    return a / b;
+}
+
+int main() {
+    int r = classify(9, 2);
+    std::printf(\"r=%d\\n\", r);
+    int s = divide(r, r - 5);
+    std::printf(\"s=%d\\n\", s);
+}
+";
+
+/// Task 020 for C++: lldb-dap lists locals from memory, so prediction runs
+/// at once; the division by zero is undefined behaviour and stays unknown.
+#[test]
+#[ignore = "requires a C++ compiler, CMake and lldb-dap"]
+fn lldb_dap_cpp_predictions_match_the_run() {
+    let mut f = fixture(&[
+        (
+            "CMakeLists.txt",
+            "cmake_minimum_required(VERSION 3.21)\nproject(calc CXX)\nadd_executable(calc main.cpp)\n",
+        ),
+        ("main.cpp", CPP_PREDICT),
+    ]);
+    run_task(&mut f.ide, "cmake:configure:Debug");
+    let build = run_task(&mut f.ide, "cmake:build:Debug");
+    let main = f.root.join("main.cpp");
+    let lines = Lines {
+        main: 17,
+        classify: 4,
+        condition: 5,
+        ret: 6,
+        not_run: 8,
+        classify_end: 10,
+        divide: 13,
+    };
+    for line in [lines.main, lines.classify, lines.divide] {
+        f.ide.toggle_breakpoint(&main, line).unwrap();
+    }
+    f.ide.debug_artifact(build, "calc").unwrap();
+    predict_then_run(&mut f, &main, &lines, false, None);
 }

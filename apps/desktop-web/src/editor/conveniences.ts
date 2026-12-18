@@ -10,6 +10,8 @@ import { EditorView, keymap } from "@codemirror/view";
 export interface ConvenienceOptions {
   autoIndent: boolean;
   autoClose: boolean;
+  /** One indentation level (EditorConfig or settings); four spaces if unset. */
+  indentUnit?: string | undefined;
 }
 
 /** The text the rules look at (a CodeMirror `Text` or a string). */
@@ -99,7 +101,7 @@ export function smart(doc: TextLike, anchor: number, head: number, command: Comm
   }
   if (opener !== "(" && opener !== "[" && opener !== "{") return null;
   const indent = indentBefore(doc, from);
-  const unit = indent.startsWith("\t") ? "\t" : INDENT;
+  const unit = indent.startsWith("\t") ? "\t" : (options.indentUnit ?? INDENT);
   const inner = `\n${indent}${unit}`;
   const caret = from + inner.length;
   const insert = charAt(doc, to) === PAIRS[opener] ? `${inner}\n${indent}` : inner;

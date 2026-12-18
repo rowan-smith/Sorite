@@ -15,26 +15,70 @@ path = "src/bin/fake_lsp.rs"
 test = false
 
 [dependencies]
+ide-contracts.workspace = true
+ide-language-api = { workspace = true, features = ["tree-sitter"] }
+ide-artifacts.workspace = true
 ide-text.workspace = true
 ide-process.workspace = true
+ide-toolchains.workspace = true
+ide-lang-rust = { workspace = true, optional = true }
+ide-lang-dotnet = { workspace = true, optional = true }
+ide-lang-python = { workspace = true, optional = true }
+ide-lang-cpp = { workspace = true, optional = true }
+ide-lang-java = { workspace = true, optional = true }
+ide-lang-javascript = { workspace = true, optional = true }
+ide-lang-sql = { workspace = true, optional = true }
+ide-lang-regex = { workspace = true, optional = true }
 tree-sitter.workspace = true
 tree-sitter-rust.workspace = true
 tree-sitter-typescript.workspace = true
 tree-sitter-javascript.workspace = true
 tree-sitter-c-sharp.workspace = true
 tree-sitter-python.workspace = true
+tree-sitter-java.workspace = true
+tree-sitter-c.workspace = true
+tree-sitter-cpp.workspace = true
+tree-sitter-json.workspace = true
+tree-sitter-yaml.workspace = true
+tree-sitter-toml-ng.workspace = true
+tree-sitter-md.workspace = true
+saphyr-parser.workspace = true
+toml_edit.workspace = true
+pulldown-cmark.workspace = true
 roxmltree.workspace = true
 lsp-types.workspace = true
 lsp-server.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+regex.workspace = true
 toml.workspace = true
 crossbeam-channel.workspace = true
 thiserror.workspace = true
 log.workspace = true
 
 [dev-dependencies]
+ide-language-api = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
+
+[features]
+# Language ecosystems compiled in (ADR 0042). A build without one leaves
+# its providers, probes and requirement readers out; the registry still
+# works with what remains.
+default = ["rust", "dotnet", "python", "java", "javascript", "cpp", "sql", "regex"]
+rust = ["dep:ide-lang-rust"]
+dotnet = ["dep:ide-lang-dotnet"]
+python = ["dep:ide-lang-python"]
+java = ["dep:ide-lang-java"]
+javascript = ["dep:ide-lang-javascript"]
+cpp = ["dep:ide-lang-cpp"]
+# SQL (sorite.sql): offline execution plan inspection; no database access.
+sql = ["dep:ide-lang-sql"]
+# Regular expressions (sorite.regex): Rust-engine syntax checks in strings.
+regex = ["dep:ide-lang-regex"]
 
 [lints]
 workspace = true
+
+[[example]]
+name = "embedded_cost"
+required-features = ["rust"]

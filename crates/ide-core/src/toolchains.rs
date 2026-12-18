@@ -17,13 +17,93 @@ use super::{Ide, Notice, ProjectsState};
 
 const FORMAT_VERSION: u32 = 1;
 /// Saved choices kept at most (oldest dropped).
-const MAX_SELECTIONS: usize = 1_000;
+pub(crate) const MAX_SELECTIONS: usize = 1_000;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct SelectionsFile {
     version: u32,
     #[serde(default)]
     project: Vec<SavedSelection>,
+    /// Per-tool choices (013B): one installation per tool and project.
+    #[serde(default)]
+    tool: Vec<SavedToolSelection>,
+    /// Overrides set from the Development Environment view (013D): user
+    /// scope like `[[toolchains.override]]` in settings, kept here so the
+    /// IDE never rewrites the hand-edited settings file.
+    #[serde(default, rename = "override")]
+    overrides: Vec<SavedOverride>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SavedOverride {
+    pub tool: String,
+    pub path: PathBuf,
+}
+
+/// The user-scope overrides: `[[toolchains.override]]` from settings
+/// first (hand-written wins), then those set from the view.
+pub(crate) fn user_overrides(
+    settings: &crate::config::Settings,
+    saved: &[SavedOverride],
+) -> Vec<ide_toolchains::Override> {
+    settings
+        .toolchains
+        .overrides
+        .iter()
+        .map(|o| (o.tool.clone(), o.path.clone()))
+        .chain(saved.iter().map(|o| (o.tool.clone(), o.path.clone())))
+        .map(|(tool, path)| ide_toolchains::Override {
+            tool,
+            scope: ide_toolchains::OverrideScope::User,
+            path,
+        })
+        .collect()
+}
+
+/// Overrides set from the view, kept at most.
+pub(crate) const MAX_SAVED_OVERRIDES: usize = 64;
+
+/// The overrides saved in the same file (errors are reported by [`load`]).
+pub(crate) fn load_overrides(path: &Path) -> Vec<SavedOverride> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    match toml::from_str::<SelectionsFile>(&text) {
+        Ok(file) if file.version == FORMAT_VERSION => file
+            .overrides
+            .into_iter()
+            .filter(|o| o.path.is_absolute() && !o.tool.is_empty())
+            .take(MAX_SAVED_OVERRIDES)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct SavedToolSelection {
+    workspace: PathBuf,
+    project: String,
+    tool: String,
+    executable: PathBuf,
+}
+
+/// (workspace root, project id, tool id) → executable.
+pub(crate) type ToolSelections = BTreeMap<(PathBuf, String, String), PathBuf>;
+
+/// The per-tool choices in the same file (errors are reported by [`load`]).
+pub(crate) fn load_tools(path: &Path) -> ToolSelections {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return ToolSelections::new();
+    };
+    match toml::from_str::<SelectionsFile>(&text) {
+        Ok(file) if file.version == FORMAT_VERSION => file
+            .tool
+            .into_iter()
+            .filter(|s| s.workspace.is_absolute() && s.executable.is_absolute())
+            .map(|s| ((s.workspace, s.project, s.tool), s.executable))
+            .collect(),
+        _ => ToolSelections::new(),
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -73,7 +153,12 @@ pub(crate) fn load(path: &Path) -> (Selections, Option<String>) {
     }
 }
 
-fn save(path: &Path, selections: &Selections) -> Result<(), String> {
+pub(crate) fn save(
+    path: &Path,
+    selections: &Selections,
+    tools: &ToolSelections,
+    overrides: &[SavedOverride],
+) -> Result<(), String> {
     let file = SelectionsFile {
         version: FORMAT_VERSION,
         project: selections
@@ -84,6 +169,18 @@ fn save(path: &Path, selections: &Selections) -> Result<(), String> {
                 toolchain: toolchain.clone(),
             })
             .collect(),
+        tool: tools
+            .iter()
+            .map(
+                |((workspace, project, tool), executable)| SavedToolSelection {
+                    workspace: workspace.clone(),
+                    project: project.clone(),
+                    tool: tool.clone(),
+                    executable: executable.clone(),
+                },
+            )
+            .collect(),
+        overrides: overrides.to_vec(),
     };
     let text = toml::to_string(&file).map_err(|e| e.to_string())?;
     crate::fsio::replace_owned_file(path, text.as_bytes()).map_err(|e| e.to_string())
@@ -97,7 +194,7 @@ impl Ide {
         }
     }
 
-    fn language_provider(
+    pub(crate) fn language_provider(
         &self,
         language: &LanguageId,
         role: ProviderRole,
@@ -109,8 +206,9 @@ impl Ide {
             .cloned()
     }
 
-    /// Toolchains the user can pick for a discovered project, found by
-    /// listing files (conventional environments, `PATH`); nothing runs.
+    /// Toolchains the user can pick for a discovered project: conventional
+    /// environments and the toolchain service's installations; nothing
+    /// runs.
     pub fn toolchain_candidates(&self, project: &str) -> Vec<ToolchainCandidate> {
         let Some(descriptor) = self.project_descriptor(project) else {
             return Vec::new();
@@ -119,8 +217,8 @@ impl Ide {
         else {
             return Vec::new();
         };
-        let path_var = std::env::var_os("PATH");
-        provider.toolchain_candidates(descriptor, path_var.as_deref())
+        let tools = self.resolved_tools(&descriptor.language, Some(descriptor));
+        provider.toolchain_candidates(descriptor, &tools)
     }
 
     /// The toolchain the user chose for `project`, if any.
@@ -133,16 +231,17 @@ impl Ide {
     /// use it from their next run, and only the language service rooted at
     /// this project restarts with the new settings.
     pub fn select_toolchain(&mut self, project: &str, path: Option<&Path>) -> Result<(), String> {
-        let workspace = self
-            .workspace
-            .as_ref()
-            .ok_or("no workspace is open")?
-            .root()
-            .to_path_buf();
         let descriptor = self
             .project_descriptor(project)
             .cloned()
             .ok_or_else(|| format!("unknown project `{project}`"))?;
+        // Saved per (root that owns the project, project id within that
+        // root), so a choice survives opening the root alone or with others.
+        let workspace = self
+            .owner_root(&descriptor.root)
+            .ok_or("the project is outside the open folders")?
+            .root()
+            .to_path_buf();
         let chosen = match path {
             Some(path) => {
                 let provider = self
@@ -156,7 +255,10 @@ impl Ide {
             }
             None => None,
         };
-        let key = (workspace, project.to_owned());
+        let key = (
+            workspace,
+            super::roots::local_project_id(project).to_owned(),
+        );
         match &chosen {
             Some(toolchain) => {
                 self.selections.insert(key, toolchain.clone());
@@ -169,7 +271,12 @@ impl Ide {
                 self.selections.remove(&key);
             }
         }
-        if let Err(err) = save(&self.paths.toolchain_selections(), &self.selections) {
+        if let Err(err) = save(
+            &self.paths.toolchain_selections(),
+            &self.selections,
+            &self.tool_selections,
+            &self.saved_overrides,
+        ) {
             self.notices.push(Notice::Warning(format!(
                 "The toolchain choice applies now but could not be saved: {err}"
             )));
@@ -186,21 +293,187 @@ impl Ide {
 
     /// Fill each discovered project's toolchain from the saved choices.
     pub(crate) fn apply_toolchain_selections(&mut self) {
-        let Some(workspace) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
-            return;
-        };
+        let roots: Vec<PathBuf> = self
+            .roots()
+            .iter()
+            .map(|w| w.root().to_path_buf())
+            .collect();
         if let ProjectsState::Ready(report) = &mut self.projects {
             for project in &mut report.projects {
-                project.toolchain = self
-                    .selections
-                    .get(&(workspace.clone(), project.id.clone()))
-                    .cloned();
+                let owner = crate::workspace::owner_index(
+                    roots.iter().map(PathBuf::as_path),
+                    &project.root,
+                );
+                project.toolchain = owner.and_then(|i| {
+                    self.selections
+                        .get(&(
+                            roots[i].clone(),
+                            super::roots::local_project_id(&project.id).to_owned(),
+                        ))
+                        .cloned()
+                });
             }
         }
     }
 
-    /// `server` with the settings its semantic provider gives for the
-    /// project rooted at `root`, if one is.
+    /// The user-scope overrides, with where each is kept: `true` for one
+    /// set from the view (it can be cleared there), `false` for one in
+    /// `settings.toml` (edited there).
+    pub fn tool_overrides(&self) -> Vec<(String, PathBuf, bool)> {
+        self.settings
+            .toolchains
+            .overrides
+            .iter()
+            .map(|o| (o.tool.clone(), o.path.clone(), false))
+            .chain(
+                self.saved_overrides
+                    .iter()
+                    .map(|o| (o.tool.clone(), o.path.clone(), true)),
+            )
+            .collect()
+    }
+
+    /// Set (or with `None`, clear) the user's override for `tool`: an
+    /// executable or a folder holding it, used before anything discovery
+    /// finds. Kept in the user's configuration, never the workspace. A
+    /// path inside an open folder needs that folder's permission to run
+    /// programs. Discovery runs again.
+    pub fn set_tool_override(&mut self, tool: &str, path: Option<&Path>) -> Result<(), String> {
+        // A probed tool, or one an installed extension declares for an
+        // adapter (PF-014).
+        let known = super::tool_discovery::all_probes()
+            .iter()
+            .any(|p| p.set.tools.iter().any(|t| t.id == tool))
+            || self.extensions.records().iter().any(|r| {
+                r.manifest
+                    .as_ref()
+                    .is_some_and(|m| m.contributes.adapters.iter().any(|a| a.tool == tool))
+            });
+        if !known {
+            return Err(format!("`{tool}` is not a tool Sorite knows"));
+        }
+        self.saved_overrides.retain(|o| o.tool != tool);
+        if let Some(path) = path {
+            if !path.is_absolute() || path.as_os_str().len() > 4_096 {
+                return Err("an override must be an absolute path".into());
+            }
+            if !path.exists() {
+                return Err(format!("{} does not exist", path.display()));
+            }
+            if self.owner_root(path).is_some()
+                && self
+                    .authorize_in(crate::trust::Permission::WorkspaceExecution, path)
+                    .is_err()
+            {
+                return Err(format!(
+                    "{} is inside a folder that may not run programs; allow it first",
+                    path.display()
+                ));
+            }
+            if self.saved_overrides.len() >= MAX_SAVED_OVERRIDES {
+                return Err(format!(
+                    "at most {MAX_SAVED_OVERRIDES} overrides can be set here"
+                ));
+            }
+            self.saved_overrides.push(SavedOverride {
+                tool: tool.to_owned(),
+                path: path.to_path_buf(),
+            });
+        }
+        if let Err(err) = save(
+            &self.paths.toolchain_selections(),
+            &self.selections,
+            &self.tool_selections,
+            &self.saved_overrides,
+        ) {
+            self.notices.push(Notice::Warning(format!(
+                "The override applies now but could not be saved: {err}"
+            )));
+        }
+        self.toolchains_rediscover();
+        self.toolchains_bump();
+        Ok(())
+    }
+
+    /// Migrate per-project choices saved before the toolchain service
+    /// (a Python interpreter in `[[project]]`) into the service's
+    /// per-project tool selection, when discovery lists that executable as
+    /// a usable installation of the provider's [selection
+    /// tool](ide_languages::provider::LanguageProvider::selection_tool). A
+    /// choice discovery does not list (a virtual environment outside the
+    /// probes) stays the provider-validated choice it was. Returns how many
+    /// were migrated; the file is saved when any were.
+    pub(crate) fn migrate_toolchain_selections(&mut self) -> usize {
+        let Some(snapshot) = self.toolchains() else {
+            return 0;
+        };
+        let ProjectsState::Ready(report) = &self.projects else {
+            return 0;
+        };
+        let roots: Vec<PathBuf> = self
+            .roots()
+            .iter()
+            .map(|w| w.root().to_path_buf())
+            .collect();
+        let mut migrated = Vec::new();
+        for project in &report.projects {
+            let Some(chosen) = &project.toolchain else {
+                continue;
+            };
+            let Some(tool) = self
+                .language_provider(&project.language, ProviderRole::Toolchain)
+                .and_then(|p| p.selection_tool())
+            else {
+                continue;
+            };
+            let Some(owner) =
+                crate::workspace::owner_index(roots.iter().map(PathBuf::as_path), &project.root)
+            else {
+                continue;
+            };
+            let key = (
+                roots[owner].clone(),
+                super::roots::local_project_id(&project.id).to_owned(),
+                tool.to_owned(),
+            );
+            if self.tool_selections.contains_key(&key) {
+                continue;
+            }
+            let listed = snapshot
+                .of(tool)
+                .iter()
+                .any(|i| i.health.usable() && i.executable == *chosen);
+            if listed {
+                migrated.push((key, chosen.clone()));
+            }
+        }
+        if migrated.is_empty() {
+            return 0;
+        }
+        let count = migrated.len();
+        for (key, path) in migrated {
+            if self.tool_selections.len() >= MAX_SELECTIONS {
+                break;
+            }
+            self.tool_selections.insert(key, path);
+        }
+        if let Err(err) = save(
+            &self.paths.toolchain_selections(),
+            &self.selections,
+            &self.tool_selections,
+            &self.saved_overrides,
+        ) {
+            self.notices.push(Notice::Warning(format!(
+                "Toolchain choices were migrated but could not be saved: {err}"
+            )));
+        }
+        self.toolchains_bump();
+        count
+    }
+
+    /// `server` resolved through the toolchain service, with the settings
+    /// its semantic provider gives for the project rooted at `root`, if
+    /// one is.
     pub(crate) fn server_config_for(
         &self,
         server: &ServerConfig,
@@ -208,22 +481,95 @@ impl Ide {
         root: &Path,
     ) -> ServerConfig {
         let mut config = server.clone();
-        let ProjectsState::Ready(report) = &self.projects else {
+        let project = match &self.projects {
+            ProjectsState::Ready(report) => report
+                .projects
+                .iter()
+                .find(|p| &p.language == language && p.root == root),
+            _ => None,
+        };
+        // A server named by its program (`rust-analyzer`) is resolved
+        // through the toolchain service; a path given by a profile or test
+        // stays as it is.
+        let bare = config.command.components().count() == 1 && !config.command.is_absolute();
+        if bare
+            && let Some(name) = config.command.file_stem().and_then(|n| n.to_str())
+            && let Some(path) = self.resolved_tools(language, project).get(name)
+        {
+            config.command = path.to_path_buf();
+        }
+        config.env = self.server_runtime_environment(&config.runtimes);
+        if config.args.iter().any(|a| a.contains("{data}")) {
+            let data = server_data_folder(&self.paths.server_data(), &config.id, root);
+            let _ = std::fs::create_dir_all(&data);
+            let data = data.to_string_lossy().into_owned();
+            for arg in &mut config.args {
+                *arg = arg.replace("{data}", &data);
+            }
+        }
+        let provider = self.language_provider(language, ProviderRole::Semantic);
+        if let Some(provider) = &provider {
+            // Lens commands the editor carries out for this server.
+            for command in provider.client_lens_commands() {
+                if !config.client_commands.iter().any(|c| c == command) {
+                    config.client_commands.push((*command).to_owned());
+                }
+            }
+        }
+        let Some(project) = project else {
             return config;
         };
-        let Some(project) = report
-            .projects
-            .iter()
-            .find(|p| &p.language == language && p.root == root)
-        else {
-            return config;
-        };
-        if let Some(provider) = self.language_provider(language, ProviderRole::Semantic)
+        if let Some(provider) = provider
             && let Some(settings) = provider.server_settings(project)
         {
             config.settings = Some(settings);
         }
         config
+    }
+
+    /// After a newer toolchain snapshot: a language service that failed or
+    /// crashed (its server or runtime was missing) starts again when its
+    /// launch configuration now resolves differently, so a tool installed
+    /// or found meanwhile is used without restarting the IDE. Running
+    /// services, and services whose configuration is unchanged, are left
+    /// alone.
+    pub(crate) fn retry_failed_services(&mut self) {
+        let failed: Vec<ServiceKey> = self
+            .services
+            .statuses()
+            .into_iter()
+            .filter(|s| {
+                matches!(
+                    s.state,
+                    ide_languages::lsp::ServiceState::Failed { .. }
+                        | ide_languages::lsp::ServiceState::Crashed { .. }
+                )
+            })
+            .map(|s| s.key)
+            .collect();
+        for key in failed {
+            let Some((language, server)) = self
+                .languages
+                .iter()
+                .find(|l| l.server.as_ref().is_some_and(|s| s.id == key.server_id))
+                .map(|l| (l.id.clone(), l.server.clone().expect("checked")))
+            else {
+                continue;
+            };
+            let config = match self.launch_config(&server, &language, &key.root) {
+                Ok(config) => config,
+                Err(reason) => {
+                    self.notices.push(Notice::Warning(reason));
+                    continue;
+                }
+            };
+            if let Err(err) = self.services.reconfigure(&key, &config) {
+                self.notices.push(Notice::Warning(format!(
+                    "{} could not start with the newly found tools: {err}",
+                    server.id
+                )));
+            }
+        }
     }
 
     /// Restart the language service rooted at `project` if its settings
@@ -239,13 +585,70 @@ impl Ide {
         let key = ServiceKey {
             root: project.root.clone(),
             server_id: server.id.clone(),
+            target: self.target_of(&project.root),
         };
-        let config = self.server_config_for(&server, &project.language, &project.root);
+        let config = match self.launch_config(&server, &project.language, &project.root) {
+            Ok(config) => config,
+            Err(reason) => {
+                self.notices.push(Notice::Warning(reason));
+                return;
+            }
+        };
         if let Err(err) = self.services.reconfigure(&key, &config) {
             self.notices.push(Notice::Warning(format!(
                 "{} could not restart with the new toolchain: {err}",
                 server.id
             )));
         }
+    }
+}
+
+/// `<server-data>/<server id>/<folder name>-<hash of its path>`: a
+/// server's private state for one workspace folder. Two folders with
+/// the same name never share it.
+pub(crate) fn server_data_folder(base: &Path, server: &str, root: &Path) -> PathBuf {
+    // FNV-1a over the path: stable across runs and platforms.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in root.as_os_str().as_encoded_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    let safe = |s: &str| -> String {
+        s.chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .take(48)
+            .collect()
+    };
+    let name = root
+        .file_name()
+        .map(|n| safe(&n.to_string_lossy()))
+        .unwrap_or_default();
+    base.join(safe(server)).join(format!("{name}-{hash:016x}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_data_is_per_server_and_folder_even_for_equal_names() {
+        let base = Path::new("/cfg/server-data");
+        let a = server_data_folder(base, "jdtls", Path::new("/work/a/app"));
+        let b = server_data_folder(base, "jdtls", Path::new("/work/b/app"));
+        assert_ne!(a, b, "two folders named app never share an index");
+        assert!(a.starts_with("/cfg/server-data/jdtls"));
+        assert!(a.file_name().unwrap().to_string_lossy().starts_with("app-"));
+        assert_eq!(
+            a,
+            server_data_folder(base, "jdtls", Path::new("/work/a/app"))
+        );
+        let odd = server_data_folder(base, "../x", Path::new("/w/../.."));
+        assert!(odd.starts_with(base), "{odd:?}");
     }
 }

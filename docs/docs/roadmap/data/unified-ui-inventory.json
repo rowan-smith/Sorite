@@ -1,0 +1,2281 @@
+{
+ "format": 1,
+ "commands": {
+  "ai.allowDebuggerSharing": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Right bar: AI tool window; editor context menu",
+   "package": "NF-020",
+   "note": ""
+  },
+  "ai.allowInline": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Right bar: AI tool window; editor context menu",
+   "package": "NF-020",
+   "note": ""
+  },
+  "ai.editSelection": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Right bar: AI tool window; editor context menu",
+   "package": "NF-020",
+   "note": ""
+  },
+  "ai.explainBuildFailure": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Right bar: AI tool window; editor context menu",
+   "package": "NF-020",
+   "note": ""
+  },
+  "ai.explainConflict": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Right bar: AI tool window (preview, then the answer in the chat)",
+   "package": "Phase 3 036 / NF-027",
+   "note": "Run by the core; the native shell shows the prepared request in the AI preview dialog"
+  },
+  "ai.explainCoverage": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Right bar: AI tool window (preview, then the answer in the chat)",
+   "package": "Phase 3 036 / NF-027",
+   "note": "Run by the core; the native shell shows the prepared request in the AI preview dialog"
+  },
+  "ai.explainDependencies": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Right bar: AI tool window (preview, then the answer in the chat); the core picks the active document's project",
+   "package": "Phase 3 036 / NF-027",
+   "note": "Run by the core; the native shell shows the prepared request in the AI preview dialog"
+  },
+  "ai.explainArtifact": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Right bar: AI tool window (preview, then the answer in the chat); the core picks the last inspected artifact",
+   "package": "Phase 3 036 / NF-027",
+   "note": "Run by the core; the native shell shows the prepared request in the AI preview dialog"
+  },
+  "ai.explainDebuggerState": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Right bar: AI tool window; editor context menu",
+   "package": "NF-020",
+   "note": ""
+  },
+  "ai.explainDiagnostic": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Right bar: AI tool window; editor context menu",
+   "package": "NF-020",
+   "note": ""
+  },
+  "ai.explainPrediction": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Right bar: AI tool window; editor context menu",
+   "package": "NF-020",
+   "note": ""
+  },
+  "ai.explainProfile": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Right bar: AI tool window (preview, then the answer in the chat)",
+   "package": "Phase 3 036 / NF-027",
+   "note": "Run by the core; the native shell shows the prepared request in the AI preview dialog"
+  },
+  "ai.explainSelection": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Right bar: AI tool window; editor context menu",
+   "package": "NF-020",
+   "note": ""
+  },
+  "ai.explainSymbol": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Right bar: AI tool window; editor context menu",
+   "package": "NF-020",
+   "note": ""
+  },
+  "ai.explainTestFailure": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Right bar: AI tool window; editor context menu",
+   "package": "NF-020",
+   "note": ""
+  },
+  "ai.generateCommitMessage": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Right bar: AI tool window (preview, then the answer in the chat)",
+   "package": "Phase 3 036 / NF-027",
+   "note": "Run by the core; the native shell shows the prepared request in the AI preview dialog"
+  },
+  "ai.generateTests": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Right bar: AI tool window; editor context menu",
+   "package": "NF-020",
+   "note": ""
+  },
+  "ai.inlineSuggest": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Right bar: AI tool window; editor context menu",
+   "package": "NF-020",
+   "note": ""
+  },
+  "ai.reviewChanges": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Right bar: AI tool window; editor context menu",
+   "package": "NF-020",
+   "note": ""
+  },
+  "ai.stopDebuggerSharing": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Right bar: AI tool window; editor context menu",
+   "package": "NF-020",
+   "note": ""
+  },
+  "ai.stopInline": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Right bar: AI tool window; editor context menu",
+   "package": "NF-020",
+   "note": ""
+  },
+  "ai.suggestDebugFix": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Right bar: AI tool window; editor context menu",
+   "package": "NF-020",
+   "note": ""
+  },
+  "ai.suggestFix": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Right bar: AI tool window; editor context menu",
+   "package": "NF-020",
+   "note": ""
+  },
+  "ai.toggleAgent": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Right bar: AI tool window; editor context menu",
+   "package": "NF-020",
+   "note": ""
+  },
+  "ai.toggleChat": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Right bar: AI tool window; editor context menu",
+   "package": "NF-020",
+   "note": ""
+  },
+  "app.exit": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Application menu",
+   "package": "UI-005",
+   "note": "Closes the window through the unsaved-changes check"
+  },
+  "app.keyboardShortcuts": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Application menu; Settings menu",
+   "package": "UI-005",
+   "note": "The key map listed by command, category and key"
+  },
+  "app.menu": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Toolbar: Sorite mark and menu button",
+   "package": "UI-005",
+   "note": "On macOS the same entries, keys and availability also fill the native menu bar (muda); not yet checked on a Mac"
+  },
+  "app.nextTab": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor tabs: keys",
+   "package": "UI-007",
+   "note": ""
+  },
+  "app.openSettings": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Application menu; Settings menu",
+   "package": "UI-005",
+   "note": "Opens settings.toml; the Settings dialog (app.settings) edits the same settings"
+  },
+  "app.previousTab": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor tabs: keys",
+   "package": "UI-007",
+   "note": ""
+  },
+  "app.restart": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Application menu",
+   "package": "UI-005",
+   "note": "Starts the same program again on the same workspace after the window closes"
+  },
+  "app.settings": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Toolbar: Settings",
+   "package": "UI-005",
+   "note": ""
+  },
+  "artifact.cancel": {
+   "native": "working",
+   "native_entry": "palette, application menu, artifact tab header",
+   "place": "editor tab (artifact view)",
+   "package": "Native artifacts (Phase 3 021-025)",
+   "note": "Cancels the active artifact's work, else every artifact's"
+  },
+  "artifact.compare": {
+   "native": "working",
+   "native_entry": "palette, application menu, artifact tab header",
+   "place": "editor tab (artifact view)",
+   "package": "Native artifacts (Phase 3 021-025)",
+   "note": "Chooser of the other inspected artifacts; the differences (added, removed, changed, summary) above the columns"
+  },
+  "artifact.inspect": {
+   "native": "working",
+   "native_entry": "palette, application menu, project tool window file menu",
+   "place": "editor tab (artifact view)",
+   "package": "Native artifacts (Phase 3 021-025)",
+   "note": "A read-only tab: summary, warnings, filtered contents and symbols on the left, the chosen document on the right; marked lines lead to another document or the source; Inspect Again, Cancel"
+  },
+  "artifact.showListing": {
+   "native": "working",
+   "native_entry": "editor context menu, palette",
+   "place": "editor tab (listing view)",
+   "package": "Native artifacts (Phase 3 021-025)",
+   "note": "Chooser of the file's listing kinds, with debug and release where they differ; opens as an artifact tab; refused without trust"
+  },
+  "debug.pause": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Toolbar: contextual debug controls; Debugger dock",
+   "package": "UI-005",
+   "note": ""
+  },
+  "debug.removeAllBreakpoints": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Toolbar: contextual debug controls; Debugger dock",
+   "package": "NF-017",
+   "note": "Phase 3 019 command; the Debugger dock's controls arrive with NF-017"
+  },
+  "debug.startOrContinue": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Toolbar: Debug",
+   "package": "UI-005",
+   "note": ""
+  },
+  "debug.stepInstruction": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Toolbar: contextual debug controls; Debugger dock",
+   "package": "NF-017",
+   "note": "Phase 3 019 command; Step Instruction and Step Into Instruction in the Debugger's Disassembly tab when the debugger can step by instruction (native Debugger additions, Phase 3 019)"
+  },
+  "debug.stepInto": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Toolbar: contextual debug controls; Debugger dock",
+   "package": "UI-005",
+   "note": ""
+  },
+  "debug.stepOut": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Toolbar: contextual debug controls; Debugger dock",
+   "package": "UI-005",
+   "note": ""
+  },
+  "debug.stepOver": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Toolbar: contextual debug controls; Debugger dock",
+   "package": "UI-005",
+   "note": ""
+  },
+  "debug.stop": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Toolbar: contextual debug controls; Debugger dock",
+   "package": "UI-005",
+   "note": ""
+  },
+  "debug.stopAll": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Toolbar: contextual debug controls; Debugger dock",
+   "package": "NF-017",
+   "note": "Phase 3 019 command; the Debugger dock's controls arrive with NF-017"
+  },
+  "debug.toggleBreakpoint": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor gutter",
+   "package": "NF-017",
+   "note": ""
+  },
+  "edit.copy": {
+   "native": "working",
+   "native_entry": "palette, editor context menu, key",
+   "place": "Editor: keys and context menu",
+   "package": "NF-014",
+   "note": "Keys go through the windowing layer's own clipboard events; the command acts on the focused editor"
+  },
+  "edit.cut": {
+   "native": "working",
+   "native_entry": "palette, editor context menu, key",
+   "place": "Editor: keys and context menu",
+   "package": "NF-014",
+   "note": "Keys go through the windowing layer's own clipboard events; the command acts on the focused editor"
+  },
+  "edit.find": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor: keys and context menu",
+   "package": "NF-013",
+   "note": ""
+  },
+  "edit.paste": {
+   "native": "working",
+   "native_entry": "palette, editor context menu, key",
+   "place": "Editor: keys and context menu",
+   "package": "NF-014",
+   "note": "Keys go through the windowing layer's own clipboard events; the command acts on the focused editor"
+  },
+  "edit.redo": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor: keys and context menu",
+   "package": "NF-013",
+   "note": ""
+  },
+  "edit.replace": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor: keys and context menu",
+   "package": "NF-013",
+   "note": ""
+  },
+  "edit.selectAll": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor: keys and context menu",
+   "package": "NF-013",
+   "note": ""
+  },
+  "edit.undo": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor: keys and context menu",
+   "package": "NF-013",
+   "note": ""
+  },
+  "edit.undoLastChangeSet": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Application menu (toolbar)",
+   "package": "UI-005",
+   "note": ""
+  },
+  "editor.codeLensActions": {
+   "native": "working",
+   "native_entry": "palette, click on a lens, editor context menu",
+   "place": "Editor: code lenses at the end of the line",
+   "package": "NF-014",
+   "note": "Runs a lens the client allows; lenses a server only shows are not offered"
+  },
+  "editor.copyLineUp": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor: keys",
+   "package": "NF-013",
+   "note": "A key only in the WebView editor (CodeMirror's Shift+Alt+Up); a command here so it can be rebound"
+  },
+  "editor.deleteLine": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor: keys",
+   "package": "NF-013",
+   "note": "CodeMirror's keys and behaviour; every caret's lines, one undo step"
+  },
+  "editor.duplicateLine": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor: keys and context menu",
+   "package": "NF-013",
+   "note": "CodeMirror's keys and behaviour; every caret's lines, one undo step"
+  },
+  "editor.fold": {
+   "native": "working",
+   "native_entry": "palette, application menu, key, gutter",
+   "place": "Editor: gutter and keys; View > Folding",
+   "package": "NF-013",
+   "note": "CodeMirror's fold key Ctrl+Shift+[ (kept by the editor: the key map has no bracket keys yet); server ranges, else indentation"
+  },
+  "editor.foldAll": {
+   "native": "working",
+   "native_entry": "palette, application menu, key, gutter",
+   "place": "Editor: gutter and keys; View > Folding",
+   "package": "NF-013",
+   "note": "CodeMirror's fold key Ctrl+Alt+[ (kept by the editor: the key map has no bracket keys yet); server ranges, else indentation"
+  },
+  "editor.unfold": {
+   "native": "working",
+   "native_entry": "palette, application menu, key, gutter",
+   "place": "Editor: gutter and keys; View > Folding",
+   "package": "NF-013",
+   "note": "CodeMirror's fold key Ctrl+Shift+] (kept by the editor: the key map has no bracket keys yet); server ranges, else indentation"
+  },
+  "editor.unfoldAll": {
+   "native": "working",
+   "native_entry": "palette, application menu, key, gutter",
+   "place": "Editor: gutter and keys; View > Folding",
+   "package": "NF-013",
+   "note": "CodeMirror's fold key Ctrl+Alt+] (kept by the editor: the key map has no bracket keys yet); server ranges, else indentation"
+  },
+  "editor.moveLineDown": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor: keys",
+   "package": "NF-013",
+   "note": "CodeMirror's keys and behaviour; every caret's lines, one undo step"
+  },
+  "editor.moveLineUp": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor: keys",
+   "package": "NF-013",
+   "note": "CodeMirror's keys and behaviour; every caret's lines, one undo step"
+  },
+  "editor.showHover": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor: keys",
+   "package": "NF-014",
+   "note": ""
+  },
+  "editor.signatureHelp": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor: keys",
+   "package": "NF-014",
+   "note": ""
+  },
+  "editor.surroundWith": {
+   "native": "working",
+   "native_entry": "palette, application menu, editor context menu",
+   "place": "Editor: context menu and keys",
+   "package": "NF-013",
+   "note": ""
+  },
+  "editor.triggerSuggest": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor: keys",
+   "package": "NF-014",
+   "note": ""
+  },
+  "extensions.manage": {
+   "native": "working",
+   "native_entry": "palette, application menu, toolbar settings menu",
+   "place": "Extensions tool window (left dock)",
+   "package": "EM-005",
+   "note": "Shows the Extensions tool window; Settings > Extensions embeds each extension's settings (NF-023)"
+  },
+  "file.close": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Application menu (toolbar); editor tab menu",
+   "package": "UI-005",
+   "note": ""
+  },
+  "file.compareWithSaved": {
+   "native": "working",
+   "native_entry": "palette, editor tab menu, external-change prompt (Compare)",
+   "place": "Editor tab menu; Search Everywhere actions",
+   "package": "NF-024",
+   "note": "Compares the buffer with the file on disk (NF-024)"
+  },
+  "file.delete": {
+   "native": "working",
+   "native_entry": "palette, application menu, Project tool window menu",
+   "place": "Project tool window: context menu; application menu",
+   "package": "UI-007",
+   "note": ""
+  },
+  "file.new": {
+   "native": "working",
+   "native_entry": "palette, application menu, key, Project tool window menu",
+   "place": "Application menu (toolbar)",
+   "package": "UI-005",
+   "note": ""
+  },
+  "file.openFolder": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Application menu (toolbar)",
+   "package": "UI-005",
+   "note": ""
+  },
+  "file.recover": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Application menu (toolbar)",
+   "package": "UI-005",
+   "note": ""
+  },
+  "file.rename": {
+   "native": "working",
+   "native_entry": "palette, application menu, Project tool window menu",
+   "place": "Project tool window: context menu; application menu",
+   "package": "UI-007",
+   "note": ""
+  },
+  "file.save": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Application menu (toolbar); editor tab menu",
+   "package": "UI-005",
+   "note": ""
+  },
+  "file.saveAll": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Application menu (toolbar)",
+   "package": "UI-005",
+   "note": ""
+  },
+  "file.saveAs": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Application menu (toolbar)",
+   "package": "UI-005",
+   "note": ""
+  },
+  "go.quickOpen": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Search Everywhere: files",
+   "package": "UI-005",
+   "note": ""
+  },
+  "go.toLine": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor: keys; Search Everywhere",
+   "package": "UI-005",
+   "note": ""
+  },
+  "go.workspaceSymbol": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Search Everywhere: symbols",
+   "package": "UI-005",
+   "note": ""
+  },
+  "language.extract": {
+   "native": "working",
+   "native_entry": "palette, editor context menu",
+   "place": "Editor: context menu and keys",
+   "package": "NF-014",
+   "note": ""
+  },
+  "language.findReferences": {
+   "native": "working",
+   "native_entry": "palette, application menu, key, editor context menu",
+   "place": "Editor: context menu and keys",
+   "package": "NF-014",
+   "note": ""
+  },
+  "language.fixAll": {
+   "native": "working",
+   "native_entry": "palette, editor context menu",
+   "place": "Editor: context menu and keys",
+   "package": "NF-014",
+   "note": ""
+  },
+  "language.formatDocument": {
+   "native": "working",
+   "native_entry": "palette, application menu, key, editor context menu",
+   "place": "Editor: context menu and keys",
+   "package": "NF-014",
+   "note": ""
+  },
+  "language.formatEmbeddedCode": {
+   "native": "working",
+   "native_entry": "palette, editor context menu",
+   "place": "Editor: context menu and keys",
+   "package": "ADR 0096",
+   "note": "Formats the embedded region at the caret through the core"
+  },
+  "language.formatSelection": {
+   "native": "working",
+   "native_entry": "palette, editor context menu",
+   "place": "Editor: context menu and keys",
+   "package": "NF-014",
+   "note": ""
+  },
+  "language.goToImplementations": {
+   "native": "working",
+   "native_entry": "palette, editor context menu",
+   "place": "Editor: context menu and keys",
+   "package": "NF-014",
+   "note": ""
+  },
+  "language.gotoDefinition": {
+   "native": "working",
+   "native_entry": "palette, application menu, key, editor context menu",
+   "place": "Editor: context menu and keys",
+   "package": "NF-014",
+   "note": ""
+  },
+  "language.move": {
+   "native": "working",
+   "native_entry": "palette, editor context menu",
+   "place": "Editor: context menu and keys",
+   "package": "NF-014",
+   "note": ""
+  },
+  "language.organizeImports": {
+   "native": "working",
+   "native_entry": "palette, editor context menu",
+   "place": "Editor: context menu and keys",
+   "package": "NF-014",
+   "note": ""
+  },
+  "language.quickFix": {
+   "native": "working",
+   "native_entry": "palette, application menu, key, editor context menu",
+   "place": "Editor: context menu and keys",
+   "package": "NF-014",
+   "note": ""
+  },
+  "language.refactor": {
+   "native": "working",
+   "native_entry": "palette, editor context menu",
+   "place": "Editor: context menu and keys",
+   "package": "NF-014",
+   "note": ""
+  },
+  "language.removeUnusedImports": {
+   "native": "working",
+   "native_entry": "palette, editor context menu",
+   "place": "Editor: context menu and keys",
+   "package": "NF-014",
+   "note": ""
+  },
+  "language.renameSymbol": {
+   "native": "working",
+   "native_entry": "palette, application menu, key, editor context menu",
+   "place": "Editor: context menu and keys",
+   "package": "NF-014",
+   "note": ""
+  },
+  "language.restartServers": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Status bar: language service item; application menu",
+   "package": "UI-004",
+   "note": ""
+  },
+  "language.showIncomingCalls": {
+   "native": "working",
+   "native_entry": "palette, editor context menu",
+   "place": "Editor: context menu and keys",
+   "package": "NF-014",
+   "note": ""
+  },
+  "language.showOutgoingCalls": {
+   "native": "working",
+   "native_entry": "palette, editor context menu",
+   "place": "Editor: context menu and keys",
+   "package": "NF-014",
+   "note": ""
+  },
+  "language.showSubtypes": {
+   "native": "working",
+   "native_entry": "palette, editor context menu",
+   "place": "Editor: context menu and keys",
+   "package": "NF-014",
+   "note": ""
+  },
+  "language.showSupertypes": {
+   "native": "working",
+   "native_entry": "palette, editor context menu",
+   "place": "Editor: context menu and keys",
+   "package": "NF-014",
+   "note": ""
+  },
+  "markdown.preview": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Editor workspace: Markdown preview tab",
+   "package": "NF-021",
+   "note": "model::markdown_preview, markdown_preview_ui.rs on the isolated preview host (NF-021); Linux X11 only, elsewhere refused with a reason"
+  },
+  "run.selectTarget": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Toolbar: run configuration selector",
+   "package": "UI-005",
+   "note": "Lists the tasks the language modules found while the workspace has no run configuration; with one, the selector lists configurations (run.selectConfiguration)"
+  },
+  "run.stop": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Toolbar: Stop (while something runs)",
+   "package": "UI-005, NF-015",
+   "note": "Stops a core run session, else the selected target's run"
+  },
+  "schema.download": {
+   "native": "working",
+   "native_entry": "palette, status bar (Schema: download)",
+   "place": "Editor: notice action; Search Everywhere actions",
+   "package": "NF-014",
+   "note": "Confirmed in a first-party dialog (Cancel default) before any request"
+  },
+  "search.everywhere": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Toolbar: Search Everywhere",
+   "package": "UI-005",
+   "note": "All, Files, Symbols, Actions; the palette and quick open shortcuts open it on their category"
+  },
+  "search.findInFiles": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Left bar: Search tool window",
+   "package": "NF-015",
+   "note": ""
+  },
+  "tasks.build": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Toolbar: run configuration selector and Run",
+   "package": "UI-005",
+   "note": ""
+  },
+  "tasks.configure": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Run and debug configurations dialog",
+   "package": "Phase 3 018",
+   "note": ""
+  },
+  "tasks.runTask": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Toolbar: run configuration selector and Run",
+   "package": "UI-005",
+   "note": ""
+  },
+  "tasks.test": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Toolbar: run configuration selector and Run",
+   "package": "UI-005",
+   "note": ""
+  },
+  "terminal.new": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Bottom dock: Terminal toolbar",
+   "package": "NF-016",
+   "note": ""
+  },
+  "vcs.annotate": {
+   "native": "working",
+   "native_entry": "palette, editor context menu",
+   "place": "Editor gutter: context menu",
+   "package": "NF-019",
+   "note": "A column beside the editor labels each run of lines with its revision, author and age (or Not committed / Unsaved); hover shows the revision, a click opens the history at it"
+  },
+  "vcs.branches": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Toolbar: branch selector",
+   "package": "UI-005",
+   "note": "The provider's branch and remote operations first, the rest in a submenu; a form, a review of the plan, then run"
+  },
+  "vcs.compareWithRevision": {
+   "native": "working",
+   "native_entry": "none",
+   "place": "Editor tab menu; Git tool window",
+   "package": "NF-019",
+   "note": "Dialog::CompareRevision, a fixed comparison tab (NF-019)"
+  },
+  "vcs.fileHistory": {
+   "native": "working",
+   "native_entry": "palette, editor context menu, Project and Version Control tool window menus",
+   "place": "Project tool window and editor: context menu",
+   "package": "NF-019",
+   "note": "The history tab of one file or folder"
+  },
+  "vcs.history": {
+   "native": "working",
+   "native_entry": "palette, Version Control tool window History button",
+   "place": "Git tool window: History",
+   "package": "NF-019",
+   "note": "A history tab: graph lanes, refs, message/author/all-branches filters, paging, revision details with Show Change, Compare with Current and Annotate"
+  },
+  "vcs.merge": {
+   "native": "working",
+   "native_entry": "palette, editor context menu, Version Control tool window file menu",
+   "place": "Editor workspace: merge editor tab",
+   "package": "NF-019",
+   "note": "The sides (ours, base, theirs) above the file's own editor, which is the result; take a side or both per conflict, merge automatically, Mark Resolved once saved"
+  },
+  "vcs.nextChange": {
+   "native": "working",
+   "native_entry": "none",
+   "place": "Editor: keys; gutter",
+   "package": "NF-019",
+   "note": "model::changes::step_mark over the editor change marks (NF-019)"
+  },
+  "vcs.nextConflict": {
+   "native": "working",
+   "native_entry": "palette, merge pane buttons",
+   "place": "Merge editor: keys",
+   "package": "NF-019",
+   "note": "Moves the caret to the next or previous conflict block of the result"
+  },
+  "vcs.openChanges": {
+   "native": "working",
+   "native_entry": "none",
+   "place": "Git tool window: changes; editor tab menu",
+   "package": "NF-019",
+   "note": "the first comparison with a change, in a comparison tab (NF-019)"
+  },
+  "vcs.operations": {
+   "native": "working",
+   "native_entry": "none",
+   "place": "Git tool window: actions",
+   "package": "NF-019",
+   "note": "operations picker, then the shared operation form (NF-019)"
+  },
+  "vcs.previousChange": {
+   "native": "working",
+   "native_entry": "none",
+   "place": "Editor: keys; gutter",
+   "package": "NF-019",
+   "note": "model::changes::step_mark over the editor change marks (NF-019)"
+  },
+  "vcs.previousConflict": {
+   "native": "working",
+   "native_entry": "palette, merge pane buttons",
+   "place": "Merge editor: keys",
+   "package": "NF-019",
+   "note": "Moves the caret to the next or previous conflict block of the result"
+  },
+  "vcs.refresh": {
+   "native": "working",
+   "native_entry": "none",
+   "place": "Git tool window toolbar",
+   "package": "NF-019",
+   "note": "Ide::vcs_refresh; also the tool window header and the status bar item (NF-019)"
+  },
+  "view.commandPalette": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Search Everywhere: actions (one picker)",
+   "package": "UI-005",
+   "note": ""
+  },
+  "view.distractionFree": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Application menu: View",
+   "package": "UI-005",
+   "note": ""
+  },
+  "view.focusEditor": {
+   "native": "working",
+   "native_entry": "palette, key",
+   "place": "Keys",
+   "package": "UI-004",
+   "note": ""
+  },
+  "view.localHistory": {
+   "native": "working",
+   "native_entry": "Toggle Local History (view.toggleHistory); left bar",
+   "place": "Left bar, registered: Local history",
+   "package": "UI-004",
+   "note": "The native command is view.toggleHistory (UI-005 key map); corrected at NF-026"
+  },
+  "view.outline": {
+   "native": "working",
+   "native_entry": "palette, right bar",
+   "place": "Right bar, contextual: Structure; breadcrumbs",
+   "package": "NF-014",
+   "note": "Shows and focuses the Structure tool window"
+  },
+  "view.reopenClosedEditor": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Editor tab menu; keys",
+   "package": "UI-007",
+   "note": ""
+  },
+  "view.resetLayout": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Application menu: View",
+   "package": "UI-005",
+   "note": ""
+  },
+  "view.selectTheme": {
+   "native": "working",
+   "native_entry": "palette; View menu: Theme submenu; Settings: Appearance",
+   "place": "Settings: Appearance",
+   "package": "NF-023",
+   "note": "Opens Settings on Appearance (live preview, Cancel restores)"
+  },
+  "view.showExplorer": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Left bar: Project",
+   "package": "UI-004",
+   "note": ""
+  },
+  "view.showOutput": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Bottom dock: Output",
+   "package": "UI-004",
+   "note": ""
+  },
+  "view.splitEditor": {
+   "native": "working",
+   "native_entry": "palette, application menu, editor tab menu, Open Files menu",
+   "place": "Editor tab menu",
+   "package": "UI-007",
+   "note": ""
+  },
+  "view.toggleDebug": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Left bar, bottom: Debug (opens the dock)",
+   "package": "UI-004",
+   "note": ""
+  },
+  "view.toggleHistory": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Bar menu: Local History (off the bar by default)",
+   "package": "UI-004",
+   "note": "One command per tool window; its key comes with the UI-005 key map"
+  },
+  "view.toggleLeftSideBar": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Activity bar: selected tool collapses its window",
+   "package": "UI-004",
+   "note": ""
+  },
+  "view.toggleOutput": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Bottom dock tab: Output",
+   "package": "UI-004",
+   "note": "One command per tool window; its key comes with the UI-005 key map"
+  },
+  "view.togglePanel": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Bottom dock header",
+   "package": "UI-004",
+   "note": ""
+  },
+  "view.togglePinEditor": {
+   "native": "working",
+   "native_entry": "palette, application menu, editor tab menu, Open Files menu",
+   "place": "Editor tab menu",
+   "package": "UI-007",
+   "note": ""
+  },
+  "view.toggleProblems": {
+   "native": "working",
+   "native_entry": "palette, key",
+   "place": "Left bar, bottom: Problems (opens the dock)",
+   "package": "UI-004",
+   "note": ""
+  },
+  "view.toggleProject": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Left bar: Project",
+   "package": "UI-004",
+   "note": "One command per tool window; its key comes with the UI-005 key map"
+  },
+  "view.toggleReferences": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Bottom dock tab: References",
+   "package": "UI-004",
+   "note": "One command per tool window; its key comes with the UI-005 key map"
+  },
+  "view.toggleRightSideBar": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Activity bar: selected tool collapses its window",
+   "package": "UI-004",
+   "note": ""
+  },
+  "view.toggleSearch": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Left bar: Search",
+   "package": "UI-004",
+   "note": "One command per tool window; its key comes with the UI-005 key map"
+  },
+  "view.toggleStickyScroll": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Editor: keys; Settings: Editor",
+   "package": "NF-013",
+   "note": "Scopes from indentation; the outline's scopes with NF-014"
+  },
+  "view.toggleTasks": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Left bar, bottom: Run (opens the dock)",
+   "package": "UI-004",
+   "note": ""
+  },
+  "view.toggleTerminal": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Left bar, bottom: Terminal (opens the dock)",
+   "package": "UI-004",
+   "note": "One command per tool window; its key comes with the UI-005 key map"
+  },
+  "view.toggleTheme": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Settings: Appearance",
+   "package": "NF-023",
+   "note": ""
+  },
+  "view.toolchains": {
+   "native": "working",
+   "native_entry": "palette; application menu (Development Environment)",
+   "place": "Settings: Build, execution and deployment; Development Environment tool window",
+   "package": "NF-023",
+   "note": "Opens Settings on Languages and Frameworks (installations, overrides, managed installs) and Build (project requirements)"
+  },
+  "workspace.addFolder": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Application menu; project selector",
+   "package": "UI-005",
+   "note": ""
+  },
+  "workspace.allowSharing": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Status bar: trust and sharing item; project tool window: folder menu",
+   "package": "UI-004",
+   "note": ""
+  },
+  "workspace.denySharing": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Status bar: trust and sharing item; project tool window: folder menu",
+   "package": "UI-004",
+   "note": ""
+  },
+  "workspace.openFile": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Application menu; project selector",
+   "package": "UI-005",
+   "note": ""
+  },
+  "workspace.restrict": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Status bar: trust and sharing item; project tool window: folder menu",
+   "package": "UI-004",
+   "note": ""
+  },
+  "workspace.saveAs": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Application menu",
+   "package": "UI-005",
+   "note": ""
+  },
+  "workspace.selectProject": {
+   "native": "working",
+   "native_entry": "toolbar",
+   "place": "Toolbar: project selector",
+   "package": "UI-005",
+   "note": "Folders of the workspace, add, open, recent projects; no close until the core offers one"
+  },
+  "workspace.trust": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Status bar: trust and sharing item; project tool window: folder menu",
+   "package": "UI-004",
+   "note": ""
+  },
+  "view.toggleNotifications": {
+   "native": "working",
+   "native_entry": "palette, activity bar",
+   "place": "Right bar: Notifications",
+   "package": "UI-006",
+   "note": "Opens the notification centre; the status-bar progress runs it too"
+  },
+  "run.debug": {
+   "native": "working",
+   "native_entry": "toolbar, key, palette, application menu",
+   "place": "Toolbar: Debug with a run configuration",
+   "package": "NF-015, native run configurations",
+   "note": "Debugs the selected run configuration as a core session; F5 starts it when nothing is being debugged"
+  },
+  "run.editConfigurations": {
+   "native": "working",
+   "native_entry": "toolbar selector, palette, application menu",
+   "place": "Run / Debug Configurations dialog (U15)",
+   "package": "Native run configurations",
+   "note": "List with add, copy, delete and favourite; the form shows the fields of the type, problems as you type and what Run and Debug start; shared or private on creation"
+  },
+  "run.rerun": {
+   "native": "working",
+   "native_entry": "toolbar, key",
+   "place": "Toolbar: Rerun (while something runs)",
+   "package": "UI-005, NF-015",
+   "note": "Starts the last configuration again; without a configuration, restarts the selected task"
+  },
+  "run.run": {
+   "native": "working",
+   "native_entry": "toolbar, key",
+   "place": "Toolbar: Run",
+   "package": "UI-005, NF-015",
+   "note": "Ctrl+F5 (F5 stays Debug). Starts the selected run configuration as a core session; a workspace without a configuration runs the selected task"
+  },
+  "run.selectConfiguration": {
+   "native": "working",
+   "native_entry": "toolbar, status bar, palette",
+   "place": "Toolbar: run configuration selector",
+   "package": "Native run configurations",
+   "note": "Favourites first; a configuration that cannot run says why"
+  },
+  "test.cancel": {
+   "native": "working",
+   "native_entry": "Tests tool window header; palette",
+   "place": "Left bar: Tests tool window; editor gutter",
+   "package": "Phase 3 026 / NF checkpoint C",
+   "note": "tests_ui.rs on model::tests_view"
+  },
+  "test.debugAtCursor": {
+   "native": "working",
+   "native_entry": "palette, editor context menu, editor gutter run mark (Debug Test), Tests tool window row",
+   "place": "Left bar: Tests tool window; editor gutter",
+   "package": "Phase 3 026 / NF-027",
+   "note": "gutter run marks come from the core test registry (Ide::test_marks): ▶ not run, ✓ passed, ✗ failed, ● running; the mark menu moves the caret to the test and runs this command"
+  },
+  "test.discover": {
+   "native": "working",
+   "native_entry": "Tests tool window header; palette",
+   "place": "Left bar: Tests tool window; editor gutter",
+   "package": "Phase 3 026 / NF checkpoint C",
+   "note": "tests_ui.rs on model::tests_view"
+  },
+  "test.rerunFailed": {
+   "native": "working",
+   "native_entry": "Tests tool window header; palette",
+   "place": "Left bar: Tests tool window; editor gutter",
+   "package": "Phase 3 026 / NF checkpoint C",
+   "note": "tests_ui.rs on model::tests_view"
+  },
+  "test.runAll": {
+   "native": "working",
+   "native_entry": "Tests tool window header; palette",
+   "place": "Left bar: Tests tool window; editor gutter",
+   "package": "Phase 3 026 / NF checkpoint C",
+   "note": "tests_ui.rs on model::tests_view"
+  },
+  "test.runAtCursor": {
+   "native": "working",
+   "native_entry": "palette, editor context menu, editor gutter run mark (Run Test), Tests tool window row",
+   "place": "Left bar: Tests tool window; editor gutter",
+   "package": "Phase 3 026 / NF-027",
+   "note": "gutter run marks come from the core test registry (Ide::test_marks): ▶ not run, ✓ passed, ✗ failed, ● running; the mark menu moves the caret to the test and runs this command"
+  },
+  "test.runWithCoverage": {
+   "native": "working",
+   "native_entry": "Tests tool window row (Run with Coverage); palette",
+   "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
+   "package": "Phase 3 027 / NF checkpoint C",
+   "note": "coverage summary per file in the Tests tool window"
+  },
+  "test.importCoverage": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
+   "package": "Phase 3 027 / NF-027",
+   "note": "File picker; the Tests tool window shows the result and editors mark its lines"
+  },
+  "test.compareCoverage": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
+   "package": "Phase 3 027 / NF-027",
+   "note": "Picks an older result to compare with the newest; the Tests tool window lists totals and changed lines"
+  },
+  "test.clearCoverage": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
+   "package": "Phase 3 027 / NF-027",
+   "note": "Clears the results, the comparison and the editor marks"
+  },
+  "test.toggleContinuous": {
+   "native": "working",
+   "native_entry": "Tests tool window header (Continuous testing); palette",
+   "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
+   "package": "Phase 3 027 / NF checkpoint C",
+   "note": "tests_ui.rs on model::tests_view"
+  },
+  "test.pauseContinuous": {
+   "native": "working",
+   "native_entry": "palette; state shown in the Tests tool window header",
+   "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
+   "package": "Phase 3 027 / NF checkpoint C",
+   "note": ""
+  },
+  "dependencies.refresh": {
+   "native": "working",
+   "native_entry": "Dependencies tool window (project picker); palette",
+   "place": "Right dock: Dependencies tool window header",
+   "package": "Phase 3 028 / NF checkpoint C",
+   "note": "dependencies_ui.rs on model::dependencies_view"
+  },
+  "dependencies.resolve": {
+   "native": "working",
+   "native_entry": "Dependencies tool window header (Resolve); palette",
+   "place": "Right dock: Dependencies tool window",
+   "package": "Phase 3 028 / NF checkpoint C",
+   "note": ""
+  },
+  "dependencies.cancel": {
+   "native": "working",
+   "native_entry": "Dependencies tool window header (Cancel); palette",
+   "place": "Right dock: Dependencies tool window",
+   "package": "Phase 3 028 / NF checkpoint C",
+   "note": ""
+  },
+  "dependencies.goToCounterpart": {
+   "native": "working",
+   "native_entry": "palette, editor context menu, Dependencies tool window rows",
+   "place": "Editor context menu; Dependencies tool window",
+   "package": "Phase 3 028 / NF-027",
+   "note": ""
+  },
+  "packages.search": {
+   "native": "working",
+   "native_entry": "Dependencies tool window (search field)",
+   "place": "Right dock: Dependencies tool window (package dialogs)",
+   "package": "Phase 3 029 / NF checkpoint C",
+   "note": "plans run only after review and consent; changes arrive as edit proposals"
+  },
+  "packages.add": {
+   "native": "working",
+   "native_entry": "Dependencies tool window (Add with version)",
+   "place": "Right dock: Dependencies tool window (package dialogs)",
+   "package": "Phase 3 029 / NF checkpoint C",
+   "note": "plans run only after review and consent; changes arrive as edit proposals"
+  },
+  "packages.update": {
+   "native": "working",
+   "native_entry": "Dependencies tool window (row Update)",
+   "place": "Right dock: Dependencies tool window (package dialogs)",
+   "package": "Phase 3 029 / NF checkpoint C",
+   "note": "plans run only after review and consent; changes arrive as edit proposals"
+  },
+  "packages.remove": {
+   "native": "working",
+   "native_entry": "Dependencies tool window (row Remove)",
+   "place": "Right dock: Dependencies tool window (package dialogs)",
+   "package": "Phase 3 029 / NF checkpoint C",
+   "note": "plans run only after review and consent; changes arrive as edit proposals"
+  },
+  "packages.outdated": {
+   "native": "working",
+   "native_entry": "Dependencies tool window header (Outdated); palette",
+   "place": "Right dock: Dependencies tool window header",
+   "package": "Phase 3 029 / NF checkpoint C",
+   "note": "plan, review and consent before running"
+  },
+  "packages.audit": {
+   "native": "working",
+   "native_entry": "Dependencies tool window header (Audit); palette",
+   "place": "Right dock: Dependencies tool window header",
+   "package": "Phase 3 029 / NF checkpoint C",
+   "note": "plan, review and consent before running"
+  },
+  "packages.restore": {
+   "native": "working",
+   "native_entry": "Dependencies tool window header (Restore); palette",
+   "place": "Right dock: Dependencies tool window header",
+   "package": "Phase 3 029 / NF checkpoint C",
+   "note": "plan, review and consent before running"
+  },
+  "packages.cancel": {
+   "native": "working",
+   "native_entry": "Dependencies tool window run row (Cancel); palette",
+   "place": "Right dock: Dependencies tool window header",
+   "package": "Phase 3 029 / NF checkpoint C",
+   "note": ""
+  },
+  "profiling.profileSelected": {
+   "native": "working",
+   "native_entry": "Profiler tab header (Profile); palette",
+   "place": "Bottom panel: Profiler",
+   "package": "Phase 3 031 / NF checkpoint C",
+   "note": "profiles the selected run configuration"
+  },
+  "profiling.stop": {
+   "native": "working",
+   "native_entry": "Profiler list row (Stop); palette",
+   "place": "Bottom panel: Profiler",
+   "package": "Phase 3 031 / NF checkpoint C",
+   "note": ""
+  },
+  "profiling.importProfile": {
+   "native": "working",
+   "native_entry": "Profiler tab header (Import)",
+   "place": "Bottom panel: Profiler",
+   "package": "Phase 3 031 / NF checkpoint C",
+   "note": "folded or Chrome trace captures; picked with the system file dialog"
+  },
+  "profiling.exportProfile": {
+   "native": "working",
+   "native_entry": "Profiler list row (Export)",
+   "place": "Bottom panel: Profiler",
+   "package": "Phase 3 031 / NF checkpoint C",
+   "note": ""
+  },
+  "profiling.compareProfiles": {
+   "native": "working",
+   "native_entry": "Profiler Compare tab",
+   "place": "Bottom panel: Profiler",
+   "package": "Phase 3 031 / NF checkpoint C",
+   "note": ""
+  },
+  "profiling.importBenchmark": {
+   "native": "working",
+   "native_entry": "Profiler Benchmarks tab (Import)",
+   "place": "Bottom panel: Profiler",
+   "package": "Phase 3 031 / NF checkpoint C",
+   "note": ""
+  },
+  "profiling.compareBenchmarks": {
+   "native": "working",
+   "native_entry": "Profiler Benchmarks tab (pick two runs)",
+   "place": "Bottom panel: Profiler",
+   "package": "Phase 3 031 / NF checkpoint C",
+   "note": ""
+  },
+  "http.sendRequest": {
+   "native": "working",
+   "native_entry": "HTTP Requests Send button per request; palette at the caret",
+   "place": "Right dock: HTTP Requests tool window",
+   "package": "Phase 3 034 / NF-027",
+   "note": "No Send lens inside the .http editor yet: the native editor's lenses come only from language servers"
+  },
+  "http.cancelRequests": {
+   "native": "working",
+   "native_entry": "Cancel beside a request being sent; palette",
+   "place": "Right dock: HTTP Requests tool window",
+   "package": "Phase 3 034 / NF-027",
+   "note": ""
+  },
+  "http.clearHistory": {
+   "native": "working",
+   "native_entry": "History Clear button; palette",
+   "place": "Right dock: HTTP Requests tool window",
+   "package": "Phase 3 034 / NF-027",
+   "note": ""
+  },
+  "http.selectEnvironment": {
+   "native": "working",
+   "native_entry": "Environment list at the top of HTTP Requests (the command shows the window)",
+   "place": "Right dock: HTTP Requests tool window",
+   "package": "Phase 3 034 / NF-027",
+   "note": "Secret values are never listed; their count shows on hover"
+  },
+  "http.copyAsCurl": {
+   "native": "working",
+   "native_entry": "curl button per request; palette at the caret",
+   "place": "Right dock: HTTP Requests tool window",
+   "package": "Phase 3 034 / NF-027",
+   "note": "Secrets masked by the core"
+  },
+  "http.exportExchange": {
+   "native": "working",
+   "native_entry": "Export… beside the shown exchange; palette (shown or newest exchange)",
+   "place": "Right dock: HTTP Requests tool window",
+   "package": "Phase 3 034 / NF-027",
+   "note": "Never replaces an existing file (core)"
+  },
+  "documentation.showSymbol": {
+   "native": "working",
+   "native_entry": "Show for Symbol in Documentation; palette at the caret",
+   "place": "Right dock: Documentation tool window; page tabs",
+   "package": "Phase 3 034 / NF-027",
+   "note": "Waits up to 10 s for the language server's hover, then says none came"
+  },
+  "documentation.fetchPage": {
+   "native": "working",
+   "native_entry": "Address field and Fetch in Documentation (the command focuses it)",
+   "place": "Right dock: Documentation tool window; page tabs",
+   "package": "Phase 3 034 / NF-027",
+   "note": "HTTPS only, fetched only on Fetch; web links on pages are offered, never followed"
+  },
+  "app.newWindow": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Starts another Sorite window (same profile and configuration)",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "app.showWelcome": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Welcome page over an open folder (dialog)",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "editor.changeIndentation": {
+   "native": "working",
+   "native_entry": "palette, status bar",
+   "place": "Indentation item: picker writes the language's indentation",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "editor.changeLanguage": {
+   "native": "working",
+   "native_entry": "palette, status bar",
+   "place": "Language status item: picker writes a files.associations entry",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "editor.changeLineEndings": {
+   "native": "working",
+   "native_entry": "palette, status bar",
+   "place": "Status bar line ending item: picker",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "file.copyPath": {
+   "native": "working",
+   "native_entry": "palette, context menus",
+   "place": "Tab and Explorer menus",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "file.copyRelativePath": {
+   "native": "working",
+   "native_entry": "palette, context menus",
+   "place": "Tab and Explorer menus",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "file.duplicate": {
+   "native": "working",
+   "native_entry": "palette, context menus",
+   "place": "Explorer menu (Duplicate)",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "file.newFolder": {
+   "native": "working",
+   "native_entry": "palette, context menus",
+   "place": "Explorer menu (New Folder…)",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "file.openInTerminal": {
+   "native": "working",
+   "native_entry": "palette, context menus",
+   "place": "Explorer menu; terminal at the folder",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "file.revealInOs": {
+   "native": "working",
+   "native_entry": "palette, context menus",
+   "place": "Tab and Explorer menus (core opener)",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "language.showStatus": {
+   "native": "working",
+   "native_entry": "palette, status bar",
+   "place": "Language Services dialog",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "project.clone": {
+   "native": "working",
+   "native_entry": "palette, Welcome page",
+   "place": "Welcome page; VCS clone dialog",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "project.new": {
+   "native": "working",
+   "native_entry": "palette, Welcome page, Project toolbar",
+   "place": "Welcome page; Project toolbar; New Project dialog",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "project.openRecent": {
+   "native": "working",
+   "native_entry": "palette, Welcome page, Project toolbar",
+   "place": "Welcome page recent list; Project toolbar",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "recent.clear": {
+   "native": "working",
+   "native_entry": "palette, recent project menu",
+   "place": "Welcome page; run by the core",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "recent.copyPath": {
+   "native": "working",
+   "native_entry": "recent project menu",
+   "place": "Welcome page: a recent project's context menu",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "recent.open": {
+   "native": "working",
+   "native_entry": "recent project menu",
+   "place": "Welcome page: a recent project's context menu",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "recent.openInNewWindow": {
+   "native": "working",
+   "native_entry": "recent project menu",
+   "place": "Welcome page: a recent project's context menu",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "recent.relocate": {
+   "native": "working",
+   "native_entry": "recent project menu",
+   "place": "Welcome page: a recent project's context menu",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "recent.remove": {
+   "native": "working",
+   "native_entry": "recent project menu",
+   "place": "Welcome page: a recent project's context menu",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "recent.reveal": {
+   "native": "working",
+   "native_entry": "recent project menu",
+   "place": "Welcome page: a recent project's context menu",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "recent.setLabel": {
+   "native": "working",
+   "native_entry": "recent project menu",
+   "place": "Welcome page: a recent project's context menu",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "recent.togglePin": {
+   "native": "working",
+   "native_entry": "recent project menu",
+   "place": "Welcome page: a recent project's context menu",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "search.findInFolder": {
+   "native": "working",
+   "native_entry": "palette, context menus",
+   "place": "Explorer menu; Search scoped to the folder",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "settings.export": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "File picker; secrets are never exported",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "settings.import": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "File picker; the core reads and reports applied, unchanged and skipped settings",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "tabs.closeAll": {
+   "native": "working",
+   "native_entry": "palette, tab menu",
+   "place": "Editor tab menu (core registry groups)",
+   "package": "Phase 3 035 / NF-027",
+   "note": "Runs on the tab the menu was opened on; bulk closes leave pinned and unsaved tabs open"
+  },
+  "tabs.closeOthers": {
+   "native": "working",
+   "native_entry": "palette, tab menu",
+   "place": "Editor tab menu (core registry groups)",
+   "package": "Phase 3 035 / NF-027",
+   "note": "Runs on the tab the menu was opened on; bulk closes leave pinned and unsaved tabs open"
+  },
+  "tabs.closeSaved": {
+   "native": "working",
+   "native_entry": "palette, tab menu",
+   "place": "Editor tab menu (core registry groups)",
+   "package": "Phase 3 035 / NF-027",
+   "note": "Runs on the tab the menu was opened on; bulk closes leave pinned and unsaved tabs open"
+  },
+  "tabs.closeToTheRight": {
+   "native": "working",
+   "native_entry": "palette, tab menu",
+   "place": "Editor tab menu (core registry groups)",
+   "package": "Phase 3 035 / NF-027",
+   "note": "Runs on the tab the menu was opened on; bulk closes leave pinned and unsaved tabs open"
+  },
+  "tabs.pin": {
+   "native": "working",
+   "native_entry": "palette, tab menu",
+   "place": "Editor tab menu (core registry groups)",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "tabs.reopenClosed": {
+   "native": "working",
+   "native_entry": "palette, tab menu",
+   "place": "Editor tab menu (core registry groups)",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "tabs.splitRight": {
+   "native": "working",
+   "native_entry": "palette, tab menu",
+   "place": "Editor tab menu (core registry groups)",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "vcs.switchBranch": {
+   "native": "working",
+   "native_entry": "palette, status bar",
+   "place": "Opens the toolbar branch selector",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "vcs.findHostedRepositories": {
+   "native": "working",
+   "native_entry": "palette, section button",
+   "place": "Left bar: Version Control tool window, Pull/Merge Requests section",
+   "package": "Phase 3 037 / NF-027",
+   "note": "change_requests_ui.rs on model::change_requests (VCS tool window section)"
+  },
+  "vcs.showChangeRequests": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Left bar: Version Control tool window, Pull/Merge Requests section",
+   "package": "Phase 3 037 / NF-027",
+   "note": "change_requests_ui.rs on model::change_requests (VCS tool window section)"
+  },
+  "vcs.signInToHost": {
+   "native": "working",
+   "native_entry": "palette, section button",
+   "place": "Left bar: Version Control tool window, Pull/Merge Requests section",
+   "package": "Phase 3 037 / NF-027",
+   "note": "change_requests_ui.rs on model::change_requests (VCS tool window section)"
+  },
+  "vcs.signOutOfHost": {
+   "native": "working",
+   "native_entry": "palette, section button",
+   "place": "Left bar: Version Control tool window, Pull/Merge Requests section",
+   "package": "Phase 3 037 / NF-027",
+   "note": "change_requests_ui.rs on model::change_requests (VCS tool window section)"
+  },
+  "vcs.commentOnChangeRequest": {
+   "native": "working",
+   "native_entry": "palette, section button, patch line menu",
+   "place": "Left bar: Version Control tool window, Pull/Merge Requests section",
+   "package": "Phase 3 037 / NF-027",
+   "note": "change_requests_ui.rs on model::change_requests (VCS tool window section)"
+  },
+  "view.showActivity": {
+   "native": "working",
+   "native_entry": "palette, status bar",
+   "place": "Notifications tool window",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  },
+  "workspace.showTrust": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Workspace Trust dialog: each folder's trust and sharing",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
+  }
+ },
+ "views": {
+  "explorer": {
+   "native": "working",
+   "native_entry": "left bar (Project): focused project, all files and open files views",
+   "place": "Left bar: Project tool window (focused project, all files, open files)",
+   "package": "UI-007",
+   "note": ""
+  },
+  "search": {
+   "native": "working",
+   "native_entry": "left bar (Search)",
+   "place": "Left bar: Search tool window",
+   "package": "NF-015",
+   "note": "model::search, search_ui.rs (NF-015)"
+  },
+  "debug": {
+   "native": "working",
+   "native_entry": "left bar, bottom group (bottom dock); toolbar Debug",
+   "place": "Left bar, bottom: Debug; Debugger dock",
+   "package": "NF-017",
+   "note": "model::debug, debug_ui.rs (NF-017); exception filters, function and data breakpoints, Loaded Sources, Disassembly and Memory tabs (native Debugger additions, Phase 3 019)"
+  },
+  "history": {
+   "native": "working",
+   "native_entry": "bar menu; off the bar by default",
+   "place": "Left bar, registered: Local history",
+   "package": "UI-007",
+   "note": ""
+  },
+  "changerequests": {
+   "native": "working",
+   "native_entry": "Version Control tool window section",
+   "place": "Left bar: Version Control tool window, Pull/Merge Requests section",
+   "package": "Phase 3 037 / NF-027",
+   "note": "change_requests_ui.rs on model::change_requests (VCS tool window section)"
+  },
+  "outline": {
+   "native": "working",
+   "native_entry": "right bar (Structure)",
+   "place": "Right bar, contextual: Structure; breadcrumbs",
+   "package": "NF-014",
+   "note": "Filter, fold, follow caret, keyboard tree"
+  },
+  "toolchains": {
+   "native": "working",
+   "native_entry": "Settings: Languages and Frameworks; Build, execution and deployment",
+   "place": "Settings: Build, execution and deployment; Development Environment tool window",
+   "package": "NF-023",
+   "note": "NF-023 settings pages on model::toolchains; no separate tool window"
+  },
+  "ai": {
+   "native": "working",
+   "native_entry": "right bar (AI Assistant): Chat and Agent tabs",
+   "place": "Right bar: AI assistance",
+   "package": "NF-020",
+   "note": "model::ai, ai_ui.rs (NF-020)"
+  },
+  "preview": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Editor workspace: Markdown preview tab",
+   "package": "NF-021",
+   "note": "model::markdown_preview, markdown_preview_ui.rs on the isolated preview host (NF-021); Linux X11 only, elsewhere refused with a reason"
+  },
+  "problems": {
+   "native": "working",
+   "native_entry": "left bar, bottom group (bottom dock)",
+   "place": "Bottom dock: Problems",
+   "package": "NF-015",
+   "note": "model::problems, problems_ui.rs (NF-015)"
+  },
+  "locations": {
+   "native": "working",
+   "native_entry": "bottom dock tab; off the bar by default",
+   "place": "Bottom dock: usages",
+   "package": "NF-019",
+   "note": "model::references, references_ui.rs (NF-019): grouped by file on the shared tree rows"
+  },
+  "tasks": {
+   "native": "working",
+   "native_entry": "left bar, bottom group (Run, bottom dock)",
+   "place": "Bottom dock: Run",
+   "package": "NF-016 / NF checkpoint C",
+   "note": "Run window on model::tasks; problem and test lists are shared tree rows (result_list)"
+  },
+  "terminal": {
+   "native": "working",
+   "native_entry": "left bar, bottom group (bottom dock)",
+   "place": "Bottom dock: Terminal",
+   "package": "NF-016",
+   "note": "model::terminal, terminal_ui.rs drawn by the editor view (NF-016)"
+  },
+  "output": {
+   "native": "working",
+   "native_entry": "bottom dock tab, with the view's menu; off the bar by default",
+   "place": "Bottom dock: Output",
+   "package": "UI-007",
+   "note": ""
+  },
+  "tests": {
+   "native": "working",
+   "native_entry": "Left bar: Tests",
+   "place": "Left bar: Tests tool window",
+   "package": "Phase 3 026 / NF checkpoint C",
+   "note": "tests_ui.rs on model::tests_view (tree, runs, coverage summary)"
+  },
+  "dependencies": {
+   "native": "working",
+   "native_entry": "Right bar: Dependencies",
+   "place": "Right dock: Dependencies tool window",
+   "package": "Phase 3 028-029 / NF checkpoint C",
+   "note": "dependencies_ui.rs on model::dependencies_view (graph, package plans, consent, runs)"
+  },
+  "resources": {
+   "native": "working",
+   "native_entry": "View menu (hidden by default)",
+   "place": "Right dock: Resources tool window",
+   "package": "Phase 3 030",
+   "note": "resources_ui.rs on model::resource_monitor; samples only while shown"
+  },
+  "profiler": {
+   "native": "working",
+   "native_entry": "Bottom panel tab",
+   "place": "Bottom panel: Profiler",
+   "package": "Phase 3 031 / NF checkpoint C",
+   "note": "profiler_ui.rs on model::profiler (list, hotspots, flame, compare, benchmarks)"
+  },
+  "http": {
+   "native": "working",
+   "native_entry": "Right dock tool window",
+   "place": "Right dock: HTTP Requests tool window",
+   "package": "Phase 3 034 / NF-027",
+   "note": "http_ui.rs on model::http_requests (requests, environment, preview, history, response)"
+  },
+  "documentation": {
+   "native": "working",
+   "native_entry": "Right dock tool window; pages in preview tabs",
+   "place": "Right dock: Documentation tool window; page tabs",
+   "package": "Phase 3 034 / NF-027",
+   "note": "documentation_ui.rs on model::documentation_view; pages shown by the isolated preview host"
+  }
+ },
+ "components": {
+  "AiPanel": {
+   "native": "working",
+   "place": "Right bar: AI assistance",
+   "package": "NF-020",
+   "note": "model::ai Panel/AiView; ai_ui.rs (NF-020)",
+   "native_entry": ""
+  },
+  "AiPreview": {
+   "native": "working",
+   "place": "Modal dialog: request preview",
+   "package": "NF-020",
+   "note": "The exact request and the send confirmation in one first-party dialog (NF-020)",
+   "native_entry": ""
+  },
+  "App": {
+   "native": "working",
+   "place": "The unified shell",
+   "package": "UI-004, UI-005",
+   "note": "The unified shell (NF-011 on the model; toolbar, application menu and activity bars from UI-004 and UI-005, approved at UI-008); corrected at NF-026",
+   "native_entry": "apps/desktop shell_ui.rs on model::shell"
+  },
+  "CommandPalette": {
+   "native": "working",
+   "place": "Search Everywhere: actions",
+   "package": "UI-005",
+   "note": "The NF-011 picker",
+   "native_entry": ""
+  },
+  "ContextMenu": {
+   "native": "working",
+   "place": "Shared context menu component",
+   "package": "UI-003",
+   "note": "Secondary click at the pointer; Shift+F10 and the menu key below the focused control (rail buttons, editor and panel tabs, Explorer rows)",
+   "native_entry": "components::context_menu"
+  },
+  "DebugPanel": {
+   "native": "working",
+   "place": "Debugger dock",
+   "package": "NF-017",
+   "note": "debug_ui.rs on model::debug (NF-017)",
+   "native_entry": ""
+  },
+  "DeclarativeView": {
+   "native": "working",
+   "place": "Tool window drawn from a capability's data",
+   "package": "NF-022",
+   "note": "contributed_ui.rs on model::declarative: the tree model is drawn and the other models say they are not available, as in the WebView (DeclarativeView.tsx); corrected at NF-026",
+   "native_entry": "views::contributed_views"
+  },
+  "DiffView": {
+   "native": "working",
+   "place": "Editor workspace: diff tab",
+   "package": "NF-019",
+   "note": "Comparison tab: side-by-side and unified, staging of selected lines and changes, editing the working side, revision changes from history",
+   "native_entry": ""
+  },
+  "Explorer": {
+   "native": "working",
+   "place": "Project tool window",
+   "package": "UI-007",
+   "note": "NF-012; three views and Follow Active File in UI-007",
+   "native_entry": ""
+  },
+  "Extensions": {
+   "native": "working",
+   "place": "Extensions tool window (left dock)",
+   "package": "EM-005",
+   "note": "List with query, chips, pickers and sort; details; native consent prompt; settings in the same frame (Extensions > Name > Settings)",
+   "native_entry": ""
+  },
+  "FindBar": {
+   "native": "working",
+   "place": "Editor: find bar",
+   "package": "NF-019",
+   "note": "workflows::find_bar on the shared toggles and icon buttons (NF-019)",
+   "native_entry": ""
+  },
+  "HistoryPanel": {
+   "native": "working",
+   "place": "Left bar, registered: Local history",
+   "package": "UI-007",
+   "note": "NF-012",
+   "native_entry": ""
+  },
+  "Locations": {
+   "native": "working",
+   "place": "Bottom dock: usages",
+   "package": "NF-019",
+   "note": "model::references, references_ui.rs (NF-019)",
+   "native_entry": ""
+  },
+  "MarkdownPreview": {
+   "native": "working",
+   "place": "Editor workspace: Markdown preview tab",
+   "package": "NF-021",
+   "note": "model::markdown_preview, markdown_preview_ui.rs on the isolated preview host (NF-021); Linux X11 only, elsewhere refused with a reason",
+   "native_entry": ""
+  },
+  "MergePane": {
+   "native": "working",
+   "place": "Editor workspace: merge editor",
+   "package": "NF-019",
+   "note": "Merge pane above the result editor (NF-019 slice 4)",
+   "native_entry": ""
+  },
+  "Outline": {
+   "native": "working",
+   "place": "Right bar, contextual: Structure; breadcrumbs",
+   "package": "NF-014",
+   "note": "Structure tool window: model::structure, structure_ui.rs",
+   "native_entry": ""
+  },
+  "Problems": {
+   "native": "working",
+   "place": "Bottom dock: Problems",
+   "package": "NF-015",
+   "note": "problems_ui.rs on model::problems (NF-015)",
+   "native_entry": ""
+  },
+  "Prompts": {
+   "native": "working",
+   "place": "Shared banner and modal dialog components",
+   "package": "UI-003, NF-024",
+   "note": "components::banner (message is an alert), components::safe_button (Cancel by default) and the one-at-a-time dialog queue (model::dialogs, NF-024)",
+   "native_entry": ""
+  },
+  "QuickOpen": {
+   "native": "working",
+   "place": "Search Everywhere: files",
+   "package": "UI-005",
+   "note": "The NF-011 picker",
+   "native_entry": ""
+  },
+  "Review": {
+   "native": "working",
+   "place": "Modal dialog: review a change",
+   "package": "NF-020",
+   "note": "The proposal laid out by the editor view, per-file and per-edit choices, new files listed (NF-020)",
+   "native_entry": ""
+  },
+  "SearchView": {
+   "native": "working",
+   "place": "Left bar: Search tool window",
+   "package": "NF-015",
+   "note": "search_ui.rs on model::search (NF-015)",
+   "native_entry": ""
+  },
+  "Splitter": {
+   "native": "working",
+   "place": "Shared tool window splitter",
+   "package": "UI-003",
+   "note": "Pointer drag; focused handle takes arrows (16 a step), Shift+arrows (64), Home and End; named after its tool",
+   "native_entry": "components::panel_splitter"
+  },
+  "TaskEditor": {
+   "native": "working",
+   "place": "Run and debug configurations dialog",
+   "package": "Phase 3 018 / NF checkpoint C",
+   "note": "tasks_ui::task_editor on components::dialog and the shared fields; run configurations have their own native editor (run.editConfigurations)",
+   "native_entry": ""
+  },
+  "TasksPanel": {
+   "native": "working",
+   "place": "Bottom dock: Run",
+   "package": "NF-016 / NF checkpoint C",
+   "note": "Run window (tasks_ui.rs, text_view.rs) on model::tasks; problem and test lists are shared tree rows",
+   "native_entry": ""
+  },
+  "TerminalPanel": {
+   "native": "working",
+   "place": "Bottom dock: Terminal",
+   "package": "NF-016",
+   "note": "terminal_ui.rs on model::terminal (NF-016)",
+   "native_entry": ""
+  },
+  "Toolchains": {
+   "native": "working",
+   "place": "Settings: Build, execution and deployment",
+   "package": "NF-023",
+   "note": "NF-023 settings pages (settings_ui.rs on model::toolchains)",
+   "native_entry": ""
+  },
+  "VcsHistory": {
+   "native": "working",
+   "place": "Git tool window: History",
+   "package": "NF-019",
+   "note": "History tab (NF-019 slice 3)",
+   "native_entry": ""
+  },
+  "VcsOperations": {
+   "native": "working",
+   "place": "Git tool window: actions",
+   "package": "NF-019",
+   "note": "model::vcs_form (plan items, plan notes, run summary) and the operation form in toolbar_ui.rs (NF-019)",
+   "native_entry": ""
+  }
+ },
+ "status": {
+  "sorite.status.trust": {
+   "native": "working",
+   "place": "Status bar: workspace trust",
+   "package": "UI-004",
+   "note": "",
+   "native_entry": "status bar"
+  },
+  "sorite.status.sharing": {
+   "native": "working",
+   "place": "Status bar: beside trust (AI sharing)",
+   "package": "UI-004",
+   "note": "Not in U17's list; it is trust chrome, kept",
+   "native_entry": "status bar"
+  },
+  "sorite.status.profile": {
+   "native": "working",
+   "place": "Status bar, contextual",
+   "package": "UI-004",
+   "note": "Rowan 02:10Z: shown only when relevant (UI-004)",
+   "native_entry": "status bar, only when not the generic profile"
+  },
+  "sorite.status.vcs": {
+   "native": "working",
+   "place": "Toolbar: branch selector (not repeated in the status bar)",
+   "package": "UI-005",
+   "note": "Off the status bar by default since the UI-008 polish (the toolbar shows the branch); the bar's menu shows it again",
+   "native_entry": "toolbar; status bar when shown"
+  },
+  "sorite.status.caret": {
+   "native": "working",
+   "place": "Status bar: cursor position",
+   "package": "UI-004",
+   "note": "",
+   "native_entry": "status bar"
+  },
+  "sorite.status.language": {
+   "native": "working",
+   "place": "Status bar: language mode",
+   "package": "UI-004",
+   "note": "",
+   "native_entry": "status bar"
+  },
+  "sorite.status.language_service": {
+   "native": "working",
+   "place": "Status bar: analysis state",
+   "package": "UI-004",
+   "note": "",
+   "native_entry": "status bar"
+  },
+  "sorite.status.generated": {
+   "native": "working",
+   "place": "Status bar, contextual (generated file)",
+   "package": "UI-004",
+   "note": "Shown only on a generated file",
+   "native_entry": "status bar"
+  },
+  "sorite.status.editing": {
+   "native": "working",
+   "place": "Status bar: indentation (now sorite.status.indent)",
+   "package": "UI-004",
+   "note": "Shown as the Indentation item (sorite.status.indent) since Phase 3 035",
+   "native_entry": "status bar"
+  },
+  "sorite.status.schema": {
+   "native": "working",
+   "place": "Status bar, contextual (schema)",
+   "package": "UI-004",
+   "note": "Not in U17's list: owner question",
+   "native_entry": "status bar"
+  },
+  "sorite.status.saved": {
+   "native": "working",
+   "place": "Editor tab dirty mark",
+   "package": "UI-004",
+   "note": "Rowan 02:10Z: dropped from the status bar (UI-004); the tab shows unsaved changes",
+   "native_entry": "editor tab"
+  },
+  "sorite.status.revision": {
+   "native": "working",
+   "place": "Not shown (diagnostic)",
+   "package": "UI-004",
+   "note": "Rowan 02:10Z: dropped from the status bar (UI-004)",
+   "native_entry": "not shown"
+  },
+  "sorite.status.sync": {
+   "native": "working",
+   "place": "Status bar, contextual (remote target)",
+   "package": "UI-004",
+   "note": "Shown only for a remote or disconnected folder",
+   "native_entry": "status bar"
+  },
+  "sorite.status.run": {
+   "native": "working",
+   "native_entry": "status bar",
+   "place": "Status bar: the running configuration",
+   "package": "Native run configurations",
+   "note": "The selected configuration and how many sessions run; its tooltip says why it cannot run. Click to choose another"
+  },
+  "sorite.status.tests": {
+   "native": "working",
+   "place": "Status bar, while continuous testing runs, waits, is blocked or paused; click to pause or resume",
+   "package": "Phase 3 027 / NF-027",
+   "note": "",
+   "native_entry": "status bar"
+  },
+  "sorite.status.activity": {
+   "native": "working",
+   "place": "Status bar: running operations, click for notifications",
+   "package": "Phase 3 035 / NF-027",
+   "note": "",
+   "native_entry": "status bar"
+  },
+  "sorite.status.ai": {
+   "native": "working",
+   "place": "Status bar: AI, while AI is on; click for the chat",
+   "package": "Phase 3 035 / NF-027",
+   "note": "",
+   "native_entry": "status bar"
+  },
+  "sorite.status.encoding": {
+   "native": "working",
+   "place": "Status bar: file encoding",
+   "package": "Phase 3 035 / NF-027",
+   "note": "",
+   "native_entry": "status bar"
+  },
+  "sorite.status.eol": {
+   "native": "working",
+   "place": "Status bar: line endings, click to change",
+   "package": "Phase 3 035 / NF-027",
+   "note": "",
+   "native_entry": "status bar"
+  },
+  "sorite.status.indent": {
+   "native": "working",
+   "place": "Status bar: indentation and EditorConfig, click to change",
+   "package": "Phase 3 035 / NF-027",
+   "note": "",
+   "native_entry": "status bar"
+  }
+ },
+ "settings": {},
+ "planned": [
+  {
+   "name": "Power Save Mode",
+   "place": "Application menu; status bar",
+   "missing": "No subsystem that reduces background work on request",
+   "package": "P4-003, P4-004"
+  },
+  {
+   "name": "Invalidate caches",
+   "place": "Application menu",
+   "missing": "No cache registry to clear; caches are per subsystem",
+   "package": "P4-003"
+  },
+  {
+   "name": "Indexing state (\"Index ready\")",
+   "place": "Status bar",
+   "missing": "No indexing subsystem; language servers report their own state (shown today as the language service item)",
+   "package": "P4-004"
+  },
+  {
+   "name": "Database explorer and SQL consoles",
+   "place": "Right bar: Database; editor workspace",
+   "missing": "No database tooling (owner decision 2026-12-11: the interface arrives with the feature)",
+   "package": "P4-028, P4-029"
+  },
+  {
+   "name": "Close project",
+   "place": "Application menu",
+   "missing": "The native application can open another folder but has no command that closes the workspace",
+   "package": "UI-005 (command), core request if needed"
+  },
+  {
+   "name": "Recent projects",
+   "place": "Application menu; project selector",
+   "missing": "Recent folders exist in the native app's own menu; no shared list in the core for both frontends",
+   "package": "UI-005 (request to the Phase 3 owner)"
+  },
+  {
+   "name": "Tests tool window",
+   "place": "Left bar, registered",
+   "missing": "The core test explorer is delivered (Phase 3 026); the native Tests tool window is not built yet",
+   "package": "Native adoption of Phase 3 026 and 027"
+  },
+  {
+   "name": "HTTP tools, architecture visualisation, hierarchies, dependencies, resources",
+   "place": "Right bar, contextual",
+   "missing": "Not implemented; the core dependency graph (Phase 3 028) has no native tool window yet",
+   "package": "Phase 3 and Phase 4 packages"
+  }
+ ]
+}

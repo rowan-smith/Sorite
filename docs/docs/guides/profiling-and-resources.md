@@ -1,0 +1,52 @@
+---
+title: Profiling and resources
+---
+
+# Profiling and resources
+
+Find where your program spends CPU time with each language's own profiler, compare benchmark runs, and see what Sorite and the tools it started are using.
+
+## Profile a program
+
+1. Create a run configuration of type **Profile** for the target (**Edit Run Configurations…**), or pick an existing one on the [toolbar](./toolbar.md).
+2. Choose **Profile**. The program runs under the profiler of its language as an ordinary task, in a [trusted folder](../architecture/security.md).
+3. When it ends, the profile opens with **hotspots** (self and total time per function), a **call tree** and a **flame graph**. Select a function to open its source line.
+
+| Language | Profiler (you install it unless noted) |
+|---|---|
+| JavaScript and TypeScript | Node's own CPU profiler (TypeScript runs through Node's type stripping, nothing compiled) |
+| Python | py-spy |
+| Java | Java Flight Recorder (part of the JDK) |
+| C# and .NET | dotnet-trace |
+| Rust, C and C++ | Linux `perf` (Linux only) |
+
+**Stop Profiling** keeps what the profiler wrote; most profilers write only when the program ends, so a stopped run usually has no profile and says so.
+
+**Import Profile…** opens a capture made elsewhere: folded stacks, Chrome `.cpuprofile`, speedscope JSON, `jfr print --json`, `perf script` output and V8 heap profiles. **Compare Profiles…** shows each function's share in two profiles of the same kind. **Export Profile…** saves one.
+
+:::note[Nothing is raised]
+
+Sorite never runs `sudo`, never changes `kernel.perf_event_paranoid` and never attaches to other processes. Native profiling with `perf` is refused off Linux, and with the reason when the system does not allow it. py-spy needs root on macOS, so it fails there with py-spy's own message.
+
+:::
+
+## Benchmarks
+
+**Import Benchmark Results…** reads Google Benchmark JSON, pytest-benchmark JSON and Criterion `estimates.json`. **Compare Benchmark Runs…** compares two runs only when the workload, machine and configuration match, lists every difference otherwise, and marks a change smaller than the runs' spread as within noise.
+
+## Resources
+
+The **Resources** window (**View → Resources**, right dock) lists Sorite and everything it started, grouped by owner: language servers, builds and tests, debug sessions, terminals and package operations.
+
+- Each row shows CPU, memory and threads, using the platform's own measures: PSS and private memory on Linux, private commit and working set on Windows, footprint and RSS on macOS. A figure the system does not give reads *unavailable*, never zero.
+- Actions go through the owner: restart or unload a language server, cancel a task or package operation, stop a debug session, close a terminal.
+- The window samples only while it is shown; **Sample while hidden** (`resources.sample_when_hidden`) keeps it going. The last line shows what sampling itself cost.
+
+![The Resources panel: memory of Sorite, rust-analyzer and the toolchain processes, with Restart and Unload for the language server, and disk used by toolchains.](/img/docs/guides/profiling-and-resources/resources-dark.png)
+
+## Limits
+
+- CPU profiles only: memory, allocation and GC profiles are not read yet (V8 heap profiles can be imported).
+- No attaching to a running process. Profiles are not kept between sessions.
+
+Detail: [Profiling](../architecture/profiling.md), [Resource monitor](../architecture/resource-monitor.md).

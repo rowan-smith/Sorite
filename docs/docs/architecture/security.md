@@ -32,9 +32,19 @@ Each folder has two independent permissions:
 - A grant is saved before it takes effect: if saving fails, nothing is trusted. A revocation takes effect at once even if saving fails, and the error says it will not survive a restart.
 - An unreadable, corrupt or newer-format trust file means every folder is restricted and sharing is off. Grants are refused and the file is left untouched for the user to inspect. Version 1 files (`trusted = [...]`) are read and upgraded on the next change.
 
+### Several folders in one workspace
+
+A workspace can hold several folders (*roots*). Each root keeps its own decisions; one root's grant never covers another. See [ADR 0030](../adr/0030-multi-root-workspaces.md).
+
+- A path belongs to the **deepest root** that contains it, after links and `..` are resolved. Its language server, tasks, terminal, debugger and AI sharing are checked against that root.
+- Every root has its own **epoch**. A decision bumps the epochs of the roots it can affect (that folder, its ancestors and descendants), so revoking one root stops only that root's work.
+- A root nested in, or containing, an explicitly restricted folder stays restricted there: the scope rules above apply across roots.
+- Removing a root stops its services, tasks, terminals and debugger and closes the documents only it owned. Other roots keep running.
+- Saved workspace files (`*.sorite-workspace`) list folders only, never trust or sharing.
+
 ### Authorisation and revocation
 
-Work that needs a permission asks the core for an authorisation when it starts and checks it again before applying results. Any permission change or workspace switch increases a *permission epoch*, which invalidates every earlier authorisation.
+Work that needs a permission asks the core for an authorisation when it starts and checks it again before applying results. Any permission change or workspace switch increases a *permission epoch*, which invalidates every earlier authorisation. Authorisations name their owning root and carry that root's epoch, so a change to another root leaves them valid.
 
 ```mermaid
 sequenceDiagram
@@ -70,11 +80,26 @@ Revocation stops services immediately, but full process-tree termination and per
 | Child processes leaking secrets or outliving the IDE | Minimal allowlisted environment with secret-named variables dropped; whole process trees owned and reaped ([process supervision](./process-supervision.md)); redacted stderr. | Daemons that leave their tree; allowlisted proxy URLs may embed credentials. |
 | Untrusted language-server output | Positions clamped, stale versions dropped, unknown server requests rejected, bounded stderr capture. | Servers run with full user privileges; they are not sandboxed. |
 | Data loss | Content-checked atomic saves anchored to the parent folder; overwrite only of an acknowledged external version; a version that cannot be identified is kept, never deleted ([ADR 0010](../adr/0010-safe-document-persistence.md)); confirmation before reload, close or quit discards work. | Outside Linux and macOS (or without filesystem exchange support), a writer racing the final rename can lose its change. |
+| Local copies of files outside the workspace | Local history is opt-in per folder, stored in the user config directory with private permissions (`0700`/`0600`), never copies secret or generated files, never uploads, is bounded and can be cleared ([local history](./history-and-file-operations.md)). | Copies persist until they expire or are cleared; other processes of the same user can read them. |
 | Leaking code or secrets to AI providers | User-initiated requests, exact preview sealed to the approval, single-use scoped grants, one outbound path policy (nested sharing decisions, built-in ignored and secret files, `[ai] exclude`), redaction of context and agent tool results. HTTPS for remote endpoints, no redirects, keys redacted. | Redaction is a heuristic and `.gitignore` is not read until Phase 3; the user decides. |
 | Credential exposure | Keys only via environment variables; redacted from debug output; no logging of request bodies. | Environment variables are visible to other processes of the same user. |
 | Command injection through task settings | Tasks are argv, never shell strings; programs come from absolute `PATH` entries or paths inside the workspace; folders must be inside the workspace. | A trusted project's own build scripts can do anything. |
 | Path tricks | Paths resolved and pinned at open; saves refuse targets or folders that became links; exclusive random temp files; reads refuse links, pipes and devices; symlink cycles not followed. Shared and searched content goes through the [workspace-anchored reader](#workspace-anchored-reads). | Hard links are split by a save. A hard link inside the folder to an outside file is read like any file. Outside Unix, a parent folder swapped and restored between two checks is not detected. |
-| Dependencies | `cargo deny` checks advisories, licences and sources in CI. | Advisory databases lag new issues. |
+| Tampered or hostile tool downloads | Managed installs ([toolchains](./toolchains.md#installation-as-built)) need a native confirmation naming the host, or consent the user remembered for that source; sources are off by default. HTTPS on the catalogue's host only, redirects checked by hand, no credentials or cookies. A pinned SHA-256 (plus the vendor's SHA-512 or checksum list) with no override. Archives are unpacked by Sorite's own bounded reader: no `..`, absolute or drive paths, links only inside and made last, no hard links or devices, no set-ID bits, size and ratio limits. Nothing is run, and nothing outside Sorite's folders is written. | No vendor signature (GPG, Authenticode) is checked yet; the pinned hash is the trust anchor, so a compromised catalogue update would be trusted. |
+| Hostile Markdown in a preview (native workbench) | Rendered only in a separate [preview host](./preview-host.md) whose web processes run under bubblewrap and seccomp, checked before any content loads (refused otherwise). Scripts, network, images, frames and forms blocked by the content policy; navigation refused; one bounded, typed channel to the workbench, which ends the host on any violation; no secrets in the host's environment. | The host itself runs as the user. Windows and macOS have no preview yet; a WebKit flaw that escapes the sandbox is out of reach of these measures. |
+| Hostile text in the native workbench | File text, names, tool output and provider replies are drawn as glyphs only (editor view and bounded one-row labels); no script engine in the process; fonts never come from a workspace. Text, label, preview channel and scheme handler fuzzing in CI ([NF-025](../roadmap/native-frontend-validation.md#nf-025-security)). | Shaping and rasterising run in the main process, outside any sandbox; the font stack contains `unsafe` that was counted, not reviewed. |
+| Hostile clipboard pasted into a terminal | Bracketed paste when the program asks for it; no end-of-paste marker survives in the pasted text, however nested. | Without bracketed paste, each pasted line runs as typed, as in any terminal. |
+| Dependencies | `cargo deny` checks advisories, licences and sources in CI, for the workspace, the preview host and the WebView app. | Advisory databases lag new issues. Native dependencies (text, windowing, GPU) are updated by the project, not by the operating system. |
+
+## Native workbench
+
+The native workbench ([ADR 0044](../adr/0044-native-workbench-and-editor.md)) runs in the same process as the core, so there is no page bridge to defend. What it keeps from the WebView workbench, and how, is mapped protection by protection in the [NF-025 review](../roadmap/native-frontend-validation.md#nf-025-security). In short:
+
+- **No caller claims.** The frontend never says who is asking; the core sets the user caller at its entry.
+- **Confirmations** are first-party modal dialogs worded by the code that asks, with the safe answer focused, one at a time, and refused in unattended runs. Contributed views, previews and panels cannot draw over them or take their keyboard, and extension themes cannot restyle chrome.
+- **Web content** (Markdown previews, extension panels) runs only in a separate host process behind a typed, bounded channel, with WebKit's sandbox checked first; the host serves its one page at one exact address, with its content policy on every answer.
+- **Untrusted text** is bounded: labels are one row of at most a fixed number of glyphs; drops open at most 32 files and refuse pipes and devices.
+- **No `unsafe`** in the project's native frontend crates.
 
 ## Workspace-anchored reads
 

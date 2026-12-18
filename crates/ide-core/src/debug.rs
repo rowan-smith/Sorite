@@ -1,10 +1,14 @@
-//! Debugging: breakpoints the user sets, and at most one debug session
-//! (an `ide_debug::Session`) owned by the core.
+//! Debugging: breakpoints the user sets, and debug sessions (each an
+//! `ide_debug::Session` with its own adapter, state, budget and
+//! cancellation) owned by the core. Up to [`MAX_LIVE_SESSIONS`] run at
+//! once; one is focused, and the editor, prediction and the commands
+//! without a session id act on it. Stopping one never touches another.
 //!
 //! No adapter starts until the user asks; starting needs workspace
-//! execution trust, and revoking it ends the session. Which adapter runs,
-//! with which arguments, is the language provider's decision
-//! ([`LaunchPlan`]). Attaching to a running process is refused for now.
+//! execution trust, and revoking it ends the sessions it authorised.
+//! Which adapter runs, with which arguments, is the language provider's
+//! decision ([`LaunchPlan`]). Attaching needs a trusted folder and, on
+//! Linux, a process of this user; stopping an attached session detaches.
 //!
 //! At launch the core records what the program was built from: a content
 //! hash of the project's source files (in the background, bounded) and,
@@ -12,24 +16,60 @@
 //! file that changed since then is reported, so the source shown is not
 //! taken for the code that runs ([`SourceMatch`]).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
-use ide_debug::{AdapterCommand, LaunchSpec, RequestKind, SessionEvent};
+pub use crate::breakpoints::BreakpointEntry;
+use ide_debug::{AdapterCommand, LaunchSpec, RequestKind, SessionEvent, Transport};
 pub use ide_debug::{
-    Breakpoint, Children, ConsoleLine, ExceptionInfo, Frame, Limits as DebugLimits, Scope,
-    Session as DebugSession, SessionState, StopInfo, StopSnapshot, Thread, Variable, Watch,
-    WatchResult,
+    Breakpoint, BreakpointOptions, Children, ConsoleLine, DataAccess, DataBreakpoint,
+    DisassemblyState, DisassemblyView, ExceptionInfo, Frame, FrameHint, FunctionBreakpoint,
+    FunctionBreakpointStatus, Instruction, InstructionStep, Limits as DebugLimits, LoadedSource,
+    MemoryState, MemoryView, ProcessInfo, Scope, Session as DebugSession, SessionState, SourceText,
+    StopInfo, StopSnapshot, Thread, Variable, Watch, WatchResult,
 };
-use ide_languages::provider::{DebugRequest, LaunchPlan};
+use ide_languages::lsp::{ServerConfig, ServiceKey, ServiceState};
+use ide_languages::provider::{
+    AdapterTransport, DebugRequest, LaunchPlan, ProviderRole, ServerCommand, ServerHandshake,
+    ServerResolve,
+};
 use ide_process::{Owner, Supervisor};
 
 use super::{Authorization, Ide, IdeEvent, Notice};
+use crate::invalidations::Invalidation;
 use crate::trust::Permission;
 use ide_text::Utf16Position;
+
+/// Debug sessions running at once (each has its own adapter).
+pub const MAX_LIVE_SESSIONS: usize = 4;
+/// Ended sessions kept for inspection; the oldest go first.
+const MAX_ENDED_SESSIONS: usize = 4;
+
+/// How a debug session is launched beyond the provider's defaults: the
+/// same arguments, variables and working folder Run uses (ADR 0063).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LaunchOptions {
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    /// Values among `env` to mask in the debug console (secrets).
+    pub secret_values: Vec<String>,
+    pub cwd: Option<PathBuf>,
+}
+
+/// One session as listed for a session chooser.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DebugSessionInfo {
+    pub id: u64,
+    pub label: String,
+    pub state: SessionState,
+    pub attached: bool,
+    pub focused: bool,
+    /// The session whose adapter asked for this one (`startDebugging`).
+    pub parent: Option<u64>,
+}
 
 /// Files hashed at launch, and the largest one.
 const MAX_HASHED_FILES: usize = 5_000;
@@ -81,42 +121,137 @@ pub(crate) struct Active {
     pub(crate) adapter_id: String,
     /// The provider says listing locals runs no program code.
     pub(crate) locals_without_side_effects: bool,
+    attached: bool,
+    /// The session whose adapter asked for this one; stopping that one
+    /// stops this one too.
+    parent: Option<u64>,
+    /// The selected frame's position (path, 1-based line).
+    position: Option<(PathBuf, u32)>,
+    /// The session's version as last announced.
+    seen_version: u64,
+    /// The adapter is being started by a language server.
+    preparing: Option<Preparing>,
+    /// The language server kept running for this session's adapter.
+    held: Option<ServiceKey>,
+}
+
+/// How long a language server may take to start a debug adapter
+/// (including its first import of a large project).
+const PREPARE_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// `(from, to)` JSON pointers of a resolve step.
+type Copies = Vec<(String, String)>;
+
+/// A debug adapter a language server is starting (contract 3.2,
+/// [`AdapterTransport::LanguageServer`]).
+#[derive(Debug)]
+pub(crate) struct Preparing {
+    key: ServiceKey,
+    resolve: VecDeque<ServerResolve>,
+    start: ServerCommand,
+    handshake: Option<ServerHandshake>,
+    /// The command sent and what to do with its answer.
+    waiting: Option<(u64, Option<Copies>)>,
+    deadline: Instant,
 }
 
 /// The core's debugger state.
 #[derive(Debug)]
 pub(crate) struct DebugState {
     supervisor: Supervisor,
+    /// The process the person picked, for the attach being started now
+    /// ([`Ide::debug_attach_to`]).
+    attach_expected: Option<crate::attach::AttachTarget>,
     limits: DebugLimits,
-    breakpoints: BTreeMap<PathBuf, BTreeSet<u32>>,
-    pub(crate) active: Option<Active>,
+    /// Oldest first; live ones and up to [`MAX_ENDED_SESSIONS`] ended.
+    pub(crate) sessions: Vec<Active>,
+    /// The session the editor and the commands without an id act on.
+    focused: Option<u64>,
     next_id: u64,
-    /// The selected frame's position (path, 1-based line).
-    position: Option<(PathBuf, u32)>,
+    next_command: u64,
 }
 
 impl DebugState {
     pub(crate) fn new(limits: DebugLimits) -> Self {
         Self {
             supervisor: Supervisor::new(),
+            attach_expected: None,
             limits,
-            breakpoints: BTreeMap::new(),
-            active: None,
+            sessions: Vec::new(),
+            focused: None,
             next_id: 1,
-            position: None,
+            next_command: 1,
         }
+    }
+
+    /// The focused session.
+    pub(crate) fn focused(&self) -> Option<&Active> {
+        let id = self.focused?;
+        self.sessions.iter().find(|a| a.id == id)
+    }
+
+    pub(crate) fn focused_mut(&mut self) -> Option<&mut Active> {
+        let id = self.focused?;
+        self.sessions.iter_mut().find(|a| a.id == id)
+    }
+
+    fn get_mut(&mut self, id: u64) -> Option<&mut Active> {
+        self.sessions.iter_mut().find(|a| a.id == id)
+    }
+
+    fn live(&self) -> usize {
+        self.sessions
+            .iter()
+            .filter(|a| a.session.state().is_live())
+            .count()
+    }
+
+    /// Make room for one more: refuse past the live limit, then drop the
+    /// oldest ended sessions.
+    fn make_room(&mut self) -> Result<(), String> {
+        if self.live() >= MAX_LIVE_SESSIONS {
+            return Err(format!(
+                "{MAX_LIVE_SESSIONS} debug sessions are running; stop one first"
+            ));
+        }
+        while self
+            .sessions
+            .iter()
+            .filter(|a| !a.session.state().is_live())
+            .count()
+            >= MAX_ENDED_SESSIONS
+        {
+            let oldest = self
+                .sessions
+                .iter()
+                .position(|a| !a.session.state().is_live())
+                .expect("counted");
+            let gone = self.sessions.remove(oldest);
+            if self.focused == Some(gone.id) {
+                self.focused = None;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn next_deadline(&self) -> Option<Instant> {
-        self.active.as_ref().and_then(|a| a.session.next_deadline())
+        self.sessions
+            .iter()
+            .filter_map(|a| a.session.next_deadline())
+            .chain(
+                self.sessions
+                    .iter()
+                    .filter_map(|a| a.preparing.as_ref().map(|p| p.deadline)),
+            )
+            .min()
     }
 
     pub(crate) fn shutdown(&mut self) {
-        if let Some(active) = &mut self.active {
+        for active in &mut self.sessions {
             active.session.kill();
         }
-        self.active = None;
-        self.position = None;
+        self.sessions.clear();
+        self.focused = None;
         self.supervisor
             .shutdown(std::time::Duration::from_millis(500));
     }
@@ -181,18 +316,33 @@ fn record_sources(
 }
 
 impl Ide {
-    // ---- breakpoints ---------------------------------------------------
-
-    /// Breakpoints by file (1-based lines).
-    pub fn breakpoints(&self) -> &BTreeMap<PathBuf, BTreeSet<u32>> {
-        &self.debug.breakpoints
+    /// Live processes this subsystem started, with their owners (read by
+    /// the resource monitor).
+    pub(crate) fn debug_supervisor(&self) -> ide_process::Supervisor {
+        self.debug.supervisor.clone()
     }
 
-    /// The adapter's view of a breakpoint in the running session.
+    // ---- breakpoints ---------------------------------------------------
+
+    /// Breakpoints by file (1-based lines), on and off.
+    pub fn breakpoints(&self) -> &BTreeMap<PathBuf, BTreeSet<u32>> {
+        &self.breakpoints.lines
+    }
+
+    /// A breakpoint's options and whether it is on.
+    pub fn breakpoint(&self, path: &Path, line: u32) -> Option<&BreakpointEntry> {
+        self.breakpoints.entries.get(&(path.to_path_buf(), line))
+    }
+
+    /// Problems reading or saving the breakpoints file.
+    pub fn breakpoint_problems(&self) -> &[String] {
+        &self.breakpoints.problems
+    }
+
+    /// The adapter's view of a breakpoint in the focused session.
     pub fn breakpoint_status(&self, path: &Path, line: u32) -> Option<&Breakpoint> {
         self.debug
-            .active
-            .as_ref()?
+            .focused()?
             .session
             .breakpoints()
             .get(path)?
@@ -200,61 +350,263 @@ impl Ide {
             .find(|b| b.line == line)
     }
 
-    /// Set or clear a breakpoint (1-based line). A running session gets
-    /// the file's new set at once.
+    /// Set or clear a plain breakpoint (1-based line). Clearing removes
+    /// its options too. Every live session gets the file's new set.
     pub fn toggle_breakpoint(&mut self, path: &Path, line: u32) -> Result<bool, String> {
+        if self.breakpoint(path, line).is_some() {
+            self.remove_breakpoint(path, line)?;
+            Ok(false)
+        } else {
+            self.set_breakpoint(path, line, BreakpointOptions::default(), true)?;
+            Ok(true)
+        }
+    }
+
+    /// Add a breakpoint or change one: its condition, hit count, log
+    /// message (a logpoint) and whether it is on.
+    pub fn set_breakpoint(
+        &mut self,
+        path: &Path,
+        line: u32,
+        options: BreakpointOptions,
+        enabled: bool,
+    ) -> Result<(), String> {
         if line == 0 {
             return Err("lines start at 1".into());
         }
-        let lines = self.debug.breakpoints.entry(path.to_owned()).or_default();
-        let set = if lines.remove(&line) {
-            false
-        } else {
-            if lines.len() >= self.debug.limits.max_breakpoints_per_source {
+        let options = options.normalized()?;
+        let key = (path.to_path_buf(), line);
+        if !self.breakpoints.entries.contains_key(&key) {
+            let in_file = self.breakpoints.lines.get(path).map_or(0, BTreeSet::len);
+            if in_file >= self.debug.limits.max_breakpoints_per_source {
                 return Err("too many breakpoints in this file".into());
             }
-            lines.insert(line);
-            true
-        };
-        let lines: Vec<u32> = lines.iter().copied().collect();
-        if lines.is_empty() {
-            self.debug.breakpoints.remove(path);
+            if self.breakpoints.count() >= crate::breakpoints::MAX_BREAKPOINTS {
+                return Err("too many breakpoints in this workspace".into());
+            }
         }
-        if let Some(active) = &mut self.debug.active
-            && active.session.state().is_live()
-        {
-            active
-                .session
-                .set_breakpoints(path, &lines)
-                .map_err(|e| e.to_string())?;
+        self.breakpoints
+            .lines
+            .entry(path.to_path_buf())
+            .or_default()
+            .insert(line);
+        self.breakpoints
+            .entries
+            .insert(key, BreakpointEntry { options, enabled });
+        self.breakpoints_changed(Some(path))
+    }
+
+    /// Remove a breakpoint and its options.
+    pub fn remove_breakpoint(&mut self, path: &Path, line: u32) -> Result<(), String> {
+        self.breakpoints.entries.remove(&(path.to_path_buf(), line));
+        if let Some(lines) = self.breakpoints.lines.get_mut(path) {
+            lines.remove(&line);
+            if lines.is_empty() {
+                self.breakpoints.lines.remove(path);
+            }
         }
-        Ok(set)
+        self.breakpoints_changed(Some(path))
+    }
+
+    /// Remove every breakpoint of the workspace (function ones too).
+    pub fn clear_breakpoints(&mut self) -> Result<(), String> {
+        let paths: Vec<PathBuf> = self.breakpoints.lines.keys().cloned().collect();
+        self.breakpoints.lines.clear();
+        self.breakpoints.entries.clear();
+        self.breakpoints.functions.clear();
+        let mut first = None;
+        for path in paths {
+            if let Err(e) = self.breakpoints_changed(Some(&path)) {
+                first.get_or_insert(e);
+            }
+        }
+        if let Err(e) = self.breakpoints_changed(None) {
+            first.get_or_insert(e);
+        }
+        first.map_or(Ok(()), Err)
+    }
+
+    /// Save, mark, and send `path`'s breakpoints (or the function
+    /// breakpoints, for `None`) to every live session.
+    fn breakpoints_changed(&mut self, path: Option<&Path>) -> Result<(), String> {
+        self.mark(Invalidation::Debug);
+        self.breakpoints.save();
+        let specs = path.map(|p| self.breakpoints.source(p));
+        let functions = self.breakpoints.functions.clone();
+        let mut first_error = None;
+        for active in &mut self.debug.sessions {
+            if !active.session.state().is_live() {
+                continue;
+            }
+            let sent = match (path, &specs) {
+                (Some(path), Some(specs)) => active.session.set_source_breakpoints(path, specs),
+                _ if active.session.capabilities().function_breakpoints => {
+                    active.session.set_function_breakpoints(&functions)
+                }
+                _ => Ok(()),
+            };
+            if let Err(e) = sent {
+                first_error.get_or_insert(e.to_string());
+            }
+        }
+        first_error.map_or(Ok(()), Err)
+    }
+
+    /// Function breakpoints of the workspace.
+    pub fn function_breakpoints(&self) -> &[FunctionBreakpoint] {
+        &self.breakpoints.functions
+    }
+
+    /// Replace the function breakpoints. Sessions whose debugger has no
+    /// function breakpoints keep running without them (see
+    /// [`Ide::debug_function_breakpoints`]).
+    pub fn set_function_breakpoints(
+        &mut self,
+        breakpoints: Vec<FunctionBreakpoint>,
+    ) -> Result<(), String> {
+        if breakpoints.len() > ide_debug::breakpoints::MAX_FUNCTION_BREAKPOINTS {
+            return Err(format!(
+                "at most {} function breakpoints",
+                ide_debug::breakpoints::MAX_FUNCTION_BREAKPOINTS
+            ));
+        }
+        for b in &breakpoints {
+            b.check()?;
+        }
+        self.breakpoints.functions = breakpoints;
+        self.breakpoints_changed(None)
+    }
+
+    /// What the focused session's debugger said about the function
+    /// breakpoints.
+    pub fn debug_function_breakpoints(&self) -> &[ide_debug::FunctionBreakpointStatus] {
+        self.debug
+            .focused()
+            .map_or(&[], |a| a.session.function_breakpoints())
+    }
+
+    /// The exception filters a session's debugger offers, and which are on
+    /// (`(filter, label, on)`).
+    pub fn debug_exception_filters(&self, id: u64) -> Vec<(String, String, bool)> {
+        self.debug
+            .sessions
+            .iter()
+            .find(|a| a.id == id)
+            .map(|a| a.session.exception_filters())
+            .unwrap_or_default()
+    }
+
+    /// Turn on exactly `filters` for session `id`'s debugger. The choice is
+    /// kept for that kind of debugger and applies to its live sessions.
+    pub fn set_debug_exception_filters(
+        &mut self,
+        id: u64,
+        filters: Vec<String>,
+    ) -> Result<(), String> {
+        self.mark(Invalidation::Debug);
+        let adapter = self
+            .debug
+            .sessions
+            .iter()
+            .find(|a| a.id == id)
+            .map(|a| a.adapter_id.clone())
+            .ok_or("no such debug session")?;
+        let mut first_error = None;
+        for active in &mut self.debug.sessions {
+            if active.adapter_id == adapter
+                && active.session.state().is_live()
+                && let Err(e) = active.session.set_exception_filters(&filters)
+            {
+                first_error.get_or_insert(e.to_string());
+            }
+        }
+        if let Some(e) = first_error {
+            return Err(e);
+        }
+        self.breakpoints.exception_filters.insert(adapter, filters);
+        self.breakpoints.save();
+        Ok(())
+    }
+
+    /// Stop when the variable `name` of container `reference` (from the
+    /// focused session's variables) is accessed. Belongs to that session.
+    pub fn debug_add_data_breakpoint(
+        &mut self,
+        reference: i64,
+        name: &str,
+        access: ide_debug::DataAccess,
+    ) -> Result<(), String> {
+        self.with_session(|s| s.add_data_breakpoint(reference, name, access))
+    }
+
+    pub fn debug_remove_data_breakpoint(&mut self, index: usize) -> Result<(), String> {
+        self.with_session(|s| s.remove_data_breakpoint(index))
+    }
+
+    /// The focused session's data breakpoints.
+    pub fn debug_data_breakpoints(&self) -> &[ide_debug::DataBreakpoint] {
+        self.debug
+            .focused()
+            .map_or(&[], |a| a.session.data_breakpoints())
     }
 
     // ---- sessions -------------------------------------------------------
 
-    /// Start debugging with a provider's plan. Needs execution trust; ends
-    /// any earlier session.
+    /// Start debugging with a provider's plan. Needs execution trust.
+    /// Other sessions keep running (up to [`MAX_LIVE_SESSIONS`]); the new
+    /// one is focused.
     pub fn start_debugging(&mut self, plan: LaunchPlan, label: &str) -> Result<u64, String> {
-        let authorization = self.authorize(Permission::WorkspaceExecution)?;
-        // The debuggee and adapter run at the plan's folders; a program
-        // inside the workspace must not come from a restricted folder.
-        let check = self
-            .scope_check(Permission::WorkspaceExecution)
+        self.start_debugging_masked(plan, label, Vec::new(), None)
+    }
+
+    /// [`Ide::start_debugging`], masking `secret_values` in the session's
+    /// console. `project` names the discovered project the program belongs
+    /// to, when the caller knows it (a task run's project): its sources are
+    /// the evidence for later stops even when the build output lies
+    /// outside it (a `CARGO_TARGET_DIR` or `build.target-dir` elsewhere).
+    pub(crate) fn start_debugging_masked(
+        &mut self,
+        plan: LaunchPlan,
+        label: &str,
+        secret_values: Vec<String>,
+        project: Option<&str>,
+    ) -> Result<u64, String> {
+        self.mark(Invalidation::Debug);
+        self.debug.make_room()?;
+        // Authorised by the root that owns the debuggee's folder (the
+        // primary root for a folder outside every root).
+        let home = self
+            .owner_root(&plan.cwd)
+            .or_else(|| self.workspace())
+            .map(|r| r.root().to_path_buf())
             .ok_or("no workspace is open")?;
+        let authorization = self.authorize_in(Permission::WorkspaceExecution, &home)?;
+        // The debuggee and adapter run at the plan's folders; inside any
+        // root they must be allowed there (and everything they can reach),
+        // and a program inside a root must not come from a restricted
+        // folder.
         for scope in [&plan.cwd, &plan.adapter.cwd] {
-            if scope.starts_with(&authorization.root) {
-                check.allows_scope(scope)?;
+            if self.owner_root(scope).is_some() {
+                self.authorize_scope(Permission::WorkspaceExecution, scope)?;
             }
         }
         if let DebugRequest::Launch { program, .. } = &plan.request
-            && program.starts_with(&authorization.root)
+            && self.owner_root(program).is_some()
         {
-            check.allows_path(program)?;
+            self.authorize_in(Permission::WorkspaceExecution, program)?;
+            self.scope_check_for(Permission::WorkspaceExecution, program)
+                .ok_or("no workspace is open")?
+                .allows_path(program)?;
         }
         let built = match &plan.request {
-            DebugRequest::Attach { .. } => {
-                return Err("attaching to a running process is not supported yet".into());
+            DebugRequest::Attach { process_id } => {
+                match self.debug.attach_expected.take() {
+                    Some(expected) if expected.pid == *process_id => {
+                        crate::attach::inspect_again(&expected, &self.debug.supervisor)?
+                    }
+                    _ => crate::attach::inspect(*process_id, &self.debug.supervisor)?,
+                };
+                None
             }
             DebugRequest::Launch { program, .. } => {
                 // A program inside the project that is not a source file is
@@ -262,10 +614,6 @@ impl Ide {
                 std::fs::metadata(program).and_then(|m| m.modified()).ok()
             }
         };
-        if let Some(mut old) = self.debug.active.take() {
-            old.session.kill();
-        }
-        self.debug.position = None;
         let id = self.debug.next_id;
         self.debug.next_id += 1;
         let spec = LaunchSpec {
@@ -276,15 +624,56 @@ impl Ide {
                 env: plan.adapter.env.clone().into_iter().collect(),
             },
             adapter_id: plan.adapter_id.clone(),
-            request: RequestKind::Launch,
+            request: match plan.request {
+                DebugRequest::Launch { .. } => RequestKind::Launch,
+                DebugRequest::Attach { .. } => RequestKind::Attach,
+            },
             arguments: plan.arguments.clone(),
+            target: self.target_of(&plan.adapter.cwd),
+            transport: match plan.transport {
+                AdapterTransport::Stdio => Transport::Stdio,
+                AdapterTransport::Server => Transport::Server,
+                AdapterTransport::LanguageServer { .. } => Transport::Deferred,
+            },
         };
-        let breakpoints: BTreeMap<PathBuf, Vec<u32>> = self
-            .debug
-            .breakpoints
-            .iter()
-            .map(|(path, lines)| (path.clone(), lines.iter().copied().collect()))
-            .collect();
+        let held = match &plan.transport {
+            AdapterTransport::LanguageServer {
+                language,
+                resolve,
+                start,
+                handshake,
+            } => {
+                let folder = match &plan.request {
+                    DebugRequest::Launch { program, .. } => program.clone(),
+                    DebugRequest::Attach { .. } => plan.cwd.clone(),
+                };
+                let (key, config) = self.debug_language_server(&folder, language)?;
+                self.services
+                    .hold(&key, &config)
+                    .map_err(|e| format!("the {language} language server could not start: {e}"))?;
+                Some((
+                    key.clone(),
+                    Preparing {
+                        key,
+                        resolve: resolve.iter().cloned().collect(),
+                        start: start.clone(),
+                        handshake: handshake.clone(),
+                        waiting: None,
+                        deadline: Instant::now() + PREPARE_TIMEOUT,
+                    },
+                ))
+            }
+            _ => None,
+        };
+        let breakpoints = ide_debug::InitialBreakpoints {
+            sources: self.breakpoints.sources(),
+            functions: self.breakpoints.functions.clone(),
+            exception_filters: self
+                .breakpoints
+                .exception_filters
+                .get(&plan.adapter_id)
+                .cloned(),
+        };
         let waker = Arc::clone(&self.waker);
         let session = DebugSession::start(
             &spec,
@@ -303,30 +692,71 @@ impl Ide {
                 ide_process::SpawnError::NotFound { program },
             )) => format!("the debug adapter `{program}` was not found"),
             other => other.to_string(),
-        })?;
-        // What the program was built from, for checking stops later.
+        });
+        let mut session = match session {
+            Ok(session) => session,
+            Err(e) => {
+                if let Some((key, _)) = &held {
+                    self.services.release(key);
+                }
+                return Err(e);
+            }
+        };
+        session.mask_values(secret_values);
+        // What the program was built from, for checking stops later. An
+        // attached process has no known build: its sources stay unknown.
         let evidence = Arc::new(Mutex::new(Evidence::default()));
         let program = match &plan.request {
             DebugRequest::Launch { program, .. } => program.clone(),
-            DebugRequest::Attach { .. } => unreachable!(),
+            DebugRequest::Attach { .. } => {
+                evidence.lock().unwrap_or_else(|p| p.into_inner()).done = true;
+                self.debug.sessions.push(Active {
+                    id,
+                    label: label.to_owned(),
+                    session,
+                    authorization,
+                    built: None,
+                    evidence,
+                    adapter_id: plan.adapter_id.clone(),
+                    locals_without_side_effects: plan.locals_without_side_effects,
+                    attached: true,
+                    parent: None,
+                    position: None,
+                    seen_version: 0,
+                    preparing: None,
+                    held: None,
+                });
+                self.debug_prepare(id, held);
+                self.debug.focused = Some(id);
+                self.prediction
+                    .invalidate(super::prediction::PredictionView::Hidden);
+                return Ok(id);
+            }
         };
         // The deepest discovered project containing the program, else the
         // whole folder with the program's language.
-        let (root, language) = match &self.projects {
-            super::ProjectsState::Ready(report) => report
-                .projects
-                .iter()
-                .filter(|p| program.starts_with(&p.root))
-                .max_by_key(|p| p.root.components().count())
-                .map(|p| (p.root.clone(), p.language.clone())),
-            _ => None,
-        }
-        .unwrap_or_else(|| {
-            (
-                authorization.root.clone(),
-                self.languages.detect(&program).id.clone(),
-            )
-        });
+        // The previous report counts while discovery re-runs after a
+        // manifest change (a build writes `Cargo.lock`, for example).
+        let (root, language) = self
+            .current_or_stale_projects()
+            .and_then(|report| {
+                let named = project.and_then(|id| report.projects.iter().find(|p| p.id == id));
+                named
+                    .or_else(|| {
+                        report
+                            .projects
+                            .iter()
+                            .filter(|p| program.starts_with(&p.root))
+                            .max_by_key(|p| p.root.components().count())
+                    })
+                    .map(|p| (p.root.clone(), p.language.clone()))
+            })
+            .unwrap_or_else(|| {
+                (
+                    authorization.root.clone(),
+                    self.languages.detect(&program).id.clone(),
+                )
+            });
         let extensions = self
             .languages
             .get(&language)
@@ -338,7 +768,7 @@ impl Ide {
             Arc::clone(&evidence),
             Arc::clone(&self.waker),
         );
-        self.debug.active = Some(Active {
+        self.debug.sessions.push(Active {
             id,
             label: label.to_owned(),
             session,
@@ -351,20 +781,273 @@ impl Ide {
             evidence,
             adapter_id: plan.adapter_id.clone(),
             locals_without_side_effects: plan.locals_without_side_effects,
+            attached: false,
+            parent: None,
+            position: None,
+            seen_version: 0,
+            preparing: None,
+            held: None,
         });
+        self.debug_prepare(id, held);
+        self.debug.focused = Some(id);
         self.prediction
             .invalidate(super::prediction::PredictionView::Hidden);
         Ok(id)
     }
 
+    fn debug_prepare(&mut self, id: u64, held: Option<(ServiceKey, Preparing)>) {
+        if let Some((key, preparing)) = held
+            && let Some(active) = self.debug.get_mut(id)
+        {
+            active.held = Some(key);
+            active.preparing = Some(preparing);
+            self.debug_prepare_step(id);
+        }
+    }
+
+    /// The language server of `language` for the project holding
+    /// `folder`, and its launch configuration; checked as when a document
+    /// opens in it.
+    fn debug_language_server(
+        &mut self,
+        folder: &Path,
+        language: &str,
+    ) -> Result<(ServiceKey, ServerConfig), String> {
+        let language = ide_languages::LanguageId::new(language);
+        let server = self
+            .languages
+            .get(&language)
+            .and_then(|d| d.server.clone())
+            .ok_or_else(|| format!("{language} has no language server to start its debugger"))?;
+        if !self.profile.languages.allows(&server.id) {
+            return Err(format!(
+                "the {language} language server is turned off in this profile"
+            ));
+        }
+        let root = self
+            .service_root(folder, &language)
+            .or_else(|| self.owner_root(folder).map(|w| w.root().to_path_buf()))
+            .ok_or("no workspace is open")?;
+        let key = ServiceKey {
+            target: self.target_of(&root),
+            root,
+            server_id: server.id.clone(),
+        };
+        let config = self.launch_config(&server, &language, &key.root)?;
+        self.authorize_scope(Permission::WorkspaceExecution, &key.root)?;
+        Ok((key, config))
+    }
+
+    /// Move a language-server start along: send the next command once the
+    /// server runs; fail the session if the server failed or took too long.
+    fn debug_prepare_step(&mut self, id: u64) {
+        let Some(active) = self.debug.get_mut(id) else {
+            return;
+        };
+        let Some(preparing) = &active.preparing else {
+            return;
+        };
+        if !active.session.state().is_live() {
+            active.preparing = None;
+            return;
+        }
+        if Instant::now() >= preparing.deadline {
+            active.preparing = None;
+            active.session.connect(Err(
+                "the language server did not start the debugger in time".into(),
+            ));
+            return;
+        }
+        if preparing.waiting.is_some() {
+            return;
+        }
+        let key = preparing.key.clone();
+        match self.services.state(&key) {
+            Some(ServiceState::Running) => {}
+            Some(ServiceState::Failed { message }) => {
+                let reason = format!("the language server failed: {message}");
+                if let Some(active) = self.debug.get_mut(id) {
+                    active.preparing = None;
+                    active.session.connect(Err(reason));
+                }
+                return;
+            }
+            None => {
+                if let Some(active) = self.debug.get_mut(id) {
+                    active.preparing = None;
+                    active
+                        .session
+                        .connect(Err("the language server stopped".into()));
+                }
+                return;
+            }
+            // Starting (or restarting): wait.
+            Some(_) => return,
+        }
+        let tag = self.debug.next_command;
+        self.debug.next_command += 1;
+        let active = self.debug.get_mut(id).expect("checked");
+        let preparing = active.preparing.as_mut().expect("checked");
+        let (command, copy) = match preparing.resolve.pop_front() {
+            Some(step) => (step.command, Some(step.copy)),
+            None => (preparing.start.clone(), None),
+        };
+        preparing.waiting = Some((tag, copy));
+        if let Err(e) =
+            self.services
+                .execute_command(&key, &command.command, command.arguments, tag)
+        {
+            let active = self.debug.get_mut(id).expect("checked");
+            active.preparing = None;
+            active.session.connect(Err(format!(
+                "the language server could not run `{}`: {e}",
+                command.command
+            )));
+        }
+    }
+
+    /// A language server answered a command sent for a debug session.
+    pub(crate) fn debug_command_answered(
+        &mut self,
+        tag: u64,
+        result: Result<serde_json::Value, String>,
+    ) {
+        let Some(id) = self
+            .debug
+            .sessions
+            .iter()
+            .find(|a| {
+                a.preparing
+                    .as_ref()
+                    .is_some_and(|p| p.waiting.as_ref().is_some_and(|w| w.0 == tag))
+            })
+            .map(|a| a.id)
+        else {
+            return;
+        };
+        self.mark(Invalidation::Debug);
+        let active = self.debug.get_mut(id).expect("found");
+        let preparing = active.preparing.as_mut().expect("found");
+        let (_, copy) = preparing.waiting.take().expect("found");
+        let value = match result {
+            Ok(value) => value,
+            Err(reason) => {
+                active.preparing = None;
+                active.session.connect(Err(format!(
+                    "the language server could not start the debugger: {reason}"
+                )));
+                return;
+            }
+        };
+        match copy {
+            // A resolve step: copy what it answered into the arguments.
+            Some(copy) => {
+                for (from, to) in copy {
+                    let Some(found) = value.pointer(&from) else {
+                        active.preparing = None;
+                        active
+                            .session
+                            .connect(Err(format!("the language server's answer has no `{from}`")));
+                        return;
+                    };
+                    if let Err(e) = active.session.set_launch_argument(&to, found.clone()) {
+                        active.preparing = None;
+                        active.session.connect(Err(e.to_string()));
+                        return;
+                    }
+                }
+                self.debug_prepare_step(id);
+            }
+            // The start command: its answer is the adapter's port.
+            None => {
+                let handshake = active.preparing.take().and_then(|p| p.handshake);
+                active
+                    .session
+                    .connect(started_endpoint(&value, handshake.as_ref()));
+            }
+        }
+    }
+
     /// Debug a source program (for example a Python file) of a project.
     pub fn debug_program(&mut self, project: &str, program: &Path) -> Result<u64, String> {
-        let plan = self.debug_launch_plan_for_program(project, program, Vec::new())?;
+        let mut plan = self.debug_launch_plan_for_program(project, program, Vec::new())?;
+        if let Some(provider) = self.debug_provider_of(project) {
+            self.approve_declared_plan(&provider, &mut plan)?;
+        }
         let label = program
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         self.start_debugging(plan, &label)
+    }
+
+    /// A process as an attach picker shows it, checked against the
+    /// attach policy ([`crate::attach`]); pass it back to
+    /// [`Ide::debug_attach_to`].
+    pub fn debug_attach_target(&self, process: u32) -> Result<crate::attach::AttachTarget, String> {
+        crate::attach::inspect(process, &self.debug.supervisor)
+    }
+
+    /// Attach to the process the person picked, refused if it is no longer
+    /// that process (its number was reused).
+    pub fn debug_attach_to(
+        &mut self,
+        project: &str,
+        target: &crate::attach::AttachTarget,
+    ) -> Result<u64, String> {
+        self.debug.attach_expected = Some(target.clone());
+        let result = self.debug_attach(project, target.pid);
+        self.debug.attach_expected = None;
+        result
+    }
+
+    /// Attach the debugger to a running process with a project's debug
+    /// provider. Only the person's own action calls this (the attach
+    /// policy in [`crate::attach`] applies); detaching leaves the process
+    /// running.
+    pub fn debug_attach(&mut self, project: &str, process: u32) -> Result<u64, String> {
+        let mut plan = self.debug_attach_plan(project, process)?;
+        if let Some(provider) = self.debug_provider_of(project) {
+            self.approve_declared_plan(&provider, &mut plan)?;
+        }
+        self.start_debugging(plan, &format!("process {process}"))
+    }
+
+    /// Debug a source program with arguments (run configurations).
+    pub fn debug_program_with(
+        &mut self,
+        project: &str,
+        program: &Path,
+        args: Vec<String>,
+    ) -> Result<u64, String> {
+        self.debug_program_options(
+            project,
+            program,
+            LaunchOptions {
+                args,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// Debug a source program as a run configuration describes it: its
+    /// arguments, variables (secrets masked in the console) and folder.
+    pub(crate) fn debug_program_options(
+        &mut self,
+        project: &str,
+        program: &Path,
+        options: LaunchOptions,
+    ) -> Result<u64, String> {
+        let secrets = options.secret_values.clone();
+        let mut plan = self.debug_launch_plan_for_program_with(project, program, options)?;
+        if let Some(provider) = self.debug_provider_of(project) {
+            self.approve_declared_plan(&provider, &mut plan)?;
+        }
+        let label = program
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.start_debugging_masked(plan, &label, secrets, Some(project))
     }
 
     /// Debug an executable a task run reported building.
@@ -373,23 +1056,119 @@ impl Ide {
         run: super::tasks::RunId,
         target: &str,
     ) -> Result<u64, String> {
-        let plan = self.debug_launch_plan(run, target, Vec::new())?;
-        self.start_debugging(plan, target)
+        self.debug_artifact_options(run, target, LaunchOptions::default())
     }
 
-    /// The current session (running, paused or just ended).
+    /// [`Ide::debug_artifact`] as a run configuration describes it.
+    pub(crate) fn debug_artifact_options(
+        &mut self,
+        run: super::tasks::RunId,
+        target: &str,
+        options: LaunchOptions,
+    ) -> Result<u64, String> {
+        let secrets = options.secret_values.clone();
+        let mut plan = self.debug_launch_plan_with(run, target, options)?;
+        let project = self.tasks.run_project(run);
+        if let Some(provider) = project.as_deref().and_then(|p| self.debug_provider_of(p)) {
+            self.approve_declared_plan(&provider, &mut plan)?;
+        }
+        self.start_debugging_masked(plan, target, secrets, project.as_deref())
+    }
+
+    /// The debug provider of a discovered project and the provider
+    /// contract it was written for.
+    pub(crate) fn debug_provider_contract(
+        &self,
+        project: &str,
+    ) -> Option<(
+        ide_languages::provider::ProviderId,
+        ide_contracts::ContractVersion,
+    )> {
+        let id = self.debug_provider_of(project)?;
+        let version = self.providers.get(&id)?.contract();
+        Some((id, version))
+    }
+
+    /// The debug provider of a discovered project.
+    pub(crate) fn debug_provider_of(
+        &self,
+        project: &str,
+    ) -> Option<ide_languages::provider::ProviderId> {
+        let language = self
+            .current_or_stale_projects()?
+            .projects
+            .iter()
+            .find(|p| p.id == project)?
+            .language
+            .clone();
+        self.languages
+            .get(&language)?
+            .providers
+            .get(ProviderRole::Debug)
+            .cloned()
+    }
+
+    /// The focused session (running, paused or just ended).
     pub fn debug_session(&self) -> Option<&DebugSession> {
-        self.debug.active.as_ref().map(|a| &a.session)
+        self.debug.focused().map(|a| &a.session)
     }
 
-    /// The current session's id and label.
+    /// The focused session's id and label.
     pub fn debug_label(&self) -> Option<(u64, &str)> {
-        self.debug.active.as_ref().map(|a| (a.id, a.label.as_str()))
+        self.debug.focused().map(|a| (a.id, a.label.as_str()))
     }
 
-    /// The selected frame's position, for highlighting (1-based line).
+    /// A session by id (focused or not), while it is kept.
+    pub fn debug_session_by_id(&self, id: u64) -> Option<&DebugSession> {
+        self.debug
+            .sessions
+            .iter()
+            .find(|a| a.id == id)
+            .map(|a| &a.session)
+    }
+
+    /// Every kept session, oldest first, for a session chooser.
+    pub fn debug_sessions(&self) -> Vec<DebugSessionInfo> {
+        self.debug
+            .sessions
+            .iter()
+            .map(|a| DebugSessionInfo {
+                id: a.id,
+                label: a.label.clone(),
+                state: a.session.state().clone(),
+                attached: a.attached,
+                focused: self.debug.focused == Some(a.id),
+                parent: a.parent,
+            })
+            .collect()
+    }
+
+    /// Focus another session: the editor goes to where it is paused.
+    pub fn debug_focus(&mut self, id: u64) -> Result<Vec<IdeEvent>, String> {
+        let active = self.debug.get_mut(id).ok_or("no such debug session")?;
+        let position = active.position.clone();
+        self.debug.focused = Some(id);
+        self.mark(Invalidation::Debug);
+        self.prediction
+            .invalidate(super::prediction::PredictionView::Hidden);
+        let mut events = Vec::new();
+        if let Some((path, line)) = position
+            && path.is_file()
+        {
+            let position = Utf16Position {
+                line: line.saturating_sub(1),
+                character: 0,
+            };
+            self.go_to_path(&path, position, &mut events);
+        }
+        Ok(events)
+    }
+
+    /// The focused session's paused position, for highlighting (1-based
+    /// line).
     pub fn debug_position(&self) -> Option<(&Path, u32)> {
         self.debug
+            .focused()?
             .position
             .as_ref()
             .map(|(path, line)| (path.as_path(), *line))
@@ -399,38 +1178,45 @@ impl Ide {
         &mut self,
         f: impl FnOnce(&mut DebugSession) -> Result<T, ide_debug::SessionError>,
     ) -> Result<T, String> {
-        let active = self.debug.active.as_ref().ok_or("no debug session")?;
+        let active = self.debug.focused().ok_or("no debug session")?;
         if !self.is_authorized(&active.authorization) {
             return Err("this folder is no longer trusted".into());
         }
-        let active = self.debug.active.as_mut().expect("checked");
+        self.mark(Invalidation::Debug);
+        let active = self.debug.focused_mut().expect("checked");
         f(&mut active.session).map_err(|e| e.to_string())
+    }
+
+    fn clear_position(&mut self) {
+        if let Some(active) = self.debug.focused_mut() {
+            active.position = None;
+        }
     }
 
     pub fn debug_continue(&mut self) -> Result<(), String> {
         self.with_session(DebugSession::continue_)?;
-        self.debug.position = None;
+        self.clear_position();
         self.prediction
             .invalidate(super::prediction::PredictionView::Hidden);
         Ok(())
     }
     pub fn debug_step_over(&mut self) -> Result<(), String> {
         self.with_session(DebugSession::step_over)?;
-        self.debug.position = None;
+        self.clear_position();
         self.prediction
             .invalidate(super::prediction::PredictionView::Hidden);
         Ok(())
     }
     pub fn debug_step_in(&mut self) -> Result<(), String> {
         self.with_session(DebugSession::step_in)?;
-        self.debug.position = None;
+        self.clear_position();
         self.prediction
             .invalidate(super::prediction::PredictionView::Hidden);
         Ok(())
     }
     pub fn debug_step_out(&mut self) -> Result<(), String> {
         self.with_session(DebugSession::step_out)?;
-        self.debug.position = None;
+        self.clear_position();
         self.prediction
             .invalidate(super::prediction::PredictionView::Hidden);
         Ok(())
@@ -445,7 +1231,8 @@ impl Ide {
         self.with_session(|s| s.expand(reference))
     }
     pub fn debug_collapse(&mut self, reference: i64) {
-        if let Some(active) = &mut self.debug.active {
+        self.mark(Invalidation::Debug);
+        if let Some(active) = self.debug.focused_mut() {
             active.session.collapse(reference);
         }
     }
@@ -453,7 +1240,8 @@ impl Ide {
         self.with_session(|s| s.add_watch(expression))
     }
     pub fn debug_remove_watch(&mut self, id: u64) {
-        if let Some(active) = &mut self.debug.active {
+        self.mark(Invalidation::Debug);
+        if let Some(active) = self.debug.focused_mut() {
             active.session.remove_watch(id);
         }
     }
@@ -466,38 +1254,150 @@ impl Ide {
     pub fn debug_select_frame(&mut self, frame: i64) -> Result<Vec<IdeEvent>, String> {
         let session_events = self.with_session(|s| s.select_frame(frame))?;
         let mut events = Vec::new();
-        self.debug_events(session_events, &mut events);
+        if let Some(id) = self.debug.focused {
+            self.debug_events(id, session_events, &mut events);
+        }
         // Another frame is another context: never show the old one's.
         self.prediction_tick();
         Ok(events)
     }
 
-    /// End the session (the program too).
-    pub fn debug_stop(&mut self) {
-        if let Some(active) = &mut self.debug.active {
-            active.session.stop();
+    /// Inspect another thread of the paused program; the editor goes to
+    /// its top frame.
+    pub fn debug_select_thread(&mut self, thread: i64) -> Result<Vec<IdeEvent>, String> {
+        let session_events = self.with_session(|s| s.select_thread(thread))?;
+        let mut events = Vec::new();
+        if let Some(id) = self.debug.focused {
+            self.debug_events(id, session_events, &mut events);
         }
-        self.prediction
-            .invalidate(super::prediction::PredictionView::Hidden);
+        self.prediction_tick();
+        Ok(events)
     }
 
-    /// Kill the session at once (trust revoked, folder closed).
-    pub(crate) fn debug_kill(&mut self, why: &str) {
-        if let Some(active) = &mut self.debug.active
-            && active.session.state().is_live()
-        {
-            active.session.kill();
-            self.notices
-                .push(Notice::Warning(format!("Debugging stopped: {why}")));
-        }
-        self.debug.position = None;
+    /// Evaluate an expression typed in the debug console of the focused
+    /// session. It may run the program's code and change its state, so it
+    /// is only ever called for what the person typed; the answer arrives
+    /// in the session's console.
+    pub fn debug_evaluate_console(&mut self, expression: &str) -> Result<(), String> {
+        self.with_session(|s| s.evaluate_console(expression))
+    }
+
+    /// Ask for the list of sources the focused session's program loaded.
+    pub fn debug_request_loaded_sources(&mut self) -> Result<(), String> {
+        self.with_session(DebugSession::request_loaded_sources)
+    }
+
+    /// Fetch a source the adapter serves by reference (generated or
+    /// decompiled code); read it with `debug_session()?.source_text(r)`.
+    pub fn debug_load_source(&mut self, reference: i64) -> Result<(), String> {
+        self.with_session(|s| s.load_source(reference))
+    }
+
+    /// Read the focused session's memory (native code, read-only, at most
+    /// `ide_debug::MAX_MEMORY_READ` bytes); see `debug_session()?.memory()`.
+    pub fn debug_read_memory(
+        &mut self,
+        reference: &str,
+        offset: i64,
+        count: u64,
+    ) -> Result<(), String> {
+        self.with_session(|s| s.read_memory(reference, offset, count))
+    }
+
+    /// Disassemble from a frame's instruction pointer; see
+    /// `debug_session()?.disassembly()`.
+    pub fn debug_disassemble(
+        &mut self,
+        reference: &str,
+        instruction_offset: i64,
+        count: u64,
+    ) -> Result<(), String> {
+        self.with_session(|s| s.disassemble(reference, instruction_offset, count))
+    }
+
+    /// Step one machine instruction.
+    pub fn debug_step_instruction(&mut self, step: InstructionStep) -> Result<(), String> {
+        self.with_session(|s| s.step_instruction(step))?;
+        self.clear_position();
         self.prediction
             .invalidate(super::prediction::PredictionView::Hidden);
+        Ok(())
+    }
+
+    /// End the focused session (the program too; an attached process is
+    /// detached from, not ended).
+    pub fn debug_stop(&mut self) {
+        if let Some(id) = self.debug.focused {
+            self.debug_stop_session(id);
+        }
+    }
+
+    /// End one session; the others keep running.
+    pub fn debug_stop_session(&mut self, id: u64) {
+        self.mark(Invalidation::Debug);
+        // Its child sessions (and theirs) go with it.
+        let mut doomed = vec![id];
+        let mut i = 0;
+        while i < doomed.len() {
+            let parent = doomed[i];
+            doomed.extend(
+                self.debug
+                    .sessions
+                    .iter()
+                    .filter(|a| a.parent == Some(parent))
+                    .map(|a| a.id),
+            );
+            i += 1;
+        }
+        for id in doomed.iter().rev() {
+            if let Some(active) = self.debug.get_mut(*id) {
+                active.session.stop();
+            }
+        }
+        if self.debug.focused == Some(id) {
+            self.prediction
+                .invalidate(super::prediction::PredictionView::Hidden);
+        }
+    }
+
+    /// Kill, at once, the live sessions `which` selects by the root that
+    /// authorised them and whether that still holds (trust revoked,
+    /// folder removed or closed).
+    pub(crate) fn debug_kill_where(&mut self, why: &str, which: impl Fn(&Path, bool) -> bool) {
+        let doomed: Vec<u64> = self
+            .debug
+            .sessions
+            .iter()
+            .filter(|a| a.session.state().is_live())
+            .filter(|a| which(&a.authorization.root, self.is_authorized(&a.authorization)))
+            .map(|a| a.id)
+            .collect();
+        if doomed.is_empty() {
+            return;
+        }
+        self.mark(Invalidation::Debug);
+        for id in &doomed {
+            if let Some(active) = self.debug.get_mut(*id) {
+                active.session.kill();
+                active.position = None;
+            }
+        }
+        self.notices
+            .push(Notice::Warning(format!("Debugging stopped: {why}")));
+        if self.debug.focused.is_some_and(|f| doomed.contains(&f)) {
+            self.prediction
+                .invalidate(super::prediction::PredictionView::Hidden);
+        }
+    }
+
+    /// Kill every live session (the workspace closes).
+    pub(crate) fn debug_kill(&mut self, why: &str) {
+        self.debug_kill_where(why, |_, _| true);
     }
 
     /// Whether the selected frame's source is what was running.
     pub fn debug_source_match(&self, path: &Path) -> SourceMatch {
-        let Some(active) = &self.debug.active else {
+        let Some(active) = self.debug.focused() else {
             return SourceMatch::Unknown;
         };
         if self
@@ -533,7 +1433,7 @@ impl Ide {
     /// What was observed in the current stop, with whether its top frame's
     /// source is verified. Read-only; it never asks the adapter anything.
     pub fn debug_snapshot(&self) -> Option<(StopSnapshot, SourceMatch)> {
-        let snapshot = self.debug.active.as_ref()?.session.snapshot()?;
+        let snapshot = self.debug.focused()?.session.snapshot()?;
         let source = snapshot
             .frames
             .iter()
@@ -546,33 +1446,95 @@ impl Ide {
     // ---- polling ----------------------------------------------------------
 
     pub(crate) fn debug_tick(&mut self, now: Instant, events: &mut Vec<IdeEvent>) {
-        if let Some(active) = &mut self.debug.active {
+        let ids: Vec<u64> = self.debug.sessions.iter().map(|a| a.id).collect();
+        for id in ids {
+            let Some(active) = self.debug.get_mut(id) else {
+                continue;
+            };
             let session_events = active.session.poll(now);
-            self.debug_events(session_events, events);
+            let version = active.session.version();
+            let moved = version != active.seen_version;
+            active.seen_version = version;
+            if moved {
+                self.mark(Invalidation::Debug);
+            }
+            self.debug_events(id, session_events, events);
+            self.debug_prepare_step(id);
+            if let Some(active) = self.debug.get_mut(id)
+                && !active.session.state().is_live()
+                && let Some(key) = active.held.take()
+            {
+                self.services.release(&key);
+            }
         }
-        if self.prediction_tick() && !events.contains(&IdeEvent::Changed) {
-            events.push(IdeEvent::Changed);
+        if self.prediction_tick() {
+            self.mark(Invalidation::Debug);
+            if !events.contains(&IdeEvent::Changed) {
+                events.push(IdeEvent::Changed);
+            }
         }
     }
 
-    fn debug_events(&mut self, session_events: Vec<SessionEvent>, events: &mut Vec<IdeEvent>) {
+    /// A document changed, opened, closed or was saved: the debugger view
+    /// shows whether the stopped source still matches and which document
+    /// shows it.
+    pub(crate) fn debug_document_touched(&mut self) {
+        if !self.debug.sessions.is_empty() {
+            self.mark(Invalidation::Debug);
+        }
+    }
+
+    /// Events of session `id`. A session that stops is focused (unless
+    /// the focused one is paused too), so the editor shows where.
+    fn debug_events(
+        &mut self,
+        id: u64,
+        session_events: Vec<SessionEvent>,
+        events: &mut Vec<IdeEvent>,
+    ) {
+        let several = self.debug.sessions.len() > 1;
+        let label = self
+            .debug
+            .sessions
+            .iter()
+            .find(|a| a.id == id)
+            .map(|a| a.label.clone())
+            .unwrap_or_default();
+        let named = |text: &str| {
+            if several {
+                format!("{text} ({label})")
+            } else {
+                text.to_owned()
+            }
+        };
         for event in session_events {
             match event {
                 SessionEvent::Changed => {
                     if !events.contains(&IdeEvent::Changed) {
                         events.push(IdeEvent::Changed);
                     }
-                    let paused = self
-                        .debug
-                        .active
-                        .as_ref()
-                        .is_some_and(|a| *a.session.state() == SessionState::Stopped);
-                    if !paused {
-                        self.debug.position = None;
+                    if let Some(active) = self.debug.get_mut(id)
+                        && *active.session.state() != SessionState::Stopped
+                    {
+                        active.position = None;
                     }
                 }
                 SessionEvent::Location { path, line, column } => {
-                    self.debug.position = Some((path.clone(), line));
+                    if let Some(active) = self.debug.get_mut(id) {
+                        active.position = Some((path.clone(), line));
+                    }
+                    let focused_paused = self
+                        .debug
+                        .focused()
+                        .is_some_and(|a| a.id != id && *a.session.state() == SessionState::Stopped);
+                    if focused_paused {
+                        continue;
+                    }
+                    if self.debug.focused != Some(id) {
+                        self.debug.focused = Some(id);
+                        self.prediction
+                            .invalidate(super::prediction::PredictionView::Hidden);
+                    }
                     if path.is_file() {
                         let position = Utf16Position {
                             line: line.saturating_sub(1),
@@ -582,16 +1544,181 @@ impl Ide {
                     }
                 }
                 SessionEvent::Ended => {
-                    self.debug.position = None;
-                    events.push(IdeEvent::Notice(Notice::Info("Debugging ended.".into())));
+                    if let Some(active) = self.debug.get_mut(id) {
+                        active.position = None;
+                    }
+                    events.push(IdeEvent::Notice(Notice::Info(named("Debugging ended."))));
                 }
                 SessionEvent::Failed(message) => {
-                    self.debug.position = None;
-                    events.push(IdeEvent::Notice(Notice::Error(format!(
+                    if let Some(active) = self.debug.get_mut(id) {
+                        active.position = None;
+                    }
+                    events.push(IdeEvent::Notice(Notice::Error(named(&format!(
                         "Debugging failed: {message}"
-                    ))));
+                    )))));
                 }
+                SessionEvent::ChildRequested => self.start_child_sessions(id),
             }
         }
     }
+
+    /// Start the child sessions a session's adapter asked for: each joins
+    /// the same adapter server, under the parent's authorization, with the
+    /// workspace's breakpoints. Refused past the live-session limit, or
+    /// when the parent no longer holds its authorization.
+    fn start_child_sessions(&mut self, parent: u64) {
+        let Some(active) = self.debug.get_mut(parent) else {
+            return;
+        };
+        let requests = active.session.take_child_requests();
+        for request in requests {
+            let result = self.start_child_session(parent, &request);
+            if let Some(active) = self.debug.get_mut(parent) {
+                active.session.answer_child(request.seq, result.map(|_| ()));
+            }
+        }
+    }
+
+    fn start_child_session(
+        &mut self,
+        parent: u64,
+        request: &ide_debug::ChildRequest,
+    ) -> Result<u64, String> {
+        let active = self
+            .debug
+            .sessions
+            .iter()
+            .find(|a| a.id == parent)
+            .ok_or("the session ended")?;
+        if !self.is_authorized(&active.authorization) {
+            return Err("this folder is no longer trusted".into());
+        }
+        let port = active
+            .session
+            .server_port()
+            .ok_or("this debug adapter is not a server")?;
+        let name = request
+            .configuration
+            .get("name")
+            .and_then(|n| n.as_str())
+            .filter(|n| !n.trim().is_empty())
+            .map(|n| n.chars().take(80).collect::<String>())
+            .unwrap_or_else(|| "child".into());
+        let label = format!("{} › {name}", active.label);
+        let authorization = active.authorization.clone();
+        let adapter_id = active.adapter_id.clone();
+        let evidence = Arc::clone(&active.evidence);
+        let locals_without_side_effects = active.locals_without_side_effects;
+        let built = active.built;
+        let target = active.session.target().clone();
+        self.mark(Invalidation::Debug);
+        self.debug.make_room()?;
+        let id = self.debug.next_id;
+        self.debug.next_id += 1;
+        let spec = LaunchSpec {
+            // Joined to the parent's server: nothing is started.
+            adapter: AdapterCommand {
+                program: PathBuf::new(),
+                args: Vec::new(),
+                cwd: authorization.root.clone(),
+                env: Vec::new(),
+            },
+            adapter_id: adapter_id.clone(),
+            request: request.request,
+            arguments: request.configuration.clone(),
+            target,
+            transport: Transport::Connect { port },
+        };
+        let breakpoints = ide_debug::InitialBreakpoints {
+            sources: self.breakpoints.sources(),
+            functions: self.breakpoints.functions.clone(),
+            exception_filters: self.breakpoints.exception_filters.get(&adapter_id).cloned(),
+        };
+        let mut session = DebugSession::start(
+            &spec,
+            Owner {
+                workspace: authorization.root.clone(),
+                provider: format!("debug:{adapter_id}"),
+                operation: id,
+            },
+            &self.debug.supervisor,
+            self.debug.limits.clone(),
+            Some(Arc::clone(&self.waker)),
+            &breakpoints,
+        )
+        .map_err(|e| e.to_string())?;
+        if let Some(parent) = self.debug.sessions.iter().find(|a| a.id == parent) {
+            session.inherit_masks(&parent.session);
+        }
+        self.debug.sessions.push(Active {
+            id,
+            label,
+            session,
+            authorization,
+            built,
+            evidence,
+            adapter_id,
+            locals_without_side_effects,
+            attached: request.request == RequestKind::Attach,
+            parent: Some(parent),
+            position: None,
+            seen_version: 0,
+            preparing: None,
+            held: None,
+        });
+        Ok(id)
+    }
+}
+
+/// Where a language server says its debug adapter listens: a port, or
+/// `{port, host?, <token>?}`. A host must be loopback; a token the
+/// provider declared becomes the bytes sent before the protocol.
+fn started_endpoint(
+    answer: &serde_json::Value,
+    handshake: Option<&ServerHandshake>,
+) -> Result<ide_debug::Endpoint, String> {
+    let port_of = |v: &serde_json::Value| {
+        v.as_u64()
+            .and_then(|p| u16::try_from(p).ok())
+            .filter(|&p| p != 0)
+    };
+    let missing = || "the language server did not give the debugger's port".to_owned();
+    if let Some(port) = port_of(answer) {
+        return Ok(ide_debug::Endpoint::port(port));
+    }
+    let port = answer.get("port").and_then(port_of).ok_or_else(missing)?;
+    if let Some(host) = answer.get("host") {
+        let loopback = host.as_str().is_some_and(|h| {
+            h == "localhost"
+                || h.trim_matches(['[', ']'])
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback())
+        });
+        if !loopback {
+            return Err(
+                "the language server's debugger is not on this computer's loopback interface"
+                    .into(),
+            );
+        }
+    }
+    let mut endpoint = ide_debug::Endpoint::port(port);
+    if let Some(handshake) = handshake
+        && let Some(token) = answer.pointer(&handshake.token)
+    {
+        let token = token
+            .as_str()
+            .filter(|t| {
+                !t.is_empty()
+                    && t.len() <= 512
+                    && t.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            })
+            .ok_or("the language server's debugger token is not usable")?;
+        if handshake.prefix.len() + handshake.suffix.len() > 256 {
+            return Err("the debugger's handshake is too long".into());
+        }
+        endpoint.handshake =
+            Some(format!("{}{token}{}", handshake.prefix, handshake.suffix).into_bytes());
+    }
+    Ok(endpoint)
 }

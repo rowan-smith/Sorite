@@ -1,0 +1,9 @@
+plugins {
+    id 'application'
+}
+
+dependencies {
+    implementation project(':lib')
+    implementation libs.commons.lang3
+    testImplementation libs.junit
+}

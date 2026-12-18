@@ -9,7 +9,7 @@
 //! (`navigate`). The page re-reads the folders it shows on
 //! `explorerChanged`.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use ide_core::documents::DocumentId;
 use ide_core::fileops::FileOpError;
@@ -30,6 +30,12 @@ pub struct WireEntry {
     pub path: String,
     pub folder: bool,
     pub symlink: bool,
+    /// Ignored by version control rules and not tracked: shown dimmed,
+    /// still opens.
+    pub ignored: bool,
+    /// Version control badge (None while version control is off or the
+    /// entry is unchanged).
+    pub vcs: Option<crate::vcs::WireVcsBadge>,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -69,18 +75,8 @@ impl Owner {
     /// `relative` as a path in the open folder, without touching the file
     /// system ("" is the folder itself).
     pub(crate) fn workspace_path(&self, relative: &str) -> Result<PathBuf, BridgeError> {
-        let workspace = self.ide.workspace().ok_or(BridgeError::NoWorkspace)?;
-        if relative.is_empty() {
-            return Ok(workspace.root().to_path_buf());
-        }
-        if relative.len() > 4096 {
-            return Err(BridgeError::invalid("path length"));
-        }
-        let path = Path::new(relative);
-        if !path.components().all(|c| matches!(c, Component::Normal(_))) {
-            return Err(BridgeError::invalid("path must be workspace-relative"));
-        }
-        Ok(workspace.root().join(path))
+        let (root, path) = self.split_wire(relative)?;
+        Ok(root.root().join(path))
     }
 
     /// Workspace-relative with `/` on every platform.
@@ -90,9 +86,30 @@ impl Owner {
 
     /// A folder's entries, or `loading` while the core reads it.
     pub fn list_folder(&mut self, relative: &str) -> Result<FolderReply, BridgeError> {
-        let path = self.workspace_path(relative)?;
-        let workspace = self.ide.workspace().ok_or(BridgeError::NoWorkspace)?;
-        let tree = &workspace.tree;
+        if relative.is_empty() && self.ide.roots().len() > 1 {
+            // The workspace itself: its folders, in order.
+            return Ok(FolderReply::Listed {
+                entries: self
+                    .ide
+                    .roots()
+                    .iter()
+                    .map(|r| WireEntry {
+                        name: r.label().to_owned(),
+                        path: r.label().to_owned(),
+                        folder: true,
+                        symlink: false,
+                        ignored: false,
+                        vcs: self.vcs_badge(r.root()),
+                    })
+                    .collect(),
+                omitted: 0,
+                error: None,
+            });
+        }
+        let (root, inside) = self.split_wire(relative)?;
+        let path = root.root().join(inside);
+        let root_id = root.id();
+        let tree = &root.tree;
         let id = tree
             .find(&path)
             .ok_or_else(|| BridgeError::NotFound("folder".into()))?;
@@ -103,7 +120,7 @@ impl Owner {
         let Some(children) = &node.children else {
             if !node.loading {
                 self.ide
-                    .expand_directory(id)
+                    .expand_root_directory(root_id, id)
                     .map_err(|_| BridgeError::Busy)?;
             }
             return Ok(FolderReply::Loading);
@@ -116,6 +133,8 @@ impl Owner {
                 path: self.wire_path(&n.path),
                 folder: n.kind == NodeKind::Directory,
                 symlink: n.is_symlink,
+                ignored: n.ignored,
+                vcs: self.vcs_badge(&n.path),
             })
             .collect();
         Ok(FolderReply::Listed {
@@ -174,11 +193,6 @@ impl Owner {
     /// After a poll: tell the page about tree changes, and about documents
     /// the core moved (rename) or closed (delete).
     pub(crate) fn report_file_changes(&mut self) {
-        let version = self.tree_version();
-        if version != self.tree_seen {
-            self.tree_seen = version;
-            self.emit(Event::ExplorerChanged);
-        }
         let mut closed = Vec::new();
         let mut moved = Vec::new();
         for (id, path) in &mut self.paths {
@@ -207,8 +221,15 @@ impl Owner {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn tree_version(&self) -> u64 {
-        self.ide.workspace().map_or(0, |w| w.tree.version())
+        // Any tree's change, or a folder added or removed, changes this.
+        self.ide
+            .roots()
+            .iter()
+            .fold(self.ide.roots_generation(), |acc, r| {
+                acc.wrapping_mul(1_000_003).wrapping_add(r.tree.version())
+            })
     }
 
     pub(crate) fn forget_document(&mut self, id: DocumentId) {

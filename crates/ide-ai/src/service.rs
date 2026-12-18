@@ -14,13 +14,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::catalog::{self, Catalog};
-use crate::commands::AiCommand;
+use crate::catalog::Catalog;
 use crate::context::{ContextBudget, ContextBundle, ContextEngine, Retrieved, UNTRUSTED_NOTE};
 use crate::host::{AiHost, ContextRequest};
 use crate::model::{Count, ModelRequest};
 use crate::permission::{Denied, GrantId, Grants, Need, Operation, PathScope, WorkspaceScope};
 use crate::registry::{AiProviderId, AiRegistry, Purpose, ResolvedRoute};
+use crate::workflows::Workflow;
 use crate::{
     AiAction, AiError, AiEvent, AiJob, AiLimits, AiProvider, CancelToken, ChatMessage, Timeouts,
     wire,
@@ -76,8 +76,8 @@ pub enum Instruction {
     Explain,
     /// A question in the user's words.
     Ask(String),
-    /// A contextual command (Explain Symbol, Suggest Fix, …).
-    Command(AiCommand),
+    /// A registered workflow (Explain Symbol, Suggest Fix, …), as data.
+    Workflow(Box<Workflow>),
     /// Change the shared code as described; answered with a strict edit
     /// proposal ([`crate::edit`]).
     Edit(String),
@@ -90,7 +90,7 @@ impl Instruction {
         match self {
             Instruction::Explain => AiAction::ExplainSelection.title(),
             Instruction::Ask(_) => "Ask AI",
-            Instruction::Command(command) => command.title(),
+            Instruction::Workflow(workflow) => &workflow.title,
             Instruction::Edit(_) => "Edit with AI",
             Instruction::Complete => "Inline suggestion",
         }
@@ -100,7 +100,7 @@ impl Instruction {
     pub fn answer(&self) -> Answer {
         match self {
             Instruction::Edit(_) => Answer::EditPlan,
-            Instruction::Command(c) if c.proposes_edits() => Answer::EditPlan,
+            Instruction::Workflow(w) if w.proposes_edits() => Answer::EditPlan,
             Instruction::Complete => Answer::Inline,
             _ => Answer::Prose,
         }
@@ -153,7 +153,7 @@ struct Seal {
     body: String,
     endpoint: String,
     route: String,
-    kind: &'static str,
+    kind: crate::providers::ProviderKindId,
     generation: u64,
     scope: WorkspaceScope,
     operations: Vec<Operation>,
@@ -166,7 +166,7 @@ impl Seal {
             body: prepared.body.clone(),
             endpoint: prepared.route.endpoint.as_str().to_owned(),
             route: prepared.route.route.to_string(),
-            kind: prepared.route.kind.label(),
+            kind: prepared.route.kind.clone(),
             generation: prepared.route.generation,
             scope: prepared.scope.clone(),
             operations: prepared.operations.clone(),
@@ -184,13 +184,8 @@ impl Prepared {
 
     /// Refuse a request that differs from its preview: a changed field, or
     /// a model request that no longer serializes to the previewed body.
-    fn check_seal(&self) -> Result<(), AiError> {
-        let body = wire::body(
-            self.route.kind,
-            self.route.route.model.as_str(),
-            &self.route.capabilities,
-            &self.request,
-        )?;
+    fn check_seal(&self, registry: &AiRegistry) -> Result<(), AiError> {
+        let body = registry.body(&self.route, &self.request)?;
         let current = Seal::of(self);
         if self.seal.as_ref() != Some(&current) || body != current.body {
             return Err(AiError::Stale(
@@ -266,6 +261,23 @@ struct Running {
     scope: WorkspaceScope,
     deadline: Option<Instant>,
     audit: usize,
+    /// Input tokens charged when sent (estimated from the body).
+    charged_input: u64,
+    /// Output bytes streamed, for an estimate when no usage is reported.
+    output_bytes: u64,
+    /// The provider reported usage; the charge is settled.
+    settled: bool,
+}
+
+/// Tokens spent by every request of this service (one AI session), and
+/// the limit the host set. Actual where the provider reports usage,
+/// otherwise estimated ([`crate::context::estimate_tokens`]). Checked
+/// before any request is sent, so it is enforced here, not by a frontend.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TokenBudget {
+    /// `None`: no limit.
+    pub limit: Option<u64>,
+    pub spent: u64,
 }
 
 pub struct AiService {
@@ -278,6 +290,7 @@ pub struct AiService {
     audit_base: usize,
     next_job: u64,
     waker: Arc<dyn Fn() + Send + Sync>,
+    budget: TokenBudget,
 }
 
 impl std::fmt::Debug for AiService {
@@ -307,7 +320,19 @@ impl AiService {
             audit_base: 0,
             next_job: 0,
             waker,
+            budget: TokenBudget::default(),
         }
+    }
+
+    /// The session's token budget and what was spent.
+    pub fn token_budget(&self) -> TokenBudget {
+        self.budget
+    }
+
+    /// Set the session's token limit (`None`: none). Requests already
+    /// running finish; new ones are refused once the limit is reached.
+    pub fn set_token_limit(&mut self, limit: Option<u64>) {
+        self.budget.limit = limit;
     }
 
     pub fn registry(&self) -> &AiRegistry {
@@ -410,7 +435,7 @@ impl AiService {
             )));
         }
         let base = match &instruction {
-            Instruction::Explain | Instruction::Command(_) => {
+            Instruction::Explain | Instruction::Workflow(_) => {
                 "You explain source code to a software developer. Be concise and accurate. \
                  Do not propose file modifications unless asked."
             }
@@ -432,7 +457,7 @@ impl AiService {
         let question = match &instruction {
             Instruction::Explain => "Explain this code.".to_owned(),
             Instruction::Ask(question) | Instruction::Edit(question) => question.trim().to_owned(),
-            Instruction::Command(command) => command.question(),
+            Instruction::Workflow(workflow) => workflow.question(),
             Instruction::Complete => "Complete the code at the marker.".to_owned(),
         };
         if question.is_empty() {
@@ -463,12 +488,7 @@ impl AiService {
             },
             exchanges: Vec::new(),
         };
-        let body = wire::body(
-            route.kind,
-            route.route.model.as_str(),
-            &route.capabilities,
-            &request,
-        )?;
+        let body = self.registry.body(&route, &request)?;
         let estimated_input = Count::Estimated(crate::context::estimate_tokens(&body));
         Ok(Prepared {
             title: instruction.title().to_owned(),
@@ -552,7 +572,12 @@ impl AiService {
             .provider(provider)
             .ok_or_else(|| AiError::NotConfigured(format!("unknown provider `{provider}`")))?;
         let secret = self.registry.provider_secret(config)?;
-        catalog::list_models(config, secret.as_ref(), Timeouts::default(), cancel)
+        self.registry.providers().entry(&config.kind)?.list_models(
+            config,
+            secret.as_ref(),
+            Timeouts::default(),
+            cancel,
+        )
     }
 
     /// Send a prepared request: the user approved its preview. Every
@@ -578,7 +603,7 @@ impl AiService {
                 "the workspace or its permissions changed after the preview".into(),
             ));
         }
-        prepared.check_seal()?;
+        prepared.check_seal(&self.registry)?;
         self.check_sources(host, &prepared)?;
         if prepared.operations.contains(&Operation::ShareDebuggerState) {
             self.debugger_consent(&prepared.scope, &prepared.route, now)?;
@@ -678,12 +703,7 @@ impl AiService {
         let scope = host
             .ai_scope()
             .ok_or_else(|| AiError::Denied("no workspace is open".into()))?;
-        let body = wire::body(
-            route.kind,
-            route.route.model.as_str(),
-            &route.capabilities,
-            &request,
-        )?;
+        let body = self.registry.body(&route, &request)?;
         let estimated_input = Count::Estimated(crate::context::estimate_tokens(&body));
         Ok(Prepared {
             title: title.to_owned(),
@@ -709,7 +729,7 @@ impl AiService {
     }
 
     fn dispatch(&mut self, prepared: Prepared, now: Instant) -> Result<AiJobId, AiError> {
-        prepared.check_seal()?;
+        prepared.check_seal(&self.registry)?;
         if prepared.route.generation != self.registry.generation() {
             return Err(AiError::Stale("the AI provider or model changed".into()));
         }
@@ -747,7 +767,17 @@ impl AiService {
         if !start_now && self.queue.len() >= self.limits.max_queued {
             return Err(AiError::Busy);
         }
+        let charged_input = crate::context::estimate_tokens(&prepared.body);
+        if let Some(limit) = self.budget.limit
+            && self.budget.spent.saturating_add(charged_input) > limit
+        {
+            return Err(AiError::Denied(format!(
+                "this session's AI budget of {limit} tokens is used up ({} spent, about {charged_input} needed); raise it in Settings > AI assistance",
+                self.budget.spent
+            )));
+        }
         let client = self.registry.client(&prepared.route)?;
+        self.budget.spent = self.budget.spent.saturating_add(charged_input);
         self.next_job += 1;
         let id = AiJobId(self.next_job);
         let bytes_sent = prepared.body.len();
@@ -780,6 +810,9 @@ impl AiService {
             scope: prepared.scope,
             deadline: None,
             audit,
+            charged_input,
+            output_bytes: 0,
+            settled: false,
         };
         if start_now {
             self.start(&mut running, now);
@@ -856,7 +889,32 @@ impl AiService {
                 continue;
             }
             while let Some(event) = job.try_next() {
+                match &event {
+                    AiEvent::Chunk(text) => running.output_bytes += text.len() as u64,
+                    AiEvent::Usage(usage) if !running.settled => {
+                        running.settled = true;
+                        let input = usage.input.actual().unwrap_or(running.charged_input);
+                        let output = usage
+                            .output
+                            .actual()
+                            .unwrap_or(running.output_bytes.div_ceil(3));
+                        self.budget.spent = self
+                            .budget
+                            .spent
+                            .saturating_sub(running.charged_input)
+                            .saturating_add(input)
+                            .saturating_add(output);
+                    }
+                    _ => {}
+                }
                 let terminal = event.is_terminal();
+                if terminal && !running.settled {
+                    running.settled = true;
+                    self.budget.spent = self
+                        .budget
+                        .spent
+                        .saturating_add(running.output_bytes.div_ceil(3));
+                }
                 if terminal {
                     finished.push((*id, outcome_label(&event)));
                 }

@@ -1,0 +1,67 @@
+# Core modules that write files or change a document's text directly
+# (PF-008). Reviewed: none of them is reachable by an agent or extension
+# except through a proposal. Regenerate with UPDATE_WRITERS=1 and review.
+# config: settings files the user edits. fileops: the user's own Explorer
+# operations. fsio: saving (the user saves). history: the local history
+# store. linefiles: EditorConfig and formatting of the user's document.
+# proposals: the change journal. recovery: crash copies and recovering
+# them. resources: file operations of a reviewed proposal or the user.
+# run_configs: the person's run configuration edits (shared run.toml,
+# private files). breakpoints: the person's breakpoints
+# (<config>/breakpoints.toml). search: the user's replace. transaction: the commit function's text
+# step. trust: the trust store. vcs_merge: the user's merge choices.
+# workspace: workspace definition files. artifacts: a private temporary
+# copy of an inspected artifact for an external tool (022); never the
+# workspace file. coverage: a coverage run's helper files (027; plain file
+# names, bounded) in its own private temporary folder; never the workspace.
+# analysis.rs applies an in-process analyser's formatting edits to an open
+# document as one undoable "Format Document" change (ADR 0095), for a
+# format the person asked for; it is not an agent or extension operation.
+analysis.rs text
+artifacts.rs disk
+breakpoints.rs disk
+config.rs disk
+coverage.rs disk
+# credentials.rs keeps the credential names file (<config>/credentials.toml,
+# no values), on Unix without a store the private 0600 file, and deletes the
+# old run-secrets.toml once moved into the store (036); it is not an agent or
+# extension operation.
+credentials.rs disk
+fileops.rs disk
+fsio.rs disk
+history.rs disk
+# http_client.rs exports one HTTP exchange (secrets masked) to a new file
+# the person picked (034); it never replaces a file and is not an agent or
+# extension operation.
+http_client.rs disk
+linefiles.rs text
+# package_ops.rs writes only into its own temporary copy of a project, to
+# preview a package manager's change; the project changes through a reviewed
+# proposal.
+package_ops.rs disk
+# project_templates.rs writes a new project's files, checked, into a new
+# folder the person named (035); it never writes into an existing folder
+# and is not an agent or extension operation.
+project_templates.rs disk
+proposals.rs disk
+# recent_projects.rs keeps the recent projects list (035) in
+# <config>/recent-projects.toml with its lock file, and renames a damaged
+# list aside; it never writes a project and is not an agent or extension
+# operation.
+recent_projects.rs disk
+recovery.rs disk text
+resources.rs disk
+run_configs.rs disk
+search.rs text
+# settings_transfer.rs writes a settings export (no secrets) to a new file
+# the person picked (035); it never replaces a file and is not an agent
+# or extension operation.
+settings_transfer.rs disk
+# startup.rs writes <config>/first-launch.toml when the person finishes or
+# skips first launch (038); it never writes a project and is not an agent
+# or extension operation.
+startup.rs disk
+transaction.rs text
+trust.rs disk
+vcs_merge.rs text
+workspace.rs disk

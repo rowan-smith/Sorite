@@ -12,6 +12,28 @@
 
 use serde::Deserialize;
 
+/// The generated TypeScript contract this binary was built with.
+const GENERATED_TS: &str = include_str!("../../src/bridge/generated/contract.ts");
+/// The line that ends the generated file and carries its digest.
+const DIGEST_MARKER: &str = "export const CONTRACT_DIGEST = ";
+
+/// FNV-1a over the generated contract (without its digest line): a page
+/// bundled from another contract sees a different value in `hello` and
+/// refuses to run, instead of calling commands whose shapes differ.
+pub fn contract_digest() -> String {
+    digest_of(GENERATED_TS)
+}
+
+fn digest_of(file: &str) -> String {
+    let body = file.rfind(DIGEST_MARKER).map_or(file, |end| &file[..end]);
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in body.replace("\r\n", "\n").bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
 /// `hello` takes no arguments; unknown fields are refused like everywhere.
 #[cfg_attr(all(test, contract_types), derive(ts_rs::TS))]
 #[derive(Debug, Clone, Deserialize)]
@@ -73,6 +95,37 @@ pub struct PermissionArgs {
     pub granted: bool,
 }
 
+/// A folder of the workspace, by its id.
+#[cfg_attr(all(test, contract_types), derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RootArgs {
+    pub generation: String,
+    pub root: String,
+}
+
+/// Move a folder of the workspace to `index` (clamped).
+#[cfg_attr(all(test, contract_types), derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MoveRootArgs {
+    pub generation: String,
+    pub root: String,
+    pub index: u32,
+}
+
+/// Grant or revoke a permission of one folder of the workspace. A grant
+/// is confirmed by the user in a native dialog first.
+#[cfg_attr(all(test, contract_types), derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RootPermissionArgs {
+    pub generation: String,
+    pub root: String,
+    pub permission: crate::owner::WorkspacePermission,
+    pub granted: bool,
+}
+
 /// Declares the command table once: names for the handler check, and (in
 /// tests) the TypeScript `Commands` map.
 macro_rules! commands {
@@ -114,12 +167,20 @@ use sorite_session_host::contract::{
     AiEnabledArgs, AiIndexArgs, AiPreviewArgs, BreakpointArgs, CancelArgs, CloseArgs, CreateArgs,
     DebugActionArgs, DebugExpressionArgs, DebugFrameArgs, DebugReferenceArgs, DebugStartArgs,
     DebugTargetsArgs, DebugWatchArgs, DeleteArgs, DocArgs, ExecuteArgs, ExtensionToggleArgs,
-    FindArgs, GenerationArgs, LayoutArgs, LinesArgs, LocationActionArgs, OpenArgs, PathArgs,
-    PredictionArgs, ProbeArgs, ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs, ReloadArgs,
-    RenameArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs, SaveTaskArgs,
-    SearchArgs, SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs, SyncArgs,
-    TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs, TerminalArgs, TerminalInputArgs,
-    TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs, ThemeArgs,
+    FileOperationArgs, FileOperationIdArgs, FindArgs, GenerationArgs, HistoryEnabledArgs,
+    HistoryFolderArgs, HistoryIdArgs, HistoryPathArgs, HistoryRestoreArgs, InspectionArgs,
+    LayoutArgs, LinesArgs, LocationActionArgs, MarkdownLinkArgs, OpenArgs, OpenSymbolArgs,
+    PathArgs, PredictionArgs, ProbeArgs, ProjectArgs, QuickOpenArgs, RecentArgs, RecoveryArgs,
+    ReloadArgs, RenameArgs, ReplaceArgs, ReviewAnswerArgs, RevisionArgs, RunArgs, SaveAsArgs,
+    SaveTaskArgs, SearchArgs, SelectToolchainArgs, SemanticActionArgs, SemanticArgs, SpansArgs,
+    SymbolQueryArgs, SyncArgs, TaskActionArgs, TaskArgs, TaskOutputArgs, TaskResultArgs,
+    TerminalArgs, TerminalInputArgs, TerminalOpenArgs, TerminalResizeArgs, TerminalScrollArgs,
+    ThemeArgs, ToolchainEnvironmentArgs, ToolchainInstallArgs, ToolchainManageArgs,
+    ToolchainOverrideArgs, ToolchainPlanArgs, ToolchainRemoveArgs, ToolchainSelectArgs,
+    VcsAnnotateArgs, VcsAnnotateRevisionArgs, VcsApplyArgs, VcsCancelRunArgs, VcsChoicesArgs,
+    VcsChoicesStartArgs, VcsCompareArgs, VcsComparisonArgs, VcsHistoryArgs, VcsHistoryFilterArgs,
+    VcsHistoryIdArgs, VcsMergeTakeArgs, VcsOpenFolderArgs, VcsOpenHistoryArgs, VcsPlanArgs,
+    VcsRepoArgs, VcsRevisionArgs, VcsRevisionChangeArgs, VcsRunArgs, ViewArgs, ViewDataArgs,
 };
 
 commands! {
@@ -135,6 +196,12 @@ commands! {
     recover_document: RecoveryArgs => OpenedDocument;
     discard_recovery: RecoveryArgs => ();
     set_workspace_permission: PermissionArgs => crate::app::PermissionReply;
+    add_workspace_folder: GenerationArgs => crate::roots::RootsReply;
+    remove_workspace_folder: RootArgs => crate::roots::RootsReply;
+    move_workspace_folder: MoveRootArgs => crate::roots::RootsReply;
+    open_workspace_file: SwitchWorkspaceArgs => crate::roots::RootsReply;
+    save_workspace_file: GenerationArgs => crate::roots::RootsReply;
+    set_root_permission: RootPermissionArgs => crate::app::PermissionReply;
     list_commands: GenerationArgs => Vec<sorite_session_host::commands::CommandInfo>;
     execute_command: ExecuteArgs => sorite_session_host::commands::CommandRun;
     workbench_state: GenerationArgs => sorite_session_host::workbench::WorkbenchInfo;
@@ -159,6 +226,10 @@ commands! {
     semantic_request: SemanticArgs => sorite_session_host::semantics::SemanticReply;
     semantic_action: SemanticActionArgs => ();
     semantic_state: DocArgs => sorite_session_host::semantics::SemanticState;
+    semantic_outline: DocArgs => Option<sorite_session_host::semantics::WireOutline>;
+    semantic_templates: DocArgs => Vec<sorite_session_host::semantics::WireTemplate>;
+    inspection: InspectionArgs => ();
+    semantic_tokens: LinesArgs => Option<sorite_session_host::semantics::WireTokens>;
     locations: GenerationArgs => Option<sorite_session_host::navigation::LocationsReply>;
     location_action: LocationActionArgs => ();
     attach_document: DocArgs => OpenedDocument;
@@ -222,6 +293,9 @@ commands! {
     task_toolchain: ProjectArgs => sorite_session_host::tasks::ToolchainReply;
     select_toolchain: SelectToolchainArgs => ();
     language_status: DocArgs => sorite_session_host::languages::WireLanguageStatus;
+    schema_download: DocArgs => String;
+    markdown_preview: DocArgs => Option<sorite_session_host::languages::WireMarkdownPreview>;
+    markdown_follow_link: MarkdownLinkArgs => ();
     check_external_changes: GenerationArgs => ();
     disk_state: DocArgs => sorite_session_host::disk::WireDiskState;
     keep_buffer: DocArgs => ();
@@ -229,6 +303,71 @@ commands! {
     search_workspace: SearchArgs => ();
     cancel_search: GenerationArgs => ();
     search_results: GenerationArgs => sorite_session_host::search::WireSearch;
+    symbol_search: SymbolQueryArgs => u32;
+    cancel_symbol_search: GenerationArgs => ();
+    symbol_results: GenerationArgs => Option<sorite_session_host::search::WireSymbols>;
+    open_symbol: OpenSymbolArgs => ();
+    history_state: HistoryPathArgs => sorite_session_host::history::WireHistory;
+    presentation: GenerationArgs => sorite_session_host::presentation::WirePresentation;
+    view_data_request: ViewDataArgs => sorite_session_host::presentation::WireViewData;
+    view_data: ViewArgs => sorite_session_host::presentation::WireViewData;
+    view_data_release: ViewArgs => ();
+    vcs_state: GenerationArgs => sorite_session_host::vcs::WireVcsState;
+    vcs_refresh: GenerationArgs => ();
+    toolchain_list: GenerationArgs => sorite_session_host::toolchains::WireToolchains;
+    toolchain_rediscover: GenerationArgs => ();
+    toolchain_requirements: GenerationArgs => sorite_session_host::toolchains::WireRequirements;
+    toolchain_select: ToolchainSelectArgs => ();
+    toolchain_override: ToolchainOverrideArgs => ();
+    toolchain_environment: ToolchainEnvironmentArgs => sorite_session_host::toolchains::WireTaskEnvironment;
+    toolchain_managed: GenerationArgs => sorite_session_host::managed::WireManaged;
+    toolchain_plan: ToolchainPlanArgs => sorite_session_host::managed::WireInstallPlan;
+    toolchain_install: ToolchainInstallArgs => u64;
+    toolchain_remove: ToolchainRemoveArgs => u64;
+    toolchain_manage: ToolchainManageArgs => ();
+    vcs_changes: VcsRepoArgs => Vec<sorite_session_host::vcs::WireVcsChange>;
+    vcs_explain_ignore: PathArgs => Option<sorite_session_host::vcs::WireIgnoreExplanation>;
+    vcs_ignore: PathArgs => ();
+    vcs_file_offer: PathArgs => Option<sorite_session_host::vcs_diff::WireFileOffer>;
+    vcs_compare: VcsCompareArgs => String;
+    vcs_comparison: VcsComparisonArgs => sorite_session_host::vcs_diff::WireComparison;
+    vcs_close_comparison: VcsComparisonArgs => ();
+    vcs_apply_change: VcsApplyArgs => ();
+    vcs_document_changes: DocArgs => Option<sorite_session_host::vcs_diff::WireDocumentChanges>;
+    vcs_operations: PathArgs => Vec<sorite_session_host::vcs_ops::WireOperationsOffer>;
+    vcs_operation_choices: VcsChoicesStartArgs => String;
+    vcs_choices: VcsChoicesArgs => sorite_session_host::vcs_ops::WireChoices;
+    vcs_plan_operation: VcsPlanArgs => sorite_session_host::vcs_ops::WirePlan;
+    vcs_run_operation: VcsRunArgs => String;
+    vcs_cancel_operation: VcsCancelRunArgs => bool;
+    vcs_operation_runs: GenerationArgs => Vec<sorite_session_host::vcs_ops::WireOperationRun>;
+    vcs_open_history: VcsOpenHistoryArgs => String;
+    vcs_history: VcsHistoryArgs => sorite_session_host::vcs_history::WireVcsHistory;
+    vcs_history_more: VcsHistoryIdArgs => ();
+    vcs_history_filter: VcsHistoryFilterArgs => ();
+    vcs_close_history: VcsHistoryIdArgs => ();
+    vcs_revision: VcsRevisionArgs => sorite_session_host::vcs_history::WireRevisionDetail;
+    vcs_compare_revision_change: VcsRevisionChangeArgs => String;
+    vcs_annotate: VcsAnnotateArgs => ();
+    vcs_annotation: DocArgs => sorite_session_host::vcs_history::WireAnnotation;
+    vcs_annotate_revision: VcsAnnotateRevisionArgs => String;
+    vcs_revision_annotation: VcsHistoryIdArgs => sorite_session_host::vcs_history::WireRevisionAnnotation;
+    vcs_close_revision_annotation: VcsHistoryIdArgs => ();
+    vcs_open_merge: PathArgs => ();
+    vcs_merge: PathArgs => sorite_session_host::vcs_merge::WireMerge;
+    vcs_merge_take: VcsMergeTakeArgs => ();
+    vcs_merge_reset: PathArgs => ();
+    vcs_merge_resolve: PathArgs => ();
+    vcs_close_merge: PathArgs => ();
+    vcs_open_folder: VcsOpenFolderArgs => ();
+    set_history_enabled: HistoryEnabledArgs => ();
+    history_text: HistoryIdArgs => sorite_session_host::history::WireHistoryText;
+    history_restore: HistoryRestoreArgs => ();
+    history_deleted: GenerationArgs => sorite_session_host::history::WireDeletedFiles;
+    clear_history: HistoryFolderArgs => ();
+    file_operation: FileOperationArgs => sorite_session_host::files::FileOpReply;
+    file_operations: GenerationArgs => Vec<sorite_session_host::history::WireFileOperation>;
+    undo_file_operation: FileOperationIdArgs => ();
     list_folder: PathArgs => sorite_session_host::files::FolderReply;
     create_entry: CreateArgs => sorite_session_host::files::FileOpReply;
     rename_entry: RenameArgs => sorite_session_host::files::FileOpReply;
@@ -272,15 +411,22 @@ mod tests {
             crate::owner::WorkspaceInfo,
             crate::owner::WorkspaceSwitch,
             crate::owner::WorkspacePermission,
+            crate::roots::RootInfo,
+            crate::roots::RootsReply,
             crate::app::PermissionReply,
             sorite_session_host::commands::CommandInfo,
             sorite_session_host::commands::WireChord,
+            sorite_session_host::commands::WireCommandContext,
+            sorite_session_host::commands::WireMenu,
+            sorite_session_host::commands::WireInvocation,
+            crate::owner::WireContract,
             sorite_session_host::commands::CommandRun,
             sorite_session_host::workbench::WireLayout,
             sorite_session_host::workbench::RecentFolder,
             sorite_session_host::workbench::WorkbenchInfo,
             sorite_session_host::workbench::WireEditorSettings,
             sorite_session_host::editing::WireQuery,
+            sorite_session_host::editing::WireSearchScope,
             sorite_session_host::diagnostics::WireSeverity,
             sorite_session_host::diagnostics::WireDiagnostic,
             sorite_session_host::diagnostics::DiagnosticsReply,
@@ -296,9 +442,11 @@ mod tests {
             sorite_session_host::appearance::Appearance,
             sorite_session_host::appearance::WireDecorationStyle,
             sorite_session_host::appearance::WireDecoration,
+            sorite_session_host::appearance::WireForeground,
             sorite_session_host::appearance::DecorationsReply,
             sorite_session_host::extensions::ExtensionsReply,
             sorite_session_host::extensions::WireExtension,
+            sorite_session_host::extensions::WireCapability,
             sorite_session_host::extensions::WireExtensionState,
             sorite_session_host::ai::AiStateReply,
             sorite_session_host::ai::WireSetup,
@@ -359,15 +507,94 @@ mod tests {
             sorite_session_host::tasks::WireToolchainCandidate,
             sorite_session_host::tasks::WireResultKind,
             sorite_session_host::languages::WireLanguageStatus,
+            sorite_session_host::languages::WireSchemaStatus,
+            sorite_session_host::languages::WireMarkdownPreview,
+            sorite_session_host::languages::WireGenerated,
+            sorite_session_host::languages::WireEditing,
             sorite_session_host::languages::WireService,
             sorite_session_host::disk::WireDiskState,
             sorite_session_host::search::QuickOpenReply,
             sorite_session_host::search::WireHit,
             sorite_session_host::search::WireSearch,
+            sorite_session_host::search::WireSymbol,
+            sorite_session_host::search::WireSymbols,
+            sorite_session_host::vcs::WireLabel,
+            sorite_session_host::vcs::WireVcsProvider,
+            sorite_session_host::vcs::WireRepoStatus,
+            sorite_session_host::vcs::WireRepository,
+            sorite_session_host::vcs::WireVcsState,
+            sorite_session_host::toolchains::WireInstallation,
+            sorite_session_host::toolchains::WireToolDiagnostic,
+            sorite_session_host::toolchains::WireShellImport,
+            sorite_session_host::toolchains::WireToolchains,
+            sorite_session_host::toolchains::WireCandidate,
+            sorite_session_host::toolchains::WireRequirement,
+            sorite_session_host::toolchains::WireFileProblem,
+            sorite_session_host::toolchains::WireProjectToolchains,
+            sorite_session_host::toolchains::WireRequirements,
+            sorite_session_host::vcs::WireVcsBadge,
+            sorite_session_host::vcs::WireVcsChange,
+            sorite_session_host::vcs::WireIgnoreExplanation,
+            sorite_session_host::vcs_diff::WireDiffSide,
+            sorite_session_host::vcs_diff::WireComparisonPreset,
+            sorite_session_host::vcs_diff::WireChangeAction,
+            sorite_session_host::vcs_diff::WireFileOffer,
+            sorite_session_host::vcs_diff::WireHunk,
+            sorite_session_host::vcs_diff::WireSideView,
+            sorite_session_host::vcs_diff::WireReadyComparison,
+            sorite_session_host::vcs_diff::WireComparison,
+            sorite_session_host::vcs_diff::WireDocumentChanges,
+            sorite_session_host::vcs_diff::WireSelection,
+            sorite_session_host::vcs_ops::WireOperationTarget,
+            sorite_session_host::vcs_ops::WireImpact,
+            sorite_session_host::vcs_ops::WireParamKind,
+            sorite_session_host::vcs_ops::WireParam,
+            sorite_session_host::vcs_ops::WireOperationSpec,
+            sorite_session_host::vcs_ops::WireOperationsOffer,
+            sorite_session_host::vcs_ops::WireChoice,
+            sorite_session_host::vcs_ops::WireChoices,
+            sorite_session_host::vcs_ops::WirePlan,
+            sorite_session_host::vcs_ops::WireOperationRunState,
+            sorite_session_host::vcs_ops::WireOperationRun,
+            sorite_session_host::vcs_history::WireRevisionRef,
+            sorite_session_host::vcs_history::WireRevision,
+            sorite_session_host::vcs_history::WireGraphRow,
+            sorite_session_host::vcs_history::WireVcsHistoryFilter,
+            sorite_session_host::vcs_history::WireVcsHistory,
+            sorite_session_host::vcs_history::WireRevisionChange,
+            sorite_session_host::vcs_history::WireRevisionDetail,
+            sorite_session_host::vcs_history::WireReadyRevision,
+            sorite_session_host::vcs_history::WireAnnotatedRevision,
+            sorite_session_host::vcs_history::WireAnnotation,
+            sorite_session_host::vcs_history::WireRevisionAnnotation,
+            sorite_session_host::vcs_merge::WireMergeSide,
+            sorite_session_host::vcs_merge::WireSideRanges,
+            sorite_session_host::vcs_merge::WireMergeBlock,
+            sorite_session_host::vcs_merge::WireReadyMerge,
+            sorite_session_host::vcs_merge::WireMerge,
+            sorite_session_host::history::WireHistoryEntry,
+            sorite_session_host::history::WireHistory,
+            sorite_session_host::presentation::WireDock,
+            sorite_session_host::presentation::WireViewKind,
+            sorite_session_host::presentation::WireView,
+            sorite_session_host::presentation::WireViewGroup,
+            sorite_session_host::presentation::WireStatusItem,
+            sorite_session_host::presentation::WirePresentation,
+            sorite_session_host::presentation::WireCell,
+            sorite_session_host::presentation::WireRowAction,
+            sorite_session_host::presentation::WireTreeRow,
+            sorite_session_host::presentation::WireTreePage,
+            sorite_session_host::presentation::WireViewData,
+            sorite_session_host::history::WireHistoryText,
+            sorite_session_host::history::WireDeletedFile,
+            sorite_session_host::history::WireDeletedFiles,
+            sorite_session_host::history::WireFileOperation,
             sorite_session_host::files::WireEntry,
             sorite_session_host::files::FolderReply,
             sorite_session_host::files::FileOpReply,
             sorite_session_host::semantics::WireSemanticRequest,
+            sorite_session_host::semantics::WireHierarchy,
+            sorite_session_host::semantics::WireActionScope,
             sorite_session_host::semantics::SemanticReply,
             sorite_session_host::semantics::WireSemanticAction,
             sorite_session_host::semantics::WireCompletionEntry,
@@ -375,6 +602,14 @@ mod tests {
             sorite_session_host::semantics::WireHover,
             sorite_session_host::semantics::WireSignature,
             sorite_session_host::semantics::SemanticState,
+            sorite_session_host::semantics::WireOccurrence,
+            sorite_session_host::semantics::WireFold,
+            sorite_session_host::semantics::WireLens,
+            sorite_session_host::semantics::WireTemplate,
+            sorite_session_host::semantics::WireInlayHint,
+            sorite_session_host::semantics::WireOutlineEntry,
+            sorite_session_host::semantics::WireOutline,
+            sorite_session_host::semantics::WireTokens,
             sorite_session_host::semantics::WireCodeAction,
             sorite_session_host::navigation::WireLocation,
             sorite_session_host::navigation::LocationsReply,
@@ -414,6 +649,9 @@ mod tests {
             SwitchWorkspaceArgs,
             RecoveryArgs,
             PermissionArgs,
+            RootArgs,
+            MoveRootArgs,
+            RootPermissionArgs,
             ExecuteArgs,
             LayoutArgs,
             RecentArgs,
@@ -429,6 +667,10 @@ mod tests {
             ReviewAnswerArgs,
             ThemeArgs,
             LinesArgs,
+            InspectionArgs,
+            MarkdownLinkArgs,
+            sorite_session_host::diagnostics::WireInspectionAction,
+            sorite_session_host::diagnostics::WireInspectionLevel,
             BreakpointArgs,
             PathArgs,
             CreateArgs,
@@ -436,6 +678,37 @@ mod tests {
             DeleteArgs,
             QuickOpenArgs,
             SearchArgs,
+            SymbolQueryArgs,
+            OpenSymbolArgs,
+            HistoryPathArgs,
+            ViewDataArgs,
+            ViewArgs,
+            VcsRepoArgs,
+            VcsCompareArgs,
+            VcsComparisonArgs,
+            VcsApplyArgs,
+            VcsChoicesStartArgs,
+            VcsChoicesArgs,
+            VcsPlanArgs,
+            VcsRunArgs,
+            VcsCancelRunArgs,
+            VcsAnnotateArgs,
+            VcsAnnotateRevisionArgs,
+            VcsHistoryArgs,
+            VcsHistoryFilterArgs,
+            VcsHistoryIdArgs,
+            VcsOpenHistoryArgs,
+            VcsRevisionArgs,
+            VcsRevisionChangeArgs,
+            VcsMergeTakeArgs,
+            VcsOpenFolderArgs,
+            HistoryEnabledArgs,
+            HistoryIdArgs,
+            HistoryRestoreArgs,
+            HistoryFolderArgs,
+            FileOperationArgs,
+            FileOperationIdArgs,
+            sorite_session_host::history::WireResourceOp,
             TaskArgs,
             TaskActionArgs,
             RunArgs,
@@ -443,6 +716,22 @@ mod tests {
             TaskResultArgs,
             ProjectArgs,
             SelectToolchainArgs,
+            ToolchainSelectArgs,
+            ToolchainOverrideArgs,
+            ToolchainEnvironmentArgs,
+            sorite_session_host::toolchains::WireTaskEnvironment,
+            sorite_session_host::toolchains::WireToolDir,
+            sorite_session_host::toolchains::WireOverride,
+            ToolchainPlanArgs,
+            ToolchainInstallArgs,
+            ToolchainRemoveArgs,
+            ToolchainManageArgs,
+            sorite_session_host::contract::WireManagedAction,
+            sorite_session_host::managed::WireManaged,
+            sorite_session_host::managed::WireManagedInstall,
+            sorite_session_host::managed::WireManagedJob,
+            sorite_session_host::managed::WireCatalogueTool,
+            sorite_session_host::managed::WireInstallPlan,
             SaveTaskArgs,
             TerminalOpenArgs,
             TerminalArgs,
@@ -473,7 +762,17 @@ mod tests {
             QuitArgs,
         );
         out.push_str(&typescript_commands(&cfg));
+        out.push('\n');
+        let digest = super::digest_of(&out);
+        out.push_str(&format!("{}\"{digest}\";\n", super::DIGEST_MARKER));
         out
+    }
+
+    #[test]
+    fn the_built_in_digest_is_the_generated_files() {
+        let fresh = render();
+        let line = fresh.lines().last().unwrap();
+        assert_eq!(line, format!("{DIGEST_MARKER}\"{}\";", contract_digest()));
     }
 
     #[test]

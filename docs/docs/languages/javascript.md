@@ -1,0 +1,41 @@
+---
+title: JavaScript and TypeScript
+---
+
+# JavaScript and TypeScript
+
+Edit, build, run, test and debug Node.js projects with typescript-language-server, your package manager and js-debug.
+
+## Install
+
+| Tool | Needed for | How Sorite finds it |
+|---|---|---|
+| Node.js | everything | nvm, fnm, Volta, asdf, mise and PATH; `.nvmrc`, `.node-version` and `engines` say which version |
+| npm, pnpm or Yarn | installs and scripts | `packageManager` in `package.json`, then the lock file |
+| typescript-language-server and TypeScript | completion, diagnostics, navigation | PATH and npm prefixes; the workspace's own TypeScript is used when it has one |
+| js-debug (VS Code's JavaScript debugger, standalone build) | debugging Node.js | `JS_DEBUG_HOME` |
+| Vitest or Jest | tests | the project's `node_modules` |
+
+## Work with a project
+
+1. Open the folder and trust it. npm, pnpm and Yarn workspaces, packages, scripts, test targets and `tsconfig` references are read from the files.
+2. **Install** dependencies when Sorite asks: restoring needs your consent, and lifecycle scripts never run during a preview.
+3. **Build** with **Ctrl+Shift+B** (`tsc -b`, or `tsc --noEmit` to type-check) using the project's own TypeScript.
+4. **Run** a script, an entry file or a development server with **Ctrl+F5**.
+5. **Test** from the Testing view: Vitest and Jest results with their locations.
+6. **Debug** Node.js programs with **F9** and **F5**; source maps map compiled code back to TypeScript.
+
+![A TypeScript file with typescript-language-server running and a "declared but never read" hint (typescript 6133) in Problems.](/img/docs/languages/javascript/editor-dark.png)
+
+## More
+
+- **Coverage** through Jest; **CPU profiles** from the V8 sampler, TypeScript profiled without compiling first.
+- **Dependencies:** graphs checked against the lock file; changes are previewed in a copy; audits.
+- **Generated JavaScript:** see what TypeScript emits for a file ([Compiled artifacts](../guides/artifacts.md)).
+
+## Limits
+
+- No attaching to a running process yet; browser debugging is planned only (launch plans exist).
+- ESLint and `tsc` output become problems; rename and code actions come from the server.
+
+Detail: [Language compatibility](../roadmap/language-compatibility.md), [platform matrix](../roadmap/phase-3-acceptance.md#mv-3-matrix).

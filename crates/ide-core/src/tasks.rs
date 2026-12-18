@@ -12,6 +12,7 @@
 //! [`OutputParser`] turns lines into diagnostics and test results; nothing
 //! is inferred from the exit code.
 
+use crate::invalidations::Invalidation;
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::fmt;
@@ -25,12 +26,14 @@ use ide_languages::provider::{
     BuildArtifact, CancelToken, DebugConfig, DebugRequest, LanguageProvider, LaunchPlan,
     OutputParser, OutputStream, ParsedItem, ProjectDescriptor, ProviderId, ProviderRole, RawOutput,
     TaskAction, TaskDescriptor, TaskDiagnostic, TaskPlan, TaskSeverity, TestOutcome, TestResult,
-    ToolchainRequest, ToolchainStatus, find_on_path,
+    ToolchainRequest, ToolchainStatus,
 };
 use ide_process::{ErrorMode, ExitReason, Input, OutputMode, Owner, ProcessSpec, Supervisor};
 
 use super::{Ide, IdeEvent, Notice, ProjectsState};
+use crate::subsystem::{Cx, Subsystem};
 use crate::text::Utf16Position;
+use crate::tool_runs::on_service_path;
 use crate::trust::Permission;
 
 /// Bounds of task execution. Tests inject small values.
@@ -57,7 +60,9 @@ pub struct TaskLimits {
 impl Default for TaskLimits {
     fn default() -> Self {
         Self {
-            max_running: 2,
+            // Four: a compound run (Phase 3 018) keeps a few services
+            // running together.
+            max_running: 4,
             max_queued: 8,
             output_bytes: 1 << 20,
             max_line_bytes: 8 * 1024,
@@ -259,6 +264,18 @@ pub struct TaskTest {
     pub location: Option<PathBuf>,
 }
 
+/// What a finished test task left (Phase 3 026).
+#[derive(Debug, Clone)]
+pub(crate) struct FinishedTests {
+    pub(crate) state: RunState,
+    pub(crate) results: Vec<TaskTest>,
+    pub(crate) discovered: Vec<ide_languages::testing::TestItem>,
+    pub(crate) dropped: usize,
+    pub(crate) problems: usize,
+    pub(crate) malformed: usize,
+    pub(crate) duration: Option<Duration>,
+}
+
 /// Bounded byte ring keeping the newest output.
 #[derive(Debug)]
 struct ByteRing {
@@ -369,6 +386,9 @@ struct RunInner {
     artifacts: Vec<BuildArtifact>,
     /// Results not kept because of [`TaskLimits::max_items`].
     dropped_items: usize,
+    /// Tests a listing task reported (Phase 3 026), bounded by
+    /// [`ide_languages::testing::MAX_TEST_ITEMS`].
+    discovered: Vec<ide_languages::testing::TestItem>,
     handle: Option<ide_process::ProcessHandle>,
     program: Option<PathBuf>,
     cwd: Option<PathBuf>,
@@ -389,7 +409,18 @@ struct RunShared {
     revoked: AtomicBool,
     parser: Mutex<Box<dyn OutputParser>>,
     limits: TaskLimits,
+    /// A test listing or run (Phase 3 026): resolved with the provider's
+    /// `resolve_tests` instead of `resolve_task`.
+    tests: Option<ide_languages::testing::TestRequest>,
     waker: Arc<dyn Fn() + Send + Sync>,
+    /// [`TaskState::changed`].
+    changed: Arc<AtomicBool>,
+}
+
+/// A run thread changed what the task panel shows: record it, then wake.
+fn notify(run: &RunShared) {
+    run.changed.store(true, Ordering::Release);
+    (run.waker)();
 }
 
 impl fmt::Debug for RunShared {
@@ -530,6 +561,19 @@ pub(crate) struct TaskState {
     limits: TaskLimits,
     next_run: u64,
     next_custom: u64,
+    /// Set by run threads when a run's state or output moved; the owner
+    /// turns it into an `Invalidation::Tasks` in its `poll`.
+    changed: Arc<AtomicBool>,
+    /// Build artifacts over all runs, as last announced (the debugger
+    /// view offers them as targets).
+    artifacts_seen: usize,
+    /// Provider restore runs (a CMake configure, `meson setup`, an
+    /// install) whose success was already turned into a discovery request.
+    restores_seen: Vec<RunId>,
+    /// A provider restore run succeeded since the root last looked: what
+    /// it wrote (often in a build folder nothing watches) can change the
+    /// project model, so discovery runs again.
+    restored: bool,
 }
 
 impl fmt::Debug for TaskState {
@@ -551,7 +595,37 @@ impl TaskState {
             limits,
             next_run: 1,
             next_custom: 1,
+            changed: Arc::new(AtomicBool::new(false)),
+            artifacts_seen: 0,
+            restores_seen: Vec::new(),
+            restored: false,
         }
+    }
+
+    /// The project a run belongs to, if any.
+    /// A finished test task's results and listed tests (Phase 3 026):
+    /// `None` while it runs or when it is gone.
+    pub(crate) fn finished_tests(&self, id: RunId) -> Option<FinishedTests> {
+        let shared = self.run(id)?;
+        let inner = lock(&shared.inner);
+        inner.finished?;
+        Some(FinishedTests {
+            state: inner.state.clone(),
+            results: inner.tests.clone(),
+            discovered: inner.discovered.clone(),
+            dropped: inner.dropped_items,
+            problems: inner.problems.len(),
+            malformed: inner.malformed.len(),
+            duration: inner
+                .started
+                .zip(inner.finished)
+                .map(|(a, b)| b.saturating_duration_since(a)),
+        })
+    }
+
+    pub(crate) fn run_project(&self, id: RunId) -> Option<String> {
+        self.run(id)
+            .and_then(|shared| shared.config.project.clone())
     }
 
     fn run(&self, id: RunId) -> Option<&Arc<RunShared>> {
@@ -600,6 +674,12 @@ impl TaskState {
 }
 
 impl Ide {
+    /// Live processes this subsystem started, with their owners (read by
+    /// the resource monitor).
+    pub(crate) fn task_supervisor(&self) -> ide_process::Supervisor {
+        self.tasks.supervisor.clone()
+    }
+
     // ---- configuration ----------------------------------------------------
 
     /// Tasks of the open workspace: provider tasks (after project
@@ -622,6 +702,7 @@ impl Ide {
         self.tasks.next_custom += 1;
         let id = config.id.clone();
         self.tasks.configs.push(config);
+        self.mark(Invalidation::Tasks);
         Ok(id)
     }
 
@@ -641,6 +722,7 @@ impl Ide {
             return Err("a provider task's command cannot be replaced".into());
         }
         *existing = config;
+        self.mark(Invalidation::Tasks);
         Ok(())
     }
 
@@ -652,6 +734,7 @@ impl Ide {
             .position(|c| &c.id == id && c.is_custom())
             .ok_or("only custom commands can be removed")?;
         self.tasks.configs.remove(pos);
+        self.mark(Invalidation::Tasks);
         Ok(())
     }
 
@@ -684,6 +767,9 @@ impl Ide {
             .collect();
         configs.extend(old.into_iter().filter(TaskConfig::is_custom));
         self.tasks.configs = configs;
+        self.mark(Invalidation::Tasks);
+        self.tests_projects_changed();
+        self.dependencies_projects_changed();
     }
 
     // ---- running ----------------------------------------------------------
@@ -691,11 +777,100 @@ impl Ide {
     /// Queue `task`. Needs workspace execution trust now and again when the
     /// process starts.
     pub fn run_task(&mut self, task: &TaskId) -> Result<RunId, String> {
-        let authorization = self.authorize(Permission::WorkspaceExecution)?;
         let config = self
             .task_config(task)
             .cloned()
             .ok_or_else(|| format!("unknown task `{task}`"))?;
+        self.run_task_config(config)
+    }
+
+    /// Queue a task that is not in the task list (a run configuration's
+    /// step), with the same checks as [`Ide::run_task`].
+    pub(crate) fn run_task_config(&mut self, config: TaskConfig) -> Result<RunId, String> {
+        self.run_task_config_in(config, None)
+    }
+
+    /// [`Ide::run_task_config`] with a custom command run in, and relative
+    /// to, the open folder `folder` (a run configuration's own folder)
+    /// instead of the first one.
+    pub(crate) fn run_task_config_in(
+        &mut self,
+        config: TaskConfig,
+        folder: Option<&Path>,
+    ) -> Result<RunId, String> {
+        self.queue_task(config, folder, None)
+    }
+
+    /// Queue a test listing or run of `project` (Phase 3 026) as a task,
+    /// with every check a task has.
+    pub(crate) fn run_tests_task(
+        &mut self,
+        project: &str,
+        label: String,
+        request: ide_languages::testing::TestRequest,
+    ) -> Result<RunId, String> {
+        let provider = self
+            .tests_provider_of(project)
+            .ok_or_else(|| "this project has no tests provider".to_string())?;
+        let config = TaskConfig {
+            id: TaskId(format!("tests:{project}")),
+            label,
+            action: TaskAction::Test,
+            project: Some(project.to_owned()),
+            target: None,
+            command: TaskCommand::Provider {
+                provider: provider.id().clone(),
+                project: project.to_owned(),
+                task: "tests".into(),
+            },
+            extra_args: Vec::new(),
+            cwd: None,
+            env: Vec::new(),
+        };
+        self.queue_task(config, None, Some(request))
+    }
+
+    /// The tasks provider id of `project`'s language.
+    pub(crate) fn tasks_provider_id_of(&self, project: &str) -> Option<ProviderId> {
+        let report = self.current_or_stale_projects()?;
+        let project = report.projects.iter().find(|p| p.id == project)?;
+        self.languages
+            .get(&project.language)
+            .and_then(|l| l.providers.get(ProviderRole::Tasks))
+            .cloned()
+    }
+
+    /// The tests provider of `project`'s language, if it has the role.
+    pub(crate) fn tests_provider_of(&self, project: &str) -> Option<Arc<dyn LanguageProvider>> {
+        let report = self.current_or_stale_projects()?;
+        let project = report.projects.iter().find(|p| p.id == project)?;
+        self.languages
+            .get(&project.language)
+            .and_then(|l| l.providers.get(ProviderRole::Tests))
+            .and_then(|id| self.providers.get(id))
+            .filter(|p| p.roles().contains(&ProviderRole::Tests))
+            .cloned()
+    }
+
+    fn queue_task(
+        &mut self,
+        config: TaskConfig,
+        folder: Option<&Path>,
+        tests: Option<ide_languages::testing::TestRequest>,
+    ) -> Result<RunId, String> {
+        // A project's task runs in (and is authorised by) the root that owns
+        // the project; a custom task is relative to the folder it was given,
+        // else the primary root.
+        let home = match folder {
+            Some(folder) if config.is_custom() => self
+                .owner_root(folder)
+                .filter(|r| r.root() == folder)
+                .map(|r| r.root().to_path_buf())
+                .ok_or_else(|| format!("{} is not an open folder", folder.display()))?,
+            _ => self.task_home(&config).ok_or("no workspace is open")?,
+        };
+        self.target_ready(&home).map_err(|e| e.to_string())?;
+        let authorization = self.authorize_in(Permission::WorkspaceExecution, &home)?;
         if self.tasks.queue.len() >= self.tasks.limits.max_queued {
             return Err(format!(
                 "{} tasks are already waiting; cancel one or wait",
@@ -704,17 +879,11 @@ impl Ide {
         }
         // A provider task needs its toolchain; say what is missing instead
         // of letting the tool fail with its own message.
-        if let Some(project) = &config.project {
-            let path_var = config
-                .env
-                .iter()
-                .find(|v| v.name == "PATH")
-                .map(|v| OsString::from(&v.value));
-            if let Some(Ok(ToolchainStatus::Missing { guidance, .. })) =
-                self.toolchain_status_with(project, path_var)
-            {
-                return Err(guidance);
-            }
+        if let Some(project) = &config.project
+            && let Some(Ok(ToolchainStatus::Missing { guidance, .. })) =
+                self.toolchain_status(project)
+        {
+            return Err(guidance);
         }
         // Refuse early where the scope is known (the project, or the
         // configured working folder); the launch checks the final one.
@@ -739,6 +908,7 @@ impl Ide {
         };
         let id = RunId(self.tasks.next_run);
         self.tasks.next_run += 1;
+        let title = config.label.clone();
         let limits = self.tasks.limits.clone();
         let run = Arc::new(RunShared {
             id,
@@ -754,6 +924,7 @@ impl Ide {
                 malformed: Vec::new(),
                 artifacts: Vec::new(),
                 dropped_items: 0,
+                discovered: Vec::new(),
                 handle: None,
                 program: None,
                 cwd: None,
@@ -764,12 +935,49 @@ impl Ide {
             revoked: AtomicBool::new(false),
             parser: Mutex::new(Box::new(RawOutput)),
             limits,
+            tests,
             waker: Arc::clone(&self.waker),
+            changed: Arc::clone(&self.tasks.changed),
         });
+        self.mark(Invalidation::Tasks);
         self.tasks.runs.push_back(run);
         self.tasks.queue.push_back(id);
         self.start_queued_tasks();
+        let mut spec = crate::notifications::NotificationSpec::new(
+            crate::notifications::NotificationLevel::Info,
+            crate::notifications::NotificationSource::Subsystem("tasks"),
+            title,
+            "Running",
+        );
+        spec.progress = Some(crate::notifications::NotificationProgress {
+            fraction: None,
+            cancellable: true,
+        });
+        spec.target = Some(crate::notifications::NotificationTarget::View(
+            "tasks".into(),
+        ));
+        spec.awaited = true;
+        self.notify_operation(spec, Some(crate::notifications::Operation::Task(id)));
         Ok(id)
+    }
+
+    /// The root folder a task belongs to.
+    fn task_home(&self, config: &TaskConfig) -> Option<PathBuf> {
+        let project_root = config
+            .project
+            .as_ref()
+            .and_then(|project| match &self.projects {
+                ProjectsState::Ready(report) => report
+                    .projects
+                    .iter()
+                    .find(|p| &p.id == project)
+                    .map(|p| p.root.clone()),
+                _ => None,
+            });
+        match project_root {
+            Some(root) => self.owner_root(&root).map(|r| r.root().to_path_buf()),
+            None => self.workspace().map(|w| w.root().to_path_buf()),
+        }
     }
 
     /// Run the first task of `action` (for "Build" and "Test" shortcuts).
@@ -785,14 +993,16 @@ impl Ide {
         action: TaskAction,
         file: Option<&std::path::Path>,
     ) -> Result<RunId, String> {
-        let owner = file.and_then(|file| match &self.projects {
-            crate::ProjectsState::Ready(report) => report
+        // While a manifest change re-runs discovery the previous report
+        // still says which project owns the file; the run itself waits for
+        // the new report before it starts.
+        let owner = file.and_then(|file| {
+            self.current_or_stale_projects()?
                 .projects
                 .iter()
                 .filter(|p| file.starts_with(&p.root))
                 .max_by_key(|p| p.root.components().count())
-                .map(|p| p.id.clone()),
-            _ => None,
+                .map(|p| p.id.clone())
         });
         let candidates = || self.tasks.configs.iter().filter(|c| c.action == action);
         let id = owner
@@ -806,6 +1016,7 @@ impl Ide {
     /// Cancel a run: a queued run is dropped, a running one is asked to stop
     /// and its whole process tree is killed after the grace period.
     pub fn cancel_task(&mut self, run: RunId) {
+        self.mark(Invalidation::Tasks);
         self.tasks.queue.retain(|r| *r != run);
         let Some(shared) = self.tasks.run(run).cloned() else {
             return;
@@ -827,39 +1038,18 @@ impl Ide {
         }
     }
 
-    /// Trust was revoked or the workspace changed: drop the queue and kill
-    /// every running task immediately.
-    pub(crate) fn cancel_all_tasks(&mut self, reason: &str) {
-        self.tasks.queue.clear();
-        for run in &self.tasks.runs {
-            run.revoked.store(true, Ordering::SeqCst);
-            run.cancel.store(true, Ordering::SeqCst);
-            let mut inner = lock(&run.inner);
-            match inner.state {
-                RunState::Queued => {
-                    inner.state = RunState::Failed(reason.into());
-                    inner.finished = Some(Instant::now());
-                }
-                RunState::Starting | RunState::Running | RunState::Cancelling => {
-                    inner.state = RunState::Cancelling;
-                    if let Some(handle) = &inner.handle {
-                        handle.kill();
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    /// Forget runs and configurations (another folder was opened).
-    pub(crate) fn reset_tasks(&mut self) {
-        self.cancel_all_tasks("the folder was closed");
-        self.tasks.configs.clear();
-        self.tasks.runs.retain(|r| lock(&r.inner).state.is_active());
+    /// Provider task configurations depend on discovery over every root:
+    /// drop them until discovery runs again. Custom tasks stay.
+    pub(crate) fn reset_task_configs(&mut self) {
+        self.mark(Invalidation::Tasks);
+        self.tasks.configs.retain(TaskConfig::is_custom);
     }
 
     /// Start queued runs while there is capacity. Called from `poll`.
     pub(crate) fn start_queued_tasks(&mut self) {
+        if !self.tasks.queue.is_empty() {
+            self.mark(Invalidation::Tasks);
+        }
         while self.tasks.running() < self.tasks.limits.max_running {
             let Some(id) = self.tasks.queue.pop_front() else {
                 break;
@@ -867,9 +1057,26 @@ impl Ide {
             let Some(run) = self.tasks.run(id).cloned() else {
                 continue;
             };
+            // A manifest change (for example the lock file a build writes)
+            // re-runs project discovery. A provider task waits for the new
+            // report instead of failing against a missing one.
+            if matches!(run.config.command, TaskCommand::Provider { .. })
+                && !matches!(self.projects, ProjectsState::Ready(_))
+            {
+                if matches!(
+                    self.projects,
+                    ProjectsState::NotRequested | ProjectsState::Failed(_)
+                ) {
+                    let _ = self.request_projects();
+                }
+                if matches!(self.projects, ProjectsState::Discovering) {
+                    self.tasks.queue.push_front(id);
+                    break;
+                }
+            }
             // Re-check trust at start, not only when queued.
             let authorized = self
-                .authorize(Permission::WorkspaceExecution)
+                .authorize_in(Permission::WorkspaceExecution, &run.root)
                 .ok()
                 .filter(|a| a.root == run.root);
             if authorized.is_none() {
@@ -906,13 +1113,18 @@ impl Ide {
             };
             lock(&run.inner).state = RunState::Starting;
             let supervisor = self.tasks.supervisor.clone();
-            let path_var = std::env::var_os("PATH");
-            let Some(scope) = self.scope_check(Permission::WorkspaceExecution) else {
+            // The explicit environment from resolved installations (shown
+            // by `task_environment` before anything runs).
+            let environment = self.task_environment(provider.as_ref().map(|(_, p)| p));
+            let path_var = environment.path_value();
+            let homes = environment.homes;
+            let Some(scope) = self.scope_check_for(Permission::WorkspaceExecution, &run.root)
+            else {
                 continue;
             };
             let spawned = std::thread::Builder::new()
                 .name("task-launch".into())
-                .spawn(move || launch(&run, provider, &supervisor, path_var, &scope));
+                .spawn(move || launch(&run, provider, &supervisor, path_var, homes, &scope));
             if let Err(err) = spawned {
                 log::error!("could not start task thread: {err}");
             }
@@ -935,14 +1147,6 @@ impl Ide {
     /// version it selects, such as the .NET SDK `global.json` picks) or
     /// missing (with setup guidance). Reads files only; runs nothing.
     pub fn toolchain_status(&self, project: &str) -> Option<Result<ToolchainStatus, String>> {
-        self.toolchain_status_with(project, None)
-    }
-
-    fn toolchain_status_with(
-        &self,
-        project: &str,
-        path_var: Option<OsString>,
-    ) -> Option<Result<ToolchainStatus, String>> {
         let ProjectsState::Ready(report) = &self.projects else {
             return None;
         };
@@ -954,7 +1158,7 @@ impl Ide {
             .and_then(|id| self.providers.get(id))?;
         let request = ToolchainRequest {
             project: Some(descriptor.clone()),
-            path_var: path_var.or_else(|| std::env::var_os("PATH")),
+            tools: self.resolved_tools(&descriptor.language, Some(descriptor)),
         };
         Some(
             provider
@@ -972,6 +1176,23 @@ impl Ide {
         run: RunId,
         target: &str,
         args: Vec<String>,
+    ) -> Result<LaunchPlan, String> {
+        self.debug_launch_plan_with(
+            run,
+            target,
+            crate::debug::LaunchOptions {
+                args,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// [`Ide::debug_launch_plan`] with a run configuration's options.
+    pub(crate) fn debug_launch_plan_with(
+        &self,
+        run: RunId,
+        target: &str,
+        options: crate::debug::LaunchOptions,
     ) -> Result<LaunchPlan, String> {
         self.authorize(Permission::WorkspaceExecution)?;
         let shared = self.tasks.run(run).ok_or("that task run is gone")?;
@@ -995,9 +1216,12 @@ impl Ide {
             .config
             .project
             .as_deref()
-            .and_then(|id| match &self.projects {
-                ProjectsState::Ready(report) => report.projects.iter().find(|p| p.id == id),
-                _ => None,
+            // While discovery re-runs after a manifest change (a build
+            // writes `Cargo.lock`, for example), the previous report still
+            // names the project.
+            .and_then(|id| {
+                self.current_or_stale_projects()
+                    .and_then(|report| report.projects.iter().find(|p| p.id == id))
             })
             .ok_or("the task has no discovered project to debug")?;
         let provider = self
@@ -1006,16 +1230,42 @@ impl Ide {
             .and_then(|l| l.providers.get(ProviderRole::Debug))
             .and_then(|id| self.providers.get(id))
             .ok_or_else(|| format!("no debug provider for {}", project.language))?;
+        options_supported(provider.as_ref(), &options)?;
         let config = DebugConfig {
             toolchain: project.toolchain.clone(),
+            tools: self.resolved_tools(&project.language, Some(project)),
             name: artifact.target.clone(),
             project: Some(project.id.clone()),
             request: DebugRequest::Launch {
                 program: artifact.executable.clone(),
-                args,
+                args: options.args,
             },
+            env: options.env,
+            cwd: options.cwd,
         };
         provider.debug_plan(&config).map_err(|e| e.to_string())
+    }
+
+    /// The innermost discovered project containing `file` whose debug
+    /// provider launches single source files
+    /// ([`LanguageProvider::debugs_single_files`]), so the file itself can
+    /// be offered as a debug target.
+    pub fn single_file_debug_project(&self, file: &Path) -> Option<&ProjectDescriptor> {
+        let ProjectsState::Ready(report) = self.projects() else {
+            return None;
+        };
+        report
+            .projects
+            .iter()
+            .filter(|p| file.starts_with(&p.root))
+            .filter(|p| {
+                self.languages
+                    .get(&p.language)
+                    .and_then(|l| l.providers.get(ProviderRole::Debug))
+                    .and_then(|id| self.providers.get(id))
+                    .is_some_and(|provider| provider.debugs_single_files())
+            })
+            .max_by_key(|p| p.root.components().count())
     }
 
     /// A debugger launch plan for a source program in the workspace (for
@@ -1027,11 +1277,33 @@ impl Ide {
         program: &Path,
         args: Vec<String>,
     ) -> Result<LaunchPlan, String> {
-        let authorization = self.authorize(Permission::WorkspaceExecution)?;
+        self.debug_launch_plan_for_program_with(
+            project,
+            program,
+            crate::debug::LaunchOptions {
+                args,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// [`Ide::debug_launch_plan_for_program`] with a run configuration's
+    /// options.
+    pub(crate) fn debug_launch_plan_for_program_with(
+        &self,
+        project: &str,
+        program: &Path,
+        options: crate::debug::LaunchOptions,
+    ) -> Result<LaunchPlan, String> {
+        let owner = crate::workspace::canonicalize(program)
+            .ok()
+            .and_then(|p| self.owner_root(&p).map(|r| r.root().to_path_buf()))
+            .ok_or("the program must be a file inside the open folders")?;
+        let authorization = self.authorize_in(Permission::WorkspaceExecution, &owner)?;
         let program = inside(&authorization.root, &authorization.root, program)
             .filter(|p| p.is_file())
             .ok_or("the program must be a file inside the open folder")?;
-        let ProjectsState::Ready(report) = &self.projects else {
+        let Some(report) = self.current_or_stale_projects() else {
             return Err("projects have not been discovered yet".into());
         };
         let project = report
@@ -1045,14 +1317,62 @@ impl Ide {
             .and_then(|l| l.providers.get(ProviderRole::Debug))
             .and_then(|id| self.providers.get(id))
             .ok_or_else(|| format!("no debug provider for {}", project.language))?;
+        options_supported(provider.as_ref(), &options)?;
         let config = DebugConfig {
             toolchain: project.toolchain.clone(),
+            tools: self.resolved_tools(&project.language, Some(project)),
             name: program
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default(),
             project: Some(project.id.clone()),
-            request: DebugRequest::Launch { program, args },
+            request: DebugRequest::Launch {
+                program,
+                args: options.args,
+            },
+            env: options.env,
+            cwd: options.cwd,
+        };
+        provider.debug_plan(&config).map_err(|e| e.to_string())
+    }
+
+    /// Tasks that may run at once.
+    pub(crate) fn max_running_tasks(&self) -> usize {
+        self.tasks.limits.max_running
+    }
+
+    /// A debugger plan to attach to process `process` with the debug
+    /// provider of `project`. Needs workspace execution trust.
+    pub fn debug_attach_plan(&self, project: &str, process: u32) -> Result<LaunchPlan, String> {
+        let Some(report) = self.current_or_stale_projects() else {
+            return Err("projects have not been discovered yet".into());
+        };
+        let project = report
+            .projects
+            .iter()
+            .find(|p| p.id == project)
+            .ok_or_else(|| format!("unknown project `{project}`"))?;
+        let owner = self
+            .owner_root(&project.root)
+            .map(|r| r.root().to_path_buf())
+            .ok_or("the project is outside the open folders")?;
+        self.authorize_in(Permission::WorkspaceExecution, &owner)?;
+        let provider = self
+            .languages
+            .get(&project.language)
+            .and_then(|l| l.providers.get(ProviderRole::Debug))
+            .and_then(|id| self.providers.get(id))
+            .ok_or_else(|| format!("no debug provider for {}", project.language))?;
+        let config = DebugConfig {
+            toolchain: project.toolchain.clone(),
+            tools: self.resolved_tools(&project.language, Some(project)),
+            name: format!("process {process}"),
+            project: Some(project.id.clone()),
+            request: DebugRequest::Attach {
+                process_id: process,
+            },
+            env: Default::default(),
+            cwd: None,
         };
         provider.debug_plan(&config).map_err(|e| e.to_string())
     }
@@ -1175,8 +1495,18 @@ impl Ide {
 
     /// Start queued runs that now have room. Called from `poll`; finished
     /// runs wake the UI, so no polling is needed.
-    pub(crate) fn tasks_tick(&mut self) {
-        if !self.tasks.queue.is_empty() {
+    /// From `poll`, after the subsystem's own poll: start queued runs
+    /// (a provider run may need project discovery, which the root owns).
+    pub(crate) fn start_queued_tasks_if_any(&mut self) {
+        // A provider's restore (configure, set up, install) succeeded:
+        // discover again (consumers ask again on `Tasks`).
+        if std::mem::take(&mut self.tasks.restored)
+            && matches!(self.projects, ProjectsState::Ready(_))
+        {
+            self.rediscover_projects();
+            self.mark(Invalidation::Tasks);
+        }
+        if self.tasks.has_queued() {
             self.start_queued_tasks();
         }
     }
@@ -1184,6 +1514,120 @@ impl Ide {
     pub(crate) fn shutdown_tasks(&mut self, timeout: Duration) {
         self.tasks.queue.clear();
         self.tasks.shutdown(timeout);
+    }
+}
+
+impl TaskState {
+    fn has_queued(&self) -> bool {
+        !self.queue.is_empty()
+    }
+
+    /// Kill runs (and drop queued ones) that `matches` selects.
+    fn cancel_where(
+        &mut self,
+        cx: &mut Cx<'_>,
+        matches: impl Fn(&RunShared) -> bool,
+        reason: &str,
+    ) {
+        cx.mark(Invalidation::Tasks);
+        let selected: Vec<RunId> = self
+            .runs
+            .iter()
+            .filter(|r| matches(r))
+            .map(|r| r.id)
+            .collect();
+        self.queue.retain(|id| !selected.contains(id));
+        for run in self.runs.iter().filter(|r| selected.contains(&r.id)) {
+            run.revoked.store(true, Ordering::SeqCst);
+            run.cancel.store(true, Ordering::SeqCst);
+            let mut inner = lock(&run.inner);
+            match inner.state {
+                RunState::Queued => {
+                    inner.state = RunState::Failed(reason.into());
+                    inner.finished = Some(Instant::now());
+                }
+                RunState::Starting | RunState::Running | RunState::Cancelling => {
+                    inner.state = RunState::Cancelling;
+                    if let Some(handle) = &inner.handle {
+                        handle.kill();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Subsystem for TaskState {
+    /// Run threads set `changed` when a run's state or output moved.
+    fn poll(&mut self, cx: &mut Cx<'_>) {
+        if self.changed.swap(false, Ordering::Acquire) {
+            cx.mark(Invalidation::Tasks);
+            let artifacts: usize = self
+                .runs
+                .iter()
+                .map(|r| lock(&r.inner).artifacts.len())
+                .sum();
+            if artifacts != self.artifacts_seen {
+                self.artifacts_seen = artifacts;
+                cx.mark(Invalidation::Debug);
+            }
+            let runs = &self.runs;
+            self.restores_seen
+                .retain(|id| runs.iter().any(|r| r.id == *id));
+            for run in &self.runs {
+                let restored = run.config.action == TaskAction::Restore
+                    && matches!(run.config.command, TaskCommand::Provider { .. })
+                    && matches!(
+                        lock(&run.inner).state,
+                        RunState::Exited { success: true, .. }
+                    );
+                if restored && !self.restores_seen.contains(&run.id) {
+                    self.restores_seen.push(run.id);
+                    self.restored = true;
+                }
+            }
+        }
+    }
+
+    /// Kill runs whose folder may no longer run code: runs of other roots
+    /// continue.
+    fn permission_changed(&mut self, cx: &mut Cx<'_>) {
+        let revoked: Vec<RunId> = self
+            .runs
+            .iter()
+            .filter(|run| {
+                let scope = lock(&run.inner)
+                    .cwd
+                    .clone()
+                    .unwrap_or_else(|| run.root.clone());
+                !cx.may_execute(&scope) || !cx.may_execute_in(&run.root)
+            })
+            .map(|run| run.id)
+            .collect();
+        self.cancel_where(cx, |run| revoked.contains(&run.id), "trust was revoked");
+    }
+
+    /// Kill runs of folders that left the workspace. When the workspace
+    /// closed, forget its configurations and finished runs too.
+    fn roots_changed(&mut self, cx: &mut Cx<'_>) {
+        let roots = cx.root_paths();
+        if roots.is_empty() {
+            self.cancel_where(cx, |_| true, "the folder was closed");
+            self.configs.clear();
+            self.runs.retain(|r| lock(&r.inner).state.is_active());
+        } else if self.runs.iter().any(|r| !roots.contains(&r.root)) {
+            self.cancel_where(
+                cx,
+                |run| !roots.contains(&run.root),
+                "its folder was removed from the workspace",
+            );
+        }
+    }
+
+    fn shutdown(&mut self) {
+        self.queue.clear();
+        TaskState::shutdown(self, Duration::from_secs(2));
     }
 }
 
@@ -1317,6 +1761,7 @@ fn prepare(
     run: &RunShared,
     provider: Option<(Arc<dyn LanguageProvider>, ProjectDescriptor)>,
     path_var: Option<OsString>,
+    homes: Vec<(String, PathBuf)>,
 ) -> Result<(ProcessSpec, Box<dyn OutputParser>), String> {
     let config = &run.config;
     let root = &run.root;
@@ -1337,11 +1782,13 @@ fn prepare(
                 target: config.target.clone(),
                 action: config.action,
             };
-            let plan = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                provider.resolve_task(&project, &descriptor)
-            }))
-            .map_err(|_| "the task provider panicked".to_string())?
-            .map_err(|e| e.to_string())?;
+            let plan =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &run.tests {
+                    Some(request) => provider.resolve_tests(&project, request),
+                    None => provider.resolve_task(&project, &descriptor),
+                }))
+                .map_err(|_| "the task provider panicked".to_string())?
+                .map_err(|e| e.to_string())?;
             let TaskPlan { invocation, parser } = plan;
             (
                 invocation.program.to_string_lossy().into_owned(),
@@ -1356,6 +1803,16 @@ fn prepare(
         }
     };
     args.extend(config.extra_args.iter().cloned());
+    // Homes of resolved tools the provider declares (JAVA_HOME), unless
+    // the provider's plan or the task's own variables set them.
+    for (name, home) in homes {
+        if !env.iter().any(|(n, _)| *n == name)
+            && !config.env.iter().any(|v| v.name == name)
+            && let Some(value) = home.to_str()
+        {
+            env.push((name, value.to_owned()));
+        }
+    }
     if let Some(rel) = &config.cwd {
         cwd = root
             .join(relative_inside(rel).ok_or("the working directory is outside the workspace")?);
@@ -1378,7 +1835,9 @@ fn prepare(
     }
     check_args(args.iter())?;
     // The program: a path (inside the workspace when relative) or a name on
-    // the absolute entries of PATH (the task's own PATH, if it sets one).
+    // the absolute entries of the task's PATH: its own, if it sets one, else
+    // the environment built from resolved installations, which the task
+    // then also gets.
     let program_path = Path::new(&program);
     let resolved = if program_path.is_absolute() {
         program_path
@@ -1390,12 +1849,20 @@ fn prepare(
             .filter(|p| p.is_file())
             .ok_or_else(|| format!("`{program}` is not a file inside the workspace"))?
     } else {
-        let path = env
+        let own = env
             .iter()
             .find(|(name, _)| name == "PATH")
-            .map(|(_, v)| OsString::from(v))
-            .or(path_var);
-        find_on_path(&program, path.as_deref())
+            .map(|(_, v)| OsString::from(v));
+        let path = match own {
+            Some(own) => Some(own),
+            None => {
+                if let Some(value) = path_var.as_ref().and_then(|p| p.to_str()) {
+                    env.push(("PATH".into(), value.to_owned()));
+                }
+                path_var
+            }
+        };
+        on_service_path(&program, path.as_deref())
             .ok_or_else(|| format!("`{program}` was not found on PATH"))?
     };
     let owner = Owner {
@@ -1413,7 +1880,14 @@ fn prepare(
     spec.env_policy = ide_process::EnvPolicy::InheritWithoutSecrets;
     spec.stdin = Input::Null;
     spec.stdout = OutputMode::Piped;
-    spec.stderr = ErrorMode::Piped;
+    // A parser that needs the order the tool wrote its streams in (a
+    // header on stderr naming whose output follows on stdout) reads one
+    // pipe: two pipes read on two threads interleave as they arrive.
+    spec.stderr = if parser.merged_output() {
+        ErrorMode::Merged
+    } else {
+        ErrorMode::Piped
+    };
     Ok((spec, parser))
 }
 
@@ -1424,7 +1898,7 @@ fn finish(run: &RunShared, state: RunState) {
         inner.finished = Some(Instant::now());
         inner.handle = None;
     }
-    (run.waker)();
+    notify(run);
 }
 
 /// Runs on its own thread: prepare, start, read output, wait.
@@ -1433,9 +1907,10 @@ fn launch(
     provider: Option<(Arc<dyn LanguageProvider>, ProjectDescriptor)>,
     supervisor: &Supervisor,
     path_var: Option<OsString>,
+    homes: Vec<(String, PathBuf)>,
     scope: &crate::trust::ScopeCheck,
 ) {
-    let (spec, parser) = match prepare(run, provider, path_var) {
+    let (spec, parser) = match prepare(run, provider, path_var, homes) {
         Ok(prepared) => prepared,
         Err(reason) => return finish(run, RunState::Failed(reason)),
     };
@@ -1474,6 +1949,9 @@ fn launch(
         handle
             .take_stderr()
             .map(|s| (OutputStream::Stderr, Box::new(s) as Box<dyn Read + Send>)),
+        handle
+            .take_merged()
+            .map(|s| (OutputStream::Stdout, Box::new(s) as Box<dyn Read + Send>)),
     ]
     .into_iter()
     .flatten()
@@ -1496,7 +1974,7 @@ fn launch(
         }
         inner.handle = Some(handle);
     }
-    (run.waker)();
+    notify(run);
     let (done_tx, done_rx) = std::sync::mpsc::channel();
     let count = readers.len();
     for (stream, reader) in readers {
@@ -1533,7 +2011,7 @@ fn launch(
         let mut inner = lock(&run.inner);
         let cwd = inner.cwd.clone().unwrap_or_else(|| run.root.clone());
         for item in items {
-            keep_item(&mut inner, item, &run.root, &cwd, run.limits.max_items);
+            keep_item(&mut inner, item, &run.root, &cwd, item_limit(run));
         }
     }
     let state = if run.revoked.load(Ordering::SeqCst) {
@@ -1557,41 +2035,137 @@ fn read_stream(run: &RunShared, stream: OutputStream, mut reader: Box<dyn Read +
     let mut line: Vec<u8> = Vec::new();
     let max = run.limits.max_line_bytes;
     let mut last_wake = Instant::now();
+    let secrets = secret_values(run);
+    let line_overlap = secret_overlap(&secrets);
+    let mut held: Vec<u8> = Vec::new();
     loop {
         let n = match reader.read(&mut buf) {
             Ok(0) | Err(_) => break,
             Ok(n) => n,
         };
         let chunk = &buf[..n];
-        {
+        if secrets.is_empty() {
             let mut inner = lock(&run.inner);
             match stream {
                 OutputStream::Stdout => inner.stdout.push(chunk),
                 OutputStream::Stderr => inner.stderr.push(chunk),
             }
+        } else {
+            // Kept line by line so a secret value is masked before it is
+            // stored (a line longer than the line limit is kept in parts).
+            let overlap = secret_overlap(&secrets);
+            for &b in chunk {
+                held.push(b);
+                if b == b'\n' {
+                    keep_masked(run, stream, &held, &secrets);
+                    held.clear();
+                } else if held.len() >= max + overlap {
+                    // A long line is kept in parts; the last bytes wait
+                    // for the next part so a value is never cut in two.
+                    let (masked, used) = mask_prefix(&held, &secrets, held.len() - overlap);
+                    keep_raw(run, stream, &masked);
+                    held.drain(..used);
+                }
+            }
         }
+        // Totals moved; the wake below is coalesced.
+        run.changed.store(true, Ordering::Release);
         for &b in chunk {
             if b == b'\n' {
                 parse_line(run, stream, &line);
                 line.clear();
-            } else if line.len() < max {
+            } else if line.len() < max + line_overlap {
                 line.push(b);
             }
         }
         // Coalesce repaints while output floods in.
         if last_wake.elapsed() >= Duration::from_millis(50) {
             last_wake = Instant::now();
-            (run.waker)();
+            notify(run);
         }
+    }
+    if !held.is_empty() {
+        keep_masked(run, stream, &held, &secrets);
     }
     if !line.is_empty() {
         parse_line(run, stream, &line);
     }
-    (run.waker)();
+    notify(run);
+}
+
+/// Values of the run's secret variables, longest first, so the longest
+/// match wins. Every length is masked: a short value may mask ordinary
+/// text too, which is the safe side.
+fn secret_values(run: &RunShared) -> Vec<Vec<u8>> {
+    let mut values: Vec<Vec<u8>> = run
+        .config
+        .env
+        .iter()
+        .filter(|v| v.secret && !v.value.is_empty())
+        .map(|v| v.value.as_bytes().to_vec())
+        .collect();
+    values.sort_by_key(|v| std::cmp::Reverse(v.len()));
+    values.dedup();
+    values
+}
+
+/// What must stay held back between parts of a long line so a secret is
+/// never split: one byte less than the longest value.
+fn secret_overlap(secrets: &[Vec<u8>]) -> usize {
+    secrets.first().map_or(0, |s| s.len().saturating_sub(1))
+}
+
+/// `text[..end]` with every secret value replaced by `******`, scanning
+/// once; a match that starts before `end` is consumed whole (the caller
+/// keeps enough after `end` for it). Returns the masked bytes and where
+/// the scan stopped.
+fn mask_prefix(text: &[u8], secrets: &[Vec<u8>], end: usize) -> (Vec<u8>, usize) {
+    let mut out = Vec::with_capacity(text.len());
+    let mut i = 0;
+    while i < end.min(text.len()) {
+        match secrets.iter().find(|s| text[i..].starts_with(s)) {
+            Some(secret) => {
+                out.extend_from_slice(b"******");
+                i += secret.len();
+            }
+            None => {
+                out.push(text[i]);
+                i += 1;
+            }
+        }
+    }
+    (out, i)
+}
+
+/// `text` with every secret value replaced by `******`.
+fn mask_bytes(text: &[u8], secrets: &[Vec<u8>]) -> Vec<u8> {
+    mask_prefix(text, secrets, text.len()).0
+}
+
+fn keep_masked(run: &RunShared, stream: OutputStream, bytes: &[u8], secrets: &[Vec<u8>]) {
+    keep_raw(run, stream, &mask_bytes(bytes, secrets));
+}
+
+fn keep_raw(run: &RunShared, stream: OutputStream, bytes: &[u8]) {
+    let mut inner = lock(&run.inner);
+    match stream {
+        OutputStream::Stdout => inner.stdout.push(bytes),
+        OutputStream::Stderr => inner.stderr.push(bytes),
+    }
 }
 
 fn parse_line(run: &RunShared, stream: OutputStream, line: &[u8]) {
-    let text = String::from_utf8_lossy(line);
+    let secrets = secret_values(run);
+    let line = if secrets.is_empty() {
+        std::borrow::Cow::Borrowed(line)
+    } else {
+        // The line may run past the limit by less than a value, so a
+        // value is masked whole before the line is cut to the limit.
+        let mut masked = mask_bytes(line, &secrets);
+        masked.truncate(run.limits.max_line_bytes);
+        std::borrow::Cow::Owned(masked)
+    };
+    let text = String::from_utf8_lossy(&line);
     let text = text.strip_suffix('\r').unwrap_or(&text);
     let mut items = Vec::new();
     // Provider code: a panic loses this line's results, not the run.
@@ -1609,11 +2183,47 @@ fn parse_line(run: &RunShared, stream: OutputStream, line: &[u8]) {
     let mut inner = lock(&run.inner);
     let cwd = inner.cwd.clone().unwrap_or_else(|| run.root.clone());
     for item in items {
-        keep_item(&mut inner, item, &run.root, &cwd, run.limits.max_items);
+        keep_item(&mut inner, item, &run.root, &cwd, item_limit(run));
+    }
+}
+
+/// Results a run keeps: a test run keeps a whole project's tests.
+fn item_limit(run: &RunShared) -> usize {
+    if run.tests.is_some() {
+        run.limits
+            .max_items
+            .max(ide_languages::testing::MAX_TEST_ITEMS)
+    } else {
+        run.limits.max_items
+    }
+}
+
+/// Longest test failure message and details kept, in bytes.
+const MAX_TEST_MESSAGE: usize = 4 * 1024;
+const MAX_TEST_DETAILS: usize = 16 * 1024;
+
+fn cut(text: &mut String, max: usize) {
+    if text.len() > max {
+        let mut end = max;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text.push('…');
     }
 }
 
 fn keep_item(inner: &mut RunInner, item: ParsedItem, root: &Path, cwd: &Path, max: usize) {
+    if let ParsedItem::Discovered(mut found) = item {
+        if inner.discovered.len() >= ide_languages::testing::MAX_TEST_ITEMS {
+            inner.dropped_items += 1;
+        } else {
+            found.id = ide_languages::testing::bounded(&found.id);
+            found.label = ide_languages::testing::bounded(&found.label);
+            inner.discovered.push(found);
+        }
+        return;
+    }
     if let ParsedItem::Artifact(artifact) = item {
         // Only what the tool says it wrote, as an absolute path; a rebuild
         // replaces the earlier entry for the same file.
@@ -1647,7 +2257,14 @@ fn keep_item(inner: &mut RunInner, item: ParsedItem, root: &Path, cwd: &Path, ma
                 .problems
                 .sort_by_key(|p| p.diagnostic.severity != TaskSeverity::Error);
         }
-        ParsedItem::Test(result) => {
+        ParsedItem::Test(mut result) => {
+            result.name = ide_languages::testing::bounded(&result.name);
+            if let Some(m) = &mut result.message {
+                cut(m, MAX_TEST_MESSAGE);
+            }
+            if let Some(d) = &mut result.details {
+                cut(d, MAX_TEST_DETAILS);
+            }
             let location = result
                 .location
                 .as_ref()
@@ -1655,7 +2272,7 @@ fn keep_item(inner: &mut RunInner, item: ParsedItem, root: &Path, cwd: &Path, ma
                 .and_then(|(path, _)| inside(root, cwd, path));
             inner.tests.push(TaskTest { result, location });
         }
-        ParsedItem::Artifact(_) => {}
+        ParsedItem::Artifact(_) | ParsedItem::Discovered(_) => {}
         ParsedItem::Malformed(text) => {
             let mut text = text;
             if text.len() > 512 {
@@ -1695,5 +2312,50 @@ mod ring_tests {
         assert_eq!(late.text, "0123456789abcdef");
         // An offset past the end is clamped.
         assert_eq!(ring.since(99, 4).start, 24);
+    }
+}
+
+/// A provider written before contract 3.1 does not know a debug
+/// configuration's variables or working folder: say so rather than drop
+/// them (ADR 0063).
+fn options_supported(
+    provider: &dyn LanguageProvider,
+    options: &crate::debug::LaunchOptions,
+) -> Result<(), String> {
+    let wanted: Vec<&str> = [
+        (!options.env.is_empty()).then_some("environment variables"),
+        options.cwd.is_some().then_some("a working folder"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !wanted.is_empty() && provider.contract() < ide_contracts::ContractVersion::new(3, 1) {
+        return Err(format!(
+            "the debugger of {} cannot take {} (it was written for provider contract {})",
+            provider.id(),
+            wanted.join(" or "),
+            provider.contract()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod masking_tests {
+    use super::*;
+
+    #[test]
+    fn every_value_is_masked_once_and_the_longest_wins() {
+        let secrets = vec![b"abcd".to_vec(), b"ab".to_vec()];
+        assert_eq!(mask_bytes(b"x abcd ab a", &secrets), b"x ****** ****** a");
+    }
+
+    #[test]
+    fn a_prefix_scan_consumes_a_value_that_starts_before_its_end() {
+        let secrets = vec![b"secret".to_vec()];
+        let (out, used) = mask_prefix(b"0123secret45", &secrets, 6);
+        assert_eq!(out, b"0123******");
+        assert_eq!(used, 10);
+        assert_eq!(secret_overlap(&secrets), 5);
     }
 }

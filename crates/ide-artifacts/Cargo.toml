@@ -1,0 +1,23 @@
+[package]
+name = "ide-artifacts"
+description = "Compiled artifact inspection: the provider contract, bounded readers for untrusted binaries and archives, read-only virtual documents, search and comparison. UI-free; never runs or loads what it inspects."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ide-contracts.workspace = true
+# Archives are read from memory with every size checked by this crate.
+zip.workspace = true
+# Selects the pure-Rust deflate backend that `zip` decompresses with.
+flate2.workspace = true
+
+[dev-dependencies]
+# Tests build archives, including hostile ones.
+zip = { workspace = true, features = ["deflate-flate2"] }
+
+[lints]
+workspace = true

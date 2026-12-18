@@ -48,6 +48,8 @@ pub enum ProposalSource {
     User,
     LanguageServer(String),
     Ai(String),
+    /// Submitted as data by another caller (an agent or extension).
+    Caller(ide_contracts::wire::CallerRecord),
 }
 
 /// A set of changes to review and apply together.
@@ -60,6 +62,10 @@ pub struct EditProposal {
     /// Supporting facts (diagnostics, references), shown as given.
     pub evidence: Vec<String>,
     pub changes: Vec<FileChange>,
+    /// File operations (from a language server's rename, say) run after
+    /// the text edits as one resource transaction. Text edits name files
+    /// by where they are before these operations.
+    pub resources: Vec<crate::resources::ResourceOp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -277,14 +283,20 @@ impl Ide {
     }
 
     /// Apply the accepted edits of `proposal`. Everything is checked again
-    /// first; on any conflict nothing changes.
+    /// first; on any conflict nothing changes. Goes through
+    /// [`Ide::commit_proposal`] for the user.
     pub fn apply_proposal(
         &mut self,
         proposal: &EditProposal,
         accepted: Accepted<'_>,
     ) -> Result<TransactionId, Vec<Conflict>> {
-        let plan = self.plan(proposal, accepted)?;
-        Ok(self.apply_plan(proposal, plan))
+        self.commit_proposal(
+            &crate::access::user(),
+            proposal,
+            accepted,
+            crate::proposals::Review::Direct,
+        )
+        .map(|(id, _)| id)
     }
 
     /// Apply the accepted edits of a proposal the user reviewed as
@@ -294,6 +306,68 @@ impl Ide {
     /// disk for a closed file, so a change on disk or in the editor during
     /// the review cannot be edited blindly. On any conflict nothing changes.
     pub fn apply_reviewed(
+        &mut self,
+        proposal: &EditProposal,
+        accepted: Accepted<'_>,
+        reviewed: &[FilePreview],
+    ) -> Result<TransactionId, Vec<Conflict>> {
+        self.apply_reviewed_with_resources(proposal, accepted, reviewed, &[])
+            .map(|(id, _)| id)
+    }
+
+    /// The file operations of a proposal, checked, in the order they will
+    /// run, for review (empty when it has none).
+    pub fn preview_proposal_resources(
+        &self,
+        proposal: &EditProposal,
+    ) -> Result<Vec<crate::resources::ResourcePreview>, Vec<Conflict>> {
+        if proposal.resources.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.preview_resources(&crate::proposals::commit_order(&proposal.resources))
+    }
+
+    /// [`Ide::apply_reviewed`] for a proposal with file operations: they
+    /// must still be what `reviewed_resources` showed. The text edits are
+    /// applied first, then the operations start as one journalled resource
+    /// transaction (see [`Ide::commit_proposal`]); if they cannot start,
+    /// the text edits are undone again and nothing changes.
+    pub fn apply_reviewed_with_resources(
+        &mut self,
+        proposal: &EditProposal,
+        accepted: Accepted<'_>,
+        reviewed: &[FilePreview],
+        reviewed_resources: &[crate::resources::ResourcePreview],
+    ) -> Result<(TransactionId, Option<crate::resources::ResourceTxnId>), Vec<Conflict>> {
+        self.commit_proposal(
+            &crate::access::user(),
+            proposal,
+            accepted,
+            crate::proposals::Review::Reviewed {
+                files: reviewed,
+                resources: reviewed_resources,
+            },
+        )
+    }
+
+    /// The text part of a commit: checked (against the review when there
+    /// was one) and applied as one transaction.
+    pub(crate) fn commit_text(
+        &mut self,
+        proposal: &EditProposal,
+        accepted: Accepted<'_>,
+        reviewed: Option<&[FilePreview]>,
+    ) -> Result<TransactionId, Vec<Conflict>> {
+        match reviewed {
+            Some(reviewed) => self.apply_reviewed_text(proposal, accepted, reviewed),
+            None => {
+                let plan = self.plan(proposal, accepted)?;
+                Ok(self.apply_plan(proposal, plan))
+            }
+        }
+    }
+
+    fn apply_reviewed_text(
         &mut self,
         proposal: &EditProposal,
         accepted: Accepted<'_>,
@@ -333,9 +407,16 @@ impl Ide {
         // From here on nothing can fail: every check is done.
         let mut documents = Vec::new();
         let mut opened = Vec::new();
+        let label = format!("Before: {}", proposal.title);
         for change in plan {
             let id = match change.resolved {
-                Resolved::Open(id) => id,
+                Resolved::Open(id) => {
+                    if !change.edits.is_empty() {
+                        // A restore point for the text this change replaces.
+                        self.history_capture_document(id, &label);
+                    }
+                    id
+                }
                 Resolved::Load {
                     path,
                     text,
@@ -364,12 +445,18 @@ impl Ide {
                 .rev()
                 .map(|(range, text)| Edit::replace(range, text))
                 .collect();
+            let revision = doc.revision();
             doc.text.break_undo_group();
             let applied = doc
                 .text
                 .apply(edits, before, after, EditGroupHint::Standalone)
                 .expect("ranges were checked in preflight");
             doc.text.break_undo_group();
+            if doc.revision() == revision {
+                // Edits that change nothing leave no undo step: undoing the
+                // transaction must not undo an older change instead.
+                continue;
+            }
             doc.selection = after.clamped(doc.text.len_chars());
             doc.preferred_column = None;
             documents.push((id, doc.revision()));
@@ -659,10 +746,9 @@ impl Ide {
         label: &str,
         must_be_missing: bool,
     ) -> Result<PathBuf, Conflict> {
-        let workspace = self
-            .workspace
-            .as_ref()
-            .ok_or_else(|| Conflict::NoWorkspace(label.to_owned()))?;
+        if self.roots().is_empty() {
+            return Err(Conflict::NoWorkspace(label.to_owned()));
+        }
         let outside = || Conflict::OutsideWorkspace(label.to_owned());
         if !path.is_absolute() {
             return Err(outside());
@@ -673,7 +759,7 @@ impl Ide {
         };
         let parent = path.parent().ok_or_else(outside)?;
         let parent = crate::workspace::canonicalize(parent).map_err(|_| outside())?;
-        if !parent.starts_with(workspace.root()) {
+        if self.owner_root(&parent).is_none() {
             return Err(outside());
         }
         let resolved = parent.join(name);
@@ -713,8 +799,10 @@ impl Ide {
 
 impl Ide {
     /// Turn a language server's `WorkspaceEdit` into a proposal for review.
-    /// Versioned edits must match the version the server was sent; file
-    /// renames and deletions are not supported and are refused.
+    /// Versioned edits must match the version the server was sent. File
+    /// renames and deletions become the proposal's resource operations
+    /// (reviewed and checked like any other); an overwriting rename is
+    /// refused.
     pub fn proposal_from_lsp(
         &self,
         server: &str,
@@ -723,6 +811,10 @@ impl Ide {
     ) -> Result<EditProposal, Conflict> {
         use lsp_types::{DocumentChangeOperation, DocumentChanges, OneOf, ResourceOp};
         let mut changes = Vec::new();
+        let mut resources: Vec<crate::resources::ResourceOp> = Vec::new();
+        let path_of = |uri: &lsp_types::Uri| {
+            uri_to_path(uri).ok_or_else(|| Conflict::OutsideWorkspace(uri.as_str().to_owned()))
+        };
         let convert = |edit: &lsp_types::TextEdit| TextChange {
             range: ChangeRange::Utf16(
                 super::to_utf16(edit.range.start),
@@ -731,9 +823,7 @@ impl Ide {
             new_text: edit.new_text.clone(),
             expected: None,
         };
-        let target_for = |uri: &lsp_types::Uri, version: Option<i32>| {
-            let path = uri_to_path(uri)
-                .ok_or_else(|| Conflict::OutsideWorkspace(uri.as_str().to_owned()))?;
+        let target_for = |path: PathBuf, version: Option<i32>| {
             let open = self.documents.values().find(|d| d.path == path);
             match (open, version) {
                 (Some(doc), Some(v)) if doc.service.is_some() && doc.lsp_version() == v => {
@@ -759,14 +849,41 @@ impl Ide {
             entries.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
             for (uri, edits) in entries {
                 changes.push(FileChange {
-                    target: target_for(uri, None)?,
+                    target: target_for(path_of(uri)?, None)?,
                     edits: edits.iter().map(convert).collect(),
                 });
             }
         }
-        let document_edit = |e: &lsp_types::TextDocumentEdit| -> Result<FileChange, Conflict> {
+        // Text edits run before the file operations: an edit to a file an
+        // earlier operation moved goes to where the file is now.
+        let document_edit = |e: &lsp_types::TextDocumentEdit,
+                             resources: &[crate::resources::ResourceOp]|
+         -> Result<FileChange, Conflict> {
+            let mut path = path_of(&e.text_document.uri)?;
+            for op in resources.iter().rev() {
+                match op {
+                    crate::resources::ResourceOp::Move { from, to } => {
+                        if let Ok(rel) = path.strip_prefix(to) {
+                            path = if rel.as_os_str().is_empty() {
+                                from.clone()
+                            } else {
+                                from.join(rel)
+                            };
+                        }
+                    }
+                    crate::resources::ResourceOp::Delete { path: gone, .. }
+                        if path.starts_with(gone) =>
+                    {
+                        return Err(Conflict::Closed(format!(
+                            "{} (deleted earlier in the same change)",
+                            path.display()
+                        )));
+                    }
+                    _ => {}
+                }
+            }
             Ok(FileChange {
-                target: target_for(&e.text_document.uri, e.text_document.version)?,
+                target: target_for(path, e.text_document.version)?,
                 edits: e
                     .edits
                     .iter()
@@ -781,13 +898,15 @@ impl Ide {
             None => {}
             Some(DocumentChanges::Edits(edits)) => {
                 for e in edits {
-                    changes.push(document_edit(e)?);
+                    changes.push(document_edit(e, &resources)?);
                 }
             }
             Some(DocumentChanges::Operations(ops)) => {
                 for op in ops {
                     match op {
-                        DocumentChangeOperation::Edit(e) => changes.push(document_edit(e)?),
+                        DocumentChangeOperation::Edit(e) => {
+                            changes.push(document_edit(e, &resources)?)
+                        }
                         DocumentChangeOperation::Op(ResourceOp::Create(create)) => {
                             let path = uri_to_path(&create.uri).ok_or_else(|| {
                                 Conflict::OutsideWorkspace(create.uri.as_str().to_owned())
@@ -797,16 +916,22 @@ impl Ide {
                                 edits: Vec::new(),
                             });
                         }
-                        DocumentChangeOperation::Op(op) => {
-                            let kind = match op {
-                                ResourceOp::Rename(_) => "renaming files",
-                                _ => "deleting files",
-                            };
-                            return Err(Conflict::Unreadable {
-                                target: title.to_owned(),
-                                message: format!(
-                                    "{kind} through a language server is not supported"
-                                ),
+                        DocumentChangeOperation::Op(ResourceOp::Rename(rename)) => {
+                            let from = path_of(&rename.old_uri)?;
+                            let to = path_of(&rename.new_uri)?;
+                            if rename.options.as_ref().and_then(|o| o.overwrite) == Some(true) {
+                                return Err(Conflict::Exists(format!(
+                                    "{} (the server asked to overwrite it)",
+                                    to.display()
+                                )));
+                            }
+                            resources.push(crate::resources::ResourceOp::Move { from, to });
+                        }
+                        DocumentChangeOperation::Op(ResourceOp::Delete(delete)) => {
+                            let path = path_of(&delete.uri)?;
+                            resources.push(crate::resources::ResourceOp::Delete {
+                                path,
+                                discard_unsaved: false,
                             });
                         }
                     }
@@ -832,6 +957,7 @@ impl Ide {
             explanation: String::new(),
             evidence: Vec::new(),
             changes: merged,
+            resources,
         })
     }
 }

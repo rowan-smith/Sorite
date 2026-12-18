@@ -1,0 +1,77 @@
+//! The workbench model of the native frontend (NF-007): which views exist
+//! and where they are docked, editor groups and tabs, the one command
+//! path, menus and popups, keyboard focus, and how core changes reach
+//! views. Toolkit-free: a host renders this state and forwards input; it
+//! keeps none of it, so every behaviour is tested without a window.
+//!
+//! The core says what exists (commands, and later the presentation
+//! registry of PF-010); this model says where it is. Pieces that stand in
+//! for a core contract not built yet are marked "adapter" with the
+//! package that replaces them; the ledger lists them.
+
+pub mod ai;
+pub mod app_menu;
+pub mod artifacts;
+pub mod brackets;
+pub mod breadcrumbs;
+pub mod change_requests;
+pub mod changes;
+pub mod commands;
+pub mod components;
+pub mod debug;
+pub mod declarative;
+pub mod dependencies_view;
+pub mod dialogs;
+pub mod diff;
+pub mod documentation_view;
+pub mod events;
+pub mod explorer;
+pub mod extensions;
+pub mod file_icons;
+pub mod files;
+pub mod focus;
+pub mod folding;
+pub mod frames;
+pub mod frontend_commands;
+pub mod geometry;
+pub mod history;
+pub mod http_requests;
+pub mod icons;
+pub mod keymap;
+pub mod layouts;
+pub mod markdown_preview;
+pub mod menus;
+pub mod merge;
+pub mod notifications;
+pub mod output;
+pub mod palette;
+pub mod problems;
+pub mod profiler;
+pub mod references;
+pub mod resource_monitor;
+pub mod resources;
+pub mod roots;
+pub mod run;
+pub mod run_configs;
+pub mod search;
+pub mod semantics;
+pub mod service;
+pub mod settings;
+pub mod shell;
+pub mod snippets;
+pub mod status;
+pub mod structure;
+pub mod tabs;
+pub mod tasks;
+pub mod terminal;
+pub mod tests_view;
+pub mod tokens;
+pub mod toolbar;
+pub mod toolchains;
+pub mod vcs;
+pub mod vcs_form;
+pub mod vcs_history;
+pub mod views;
+pub mod welcome;
+
+pub use geometry::{Point, Rect, Size};

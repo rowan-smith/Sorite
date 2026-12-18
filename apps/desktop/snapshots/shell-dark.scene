@@ -1,0 +1,88 @@
+# tree
+Button "Application Menu"
+Button "Application Menu"
+ComboBox "Switch Project…"
+Button "Search Everywhere"
+ComboBox "Select Run Configuration…"
+Button "Run"
+Button "Start or Continue Debugging"
+Button "Settings…"
+Button "Restricted"
+Button "Sharing <state>"
+Button "rust-analyzer: restricted"
+Button "Rust"
+Button "LF"
+Label "UTF-8"
+Button "Spaces: 4"
+Button "Ln 1, Col 1"
+Tab "Project"
+Tab "Search"
+Tab "Version Control"
+Tab "Problems"
+Tab "Debug"
+Tab "Run"
+Tab "Terminal"
+Tab "AI Assistant"
+Tab "Notifications"
+Tab "Structure"
+Label "Project"
+  TextRun "Project"
+Button "Project view actions"
+Button "Follow Active File"
+Button "Open Files View"
+Button "All Files View"
+Button "Project View"
+TreeItem "No <root> provider describes this folder. Showing its files."
+TreeItem "src"
+TreeItem "helper.rs"
+TreeItem "main.rs"
+TreeItem "notes.md"
+Splitter "Resize Project"
+Tab "Problems"
+Tab "Debug"
+Tab "Run"
+Tab "Terminal"
+Tab "References"
+Tab "Output"
+Tab "Profiler"
+Button "Close panel"
+Button "Problems view actions"
+Button "Show errors"
+Button "Show warnings"
+Button "Show information and hints"
+ComboBox "Group problems"
+SearchInput "Filter problems"
+Status "No problems. Language servers run only in a trusted folder."
+  TextRun "No problems. Language servers run only in a trusted folder."
+Splitter "Resize Problems"
+Alert "Restricted mode: files are editable, but language servers and other tools that can run code from this folder are off."
+  TextRun "Restricted mode: files are editable, but language servers and other tools that can run code from this folder are off."
+Button "Trust this folder"
+Tab "main.rs"
+Button "Close main.rs"
+Button "Open editors"
+Link "<root>"
+Link "src"
+Link "main.rs"
+MultilineTextInput "Editor: main.rs"
+  TextRun "fn main() {\n"
+  TextRun "    helper();\n"
+  TextRun "}\n"
+  TextRun "\n"
+# fills
+0 0 1280 44 #20242cff
+528 8 180 28 #161920ff
+0 776 1280 24 #1b1f26ff
+0 44 48 736 #1b1f26ff
+4 48 tab 36 #0a0a0a0a
+4 620 tab 36 #0a0a0a0a
+1232 44 48 736 #1b1f26ff
+40 44 260 736 #1c2027ff
+48 176 244 24 #273953ff
+300 552 944 228 #1c2027ff
+308 560 tab 20 #273953ff
+652 604 584 24 #161920ff
+300 44 944 504 #171a20ff
+308 52 792 40 #3a3732ff
+308 96 928 36 #1c2027ff
+308 100 tab 36 #171a20ff

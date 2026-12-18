@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 
 /// Environment variable overriding the configuration directory (tests,
 /// portable installs, benchmarks).
-pub const CONFIG_DIR_ENV: &str = "AXIOM_CONFIG_DIR";
+pub const CONFIG_DIR_ENV: &str = "SORITE_CONFIG_DIR";
+/// The configuration folder's name under the platform config directory.
+pub const CONFIG_DIR_NAME: &str = "sorite";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -32,14 +34,22 @@ pub struct ConfigPaths {
 }
 
 impl ConfigPaths {
-    /// `$AXIOM_CONFIG_DIR`, else the platform config dir + `axiom`, else a
-    /// relative `.axiom-config` as a last resort.
+    /// `$SORITE_CONFIG_DIR`, else the platform config dir + `sorite`,
+    /// else a relative `.sorite-config` as a last resort. Folders of the
+    /// earlier working name are neither read nor changed: see the naming
+    /// page's transition notes.
     pub fn discover() -> Self {
-        let dir = std::env::var_os(CONFIG_DIR_ENV)
-            .map(PathBuf::from)
-            .or_else(|| dirs::config_dir().map(|d| d.join("axiom")))
-            .unwrap_or_else(|| PathBuf::from(".axiom-config"));
-        Self { dir }
+        if let Some(dir) = std::env::var_os(CONFIG_DIR_ENV).filter(|d| !d.is_empty()) {
+            return Self { dir: dir.into() };
+        }
+        match dirs::config_dir() {
+            Some(base) => Self {
+                dir: base.join(CONFIG_DIR_NAME),
+            },
+            None => Self {
+                dir: PathBuf::from(".sorite-config"),
+            },
+        }
     }
 
     pub fn at(dir: impl Into<PathBuf>) -> Self {
@@ -58,6 +68,16 @@ impl ConfigPaths {
         self.dir.join("extensions")
     }
 
+    /// Extension installations the host identified (PF-013).
+    pub fn extension_installs(&self) -> PathBuf {
+        self.dir.join("extension-installs.toml")
+    }
+
+    /// Permissions the user granted extensions, per workspace (PF-013).
+    pub fn extension_grants(&self) -> PathBuf {
+        self.dir.join("extension-grants.toml")
+    }
+
     pub fn profiles(&self) -> PathBuf {
         self.dir.join("profiles")
     }
@@ -72,14 +92,69 @@ impl ConfigPaths {
         self.dir.join("ai-history.json")
     }
 
+    /// Inline suggestion opt-ins, by folder and destination (036).
+    pub fn ai_inline(&self) -> PathBuf {
+        self.dir.join("ai-inline.toml")
+    }
+
     /// Snapshots of unsaved changes (private to the user).
     pub fn recovery(&self) -> PathBuf {
         self.dir.join("recovery")
     }
 
+    /// Recent projects, shared by every window (Phase 3 035).
+    pub fn recent_projects(&self) -> PathBuf {
+        self.dir.join("recent-projects.toml")
+    }
+
     /// Workbench state between sessions: layout and recent folders.
+    /// Downloaded schemas (one file per URL).
+    pub fn schema_cache(&self) -> PathBuf {
+        self.dir.join("schemas")
+    }
+
+    /// Language servers' private state (JDT LS's workspace index), one
+    /// folder per server and workspace folder.
+    pub fn server_data(&self) -> PathBuf {
+        self.dir.join("server-data")
+    }
+
+    /// The person's run and debug configurations per workspace (018).
+    pub fn run_configurations(&self) -> PathBuf {
+        self.dir.join("run-configurations.toml")
+    }
+
+    /// Breakpoints per workspace (019).
+    pub fn breakpoints(&self) -> PathBuf {
+        self.dir.join("breakpoints.toml")
+    }
+
+    /// The credential profile id and the names of the secrets kept in the
+    /// operating system's store (no values).
+    pub fn credentials_index(&self) -> PathBuf {
+        self.dir.join("credentials.toml")
+    }
+
+    /// Unix without a credential store: the private file (mode `0600`)
+    /// secrets are kept in instead, which the person is told about.
+    pub fn credentials_fallback(&self) -> PathBuf {
+        self.dir.join("credentials-private.toml")
+    }
+
+    /// The run secrets file of earlier versions, moved into the credential
+    /// store and deleted on first start.
+    pub fn run_secrets(&self) -> PathBuf {
+        self.dir.join("run-secrets.toml")
+    }
+
     pub fn workbench_state(&self) -> PathBuf {
         self.dir.join("workbench.toml")
+    }
+
+    /// The first-launch record: written when the person finishes or skips
+    /// first-launch setup (038).
+    pub fn first_launch_record(&self) -> PathBuf {
+        self.dir.join("first-launch.toml")
     }
 }
 
@@ -94,7 +169,11 @@ const MAX_WORKBENCH_STATE_BYTES: usize = 64 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WorkbenchState {
+    /// The global layout: used for a folder without its own.
     pub layout: WorkbenchLayout,
+    /// Layouts of recently opened workspaces (by root path), most recent
+    /// first, at most [`MAX_RECENT_FOLDERS`].
+    pub workspace_layouts: Vec<WorkspaceLayout>,
     /// Most recent first, at most [`MAX_RECENT_FOLDERS`].
     pub recent: Vec<PathBuf>,
 }
@@ -107,9 +186,45 @@ pub struct WorkbenchLayout {
     pub sidebar_width: u32,
     pub panel_visible: bool,
     pub panel_height: u32,
-    /// The sidebar view shown (`explorer`, ...).
+    /// The left sidebar view shown (`explorer`, ...).
     pub activity: String,
+    /// The right sidebar.
+    pub right_visible: bool,
+    pub right_width: u32,
+    pub right_activity: String,
+    /// The bottom panel view shown.
+    pub panel_activity: String,
+    /// Views moved from their default place: view id → `left`, `right` or
+    /// `bottom`. Unknown views are kept (an extension may come back).
+    pub docks: BTreeMap<String, String>,
+    /// View ids in the order the user arranged them (others follow in
+    /// their default order).
+    pub order: Vec<String>,
+    /// Per-view activity-bar visibility the person chose: view id ->
+    /// true (on its bar) or false (hidden from the bars, still reachable
+    /// from View and the palette). A view not listed uses its default.
+    pub bar: BTreeMap<String, bool>,
+    /// Small per-view option values, keyed by view-qualified names such
+    /// as `explorer.view` = `project` or `explorer.follow` = `true`.
+    /// Unknown keys are kept; see [`MAX_LAYOUT_OPTIONS`].
+    pub options: BTreeMap<String, String>,
+    /// Distraction-free: only the editors are shown.
+    pub zen: bool,
 }
+
+/// A workspace's own layout in [`WorkbenchState::workspace_layouts`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceLayout {
+    pub root: PathBuf,
+    pub layout: WorkbenchLayout,
+}
+
+/// Views a layout may place or order (bounded state).
+pub const MAX_LAYOUT_VIEWS: usize = 64;
+/// Per-view options a layout keeps.
+pub const MAX_LAYOUT_OPTIONS: usize = 32;
+/// Longest option key or value, in bytes.
+pub const MAX_LAYOUT_OPTION_BYTES: usize = 64;
 
 impl Default for WorkbenchLayout {
     fn default() -> Self {
@@ -119,6 +234,15 @@ impl Default for WorkbenchLayout {
             panel_visible: false,
             panel_height: 200,
             activity: "explorer".into(),
+            right_visible: false,
+            right_width: 320,
+            right_activity: "ai".into(),
+            panel_activity: "output".into(),
+            docks: BTreeMap::new(),
+            order: Vec::new(),
+            bar: BTreeMap::new(),
+            options: BTreeMap::new(),
+            zen: false,
         }
     }
 }
@@ -126,35 +250,124 @@ impl Default for WorkbenchLayout {
 impl WorkbenchLayout {
     /// Sizes within bounds; an unusable activity name becomes the default.
     pub fn clamped(mut self) -> Self {
+        let defaults = Self::default();
         self.sidebar_width = self.sidebar_width.clamp(120, 800);
+        self.right_width = self.right_width.clamp(120, 800);
         self.panel_height = self.panel_height.clamp(60, 1200);
-        let valid = !self.activity.is_empty()
-            && self.activity.len() <= 32
-            && self
-                .activity
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-');
-        if !valid {
-            self.activity = Self::default().activity;
+        if !view_id(&self.activity) {
+            self.activity = defaults.activity;
+        }
+        if !view_id(&self.right_activity) {
+            self.right_activity = defaults.right_activity;
+        }
+        if !view_id(&self.panel_activity) {
+            self.panel_activity = defaults.panel_activity;
+        }
+        self.docks
+            .retain(|id, dock| view_id(id) && matches!(dock.as_str(), "left" | "right" | "bottom"));
+        while self.docks.len() > MAX_LAYOUT_VIEWS {
+            let last = self.docks.keys().next_back().cloned().unwrap_or_default();
+            self.docks.remove(&last);
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        self.order
+            .retain(|id| view_id(id) && seen.insert(id.clone()));
+        self.order.truncate(MAX_LAYOUT_VIEWS);
+        self.bar.retain(|id, _| view_id(id));
+        while self.bar.len() > MAX_LAYOUT_VIEWS {
+            let last = self.bar.keys().next_back().cloned().unwrap_or_default();
+            self.bar.remove(&last);
+        }
+        let fits = |s: &str| {
+            !s.is_empty() && s.len() <= MAX_LAYOUT_OPTION_BYTES && !s.chars().any(char::is_control)
+        };
+        self.options
+            .retain(|key, value| fits(key) && (value.is_empty() || fits(value)));
+        while self.options.len() > MAX_LAYOUT_OPTIONS {
+            let last = self.options.keys().next_back().cloned().unwrap_or_default();
+            self.options.remove(&last);
         }
         self
     }
 }
 
+/// A view or activity id: short, ASCII letters, digits and `-` or `.`.
+/// A view id a layout may name: the built-in ids and every id the
+/// presentation registry accepts from extensions (`acme.views/items`).
+fn view_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 96
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._/".contains(&b))
+        // Never path-like: no empty, `.` or `..` segment.
+        && id.split('/').all(|s| !s.is_empty() && s != "." && s != "..")
+}
+
 impl WorkbenchState {
+    /// The layout for a workspace: its own, or the global one.
+    pub fn layout_for(&self, root: Option<&Path>) -> WorkbenchLayout {
+        root.and_then(|r| self.workspace_layouts.iter().find(|w| w.root == r))
+            .map_or_else(|| self.layout.clone(), |w| w.layout.clone())
+    }
+
+    /// Store a layout as the global one and, with a root, as that
+    /// workspace's own (most recent first, bounded).
+    pub fn set_layout(&mut self, root: Option<&Path>, layout: WorkbenchLayout) {
+        let layout = layout.clamped();
+        if let Some(root) = root {
+            self.workspace_layouts.retain(|w| w.root != root);
+            self.workspace_layouts.insert(
+                0,
+                WorkspaceLayout {
+                    root: root.to_path_buf(),
+                    layout: layout.clone(),
+                },
+            );
+            self.workspace_layouts.truncate(MAX_RECENT_FOLDERS);
+        }
+        self.layout = layout;
+    }
+
     /// Load the state; anything missing, unreadable or damaged gives
     /// defaults (it is only convenience state).
     pub fn load(path: &Path) -> Self {
-        let Ok((bytes, _)) = crate::fsio::read_bounded(path, MAX_WORKBENCH_STATE_BYTES) else {
-            return Self::default();
+        Self::load_checked(path).0
+    }
+
+    /// The same state as [`WorkbenchState::load`], with a short reason
+    /// when the file exists but could not be read or parsed (a missing
+    /// file is not a problem), so a frontend can say the layout was reset.
+    pub fn load_checked(path: &Path) -> (Self, Option<String>) {
+        let bytes = match crate::fsio::read_bounded(path, MAX_WORKBENCH_STATE_BYTES) {
+            Ok((bytes, _)) => bytes,
+            Err(crate::fsio::ReadError::NotFound) => {
+                return (Self::default(), None);
+            }
+            Err(err) => {
+                return (
+                    Self::default(),
+                    Some(format!("the saved layout could not be read ({err})")),
+                );
+            }
         };
-        let mut state: Self = std::str::from_utf8(&bytes)
-            .ok()
-            .and_then(|text| toml::from_str(text).ok())
-            .unwrap_or_default();
+        let parsed = std::str::from_utf8(&bytes)
+            .map_err(|_| "it is not UTF-8 text".to_owned())
+            .and_then(|text| toml::from_str::<Self>(text).map_err(|e| e.message().to_owned()));
+        let (mut state, problem) = match parsed {
+            Ok(state) => (state, None),
+            Err(why) => (
+                Self::default(),
+                Some(format!("the saved layout is damaged and was reset ({why})")),
+            ),
+        };
         state.layout = state.layout.clamped();
+        state.workspace_layouts.truncate(MAX_RECENT_FOLDERS);
+        for w in &mut state.workspace_layouts {
+            w.layout = std::mem::take(&mut w.layout).clamped();
+        }
         state.recent.truncate(MAX_RECENT_FOLDERS);
-        state
+        (state, problem)
     }
 
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
@@ -193,6 +406,10 @@ pub struct AiSettings {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_env: Option<String>,
+    /// The key is in the credential store (`Ide::set_ai_key`), not the
+    /// environment.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub api_key_store: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub providers: Vec<AiProviderSettings>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -209,6 +426,95 @@ pub struct AiSettings {
     /// (see `ide_ai::context::excluded_by` for the pattern syntax).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exclude: Vec<String>,
+    /// Files ignored by version control are not shared unless one of these
+    /// patterns (same syntax as `exclude`) names them: the explicit grant
+    /// for ignored files. It never overrides the built-in never-shared
+    /// rules, `exclude` or a folder's sharing decision.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub include_ignored: Vec<String>,
+    /// `[ai.budgets]`: limits the host enforces on every request.
+    #[serde(default, skip_serializing_if = "AiBudgetSettings::is_default")]
+    pub budgets: AiBudgetSettings,
+}
+
+/// `[ai.budgets]`: what AI may use. The host enforces each limit before
+/// anything is sent (a frontend only shows them); values outside the
+/// allowed range are clamped.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct AiBudgetSettings {
+    /// Estimated tokens of context in one request.
+    pub context_tokens: u64,
+    /// Pieces of context in one request.
+    pub context_items: u64,
+    /// Tokens (input and output) over one agent run.
+    pub agent_tokens: u64,
+    /// Tool calls in one agent run.
+    pub agent_tool_calls: u64,
+    /// Minutes one agent run may take.
+    pub agent_minutes: u64,
+    /// Cost of one agent run in the pricing currency, when prices are
+    /// configured; 0 refuses runs whose cost is known to be above zero.
+    pub agent_cost: f64,
+    /// Tokens over the whole session (every request, actual where the
+    /// provider reports usage, otherwise estimated); 0 means no limit.
+    pub session_tokens: u64,
+}
+
+impl Default for AiBudgetSettings {
+    fn default() -> Self {
+        Self {
+            context_tokens: 24_000,
+            context_items: 16,
+            agent_tokens: 200_000,
+            agent_tool_calls: 24,
+            agent_minutes: 10,
+            agent_cost: 1.0,
+            session_tokens: 0,
+        }
+    }
+}
+
+impl AiBudgetSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The context budget for one request, within the allowed ranges.
+    pub fn context(&self) -> ide_ai::context::ContextBudget {
+        ide_ai::context::ContextBudget {
+            max_tokens: self.context_tokens.clamp(1_000, 200_000),
+            max_items: self.context_items.clamp(1, 64) as usize,
+            ..ide_ai::context::ContextBudget::default()
+        }
+    }
+
+    /// `limits` lowered to these budgets (never raised).
+    pub fn cap_agent(&self, limits: ide_ai::agent::AgentLimits) -> ide_ai::agent::AgentLimits {
+        let cost = if self.agent_cost.is_finite() {
+            (self.agent_cost.clamp(0.0, 1_000.0) * 1_000_000.0) as u64
+        } else {
+            0
+        };
+        ide_ai::agents::cap(
+            limits,
+            ide_ai::agent::AgentLimits {
+                max_iterations: u32::MAX,
+                max_tool_calls: self.agent_tool_calls.clamp(1, 200) as u32,
+                max_tokens: self.agent_tokens.clamp(1_000, 2_000_000),
+                max_context_bytes: usize::MAX,
+                max_tool_output_bytes: usize::MAX,
+                max_wall: std::time::Duration::from_secs(self.agent_minutes.clamp(1, 120) * 60),
+                max_files: usize::MAX,
+                max_cost_micros: Some(cost),
+            },
+        )
+    }
+
+    /// The session token limit, `None` for no limit.
+    pub fn session_limit(&self) -> Option<u64> {
+        (self.session_tokens > 0).then_some(self.session_tokens)
+    }
 }
 
 /// `[ai.inline]`: ghost text. Suggestions always need a per-folder opt-in
@@ -270,6 +576,10 @@ pub struct AiProviderSettings {
     pub base_url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_env: Option<String>,
+    /// The key is in the operating system's credential store under this
+    /// provider's id (`Ide::set_ai_key`), never in a file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub api_key_store: bool,
     /// Anthropic only: the `anthropic-version` header.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_version: Option<String>,
@@ -298,7 +608,26 @@ pub struct AiModelSettings {
     pub currency: Option<String>,
 }
 
+/// The credential store account of an AI provider's key.
+pub fn ai_key_account(provider: &str) -> String {
+    format!("ai/{provider}")
+}
+
 impl AiSettings {
+    /// Providers whose key is in the credential store.
+    pub fn stored_key_providers(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .providers
+            .iter()
+            .filter(|p| p.api_key_store)
+            .map(|p| p.id.clone())
+            .collect();
+        if self.api_key_store && self.base_url.is_some() {
+            ids.insert(0, "default".into());
+        }
+        ids
+    }
+
     /// The short form: one provider for chat.
     pub fn single(base_url: &str, model: &str, api_key_env: Option<&str>) -> Self {
         Self {
@@ -306,11 +635,14 @@ impl AiSettings {
             base_url: Some(base_url.to_owned()),
             model: Some(model.to_owned()),
             api_key_env: api_key_env.map(str::to_owned),
+            api_key_store: false,
             providers: Vec::new(),
             routes: BTreeMap::new(),
             keep_history: false,
             inline: AiInlineSettings::default(),
             exclude: Vec::new(),
+            include_ignored: Vec::new(),
+            budgets: AiBudgetSettings::default(),
         }
     }
 
@@ -324,9 +656,11 @@ impl AiSettings {
         let mut providers = Vec::new();
         let mut routes = BTreeMap::new();
         let provider = |settings: &AiProviderSettings| {
-            let kind = match settings.kind.as_deref() {
-                None => ProviderKind::OpenAiCompatible,
-                Some(label) => ProviderKind::from_label(label).ok_or_else(|| {
+            // The kind names a registered model-provider entry; the
+            // registry refuses kinds nothing registered.
+            let kind: ide_ai::providers::ProviderKindId = match settings.kind.as_deref() {
+                None => ProviderKind::OpenAiCompatible.into(),
+                Some(label) => ide_ai::providers::ProviderKindId::new(label).map_err(|_| {
                     AiError::NotConfigured(format!(
                         "provider `{}`: unknown kind `{label}` (use openai, anthropic, openai-compatible or local)",
                         settings.id
@@ -347,7 +681,17 @@ impl AiSettings {
                 id: AiProviderId::new(&settings.id)?,
                 kind,
                 endpoint: Endpoint::parse(&settings.base_url)?,
-                secret: settings.api_key_env.clone().map(SecretSource::Env),
+                secret: match (&settings.api_key_env, settings.api_key_store) {
+                    (Some(_), true) => {
+                        return Err(AiError::NotConfigured(format!(
+                            "provider `{}`: set api_key_env or api_key_store, not both",
+                            settings.id
+                        )));
+                    }
+                    (Some(name), false) => Some(SecretSource::Env(name.clone())),
+                    (None, true) => Some(SecretSource::Store(ai_key_account(&settings.id))),
+                    (None, false) => None,
+                },
                 api_version: settings.api_version.clone(),
                 models: settings
                     .models
@@ -391,6 +735,7 @@ impl AiSettings {
                     kind: None,
                     base_url: url.clone(),
                     api_key_env: self.api_key_env.clone(),
+                    api_key_store: self.api_key_store,
                     api_version: None,
                     models: vec![model.clone()],
                     model_options: BTreeMap::new(),
@@ -440,18 +785,213 @@ impl AiSettings {
 pub struct Settings {
     /// Active profile id.
     pub profile: String,
-    /// Theme id chosen by the user; `None` uses the profile default.
+    /// Theme id chosen before `[appearance]` existed: read, and moved to
+    /// `appearance.color_theme` on the next save.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
     pub font_size: f32,
     pub disabled_extensions: BTreeSet<String>,
+    /// Extensions the user turned on that are off by default
+    /// ([`DEFAULT_DISABLED_EXTENSIONS`]). Being listed here or in
+    /// `disabled_extensions` is an explicit preference.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub enabled_extensions: BTreeSet<String>,
     pub ai: Option<AiSettings>,
     pub editor: EditorSettings,
     /// Shortcut overrides: command id → key chord such as `"Ctrl+Shift+F"`.
     /// An empty string removes the default shortcut.
     pub keybindings: BTreeMap<String, String>,
+    /// Base keymap, `publisher.extension/id` of a contributed keymap
+    /// (`sorite.keymap-intellij/intellij`); unset is Sorite's default. A
+    /// keymap whose extension is disabled or missing falls back to the
+    /// default and stays selected for when it comes back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keymap: Option<String>,
     /// Predictive debugging (`[prediction]`).
     pub prediction: crate::prediction::PredictionSettings,
+    /// Local history bounds and exclusions (`[history]`); turning it on
+    /// is per workspace folder.
+    pub history: crate::history::HistorySettings,
+    /// Per-language editor overrides, by language id (at most 64).
+    pub language: BTreeMap<String, LanguageSettings>,
+    /// Live and surround templates (`[[template]]`), see
+    /// [`crate::templates`].
+    pub template: Vec<crate::templates::Template>,
+    /// Severity overrides, profiles and suppressions (`[inspections]`).
+    pub inspections: crate::inspections::InspectionSettings,
+    /// File handling (`[files]`), such as explicit language associations.
+    pub files: FilesSettings,
+    /// Schema associations (`[schemas]`).
+    pub schemas: SchemasSettings,
+    /// Toolchain discovery (`[toolchains]`).
+    pub toolchains: ToolchainsSettings,
+    /// The native app (`[native]`); the WebView app ignores it.
+    pub native: NativeSettings,
+    /// Tests (`[tests]`): opt-in continuous testing.
+    pub tests: crate::test_explorer::TestSettings,
+    /// The resource monitor (`[resources]`).
+    pub resources: crate::resource_monitor::ResourceSettings,
+    /// What opens when Sorite starts without a folder named (`[startup]`).
+    pub startup: crate::recent_projects::StartupSettings,
+    /// Hosted Git services (`[hosting]`): GitHub, GitLab and configured
+    /// instances (Phase 3 037).
+    pub hosting: crate::hosting::HostingSettings,
+    /// Icon packs, colour theme, icon size, high contrast and overrides
+    /// (`[appearance]`, ADR 0065).
+    pub appearance: crate::appearance::AppearanceSettings,
+    /// Extension setting values (`[extensions."<id>"]`, EM-004A), by
+    /// extension id; see [`crate::extension_settings`].
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub extensions: BTreeMap<String, ide_extensions::ExtensionSettingValues>,
 }
+
+/// `[native]` settings, read by the native app before its first window.
+/// The core gives them no behaviour; the host validates the values.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct NativeSettings {
+    /// `auto`, `glow` or `wgpu`; the host treats anything else as `auto`
+    /// and says so.
+    pub renderer: String,
+    /// `auto` (blink for 10 s after input on a GPU, steady on software
+    /// rendering), `blink`, or `steady`.
+    pub caret: String,
+    /// Notification levels that may appear transiently over the workbench
+    /// (`info`, `success`, `warning`, `error`); the rest only go to the
+    /// notification centre. The frontend still shows transiently only
+    /// errors and results the person is waiting on.
+    pub transient_notifications: Vec<String>,
+}
+
+impl Default for NativeSettings {
+    fn default() -> Self {
+        Self {
+            renderer: "auto".into(),
+            caret: "auto".into(),
+            transient_notifications: ["error", "warning", "success", "info"]
+                .map(String::from)
+                .to_vec(),
+        }
+    }
+}
+
+/// `[toolchains]` settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ToolchainsSettings {
+    /// Read `PATH` from the user's login shell once per session (off by
+    /// default): finds tools that only shell profiles put on `PATH`.
+    pub import_login_shell: bool,
+    /// Explicit executables or installation folders (`[[toolchains.override]]`).
+    #[serde(rename = "override")]
+    pub overrides: Vec<ToolOverride>,
+    /// Catalogue sources Sorite may download tools from (`["nodejs",
+    /// "dotnet"]`). Empty by default: every download source is off until
+    /// enabled here, and each download still needs a confirmation.
+    pub sources: Vec<String>,
+}
+
+/// One `[[toolchains.override]]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolOverride {
+    /// Tool id (`node`, `python`, `rustc`…).
+    pub tool: String,
+    /// An executable, or a folder holding it (directly or in `bin`).
+    pub path: PathBuf,
+}
+
+/// `[schemas]` settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SchemasSettings {
+    /// Glob → schema: a bundled schema id (`cargo`), an `https://` URL,
+    /// or a path relative to the file's folder. Wins over the built-in
+    /// patterns; a reference inside the file wins over this.
+    pub associations: BTreeMap<String, String>,
+    /// Validate, complete and describe files with their schemas.
+    pub enabled: bool,
+}
+
+impl Default for SchemasSettings {
+    fn default() -> Self {
+        Self {
+            associations: BTreeMap::new(),
+            enabled: true,
+        }
+    }
+}
+
+/// `[files]` settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct FilesSettings {
+    /// Explicit language associations: glob → language id, such as
+    /// `"*.conf" = "toml"` or `"deploy/**/*.txt" = "yaml"`. A pattern
+    /// without `/` matches the file name; others match the path from any
+    /// folder. They win over every other kind of detection. At most
+    /// [`MAX_ASSOCIATIONS`]; invalid globs are ignored.
+    pub associations: BTreeMap<String, String>,
+}
+
+/// Explicit language associations kept from `settings.toml`.
+pub const MAX_ASSOCIATIONS: usize = 256;
+
+/// Compiled `[files] associations`.
+#[derive(Debug, Clone, Default)]
+pub struct Associations {
+    patterns: Vec<(globset::GlobMatcher, bool, String)>,
+}
+
+impl Associations {
+    pub fn new(settings: &FilesSettings) -> Self {
+        let patterns = settings
+            .associations
+            .iter()
+            .take(MAX_ASSOCIATIONS)
+            .filter_map(|(glob, language)| {
+                let by_name = !glob.contains('/');
+                let pattern = if by_name || glob.starts_with('/') || glob.starts_with("**/") {
+                    glob.trim_start_matches('/').to_owned()
+                } else {
+                    format!("**/{glob}")
+                };
+                let matcher = globset::GlobBuilder::new(&pattern)
+                    .literal_separator(true)
+                    .build()
+                    .ok()?
+                    .compile_matcher();
+                Some((matcher, by_name, language.clone()))
+            })
+            .collect();
+        Self { patterns }
+    }
+
+    /// The associated language id of `path`, the most specific (longest)
+    /// matching pattern winning.
+    pub fn language_for(&self, path: &std::path::Path) -> Option<&str> {
+        let name = path.file_name()?;
+        self.patterns
+            .iter()
+            .filter(|(m, by_name, _)| {
+                if *by_name {
+                    m.is_match(name)
+                } else {
+                    m.is_match(path)
+                }
+            })
+            .max_by_key(|(m, _, _)| m.glob().glob().len())
+            .map(|(_, _, l)| l.as_str())
+    }
+}
+
+/// The Rainbow Brackets extension, the successor of
+/// `editor.rainbow_brackets`.
+pub const RAINBOW_BRACKETS: &str = "sorite.rainbow-brackets";
+
+/// Bundled extensions that are off until the user enables them
+/// (ADR 0073: both rainbow extensions).
+pub const DEFAULT_DISABLED_EXTENSIONS: &[&str] = &[RAINBOW_BRACKETS, "sorite.rainbow-indents"];
 
 /// Typing conveniences; both default to on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -468,8 +1008,56 @@ pub struct EditorSettings {
     /// Vertical guides at each indentation level (drawn by the WebView
     /// editor; the egui editor does not draw them yet).
     pub indent_guides: bool,
-    /// Brackets coloured by nesting depth (WebView editor only, as above).
+    /// Deprecated alias of the Rainbow Brackets extension's enablement
+    /// (ADR 0073). Read from older files to initialise that enablement
+    /// once ([`Settings::migrate_legacy`]), then kept equal to it by the
+    /// session for readers; never written.
+    #[serde(skip_serializing)]
     pub rainbow_brackets: bool,
+    /// Format with the language server before saving (when it can).
+    pub format_on_save: bool,
+    /// Indentation for formatting, 1–16 columns; per language in
+    /// `[language.<id>]`.
+    pub tab_size: u32,
+    pub insert_spaces: bool,
+}
+
+/// Per-language overrides (`[language.rust]` and so on); unset values use
+/// `[editor]`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct LanguageSettings {
+    pub tab_size: Option<u32>,
+    pub insert_spaces: Option<bool>,
+    pub format_on_save: Option<bool>,
+    /// Who serves this language when both an in-process analyser and a
+    /// language server could (ADR 0095).
+    pub analysis: Option<AnalysisPreference>,
+}
+
+/// Precedence between an in-process analyser and a language server, per
+/// language (`[language.sql] analysis = "merge"`, ADR 0095 amendment 7).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AnalysisPreference {
+    /// Per capability, a running server that offers it wins; the analyser
+    /// serves the rest.
+    #[default]
+    Auto,
+    /// As `auto`, but diagnostics come from both, each naming its source.
+    Merge,
+    /// Only the server; the analyser is not used for this language.
+    Server,
+    /// The analyser serves every capability it has, even with a server.
+    Analyser,
+}
+
+/// Indentation and formatting for one language, after overrides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LanguageFormatting {
+    pub tab_size: u32,
+    pub insert_spaces: bool,
+    pub format_on_save: bool,
 }
 
 impl Default for EditorSettings {
@@ -481,6 +1069,9 @@ impl Default for EditorSettings {
             completion_delay_ms: 150,
             indent_guides: true,
             rainbow_brackets: false,
+            format_on_save: false,
+            tab_size: 4,
+            insert_spaces: true,
         }
     }
 }
@@ -490,6 +1081,11 @@ impl EditorSettings {
         ide_text::EditOptions {
             auto_indent: self.auto_indent,
             auto_close: self.auto_close_brackets,
+            indent_unit: if self.insert_spaces {
+                ide_text::IndentUnit::Spaces(u8::try_from(self.tab_size.clamp(1, 16)).unwrap_or(4))
+            } else {
+                ide_text::IndentUnit::Tab
+            },
         }
     }
 }
@@ -501,15 +1097,89 @@ impl Default for Settings {
             theme: None,
             font_size: 14.0,
             disabled_extensions: BTreeSet::new(),
+            enabled_extensions: BTreeSet::new(),
             ai: None,
             editor: EditorSettings::default(),
             keybindings: BTreeMap::new(),
+            keymap: None,
             prediction: crate::prediction::PredictionSettings::default(),
+            history: crate::history::HistorySettings::default(),
+            language: BTreeMap::new(),
+            template: Vec::new(),
+            inspections: Default::default(),
+            files: FilesSettings::default(),
+            schemas: SchemasSettings::default(),
+            toolchains: ToolchainsSettings::default(),
+            native: NativeSettings::default(),
+            tests: crate::test_explorer::TestSettings::default(),
+            resources: crate::resource_monitor::ResourceSettings::default(),
+            startup: crate::recent_projects::StartupSettings::default(),
+            hosting: crate::hosting::HostingSettings::default(),
+            appearance: Default::default(),
+            extensions: BTreeMap::new(),
         }
     }
 }
 
+/// Languages with overrides kept from `settings.toml`.
+pub const MAX_LANGUAGE_SETTINGS: usize = 64;
+
 impl Settings {
+    /// Indentation and formatting for `language` (a language id such as
+    /// `rust`), with its overrides applied and bounds enforced.
+    pub fn formatting_for(&self, language: &str) -> LanguageFormatting {
+        let over = self
+            .language
+            .get(language)
+            .filter(|_| self.language.len() <= MAX_LANGUAGE_SETTINGS)
+            .copied()
+            .unwrap_or_default();
+        LanguageFormatting {
+            tab_size: over.tab_size.unwrap_or(self.editor.tab_size).clamp(1, 16),
+            insert_spaces: over.insert_spaces.unwrap_or(self.editor.insert_spaces),
+            format_on_save: over.format_on_save.unwrap_or(self.editor.format_on_save),
+        }
+    }
+
+    /// The colour theme the person chose (`[appearance] color_theme`, or
+    /// the older top-level `theme`); `None` uses the profile's default.
+    pub fn color_theme(&self) -> Option<&str> {
+        self.appearance
+            .color_theme
+            .as_deref()
+            .or(self.theme.as_deref())
+    }
+
+    /// Whether the user chose to enable or disable `id`.
+    pub fn has_extension_preference(&self, id: &str) -> bool {
+        self.enabled_extensions.contains(id) || self.disabled_extensions.contains(id)
+    }
+
+    /// The extensions that start disabled: the user's choices, and the
+    /// bundled extensions that are off by default unless enabled.
+    pub fn initially_disabled(&self) -> BTreeSet<String> {
+        let mut disabled = self.disabled_extensions.clone();
+        disabled.extend(
+            DEFAULT_DISABLED_EXTENSIONS
+                .iter()
+                .filter(|id| !self.enabled_extensions.contains(**id))
+                .map(|id| (*id).to_owned()),
+        );
+        disabled
+    }
+
+    /// Initialise enablement from deprecated settings: a legacy
+    /// `editor.rainbow_brackets = true` enables Rainbow Brackets only when
+    /// there is no explicit preference for it. Idempotent, and never
+    /// overrides a choice; whether it changed anything.
+    pub fn migrate_legacy(&mut self) -> bool {
+        if self.editor.rainbow_brackets && !self.has_extension_preference(RAINBOW_BRACKETS) {
+            self.enabled_extensions.insert(RAINBOW_BRACKETS.to_owned());
+            return true;
+        }
+        false
+    }
+
     /// Load settings; a missing file yields defaults.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         match fs::read_to_string(path) {
@@ -556,6 +1226,65 @@ pub fn save_ai_history(
     write_config_file(&paths.ai_history(), &conversation.to_json())
 }
 
+/// One folder's inline opt-in: the folder and the exact destination the
+/// person allowed. Any other destination asks again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InlineOptIn {
+    pub folder: PathBuf,
+    /// `provider/model`.
+    pub route: String,
+    pub endpoint: String,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct InlineOptIns {
+    #[serde(default, rename = "opt_in")]
+    opt_ins: Vec<InlineOptIn>,
+}
+
+/// At most this many folders keep an inline opt-in; the oldest goes.
+pub const MAX_INLINE_OPT_INS: usize = 64;
+const INLINE_OPT_INS_BYTES: usize = 64 * 1024;
+
+/// The saved inline opt-ins (empty when the file is missing or damaged).
+pub fn load_inline_opt_ins(paths: &ConfigPaths) -> Vec<InlineOptIn> {
+    crate::fsio::read_bounded(&paths.ai_inline(), INLINE_OPT_INS_BYTES)
+        .ok()
+        .and_then(|(bytes, _)| String::from_utf8(bytes).ok())
+        .and_then(|text| toml::from_str::<InlineOptIns>(&text).ok())
+        .map(|f| f.opt_ins)
+        .unwrap_or_default()
+        .into_iter()
+        .take(MAX_INLINE_OPT_INS)
+        .collect()
+}
+
+/// Save the inline opt-ins to a file only the user can read; an empty list
+/// deletes the file.
+pub fn save_inline_opt_ins(
+    paths: &ConfigPaths,
+    opt_ins: &[InlineOptIn],
+) -> Result<(), ConfigError> {
+    let path = paths.ai_inline();
+    if opt_ins.is_empty() {
+        return match fs::remove_file(&path) {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => {
+                Err(ConfigError::Write { path, source: err })
+            }
+            _ => Ok(()),
+        };
+    }
+    let keep = opt_ins.len().saturating_sub(MAX_INLINE_OPT_INS);
+    let file = InlineOptIns {
+        opt_ins: opt_ins[keep..].to_vec(),
+    };
+    let text = toml::to_string(&file).map_err(|e| ConfigError::Write {
+        path: path.clone(),
+        source: io::Error::other(e),
+    })?;
+    write_config_file(&path, &text)
+}
+
 /// Delete stored history.
 pub fn clear_ai_history(paths: &ConfigPaths) -> Result<(), ConfigError> {
     match fs::remove_file(paths.ai_history()) {
@@ -578,6 +1307,64 @@ pub(crate) fn write_config_file(path: &Path, text: &str) -> Result<(), ConfigErr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layouts_keep_contributed_view_ids() {
+        // NF-R19: extension views are namespaced (`acme.views/items`); a
+        // layout that shows or moves one keeps it.
+        let id = "acme.views/items_list";
+        let mut layout = WorkbenchLayout {
+            activity: id.into(),
+            right_activity: id.into(),
+            panel_activity: id.into(),
+            ..WorkbenchLayout::default()
+        };
+        layout.docks.insert(id.into(), "right".into());
+        layout.order.push(id.into());
+        layout.bar.insert(id.into(), true);
+        let kept = layout.clone().clamped();
+        assert_eq!(kept.activity, id);
+        assert_eq!(kept.right_activity, id);
+        assert_eq!(kept.panel_activity, id);
+        assert_eq!(kept.docks.get(id).map(String::as_str), Some("right"));
+        assert_eq!(kept.order, [id]);
+        assert_eq!(kept.bar.get(id), Some(&true));
+
+        // Still refused: other characters and overlong ids.
+        let defaults = WorkbenchLayout::default();
+        for bad in [
+            "a b",
+            "x\ny",
+            "café",
+            &"v".repeat(97),
+            "",
+            "../x",
+            "a//b",
+            "/a",
+            "a/./b",
+        ] {
+            let mut layout = WorkbenchLayout {
+                activity: bad.to_owned(),
+                ..WorkbenchLayout::default()
+            };
+            layout.docks.insert(bad.to_owned(), "left".into());
+            let clamped = layout.clamped();
+            assert_eq!(clamped.activity, defaults.activity, "{bad:?}");
+            assert!(clamped.docks.is_empty(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn native_settings_default_parse_and_refuse_unknown_keys() {
+        let settings: Settings = toml::from_str("").unwrap();
+        assert_eq!(settings.native, NativeSettings::default());
+        assert_eq!(settings.native.renderer, "auto");
+        let settings: Settings =
+            toml::from_str("[native]\nrenderer = \"wgpu\"\ncaret = \"steady\"\n").unwrap();
+        assert_eq!(settings.native.renderer, "wgpu");
+        assert_eq!(settings.native.caret, "steady");
+        assert!(toml::from_str::<Settings>("[native]\nfps = 60\n").is_err());
+    }
 
     #[test]
     fn workbench_state_round_trips_is_bounded_and_survives_damage() {
@@ -609,6 +1396,107 @@ mod tests {
         assert_eq!(loaded.recent, state.recent);
         fs::write(&path, "not [toml").unwrap();
         assert_eq!(WorkbenchState::load(&path), WorkbenchState::default());
+    }
+
+    #[test]
+    fn checked_load_reports_damage_but_not_a_missing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = ConfigPaths::at(dir.path().join("cfg")).workbench_state();
+        assert_eq!(
+            WorkbenchState::load_checked(&path),
+            (WorkbenchState::default(), None)
+        );
+        let mut state = WorkbenchState::default();
+        state.layout.sidebar_width = 333;
+        state.save(&path).unwrap();
+        let (loaded, problem) = WorkbenchState::load_checked(&path);
+        assert_eq!((loaded.layout.sidebar_width, problem), (333, None));
+        assert_eq!(WorkbenchState::load(&path), loaded);
+        fs::write(&path, "not [toml").unwrap();
+        let (loaded, problem) = WorkbenchState::load_checked(&path);
+        assert_eq!(loaded, WorkbenchState::default());
+        assert!(problem.unwrap().contains("damaged"));
+        fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
+        assert!(WorkbenchState::load_checked(&path).1.is_some());
+        assert_eq!(WorkbenchState::load(&path), WorkbenchState::default());
+    }
+
+    #[test]
+    fn activity_bar_visibility_round_trips_per_workspace_and_is_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = ConfigPaths::at(dir.path().join("cfg")).workbench_state();
+        let mut layout = WorkbenchLayout::default();
+        layout.bar.insert("history".into(), false);
+        layout.bar.insert("outline".into(), true);
+        layout.bar.insert("../bad".into(), true);
+        for i in 0..(MAX_LAYOUT_VIEWS + 10) {
+            layout.bar.insert(format!("v{i:03}"), false);
+        }
+        let mut state = WorkbenchState::default();
+        state.set_layout(Some(Path::new("/w")), layout);
+        state.save(&path).unwrap();
+        let loaded = WorkbenchState::load(&path).layout_for(Some(Path::new("/w")));
+        assert_eq!(loaded.bar.get("history"), Some(&false));
+        assert_eq!(loaded.bar.get("outline"), Some(&true));
+        assert!(!loaded.bar.contains_key("../bad"));
+        assert_eq!(loaded.bar.len(), MAX_LAYOUT_VIEWS);
+        // A file written before the key existed loads with no choices.
+        let old: WorkbenchLayout =
+            toml::from_str("sidebar_visible = true\nactivity = \"explorer\"\n").unwrap();
+        assert!(old.bar.is_empty());
+    }
+
+    #[test]
+    fn view_options_round_trip_per_workspace_and_are_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = ConfigPaths::at(dir.path().join("cfg")).workbench_state();
+        let mut layout = WorkbenchLayout::default();
+        layout
+            .options
+            .insert("explorer.view".into(), "project".into());
+        layout
+            .options
+            .insert("explorer.follow".into(), "true".into());
+        layout.options.insert("someone.else".into(), "kept".into());
+        layout.options.insert("bad\nkey".into(), "x".into());
+        layout
+            .options
+            .insert("long".into(), "v".repeat(MAX_LAYOUT_OPTION_BYTES + 1));
+        layout
+            .options
+            .insert("k".repeat(MAX_LAYOUT_OPTION_BYTES + 1), "x".into());
+        for i in 0..(MAX_LAYOUT_OPTIONS + 10) {
+            layout.options.insert(format!("z.{i:03}"), "1".into());
+        }
+        let mut state = WorkbenchState::default();
+        state.set_layout(Some(Path::new("/w")), layout);
+        state.save(&path).unwrap();
+        let loaded = WorkbenchState::load(&path).layout_for(Some(Path::new("/w")));
+        assert_eq!(
+            loaded.options.get("explorer.view").map(String::as_str),
+            Some("project")
+        );
+        assert_eq!(
+            loaded.options.get("explorer.follow").map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(
+            loaded.options.get("someone.else").map(String::as_str),
+            Some("kept")
+        );
+        assert!(!loaded.options.contains_key("bad\nkey"));
+        assert!(!loaded.options.contains_key("long"));
+        assert!(
+            loaded
+                .options
+                .keys()
+                .all(|k| k.len() <= MAX_LAYOUT_OPTION_BYTES)
+        );
+        assert_eq!(loaded.options.len(), MAX_LAYOUT_OPTIONS);
+        // A file written before the key existed loads with no options.
+        let old: WorkbenchLayout =
+            toml::from_str("sidebar_visible = true\nactivity = \"explorer\"\n").unwrap();
+        assert!(old.options.is_empty());
     }
 
     #[test]

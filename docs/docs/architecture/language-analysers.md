@@ -1,0 +1,99 @@
+---
+title: Language analysers
+---
+
+# Language analysers
+
+A language analyser is compiled-in code from a trusted bundled extension. It gives a language diagnostics, an outline, folding, completion and formatting without a language server. It runs inside the IDE process, under limits the core sets ([ADR 0095](../adr/0095-in-process-language-analysers.md)). The first one is SQL (`sorite.sql`).
+
+:::info Trusted, compiled-in code only
+Only bundled extensions can provide an analyser, and their code is reviewed and compiled into Sorite. User extensions cannot, because there is still no executable extension runtime (P4-036).
+:::
+
+## How it works
+
+```mermaid
+flowchart LR
+  Edit[document edit] --> Sub[core analysis subsystem]
+  Sub -->|newest text, settings, budget| W[one worker per analyser]
+  W --> A[analyser, e.g. sorite.sql/analysis]
+  A -->|bounded result| Sub
+  Sub -->|stamp still current| Pub[Problems, outline, folding]
+```
+
+- **Contract.** The analyser implements `Analyser` from `ide_language_api::analysis`: `analyse`, plus optional `complete` and `format`. It gets the text, the document revision, the extension's own settings and a budget. It returns owned data and reads no file, starts no process and calls nothing back.
+- **Binding.** The extension's manifest names it like any other provider role: `providers.analysis = "sorite.sql/analysis"`. The role contract is `sorite.language.analysis`. Its version follows the language provider contract (3.13: formatting returns an outcome).
+- **Subsystem.** `crates/ide-core/src/analysis.rs` owns the work (ADR 0054). Nothing runs until a document of the language is open. Each analyser has one worker thread, which stops when its last document closes. One job runs at a time per analyser. Only the newest waiting text is kept per document and kind of call.
+- **Stamps.** A result is applied only if the document revision, the settings and the analyser's activation are all unchanged since the job started. Completion and formatting also need the caret or text they were asked for. Formatting edits are checked (no overlaps, nothing outside the text, none inside a skipped region) and applied as one undo step.
+- **Formatting outcomes.** Formatting answers complete, partial, unchanged or refused; the host adds cancelled, timed out and failed. A partial or refused outcome lists the regions left as written and why (at most 100 listed, all counted). The outcome is reported in one notification per document, which opens the first skipped region, and is kept as `Ide::analysis_format_report` for frontends and other consumers. A stale outcome is dropped without a notice. See the [ADR 0095 amendment](../adr/0095-in-process-language-analysers.md#amendment-formatting-outcome-2026-12-16-contract-313).
+
+## Embedded regions
+
+An analyser also checks code inside string literals of another language, such as SQL in a Rust or Python string ([ADR 0096](../adr/0096-embedded-languages.md)). This happens only when an annotation names the language:
+
+```rust
+// language=sql dialect=postgresql
+let q = "SELECT id FROM users WHERE name = $1";
+```
+
+The host language's `literals` provider decodes the literal (escapes, and f-string fields as opaque placeholders). The analyser then sees the decoded text as a virtual document, and its diagnostics come back to the right characters of the host, with source `sql (embedded)`. Content alone never makes a region, and `language=none` turns a literal off.
+
+A region whose language has a built-in grammar (for example `// language=json`) is also highlighted in that language, through the same source map. Host code inside an f-string keeps the literal's colour. SQL and regex have no grammar, so their literals are not highlighted yet (lexical highlighting is P4-035).
+
+Completion inside an annotated literal comes from the region's analyser. Each insertion is written through the host's literal codec and checked before it is offered, so accepting an item never breaks the literal.
+
+## Limits
+
+The host enforces these on every call (`AnalysisLimits::DEFAULT`):
+
+| Limit | Value |
+| --- | --- |
+| Input | 4 MiB of text; larger documents are not analysed, and the status says so |
+| Output | 1,000 diagnostics, 5,000 outline entries and folds, 500 completions, 10,000 edits |
+| Retained state | the analyser's declared size, at most 256 KiB, held by the host |
+| Time | 2 s per call |
+
+:::warning A deadline does not stop code
+Past the deadline the host discards the result and marks the analyser unhealthy, and no new job is scheduled for it until the call returns. It cannot stop a computation that ignores its budget. After three failures (timeouts or panics) the analyser is off for the session, and a notice names it. Catching a panic is not a sandbox.
+:::
+
+## Precedence
+
+Per language, `[language.<id>] analysis` decides who answers when a language server also runs:
+
+| Value | Diagnostics | Outline, folding, completion, formatting |
+| --- | --- | --- |
+| `auto` (default) | the server's when it offers them, else the analyser's | the server's when it offers them, else the analyser's |
+| `merge` | both, each labelled with its source | as `auto` |
+| `server` | the server's only | the server's only |
+| `analyser` | the analyser's only | the analyser's only |
+
+When a server starts or stops, or the extension is disabled, the analyser's results are removed or computed again within one tick.
+
+## Regular expressions
+
+`sorite.regex/analysis` (`extensions/languages/regex`) checks patterns in annotated strings (`// language=regex`). The language `regex` has no files of its own, so it is only ever embedded.
+
+- **One engine, named.** Only the Rust `regex` engine is checked, with `regex-syntax`: the parser that engine itself uses, already in the build through `regex`. A pattern is checked when the annotation says `dialect=rust`, or when it has no dialect and sits in a Rust file. Diagnostics start with "Rust regex:".
+- **No guesses.** Patterns for Python `re`, JavaScript, PCRE, Java or .NET are not checked: each gets one hint over the whole pattern, `Not checked: the <engine> regex engine is not supported` (code `unchecked-engine`), so it is never mistaken for a pattern that passed. Their rules differ (look-behind, named groups, escapes), so another engine's verdict would be a guess shown as a fact. Checking them needs each runtime or a verified port (decision D-6, P4-023).
+- **Never run.** Nothing is matched or executed. Nesting is bounded (128 levels), and the core's region limits apply as for any analyser.
+
+## SQL
+
+`sorite.sql/analysis` lives in `extensions/languages/sql/src/analysis/`. The setting `sorite.sql.dialect` chooses `generic`, `postgresql`, `sqlserver`, `sqlite` or `mysql`.
+
+- **Lexer, not parser.** A dialect-aware lexer finds tokens, statement boundaries and lexical errors: unclosed strings, comments and quoted names, and unbalanced parentheses. It knows the dialects' quoting, comments, string prefixes, parameters (`$1`, `?`, `:name`, `:'name'`, `@name`, sqlcmd `$(name)`), PostgreSQL operators such as `@>` and `#>>`, T-SQL `#temp` names, client command lines, MySQL `DELIMITER` and `BEGIN ... END` blocks. It never reports a syntax error, and its messages start with "Lexical:", so a file without diagnostics is not shown to be valid SQL. Full syntax analysis waits for the parser decision (see the [plan](../roadmap/language-extensions-inspectors.md)).
+- **Outline and folding.** The outline has one entry per statement: the object of `CREATE`, `ALTER`, `DROP`, `INSERT`, `UPDATE`, `DELETE` and `MERGE`, or else the first keyword. Multi-line statements, block comments and runs of line comments fold.
+- **Completion.** Completion offers keywords of the dialect, in the case being typed. It offers nothing inside strings, comments, quoted names or parameters, and nothing after a `.`. Names of tables and columns need a database connection, which belongs to the gated database packages (P4-028, P4-029).
+- **Formatting.** Formatting uses `sqlformat`, one statement at a time. Its output is lexed again, and every token must match the original. A statement that fails the check is left exactly as written and reported as a skipped region with its reason (a partial outcome); when nothing can be formatted, the outcome is a refusal with the first reason. The check also keeps operator tokens and a word before a string touching where they touched, because a blank changes their meaning (`@>` against `@ >`, `db..t`, `_utf8mb4'x'`). Some statements are never formatted:
+  - statements with executable comments or optimizer hints (`/*! */`, `/*M! */`, `/*+ */`, `--+`);
+  - statements with a backslash client command;
+  - statements over 256 KiB, or nested deeper than 32 levels, because sqlformat's output grows with the square of the nesting.
+
+  Client command lines (`GO`, sqlcmd `:setvar` and `!!`, psql `\` commands, SQLite dot-commands) lie between statements and are left as written. Files with a lexical error, with MySQL `DELIMITER`, or that the lexer could not finish are refused whole. A result that cannot be verified is never applied.
+
+:::note What the check catches
+On the dialect samples, sqlformat would have split `@@ROWCOUNT`, `0x1F`, `U&'...'` and `E'...'`, padded `[name]` and a string's contents, and reflowed dollar-quoted function bodies. Each of those statements is left unformatted.
+:::
+
+The measurements behind these choices, including a comparison with sqlparser and Tree-sitter, are in the [plan's ledger](../roadmap/language-extensions-inspectors.md#sql-analyser-evidence).

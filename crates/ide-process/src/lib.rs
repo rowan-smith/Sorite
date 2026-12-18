@@ -14,15 +14,29 @@
 //!   reap; `kill` and `terminate` only signal. Output pipes are always
 //!   drained and kept within fixed bounds.
 //!
+//! - **No windows.** Supervised processes are never interactive: on Windows
+//!   they start without a console window (`CREATE_NO_WINDOW`). The
+//!   integrated terminal is the interactive path (`ide-terminal`, a pseudo
+//!   console), and debug targets are started by their adapters.
+//! - **Counted.** Launches, failures and concurrency are counted process
+//!   wide ([`launch_stats`]); failures are logged, rate limited, by
+//!   executable name and owner only.
+//!
 //! The supervisor does not decide *whether* something may run: callers
 //! check workspace trust before calling [`Supervisor::spawn`].
 
 pub mod framing;
+pub mod identity;
+#[cfg(feature = "outbound")]
+pub mod outbound;
 mod output;
 mod platform;
+pub mod redaction;
 pub mod session;
+mod stats;
+pub mod supervision;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
@@ -31,7 +45,12 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub use output::redact;
+pub use ide_contracts::wire::ExecutionTarget;
+pub use identity::ExecutableIdentity;
+/// Redact one line of process output for a log ([`redaction::Profile::Log`]).
+pub use redaction::redact_log_line as redact;
+pub use stats::{LaunchStats, ProviderCounts, launch_stats};
+pub use supervision::{Decision, ServicePolicy, Stop, Supervision};
 
 /// Who a process belongs to, for status, logs and clean-up.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -79,6 +98,10 @@ pub enum ErrorMode {
     Tail,
     /// Handed to the caller, who must drain it (e.g. a task output reader).
     Piped,
+    /// Written into the same pipe as stdout, so the caller reads both in
+    /// the order the child wrote them ([`ProcessHandle::take_merged`]).
+    /// Needs [`OutputMode::Piped`]; separate pipes cannot keep that order.
+    Merged,
 }
 
 /// Everything needed to launch one process.
@@ -90,6 +113,10 @@ pub struct ProcessSpec {
     /// Variables set explicitly, after the policy is applied.
     pub env: Vec<(OsString, OsString)>,
     pub env_policy: EnvPolicy,
+    /// Under [`EnvPolicy::Minimal`], also pass on inherited variables whose
+    /// names start with one of these prefixes (a toolchain's, such as
+    /// `CARGO_`), still never one that looks like a secret.
+    pub inherit_prefixes: Vec<String>,
     pub stdin: Input,
     pub stdout: OutputMode,
     pub stderr: ErrorMode,
@@ -100,6 +127,10 @@ pub struct ProcessSpec {
     /// Kill the tree if it is still running after this long.
     pub deadline: Option<Duration>,
     pub owner: Owner,
+    /// Where the process runs. Only [`ExecutionTarget::Local`] can be
+    /// launched: there is no remote transport (PF-011); any other target
+    /// is refused with [`SpawnError::Target`], never run here instead.
+    pub target: ExecutionTarget,
 }
 
 impl ProcessSpec {
@@ -110,6 +141,7 @@ impl ProcessSpec {
             cwd: cwd.into(),
             env: Vec::new(),
             env_policy: EnvPolicy::Minimal,
+            inherit_prefixes: Vec::new(),
             stdin: Input::Null,
             stdout: OutputMode::Null,
             stderr: ErrorMode::Tail,
@@ -117,6 +149,7 @@ impl ProcessSpec {
             max_line_bytes: 4096,
             deadline: None,
             owner,
+            target: ExecutionTarget::Local,
         }
     }
 
@@ -136,6 +169,27 @@ impl ProcessSpec {
     }
 }
 
+/// Synthetic targets whose processes run on this machine (tests only).
+static EMULATED: Mutex<Vec<ExecutionTarget>> = Mutex::new(Vec::new());
+
+/// Run processes of `target` on this machine. Only for the synthetic test
+/// target (ide-core's `testing` feature), which stands in for a remote one
+/// that has no transport yet; nothing a workspace contains can call it.
+pub fn emulate_target_locally(target: ExecutionTarget) {
+    let mut emulated = EMULATED.lock().unwrap_or_else(|e| e.into_inner());
+    if !emulated.contains(&target) {
+        emulated.push(target);
+    }
+}
+
+fn launchable(target: &ExecutionTarget) -> bool {
+    *target == ExecutionTarget::Local
+        || EMULATED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(target)
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum SpawnError {
     #[error("`{program}` was not found")]
@@ -150,6 +204,12 @@ pub enum SpawnError {
     Containment { program: String, message: String },
     #[error("the supervisor is shutting down")]
     ShuttingDown,
+    /// The spec names a target this build cannot launch on.
+    #[error("`{program}` cannot run on {target:?}: no transport for that target")]
+    Target {
+        program: String,
+        target: ExecutionTarget,
+    },
 }
 
 /// Why a process ended.
@@ -193,11 +253,14 @@ struct State {
 
 struct Shared {
     pid: u32,
+    /// Unique among every tree this process has started: tells a tree from
+    /// a later one whose root got the same pid.
+    serial: u64,
     owner: Owner,
     state: Mutex<State>,
     changed: Condvar,
     tree: platform::Tree,
-    stderr: Arc<Mutex<VecDeque<String>>>,
+    stderr: Arc<Mutex<output::Tail>>,
     waker: Option<Waker>,
 }
 
@@ -241,6 +304,60 @@ impl Shared {
     }
 }
 
+/// Serial numbers of trees ([`TreeUsage::serial`]).
+static TREE_SERIAL: AtomicU64 = AtomicU64::new(1);
+
+/// One supervised tree as the operating system reports it
+/// ([`Supervisor::usage`]). Each figure is `None` where unavailable.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TreeUsage {
+    /// The root process.
+    pub pid: u32,
+    /// Unique per tree for the life of this process.
+    pub serial: u64,
+    /// Every process in the tree (Windows: the job's process list).
+    pub members: Option<Vec<u32>>,
+    /// CPU time (user and kernel) of every process that has been in the
+    /// tree, ended ones included.
+    pub cpu_ns: Option<u64>,
+    /// Processes in the tree now.
+    pub active: Option<u32>,
+    /// Windows working set of the root: resident pages, shared ones
+    /// included.
+    pub root_working_set_kib: Option<u64>,
+    /// Windows private commit of the root: memory only it can use,
+    /// whether resident or paged out.
+    pub root_private_commit_kib: Option<u64>,
+}
+
+/// Memory of this process as Windows reports it (`None` elsewhere, and
+/// where the system refuses).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProcessMemory {
+    /// Working set: resident pages, shared ones included.
+    pub working_set_kib: Option<u64>,
+    /// Private commit: memory only this process can use, resident or not.
+    pub private_commit_kib: Option<u64>,
+}
+
+/// This process's memory (Windows, through `win32job`'s safe query of the
+/// current process). Other platforms read `/proc` or return nothing.
+pub fn current_memory() -> ProcessMemory {
+    #[cfg(windows)]
+    {
+        win32job::utils::get_process_memory_info(win32job::utils::get_current_process())
+            .map(|m| ProcessMemory {
+                working_set_kib: u64::try_from(m.working_set_size / 1024).ok(),
+                private_commit_kib: u64::try_from(m.private_usage / 1024).ok(),
+            })
+            .unwrap_or_default()
+    }
+    #[cfg(not(windows))]
+    {
+        ProcessMemory::default()
+    }
+}
+
 #[derive(Debug, Default)]
 struct Registry {
     live: HashMap<u64, Arc<Shared>>,
@@ -271,6 +388,12 @@ impl Supervisor {
             return Err(SpawnError::ShuttingDown);
         }
         let program = spec.program.display().to_string();
+        if !launchable(&spec.target) {
+            return Err(SpawnError::Target {
+                program,
+                target: spec.target,
+            });
+        }
         #[cfg(windows)]
         let resolved = {
             let path_var = spec
@@ -286,7 +409,9 @@ impl Supervisor {
         let mut command = Command::new(resolved.as_deref().unwrap_or(&spec.program));
         command.args(&spec.args).current_dir(&spec.cwd);
         command.env_clear();
-        for (name, value) in output::filtered_env(spec.env_policy, std::env::vars_os()) {
+        for (name, value) in
+            output::filtered_env(spec.env_policy, &spec.inherit_prefixes, std::env::vars_os())
+        {
             command.env(name, value);
         }
         command.envs(spec.env.iter().map(|(k, v)| (k, v)));
@@ -294,14 +419,43 @@ impl Supervisor {
             Input::Null => Stdio::null(),
             Input::Piped => Stdio::piped(),
         });
-        command.stdout(match spec.stdout {
-            OutputMode::Null => Stdio::null(),
-            OutputMode::Piped | OutputMode::Capture { .. } => Stdio::piped(),
-        });
-        command.stderr(Stdio::piped());
+        // One pipe for both streams when they are merged: the child's
+        // writes keep their order.
+        let mut merged = None;
+        if spec.stderr == ErrorMode::Merged {
+            if spec.stdout != OutputMode::Piped {
+                return Err(SpawnError::Spawn {
+                    program,
+                    source: std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "merged stderr needs piped stdout",
+                    ),
+                });
+            }
+            let (reader, writer) = std::io::pipe().map_err(|source| SpawnError::Spawn {
+                program: program.clone(),
+                source,
+            })?;
+            let copy = writer.try_clone().map_err(|source| SpawnError::Spawn {
+                program: program.clone(),
+                source,
+            })?;
+            command.stdout(copy);
+            command.stderr(writer);
+            merged = Some(reader);
+        } else {
+            command.stdout(match spec.stdout {
+                OutputMode::Null => Stdio::null(),
+                OutputMode::Piped | OutputMode::Capture { .. } => Stdio::piped(),
+            });
+            command.stderr(Stdio::piped());
+        }
         platform::prepare(&mut command);
 
+        let executable = stats::executable_name(resolved.as_deref().unwrap_or(&spec.program));
+        let started_at = Instant::now();
         let mut child = command.spawn().map_err(|source| {
+            stats::could_not_start(&spec.owner.provider, &executable, &source);
             if source.kind() == std::io::ErrorKind::NotFound {
                 SpawnError::NotFound {
                     program: program.clone(),
@@ -313,12 +467,16 @@ impl Supervisor {
                 }
             }
         })?;
+        // The parent's copies of a merged pipe's writer go now, so the
+        // reader sees the end once the child's tree is gone.
+        drop(command);
         let tree = match platform::Tree::adopt(&child) {
             Ok(tree) => tree,
             Err(err) => {
                 // Fail closed: a process we cannot own is not left running.
                 let _ = child.kill();
                 let _ = child.wait();
+                stats::could_not_start(&spec.owner.provider, &executable, &err);
                 return Err(SpawnError::Containment {
                     program,
                     message: err.to_string(),
@@ -329,9 +487,10 @@ impl Supervisor {
         let stdin = child.stdin.take();
         let mut stdout = child.stdout.take();
         let mut stderr = child.stderr.take();
-        let stderr_tail = Arc::new(Mutex::new(VecDeque::new()));
+        let stderr_tail = Arc::new(Mutex::new(output::Tail::default()));
         let shared = Arc::new(Shared {
             pid: child.id(),
+            serial: TREE_SERIAL.fetch_add(1, Ordering::Relaxed),
             owner: spec.owner.clone(),
             state: Mutex::new(State {
                 reaped: false,
@@ -376,6 +535,7 @@ impl Supervisor {
 
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         lock(&self.registry).live.insert(id, Arc::clone(&shared));
+        stats::started(&spec.owner.provider, &executable);
 
         // Watchdog: deadlines and the forced kill after a graceful stop.
         {
@@ -399,13 +559,26 @@ impl Supervisor {
                     }
                 }
                 let (stdout, stdout_truncated) = std::mem::take(&mut *lock(&capture));
-                let stderr_tail = lock(&shared.stderr).iter().cloned().collect();
+                let stderr_tail = lock(&shared.stderr).lines.iter().cloned().collect();
                 // Leave the registry before publishing the report, so anyone
                 // who has seen the report also sees the process as gone.
                 lock(&registry).live.remove(&id);
                 {
                     let mut state = lock(&shared.state);
                     let reason = state.kill_reason.unwrap_or(ExitReason::Exited);
+                    let success = status.as_ref().is_some_and(|s| s.success());
+                    let described = status
+                        .as_ref()
+                        .map_or_else(|| "unknown status".into(), platform::describe);
+                    stats::ended(
+                        &shared.owner.provider,
+                        shared.owner.operation,
+                        &executable,
+                        started_at.elapsed(),
+                        success && reason == ExitReason::Exited,
+                        &described,
+                        reason,
+                    );
                     state.report = Some(ExitReport {
                         reason,
                         code: status.as_ref().and_then(|s| s.code()),
@@ -429,6 +602,7 @@ impl Supervisor {
             stdin,
             stdout,
             stderr,
+            merged,
         })
     }
 
@@ -438,6 +612,28 @@ impl Supervisor {
             .live
             .values()
             .map(|s| (s.pid, s.owner.clone()))
+            .collect()
+    }
+
+    /// What the operating system reports for each live tree, read through
+    /// what the supervisor already holds (on Windows, each tree's job
+    /// object and root handle). Empty elsewhere: there the resource
+    /// monitor reads the process table instead.
+    pub fn usage(&self) -> Vec<TreeUsage> {
+        let live: Vec<Arc<Shared>> = lock(&self.registry).live.values().cloned().collect();
+        live.iter()
+            .filter(|s| !lock(&s.state).reaped)
+            .map(|s| {
+                #[cfg(windows)]
+                let usage = s.tree.usage();
+                #[cfg(not(windows))]
+                let usage = TreeUsage::default();
+                TreeUsage {
+                    pid: s.pid,
+                    serial: s.serial,
+                    ..usage
+                }
+            })
             .collect()
     }
 
@@ -549,6 +745,7 @@ pub struct ProcessHandle {
     stdin: Option<ChildStdin>,
     stdout: Option<ChildStdout>,
     stderr: Option<ChildStderr>,
+    merged: Option<std::io::PipeReader>,
 }
 
 impl ProcessHandle {
@@ -571,6 +768,12 @@ impl ProcessHandle {
     /// Standard error, when spawned with [`ErrorMode::Piped`].
     pub fn take_stderr(&mut self) -> Option<ChildStderr> {
         self.stderr.take()
+    }
+
+    /// Standard output and error in one stream, when spawned with
+    /// [`ErrorMode::Merged`].
+    pub fn take_merged(&mut self) -> Option<std::io::PipeReader> {
+        self.merged.take()
     }
 
     /// Kill the whole tree now. Does not wait.
@@ -602,7 +805,14 @@ impl ProcessHandle {
 
     /// Redacted stderr tail so far.
     pub fn stderr_tail(&self) -> Vec<String> {
-        lock(&self.shared.stderr).iter().cloned().collect()
+        lock(&self.shared.stderr).lines.iter().cloned().collect()
+    }
+
+    /// Redacted stderr lines after the first `seen` the process wrote, and
+    /// the new count to pass next time. Lines that already left the tail
+    /// are not returned.
+    pub fn stderr_since(&self, seen: u64) -> (Vec<String>, u64) {
+        lock(&self.shared.stderr).since(seen)
     }
 
     /// A read-only view for background threads that need to wait for the

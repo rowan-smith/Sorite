@@ -1,0 +1,23 @@
+[package]
+name = "ide-http"
+description = "The HTTP development client (Phase 3 034): .http request files, environments from registered providers with private secret values, variable resolution, redaction, and sending through the IDE's one outbound client with a same-origin redirect policy, bounded bodies and cancellation. UI-free; runs no scripts."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ide-contracts.workspace = true
+# Requests go through the one outbound client (PF-012) and its policy.
+ide-process = { workspace = true, features = ["outbound"] }
+# Environment files are JSON and JSON bodies are shown formatted; already
+# in the tree.
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

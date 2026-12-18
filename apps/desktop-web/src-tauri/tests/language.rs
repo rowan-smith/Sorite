@@ -82,6 +82,12 @@ fn session_with(files: &[(&str, &str)], setup: impl FnOnce(&Path)) -> Session {
                 command: fake_server(),
                 args: vec!["--semantic".into()],
                 settings: None,
+                inherit_env: Vec::new(),
+                runtimes: Vec::new(),
+                env: Vec::new(),
+                initialization_options: None,
+                approved: None,
+                client_commands: Vec::new(),
             }),
         )],
         ..Default::default()
@@ -684,4 +690,427 @@ fn servers_start_lazily_and_stop_when_idle_without_requests() {
     }
     assert_eq!(spawned(&s), 1, "stopped, not restarted");
     let _ = notes;
+}
+
+#[test]
+fn workspace_symbols_stream_to_the_page_and_open_where_they_are() {
+    let s = session(&[
+        ("src/main.rs", "fn main() {}\n"),
+        ("src/lib.rs", "// 😀\nfn helper() {}\nfn helper_two() {}\n"),
+    ]);
+    let (owner, g) = (&s.owner, &s.g);
+    // Nothing is running: the page is told, nothing starts.
+    owner
+        .call_blocking(g, |o| o.symbol_search("help").map(|_| ()))
+        .unwrap();
+    let reply = owner
+        .call_blocking(g, |o| Ok(o.symbol_results()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(reply.servers, 0);
+    assert!(reply.errors[0].contains("No running language server"));
+
+    let lib = owner
+        .call_deferred_blocking(g, |o, r| o.open_document("src/lib.rs", None, r))
+        .unwrap();
+    let main = owner
+        .call_deferred_blocking(g, |o, r| o.open_document("src/main.rs", None, r))
+        .unwrap();
+    // Wait for the server: a query that reaches it.
+    // Each query runs to completion before the next is sent: a new query
+    // cancels the previous one, so re-sending on a timer never finishes
+    // when the server answers slowly (as under a loaded test run).
+    let mut reply = None;
+    for _ in 0..200 {
+        let generation = owner.call_blocking(g, |o| o.symbol_search("help")).unwrap();
+        let r = loop {
+            wait_for(&s.events, "searchChanged", |e| {
+                matches!(e, Event::SearchChanged)
+            });
+            let r = owner
+                .call_blocking(g, |o| Ok(o.symbol_results()))
+                .unwrap()
+                .unwrap();
+            if r.query_generation != generation || r.pending == 0 {
+                break r;
+            }
+        };
+        if r.query_generation == generation && !r.symbols.is_empty() {
+            reply = Some(r);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let reply = reply.expect("symbols arrived");
+    let names: Vec<_> = reply.symbols.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["helper", "helper_two"]);
+    assert_eq!(reply.symbols[0].path, "src/lib.rs");
+    assert_eq!(reply.symbols[0].line, Some(1));
+    assert_eq!(reply.symbols[0].kind, "function");
+
+    // Opening goes to the symbol in the already open document.
+    let q = reply.query_generation;
+    owner
+        .call_blocking(g, move |o| o.open_symbol(q, 1))
+        .unwrap();
+    let mut target = None;
+    wait_for(&s.events, "navigate", |e| match e {
+        Event::Navigate {
+            doc,
+            line,
+            character,
+        } => {
+            target = Some((doc.clone(), *line, *character));
+            true
+        }
+        _ => false,
+    });
+    assert_eq!(target, Some((lib.doc.clone(), 2, 3)));
+    let _ = main;
+
+    // A stale list or index is refused; cancelling forgets the query.
+    assert!(
+        owner
+            .call_blocking(g, move |o| o.open_symbol(q + 1, 0))
+            .is_err()
+    );
+    assert!(
+        owner
+            .call_blocking(g, move |o| o.open_symbol(q, 9999))
+            .is_err()
+    );
+    owner
+        .call_blocking(g, |o| {
+            o.cancel_symbol_search();
+            Ok(())
+        })
+        .unwrap();
+    assert!(
+        owner
+            .call_blocking(g, |o| Ok(o.symbol_results()))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn outline_and_occurrences_reach_the_page_in_utf16() {
+    let main = "// 😀\nmod tools {\n    fn helper() {}\n}\nfn main() {\n    let x = 1;\n    x = x + 2;\n}\n";
+    let s = session(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"p\"\nversion = \"0.1.0\"\n",
+        ),
+        ("src/main.rs", main),
+    ]);
+    let (owner, g) = (&s.owner, &s.g);
+    let opened = owner
+        .call_deferred_blocking(g, |o, r| o.open_document("src/main.rs", None, r))
+        .unwrap();
+    let (doc, revision) = (opened.doc.clone(), opened.state.revision.clone());
+    // Wait until the server answers (it starts lazily).
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if request(&s, &doc, &revision, WireSemanticRequest::Outline) == SemanticReply::Requested {
+            let st = state_until(&s, &doc, "outline", |st| st.outline_revision.is_some());
+            assert_eq!(st.outline_revision.as_deref(), Some(revision.as_str()));
+            break;
+        }
+        assert!(Instant::now() < deadline, "server never answered");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let d = doc.clone();
+    let outline = owner
+        .call_blocking(g, move |o| o.semantic_outline(&d))
+        .unwrap()
+        .expect("outline");
+    let utf16 = |byte: usize| main[..byte].encode_utf16().count();
+    let names: Vec<(&str, usize, usize)> = outline
+        .entries
+        .iter()
+        .map(|e| (e.name.as_str(), e.depth, e.name_at))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("tools", 0, utf16(main.find("tools").unwrap())),
+            ("helper", 1, utf16(main.find("helper").unwrap())),
+            ("main", 0, utf16(main.find("main").unwrap())),
+        ]
+    );
+
+    let at_x = utf16(main.find("x = x").unwrap());
+    assert_eq!(
+        request(
+            &s,
+            &doc,
+            &revision,
+            WireSemanticRequest::Occurrences { at: at_x }
+        ),
+        SemanticReply::Requested
+    );
+    let st = state_until(&s, &doc, "occurrences", |st| !st.occurrences.is_empty());
+    let found: Vec<(usize, bool)> = st.occurrences.iter().map(|o| (o.from, o.write)).collect();
+    let x1 = utf16(main.find("x = 1").unwrap());
+    assert_eq!(found, [(x1, true), (at_x, true), (at_x + 4, false)]);
+
+    // Folding ranges and inlay hints (UTF-16 after the emoji line).
+    assert_eq!(
+        request(&s, &doc, &revision, WireSemanticRequest::Folds),
+        SemanticReply::Requested
+    );
+    let len = main.encode_utf16().count();
+    assert_eq!(
+        request(
+            &s,
+            &doc,
+            &revision,
+            WireSemanticRequest::InlayHints { from: 0, to: len }
+        ),
+        SemanticReply::Requested
+    );
+    let st = state_until(&s, &doc, "folds and hints", |st| {
+        st.folds.is_some() && !st.hints.is_empty()
+    });
+    let folds: Vec<(u32, u32)> = st
+        .folds
+        .unwrap()
+        .iter()
+        .map(|f| (f.start_line, f.end_line))
+        .collect();
+    assert_eq!(folds, [(1, 3), (4, 7)]);
+    assert_eq!(st.hints_range, Some((0, len)));
+    assert_eq!(st.hints.len(), 1);
+    assert_eq!(st.hints[0].at, utf16(main.find("x = 1").unwrap() + 1));
+    assert_eq!(st.hints[0].label, ": i32");
+    let (d, r) = (doc.clone(), revision.clone());
+    let backwards = owner.call_blocking(g, move |o| {
+        o.semantic_request(&d, &r, &WireSemanticRequest::InlayHints { from: 9, to: 2 })
+    });
+    assert!(backwards.is_err(), "a reversed range is refused");
+
+    // Semantic tokens, as UTF-16 document offsets for the asked lines.
+    assert_eq!(
+        request(&s, &doc, &revision, WireSemanticRequest::SemanticTokens),
+        SemanticReply::Requested
+    );
+    state_until(&s, &doc, "tokens", |st| st.tokens_revision.is_some());
+    let d = doc.clone();
+    let tokens = owner
+        .call_blocking(g, move |o| o.semantic_tokens(&d, 4, 6))
+        .unwrap()
+        .expect("tokens");
+    let named: Vec<(usize, u32, &str)> = tokens
+        .data
+        .chunks(4)
+        .map(|t| (t[0] as usize, t[1], tokens.types[t[2] as usize].as_str()))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            (utf16(main.find("fn main").unwrap()), 2, "keyword"),
+            (utf16(main.find("main").unwrap()), 4, "function"),
+            (utf16(main.find("let").unwrap()), 3, "keyword"),
+            (utf16(main.find("x = 1").unwrap()), 1, "variable"),
+        ]
+    );
+    let d = doc.clone();
+    assert!(
+        owner
+            .call_blocking(g, move |o| o.semantic_tokens(&d, 5, 4))
+            .is_err()
+    );
+
+    // Code lenses: resolved titles reach the page; a server command is refused.
+    assert_eq!(
+        request(&s, &doc, &revision, WireSemanticRequest::CodeLenses),
+        SemanticReply::Requested
+    );
+    let st = state_until(&s, &doc, "lenses", |st| {
+        st.lenses.as_ref().is_some_and(|l| l.len() == 3)
+    });
+    let lenses = st.lenses.unwrap();
+    let run = lenses.iter().find(|l| l.title == "Run").expect("run lens");
+    assert!(!run.runnable);
+    assert_eq!(run.at, utf16(main.find("fn main").unwrap()));
+    assert!(
+        lenses
+            .iter()
+            .any(|l| l.title == "0 references" && l.runnable)
+    );
+    let (d, index) = (doc.clone(), run.index);
+    let refused = owner.call_blocking(g, move |o| {
+        o.semantic_action(&d, &WireSemanticAction::RunLens { index })
+    });
+    assert!(
+        matches!(
+            refused,
+            Err(sorite_session_host::protocol::BridgeError::Refused(_))
+        ),
+        "{refused:?}"
+    );
+
+    // Typing makes all of it out of date.
+    let revision = sync(&s, &doc, &revision, vec![typed(0, " ", 1)]);
+    let st = state_until(&s, &doc, "cleared", |st| {
+        st.outline_revision.is_none()
+            && st.occurrences.is_empty()
+            && st.folds.is_none()
+            && st.hints.is_empty()
+            && st.tokens_revision.is_none()
+    });
+    assert_eq!(st.revision, revision);
+    let d = doc.clone();
+    assert!(
+        owner
+            .call_blocking(g, move |o| o.semantic_outline(&d))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn templates_expand_in_utf16_with_linked_stops_and_refuse_stale_text() {
+    let main = "// é😀\nfn main() {\n    fori\n}\n";
+    let s = session_with(&[("src/main.rs", main)], |config| {
+        fs::create_dir_all(config).unwrap();
+        fs::write(
+            config.join("settings.toml"),
+            "[[template]]\nprefix = \"fori\"\nbody = \"for ${1:i} in 0..${2:n} { $1 }$0\"\n",
+        )
+        .unwrap();
+    });
+    let (owner, g) = (&s.owner, &s.g);
+    let opened = owner
+        .call_deferred_blocking(g, |o, r| o.open_document("src/main.rs", None, r))
+        .unwrap();
+    let (doc, revision) = (opened.doc.clone(), opened.state.revision.clone());
+    let d = doc.clone();
+    let templates = owner
+        .call_blocking(g, move |o| o.semantic_templates(&d))
+        .unwrap();
+    assert_eq!(templates[0].prefix, "fori");
+    assert!(!templates[0].surround);
+    assert!(templates.iter().any(|t| t.surround), "built-in surrounds");
+
+    let utf16 = |text: &str, byte: usize| text[..byte].encode_utf16().count();
+    let from = utf16(main, main.find("fori").unwrap());
+    let expand = |revision: String| {
+        let d = doc.clone();
+        owner.call_blocking(g, move |o| {
+            o.semantic_action(
+                &d,
+                &WireSemanticAction::ExpandTemplate {
+                    index: 0,
+                    revision,
+                    from,
+                    to: from + 4,
+                },
+            )
+        })
+    };
+    assert!(expand("999".into()).is_err(), "a stale revision is refused");
+    expand(revision).unwrap();
+    // The page learns of the core's edit at once.
+    wait_for(
+        &s.events,
+        "documentChanged",
+        |e| matches!(e, Event::DocumentChanged { doc: d, .. } if *d == doc),
+    );
+    let d = doc.clone();
+    let snapshot = owner
+        .call_blocking(g, move |o| o.document_snapshot(&d))
+        .unwrap();
+    let after = snapshot.text.clone();
+    assert!(after.contains("    for i in 0..n { i }\n"), "{after}");
+    let d = doc.clone();
+    let st = owner
+        .call_blocking(g, move |o| o.semantic_state(&d))
+        .unwrap();
+    let i = utf16(&after, after.find("for i").unwrap() + 4);
+    let linked = utf16(&after, after.find("{ i }").unwrap() + 2);
+    let n = utf16(&after, after.find("..n").unwrap() + 2);
+    let end = utf16(&after, after.find("{ i }").unwrap() + 5);
+    assert_eq!(
+        st.snippet,
+        Some(vec![
+            vec![(i, i + 1), (linked, linked + 1)],
+            vec![(n, n + 1)],
+            vec![(end, end)],
+        ])
+    );
+    let d = doc.clone();
+    let state = owner
+        .call_blocking(g, move |o| o.document_state(&d))
+        .unwrap();
+    assert_eq!(state.selection, (i, i + 1));
+    assert_eq!(state.secondary, vec![(linked, linked + 1)]);
+}
+
+#[test]
+fn markdown_preview_is_inert_and_links_open_inside_the_workspace() {
+    let s = session(&[
+        (
+            "README.md",
+            "# Top\n\nSee [guide](guide.md#usage) and [web](https://example.com).\n\n<script>x()</script>\n",
+        ),
+        ("guide.md", "# Guide\n\n## Usage\n"),
+        ("src/main.rs", "fn main() {}\n"),
+    ]);
+    let (owner, g) = (&s.owner, &s.g);
+    let readme = owner
+        .call_deferred_blocking(g, |o, r| o.open_document("README.md", None, r))
+        .unwrap();
+    let doc = readme.doc.clone();
+    let d = doc.clone();
+    let preview = owner
+        .call_blocking(g, move |o| o.markdown_preview(&d))
+        .unwrap()
+        .expect("markdown");
+    assert_eq!(preview.revision, readme.state.revision);
+    assert!(
+        preview
+            .html
+            .contains("<h1 data-src=\"0\" id=\"top\">Top</h1>"),
+        "{}",
+        preview.html
+    );
+    assert!(preview.html.contains("data-href=\"guide.md#usage\""));
+    assert!(!preview.html.contains("<script"));
+    // Not Markdown: no preview.
+    let rust = owner
+        .call_deferred_blocking(g, |o, r| o.open_document("src/main.rs", None, r))
+        .unwrap();
+    let r = rust.doc.clone();
+    assert!(
+        owner
+            .call_blocking(g, move |o| o.markdown_preview(&r))
+            .unwrap()
+            .is_none()
+    );
+    // Web links and paths leaving the workspace are refused.
+    for dest in ["https://example.com", "../../outside.md"] {
+        let d = doc.clone();
+        let err = owner
+            .call_blocking(g, move |o| o.markdown_follow_link(&d, dest))
+            .unwrap_err();
+        assert!(
+            matches!(err, sorite_web::protocol::BridgeError::Refused(_)),
+            "{dest}: {err:?}"
+        );
+    }
+    // A local link opens the file at the heading.
+    let d = doc.clone();
+    owner
+        .call_blocking(g, move |o| o.markdown_follow_link(&d, "guide.md#usage"))
+        .unwrap();
+    let mut target = None;
+    wait_for(&s.events, "navigate", |e| match e {
+        Event::Navigate { doc, line, .. } if *doc != readme.doc => {
+            target = Some(*line);
+            true
+        }
+        _ => false,
+    });
+    assert_eq!(target, Some(2));
 }

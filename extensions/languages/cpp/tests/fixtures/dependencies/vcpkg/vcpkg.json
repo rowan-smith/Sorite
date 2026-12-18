@@ -1,0 +1,15 @@
+{
+  "name": "shop",
+  "version": "1.0.0",
+  "dependencies": [
+    "fmt",
+    { "name": "spdlog" },
+    { "name": "vcpkg-cmake", "host": true }
+  ],
+  "features": {
+    "tests": {
+      "description": "Build the tests",
+      "dependencies": ["gtest"]
+    }
+  }
+}

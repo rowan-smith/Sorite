@@ -1,15 +1,20 @@
 //! Find and replace in a document, workspace text search and the file list
 //! behind quick open.
 //!
-//! Workspace search walks the folder on the background pool with the
-//! explorer's exclusions, never follows links, skips binary and oversized
-//! files, stops at fixed limits and can be cancelled. Nothing is indexed;
-//! each search reads the files again.
+//! Workspace search walks the folders on the background pool with the
+//! shared ignore service ([`crate::exclusions`]), never follows links,
+//! skips binary and oversized files, stops at fixed limits and can be
+//! cancelled. Documents with unsaved changes are searched as edited, not as
+//! saved. Hits stream to [`Ide::search_partial`] while the walk runs.
+//! Nothing is indexed; each search reads the files again (a persistent
+//! index is not justified yet: see the search page in the docs).
 
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use regex::{Regex, RegexBuilder};
 
@@ -28,6 +33,144 @@ pub struct SearchQuery {
     pub regex: bool,
     pub case_sensitive: bool,
     pub whole_word: bool,
+    /// Which files a workspace search visits.
+    pub scope: SearchScope,
+}
+
+/// Files to include or exclude by glob, and whether ignored files count.
+///
+/// A pattern without `/` matches a file or folder name anywhere
+/// (`*.rs`, `target`); one with `/` matches the path from its root
+/// (`src/**/*.rs`), or with several roots from the root's label
+/// (`app/src/**`). `*` stops at `/`; `**` crosses folders.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SearchScope {
+    /// When not empty, only files matching one of these.
+    pub include: Vec<String>,
+    /// Files and folders matching one of these are skipped.
+    pub exclude: Vec<String>,
+    /// Search files that Git ignores too (indexing exclusions such as
+    /// `node_modules` still apply).
+    pub include_ignored: bool,
+}
+
+/// Patterns per list, and bytes per pattern.
+pub const MAX_SCOPE_PATTERNS: usize = 64;
+pub const MAX_SCOPE_PATTERN_BYTES: usize = 1024;
+
+/// A compiled [`SearchScope`].
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ScopeFilter {
+    include: Option<globset::GlobSet>,
+    exclude: Option<globset::GlobSet>,
+}
+
+impl ScopeFilter {
+    pub(crate) fn compile(scope: &SearchScope) -> Result<Self, String> {
+        let set = |patterns: &[String], what: &str| -> Result<Option<globset::GlobSet>, String> {
+            let patterns: Vec<&str> = patterns
+                .iter()
+                .map(|p| p.trim())
+                .filter(|p| !p.is_empty())
+                .collect();
+            if patterns.is_empty() {
+                return Ok(None);
+            }
+            if patterns.len() > MAX_SCOPE_PATTERNS {
+                return Err(format!("at most {MAX_SCOPE_PATTERNS} {what} patterns"));
+            }
+            let mut builder = globset::GlobSetBuilder::new();
+            for pattern in patterns {
+                if pattern.len() > MAX_SCOPE_PATTERN_BYTES {
+                    return Err(format!("{what} pattern too long"));
+                }
+                let pattern = pattern.trim_start_matches("./").trim_start_matches('/');
+                let forms = if pattern.contains('/') {
+                    vec![pattern.to_owned(), format!("{pattern}/**")]
+                } else {
+                    vec![format!("**/{pattern}"), format!("**/{pattern}/**")]
+                };
+                for form in forms {
+                    let glob = globset::GlobBuilder::new(&form)
+                        .literal_separator(true)
+                        .build()
+                        .map_err(|e| format!("{what} pattern `{pattern}`: {}", e.kind()))?;
+                    builder.add(glob);
+                }
+            }
+            builder.build().map(Some).map_err(|e| e.to_string())
+        };
+        Ok(Self {
+            include: set(&scope.include, "include")?,
+            exclude: set(&scope.exclude, "exclude")?,
+        })
+    }
+
+    /// Whether a folder may hold files to search (`relative` from its
+    /// root; `labelled` with the root's label in front).
+    fn enters(&self, relative: &str, labelled: Option<&str>) -> bool {
+        let hit = |set: &globset::GlobSet| {
+            set.is_match(relative) || labelled.is_some_and(|l| set.is_match(l))
+        };
+        !self.exclude.as_ref().is_some_and(hit)
+    }
+
+    fn accepts(&self, relative: &str, labelled: Option<&str>) -> bool {
+        let hit = |set: &globset::GlobSet| {
+            set.is_match(relative) || labelled.is_some_and(|l| set.is_match(l))
+        };
+        !self.exclude.as_ref().is_some_and(hit) && self.include.as_ref().is_none_or(hit)
+    }
+}
+
+/// Hits found so far by the running search, for streaming display.
+pub(crate) struct SearchProgress {
+    hits: Mutex<Vec<SearchHit>>,
+    files: AtomicUsize,
+    last_wake: Mutex<Option<Instant>>,
+    waker: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl std::fmt::Debug for SearchProgress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SearchProgress")
+            .field("files", &self.files)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The owner is woken at most this often for new partial hits.
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
+
+impl SearchProgress {
+    fn new(waker: Arc<dyn Fn() + Send + Sync>) -> Self {
+        Self {
+            hits: Mutex::new(Vec::new()),
+            files: AtomicUsize::new(0),
+            last_wake: Mutex::new(None),
+            waker,
+        }
+    }
+
+    fn publish(&self, hits: &[SearchHit], files: usize) {
+        self.files.store(files, Ordering::Relaxed);
+        if !hits.is_empty() {
+            self.hits
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .extend_from_slice(hits);
+        }
+        let mut last = self.last_wake.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_none_or(|t| t.elapsed() >= PROGRESS_INTERVAL) {
+            *last = Some(Instant::now());
+            drop(last);
+            (self.waker)();
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.hits.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
 }
 
 impl SearchQuery {
@@ -122,10 +265,22 @@ pub enum SearchState {
 
 #[derive(Debug)]
 pub struct SearchJob {
-    root: PathBuf,
+    /// Every root; each file is visited once, through the root that owns
+    /// it (nested roots are skipped while walking their parent).
+    roots: Vec<PathBuf>,
     /// `None` lists file paths only (quick open).
     regex: Option<Regex>,
-    excluded: std::collections::BTreeSet<String>,
+    /// The shared ignore service and this walk's policy.
+    exclusions: crate::exclusions::Exclusions,
+    consumer: crate::exclusions::Consumer,
+    /// Root labels, in the order of `roots` (for labelled scope patterns).
+    labels: Vec<String>,
+    scope: ScopeFilter,
+    /// Documents with unsaved changes: searched as edited.
+    open: HashMap<PathBuf, ide_text::Rope>,
+    /// Open documents the walk reached.
+    visited: Mutex<HashSet<PathBuf>>,
+    progress: Option<Arc<SearchProgress>>,
     limits: SearchLimits,
     cancel: Arc<AtomicBool>,
 }
@@ -138,16 +293,75 @@ pub enum SearchOutput {
 
 impl SearchJob {
     pub(crate) fn run(&self) -> SearchOutput {
+        let mut output = self.walk();
+        if let SearchOutput::Text(results) = &mut output {
+            self.search_unvisited_documents(results);
+        }
+        output
+    }
+
+    /// Documents with unsaved changes that the walk did not reach (a new
+    /// file not saved yet): searched if their root and scope allow.
+    fn search_unvisited_documents(&self, results: &mut SearchResults) {
+        let Some(regex) = &self.regex else {
+            return;
+        };
+        let visited = self.visited.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pending: Vec<_> = self
+            .open
+            .iter()
+            .filter(|(path, _)| !visited.contains(*path))
+            .collect();
+        pending.sort_by(|a, b| a.0.cmp(b.0));
+        drop(visited);
+        for (path, rope) in pending {
+            if results.cancelled || results.hits.len() >= self.limits.max_matches {
+                return;
+            }
+            let Some((index, root)) = self.owner_of(path) else {
+                continue;
+            };
+            if !self.exclusions.visits(self.consumer, path, false)
+                || !self.in_scope(index, root, path, false)
+            {
+                continue;
+            }
+            let before = results.hits.len();
+            let text = rope.to_string();
+            self.search_text(path, &text, regex, results);
+            results.files_searched += 1;
+            if let Some(progress) = &self.progress {
+                progress.publish(&results.hits[before..], results.files_searched);
+            }
+        }
+    }
+
+    /// The root (index and path) that owns `path`: the deepest one.
+    fn owner_of(&self, path: &Path) -> Option<(usize, &PathBuf)> {
+        self.roots
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| path.starts_with(r))
+            .max_by_key(|(_, r)| r.components().count())
+    }
+
+    /// Whether the scope admits a path of root `index`.
+    fn in_scope(&self, index: usize, root: &Path, path: &Path, dir: bool) -> bool {
+        let relative = slash(path.strip_prefix(root).unwrap_or(path));
+        let labelled = (self.labels.len() > 1)
+            .then(|| self.labels.get(index).map(|l| format!("{l}/{relative}")))
+            .flatten();
+        if dir {
+            self.scope.enters(&relative, labelled.as_deref())
+        } else {
+            self.scope.accepts(&relative, labelled.as_deref())
+        }
+    }
+
+    fn walk(&self) -> SearchOutput {
         let mut results = SearchResults::default();
         let mut files = Vec::new();
         let cancelled = || self.cancel.load(Ordering::Relaxed);
-        let reader = match WorkspaceFs::open(&self.root) {
-            Ok(reader) => reader,
-            Err(err) => {
-                results.truncated = Some(format!("the folder cannot be read: {err}"));
-                return self.output(files, results);
-            }
-        };
         let budget = WalkBudget {
             // Entries of any kind, so a folder with millions of entries and
             // few files still stops.
@@ -158,69 +372,126 @@ impl SearchJob {
         let mut seen_files = 0usize;
         let mut bytes_read = 0u64;
         let mut limit_reason = None;
-        let stop = reader.walk(
-            &RelPath::default(),
-            &budget,
-            &cancelled,
-            &mut |rel, kind| {
-                let name = rel
-                    .file_name()
-                    .map(|n| n.to_string_lossy())
-                    .unwrap_or_default();
-                if kind == EntryKind::Dir {
-                    return if self.excluded.contains(name.as_ref()) {
-                        Visit::Skip
-                    } else {
-                        Visit::Continue
-                    };
+        for (index, root) in self.roots.iter().enumerate() {
+            // Roots inside this one are walked as themselves.
+            let nested: Vec<&PathBuf> = self
+                .roots
+                .iter()
+                .filter(|r| *r != root && r.starts_with(root))
+                .collect();
+            let reader = match WorkspaceFs::open(root) {
+                Ok(reader) => reader,
+                Err(err) => {
+                    results.truncated = Some(format!("the folder cannot be read: {err}"));
+                    continue;
                 }
-                seen_files += 1;
-                if seen_files > self.limits.max_files {
-                    limit_reason = Some(format!("stopped after {} files", self.limits.max_files));
-                    return Visit::Stop;
-                }
-                match &self.regex {
-                    None => files.push(reader.join(rel)),
-                    Some(regex) => {
-                        if bytes_read >= self.limits.max_total_bytes {
-                            limit_reason = Some(format!(
-                                "stopped after reading {} MiB",
-                                self.limits.max_total_bytes / (1024 * 1024)
-                            ));
-                            return Visit::Stop;
-                        }
-                        let left = self.limits.max_total_bytes - bytes_read;
-                        if self.search_file(
-                            &reader,
-                            rel,
-                            regex,
-                            left,
-                            &mut bytes_read,
-                            &mut results,
-                        ) {
-                            if !results.cancelled {
-                                limit_reason = Some(format!(
-                                    "stopped after {} matches",
-                                    self.limits.max_matches
-                                ));
+            };
+            let stop = reader.walk(
+                &RelPath::default(),
+                &budget,
+                &cancelled,
+                &mut |rel, kind| {
+                    let name = rel
+                        .file_name()
+                        .map(|n| n.to_string_lossy())
+                        .unwrap_or_default();
+                    let path = reader.join(rel);
+                    if kind == EntryKind::Dir {
+                        return if self.exclusions.is_excluded_name(name.as_ref())
+                            || (!nested.is_empty() && nested.contains(&&path))
+                            || !self.exclusions.visits(self.consumer, &path, true)
+                            || !self.in_scope(index, root, &path, true)
+                        {
+                            Visit::Skip
+                        } else {
+                            Visit::Continue
+                        };
+                    }
+                    if !self.exclusions.visits(self.consumer, &path, false)
+                        || !self.in_scope(index, root, &path, false)
+                    {
+                        return Visit::Continue;
+                    }
+                    seen_files += 1;
+                    if seen_files > self.limits.max_files {
+                        limit_reason =
+                            Some(format!("stopped after {} files", self.limits.max_files));
+                        return Visit::Stop;
+                    }
+                    match &self.regex {
+                        None => files.push(reader.join(rel)),
+                        Some(regex) => {
+                            if let Some(rope) = self.open.get(&path) {
+                                // Searched as edited.
+                                self.visited
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .insert(path.clone());
+                                let before = results.hits.len();
+                                let full =
+                                    self.search_text(&path, &rope.to_string(), regex, &mut results);
+                                if let Some(progress) = &self.progress {
+                                    progress.publish(&results.hits[before..], seen_files);
+                                }
+                                if full {
+                                    if !results.cancelled {
+                                        limit_reason = Some(format!(
+                                            "stopped after {} matches",
+                                            self.limits.max_matches
+                                        ));
+                                    }
+                                    return Visit::Stop;
+                                }
+                                return Visit::Continue;
                             }
-                            return Visit::Stop;
+                            if bytes_read >= self.limits.max_total_bytes {
+                                limit_reason = Some(format!(
+                                    "stopped after reading {} MiB",
+                                    self.limits.max_total_bytes / (1024 * 1024)
+                                ));
+                                return Visit::Stop;
+                            }
+                            let left = self.limits.max_total_bytes - bytes_read;
+                            let before = results.hits.len();
+                            let full = self.search_file(
+                                &reader,
+                                rel,
+                                regex,
+                                left,
+                                &mut bytes_read,
+                                &mut results,
+                            );
+                            if let Some(progress) = &self.progress {
+                                progress.publish(&results.hits[before..], seen_files);
+                            }
+                            if full {
+                                if !results.cancelled {
+                                    limit_reason = Some(format!(
+                                        "stopped after {} matches",
+                                        self.limits.max_matches
+                                    ));
+                                }
+                                return Visit::Stop;
+                            }
                         }
                     }
+                    Visit::Continue
+                },
+            );
+            match stop {
+                Ok(Some(WalkStop::Cancelled)) => results.cancelled = true,
+                Ok(Some(WalkStop::Depth)) => {
+                    results.truncated = Some("folders nested too deeply were skipped".into());
                 }
-                Visit::Continue
-            },
-        );
-        match stop {
-            Ok(Some(WalkStop::Cancelled)) => results.cancelled = true,
-            Ok(Some(WalkStop::Depth)) => {
-                results.truncated = Some("folders nested too deeply were skipped".into());
+                Ok(Some(WalkStop::Entries | WalkStop::DirEntries)) => {
+                    results.truncated = Some("stopped after visiting too many entries".into());
+                }
+                Ok(Some(WalkStop::Visitor) | None) => {}
+                Err(err) => results.truncated = Some(format!("the folder cannot be read: {err}")),
             }
-            Ok(Some(WalkStop::Entries | WalkStop::DirEntries)) => {
-                results.truncated = Some("stopped after visiting too many entries".into());
+            if results.cancelled || limit_reason.is_some() {
+                break;
             }
-            Ok(Some(WalkStop::Visitor) | None) => {}
-            Err(err) => results.truncated = Some(format!("the folder cannot be read: {err}")),
         }
         if limit_reason.is_some() {
             results.truncated = limit_reason;
@@ -267,7 +538,22 @@ impl SearchJob {
         let Ok(text) = std::str::from_utf8(&bytes) else {
             return false;
         };
-        let path = reader.join(rel);
+        self.search_text(&reader.join(rel), text, regex, results)
+    }
+
+    /// Search text (of a file or an edited document); `true` when the
+    /// match limit is reached or the search was cancelled.
+    fn search_text(
+        &self,
+        path: &Path,
+        text: &str,
+        regex: &Regex,
+        results: &mut SearchResults,
+    ) -> bool {
+        let cancelled = || self.cancel.load(Ordering::Relaxed);
+        if text.len() as u64 > self.limits.max_file_bytes {
+            return false;
+        }
         for (line_no, line) in text.lines().enumerate() {
             // Checked on every line, matching or not.
             if line_no % 256 == 0 && cancelled() {
@@ -282,7 +568,7 @@ impl SearchJob {
                 let start = line[..m.start()].chars().count();
                 let len = m.as_str().chars().count();
                 results.hits.push(SearchHit {
-                    path: path.clone(),
+                    path: path.to_path_buf(),
                     line: line_no,
                     columns: start..start + len,
                     preview: line.chars().take(400).collect(),
@@ -453,7 +739,7 @@ impl Ide {
         Ok(count)
     }
 
-    fn replace_ranges(
+    pub(crate) fn replace_ranges(
         &mut self,
         id: DocumentId,
         edits: Vec<(Range<usize>, String)>,
@@ -465,6 +751,7 @@ impl Ide {
             source: ProposalSource::User,
             explanation: String::new(),
             evidence: Vec::new(),
+            resources: Vec::new(),
             changes: vec![FileChange {
                 target: ChangeTarget::Document {
                     id,
@@ -544,6 +831,7 @@ impl Ide {
                 changes.len()
             ),
             evidence: Vec::new(),
+            resources: Vec::new(),
             changes,
         })
     }
@@ -556,15 +844,18 @@ impl Ide {
         limits: SearchLimits,
     ) -> Result<(), String> {
         let regex = query.compile()?;
-        self.start_walk(Some(regex), limits)
+        let scope = ScopeFilter::compile(&query.scope)?;
+        self.start_walk(Some(regex), &query.scope, scope, limits)
             .map_err(|e| e.to_string())
     }
 
     /// Stop the running search; its partial results are dropped.
     pub fn cancel_search(&mut self) {
+        self.mark(crate::invalidations::Invalidation::Search);
         if let Some(cancel) = self.search.cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }
+        self.search.progress = None;
         if self.search.state == SearchState::Running {
             self.search.state = SearchState::Idle;
         }
@@ -574,14 +865,59 @@ impl Ide {
         &self.search.state
     }
 
+    /// While a search runs: the hits found so far and the files searched.
+    pub fn search_partial(&self) -> Option<(Vec<SearchHit>, usize)> {
+        if self.search.state != SearchState::Running {
+            return None;
+        }
+        let progress = self.search.progress.as_ref()?;
+        let hits = progress
+            .hits
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        Some((hits, progress.files.load(Ordering::Relaxed)))
+    }
+
+    /// While a search runs: how many hits and files so far (cheap).
+    pub fn search_partial_count(&self) -> Option<(usize, usize)> {
+        if self.search.state != SearchState::Running {
+            return None;
+        }
+        let progress = self.search.progress.as_ref()?;
+        Some((progress.len(), progress.files.load(Ordering::Relaxed)))
+    }
+
+    /// New partial hits since the last call (from [`Ide::poll`]).
+    pub(super) fn search_progressed(&mut self) -> bool {
+        let Some(progress) = &self.search.progress else {
+            return false;
+        };
+        if self.search.state != SearchState::Running {
+            return false;
+        }
+        let len = progress.len();
+        let changed = len != self.search.progress_seen;
+        self.search.progress_seen = len;
+        if changed {
+            self.mark(crate::invalidations::Invalidation::Search);
+        }
+        changed
+    }
+
     /// Start listing the folder's files for quick open (cached until the
     /// folder changes).
     pub fn request_file_list(&mut self) -> Result<(), Busy> {
-        if self.search.files.is_some() || self.search.listing {
+        if (self.search.files.is_some() && !self.search.files_stale) || self.search.listing {
             return Ok(());
         }
         self.search.listing = true;
-        let result = self.start_walk(None, SearchLimits::default());
+        let result = self.start_walk(
+            None,
+            &SearchScope::default(),
+            ScopeFilter::default(),
+            SearchLimits::default(),
+        );
         if result.is_err() {
             self.search.listing = false;
         }
@@ -594,23 +930,43 @@ impl Ide {
         self.search.files.is_some()
     }
 
+    /// The listed files of the open folders (exclusions honoured); empty
+    /// until [`Ide::request_file_list`] has brought them.
+    pub(crate) fn listed_files(&self) -> &[PathBuf] {
+        self.search.files.as_deref().unwrap_or_default()
+    }
+
     /// Files matching a quick-open query, best first. Empty until the list
     /// requested with [`Ide::request_file_list`] has arrived.
     pub fn quick_open(&self, query: &str, limit: usize) -> Vec<PathBuf> {
         let Some(files) = &self.search.files else {
             return Vec::new();
         };
-        let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
+        // Shown (and scored) as the path inside its root, prefixed with the
+        // root's label when several roots are open. Scored with '/' between
+        // components on every platform, and a '\\' typed on Windows counts
+        // as '/', so "src/util.rs" finds `src\\util.rs` there too.
+        let multi = self.roots().len() > 1;
+        let query = if cfg!(windows) {
+            query.replace('\\', "/")
+        } else {
+            query.to_owned()
+        };
         let mut scored: Vec<(i64, &PathBuf)> = files
             .iter()
             .filter_map(|p| {
-                let shown = root
-                    .as_ref()
-                    .and_then(|r| p.strip_prefix(r).ok())
-                    .unwrap_or(p)
-                    .to_string_lossy()
-                    .into_owned();
-                fuzzy_score(query, &shown).map(|s| (s, p))
+                let shown = match self.owner_root(p) {
+                    Some(r) => {
+                        let rel = slash(p.strip_prefix(r.root()).unwrap_or(p));
+                        if multi {
+                            format!("{}/{rel}", r.label())
+                        } else {
+                            rel
+                        }
+                    }
+                    None => p.to_string_lossy().into_owned(),
+                };
+                fuzzy_score(&query, &shown).map(|s| (s, p))
             })
             .collect();
         scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
@@ -621,10 +977,30 @@ impl Ide {
             .collect()
     }
 
-    /// Forget cached files (after file operations or a folder change).
+    /// Whether the folder changed since the quick-open list was made (it
+    /// is still served; [`Ide::request_file_list`] lists again).
+    pub fn file_list_stale(&self) -> bool {
+        self.search.files_stale
+    }
+
+    /// Forget cached files (a different set of folders).
     pub(super) fn invalidate_file_list(&mut self) {
+        self.mark(crate::invalidations::Invalidation::Search);
         self.search.files = None;
+        self.search.files_stale = false;
+        self.search.relist = false;
         self.search.listing = false;
+    }
+
+    /// Files were created, renamed or deleted: keep serving the current
+    /// list, marked stale, until a new listing replaces it.
+    pub(super) fn refresh_file_list(&mut self) {
+        if self.search.listing {
+            self.search.relist = true;
+        } else if self.search.files.is_some() && !self.search.files_stale {
+            self.search.files_stale = true;
+            self.mark(crate::invalidations::Invalidation::Search);
+        }
     }
 
     /// Put the caret at a one-based line (and column), clamped to the
@@ -643,16 +1019,45 @@ impl Ide {
         self.set_selection(id, ide_text::Selection::caret(offset));
     }
 
-    fn start_walk(&mut self, regex: Option<Regex>, limits: SearchLimits) -> Result<(), Busy> {
-        let Some(workspace) = &self.workspace else {
+    fn start_walk(
+        &mut self,
+        regex: Option<Regex>,
+        query: &SearchScope,
+        scope: ScopeFilter,
+        limits: SearchLimits,
+    ) -> Result<(), Busy> {
+        if self.roots().is_empty() {
             return Ok(());
-        };
+        }
         let text = regex.is_some();
         let cancel = Arc::new(AtomicBool::new(false));
+        let progress = text.then(|| Arc::new(SearchProgress::new(Arc::clone(&self.waker))));
+        // Rope snapshots share structure with the live documents.
+        let open = if text {
+            self.documents
+                .values()
+                .filter(|d| d.is_dirty())
+                .map(|d| (d.path.clone(), d.text.rope().clone()))
+                .collect()
+        } else {
+            HashMap::new()
+        };
         let job = SearchJob {
-            root: workspace.root().to_path_buf(),
+            roots: self
+                .roots()
+                .iter()
+                .map(|r| r.root().to_path_buf())
+                .collect(),
             regex,
-            excluded: workspace.tree.excluded().clone(),
+            exclusions: self.exclusions.clone(),
+            consumer: crate::exclusions::Consumer::Search {
+                include_ignored: query.include_ignored,
+            },
+            labels: self.roots().iter().map(|r| r.label().to_owned()).collect(),
+            scope,
+            open,
+            visited: Mutex::new(HashSet::new()),
+            progress: progress.clone(),
             limits,
             cancel: Arc::clone(&cancel),
         };
@@ -660,7 +1065,10 @@ impl Ide {
         let generation = text.then(|| {
             self.cancel_search();
             self.search.cancel = Some(cancel);
+            self.search.progress = progress;
+            self.search.progress_seen = 0;
             self.search.state = SearchState::Running;
+            self.mark(crate::invalidations::Invalidation::Search);
             self.search.generation += 1;
             self.search.generation
         });
@@ -689,15 +1097,19 @@ impl Ide {
         }
         match output {
             SearchOutput::Files(files, _) => {
+                self.mark(crate::invalidations::Invalidation::Search);
                 self.search.listing = false;
                 self.search.files = Some(files);
+                self.search.files_stale = std::mem::take(&mut self.search.relist);
             }
             SearchOutput::Text(results) => {
                 if results.cancelled || self.search.state != SearchState::Running {
                     return;
                 }
                 self.search.cancel = None;
+                self.search.progress = None;
                 self.search.state = SearchState::Done(results);
+                self.mark(crate::invalidations::Invalidation::Search);
             }
         }
         events.push(IdeEvent::Changed);
@@ -718,8 +1130,22 @@ pub(crate) struct SearchStateHolder {
     state: SearchState,
     cancel: Option<Arc<AtomicBool>>,
     files: Option<Vec<PathBuf>>,
+    /// The folder changed since `files` was listed: still served (quick
+    /// open stays usable) while a new listing runs.
+    files_stale: bool,
+    /// A change arrived while a listing was running: the result it brings
+    /// may predate the change.
+    relist: bool,
     listing: bool,
     generation: u64,
+    progress: Option<Arc<SearchProgress>>,
+    progress_seen: usize,
+}
+
+/// `/`-separated relative path.
+fn slash(path: &Path) -> String {
+    let parts: Vec<_> = path.iter().map(|c| c.to_string_lossy()).collect();
+    parts.join("/")
 }
 
 #[cfg(test)]
@@ -760,5 +1186,82 @@ mod tests {
         assert!(b.is_none_or(|b| a > b));
         assert!(fuzzy_score("xyz", "src/main.rs").is_none());
         assert!(fuzzy_score("smr", "src/main.rs").is_some());
+    }
+
+    #[test]
+    fn hits_stream_to_the_progress_and_wake_the_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::workspace::canonicalize(dir.path()).unwrap();
+        for n in 0..20 {
+            std::fs::write(root.join(format!("f{n}.txt")), "needle\nneedle\n").unwrap();
+        }
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&wakes);
+        let progress = Arc::new(SearchProgress::new(Arc::new(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+        })));
+        let job = SearchJob {
+            roots: vec![root.clone()],
+            regex: Some(SearchQuery::literal("needle").compile().unwrap()),
+            exclusions: crate::exclusions::Exclusions::with_git(
+                [],
+                crate::exclusions::GlobalExcludes::None,
+            ),
+            consumer: crate::exclusions::Consumer::Search {
+                include_ignored: false,
+            },
+            labels: vec!["r".into()],
+            scope: ScopeFilter::default(),
+            open: HashMap::new(),
+            visited: Mutex::new(HashSet::new()),
+            progress: Some(Arc::clone(&progress)),
+            limits: SearchLimits::default(),
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        let SearchOutput::Text(results) = job.run() else {
+            panic!("text search")
+        };
+        assert_eq!(results.hits.len(), 40);
+        // Everything found was published as it was found, and the owner
+        // was woken (rate-limited, so at least once and at most per file).
+        assert_eq!(progress.len(), 40);
+        let woken = wakes.load(Ordering::Relaxed);
+        assert!((1..=20).contains(&woken), "{woken}");
+    }
+
+    #[test]
+    fn scope_patterns_follow_their_rules() {
+        let scope = |include: &[&str], exclude: &[&str]| {
+            ScopeFilter::compile(&SearchScope {
+                include: include.iter().map(|s| (*s).to_owned()).collect(),
+                exclude: exclude.iter().map(|s| (*s).to_owned()).collect(),
+                include_ignored: false,
+            })
+            .unwrap()
+        };
+        let names = scope(&["*.rs"], &["target"]);
+        assert!(names.accepts("src/a.rs", None));
+        assert!(names.accepts("a.rs", None));
+        assert!(!names.accepts("a.md", None));
+        assert!(!names.enters("target", None));
+        assert!(!names.enters("x/target", None));
+        assert!(!names.accepts("x/target/a.rs", None));
+        let anchored = scope(&["src/*.rs"], &[]);
+        assert!(anchored.accepts("src/a.rs", None));
+        assert!(!anchored.accepts("src/deep/a.rs", None), "* stops at /");
+        assert!(!anchored.accepts("lib/src/a.rs", None));
+        let labelled = scope(&["app/src/**"], &[]);
+        assert!(labelled.accepts("src/a.rs", Some("app/src/a.rs")));
+        assert!(!labelled.accepts("src/a.rs", Some("lib/src/a.rs")));
+        let too_many = SearchScope {
+            include: vec!["*.rs".into(); MAX_SCOPE_PATTERNS + 1],
+            ..SearchScope::default()
+        };
+        assert!(ScopeFilter::compile(&too_many).is_err());
+        let long = SearchScope {
+            exclude: vec!["a".repeat(MAX_SCOPE_PATTERN_BYTES + 1)],
+            ..SearchScope::default()
+        };
+        assert!(ScopeFilter::compile(&long).is_err());
     }
 }

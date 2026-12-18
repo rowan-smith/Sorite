@@ -17,6 +17,7 @@ Current exceptions and notes:
 | Crate | Licence | Why it is acceptable |
 |---|---|---|
 | `option-ext` (via `dirs`) | MPL-2.0 | File-level copyleft, used unmodified. |
+| `notify` (`ide-core`) | CC0-1.0 | Public-domain dedication, used unmodified; also an exception in the WebView app's `deny.toml`. |
 | `epaint_default_fonts` | OFL-1.1, Ubuntu-font-1.0 | Fonts may be bundled; their notices must ship with binary releases (packaging ticket). |
 | `self_cell` | Apache-2.0 OR GPL-2.0-only | Used under Apache-2.0. |
 | `r-efi` | MIT OR Apache-2.0 OR LGPL-2.1-or-later | Used under MIT/Apache-2.0. |
@@ -33,7 +34,21 @@ Direct dependencies with a security or platform role:
 | `portable-pty` (`ide-terminal`) | MIT | Pseudo-terminals on Unix and Windows (ConPTY) from the WezTerm project, so the terminal is a real one without `unsafe` in this repository. Pulls in `nix`, `filedescriptor`, `serial2` (BSD-2-Clause OR Apache-2.0), `shared_library` and `winapi`/`winreg` on Windows. |
 | `vt100` (`ide-terminal`) | MIT | Terminal emulator (screen, scrollback, modes) on top of `vte`; small and maintained. |
 | `egui_kittest` (desktop, dev only) | MIT OR Apache-2.0 | Drives the real `eframe` app headlessly through AccessKit for UI tests; not shipped. |
+| `notify` (`ide-core`) | CC0-1.0 | The platform file watchers (inotify, FSEvents, ReadDirectoryChangesW) behind one API; used with non-recursive watches only ([ADR 0031](../adr/0031-shared-watcher-and-ignore-service.md)). Pulls in `notify-types`, `inotify` (ISC), `fsevent-sys` (MIT) on macOS. |
+| `ignore`, `globset` (`ide-core`) | MIT OR Unlicense | Git's ignore rules and glob matching from ripgrep; used for the shared exclusion service and search scopes rather than a new matcher. |
+| `spdx` (`ide-extensions`) | Apache-2.0 | Checks the `license` of manifest format 5 against SPDX expression syntax and the SPDX licence list (EM-002). Evaluated against a bespoke parser and display-only text: a bespoke parser would have to copy and maintain the licence and exception lists, and display-only text could not refuse invalid values. Maintained by Embark Studios and used by `cargo-deny`. Default features off: no licence texts, no detection, and only `smallvec` as a dependency. The cost is the identifier tables (about 125 KB of source). |
+| `sha2` (`ide-toolchains`) | MIT OR Apache-2.0 | SHA-256 and SHA-512 for verifying managed tool downloads and recording unpacked files (013C). RustCrypto project. |
+| `ureq` (`ide-process`, feature `outbound`) | MIT OR Apache-2.0 | The one outbound HTTP client (PF-012), used only inside `ide_process::outbound`; crates that make requests enable the feature. `deny.toml` bans other client crates (`reqwest`, `hyper` and others), allowing Tauri's own `reqwest` and `hyper` only as Tauri's dependencies. |
+| `flate2`, `tar` (`ide-toolchains`) | MIT OR Apache-2.0 | Read `.tar.gz` tool archives. `flate2` was already in the tree through `ureq`. Sorite reads entries itself (it never uses `tar`'s own unpack) to enforce its path, link and size rules. |
+| `zip` (`ide-toolchains`) | MIT | Read `.zip` tool archives (Windows builds), Deflate only, default features off. |
+| `object`, `gimli`, `addr2line` (`ide-artifacts-native`) | MIT OR Apache-2.0 | Read ELF, PE/COFF and Mach-O files and their DWARF line tables for the native inspector (Phase 3 024). The gimli-rs readers used by the Rust standard library's backtraces; read-only features, default features off. |
+| `iced-x86` (`ide-artifacts-native`) | MIT | x86 and x86-64 instruction decoder (decoder and Intel formatter only). Complete and maintained; safe Rust. |
+| `yaxpeax-arm`, `yaxpeax-arch` (`ide-artifacts-native`) | 0BSD | AArch64 instruction decoder. 0BSD is a public-domain-equivalent permissive licence. |
+| `rustc-demangle`, `cpp_demangle` (`ide-artifacts-native`) | MIT OR Apache-2.0 | Demangle Rust (legacy and v0) and Itanium C++ symbol names; `cpp_demangle` with default features off. |
+| `msvc-demangler` (`ide-artifacts-native`) | MIT OR NCSA (used under MIT) | Demangles MSVC C++ symbol names (`?name@scope@@…`) in native listings and symbol tables, next to the other two demanglers in `names.rs`. Owner-approved 2026-12-17 (MV-3). Safe Rust (`#![deny(unsafe_code)]`), `no_std` with `alloc`; its dependencies `bitflags` and `itoa` are already in the tree. It recurses without a depth limit (a stack overflow near 200 nested levels), so Sorite parses only names within 4,096 bytes and 64 nesting-opening bytes. A name that is too long, too deep or does not parse is shown as written. |
 | `rustix` (`ide-core`, `ide-process`, Unix only) | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Safe wrappers for `O_NOFOLLOW`/`O_NONBLOCK` opens, Linux `renameat2` exchange, process-group signals and `waitid(WNOWAIT)`, so the workspace keeps `unsafe_code = "forbid"`. Already in the tree through `tempfile`. |
+| `keyring-core`, `windows-native-keyring-store` (Windows), `apple-native-keyring-store` with `keychain` (macOS), `zbus-secret-service-keyring-store` with `rt-async-io-crypto-rust` (other Unix) (`ide-credentials`) | MIT OR Apache-2.0 | The operating system's credential store for the shared credential service ([ADR 0091](../adr/0091-credential-store.md), Phase 3 036): Credential Manager, the Keychain and the Secret Service, maintained together by the `keyring` project. Replaces the Windows access-list file and its `unsafe` exception E-01, so no Sorite crate needs `unsafe` for secrets. The Secret Service store uses `zbus` (already in the tree) and pure-Rust crypto, so no OpenSSL or libdbus. `secret-service` and `zbus` are also named directly (other Unix, default features off, the versions already in the tree) only to read why the Secret Service could not be opened: a missing bus or provider may use the private file, a locked or stalled one may not. |
+| `zeroize` (`ide-credentials`) | MIT OR Apache-2.0 | Clears secret values from memory when dropped. RustCrypto project; already in the tree. |
 
 ### WebView candidate (`apps/desktop-web`)
 
@@ -53,18 +68,62 @@ Tauri's `test` feature is enabled for `src-tauri` tests only (`tests/ipc_fuzz.rs
 
 On Linux Tauri links the system WebKitGTK and GTK 3 libraries (LGPL-2.1+, dynamically linked, not bundled).
 
-**Vendored, patched Wry.** `apps/desktop-web/vendor/wry` is Wry 0.58.2 (Apache-2.0 OR MIT, licence files kept) with the Sorite engine-options patch (`patches/wry-0.58.2-sorite.patch`, about 45 lines). It sets WebKitGTK's sandbox and hardware-acceleration policy before the first web process, which upstream cannot do yet ([ADR 0028](../adr/0028-rendering-runtime-independence.md)). `Cargo.toml` pins `wry = "=0.58.2"` and redirects it with `[patch.crates-io]`. To update: copy the new release from the registry, apply the patch, review the diff, run the isolation and functional checks, and change the pin. Remove the copy once upstream has an option. `gtk`, `webkit2gtk` and `wry` are direct Linux dependencies of the candidate for the startup dialog and the engine options. All three were already in its tree at the same versions.
+**Vendored, patched Wry.** `apps/desktop-web/vendor/wry` is Wry 0.58.2 (Apache-2.0 OR MIT, licence files kept) with the Sorite patch (`patches/wry-0.58.2-sorite.patch`). It sets WebKitGTK's sandbox and hardware-acceleration policy before the first web process, which upstream cannot do yet ([ADR 0028](../adr/0028-rendering-runtime-independence.md)). Since Phase 3 it also runs scripts through `evaluate_javascript`, which replaced the deprecated `run_javascript` in WebKitGTK 2.40 (Tauri already requires 2.40), and drops a `v2_42` branch that named a feature no crate defines and could never build; both removed the only compiler warnings in the WebView build. `Cargo.toml` pins `wry = "=0.58.2"` and redirects it with `[patch.crates-io]`. To update: copy the new release from the registry, apply the patch, review the diff, run the isolation and functional checks, and change the pin. Remove the copy once upstream has an option. `gtk`, `webkit2gtk` and `wry` are direct Linux dependencies of the candidate for the startup dialog and the engine options. All three were already in its tree at the same versions.
 
 The experimental hosts under `apps/desktop-web/hosts/` have their own lockfiles and are not part of the product. The Tauri 3 + Wry host passes the same policy. The Servo host does **not**: Servo, Stylo, WebRender and SpiderMonkey bring 76 MPL-2.0 crates that this policy does not allow, plus 3 open advisories. No exception has been added, because the Servo runtime is not selected. See [004I](../roadmap/phase-2-5-feasibility.md#004i--licensing-and-maintenance).
 
 Slint was not chosen as the UI toolkit partly because its open-source licence is GPL-3.0 ([ADR 0002](../adr/0002-ui-framework.md)).
 
+### Candidate dependencies reviewed, not added (PF-003)
+
+The executable-extension evaluation looked at these crates on 2026-12-09. **None is a dependency**; any adoption needs its own review, `cargo deny` and an ADR ([evaluation](../roadmap/extension-runtime-evaluation.md)).
+
+| Crate | Version | Licence (crates.io) | Fits the allow list? | Role it would have |
+|---|---|---|---|---|
+| `wasmtime` | 51.0.1 | Apache-2.0 WITH LLVM-exception | No: needs an exception (licensing question 4) | WebAssembly component runtime; also `tree-sitter`'s `wasm` feature |
+| `wasmer` | 7.6.0 | MIT | Yes | Alternative WebAssembly runtime |
+| `wasmi` | 2.0.5 | MIT/Apache-2.0 | Yes | WebAssembly interpreter |
+| `wit-bindgen` | 0.64.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Yes (under MIT or Apache-2.0) | Guest bindings (extension side, not Sorite) |
+| `mlua` | 0.12.3 | MIT | Yes | Lua or Luau embedding |
+| `rhai` | 1.27.0 | MIT OR Apache-2.0 | Yes | Embedded scripting |
+| `deno_core`, `v8` | 0.414.0, 158.1.0 | MIT (binding crates; V8's own licence not checked) | To check | Embedded JavaScript |
+| `rquickjs` | 0.15.0 | MIT | Yes | Embedded JavaScript (QuickJS) |
+| `boa_engine` | 0.22.0 | Unlicense OR MIT | Yes | Embedded JavaScript in Rust |
+| `landlock` | 0.4.8 | MIT OR Apache-2.0 | Yes | Linux self-restriction of an extension process |
+| `seccompiler` | 0.5.0 | Apache-2.0 OR BSD-3-Clause | Yes | Linux system-call filters |
+| `birdcage` | 0.8.1 | GPL-3.0-or-later | **No** | Cross-platform sandbox; excluded by the licence policy |
+
 ## Adding or updating a dependency
 
-1. Check licence, maintenance activity, transitive dependencies and `unsafe` use.
+1. Check licence, maintenance activity, transitive dependencies and `unsafe` use. Vendored or patched code in this repository is first-party for the [unsafe policy](../adr/0064-unsafe-rust-exception-policy.md): a patch may not add `unsafe` unless it is in the [register](./unsafe-exceptions.md).
 2. Add the version to `[workspace.dependencies]` in the root `Cargo.toml`.
 3. Commit `Cargo.lock` (and `docs/package-lock.json` for documentation dependencies).
 4. Run `cargo deny check` and the full test suite.
 5. Explain the choice in the pull request; significant ones get an ADR.
 
 Duplicate versions of transitive crates (mostly from the windowing stack) are reported as warnings, not errors.
+
+## Native frontend
+
+Dependencies of the native workbench and editor view ([ADR 0044](../adr/0044-native-workbench-and-editor.md)), reviewed in NF-001 on 2026-12-10. Sizes are of the compressed source package; maintenance is the last release on crates.io at review time.
+
+| Crate | Used by | Licence | Maintenance | Size | Notes |
+|---|---|---|---|---|---|
+| `parley` 0.14.0 (pinned `=`) | `ide-editor-view` | Apache-2.0 OR MIT | Linebender; 0.14.0 released 2026-12-02 | 140 KiB | Text layout: shaping, bidirectional runs, line breaking, font fallback. Pinned exactly because its layout API changes between minor releases; upgrades are recorded here. 0.12.0 removed its AccessKit feature, so accessibility is built in the view (NF-005). Pulls in `fontique`, `harfrust`, `skrifa`, `read-fonts`, `icu_segmenter` (Unicode-3.0, about 4.3 MiB of segmentation data) |
+| `fontique` 0.14.0 | through Parley | Apache-2.0 OR MIT | Same project as Parley | 64 KiB | System font enumeration and fallback. Fonts are never loaded from a workspace. Named directly with `fontconfig-dlopen`: egui's system font provider loads fontconfig at run time, and the shared `yeslogic-fontconfig-sys` cannot be linked for one and loaded for the other in one build |
+| `swash` 0.2.10 | `ide-editor-view` | Apache-2.0 OR MIT | Last release 2026-07-17 | 236 KiB | Glyph scaling and rasterisation into the view's atlas, including colour emoji bitmaps (straight alpha) |
+| `unicode-bidi` 0.3.18 | `ide-editor-view` | MIT OR Apache-2.0 | Servo project; last release 2024-12-16, stable algorithm | 60 KiB | Bidirectional paragraph levels for caret movement. Its age is acceptable: the Unicode algorithm changes rarely; review at each Unicode version |
+| `unicode-segmentation` 1.13 | `ide-editor-view`, `ide-text` | MIT OR Apache-2.0 | unicode-rs | 112 KiB | Grapheme clusters for caret movement (already in the tree) |
+| `accesskit` 0.25 | `apps/desktop` through eframe | MIT OR Apache-2.0 | Last release 2026-10-25 | 44 KiB | Platform accessibility trees (AT-SPI, UI Automation, NSAccessibility). Already in the tree through eframe; NF-005 builds the editor's text nodes on it |
+| `wgpu` 30.0.2 and `egui-wgpu` 0.38.0 | `apps/desktop` through eframe's `wgpu` feature (NF-004) | MIT OR Apache-2.0 | gfx-rs; egui project | about 5 MiB of stripped binary | The second window renderer ([ADR 0045](../adr/0045-initial-renderer-and-caret.md)): the default on Windows (Direct3D 12) and macOS (Metal), the fallback on Linux. Brings `naga` and the platform graphics bindings. `cargo deny` licences, bans and sources pass |
+| `softbuffer` 0.4.8 | Not used | MIT OR Apache-2.0 | rust-windowing; last release 2025-12-13 | — | Presents a CPU-rendered surface to a window. NF-004 kept the egui window and presents the retained surface as a texture inside it, so this stays out of the product unless a platform without any working renderer appears |
+| `arboard` 3.7.0 | `apps/desktop` (NF-006 on Linux; every platform since NF-014) | MIT OR Apache-2.0 | 1Password; already in the tree through eframe's clipboard support on every platform, with the same features | none added | The X11 and Wayland primary selection (select to copy, middle click to paste), which egui does not offer, and reading the clipboard for the editor context menu's Paste (egui reads it only for a paste key). Opened on use; a failure turns it off or is reported |
+| `winit` 0.30.13 | `apps/desktop` through eframe | Apache-2.0 | rust-windowing | — | Keyboard and input-method events. NF-006 tested dead keys, AltGr and composition on this version (X11 under Xvfb; injected events elsewhere); record the version again when it changes |
+| `muda` 0.22.2 | `apps/desktop` on macOS only (`cfg(target_os = "macos")`), default features off | MIT OR Apache-2.0 | Tauri project; already in the WebView app's tree at the same version | 156 KiB | The native macOS menu bar, filled from the shared menu model ([UI-008 polish](../roadmap/unified-ui-validation.md#macos-menu-bar)). Adds two crates to the lockfile, `muda` and `keyboard-types` (MIT OR Apache-2.0); on macOS it also uses `objc2`, `objc2-app-kit`, `objc2-foundation`, `block2`, `crossbeam-channel`, `dpi`, `png` and `thiserror`, which eframe, winit and arboard already bring (with more AppKit features enabled). Not built on Linux or Windows. Binary-size impact on macOS to be read from CI's dev builds |
+| `wry` 0.58.2 (vendored, patched), `gtk` 0.19, `gdkx11` 0.19 | `apps/preview-host` on Linux only (NF-021) | Apache-2.0 OR MIT; MIT | The same vendored Wry and the same gtk bindings as the WebView candidate | gdkx11 only (MIT) | The [preview host](../architecture/preview-host.md) is its own package with its own lockfile (outside the workspace, like `apps/desktop-web`), so WebKitGTK never enters the `sorite` process. It uses the vendored Wry with default features off (`os-webview`, `x11`) and the candidate's sandbox preflight. `gdkx11` (the version the gtk 0.19 bindings use; the candidate's Tauri tree has 0.18) embeds the preview's window in the workbench's X11 window |
+| `raw-window-handle` 0.6 | `apps/desktop` (NF-021) | MIT OR Apache-2.0 OR Zlib | rust-windowing; already in the tree through winit | none added | Reads the workbench's X11 window id for the preview host |
+
+Design assets (UI-002, reviewed 2026-12-11): the native workbench's icon set and the Sorite mark are the outline icons and the logo of the owner's interface prototype (`docs/static/design/sorite-ui-prototype.html`), supplied by the project owner for Sorite and used under the project's licence. They are SVG path data in `crates/ide-workbench/src/model/icons.rs`, not a package: no crate, font or icon library was added, and nothing is loaded at run time or from a workspace. Icons Sorite needed that the prototype lacks (output, tasks, AI, pin, split, the debugger steps, restart, outline, extensions, problems) were drawn for the project in the same 24-unit grid and stroke. The fonts are unchanged (owner decision 2026-12-11).
+
+Duplicates: egui 0.38's system font provider uses `fontique` 0.13, `skrifa` 0.44 and `harfrust` 0.15, while Parley 0.14 uses `fontique` 0.14, `skrifa` 0.49 and `harfrust` 0.16. `cargo deny` reports them as warnings. They go away when every view's user text is shaped by the editor view's layout and eframe's `system_fonts` feature is dropped, or when egui moves to the same releases. NF-011 moved the shell's tab titles, paths and status text; the remaining views move in NF-012 to NF-017, and `system_fonts` stays until the last of them does.
+

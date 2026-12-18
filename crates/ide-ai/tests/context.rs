@@ -57,10 +57,7 @@ impl Host {
 }
 
 fn scope() -> WorkspaceScope {
-    WorkspaceScope {
-        root: PathBuf::from("/work"),
-        epoch: 1,
-    }
+    WorkspaceScope::single(PathBuf::from("/work"), 1)
 }
 
 impl AiHost for Host {
@@ -303,7 +300,7 @@ fn service(provider: Arc<MockProvider>, kind: ProviderKind) -> AiService {
         enabled: true,
         providers: vec![ProviderConfig {
             id: id.clone(),
-            kind,
+            kind: kind.into(),
             endpoint: Endpoint::parse("https://api.example.com/v1").unwrap(),
             secret: Some(SecretSource::Env("KEY".into())),
             api_version: None,

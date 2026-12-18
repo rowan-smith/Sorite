@@ -1,6 +1,6 @@
 # 0016: One transaction engine for user, language-server and AI edits
 
-- Status: Proposed (implemented in Phase 2, task 009)
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint. Before: Proposed (implemented in Phase 2, task 009)
 - Date: 2026-12-05
 
 ## Context

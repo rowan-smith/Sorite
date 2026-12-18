@@ -1,0 +1,4 @@
+[
+  { "id": 9101, "user": { "login": "hubot" }, "body": "Return a Result here?", "created_at": "2026-12-01T12:00:00Z", "path": "src/config.rs", "line": 2, "original_line": 2 },
+  { "id": 9102, "user": { "login": "hubot" }, "body": "Old remark", "created_at": "2026-11-29T12:00:00Z", "path": "src/config.rs", "line": null, "original_line": 7 }
+]

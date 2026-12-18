@@ -1,0 +1,509 @@
+//! The development environment pages of the settings dialog (NF-023,
+//! Phase 3 013A to 013E): discovered installations, overrides, Sorite's
+//! managed installations and each project's requirements. A port of the
+//! WebView's `toolchainsModel.ts`; the core decides everything and these
+//! only shape what it reported.
+//!
+//! What the core reports is read again only when its version moves
+//! (`toolchains_version` for discovery and requirements,
+//! `managed_version` for installations and jobs): reading the managed
+//! installations touches their folder, which is not for every frame.
+
+use std::path::{Path, PathBuf};
+
+use ide_core::Ide;
+use ide_core::project_requirements::RequirementsView;
+use ide_core::toolchain_install::{CatalogueEntry, JobAction, JobView, ManagedView, PlanView};
+use ide_core::toolchains::install::catalogue::Class;
+use ide_core::toolchains::model::{Health, Installation};
+use ide_core::toolchains::requirements::{Outcome, Resolution};
+
+/// Bound on the installations listed per page.
+pub const MAX_ROWS: usize = 200;
+/// Bound on the choices offered for one requirement.
+pub const MAX_CHOICES: usize = 32;
+
+/// What a catalogued tool offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Offer {
+    /// Downloadable now (its source is enabled in settings).
+    Install { version: String },
+    /// Downloadable, but its source is off (`[toolchains] sources`).
+    SourceOff { source: String },
+    /// The vendor's installer is needed: open its page, then rediscover.
+    Guided { url: String },
+    /// Sorite only finds existing installations.
+    DiscoverOnly,
+}
+
+pub fn offer_for(tool: &CatalogueEntry, enabled: &[String]) -> Offer {
+    if tool.class == Class::Guided
+        && let Some(url) = &tool.guide
+    {
+        return Offer::Guided { url: url.clone() };
+    }
+    let Some(newest) = tool.versions.first() else {
+        return Offer::DiscoverOnly;
+    };
+    if tool.class != Class::Download {
+        return Offer::DiscoverOnly;
+    }
+    let source = tool.source.clone().unwrap_or_default();
+    if !enabled.contains(&source) {
+        return Offer::SourceOff { source };
+    }
+    Offer::Install {
+        version: newest.clone(),
+    }
+}
+
+fn mb(bytes: u64) -> String {
+    format!("{:.1} MB", bytes as f64 / 1_000_000.0) // not a size: bytes to megabytes
+}
+
+fn action_word(action: JobAction) -> &'static str {
+    match action {
+        JobAction::Install => "install",
+        JobAction::Repair => "repair",
+        JobAction::Remove => "remove",
+    }
+}
+
+/// A job in words: "install node 22.1.0: downloading 12.0 MB of 63.9 MB".
+pub fn job_text(job: &JobView) -> String {
+    let what = format!(
+        "{} {} {}",
+        action_word(job.action),
+        job.key.tool,
+        job.key.version
+    );
+    match &job.result {
+        Some(Ok(summary)) => format!("{what}: {summary}"),
+        Some(Err(reason)) => format!("{what} failed: {reason}"),
+        None => match job.stage {
+            Some(stage)
+                if stage == ide_core::toolchains::install::Stage::Downloading && job.total > 0 =>
+            {
+                format!("{what}: downloading {} of {}", mb(job.bytes), mb(job.total))
+            }
+            Some(stage) => format!("{what}: {}…", stage.label()),
+            None => format!("{what}: starting…"),
+        },
+    }
+}
+
+/// How a requirement stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Ok,
+    Missing,
+    Ambiguous,
+    Problem,
+}
+
+/// How a requirement stands, and the sentence shown for it (the same text
+/// the core gives notifications and the Problems view).
+pub fn requirement_status(r: &Resolution) -> (State, String) {
+    let tool = &r.requirement.tool;
+    let wanted = r.requirement.constraint.describe();
+    match &r.outcome {
+        Outcome::None => (
+            State::Missing,
+            format!("{tool} {wanted} was not found. {}", r.explanation)
+                .trim()
+                .to_owned(),
+        ),
+        Outcome::Ambiguous(_) => (
+            State::Ambiguous,
+            format!(
+                "Several {tool} installations fit {wanted}; choose one. {}",
+                r.explanation
+            )
+            .trim()
+            .to_owned(),
+        ),
+        Outcome::Chosen(_) if !r.problems.is_empty() => (State::Problem, r.problems.join("; ")),
+        Outcome::Chosen(_) => (State::Ok, r.explanation.clone()),
+    }
+}
+
+/// "rustc 1.97.0 · rustup".
+pub fn installation_text(i: &Installation) -> String {
+    format!(
+        "{} {} · {}",
+        i.tool,
+        i.version.as_deref().unwrap_or("unknown version"),
+        i.origin.describe()
+    )
+}
+
+/// Why an installation cannot be used as it is, if it cannot.
+pub fn health_note(h: &Health) -> Option<String> {
+    match h {
+        Health::Ok => None,
+        Health::Confined(why) => Some(format!("confined: {why}")),
+        Health::Broken(why) => Some(format!("cannot run: {why}")),
+        Health::WrongArchitecture { found, host } => Some(format!(
+            "built for {} (this machine is {})",
+            found
+                .iter()
+                .map(|a| a.label())
+                .collect::<Vec<_>>()
+                .join(", "),
+            host.label()
+        )),
+        Health::Inaccessible(why) => Some(format!("cannot be read: {why}")),
+    }
+}
+
+/// Installations grouped by ecosystem (sorted), bounded by [`MAX_ROWS`].
+pub fn by_ecosystem(installations: &[Installation]) -> Vec<(String, Vec<&Installation>)> {
+    let mut groups: std::collections::BTreeMap<&str, Vec<&Installation>> = Default::default();
+    for i in installations.iter().take(MAX_ROWS) {
+        groups.entry(i.ecosystem.as_str()).or_default().push(i);
+    }
+    groups
+        .into_iter()
+        .map(|(e, list)| (e.to_owned(), list))
+        .collect()
+}
+
+/// One requirement's choice: "Automatic" (empty value) and every usable
+/// installation of its tool, bounded.
+pub fn choices(r: &Resolution, installations: &[Installation]) -> Vec<(String, String)> {
+    let mut out = vec![(String::new(), "Automatic".to_owned())];
+    out.extend(
+        installations
+            .iter()
+            .filter(|i| i.tool == r.requirement.tool && i.health.usable())
+            .take(MAX_CHOICES)
+            .map(|i| {
+                let path = i.executable.display().to_string();
+                let label = format!("{} · {path}", installation_text(i));
+                (path, label)
+            }),
+    );
+    out
+}
+
+/// A download waiting for the person's confirmation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Confirm {
+    pub tool: String,
+    pub version: String,
+    pub plan: PlanView,
+    pub remember: bool,
+}
+
+impl Confirm {
+    /// The plan in words, for the confirmation.
+    pub fn lines(&self) -> Vec<String> {
+        let p = &self.plan.plan;
+        vec![
+            format!("Download {} {} ({})", p.key.tool, p.key.version, mb(p.size)),
+            format!("From {} ({})", p.source.name, p.source.host),
+            format!("Licence: {}", p.licence),
+            format!("Checked with: {}", p.verification),
+            format!("Into {}", p.destination.display()),
+        ]
+    }
+}
+
+/// What the pages show, read again when the core's versions move.
+#[derive(Debug, Clone, Default)]
+pub struct Toolchains {
+    version: Option<u64>,
+    managed_version: Option<u64>,
+    pub managed: Option<ManagedView>,
+    pub requirements: RequirementsView,
+    pub confirm: Option<Confirm>,
+    /// A managed installation waiting for the person to confirm its
+    /// removal (the WebView host's "Remove Tool" confirmation).
+    pub removing: Option<PathBuf>,
+    /// The tool chosen for a new override.
+    pub override_tool: String,
+    pub error: Option<String>,
+    /// How many times each part was read (a hidden page reads nothing).
+    pub reads: u64,
+}
+
+impl Toolchains {
+    /// Read what changed since the last call (call while a page shows).
+    pub fn refresh(&mut self, ide: &mut Ide) {
+        let v = ide.toolchains_version();
+        if self.version != Some(v) {
+            self.version = Some(v);
+            self.requirements = ide.project_toolchains();
+            self.reads += 1;
+        }
+        let m = ide.managed_version();
+        if self.managed_version != Some(m) {
+            self.managed_version = Some(m);
+            self.managed = Some(ide.managed_toolchains());
+            self.reads += 1;
+        }
+    }
+
+    /// Ask for a download: shows the plan for confirmation, unless the
+    /// source was remembered (then it starts).
+    pub fn install(&mut self, ide: &mut Ide, tool: &str, version: &str) {
+        self.error = None;
+        match ide.toolchain_plan(tool, Some(version)) {
+            Ok(plan) if plan.remembered => self.start(ide, tool, version, false, false),
+            Ok(plan) => {
+                self.confirm = Some(Confirm {
+                    tool: tool.to_owned(),
+                    version: version.to_owned(),
+                    plan,
+                    remember: false,
+                })
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// The person accepted the plan.
+    pub fn confirmed(&mut self, ide: &mut Ide) {
+        if let Some(c) = self.confirm.take() {
+            self.start(ide, &c.tool, &c.version, true, c.remember);
+        }
+    }
+
+    fn start(&mut self, ide: &mut Ide, tool: &str, version: &str, confirmed: bool, remember: bool) {
+        if let Err(e) = ide.toolchain_install(tool, Some(version), false, confirmed, remember) {
+            self.error = Some(e);
+        }
+        self.managed_version = None;
+    }
+
+    /// Ask before deleting a managed installation; nothing is removed
+    /// until [`Toolchains::confirm_remove`].
+    pub fn ask_remove(&mut self, dir: &Path) {
+        self.error = None;
+        self.removing = Some(dir.to_owned());
+    }
+
+    /// The person confirmed: remove what was asked about.
+    pub fn confirm_remove(&mut self, ide: &mut Ide) {
+        if let Some(dir) = self.removing.take() {
+            self.remove(ide, &dir);
+        }
+    }
+
+    /// Set an override to an executable the person chose.
+    pub fn set_override(&mut self, ide: &mut Ide, tool: &str, path: &Path) {
+        self.error = ide.set_tool_override(tool, Some(path)).err();
+        self.version = None;
+    }
+
+    fn remove(&mut self, ide: &mut Ide, dir: &Path) {
+        self.error = None;
+        let key = self.managed.as_ref().and_then(|m| {
+            m.installed.iter().find(|(d, _)| d == dir).map(|(_, man)| {
+                ide_core::toolchains::install::store::Key {
+                    tool: man.tool.clone(),
+                    version: man.version.clone(),
+                    arch: man.arch,
+                    libc: man.libc.clone(),
+                }
+            })
+        });
+        match key {
+            Some(key) => {
+                if let Err(e) = ide.toolchain_remove(&key) {
+                    self.error = Some(e);
+                }
+            }
+            None => self.error = Some("not installed by Sorite".into()),
+        }
+        self.managed_version = None;
+    }
+
+    /// Choose `executable` (or automatic) for a project's tool.
+    pub fn select(&mut self, ide: &mut Ide, project: &str, tool: &str, executable: &str) {
+        self.error = None;
+        let path = (!executable.is_empty()).then(|| PathBuf::from(executable));
+        if let Err(e) = ide.select_project_tool(project, tool, path.as_deref()) {
+            self.error = Some(e);
+        }
+        self.version = None;
+    }
+
+    pub fn clear_override(&mut self, ide: &mut Ide, tool: &str) {
+        self.error = None;
+        if let Err(e) = ide.set_tool_override(tool, None) {
+            self.error = Some(e);
+        }
+        self.version = None;
+    }
+
+    /// Discover again.
+    pub fn rediscover(&mut self, ide: &mut Ide) {
+        ide.toolchains_rediscover();
+        self.version = None;
+    }
+}
+
+/// What the removal confirmation says (the WebView host's wording).
+pub fn remove_text(dir: &Path) -> String {
+    format!(
+        "Sorite will delete the tool installed in {}.",
+        dir.display()
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ide_core::toolchains::requirements::{Constraint, Requirement, RequirementSource, Role};
+
+    fn entry(class: Class, source: Option<&str>, guide: Option<&str>) -> CatalogueEntry {
+        CatalogueEntry {
+            tool: "node".into(),
+            ecosystem: "node".into(),
+            class,
+            versions: vec!["22.1.0".into(), "20.0.0".into()],
+            licence: "MIT".into(),
+            source: source.map(str::to_owned),
+            guide: guide.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn offers_installs_only_from_enabled_sources() {
+        let e = entry(Class::Download, Some("nodejs"), None);
+        assert_eq!(
+            offer_for(&e, &["nodejs".into()]),
+            Offer::Install {
+                version: "22.1.0".into()
+            }
+        );
+        assert_eq!(
+            offer_for(&e, &[]),
+            Offer::SourceOff {
+                source: "nodejs".into()
+            }
+        );
+    }
+
+    #[test]
+    fn guides_to_vendor_installers_and_never_offers_discover_only_tools() {
+        let g = entry(Class::Guided, None, Some("https://example.org/get"));
+        assert_eq!(
+            offer_for(&g, &[]),
+            Offer::Guided {
+                url: "https://example.org/get".into()
+            }
+        );
+        assert_eq!(
+            offer_for(&entry(Class::DiscoverOnly, None, None), &["x".into()]),
+            Offer::DiscoverOnly
+        );
+        let mut none = entry(Class::Download, Some("nodejs"), None);
+        none.versions.clear();
+        assert_eq!(offer_for(&none, &["nodejs".into()]), Offer::DiscoverOnly);
+    }
+
+    fn key() -> ide_core::toolchains::install::store::Key {
+        ide_core::toolchains::install::store::Key {
+            tool: "node".into(),
+            version: "22.1.0".into(),
+            arch: ide_core::toolchains::model::Arch::X86_64,
+            libc: None,
+        }
+    }
+
+    #[test]
+    fn describes_jobs_in_words() {
+        let mut job = JobView {
+            id: 1,
+            action: JobAction::Install,
+            key: key(),
+            stage: Some(ide_core::toolchains::install::Stage::Downloading),
+            bytes: 12_000_000,
+            total: 63_900_000,
+            result: None,
+        };
+        assert_eq!(
+            job_text(&job),
+            "install node 22.1.0: downloading 12.0 MB of 63.9 MB"
+        );
+        job.result = Some(Err("checksum mismatch".into()));
+        assert_eq!(
+            job_text(&job),
+            "install node 22.1.0 failed: checksum mismatch"
+        );
+        job.result = Some(Ok("installed".into()));
+        assert_eq!(job_text(&job), "install node 22.1.0: installed");
+        job.result = None;
+        job.stage = None;
+        assert_eq!(job_text(&job), "install node 22.1.0: starting…");
+    }
+
+    fn resolution(outcome: Outcome, problems: &[&str]) -> Resolution {
+        Resolution {
+            requirement: Requirement {
+                tool: "node".into(),
+                role: Role::Project,
+                constraint: Constraint::Any,
+                source: RequirementSource {
+                    file: None,
+                    line: None,
+                    text: String::new(),
+                },
+                architecture: None,
+            },
+            outcome,
+            explanation: "because".into(),
+            nearest: Vec::new(),
+            problems: problems.iter().map(|p| (*p).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn states_each_requirement_with_the_shared_text() {
+        let (state, text) = requirement_status(&resolution(Outcome::None, &[]));
+        assert_eq!(state, State::Missing);
+        assert!(text.starts_with("node ") && text.contains("was not found. because"));
+        let (state, text) = requirement_status(&resolution(Outcome::Ambiguous(vec![]), &[]));
+        assert_eq!(state, State::Ambiguous);
+        assert!(text.contains("choose one"));
+    }
+
+    #[test]
+    fn removing_a_managed_tool_waits_for_the_persons_answer() {
+        let dir = std::env::temp_dir().join(format!("nf-tc-remove-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut ide = Ide::new(ide_core::IdeOptions::new(
+            ide_core::config::ConfigPaths::at(dir.join("config")),
+        ));
+        let mut t = Toolchains::default();
+        let target = dir.join("managed/node-22");
+        t.ask_remove(&target);
+        assert_eq!(t.removing.as_deref(), Some(target.as_path()));
+        assert_eq!(
+            remove_text(&target),
+            format!(
+                "Sorite will delete the tool installed in {}.",
+                target.display()
+            )
+        );
+        // Cancelled: nothing asked of the core.
+        t.removing = None;
+        assert!(t.error.is_none());
+        // Confirmed: the core is asked, and refuses what it did not install.
+        t.ask_remove(&target);
+        t.confirm_remove(&mut ide);
+        assert!(t.removing.is_none());
+        assert_eq!(t.error.as_deref(), Some("not installed by Sorite"));
+        // An override names a tool Sorite knows and an existing file.
+        t.set_override(&mut ide, "no-such-tool", &target);
+        assert!(
+            t.error
+                .as_deref()
+                .unwrap()
+                .contains("not a tool Sorite knows")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

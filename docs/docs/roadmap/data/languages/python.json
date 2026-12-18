@@ -1,0 +1,146 @@
+{
+  "$schema": "./schema.json",
+  "id": "python",
+  "name": "Python",
+  "order": 3,
+  "package": "existing",
+  "provisioning": "guided",
+  "cells": {
+    "syntax": {
+      "status": "verified",
+      "summary": "Tree-sitter Python highlighting from the bundled grammar.",
+      "evidence": [
+        "test:crates/ide-languages/src/syntax.rs::highlights_python"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
+      ]
+    },
+    "language-versions": {
+      "status": "partial",
+      "summary": "requires-python and .python-version are read as requirements; the language level is the chosen interpreter's.",
+      "evidence": [
+        "test:extensions/languages/python/src/providers/tests.rs::environments_are_read_from_their_files_and_broken_ones_reported"
+      ]
+    },
+    "sdk-versions": {
+      "status": "verified",
+      "summary": "Interpreters and environments (venv, uv, Poetry, conda, pyenv) found and chosen per project, Poetry's by its computed name; tasks use the chosen one.",
+      "detail": "Poetry and pipenv environments are not discovered.",
+      "evidence": [
+        "test:crates/ide-core/tests/python_real.rs::the_chosen_interpreter_runs_the_package_and_its_tests",
+        "test:crates/ide-core/tests/toolchains.rs::choosing_an_interpreter_is_validated_saved_and_restarts_only_that_service",
+        "test:crates/ide-core/tests/python_real.rs::a_poetry_environment_outside_the_project_is_offered_and_used",
+        "test:extensions/languages/python/src/environments.rs::poetry_environments_are_found_by_their_computed_name"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "Linux x86_64 (development VM)"
+      ]
+    },
+    "targets-runtimes": {
+      "status": "partial",
+      "summary": "One interpreter per project; no test matrix across interpreters (tox, nox)."
+    },
+    "project-build": {
+      "status": "partial",
+      "summary": "Conventional layouts, packages and tests found statically, with version, build backend, lock files and dependencies; backends are never run.",
+      "evidence": [
+        "test:extensions/languages/python/src/providers/tests.rs::projects_packages_and_tests_are_found_statically",
+        "test:extensions/languages/python/src/providers/tests.rs::package_metadata_and_lock_files_are_facts"
+      ]
+    },
+    "semantic": {
+      "status": "verified",
+      "summary": "Pyright follows the chosen interpreter; its Node runtime is resolved by the toolchain service for the server only.",
+      "evidence": [
+        "test:crates/ide-core/tests/python_real.rs::pyright_follows_the_chosen_interpreter",
+        "test:crates/ide-core/tests/toolchains.rs::server_runtimes_are_resolved_by_the_toolchain_service"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "Linux x86_64 (development VM)"
+      ]
+    },
+    "refactoring-inspections": {
+      "status": "implemented",
+      "summary": "Server code actions filtered by scope (extract, move, organise imports, fix all); inspection levels, profiles and suppressions.",
+      "detail": "Checked with the fake server; depth depends on the language server.",
+      "evidence": [
+        "test:crates/ide-core/tests/semantics.rs::refactorings_and_imports_are_the_servers_code_actions_filtered_by_scope",
+        "test:crates/ide-core/tests/semantics.rs::inspection_levels_profiles_and_suppressions_follow_the_settings"
+      ]
+    },
+    "debugging-testing": {
+      "status": "verified",
+      "summary": "One debugpy session: stop, inspect, step, end; pytest results through its JUnit report, unittest through its output.",
+      "evidence": [
+        "test:crates/ide-core/tests/debug_real.rs::debugpy_stops_inspects_steps_and_ends",
+        "test:crates/ide-core/tests/python_real.rs::the_chosen_interpreter_runs_the_package_and_its_tests"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "Linux x86_64 (development VM)"
+      ]
+    },
+    "profiling-coverage": {
+      "status": "verified",
+      "summary": "Coverage through coverage.py; CPU profiles sampled by py-spy, hot functions opened at their lines.",
+      "detail": "py-spy needs permission to read the target process. Memory profiling: P4-025.",
+      "evidence": [
+        "test:crates/ide-core/tests/coverage_real.rs::python_coverage_through_coverage_py",
+        "test:crates/ide-core/tests/profiling_real.rs::a_python_script_is_sampled_by_py_spy_and_its_hot_function_opens_at_its_line",
+        "test:crates/ide-core/tests/profiling_real.rs::a_cancelled_py_spy_profile_leaves_nothing",
+        "doc:docs/docs/roadmap/phase-3-validation.md#027--coverage-and-opt-in-continuous-testing",
+        "doc:docs/docs/roadmap/phase-3-validation.md#033--rust-cc-python-and-jsts-profiling"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)"
+      ]
+    },
+    "package-management": {
+      "status": "verified",
+      "summary": "Graphs from uv.lock and poetry.lock checked against the environment; uv, Poetry and requirements changes; pip-audit and OSV audits.",
+      "detail": "uv changes lock without installing; requirements files are edited as text.",
+      "evidence": [
+        "test:crates/ide-core/tests/dependencies_real.rs::a_uv_environment_holds_what_uv_lock_pins",
+        "test:crates/ide-core/tests/dependencies_real.rs::a_poetry_environment_holds_what_poetry_lock_pins",
+        "test:crates/ide-core/tests/packages_real.rs::uv_changes_lock_without_installing_and_audits_read_osv",
+        "test:crates/ide-core/tests/packages_real.rs::poetry_changes_only_lock",
+        "test:crates/ide-core/tests/packages_real.rs::requirements_are_edited_as_text_and_audited_by_pip_audit",
+        "doc:docs/docs/roadmap/phase-3-validation.md#028--dependency-discovery-manifestlockfile-navigation-and-graphs",
+        "doc:docs/docs/roadmap/phase-3-validation.md#029--package-management-version-browsing-and-vulnerability-information"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)"
+      ]
+    },
+    "framework-intelligence": {
+      "status": "planned",
+      "summary": "Framework-aware navigation and inspections.",
+      "package": "P4-022"
+    },
+    "os-architecture": {
+      "status": "partial",
+      "summary": "Real tools verified on Linux x86_64, macOS arm64 and Windows x64 CI runners ([MV-3](phase-3-acceptance.md#mv-3-matrix)).",
+      "evidence": [
+        "doc:docs/docs/roadmap/phase-3-validation.md#013d--development-environment-settings-and-migration-of-existing-providers",
+        "doc:docs/docs/roadmap/phase-3-acceptance.md#mv-3-matrix"
+      ],
+      "detail": "Checked through the core and the native workbench. x86_64 macOS and physical hardware are not run (MV-5, ADR 0098)."
+    },
+    "toolchain": {
+      "status": "verified",
+      "summary": "pyenv, conda, uv and system interpreters found by probes with PATH reduced; Node for Pyright from nvm. Provisioning is guided (python.org).",
+      "evidence": [
+        "test:crates/ide-languages/tests/toolchain_probes.rs::desktop_launch_still_finds_rustup_pyenv_nvm_and_user_dotnet",
+        "doc:docs/docs/roadmap/phase-3-validation.md#013d--development-environment-settings-and-migration-of-existing-providers"
+      ],
+      "platforms": [
+        "Linux x86_64 (development VM)"
+      ]
+    }
+  }
+}

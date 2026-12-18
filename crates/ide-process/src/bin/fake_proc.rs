@@ -12,8 +12,9 @@
 //! - `args <a>...`: print `cwd:<dir>` and then `arg:<a>` for each argument,
 //!   exactly as received.
 //! - `getenv <NAME>...`: print `<NAME>=<value>` (or `<NAME> unset`).
-//! - `script <step>...`: steps `out:<line>`, `err:<line>`, `sleep:<ms>` and
-//!   `exit:<code>`, in order.
+//! - `script <step>...`: steps `out:<line>`, `err:<line>`, `sleep:<ms>`,
+//!   `exit:<code>`, `copy:<from>=><to>` and `cat:<file>` (the file to
+//!   stdout), in order.
 //! - `flood <bytes>`: write `<bytes>` of 80-byte lines to stdout and stderr.
 
 use std::io::Write;
@@ -95,6 +96,23 @@ fn main() {
                     "err" => eprintln!("{rest}"),
                     "sleep" => std::thread::sleep(Duration::from_millis(rest.parse().unwrap_or(0))),
                     "exit" => std::process::exit(rest.parse().unwrap_or(0)),
+                    // `copy:FROM=>TO`: a tool writing a report file.
+                    "copy" => {
+                        if let Some((from, to)) = rest.split_once("=>") {
+                            // Read and write, so the copy is new (a
+                            // platform copy may keep the source's times).
+                            if let Ok(bytes) = std::fs::read(from) {
+                                let _ = std::fs::write(to, bytes);
+                            }
+                        }
+                    }
+                    // `cat:FILE`: a converter writing its result to stdout.
+                    "cat" => {
+                        if let Ok(bytes) = std::fs::read(rest) {
+                            std::io::stdout().write_all(&bytes).expect("write");
+                            std::io::stdout().flush().expect("flush");
+                        }
+                    }
                     _ => {}
                 }
             }

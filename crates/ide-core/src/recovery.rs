@@ -213,7 +213,7 @@ fn remove_entry(dir: &Path, key: &str) {
     }
 }
 
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     match fs::symlink_metadata(dir) {
         Ok(meta) if meta.is_dir() => {}
         Ok(_) => {
@@ -461,16 +461,33 @@ impl Ide {
         &self.recovery.available
     }
 
+    /// The recovery store's directory.
+    pub(crate) fn recovery_dir(&self) -> &Path {
+        &self.recovery.dir
+    }
+
+    /// This instance's name in the recovery store.
+    pub(crate) fn recovery_session(&self) -> &str {
+        &self.recovery.session
+    }
+
+    /// Whether the instance named `session` is still running.
+    pub(crate) fn recovery_session_is_live(&self, session: &str) -> bool {
+        self.recovery.is_live(Some(session))
+    }
+
     /// Re-read the store for the current folder.
     pub(super) fn scan_recovery(&mut self) {
-        let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
+        // Records of every open root: a record keeps the root its file
+        // belonged to when it was written.
+        let roots: Vec<PathBuf> = self.roots.iter().map(|w| w.root().to_path_buf()).collect();
         let mut available: Vec<RecoveredBuffer> = self
             .recovery
             .entries()
             .into_iter()
             .filter(|e| {
                 !self.recovery.is_live(e.owner.as_deref())
-                    && (e.untitled || (root.is_some() && e.workspace == root))
+                    && (e.untitled || e.workspace.as_ref().is_some_and(|w| roots.contains(w)))
             })
             .map(|e| RecoveredBuffer {
                 key: e.key,
@@ -481,6 +498,7 @@ impl Ide {
             .collect();
         available.sort_by_key(|b| std::cmp::Reverse(b.saved_at));
         self.recovery.available = available;
+        self.scan_interrupted_changes();
     }
 
     /// Read and validate a record (or a legacy pair).
@@ -620,7 +638,6 @@ impl Ide {
     /// are clean again. Called from [`Ide::poll`].
     pub(super) fn recovery_tick(&mut self, now: Instant) {
         let limits = self.recovery.limits;
-        let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
         let mut writes = Vec::new();
         let mut removes = Vec::new();
         for doc in self.documents.values() {
@@ -649,6 +666,9 @@ impl Ide {
         let mut own_bytes: usize = self.recovery.tracked.values().map(|t| t.bytes).sum();
         for id in writes {
             let doc = &self.documents[&id];
+            // The root that owns the file (the record is offered when that
+            // root is open again).
+            let root = self.owner_root(&doc.path).map(|w| w.root().to_path_buf());
             let key = match self.recovery.tracked.get(&id) {
                 Some(t) => t.key.clone(),
                 None if doc.untitled => format!("untitled-{}-{}", self.recovery.session, id.0),

@@ -1,0 +1,36 @@
+# Bundled regular-expression support. Data only: the analyser named here is
+# compiled into the IDE. It checks syntax for one engine at a time and says
+# which; it never matches or runs a pattern (decision D-6). Plan:
+# docs/docs/roadmap/language-extensions-inspectors.md.
+manifest_version = 5
+id = "sorite.regex"
+name = "Regular expressions"
+version = "0.1.0"
+publisher = "sorite"
+description = "Regular expressions inside strings of other languages: syntax checks for the Rust regex engine. Other engines are not checked yet."
+categories = ["languages"]
+tags = ["regex", "regular-expression"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+# Built in: active from start-up, as the other language modules. Data only.
+activation = ["onStartup"]
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+# A language without files of its own: it is found inside annotated
+# string literals (`// language=regex`).
+[[contributes.languages]]
+id = "regex"
+name = "Regular expression"
+icon = { badge = "RE", tone = "purple" }
+
+[contributes.languages.providers]
+analysis = "sorite.regex/analysis"

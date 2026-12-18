@@ -1,0 +1,28 @@
+[package]
+name = "ide-language-api"
+description = "Language provider contract: identities, capabilities, provider trait and models, task plans, prediction types."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ide-contracts.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tree-sitter = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Test helpers for prediction interpreters, used by ecosystem crates' tests.
+testing = []
+# Syntax helpers for prediction interpreters (pulls in the Tree-sitter runtime,
+# never a grammar).
+tree-sitter = ["dep:tree-sitter"]

@@ -2,28 +2,86 @@
 resolver = "3"
 # The WebView candidate (Phase 2.5 feasibility) is its own workspace so the
 # existing builds and CI do not need WebKitGTK. See ADR 0027.
-exclude = ["apps/desktop-web"]
+# tools/perf/sql-analysis is a comparison harness with experiment-only
+# parser dependencies (SQL parser decision, 2026-12-16).
+exclude = ["apps/desktop-web", "apps/preview-host", "tools/perf/sql-analysis"]
 members = [
+    "crates/ide-contracts",
+    "crates/ide-language-api",
     "crates/ide-text",
     "crates/ide-process",
+    "crates/ide-credentials",
+    "crates/ide-sys",
+    "extensions/languages/rust",
+    "extensions/languages/dotnet",
+    "extensions/languages/python",
+    "extensions/languages/cpp",
+    "extensions/languages/java",
+    "extensions/languages/javascript",
+    "extensions/languages/sql",
+    "extensions/languages/regex",
     "crates/ide-languages",
     "crates/ide-extensions",
     "crates/ide-ai",
     "crates/ide-terminal",
+    "crates/ide-preview-channel",
     "crates/ide-debug",
+    "crates/ide-vcs",
+    "extensions/version-control/git",
+    "crates/ide-hosting",
+    "extensions/version-control/github",
+    "extensions/version-control/gitlab",
+    "crates/ide-artifacts",
+    "crates/ide-artifacts-native",
+    "crates/ide-coverage",
+    "crates/ide-profiling",
+    "crates/ide-http",
+    "extensions/editor/rainbow",
+    "crates/ide-schemas",
+    "crates/ide-toolchains",
     "crates/ide-core",
+    "crates/ide-editor-view",
+    "crates/ide-workbench",
     "apps/desktop",
     "tools/perf",
 ]
 default-members = [
+    "crates/ide-contracts",
+    "crates/ide-language-api",
     "crates/ide-text",
     "crates/ide-process",
+    "crates/ide-credentials",
+    "crates/ide-sys",
+    "extensions/languages/rust",
+    "extensions/languages/dotnet",
+    "extensions/languages/python",
+    "extensions/languages/cpp",
+    "extensions/languages/java",
+    "extensions/languages/javascript",
+    "extensions/languages/sql",
+    "extensions/languages/regex",
     "crates/ide-languages",
     "crates/ide-extensions",
     "crates/ide-ai",
     "crates/ide-terminal",
+    "crates/ide-preview-channel",
     "crates/ide-debug",
+    "crates/ide-vcs",
+    "extensions/version-control/git",
+    "crates/ide-hosting",
+    "extensions/version-control/github",
+    "extensions/version-control/gitlab",
+    "crates/ide-artifacts",
+    "crates/ide-artifacts-native",
+    "crates/ide-coverage",
+    "crates/ide-profiling",
+    "crates/ide-http",
+    "extensions/editor/rainbow",
+    "crates/ide-schemas",
+    "crates/ide-toolchains",
     "crates/ide-core",
+    "crates/ide-editor-view",
+    "crates/ide-workbench",
     "apps/desktop",
     "tools/perf",
 ]
@@ -37,24 +95,77 @@ repository = "https://github.com/rowan-smith/Sorite"
 publish = false
 
 [workspace.dependencies]
+ide-contracts = { path = "crates/ide-contracts" }
+ide-language-api = { path = "crates/ide-language-api" }
+ide-lang-rust = { path = "extensions/languages/rust" }
+ide-lang-dotnet = { path = "extensions/languages/dotnet" }
+ide-lang-python = { path = "extensions/languages/python" }
+ide-lang-cpp = { path = "extensions/languages/cpp" }
+ide-lang-java = { path = "extensions/languages/java" }
+ide-lang-javascript = { path = "extensions/languages/javascript" }
+ide-lang-sql = { path = "extensions/languages/sql" }
+ide-lang-regex = { path = "extensions/languages/regex" }
 ide-text = { path = "crates/ide-text" }
 ide-process = { path = "crates/ide-process" }
+# Register entry E-06 (approved 2026-12-16): read-only process figures.
+ide-sys = { path = "crates/ide-sys" }
+ide-credentials = { path = "crates/ide-credentials" }
 ide-languages = { path = "crates/ide-languages" }
 ide-extensions = { path = "crates/ide-extensions" }
 ide-ai = { path = "crates/ide-ai" }
 ide-core = { path = "crates/ide-core" }
+ide-editor-view = { path = "crates/ide-editor-view" }
+ide-workbench = { path = "crates/ide-workbench" }
 ide-terminal = { path = "crates/ide-terminal" }
+ide-preview-channel = { path = "crates/ide-preview-channel" }
 ide-debug = { path = "crates/ide-debug" }
+ide-vcs = { path = "crates/ide-vcs" }
+ide-vcs-git = { path = "extensions/version-control/git" }
+ide-hosting = { path = "crates/ide-hosting" }
+ide-hosting-github = { path = "extensions/version-control/github" }
+ide-hosting-gitlab = { path = "extensions/version-control/gitlab" }
+ide-artifacts = { path = "crates/ide-artifacts" }
+ide-artifacts-native = { path = "crates/ide-artifacts-native" }
+ide-coverage = { path = "crates/ide-coverage" }
+ide-profiling = { path = "crates/ide-profiling" }
+ide-http = { path = "crates/ide-http" }
+ide-editor-decorations = { path = "extensions/editor/rainbow" }
+ide-schemas = { path = "crates/ide-schemas" }
+ide-toolchains = { path = "crates/ide-toolchains" }
 
 ropey = "1.6.1"
 unicode-segmentation = "1.13"
+# Native editor view (ADR 0044). Parley is pinned exactly: its layout API
+# changes between minor releases (docs/docs/development/dependencies.md).
+parley = { version = "=0.14.0", default-features = false, features = ["std", "system", "complex-scripts"] }
+# Parley's font backend. Named directly only to load fontconfig at run time
+# (`fontconfig-dlopen`), as egui's system font provider does: one shared
+# `yeslogic-fontconfig-sys` cannot be both linked and loaded.
+fontique = { version = "=0.14.0", default-features = false, features = ["fontconfig-dlopen"] }
+swash = { version = "0.2.10", default-features = false, features = ["std", "scale", "render"] }
+unicode-bidi = { version = "0.3", default-features = false, features = ["hardcoded-data", "std"] }
+# Script of a character (the native editor view carries it across piece
+# borders); already in the tree through parley.
+icu_properties = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 tree-sitter = "0.27.2"
 tree-sitter-rust = "0.24.2"
 tree-sitter-typescript = "0.23.2"
 tree-sitter-javascript = "0.25.0"
 tree-sitter-c-sharp = "0.24.0"
 tree-sitter-python = "0.25.0"
+tree-sitter-java = "0.23.5"
+tree-sitter-c = "0.24.2"
+tree-sitter-cpp = "0.23.4"
+tree-sitter-json = "0.24.8"
+tree-sitter-yaml = "0.7.2"
+tree-sitter-toml-ng = "0.7.0"
+tree-sitter-md = "0.5.4"
+saphyr-parser = "0.4.1"
+toml_edit = { version = "0.25.21", default-features = false, features = ["parse"] }
+pulldown-cmark = { version = "0.13.6", default-features = false }
 roxmltree = "0.21.2"
+# SQL formatting (sorite.sql); whitespace only, output re-lexed and checked.
+sqlformat = { version = "0.5.1", default-features = false }
 lsp-types = "0.97.0"
 lsp-server = "0.10.0"
 serde = { version = "1.0", features = ["derive"] }
@@ -63,11 +174,33 @@ toml = "1.2"
 semver = "1.0"
 crossbeam-channel = "0.5"
 regex = "1.13"
+# The parser of the regex crate (already in the build through regex):
+# syntax checks for sorite.regex, nothing compiled or matched.
+regex-syntax = "0.8"
+ignore = "0.4.35"
+globset = "0.4.22"
+notify = { version = "9.0.0", default-features = false, features = ["macos_fsevent"] }
 thiserror = "2.0"
 log = "0.4"
 env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
 dirs = "7.0"
 ureq = "3.5"
+sha2 = "0.10"
+spdx = { version = "0.13", default-features = false }
+flate2 = "1.1"
+# Native binaries (Phase 3 024): object files and executables, DWARF line
+# tables, x86 and AArch64 disassembly, symbol demangling. Pure Rust.
+object = { version = "0.41", default-features = false, features = ["read", "std"] }
+gimli = { version = "0.34", default-features = false, features = ["read", "std"] }
+addr2line = { version = "0.27", default-features = false, features = ["std"] }
+iced-x86 = { version = "1.22", default-features = false, features = ["std", "decoder", "intel"] }
+yaxpeax-arch = { version = "0.3", default-features = false, features = ["std"] }
+yaxpeax-arm = { version = "0.5", default-features = false, features = ["std"] }
+rustc-demangle = "0.1"
+cpp_demangle = { version = "0.6", default-features = false, features = ["std"] }
+msvc-demangler = "0.11"
+tar = { version = "0.4.46", default-features = false }
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
 tempfile = "3.27"
 rustix = { version = "1.1", features = ["fs", "std"] }
 win32job = "2.1"
@@ -77,14 +210,24 @@ egui_kittest = { version = "0.38", default-features = false, features = ["eframe
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "accesskit", "clipboard", "system_fonts"] }
 
+# Unsafe Rust only as registered exceptions (ADR 0064,
+# docs/docs/development/unsafe-exceptions.md): forbidden here; an exception
+# crate copies this set with `unsafe_code = "deny"`. tools/ci/unsafe_check.py
+# checks every workspace and crate against it.
 [workspace.lints.rust]
 unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
 missing_debug_implementations = "warn"
 
 [workspace.lints.clippy]
 dbg_macro = "warn"
 todo = "warn"
 unimplemented = "warn"
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+multiple_unsafe_ops_per_block = "deny"
+unnecessary_safety_comment = "deny"
+unnecessary_safety_doc = "deny"
 
 [profile.release]
 lto = "thin"

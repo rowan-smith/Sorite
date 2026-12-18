@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use ide_core::ai::ToolCall;
 use ide_core::ai::host::{AiHost, ContextRequest, HostError};
-use ide_core::ai::tools::{ToolHost, ToolRegistry, ToolStart};
+use ide_core::ai::tools::{ToolHost, ToolStart};
 use ide_core::ai_tools::{AgentTools, ToolSession};
 use ide_core::config::ConfigPaths;
 use ide_core::documents::SaveError;
@@ -47,6 +47,12 @@ fn options(config: &Path) -> IdeOptions {
             command: built("ide-languages", "ide-fake-lsp"),
             args: Vec::new(),
             settings: None,
+            inherit_env: Vec::new(),
+            runtimes: Vec::new(),
+            env: Vec::new(),
+            initialization_options: None,
+            approved: None,
+            client_commands: Vec::new(),
         }),
     )];
     options
@@ -72,7 +78,7 @@ fn tool(ide: &mut Ide, id: u64, name: &str, args: serde_json::Value) -> Result<S
         ide,
         tools: &mut tools,
     };
-    let registry = ToolRegistry::builtin();
+    let registry = ide_core::capabilities::builtin_tool_registry();
     let (def, input) = registry
         .parse(&ToolCall {
             id: format!("c{id}"),
@@ -172,12 +178,12 @@ fn hardened_paths_hold_together_in_one_session() {
     assert!(shared.text.contains("fn main"));
 
     // ---- Agent tools stay inside what may be shared ---------------------
-    let listing = tool(&mut ide, 1, "axiom__list_files__v1", serde_json::json!({})).unwrap();
+    let listing = tool(&mut ide, 1, "sorite__list_files__v1", serde_json::json!({})).unwrap();
     assert!(listing.contains("main.rs"), "{listing}");
     let search = tool(
         &mut ide,
         2,
-        "axiom__search_text__v1",
+        "sorite__search_text__v1",
         serde_json::json!({"query": "canary"}),
     )
     .unwrap();
@@ -191,7 +197,7 @@ fn hardened_paths_hold_together_in_one_session() {
         (4, serde_json::json!({"path": "child/private.rs"})),
         (5, serde_json::json!({"path": ".env"})),
     ] {
-        let read = tool(&mut ide, id, "axiom__read_range__v1", args.clone());
+        let read = tool(&mut ide, id, "sorite__read_range__v1", args.clone());
         assert!(
             read.as_ref().is_err() || !read.as_ref().unwrap().contains("canary"),
             "{args}: {read:?}"
@@ -264,6 +270,7 @@ fn hardened_paths_hold_together_in_one_session() {
         }
         pids.len() == 2
     });
+    #[cfg(unix)]
     let servers = ide.service_pids();
     ide.set_workspace_trust(false).unwrap();
     until(&mut ide, "revocation", |ide| {

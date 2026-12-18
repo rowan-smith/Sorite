@@ -7,7 +7,7 @@
 //! [`Owner::compare_with_disk`] returns the file and the buffer for a
 //! read-only diff.
 
-use ide_core::search::{MAX_DOCUMENT_MATCHES, SearchQuery};
+use ide_core::search::{MAX_DOCUMENT_MATCHES, SearchQuery, SearchScope};
 use serde::{Deserialize, Serialize};
 
 use crate::owner::Owner;
@@ -25,6 +25,22 @@ pub struct WireQuery {
     pub regex: bool,
     pub case_sensitive: bool,
     pub whole_word: bool,
+    /// Find in files only: which files to visit. Ignored by find in a
+    /// document.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub scope: Option<WireSearchScope>,
+}
+
+/// Include and exclude globs, and whether Git-ignored files are searched
+/// (see `ide_core::search::SearchScope`).
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WireSearchScope {
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
+    pub include_ignored: bool,
 }
 
 impl WireQuery {
@@ -37,6 +53,16 @@ impl WireQuery {
             regex: self.regex,
             case_sensitive: self.case_sensitive,
             whole_word: self.whole_word,
+            // The core bounds the number and length of patterns.
+            scope: self
+                .scope
+                .as_ref()
+                .map(|s| SearchScope {
+                    include: s.include.clone(),
+                    exclude: s.exclude.clone(),
+                    include_ignored: s.include_ignored,
+                })
+                .unwrap_or_default(),
         })
     }
 }

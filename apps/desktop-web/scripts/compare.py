@@ -4,7 +4,7 @@
 Advisory measurements for the Phase 2.5 feasibility assessment; never a CI
 gate. Needs release builds and a display (Xvfb on headless Linux):
 
-    cargo build --release -p axiom-desktop             # repository root
+    cargo build --release -p sorite-desktop             # repository root
     (cd apps/desktop-web && npm ci && npm run build && cd src-tauri && cargo build --release)
     DISPLAY=:99 python3 apps/desktop-web/scripts/compare.py --runs 10
 
@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-EGUI = ROOT / "target/release/axiom"
+EGUI = ROOT / "target/release/sorite"
 WEB = ROOT / "apps/desktop-web/src-tauri/target/release/sorite-web"
 
 RUST_UNIT = """/// Generated sample {i} for editor benchmarks.
@@ -190,7 +190,7 @@ def main() -> int:
             return str(path)
 
         def egui_cmd(*a):
-            env["AXIOM_CONFIG_DIR"] = fresh_config("egui")
+            env["SORITE_CONFIG_DIR"] = fresh_config("egui")
             return [str(EGUI), *a]
 
         def web_cmd(binary: str, extra: dict):

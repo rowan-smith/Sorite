@@ -1,0 +1,222 @@
+# Where C and C++ tools live. Read by ide-toolchains (probe format 1).
+# Owned by the ide-lang-cpp crate (Phase 3 016). LLDB and GDB are in the
+# shared native-debug probes.
+format = 1
+ecosystem = "cpp"
+languages = ["c", "cpp"]
+watch = ["CMakePresets.json", "CMakeUserPresets.json", "compile_commands.json", "vcpkg.json"]
+
+[[tool]]
+id = "clang"
+kind = "compiler"
+executables = ["clang"]
+versioned_names = true
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew/opt/llvm", "/opt/homebrew/opt/llvm@*", "/usr/local/opt/llvm", "/usr/local/opt/llvm@*"]
+os = ["macos"]
+
+[[tool.location]]
+origin = { vendor = "xcode-select" }
+roots = ["/Library/Developer/CommandLineTools"]
+bin = "usr/bin"
+os = ["macos"]
+
+[[tool.location]]
+origin = { vendor = "xcode-select" }
+locator = { command = { program = "/usr/bin/xcode-select", args = ["-p"] } }
+bin = "Toolchains/XcodeDefault.xctoolchain/usr/bin"
+os = ["macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["/usr/lib/llvm-*", "/usr/lib/llvm/*"]
+os = ["linux"]
+
+[[tool.location]]
+origin = "system"
+roots = ["${ProgramFiles}/LLVM"]
+os = ["windows"]
+
+[[tool.version]]
+from = "path"
+pattern = '(?:llvm-|llvm@|llvm/|clang-)([0-9]+)'
+
+[[tool.version]]
+from = "command"
+args = ["--version"]
+pattern = 'clang version ([0-9][^\s]*)'
+
+[[tool]]
+id = "clangd"
+kind = "language-server"
+executables = ["clangd"]
+versioned_names = true
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew/opt/llvm", "/opt/homebrew/opt/llvm@*", "/usr/local/opt/llvm", "/usr/local/opt/llvm@*"]
+os = ["macos"]
+
+[[tool.location]]
+origin = { vendor = "xcode-select" }
+roots = ["/Library/Developer/CommandLineTools"]
+bin = "usr/bin"
+os = ["macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["/usr/lib/llvm-*", "/usr/lib/llvm/*"]
+os = ["linux"]
+
+[[tool.location]]
+origin = "system"
+roots = ["${ProgramFiles}/LLVM"]
+os = ["windows"]
+
+[[tool.version]]
+from = "path"
+pattern = '(?:llvm-|llvm@|llvm/|clangd-)([0-9]+)'
+
+[[tool.version]]
+from = "command"
+args = ["--version"]
+pattern = 'clangd version ([0-9][^\s]*)'
+
+[[tool]]
+id = "gcc"
+kind = "compiler"
+executables = ["gcc"]
+versioned_names = true
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew/opt/gcc", "/usr/local/opt/gcc"]
+os = ["macos"]
+
+[[tool.version]]
+from = "path"
+pattern = 'gcc-([0-9]+)$'
+
+[[tool.version]]
+from = "command"
+args = ["-dumpfullversion"]
+pattern = '^([0-9][0-9.]*)'
+
+[[tool]]
+id = "cl"
+kind = "compiler"
+executables = ["cl"]
+path = false
+
+[[tool.location]]
+origin = { vendor = "vswhere" }
+locator = { command = { program = "${ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe", args = ["-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"] } }
+bin = "VC/Tools/MSVC/*/bin/Hostx64/x64"
+os = ["windows"]
+
+# The same toolsets found from files alone (no vswhere), so the quick
+# discovery that runs nothing finds them too: the standard Visual Studio
+# folders, any year and edition.
+[[tool.location]]
+origin = "system"
+roots = ["${ProgramFiles}/Microsoft Visual Studio/*/*", "${ProgramFiles(x86)}/Microsoft Visual Studio/*/*"]
+bin = "VC/Tools/MSVC/*/bin/Hostx64/x64"
+os = ["windows"]
+
+[[tool.version]]
+from = "path"
+pattern = 'MSVC/([0-9][0-9.]*)/'
+
+[[tool]]
+id = "cmake"
+kind = "build-tool"
+executables = ["cmake"]
+
+[[tool.location]]
+origin = "system"
+roots = ["/Applications/CMake.app/Contents"]
+os = ["macos"]
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew/opt/cmake", "/usr/local/opt/cmake"]
+os = ["macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["${ProgramFiles}/CMake"]
+os = ["windows"]
+
+[[tool.version]]
+from = "command"
+args = ["--version"]
+pattern = 'cmake version ([0-9][^\s]*)'
+
+[[tool]]
+id = "ninja"
+kind = "build-tool"
+executables = ["ninja"]
+
+[[tool]]
+id = "clang-format"
+kind = "formatter-or-linter"
+executables = ["clang-format"]
+versioned_names = true
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew/opt/llvm", "/usr/local/opt/llvm"]
+os = ["macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["/usr/lib/llvm-*"]
+os = ["linux"]
+
+[[tool.location]]
+origin = "system"
+roots = ["${ProgramFiles}/LLVM"]
+os = ["windows"]
+
+[[tool]]
+id = "clang-tidy"
+kind = "formatter-or-linter"
+executables = ["clang-tidy"]
+versioned_names = true
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew/opt/llvm", "/usr/local/opt/llvm"]
+os = ["macos"]
+
+[[tool.location]]
+origin = "system"
+roots = ["/usr/lib/llvm-*"]
+os = ["linux"]
+
+[[tool.location]]
+origin = "system"
+roots = ["${ProgramFiles}/LLVM"]
+os = ["windows"]
+
+[[tool]]
+id = "meson"
+kind = "build-tool"
+executables = ["meson"]
+
+[[tool.version]]
+from = "command"
+args = ["--version"]
+pattern = '^([0-9][0-9.]*)'
+
+[[tool]]
+id = "make"
+kind = "build-tool"
+executables = ["make", "gmake"]
+
+[[tool.version]]
+from = "command"
+args = ["--version"]
+pattern = 'GNU Make ([0-9][0-9.]*)'

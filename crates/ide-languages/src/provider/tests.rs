@@ -1,8 +1,9 @@
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::*;
-use crate::capability::Capability;
+use ide_language_api::Capability;
 
 fn registry() -> ProviderRegistry {
     ProviderRegistry::bundled()
@@ -15,14 +16,14 @@ fn refs(pairs: &[(ProviderRole, &str)]) -> BTreeMap<ProviderRole, String> {
 #[test]
 fn provider_ids_are_qualified_and_lowercase() {
     assert_eq!(
-        ProviderId::parse("axiom.rust/project").unwrap().owner(),
-        "axiom.rust"
+        ProviderId::parse("sorite.rust/project").unwrap().owner(),
+        "sorite.rust"
     );
     for bad in [
         "rust",
-        "axiom/project",
-        "Axiom.rust/x",
-        "axiom.rust/",
+        "sorite/project",
+        "Sorite.rust/x",
+        "sorite.rust/",
         "/usr/bin/cargo",
         "a.b/c/d",
     ] {
@@ -35,17 +36,17 @@ fn references_resolve_only_to_registered_providers_with_that_role() {
     let registry = registry();
     let ok = registry
         .resolve(&refs(&[
-            (ProviderRole::Project, "axiom.rust/project"),
-            (ProviderRole::Semantic, "axiom.rust/rust-analyzer"),
+            (ProviderRole::Project, "sorite.rust/project"),
+            (ProviderRole::Semantic, "sorite.rust/rust-analyzer"),
         ]))
         .unwrap();
     assert_eq!(
         ok.get(ProviderRole::Project).unwrap().as_str(),
-        "axiom.rust/project"
+        "sorite.rust/project"
     );
-    let unknown = registry.resolve(&refs(&[(ProviderRole::Project, "axiom.go/project")]));
+    let unknown = registry.resolve(&refs(&[(ProviderRole::Project, "sorite.go/project")]));
     assert!(matches!(unknown, Err(ProviderError::Invalid(m)) if m.contains("unknown")));
-    let wrong_role = registry.resolve(&refs(&[(ProviderRole::Semantic, "axiom.rust/project")]));
+    let wrong_role = registry.resolve(&refs(&[(ProviderRole::Semantic, "sorite.rust/project")]));
     assert!(matches!(wrong_role, Err(ProviderError::Invalid(m)) if m.contains("does not offer")));
     let not_an_id = registry.resolve(&refs(&[(ProviderRole::Debug, "./run.sh")]));
     assert!(not_an_id.is_err());
@@ -55,7 +56,7 @@ fn references_resolve_only_to_registered_providers_with_that_role() {
 fn duplicate_registration_is_refused() {
     let mut registry = registry();
     let again = registry
-        .get(&ProviderId::parse("axiom.rust/project").unwrap())
+        .get(&ProviderId::parse("sorite.rust/project").unwrap())
         .unwrap()
         .clone();
     assert!(registry.register(again).is_err());
@@ -65,7 +66,7 @@ fn duplicate_registration_is_refused() {
 fn absent_capabilities_are_explicit() {
     let registry = registry();
     let project = registry
-        .get(&ProviderId::parse("axiom.rust/project").unwrap())
+        .get(&ProviderId::parse("sorite.rust/project").unwrap())
         .unwrap();
     let descriptor = ProjectDescriptor {
         id: "x".into(),
@@ -87,7 +88,10 @@ fn absent_capabilities_are_explicit() {
         })
     ));
     let config = DebugConfig {
+        env: Default::default(),
+        cwd: None,
         toolchain: None,
+        tools: ResolvedTools::new(),
         name: "run".into(),
         project: None,
         request: DebugRequest::Attach { process_id: 1 },
@@ -97,7 +101,7 @@ fn absent_capabilities_are_explicit() {
         Err(ProviderError::Unsupported { role: "debug", .. })
     ));
     let semantic = registry
-        .get(&ProviderId::parse("axiom.rust/rust-analyzer").unwrap())
+        .get(&ProviderId::parse("sorite.rust/rust-analyzer").unwrap())
         .unwrap()
         .semantic()
         .unwrap();
@@ -175,11 +179,12 @@ fn discovers_mixed_projects_from_names_only() {
     assert_eq!(
         found,
         [
-            ("axiom.csharp/project#dotnet", "csharp", vec!["App"]),
-            ("axiom.csharp/project#dotnet/App", "csharp", vec!["App"]),
-            ("axiom.python/project#tools/py", "python", vec!["helper"]),
-            // One project per Cargo workspace; members are its targets.
-            ("axiom.rust/project#.", "rust", vec!["core"]),
+            ("sorite.csharp/project#dotnet", "csharp", vec!["App"]),
+            ("sorite.csharp/project#dotnet/App", "csharp", vec!["App"]),
+            ("sorite.python/project#tools/py", "python", vec!["helper"]),
+            // One project per Cargo workspace; members are its targets
+            // (the package itself, then its library).
+            ("sorite.rust/project#.", "rust", vec!["core", "core"]),
         ]
     );
     let sln = &report.projects[0].targets[0];
@@ -329,7 +334,7 @@ fn root_lookup_uses_file_and_suffix_markers_within_bounds() {
 
 #[test]
 fn root_lookup_resolves_a_bare_relative_name() {
-    // `axiom README.md` passes a name whose parent is the empty path; the
+    // `sorite README.md` passes a name whose parent is the empty path; the
     // folder to open must be the current directory, not "".
     let cwd = std::env::current_dir().unwrap();
     let markers = [RootMarker::File("no-such-marker-file")];
@@ -340,7 +345,7 @@ fn root_lookup_resolves_a_bare_relative_name() {
 }
 
 #[test]
-fn toolchains_are_found_on_absolute_path_entries_only() {
+fn toolchains_come_only_from_the_resolved_tools() {
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
     fs::create_dir(&bin).unwrap();
@@ -349,49 +354,117 @@ fn toolchains_are_found_on_absolute_path_entries_only() {
     // An SDK next to the host, as installers lay it out.
     fs::create_dir_all(bin.join("sdk/10.0.100")).unwrap();
     fs::write(bin.join("sdk/10.0.100/dotnet.dll"), "").unwrap();
-    let path_var = std::env::join_paths([bin.clone()]).unwrap();
-    assert_eq!(find_on_path("dotnet", Some(&path_var)), Some(exe.clone()));
-    // A relative entry (such as `.` inside a workspace) is never searched,
-    // even when it names the same folder.
-    #[cfg(unix)]
-    {
-        let cwd = std::env::current_dir().unwrap();
-        let mut relative = PathBuf::new();
-        for _ in cwd.components().skip(1) {
-            relative.push("..");
-        }
-        relative.push(bin.strip_prefix("/").unwrap());
-        assert!(
-            relative.join(exe.file_name().unwrap()).is_file(),
-            "same file, relative entry"
-        );
-        let relative = std::env::join_paths([relative]).unwrap();
-        assert_eq!(find_on_path("dotnet", Some(&relative)), None);
-    }
 
     let registry = registry();
     let toolchain = registry
-        .get(&ProviderId::parse("axiom.csharp/toolchain").unwrap())
+        .get(&ProviderId::parse("sorite.csharp/toolchain").unwrap())
         .unwrap();
-    let request = |path_var| ToolchainRequest {
+    let request = |tools| ToolchainRequest {
         project: None,
-        path_var,
+        tools,
     };
+    let mut tools = ResolvedTools::new();
+    tools.push("dotnet", exe.clone(), "10.0.100, system location");
     assert_eq!(
-        toolchain.discover_toolchain(&request(Some(path_var)), &CancelToken::new()),
+        toolchain.discover_toolchain(&request(tools), &CancelToken::new()),
         Ok(ToolchainStatus::Found {
             name: "dotnet".into(),
             path: exe,
             version: Some("SDK 10.0.100".into())
         })
     );
+    // Nothing resolved: missing, even though `dotnet` is on no list the
+    // provider could search itself.
     let missing = toolchain
-        .discover_toolchain(
-            &request(Some(std::env::join_paths([dir.path()]).unwrap())),
-            &CancelToken::new(),
-        )
+        .discover_toolchain(&request(ResolvedTools::new()), &CancelToken::new())
         .unwrap();
     assert!(
         matches!(missing, ToolchainStatus::Missing { ref guidance, .. } if guidance.contains(".NET SDK"))
     );
+}
+
+#[test]
+fn cancel_tokens_share_one_flag_with_the_platform_token() {
+    let shared = ide_contracts::CancelToken::new();
+    let token = CancelToken::from(shared.clone());
+    assert!(token.check().is_ok());
+    shared.cancel();
+    assert!(matches!(token.check(), Err(ProviderError::Cancelled)));
+    let back: ide_contracts::CancelToken = CancelToken::new().into();
+    assert!(!back.is_cancelled());
+}
+
+#[derive(Debug)]
+struct Newer {
+    id: ProviderId,
+    contract: ide_contracts::ContractVersion,
+}
+
+impl LanguageProvider for Newer {
+    fn id(&self) -> &ProviderId {
+        &self.id
+    }
+    fn roles(&self) -> &[ProviderRole] {
+        &[ProviderRole::Project]
+    }
+    fn contract(&self) -> ide_contracts::ContractVersion {
+        self.contract
+    }
+}
+
+/// PF-011: every registration carries a header; one written for a
+/// contract version this build does not implement is refused with a typed
+/// error.
+#[test]
+fn registrations_carry_headers_and_unsupported_versions_are_refused() {
+    let mut registry = registry();
+    let headers = registry.headers();
+    assert_eq!(headers.len(), registry.iter().count());
+    assert!(headers.iter().all(|h| {
+        h.contract.to_string() == PROVIDER_CONTRACT_ID
+            && h.version == PROVIDER_CONTRACT
+            && h.origin == ide_contracts::Origin::BuiltIn
+            && h.target == ide_contracts::ExecutionTarget::Local
+    }));
+    assert!(
+        headers
+            .iter()
+            .any(|h| h.id.to_string() == "sorite.rust/project")
+    );
+    for (minor_or_major, contract) in [
+        (
+            "newer minor",
+            ide_contracts::ContractVersion::new(
+                PROVIDER_CONTRACT.major,
+                PROVIDER_CONTRACT.minor + 1,
+            ),
+        ),
+        (
+            "newer major",
+            ide_contracts::ContractVersion::new(PROVIDER_CONTRACT.major + 1, 0),
+        ),
+    ] {
+        let refused = registry.register(Arc::new(Newer {
+            id: ProviderId::parse("acme.lang/project").unwrap(),
+            contract,
+        }));
+        assert!(
+            matches!(&refused, Err(ProviderError::Contract(ide_contracts::ContractError::Version { offered, .. })) if *offered == contract),
+            "{minor_or_major}: {refused:?}"
+        );
+    }
+    assert!(
+        registry
+            .headers()
+            .iter()
+            .all(|h| h.id.to_string() != "acme.lang/project")
+    );
+    // An older provider is accepted.
+    registry
+        .register(Arc::new(Newer {
+            id: ProviderId::parse("acme.lang/project").unwrap(),
+            contract: ide_contracts::ContractVersion::new(PROVIDER_CONTRACT.major - 1, 0),
+        }))
+        .unwrap();
+    assert_eq!(registry.headers().len(), headers.len() + 1);
 }

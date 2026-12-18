@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vcs-document-changes"
+description = "Enables the vcs_document_changes command without any pre-configured scope."
+commands.allow = ["vcs_document_changes"]
+
+[[permission]]
+identifier = "deny-vcs-document-changes"
+description = "Denies the vcs_document_changes command without any pre-configured scope."
+commands.deny = ["vcs_document_changes"]

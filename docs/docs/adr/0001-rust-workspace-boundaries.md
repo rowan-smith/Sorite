@@ -1,6 +1,6 @@
 # 0001: Rust workspace boundaries
 
-- Status: Proposed (implemented in the MVP)
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint. Before: Proposed (implemented in the MVP)
 - Date: 2026-12-05
 
 ## Context
@@ -18,7 +18,7 @@ Use Rust for the core and the UI. Split the workspace by ownership of state:
 - `ide-core`: the session that composes them (workspace, documents, trust, profiles, themes, decorations, commands).
 - `apps/desktop` (UI) and `tools/perf` (benchmarks) as binaries.
 
-Dependencies point downwards only; the core must not depend on the GUI toolkit. The core may depend on `ide-ai` to host it ([ADR 0008](./0008-ai-boundary.md)); `ide-ai` never depends on the core. `unsafe` is forbidden in workspace crates.
+Dependencies point downwards only; the core must not depend on the GUI toolkit. The core may depend on `ide-ai` to host it ([ADR 0008](./0008-ai-boundary.md)); `ide-ai` never depends on the core. `unsafe` is forbidden in workspace crates. *Note (2026-12-11): this sentence is superseded by [ADR 0064](./0064-unsafe-rust-exception-policy.md), which allows `unsafe` only as registered, owner-approved exceptions limited to named modules and operations.*
 
 ## Alternatives considered
 

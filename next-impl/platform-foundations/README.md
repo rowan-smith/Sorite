@@ -1,0 +1,74 @@
+# Platform Foundations (provisionally Phase 3A): execution queue
+
+**Status: approved by the owner on 2026-12-10; Stage A (PF-001 to PF-003) done and approved at the 013E checkpoint on 2026-12-10, together with the formal acceptance of ADRs 0055 to 0057; Stage B in progress.** Prepared from the Platform Architecture and Extensibility Audit (/docs/audits/platform/, kept as a dated historical record). ADRs 0050 to 0054 and 0058 are accepted with clarifications. ADRs 0055 to 0057 were formally accepted at the 013E checkpoint without changes. This queue is part of the master order in /next-impl/README.md. **PF-001 begins when the current Phase 3 package reaches a safe integration point** (committed, pushed, tests passing, nothing half-migrated).
+
+No executable extension runtime, remote transport, external AI protocol or SDK licence may be selected by any package here; each needs the owner's separate approval. Marketplace, distribution, signing and revocation are deferred. AI control of the debugger stays excluded.
+
+Canonical specification: /docs/docs/architecture/platform/ (overview, crates, shared contracts, interface definitions, extension platform, AI platform, remote development, security model, performance budgets). Plan, traceability for all 34 audit recommendations, reconciliation with the other queues and the owner decisions: /docs/docs/roadmap/phase-3a.md. Proposed decisions: ADRs 0050 to 0058. Evidence ledger: /docs/docs/roadmap/phase-3a-validation.md (created by PF-001). This directory is a temporary operational queue; permanent documentation lives under /docs/docs/.
+
+Sources used to write the queue: Phase 3 branch `claude/project-thread-yyz7ay` at `60f625a`; audit pin `31db36c`; the native frontend plan at `ada8ea8` (ADR 0044 as amended by the owner, queue NF-001 to NF-029), since merged into the working branch at `e37d5bc`; `main` at `77b2f93`.
+
+## Who executes it
+
+Phase 3A changes `ide-core` and the crates below it. Those are owned by the Phase 3 queue, so these packages are executed **by the Phase 3 queue owner, interleaved with Phase 3 at the positions below**, never by a second worker in parallel on the same crates. The native frontend queue consumes the results and does not define shared contracts (see "Ownership and coordination" in the roadmap page).
+
+## Position in the programme
+
+| Stage | Packages | Runs |
+|---|---|---|
+| A | PF-001 to PF-003 | After Phase 3 013C, before 013D. PF-003 is a document and may run any time before 013E. |
+| B | PF-004 to PF-010, including PF-006A | Directly after the 013E checkpoint, before 014. |
+| C | PF-011 to PF-016 | After 017, before 018. PF-012 also needs 013C; PF-011 needs 013D. |
+
+The owner approved this sequencing on 2026-12-10.
+
+## Worker protocol
+
+1. Read AGENTS.md, /.skills/README.md, this README and **only the lowest remaining numbered file** in this directory, then the architecture pages and ADRs that file names, and the skills it names.
+2. Check the file's prerequisites against the ledgers and the code. The repository is the source of truth: names in a package are proposals unless marked existing. Reuse what exists and do not repeat delivered work. If the code has moved since the sources above, record the difference in the ledger before starting.
+3. A package follows the accepted text of the ADRs it names, including the owner clarifications at the end of each. A package that names ADR 0055, 0056 or 0057 starts only after that ADR's formal acceptance at the 013E checkpoint, except PF-006A, which implements only what the approved direction of ADR 0057 and ADR 0044 already agree on. If an ADR is changed at acceptance, the package file is corrected first.
+4. Implement the smallest cohesive change that meets every requirement, with error paths, tests and canonical documentation. Behaviour is unchanged unless the acceptance criteria say otherwise; the existing suites are the oracle.
+5. Run the checks below and record exact commands and real outcomes in the ledger. Never invent a result. Never weaken a test, a bound or a security control to pass.
+6. Commit as `pf(NNN): ...` and delete the completed file and its line below in the same commit. A blocked package keeps its file with a blocker note; stop work that depends on it and tell the owner.
+7. Stop at every checkpoint marked below and wait for the owner. No merge to main, force push, tag, release, signing or publication.
+8. Fetch and fast-forward before committing; other planning threads push documentation to the working branch.
+
+## Checks
+
+- Rust: `cargo fmt --all -- --check`; `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` for affected crates, and the whole workspace for PF-002, PF-004 to PF-006 (flags as CI uses them).
+- WebView workbench and session host, when touched: in `apps/desktop-web` run `npm ci`, `npm run check`, `npm test`, `npm run build`, then the locked cargo clippy and tests in `src-tauri` and `session-host`. Commit all three lockfiles when dependencies change. Never run a formatter over `apps/desktop-web`.
+- Classify new test targets in `tools/ci/test-tiers.toml`; a new crate also updates `tools/ci/test_selection.py`.
+- Other operating systems run in the extended tier at checkpoints and for packages whose acceptance criteria name them.
+- Docs: `cd docs && npm ci && npm run build`. Never commit generated output.
+- Performance numbers are advisory and are never a CI, merge or release gate. Deterministic invariant tests (I-1 to I-10) may gate. Budgets B-2 to B-4 are provisional until PF-001 establishes the baseline.
+- Missing physical hardware never blocks a package: record a pending-verification row in the ledger with what was measured instead, and continue. Never claim a platform or a number that was not exercised.
+
+## Invariants
+
+The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold. In addition, from the platform specification:
+
+- No synchronous extension, AI, adapter or observer callback on the typing or rendering path. Typing stays a direct call.
+- Every entry into the core has a caller and an access class, checked in one place. AI and extensions cannot bypass workspace trust, permissions, transaction validation or user approval.
+- First-party features register through the same registries as any other contributor, with native handlers and no isolation overhead.
+- Contracts carry owned, serialisable data; calls are asynchronous, cancellable, deadline-bound, size-bound and tied to a revision or generation.
+- Events are coarse, coalesced and content-free.
+- No universal service locator, generic event bus, dependency-injection framework or asynchronous runtime. No new crate unless the package says so.
+- Caller identity, origin and access class are established by the trusted host, never by request data, and the originating caller's restrictions hold through nested calls, delegated commands and first-party handlers.
+- Mixed text and filesystem changes are never described as atomic; ordering, partial failure, rollback, journalling and recovery follow ADR 0058.
+- Event delivery is bounded, overflow resynchronises reliably, and results are revision-aware.
+- Extension grants attach to a verified installation identity and provenance, never to a self-declared name.
+- Untrusted extension content keeps an enforceable security boundary on every platform; containment is never weakened for an embedding limitation.
+- `ide-contracts` stays a minimal leaf; runtime objects and wire types stay apart; internal types are not public extension contracts.
+- Phase 3A does not supersede the separate investigation into language-service memory, persistent semantic intelligence, indexing, background resource coordination and allocation efficiency.
+- No executable extension runtime, external AI protocol, remote transport or SDK licence is selected by any package here.
+- The WebView workbench stays buildable and working; after 013E it receives fixes only. The egui application stays buildable.
+
+## Order
+
+- **Checkpoint passed 2026-12-10:** Stage A (PF-001 to PF-003) approved at the Phase 3 013E checkpoint, with ADR 0042, ADRs 0055 to 0057 and the owner's pass over ADR statuses.
+- **Checkpoint after PF-010 (reached): stop for owner review.** Stage B (004 to 010): events, access, ownership, commands, proposals, capabilities and presentation, with budgets B-1 to B-8 compared with the baseline. Phase 3 014 and the native frontend packages that consume these (NF-007, NF-008) proceed on the reviewed shapes.
+- **Checkpoint after PF-016 (reached 2026-12-11): stop for owner review.** Every package is done; the checkpoint is in the [ledger](../../docs/docs/roadmap/phase-3a-validation.md#pf-016-phase-3a-checkpoint). Phase 3 018 does not start before the owner accepts it.
+
+## If an ADR changes at the 013E checkpoint
+
+If ADR 0055, 0056 or 0057 is changed or rejected at formal acceptance, the packages naming it (PF-011, PF-013, PF-014, PF-015 and the tail of PF-006A) are corrected or re-planned before any dependent package starts.

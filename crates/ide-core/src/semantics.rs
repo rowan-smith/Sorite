@@ -14,16 +14,16 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use ide_languages::lsp::ServiceKey;
 use ide_languages::lsp::lsp_types::{
     self, CodeAction, CodeActionOrCommand, CompletionItem, CompletionItemKind, CompletionTextEdit,
     Documentation, HoverContents, InsertTextFormat, MarkedString, ParameterLabel,
     PrepareRenameResponse, Uri,
 };
 use ide_languages::lsp::semantic::{
-    CompletionTrigger, SemanticOp, SemanticRequest, SemanticResponse, expand_snippet,
+    CompletionTrigger, SemanticOp, SemanticRequest, SemanticResponse, expand_snippet_fields,
 };
 use ide_languages::lsp::uri_to_path;
+use ide_languages::lsp::{RefreshKind, ServiceKey};
 use ide_text::{Selection, Utf16Position};
 
 use super::transaction::{
@@ -54,6 +54,136 @@ enum Purpose {
     /// Locations for an AI tool call: stored for the caller instead of
     /// navigating, and not bound to the caret.
     Tool(u64),
+    /// The first step of a hierarchy: the item at the caret, then this.
+    Hierarchy(Hierarchy),
+    /// Resolve code lens `index` of the held lenses.
+    Lens(usize),
+    /// Format on save: apply the edits, then save (also when formatting
+    /// fails or goes stale, so saving never depends on the server).
+    SaveAfter,
+    /// Code actions of one scope (refactorings, imports).
+    Actions(ActionScope),
+}
+
+/// Which code actions to ask for. Every scope is the server's own actions
+/// (no edit is invented here); the scope only filters by kind and, for
+/// whole-document scopes, picks the single matching action at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ActionScope {
+    /// Everything at the selection (quick fixes and the rest).
+    All,
+    /// Refactorings at the selection (extract, inline, rewrite such as
+    /// change signature, move).
+    Refactor,
+    /// Extract variable, function, method, interface….
+    Extract,
+    /// Move an item (to another module or file).
+    Move,
+    /// Sort and clean the document's imports.
+    OrganizeImports,
+    /// Remove the document's unused imports.
+    RemoveUnusedImports,
+    /// Fix everything the server can fix in the document.
+    FixAll,
+}
+
+impl ActionScope {
+    /// Kinds sent as `only` (prefixes: `refactor` covers `refactor.extract`).
+    pub fn kinds(self) -> Option<&'static [&'static str]> {
+        match self {
+            Self::All => None,
+            Self::Refactor => Some(&["refactor"]),
+            Self::Extract => Some(&["refactor.extract"]),
+            Self::Move => Some(&["refactor.move"]),
+            Self::OrganizeImports => Some(&["source.organizeImports"]),
+            // Servers offer this as a quick fix on unused-import
+            // diagnostics or as an organize-imports variant.
+            Self::RemoveUnusedImports => Some(&["quickfix", "source"]),
+            Self::FixAll => Some(&["source.fixAll"]),
+        }
+    }
+
+    /// Applies to the whole document, not the selection.
+    pub fn whole_document(self) -> bool {
+        matches!(
+            self,
+            Self::OrganizeImports | Self::RemoveUnusedImports | Self::FixAll
+        )
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "code actions",
+            Self::Refactor => "refactorings",
+            Self::Extract => "extractions",
+            Self::Move => "moves",
+            Self::OrganizeImports => "import organization",
+            Self::RemoveUnusedImports => "unused imports to remove",
+            Self::FixAll => "fixes for the whole file",
+        }
+    }
+
+    /// Whether an action the server sent belongs to the scope.
+    pub fn admits(self, action: &CodeActionOrCommand) -> bool {
+        let Some(kinds) = self.kinds() else {
+            return true;
+        };
+        let CodeActionOrCommand::CodeAction(a) = action else {
+            return false;
+        };
+        let kind = a.kind.as_ref().map(|k| k.as_str()).unwrap_or("");
+        let kind_ok = kinds
+            .iter()
+            .any(|k| kind == *k || kind.starts_with(&format!("{k}.")));
+        if self == Self::RemoveUnusedImports {
+            let title = a.title.to_lowercase();
+            return kind_ok && title.contains("unused") && title.contains("import");
+        }
+        kind_ok
+    }
+}
+
+/// Lens commands the editor runs itself for any server. Every other
+/// server command is shown but never run: servers do not get generic
+/// command execution. Each takes `[uri, position, locations, ...]` (the
+/// VS Code convention). Servers add their own through their provider
+/// ([`ide_languages::provider::LanguageProvider::client_lens_commands`]);
+/// the Java ones move to the Java provider with task 014.
+pub const GENERIC_LENS_COMMANDS: &[&str] = &[
+    "editor.action.showReferences",
+    "editor.action.goToLocations",
+    "editor.action.peekLocations",
+    "java.show.references",
+    "java.show.implementations",
+];
+/// Unresolved lenses resolved per revision (the rest show no title).
+pub const MAX_LENS_RESOLVE: usize = 200;
+
+/// One code lens: a title above a line; `runnable` when clicking it does
+/// something (an allowlisted command).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct LensItem {
+    pub range: Range<usize>,
+    pub title: Option<String>,
+    pub runnable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct HeldLenses {
+    doc: DocumentId,
+    revision: ide_text::Revision,
+    items: Vec<LensItem>,
+    raw: Vec<lsp_types::CodeLens>,
+    resolved: usize,
+}
+
+/// Which hierarchy list to show for the symbol at the caret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hierarchy {
+    IncomingCalls,
+    OutgoingCalls,
+    Supertypes,
+    Subtypes,
 }
 
 #[derive(Debug)]
@@ -68,7 +198,9 @@ struct Pending {
 #[derive(Debug)]
 struct CompletionSession {
     doc: DocumentId,
-    key: ServiceKey,
+    /// The language service; `None` for proposals the core makes itself
+    /// (structured files with a schema).
+    key: Option<ServiceKey>,
     /// Start of the word being completed (char offset).
     anchor: usize,
     /// Caret when the request was sent; server ranges end here.
@@ -112,6 +244,93 @@ pub struct HoverInfo {
     /// The char offset the hover was asked for.
     pub offset: usize,
     pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutlineEntry {
+    pub name: String,
+    pub detail: Option<String>,
+    /// LSP symbol kind number (1 = file ... 26 = type parameter).
+    pub kind: u32,
+    /// Char range of the whole symbol.
+    pub range: Range<usize>,
+    /// Char range of its name.
+    pub selection: Range<usize>,
+    pub depth: usize,
+}
+
+/// The outline of one document at one revision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outline {
+    pub doc: DocumentId,
+    pub revision: ide_text::Revision,
+    pub entries: Vec<OutlineEntry>,
+    /// The server answered more than the bounds allow.
+    pub truncated: bool,
+}
+
+/// Occurrences of the symbol under the caret, for one document revision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Occurrences {
+    pub doc: DocumentId,
+    pub revision: ide_text::Revision,
+    pub offset: usize,
+    /// Char ranges, with whether each is a write.
+    pub ranges: Vec<(Range<usize>, bool)>,
+}
+
+/// The tab stops of a snippet just inserted by a completion, as char
+/// ranges of the document at `revision` in visiting order (each stop is
+/// every place it appears; the last is where the caret leaves the
+/// snippet). The editor maps them through later edits and moves between
+/// them with Tab and Shift+Tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnippetFields {
+    pub doc: DocumentId,
+    pub revision: ide_text::Revision,
+    pub fields: Vec<Vec<Range<usize>>>,
+}
+
+/// The server's folding ranges for one document revision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Folds {
+    pub doc: DocumentId,
+    pub revision: ide_text::Revision,
+    pub folds: Vec<ide_languages::lsp::semantic::Fold>,
+}
+
+/// Semantic tokens of one document revision, in the server's relative
+/// encoding (five numbers per token: line delta, start delta in UTF-16,
+/// length in UTF-16, type, modifiers) with the legend naming them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SemanticTokens {
+    pub doc: DocumentId,
+    pub revision: ide_text::Revision,
+    /// The service generation that produced them (a delta needs the same).
+    pub generation: u64,
+    pub result_id: Option<String>,
+    pub data: Vec<u32>,
+    pub types: Vec<String>,
+    pub modifiers: Vec<String>,
+}
+
+/// One inlay hint at a char offset.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct InlayHint {
+    pub offset: usize,
+    pub label: String,
+    pub kind: Option<String>,
+    pub pad_left: bool,
+    pub pad_right: bool,
+}
+
+/// Inlay hints for a char range of one document revision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlayHints {
+    pub doc: DocumentId,
+    pub revision: ide_text::Revision,
+    pub range: Range<usize>,
+    pub hints: Vec<InlayHint>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,6 +390,7 @@ pub struct Problem {
     pub severity: Severity,
     pub message: String,
     pub source: Option<String>,
+    pub code: Option<String>,
     /// Zero-based line and UTF-16 column.
     pub position: Utf16Position,
 }
@@ -198,6 +418,11 @@ pub(crate) struct DiagnosticStore {
 }
 
 impl DiagnosticStore {
+    /// Whether any file has stored problems.
+    pub(crate) fn has_files(&self) -> bool {
+        !self.files.is_empty()
+    }
+
     fn publish(
         &mut self,
         server: &str,
@@ -240,9 +465,32 @@ pub(crate) struct SemanticState {
     locations: Option<LocationList>,
     code_actions: Option<CodeActionMenu>,
     rename: Option<RenameTarget>,
+    outline: Option<Outline>,
+    occurrences: Option<Occurrences>,
+    folds: Option<Folds>,
+    hints: Option<InlayHints>,
+    /// The char range of the inlay-hint request in flight.
+    hints_asked: Option<Range<usize>>,
+    lenses: Option<HeldLenses>,
+    snippet: Option<SnippetFields>,
+    /// The last semantic tokens (kept after edits as the base of a delta).
+    tokens: Option<SemanticTokens>,
+    /// Counts full and delta requests sent (diagnostics and tests).
+    pub(crate) token_requests: (u64, u64),
     pub(crate) diagnostics: DiagnosticStore,
     /// Finished locations requests made for AI tool calls, by call.
     tool_locations: HashMap<u64, Result<Vec<LocationItem>, String>>,
+    /// Documents that held semantic state at the last
+    /// [`Ide::semantics_touched`], so a popup that closes still invalidates
+    /// the document it was shown on.
+    shown: Vec<DocumentId>,
+    /// Set where semantic state may change; turned into marks by
+    /// [`Ide::flush_semantics`] before invalidations are drained.
+    touched: bool,
+    /// Per open document: how many `workspace/*/refresh` requests of its
+    /// server dropped held results ([`Ide::semantic_refreshes`]). Only
+    /// grows while the document is open.
+    refreshes: HashMap<DocumentId, u64>,
 }
 
 /// Results that depend on where the caret is.
@@ -250,6 +498,9 @@ pub(crate) fn caret_bound(op: SemanticOp) -> bool {
     matches!(
         op,
         SemanticOp::Definition
+            | SemanticOp::Implementation
+            | SemanticOp::PrepareCallHierarchy
+            | SemanticOp::PrepareTypeHierarchy
             | SemanticOp::Completion
             | SemanticOp::SignatureHelp
             | SemanticOp::CodeActions
@@ -272,14 +523,40 @@ fn truncate(mut text: String) -> String {
 /// Markdown or marked strings as readable plain text: code fences are
 /// dropped (their content kept), emphasis and inline-code markers removed.
 pub fn markdown_to_text(markdown: &str) -> String {
-    let mut out = Vec::new();
+    let mut out: Vec<String> = Vec::new();
+    let mut in_fence = false;
     for line in markdown.lines() {
-        if line.trim_start().starts_with("```") {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence;
             continue;
         }
-        out.push(line.replace("**", "").replace('`', ""));
+        if in_fence {
+            // Code is kept as written: no markup, no blank-line folding.
+            out.push(line.to_owned());
+            continue;
+        }
+        // A thematic break (`---`, `***`, `___`) separates sections; plain
+        // text shows it as a blank line rather than literal punctuation.
+        let text = if is_thematic_break(trimmed) {
+            String::new()
+        } else {
+            line.replace("**", "").replace('`', "")
+        };
+        if text.trim().is_empty() && out.last().is_some_and(|l| l.trim().is_empty()) {
+            continue;
+        }
+        out.push(text);
     }
     truncate(out.join("\n").trim().to_owned())
+}
+
+fn is_thematic_break(line: &str) -> bool {
+    let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+    compact.len() >= 3
+        && ['-', '*', '_']
+            .iter()
+            .any(|&mark| compact.chars().all(|c| c == mark))
 }
 
 fn documentation_text(doc: &Option<Documentation>) -> Option<String> {
@@ -370,6 +647,7 @@ impl Ide {
         request: SemanticRequest,
         purpose: Purpose,
     ) -> Result<(), String> {
+        self.semantic.touched = true;
         let op = request.op();
         let (key, uri) = self.semantic_target(id, op)?;
         self.cancel_semantic(op);
@@ -402,6 +680,7 @@ impl Ide {
     }
 
     fn cancel_semantic(&mut self, op: SemanticOp) {
+        self.semantic.touched = true;
         if let Some(pending) = self.semantic.pending.remove(&op) {
             self.services.cancel(&pending.key, pending.ticket.id);
             if let Purpose::Tool(call) = pending.purpose {
@@ -416,17 +695,162 @@ impl Ide {
     /// Cancel everything outstanding and close every popup (folder, trust
     /// or server changes).
     pub(crate) fn reset_semantics(&mut self) {
+        self.clear_workspace_symbols();
         let ops: Vec<SemanticOp> = self.semantic.pending.keys().copied().collect();
         for op in ops {
             self.cancel_semantic(op);
         }
         let diagnostics = std::mem::take(&mut self.semantic.diagnostics);
         let tool_locations = std::mem::take(&mut self.semantic.tool_locations);
+        let shown = std::mem::take(&mut self.semantic.shown);
+        let refreshes = std::mem::take(&mut self.semantic.refreshes);
         self.semantic = super::SemanticState {
             diagnostics,
             tool_locations,
+            shown,
+            refreshes,
             ..Default::default()
         };
+        self.semantics_touched();
+    }
+
+    /// A server asked for results of `kind` to be fetched again
+    /// (`workspace/{semanticTokens,inlayHint,codeLens}/refresh`): drop what
+    /// is held or in flight of that kind for the documents it serves, count
+    /// a refresh for each and mark them, so frontends ask again once.
+    /// Diagnostics are pushed by servers here, so a diagnostics refresh
+    /// needs nothing.
+    pub(crate) fn semantic_refresh(&mut self, key: &ServiceKey, kind: RefreshKind) {
+        let ops: &[SemanticOp] = match kind {
+            RefreshKind::InlayHints => &[SemanticOp::InlayHints],
+            RefreshKind::CodeLenses => &[SemanticOp::CodeLens, SemanticOp::CodeLensResolve],
+            RefreshKind::SemanticTokens => {
+                &[SemanticOp::SemanticTokens, SemanticOp::SemanticTokensDelta]
+            }
+            RefreshKind::Diagnostics => return,
+        };
+        let docs: Vec<DocumentId> = self
+            .documents
+            .iter()
+            .filter(|(_, d)| d.service.as_ref() == Some(key))
+            .map(|(id, _)| *id)
+            .collect();
+        if docs.is_empty() {
+            return;
+        }
+        for op in ops {
+            if self
+                .semantic
+                .pending
+                .get(op)
+                .is_some_and(|p| docs.contains(&p.ticket.document))
+            {
+                self.cancel_semantic(*op);
+            }
+        }
+        let s = &mut self.semantic;
+        match kind {
+            RefreshKind::InlayHints => {
+                if s.hints.as_ref().is_some_and(|h| docs.contains(&h.doc)) {
+                    s.hints = None;
+                }
+                s.hints_asked = None;
+            }
+            RefreshKind::CodeLenses => {
+                if s.lenses.as_ref().is_some_and(|l| docs.contains(&l.doc)) {
+                    s.lenses = None;
+                }
+            }
+            RefreshKind::SemanticTokens => {
+                if s.tokens.as_ref().is_some_and(|t| docs.contains(&t.doc)) {
+                    s.tokens = None;
+                }
+            }
+            RefreshKind::Diagnostics => {}
+        }
+        for id in docs {
+            *self.semantic.refreshes.entry(id).or_default() += 1;
+            self.mark(crate::invalidations::Invalidation::Semantics {
+                doc: crate::invalidations::document(id),
+            });
+        }
+        self.semantic.touched = true;
+    }
+
+    /// How many server refresh requests have dropped results held for
+    /// `id` (inlay hints, code lenses, semantic tokens) since it opened.
+    /// A frontend that remembers asking for a revision asks again, once,
+    /// when this moves.
+    pub fn semantic_refreshes(&self, id: DocumentId) -> u64 {
+        self.semantic.refreshes.get(&id).copied().unwrap_or(0)
+    }
+
+    /// The documents that hold semantic state (popups, outline, folds,
+    /// hints, tokens, lenses, snippet fields), current or not.
+    fn semantic_documents(&self) -> Vec<DocumentId> {
+        let s = &self.semantic;
+        let held = [
+            s.completion.as_ref().map(|c| c.doc),
+            s.hover.as_ref().map(|h| h.doc),
+            s.signature.as_ref().map(|x| x.doc),
+            s.code_actions.as_ref().map(|m| m.doc),
+            s.outline.as_ref().map(|o| o.doc),
+            s.occurrences.as_ref().map(|o| o.doc),
+            s.folds.as_ref().map(|f| f.doc),
+            s.hints.as_ref().map(|h| h.doc),
+            s.tokens.as_ref().map(|t| t.doc),
+            s.lenses.as_ref().map(|l| l.doc),
+            s.snippet.as_ref().map(|f| f.doc),
+        ];
+        let mut docs = Vec::new();
+        for id in held.into_iter().flatten() {
+            if !docs.contains(&id) {
+                docs.push(id);
+            }
+        }
+        docs
+    }
+
+    /// Semantic state changed: invalidate every document that holds some
+    /// now or held some at the last call (a closed popup). Marks only say
+    /// "pull again", so over-marking a document that is unchanged is safe;
+    /// the set is at most a dozen documents.
+    pub(crate) fn flush_semantics(&mut self) {
+        if std::mem::take(&mut self.semantic.touched) {
+            self.semantics_touched();
+        }
+    }
+
+    pub(crate) fn semantics_touched(&mut self) {
+        let now = self.semantic_documents();
+        let before = std::mem::replace(&mut self.semantic.shown, now.clone());
+        for id in before.into_iter().chain(now) {
+            self.mark(crate::invalidations::Invalidation::Semantics {
+                doc: crate::invalidations::document(id),
+            });
+        }
+    }
+
+    /// A held document's text changed: its semantic state (offsets,
+    /// revision) is pulled again.
+    /// On the typing path: only sets a flag, without allocating.
+    pub(crate) fn semantics_text_changed(&mut self, id: DocumentId) {
+        let s = &self.semantic;
+        let held = s.shown.contains(&id)
+            || s.completion.as_ref().is_some_and(|c| c.doc == id)
+            || s.hover.as_ref().is_some_and(|h| h.doc == id)
+            || s.signature.as_ref().is_some_and(|x| x.doc == id)
+            || s.code_actions.as_ref().is_some_and(|m| m.doc == id)
+            || s.outline.as_ref().is_some_and(|o| o.doc == id)
+            || s.occurrences.as_ref().is_some_and(|o| o.doc == id)
+            || s.folds.as_ref().is_some_and(|f| f.doc == id)
+            || s.hints.as_ref().is_some_and(|h| h.doc == id)
+            || s.tokens.as_ref().is_some_and(|t| t.doc == id)
+            || s.lenses.as_ref().is_some_and(|l| l.doc == id)
+            || s.snippet.as_ref().is_some_and(|f| f.doc == id);
+        if held {
+            self.semantic.touched = true;
+        }
     }
 
     /// A document changed or closed: requests about it are stale.
@@ -459,6 +883,7 @@ impl Ide {
             self.semantic.rename = None;
         }
         if closed {
+            self.semantic.refreshes.remove(&id);
             if self
                 .semantic
                 .completion
@@ -476,11 +901,13 @@ impl Ide {
                 self.semantic.signature = None;
             }
         }
+        self.semantics_text_changed(id);
     }
 
     /// The caret moved (not by typing): caret-bound results are stale and
     /// the completion and signature popups close.
     pub(crate) fn semantics_caret_moved(&mut self, id: DocumentId) {
+        self.semantic.touched = true;
         let stale: Vec<SemanticOp> = self
             .semantic
             .pending
@@ -545,19 +972,17 @@ impl Ide {
         let Some(path) = uri_to_path(uri) else {
             return;
         };
-        if self
-            .workspace
-            .as_ref()
-            .is_none_or(|w| !path.starts_with(w.root()))
-        {
+        if self.owner_root(&path).is_none() {
             return; // outside the folder: not this workspace's problem list
         }
         self.semantic
             .diagnostics
             .publish(&key.server_id, path, version, diagnostics.to_vec());
+        self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
     }
 
     pub(crate) fn clear_stored_diagnostics(&mut self, server: &str) {
+        self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
         self.semantic.diagnostics.clear_server(server);
     }
 
@@ -565,6 +990,7 @@ impl Ide {
 
     /// Called after a typing command was applied to `id`.
     pub(crate) fn semantics_typed(&mut self, id: DocumentId, typed: Option<&str>, deleted: bool) {
+        self.semantic.touched = true;
         let Some(doc) = self.documents.get(&id) else {
             return;
         };
@@ -645,6 +1071,14 @@ impl Ide {
         id: DocumentId,
         trigger: CompletionTrigger,
     ) -> Result<(), String> {
+        self.semantic.touched = true;
+        if let Some((typed, after_quote, items)) = self.structured_completions(id) {
+            self.start_structured_completion(id, typed, after_quote, items);
+            return Ok(());
+        }
+        if self.request_embedded_completion(id) || self.request_analysis_completion(id) {
+            return Ok(());
+        }
         self.semantic_target(id, SemanticOp::Completion)?;
         let doc = &self.documents[&id];
         let caret = doc.selection.head;
@@ -657,7 +1091,7 @@ impl Ide {
         let p = doc.text.char_to_utf16(caret);
         let session = CompletionSession {
             doc: id,
-            key: doc.service.clone().expect("checked"),
+            key: Some(doc.service.clone().expect("checked")),
             anchor,
             request_caret: caret,
             request_revision: doc.revision(),
@@ -696,6 +1130,67 @@ impl Ide {
         Ok(())
     }
 
+    /// Open the popup with proposals the core made (no server request).
+    pub(crate) fn start_structured_completion(
+        &mut self,
+        id: DocumentId,
+        typed: usize,
+        after_quote: bool,
+        items: Vec<crate::session::supporting::StructuredCompletion>,
+    ) {
+        self.semantic.touched = true;
+        self.cancel_semantic(SemanticOp::CompletionResolve);
+        let doc = &self.documents[&id];
+        let caret = doc.selection.head;
+        let anchor = caret.saturating_sub(typed);
+        let line = doc.text.char_to_line(caret);
+        let line_start = doc.text.line_to_char(line);
+        let position = |offset: usize| {
+            let p = doc.text.char_to_utf16(offset);
+            lsp_types::Position::new(p.line, p.character)
+        };
+        let end = if after_quote { caret + 1 } else { caret };
+        let range = lsp_types::Range::new(position(anchor), position(end));
+        let items: Vec<CompletionItem> = items
+            .into_iter()
+            .map(|c| CompletionItem {
+                label: c.label.clone(),
+                kind: Some(c.kind),
+                detail: c.detail,
+                documentation: c.documentation.map(|d| {
+                    lsp_types::Documentation::MarkupContent(lsp_types::MarkupContent {
+                        kind: lsp_types::MarkupKind::Markdown,
+                        value: d,
+                    })
+                }),
+                deprecated: Some(c.deprecated),
+                filter_text: Some(c.label),
+                text_edit: Some(CompletionTextEdit::Edit(lsp_types::TextEdit {
+                    range,
+                    new_text: c.insert,
+                })),
+                ..CompletionItem::default()
+            })
+            .collect();
+        let session = CompletionSession {
+            doc: id,
+            key: None,
+            anchor,
+            request_caret: caret,
+            request_revision: doc.revision(),
+            line,
+            line_prefix: doc.text.slice_to_string(line_start..anchor),
+            resolved: vec![true; items.len()],
+            items,
+            is_incomplete: false,
+            loading: false,
+            filtered: Vec::new(),
+            selected: 0,
+        };
+        self.semantic.completion = Some(session);
+        self.completion_refilter();
+    }
+
     /// The completion popup's content, if it is open.
     pub fn completion(&self) -> Option<CompletionView> {
         let session = self.semantic.completion.as_ref()?;
@@ -731,6 +1226,7 @@ impl Ide {
     }
 
     pub fn completion_close(&mut self) {
+        self.semantic.touched = true;
         self.semantic.completion = None;
         self.semantic.completion_due = None;
         self.cancel_semantic(SemanticOp::Completion);
@@ -739,6 +1235,7 @@ impl Ide {
 
     /// Move the selection in the completion list (wraps around).
     pub fn completion_select(&mut self, delta: isize) {
+        self.semantic.touched = true;
         let Some(session) = self.semantic.completion.as_mut() else {
             return;
         };
@@ -753,6 +1250,7 @@ impl Ide {
     /// Insert the selected completion. Edits are checked against the
     /// current text; stale or overlapping edits are refused, not guessed.
     pub fn completion_accept(&mut self) -> Result<(), String> {
+        self.semantic.touched = true;
         let Some(session) = self.semantic.completion.as_ref() else {
             return Ok(());
         };
@@ -763,7 +1261,7 @@ impl Ide {
         if !session.resolved[index]
             && self
                 .services
-                .supports(&session.key, SemanticOp::CompletionResolve)
+                .supports_opt(session.key.as_ref(), SemanticOp::CompletionResolve)
         {
             let item = Box::new(session.items[index].clone());
             let doc = session.doc;
@@ -777,6 +1275,7 @@ impl Ide {
     }
 
     fn resolve_selected_completion(&mut self) {
+        self.semantic.touched = true;
         let Some(session) = self.semantic.completion.as_ref() else {
             return;
         };
@@ -786,7 +1285,7 @@ impl Ide {
         if session.resolved[index]
             || !self
                 .services
-                .supports(&session.key, SemanticOp::CompletionResolve)
+                .supports_opt(session.key.as_ref(), SemanticOp::CompletionResolve)
         {
             return;
         }
@@ -818,13 +1317,16 @@ impl Ide {
         {
             return false;
         }
+        // Keys of structured files may contain `-` and `.`.
+        let structured = session.key.is_none();
         doc.text
             .slice_to_string(session.anchor..caret)
             .chars()
-            .all(is_word)
+            .all(|c| is_word(c) || (structured && matches!(c, '-' | '.')))
     }
 
     fn completion_refilter(&mut self) {
+        self.semantic.touched = true;
         let Some(session) = self.semantic.completion.as_mut() else {
             return;
         };
@@ -862,6 +1364,7 @@ impl Ide {
     }
 
     fn insert_completion(&mut self, index: usize) -> Result<(), String> {
+        self.semantic.touched = true;
         let session = self.semantic.completion.take().expect("checked by caller");
         self.semantic.completion_due = None;
         self.cancel_semantic(SemanticOp::Completion);
@@ -933,16 +1436,21 @@ impl Ide {
                     .unwrap_or_else(|| item.label.clone()),
             ),
         };
-        let (text, caret_in_text) = if item.insert_text_format == Some(InsertTextFormat::SNIPPET) {
-            expand_snippet(&new_text).unwrap_or_else(|| {
-                let label = item.label.clone();
-                let len = label.chars().count();
-                (label, len)
-            })
-        } else {
-            let len = new_text.chars().count();
-            (new_text, len)
-        };
+        let (text, caret_in_text, fields) =
+            if item.insert_text_format == Some(InsertTextFormat::SNIPPET) {
+                // Variables the core knows nothing about use their defaults.
+                match expand_snippet_fields(&new_text, &|_| None) {
+                    Some(e) => (e.text, e.caret, e.fields),
+                    None => {
+                        let label = item.label.clone();
+                        let len = label.chars().count();
+                        (label, len, Vec::new())
+                    }
+                }
+            } else {
+                let len = new_text.chars().count();
+                (new_text, len, Vec::new())
+            };
         let mut edits = vec![TextChange::chars(range.clone(), text)];
         for extra in item.additional_text_edits.iter().flatten() {
             let start = convert(extra.range.start, false);
@@ -970,13 +1478,16 @@ impl Ide {
                 _ => None,
             })
             .sum();
-        let target = (range.start as isize + shift) as usize + caret_in_text;
         let doc_id = session.doc;
         let proposal = EditProposal {
             title: format!("Complete `{}`", item.label),
-            source: ProposalSource::LanguageServer(session.key.server_id.clone()),
+            source: match &session.key {
+                Some(key) => ProposalSource::LanguageServer(key.server_id.clone()),
+                None => ProposalSource::User,
+            },
             explanation: String::new(),
             evidence: Vec::new(),
+            resources: Vec::new(),
             changes: vec![FileChange {
                 target: ChangeTarget::Document {
                     id: doc_id,
@@ -986,18 +1497,48 @@ impl Ide {
             }],
         };
         self.apply_local(&proposal)?;
-        if let Some(doc) = self.documents.get_mut(&doc_id) {
-            doc.selection = Selection::caret(target.min(doc.text.len_chars()));
-        }
+        let base = (range.start as isize + shift) as usize;
+        self.start_snippet(doc_id, base, caret_in_text, fields);
         if item.command.is_some() {
             log::debug!("completion command for `{}` not run", item.label);
         }
         Ok(())
     }
 
+    /// After inserting snippet text at `base`: select its first tab stop
+    /// (linked places as several selections) and offer the stops, or put
+    /// the caret at `caret` (within the text) when there are none.
+    pub(crate) fn start_snippet(
+        &mut self,
+        doc_id: DocumentId,
+        base: usize,
+        caret: usize,
+        fields: Vec<Vec<Range<usize>>>,
+    ) {
+        self.semantic.touched = true;
+        let fields = snippet_session(fields, caret, base);
+        let Some(doc) = self.documents.get_mut(&doc_id) else {
+            return;
+        };
+        let len = doc.text.len_chars();
+        let mut ranges = fields.first().into_iter().flatten().map(|r| Selection {
+            anchor: r.start.min(len),
+            head: r.end.min(len),
+        });
+        doc.selection = ranges
+            .next()
+            .unwrap_or(Selection::caret((base + caret).min(len)));
+        doc.secondary_selections = ranges.collect();
+        self.semantic.snippet = (fields.len() > 1).then(|| SnippetFields {
+            doc: doc_id,
+            revision: doc.revision(),
+            fields,
+        });
+    }
+
     /// Apply a single-document proposal as one undo step, outside the
     /// multi-file journal (completion, formatting).
-    fn apply_local(&mut self, proposal: &EditProposal) -> Result<(), String> {
+    pub(crate) fn apply_local(&mut self, proposal: &EditProposal) -> Result<(), String> {
         let id = self
             .apply_proposal(proposal, &|_, _| true)
             .map_err(|conflicts| {
@@ -1015,6 +1556,15 @@ impl Ide {
 
     /// Ask for hover information at a char offset (pointer rest).
     pub fn request_hover(&mut self, id: DocumentId, offset: usize) -> Result<(), String> {
+        self.semantic.touched = true;
+        if self.serves_structure(id) {
+            self.semantic.hover = self.structured_hover(id, offset).map(|text| HoverInfo {
+                doc: id,
+                offset,
+                text,
+            });
+            return Ok(());
+        }
         if self
             .semantic
             .hover
@@ -1048,11 +1598,456 @@ impl Ide {
         Ok(())
     }
 
+    // ---- outline and occurrences --------------------------------------------
+
+    /// Ask for the document's outline. Kept until the document changes;
+    /// asking again for the same revision is free.
+    pub fn request_outline(&mut self, id: DocumentId) -> Result<(), String> {
+        if self.request_structured_outline(id) || self.request_analysis_outline(id) {
+            return Ok(());
+        }
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        let revision = doc.revision();
+        if self
+            .semantic
+            .outline
+            .as_ref()
+            .is_some_and(|o| o.doc == id && o.revision == revision)
+        {
+            return Ok(());
+        }
+        if self
+            .semantic
+            .pending
+            .get(&SemanticOp::DocumentSymbols)
+            .is_some_and(|p| p.ticket.document == id && p.ticket.revision == revision)
+        {
+            return Ok(());
+        }
+        self.send_semantic(id, SemanticRequest::DocumentSymbols, Purpose::Plain)
+    }
+
+    /// Store an outline produced by the core itself (structured files).
+    pub(crate) fn semantic_set_outline(&mut self, outline: Outline) {
+        self.semantic.touched = true;
+        self.semantic.outline = Some(outline);
+    }
+
+    /// Store folds produced by the core itself (structured files).
+    pub(crate) fn semantic_set_folds(&mut self, folds: Folds) {
+        self.semantic.touched = true;
+        self.semantic.folds = Some(folds);
+    }
+
+    /// Whether the stored outline (`outline`) or folds belong to `id`.
+    pub(crate) fn semantic_holds(&self, id: DocumentId, outline: bool) -> bool {
+        if outline {
+            self.semantic.outline.as_ref().is_some_and(|o| o.doc == id)
+        } else {
+            self.semantic.folds.as_ref().is_some_and(|f| f.doc == id)
+        }
+    }
+
+    /// Drop the stored outline (`outline`) or folds of `id`, so the next
+    /// request asks whoever serves them now.
+    pub(crate) fn semantic_forget(&mut self, id: DocumentId, outline: bool) {
+        if self.semantic_holds(id, outline) {
+            if outline {
+                self.semantic.outline = None;
+            } else {
+                self.semantic.folds = None;
+            }
+            self.semantic.touched = true;
+        }
+    }
+
+    /// The latest outline for `id`, if it matches the document's revision.
+    pub fn outline(&self, id: DocumentId) -> Option<&Outline> {
+        let revision = self.documents.get(&id)?.revision();
+        self.semantic
+            .outline
+            .as_ref()
+            .filter(|o| o.doc == id && o.revision == revision)
+    }
+
+    /// The document the stored outline belongs to (current or not).
+    pub fn outline_document(&self) -> Option<DocumentId> {
+        self.semantic.outline.as_ref().map(|o| o.doc)
+    }
+
+    /// The document the stored occurrences belong to (current or not).
+    pub fn occurrences_document(&self) -> Option<DocumentId> {
+        self.semantic.occurrences.as_ref().map(|o| o.doc)
+    }
+
+    /// Ask for the occurrences of the symbol at a char offset.
+    pub fn request_occurrences(&mut self, id: DocumentId, offset: usize) -> Result<(), String> {
+        self.semantic.touched = true;
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        let revision = doc.revision();
+        if self
+            .semantic
+            .occurrences
+            .as_ref()
+            .is_some_and(|o| o.doc == id && o.revision == revision && o.offset == offset)
+        {
+            return Ok(());
+        }
+        let p = doc.text.char_to_utf16(offset.min(doc.text.len_chars()));
+        self.semantic.occurrences = None;
+        self.send_semantic(
+            id,
+            SemanticRequest::DocumentHighlight {
+                position: lsp_types::Position::new(p.line, p.character),
+            },
+            Purpose::Plain,
+        )?;
+        if let Some(p) = self
+            .semantic
+            .pending
+            .get_mut(&SemanticOp::DocumentHighlight)
+        {
+            p.ticket.caret = Some(offset);
+        }
+        Ok(())
+    }
+
+    /// Ask for the server's folding ranges (kept per revision).
+    pub fn request_folds(&mut self, id: DocumentId) -> Result<(), String> {
+        if self.request_structured_folds(id) || self.request_analysis_folds(id) {
+            return Ok(());
+        }
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        let revision = doc.revision();
+        if self.folds(id).is_some()
+            || self
+                .semantic
+                .pending
+                .get(&SemanticOp::FoldingRanges)
+                .is_some_and(|p| p.ticket.document == id && p.ticket.revision == revision)
+        {
+            return Ok(());
+        }
+        self.send_semantic(id, SemanticRequest::FoldingRanges, Purpose::Plain)
+    }
+
+    pub fn folds(&self, id: DocumentId) -> Option<&Folds> {
+        let revision = self.documents.get(&id)?.revision();
+        self.semantic
+            .folds
+            .as_ref()
+            .filter(|f| f.doc == id && f.revision == revision)
+    }
+
+    pub fn folds_document(&self) -> Option<DocumentId> {
+        self.semantic.folds.as_ref().map(|f| f.doc)
+    }
+
+    /// Ask for inlay hints in a char range (the visible lines). Hints
+    /// already held for a range covering it are kept.
+    pub fn request_inlay_hints(
+        &mut self,
+        id: DocumentId,
+        range: Range<usize>,
+    ) -> Result<(), String> {
+        self.semantic.touched = true;
+        if self
+            .inlay_hints(id)
+            .is_some_and(|h| h.range.start <= range.start && range.end <= h.range.end)
+        {
+            return Ok(());
+        }
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        let len = doc.text.len_chars();
+        let (start, end) = (
+            range.start.min(len),
+            range.end.min(len).max(range.start.min(len)),
+        );
+        let a = doc.text.char_to_utf16(start);
+        let b = doc.text.char_to_utf16(end);
+        self.send_semantic(
+            id,
+            SemanticRequest::InlayHints {
+                range: lsp_types::Range::new(
+                    lsp_types::Position::new(a.line, a.character),
+                    lsp_types::Position::new(b.line, b.character),
+                ),
+            },
+            Purpose::Plain,
+        )?;
+        // A newer request supersedes the pending one, so one range is enough.
+        self.semantic.hints_asked = Some(start..end);
+        Ok(())
+    }
+
+    pub fn inlay_hints(&self, id: DocumentId) -> Option<&InlayHints> {
+        let revision = self.documents.get(&id)?.revision();
+        self.semantic
+            .hints
+            .as_ref()
+            .filter(|h| h.doc == id && h.revision == revision)
+    }
+
+    pub fn hints_document(&self) -> Option<DocumentId> {
+        self.semantic.hints.as_ref().map(|h| h.doc)
+    }
+
+    /// Ask for semantic tokens of the current revision: a delta against the
+    /// last set when the server offers deltas and the set is from the same
+    /// server run, otherwise the whole set.
+    pub fn request_semantic_tokens(&mut self, id: DocumentId) -> Result<(), String> {
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        let revision = doc.revision();
+        if self.semantic_tokens(id).is_some() {
+            return Ok(());
+        }
+        let in_flight = [SemanticOp::SemanticTokens, SemanticOp::SemanticTokensDelta]
+            .iter()
+            .any(|op| {
+                self.semantic
+                    .pending
+                    .get(op)
+                    .is_some_and(|p| p.ticket.document == id && p.ticket.revision == revision)
+            });
+        if in_flight {
+            return Ok(());
+        }
+        self.cancel_semantic(SemanticOp::SemanticTokens);
+        self.cancel_semantic(SemanticOp::SemanticTokensDelta);
+        let previous = self
+            .semantic
+            .tokens
+            .as_ref()
+            .filter(|t| t.doc == id)
+            .and_then(|t| t.result_id.clone())
+            .filter(|_| {
+                self.semantic_target(id, SemanticOp::SemanticTokensDelta)
+                    .is_ok()
+            });
+        if let Some(previous) = previous {
+            self.send_semantic(
+                id,
+                SemanticRequest::SemanticTokensDelta { previous },
+                Purpose::Plain,
+            )?;
+            self.semantic.token_requests.1 += 1;
+        } else {
+            self.send_semantic(id, SemanticRequest::SemanticTokens, Purpose::Plain)?;
+            self.semantic.token_requests.0 += 1;
+        }
+        Ok(())
+    }
+
+    /// Ask for code lenses (kept per revision; resolved a few at a time).
+    pub fn request_code_lenses(&mut self, id: DocumentId) -> Result<(), String> {
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        let revision = doc.revision();
+        if self.code_lenses(id).is_some()
+            || self
+                .semantic
+                .pending
+                .get(&SemanticOp::CodeLens)
+                .is_some_and(|p| p.ticket.document == id && p.ticket.revision == revision)
+        {
+            return Ok(());
+        }
+        self.send_semantic(id, SemanticRequest::CodeLens, Purpose::Plain)
+    }
+
+    /// Code lenses for `id` at its current revision.
+    pub fn code_lenses(&self, id: DocumentId) -> Option<&[LensItem]> {
+        let revision = self.documents.get(&id)?.revision();
+        self.semantic
+            .lenses
+            .as_ref()
+            .filter(|l| l.doc == id && l.revision == revision)
+            .map(|l| l.items.as_slice())
+    }
+
+    pub fn lenses_document(&self) -> Option<DocumentId> {
+        self.semantic.lenses.as_ref().map(|l| l.doc)
+    }
+
+    /// The tab stops of the snippet a completion just inserted, while the
+    /// document is still at that revision (the editor maps them itself
+    /// from then on).
+    pub fn snippet_fields(&self, id: DocumentId) -> Option<&SnippetFields> {
+        let revision = self.documents.get(&id)?.revision();
+        self.semantic
+            .snippet
+            .as_ref()
+            .filter(|f| f.doc == id && f.revision == revision)
+    }
+
+    pub fn snippet_document(&self) -> Option<DocumentId> {
+        self.semantic.snippet.as_ref().map(|f| f.doc)
+    }
+
+    /// Run lens `index`: only allowlisted client commands (a location
+    /// list); anything else is refused, never sent back to the server.
+    pub fn run_code_lens(&mut self, id: DocumentId, index: usize) -> Result<(), String> {
+        self.semantic.touched = true;
+        let revision = self.documents.get(&id).ok_or("no document")?.revision();
+        let held = self
+            .semantic
+            .lenses
+            .as_ref()
+            .filter(|l| l.doc == id && l.revision == revision)
+            .ok_or("the code lenses are out of date")?;
+        let lens = held.raw.get(index).ok_or("no such code lens")?;
+        let command = lens
+            .command
+            .as_ref()
+            .ok_or("this code lens has no action")?;
+        if !self
+            .client_lens_commands()
+            .contains(&command.command.as_str())
+        {
+            return Err(format!(
+                "“{}” asks the language server to run `{}`; server commands are not run",
+                command.title, command.command
+            ));
+        }
+        let locations = ide_languages::lsp::semantic::command_locations(command)
+            .ok_or("the code lens has no locations")?;
+        let title = command.title.clone();
+        let mut locations = locations;
+        locations.truncate(ide_languages::lsp::semantic::MAX_LOCATIONS);
+        let (items, _) = self.location_items(locations);
+        if items.is_empty() {
+            return Err("nothing to show".into());
+        }
+        self.semantic.locations = Some(LocationList {
+            references: true,
+            title,
+            items,
+        });
+        Ok(())
+    }
+
+    /// Lens commands the editor runs itself: the generic ones and every
+    /// registered provider's.
+    pub fn client_lens_commands(&self) -> Vec<&'static str> {
+        let mut commands = GENERIC_LENS_COMMANDS.to_vec();
+        for provider in self.providers.iter() {
+            commands.extend_from_slice(provider.client_lens_commands());
+        }
+        commands
+    }
+
+    fn lens_item(
+        text: &ide_text::Document,
+        lens: &lsp_types::CodeLens,
+        runnable_commands: &[&str],
+    ) -> Option<LensItem> {
+        let s = text.checked_utf16_to_char(to_utf16(lens.range.start))?;
+        let e = text
+            .checked_utf16_to_char(to_utf16(lens.range.end))
+            .unwrap_or(s);
+        let title = lens.command.as_ref().map(|c| {
+            let mut t: String = c
+                .title
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(200)
+                .collect();
+            // Codicon markers such as `$(play)` mean nothing here.
+            while let Some(a) = t.find("$(") {
+                let Some(b) = t[a..].find(')') else { break };
+                t.replace_range(a..a + b + 1, "");
+            }
+            t.trim().to_owned()
+        });
+        let runnable = lens
+            .command
+            .as_ref()
+            .is_some_and(|c| runnable_commands.contains(&c.command.as_str()));
+        Some(LensItem {
+            range: s..e.max(s),
+            title: title.filter(|t| !t.is_empty()),
+            runnable,
+        })
+    }
+
+    /// Resolve the next lens without a command, one request at a time.
+    fn resolve_next_lens(&mut self, id: DocumentId) {
+        self.semantic.touched = true;
+        let Some(held) = self.semantic.lenses.as_mut().filter(|l| l.doc == id) else {
+            return;
+        };
+        if held.resolved >= MAX_LENS_RESOLVE {
+            return;
+        }
+        let Some(index) = held
+            .raw
+            .iter()
+            .position(|l| l.command.is_none() && l.data.is_some())
+        else {
+            return;
+        };
+        held.resolved += 1;
+        let lens = held.raw[index].clone();
+        if self
+            .semantic_target(id, SemanticOp::CodeLensResolve)
+            .is_err()
+        {
+            return;
+        }
+        if let Err(err) = self.send_semantic(
+            id,
+            SemanticRequest::CodeLensResolve(Box::new(lens)),
+            Purpose::Lens(index),
+        ) {
+            log::debug!("code lens not resolved: {err}");
+        }
+    }
+
+    /// Semantic tokens for `id` at its current revision.
+    pub fn semantic_tokens(&self, id: DocumentId) -> Option<&SemanticTokens> {
+        let revision = self.documents.get(&id)?.revision();
+        self.semantic
+            .tokens
+            .as_ref()
+            .filter(|t| t.doc == id && t.revision == revision)
+    }
+
+    pub fn tokens_document(&self) -> Option<DocumentId> {
+        self.semantic.tokens.as_ref().map(|t| t.doc)
+    }
+
+    /// (full, delta) semantic token requests sent so far.
+    pub fn semantic_token_requests(&self) -> (u64, u64) {
+        self.semantic.token_requests
+    }
+
+    /// Ask for the whole token set again (a delta could not be applied).
+    fn retry_full_tokens(&mut self, id: DocumentId) {
+        self.semantic.touched = true;
+        if let Some(t) = &mut self.semantic.tokens
+            && t.doc == id
+        {
+            t.result_id = None;
+        }
+        if let Err(err) = self.request_semantic_tokens(id) {
+            log::debug!("semantic tokens not asked again: {err}");
+        }
+    }
+
+    /// Occurrences for `id`, if they match the document's revision.
+    pub fn occurrences(&self, id: DocumentId) -> Option<&Occurrences> {
+        let revision = self.documents.get(&id)?.revision();
+        self.semantic
+            .occurrences
+            .as_ref()
+            .filter(|o| o.doc == id && o.revision == revision)
+    }
+
     pub fn hover(&self) -> Option<&HoverInfo> {
         self.semantic.hover.as_ref()
     }
 
     pub fn clear_hover(&mut self) {
+        self.semantic.touched = true;
         self.semantic.hover = None;
         self.cancel_semantic(SemanticOp::Hover);
     }
@@ -1081,6 +2076,7 @@ impl Ide {
     }
 
     pub fn close_signature_help(&mut self) {
+        self.semantic.touched = true;
         self.semantic.signature = None;
         self.cancel_semantic(SemanticOp::SignatureHelp);
     }
@@ -1090,6 +2086,32 @@ impl Ide {
     /// Request the definition of the symbol at the caret. One result
     /// navigates; several open a [`LocationList`].
     pub fn goto_definition(&mut self, id: DocumentId) -> Result<(), String> {
+        self.semantic.touched = true;
+        let head = self.documents.get(&id).ok_or("no document")?.selection.head;
+        if self.serves_structure(id) && self.structured_definition(id) {
+            return Ok(());
+        }
+        // A dependency in a manifest goes to its lockfile entry, and back.
+        if self.go_to_dependency_counterpart(id).is_ok() {
+            return Ok(());
+        }
+        if self.serves_structure(id)
+            && let Some(list) = self.pattern_locations(id)
+        {
+            if list.items.is_empty() {
+                self.notices
+                    .push(Notice::Info(format!("{}: no files to open", list.title)));
+            } else {
+                self.semantic.locations = Some(list);
+            }
+            return Ok(());
+        }
+        if let Some(dest) = self.markdown_link_at(id, head) {
+            let events = self.follow_markdown_link(id, &dest)?;
+            self.pending_events.extend(events);
+            (self.waker)();
+            return Ok(());
+        }
         let doc = self.documents.get(&id).ok_or("no document")?;
         let p = doc.text.char_to_utf16(doc.selection.head);
         self.send_semantic(
@@ -1101,7 +2123,46 @@ impl Ide {
         )
     }
 
+    /// Implementations of the symbol at the caret: one navigates, several
+    /// become a location list.
+    pub fn go_to_implementations(&mut self, id: DocumentId) -> Result<(), String> {
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        let p = doc.text.char_to_utf16(doc.selection.head);
+        self.send_semantic(
+            id,
+            SemanticRequest::Implementation {
+                position: lsp_types::Position::new(p.line, p.character),
+            },
+            Purpose::Plain,
+        )
+    }
+
+    /// A call or type hierarchy list for the symbol at the caret: the
+    /// server's item there, then its callers, callees, supertypes or
+    /// subtypes as a location list.
+    pub fn show_hierarchy(&mut self, id: DocumentId, kind: Hierarchy) -> Result<(), String> {
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        let p = doc.text.char_to_utf16(doc.selection.head);
+        let position = lsp_types::Position::new(p.line, p.character);
+        let request = match kind {
+            Hierarchy::IncomingCalls | Hierarchy::OutgoingCalls => {
+                SemanticRequest::PrepareCallHierarchy { position }
+            }
+            Hierarchy::Supertypes | Hierarchy::Subtypes => {
+                SemanticRequest::PrepareTypeHierarchy { position }
+            }
+        };
+        self.send_semantic(id, request, Purpose::Hierarchy(kind))
+    }
+
     pub fn find_references(&mut self, id: DocumentId) -> Result<(), String> {
+        self.semantic.touched = true;
+        if self.serves_structure(id) {
+            if let Some(list) = self.structured_references(id) {
+                self.semantic.locations = Some(list);
+            }
+            return Ok(());
+        }
         let doc = self.documents.get(&id).ok_or("no document")?;
         let p = doc.text.char_to_utf16(doc.selection.head);
         self.send_semantic(
@@ -1166,6 +2227,13 @@ impl Ide {
 
     pub fn close_locations(&mut self) {
         self.semantic.locations = None;
+    }
+
+    /// Offer `list` to choose from, as definitions do (other subsystems'
+    /// navigation, such as dependency manifests and lockfiles).
+    pub(crate) fn show_locations(&mut self, list: LocationList) {
+        self.semantic.touched = true;
+        self.semantic.locations = Some(list);
     }
 
     /// Go to entry `index` of the location list (which stays open).
@@ -1244,18 +2312,109 @@ impl Ide {
     // ---- formatting, rename, code actions -------------------------------------
 
     pub fn format_document(&mut self, id: DocumentId) -> Result<(), String> {
-        let insert_spaces = self
-            .documents
-            .get(&id)
-            .is_none_or(|d| !d.text.text().starts_with('\t'));
+        if self.serves_structure(id)
+            && let Some(result) = self.format_structured(id)
+        {
+            return result;
+        }
+        if let Some(result) = self.request_analysis_format(id, None) {
+            return result;
+        }
+        let f = self.formatting_of(id)?;
         self.send_semantic(
             id,
             SemanticRequest::Formatting {
-                tab_size: 4,
-                insert_spaces,
+                tab_size: f.tab_size,
+                insert_spaces: f.insert_spaces,
             },
             Purpose::Plain,
         )
+    }
+
+    /// Indentation and format-on-save for the document's language.
+    pub fn formatting_of(
+        &self,
+        id: DocumentId,
+    ) -> Result<crate::config::LanguageFormatting, String> {
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        let mut formatting = self.settings.formatting_for(doc.language.as_str());
+        // EditorConfig wins over settings for the files it covers.
+        let config = self.editorconfig_of(id);
+        if let Some(style) = config.indent_style {
+            formatting.insert_spaces = style == crate::editorconfig::IndentStyle::Space;
+        }
+        if let Some(size) = config.indent_size {
+            formatting.tab_size = size.clamp(1, 16);
+        }
+        Ok(formatting)
+    }
+
+    /// Format a char range (the selection) with the server.
+    pub fn format_range(&mut self, id: DocumentId, range: Range<usize>) -> Result<(), String> {
+        if let Some(result) = self.request_analysis_format(id, Some(range.clone())) {
+            return result;
+        }
+        let f = self.formatting_of(id)?;
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        let len = doc.text.len_chars();
+        if range.start > range.end || range.end > len {
+            return Err("the range is outside the document".into());
+        }
+        let a = doc.text.char_to_utf16(range.start);
+        let b = doc.text.char_to_utf16(range.end);
+        self.send_semantic(
+            id,
+            SemanticRequest::RangeFormatting {
+                range: lsp_types::Range::new(
+                    lsp_types::Position::new(a.line, a.character),
+                    lsp_types::Position::new(b.line, b.character),
+                ),
+                tab_size: f.tab_size,
+                insert_spaces: f.insert_spaces,
+            },
+            Purpose::Plain,
+        )
+    }
+
+    /// Save, formatting first when format on save is on for the document's
+    /// language and its server can format. The save happens whatever the
+    /// formatter answers (or if it fails).
+    pub fn save_formatted_async(&mut self, id: DocumentId) -> Result<(), crate::background::Busy> {
+        let wants = self.formatting_of(id).is_ok_and(|f| f.format_on_save)
+            && !self.is_saving(id)
+            && self.semantic_target(id, SemanticOp::Formatting).is_ok();
+        if wants
+            && let Ok(f) = self.formatting_of(id)
+            && self
+                .send_semantic(
+                    id,
+                    SemanticRequest::Formatting {
+                        tab_size: f.tab_size,
+                        insert_spaces: f.insert_spaces,
+                    },
+                    Purpose::SaveAfter,
+                )
+                .is_ok()
+        {
+            return Ok(());
+        }
+        self.save_async(id)
+    }
+
+    /// Whether a format-on-save is waiting for the server (then saving).
+    pub fn formatting_before_save(&self, id: DocumentId) -> bool {
+        self.semantic
+            .pending
+            .get(&SemanticOp::Formatting)
+            .is_some_and(|p| p.ticket.document == id && p.purpose == Purpose::SaveAfter)
+    }
+
+    fn save_after_format(&mut self, id: DocumentId, events: &mut Vec<IdeEvent>) {
+        if self.save_async(id).is_err() {
+            events.push(IdeEvent::Notice(Notice::Warning(
+                "The file was formatted but a save is already running".into(),
+            )));
+        }
     }
 
     /// Start renaming the symbol at the caret. With `prepareRename` the
@@ -1322,8 +2481,39 @@ impl Ide {
     /// Ask for code actions (quick fixes) at the selection, passing the
     /// diagnostics that overlap it.
     pub fn request_code_actions(&mut self, id: DocumentId) -> Result<(), String> {
+        self.request_code_actions_in(id, ActionScope::All)
+    }
+
+    /// Ask for the code actions of one scope: at the selection, or for the
+    /// whole document (imports, fix all). The answer is filtered to the
+    /// scope; a whole-document scope with exactly one action proposes it
+    /// for review at once.
+    pub fn request_code_actions_in(
+        &mut self,
+        id: DocumentId,
+        scope: ActionScope,
+    ) -> Result<(), String> {
         let doc = self.documents.get(&id).ok_or("no document")?;
-        let range = doc.selection.range();
+        let range = if scope.whole_document() {
+            0..doc.text.len_chars()
+        } else {
+            doc.selection.range()
+        };
+        if self.serves_structure(id) {
+            // Structured files the core serves get its own quick fixes.
+            let actions = self.structured_code_actions(id, range);
+            let key = ServiceKey {
+                root: PathBuf::new(),
+                server_id: "Sorite".into(),
+                target: crate::targets::ExecutionTarget::Local,
+            };
+            let mut events = Vec::new();
+            self.present_code_actions(id, key, scope, actions, &mut events);
+            self.pending_events.extend(events);
+            (self.waker)();
+            return Ok(());
+        }
+        let limit = if scope.whole_document() { 500 } else { 50 };
         let start = doc.text.char_to_utf16(range.start);
         let end = doc.text.char_to_utf16(range.end);
         let lsp_range = lsp_types::Range::new(
@@ -1345,7 +2535,7 @@ impl Ide {
                 .diagnostics
                 .iter()
                 .filter(|d| overlaps(&d.range))
-                .take(50)
+                .take(limit)
                 .cloned()
                 .collect(),
             None => doc
@@ -1366,7 +2556,7 @@ impl Ide {
                     }
                 })
                 .filter(|d| overlaps(&d.range))
-                .take(50)
+                .take(limit)
                 .collect(),
         };
         self.send_semantic(
@@ -1374,8 +2564,15 @@ impl Ide {
             SemanticRequest::CodeActions {
                 range: lsp_range,
                 diagnostics,
+                only: scope
+                    .kinds()
+                    .map(|k| k.iter().map(|k| (*k).to_owned()).collect()),
             },
-            Purpose::Plain,
+            if scope == ActionScope::All {
+                Purpose::Plain
+            } else {
+                Purpose::Actions(scope)
+            },
         )
     }
 
@@ -1411,6 +2608,7 @@ impl Ide {
     }
 
     pub fn close_code_actions(&mut self) {
+        self.semantic.touched = true;
         self.semantic.code_actions = None;
         self.cancel_semantic(SemanticOp::CodeActionResolve);
     }
@@ -1418,6 +2616,7 @@ impl Ide {
     /// Choose a code action: its edit is proposed for review. Actions that
     /// only run a server command are refused.
     pub fn choose_code_action(&mut self, index: usize) -> Result<Vec<IdeEvent>, String> {
+        self.semantic.touched = true;
         let menu = self
             .semantic
             .code_actions
@@ -1454,6 +2653,43 @@ impl Ide {
         let mut events = Vec::new();
         self.propose_code_action(&menu.key, action, &mut events);
         Ok(events)
+    }
+
+    /// Show a code-action menu (or propose the single whole-document
+    /// action at once).
+    pub(crate) fn present_code_actions(
+        &mut self,
+        id: DocumentId,
+        key: ServiceKey,
+        scope: ActionScope,
+        mut actions: Vec<CodeActionOrCommand>,
+        events: &mut Vec<IdeEvent>,
+    ) {
+        self.semantic.touched = true;
+        actions.retain(|a| scope.admits(a));
+        let usable = |a: &CodeActionOrCommand| matches!(a, CodeActionOrCommand::CodeAction(a) if a.disabled.is_none());
+        if actions.is_empty() {
+            events.push(IdeEvent::Notice(Notice::Info(
+                if scope == ActionScope::All {
+                    "No code actions here".into()
+                } else {
+                    format!("No {} here", scope.label())
+                },
+            )));
+        } else {
+            let single = scope.whole_document() && actions.len() == 1 && usable(&actions[0]);
+            self.semantic.code_actions = Some(CodeActionMenu {
+                doc: id,
+                key,
+                actions,
+            });
+            if single {
+                match self.choose_code_action(0) {
+                    Ok(more) => events.extend(more),
+                    Err(e) => events.push(IdeEvent::Notice(Notice::Error(e))),
+                }
+            }
+        }
     }
 
     fn propose_code_action(
@@ -1495,6 +2731,105 @@ impl Ide {
         }
     }
 
+    // ---- inspections ------------------------------------------------------------
+
+    /// Set a rule's level in the active profile (or the base rules when no
+    /// profile is active); `None` removes the override. Saved to
+    /// settings.toml and applied to open documents at once.
+    pub fn set_inspection_level(
+        &mut self,
+        rule: &str,
+        level: Option<crate::inspections::Level>,
+    ) -> Result<(), String> {
+        let rule = rule.trim();
+        if rule.is_empty() || rule.chars().count() > 200 {
+            return Err("the rule name is empty or too long".into());
+        }
+        let settings = &mut self.settings.inspections;
+        let table = if settings.profile.is_empty() {
+            &mut settings.rules
+        } else {
+            settings
+                .profiles
+                .entry(settings.profile.clone())
+                .or_default()
+        };
+        match level {
+            Some(level) => {
+                if table.len() >= crate::inspections::MAX_RULES && !table.contains_key(rule) {
+                    return Err("too many inspection rules".into());
+                }
+                table.insert(rule.to_owned(), level);
+            }
+            None => {
+                table.remove(rule);
+            }
+        }
+        self.persist_settings();
+        self.reapply_inspections();
+        Ok(())
+    }
+
+    /// Turn a rule off for files matching `path` (a glob relative to the
+    /// workspace folder; empty: every file).
+    pub fn suppress_inspection(&mut self, rule: &str, path: &str) -> Result<(), String> {
+        let rule = rule.trim();
+        if rule.is_empty() || rule.chars().count() > 200 || path.chars().count() > 400 {
+            return Err("the rule or path is empty or too long".into());
+        }
+        if !path.is_empty() && globset::Glob::new(path).is_err() {
+            return Err(format!("`{path}` is not a valid pattern"));
+        }
+        let list = &mut self.settings.inspections.suppress;
+        let entry = crate::inspections::Suppression {
+            rule: rule.to_owned(),
+            path: path.to_owned(),
+        };
+        if !list.contains(&entry) {
+            if list.len() >= crate::inspections::MAX_SUPPRESSIONS {
+                return Err("too many suppressions".into());
+            }
+            list.push(entry);
+        }
+        self.persist_settings();
+        self.reapply_inspections();
+        Ok(())
+    }
+
+    /// Choose the active inspection profile (empty: none).
+    pub fn set_inspection_profile(&mut self, profile: &str) -> Result<(), String> {
+        if !profile.is_empty() && !self.settings.inspections.profiles.contains_key(profile) {
+            return Err(format!("no inspection profile `{profile}`"));
+        }
+        self.settings.inspections.profile = profile.to_owned();
+        self.persist_settings();
+        self.reapply_inspections();
+        Ok(())
+    }
+
+    /// Convert the open documents' last published diagnostics again (after
+    /// the inspection settings changed). Documents whose diagnostics are
+    /// for another version wait for the server's next publication.
+    pub(crate) fn reapply_inspections(&mut self) {
+        // Problems of closed files use the inspection settings too.
+        self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
+        let mut again = Vec::new();
+        for doc in self.documents.values() {
+            let (Some(key), Some(uri)) = (doc.service.clone(), doc.uri.clone()) else {
+                continue;
+            };
+            if let Some(stored) = self.semantic.diagnostics.files.get(&doc.path)
+                && stored.server == key.server_id
+                && stored.version.is_none_or(|v| v == doc.lsp_version())
+            {
+                again.push((key, uri, stored.version, stored.diagnostics.clone()));
+            }
+        }
+        for (key, uri, version, diagnostics) in again {
+            self.apply_diagnostics(&key, &uri, version, diagnostics);
+        }
+    }
+
     // ---- problems ---------------------------------------------------------------
 
     /// Problems in the folder, grouped by file: most severe files first.
@@ -1513,6 +2848,7 @@ impl Ide {
                     severity: d.severity,
                     message: d.message.clone(),
                     source: d.source.clone(),
+                    code: d.code.clone(),
                     position: doc.text.char_to_utf16(d.range.start),
                 })
                 .collect();
@@ -1522,6 +2858,7 @@ impl Ide {
                 problems,
             });
         }
+        let inspections = crate::inspections::Inspections::new(&self.settings.inspections);
         for (path, stored) in &self.semantic.diagnostics.files {
             if self
                 .documents
@@ -1536,11 +2873,24 @@ impl Ide {
                 problems: stored
                     .diagnostics
                     .iter()
-                    .map(|d| Problem {
-                        severity: Severity::from_lsp(d.severity),
-                        message: d.message.clone(),
-                        source: d.source.clone(),
-                        position: to_utf16(d.range.start),
+                    .filter_map(|d| {
+                        let code = d.code.as_ref().map(super::code_text);
+                        let relative = match self.owner_root(path) {
+                            Some(w) => path.strip_prefix(w.root()).unwrap_or(path),
+                            None => path.as_path(),
+                        };
+                        Some(Problem {
+                            severity: inspections.severity(
+                                Severity::from_lsp(d.severity),
+                                d.source.as_deref(),
+                                code.as_deref(),
+                                relative,
+                            )?,
+                            message: d.message.clone(),
+                            source: d.source.clone(),
+                            code,
+                            position: to_utf16(d.range.start),
+                        })
                     })
                     .collect(),
             });
@@ -1582,6 +2932,11 @@ impl Ide {
         result: Result<SemanticResponse, String>,
         events: &mut Vec<IdeEvent>,
     ) {
+        self.semantic.touched = true;
+        if op == SemanticOp::WorkspaceSymbols {
+            self.finish_symbols(tag, generation, result, events);
+            return;
+        }
         let Some(pending) = self.semantic.pending.get(&op) else {
             return; // cancelled or superseded
         };
@@ -1593,7 +2948,7 @@ impl Ide {
         let current = Current {
             epoch: self.permission_epoch,
             revision: doc.map(|d| d.revision()),
-            caret: if op == SemanticOp::Hover {
+            caret: if matches!(op, SemanticOp::Hover | SemanticOp::DocumentHighlight) {
                 pending.ticket.caret
             } else {
                 doc.map(|d| d.selection.head)
@@ -1631,6 +2986,9 @@ impl Ide {
         }
         if let Some(reason) = stale {
             log::debug!("dropped a {} result: {reason}", op.label());
+            if pending.purpose == Purpose::SaveAfter {
+                self.save_after_format(pending.ticket.document, events);
+            }
             if op == SemanticOp::Completion {
                 self.semantic.completion = None;
             }
@@ -1638,6 +2996,19 @@ impl Ide {
         }
         let response = match result {
             Ok(response) => response,
+            Err(message) if pending.purpose == Purpose::SaveAfter => {
+                events.push(IdeEvent::Notice(Notice::Warning(format!(
+                    "Saved without formatting: {message}"
+                ))));
+                self.save_after_format(pending.ticket.document, events);
+                return;
+            }
+            Err(message) if op == SemanticOp::SemanticTokensDelta && message != "cancelled" => {
+                // The server forgot the base (or refused the delta).
+                log::debug!("semantic tokens delta failed: {message}");
+                self.retry_full_tokens(pending.ticket.document);
+                return;
+            }
             Err(message) => {
                 if op == SemanticOp::Completion
                     && let Some(session) = &mut self.semantic.completion
@@ -1651,11 +3022,27 @@ impl Ide {
                         | SemanticOp::CompletionResolve
                         | SemanticOp::Hover
                         | SemanticOp::SignatureHelp
+                        | SemanticOp::DocumentSymbols
+                        | SemanticOp::DocumentHighlight
+                        | SemanticOp::FoldingRanges
+                        | SemanticOp::InlayHints
+                        | SemanticOp::SemanticTokens
+                        | SemanticOp::SemanticTokensDelta
+                        | SemanticOp::CodeLens
+                        | SemanticOp::CodeLensResolve
                 ) || message != "cancelled"
                 {
                     if matches!(
                         op,
                         SemanticOp::Hover
+                            | SemanticOp::DocumentSymbols
+                            | SemanticOp::DocumentHighlight
+                            | SemanticOp::FoldingRanges
+                            | SemanticOp::InlayHints
+                            | SemanticOp::SemanticTokens
+                            | SemanticOp::SemanticTokensDelta
+                            | SemanticOp::CodeLens
+                            | SemanticOp::CodeLensResolve
                             | SemanticOp::SignatureHelp
                             | SemanticOp::Completion
                             | SemanticOp::CompletionResolve
@@ -1763,41 +3150,48 @@ impl Ide {
                         "{skipped} result(s) are not files and are not shown"
                     ))));
                 }
+                let (none, what) = match op {
+                    SemanticOp::Definition => ("No definition found", "definitions"),
+                    SemanticOp::Implementation => ("No implementations found", "implementations"),
+                    SemanticOp::IncomingCalls => ("No callers found", "callers"),
+                    SemanticOp::OutgoingCalls => ("No calls found", "callees"),
+                    SemanticOp::Supertypes => ("No supertypes found", "supertypes"),
+                    SemanticOp::Subtypes => ("No subtypes found", "subtypes"),
+                    _ => ("No references found", "references"),
+                };
                 match (op, items.len()) {
-                    (_, 0) => events.push(IdeEvent::Notice(Notice::Info(
-                        if op == SemanticOp::Definition {
-                            "No definition found"
-                        } else {
-                            "No references found"
-                        }
-                        .into(),
-                    ))),
-                    (SemanticOp::Definition, 1) => {
+                    (_, 0) => events.push(IdeEvent::Notice(Notice::Info(none.into()))),
+                    (SemanticOp::Definition | SemanticOp::Implementation, 1) => {
                         let item = items.into_iter().next().expect("one");
                         self.go_to_path(&item.path, item.position, events);
                     }
                     _ => {
                         self.semantic.locations = Some(LocationList {
-                            references: op == SemanticOp::References,
-                            title: if op == SemanticOp::Definition {
-                                format!("{} definitions", items.len())
-                            } else {
-                                format!("{} references", items.len())
-                            },
+                            references: op != SemanticOp::Definition,
+                            title: format!("{} {what}", items.len()),
                             items,
                         });
                     }
                 }
             }
             SemanticResponse::TextEdits(edits) => {
+                let save_after = pending.purpose == Purpose::SaveAfter;
                 if edits.is_empty() {
-                    events.push(IdeEvent::Notice(Notice::Info("Already formatted".into())));
+                    if !save_after {
+                        events.push(IdeEvent::Notice(Notice::Info("Already formatted".into())));
+                    }
                 } else {
                     let proposal = EditProposal {
-                        title: "Format Document".into(),
+                        title: if op == SemanticOp::RangeFormatting {
+                            "Format Selection"
+                        } else {
+                            "Format Document"
+                        }
+                        .into(),
                         source: ProposalSource::LanguageServer(pending.key.server_id.clone()),
                         explanation: String::new(),
                         evidence: Vec::new(),
+                        resources: Vec::new(),
                         changes: vec![FileChange {
                             target: ChangeTarget::Document {
                                 id,
@@ -1821,6 +3215,9 @@ impl Ide {
                             "Formatting was not applied: {err}"
                         ))));
                     }
+                }
+                if save_after {
+                    self.save_after_format(id, events);
                 }
             }
             SemanticResponse::PrepareRename(answer) => {
@@ -1880,22 +3277,225 @@ impl Ide {
                 }
             }
             SemanticResponse::CodeActions(actions) => {
-                if actions.is_empty() {
-                    events.push(IdeEvent::Notice(Notice::Info(
-                        "No code actions here".into(),
-                    )));
-                } else {
-                    self.semantic.code_actions = Some(CodeActionMenu {
-                        doc: id,
-                        key: pending.key.clone(),
-                        actions,
-                    });
-                }
+                let scope = match pending.purpose {
+                    Purpose::Actions(scope) => scope,
+                    _ => ActionScope::All,
+                };
+                self.present_code_actions(id, pending.key.clone(), scope, actions, events);
             }
             SemanticResponse::CodeAction(action) => {
                 self.semantic.code_actions = None;
                 self.propose_code_action(&pending.key, *action, events);
             }
+            SemanticResponse::Outline { symbols, truncated } => {
+                let Some(doc) = self.documents.get(&id) else {
+                    return;
+                };
+                let range = |r: lsp_types::Range| {
+                    let s = doc.text.checked_utf16_to_char(to_utf16(r.start))?;
+                    let e = doc.text.checked_utf16_to_char(to_utf16(r.end))?;
+                    (s <= e).then_some(s..e)
+                };
+                let entries = symbols
+                    .into_iter()
+                    .filter_map(|s| {
+                        let whole = range(s.range)?;
+                        let name = range(s.selection).unwrap_or(whole.start..whole.start);
+                        Some(OutlineEntry {
+                            name: s.name,
+                            detail: s.detail,
+                            kind: s.kind,
+                            range: whole,
+                            selection: name,
+                            depth: s.depth,
+                        })
+                    })
+                    .collect();
+                self.semantic.outline = Some(Outline {
+                    doc: id,
+                    revision: pending.ticket.revision,
+                    entries,
+                    truncated,
+                });
+            }
+            SemanticResponse::Highlights(list) => {
+                let Some(doc) = self.documents.get(&id) else {
+                    return;
+                };
+                let ranges = list
+                    .into_iter()
+                    .filter_map(|o| {
+                        let s = doc.text.checked_utf16_to_char(to_utf16(o.range.start))?;
+                        let e = doc.text.checked_utf16_to_char(to_utf16(o.range.end))?;
+                        (s < e).then_some((s..e, o.write))
+                    })
+                    .collect();
+                self.semantic.occurrences = Some(Occurrences {
+                    doc: id,
+                    revision: pending.ticket.revision,
+                    offset: pending.ticket.caret.unwrap_or_default(),
+                    ranges,
+                });
+            }
+            SemanticResponse::Lenses(raw) => {
+                let runnable = self.client_lens_commands();
+                let Some(doc) = self.documents.get(&id) else {
+                    return;
+                };
+                let mut kept = Vec::new();
+                let mut items = Vec::new();
+                for lens in raw {
+                    if let Some(item) = Self::lens_item(&doc.text, &lens, &runnable) {
+                        items.push(item);
+                        kept.push(lens);
+                    }
+                }
+                self.semantic.lenses = Some(HeldLenses {
+                    doc: id,
+                    revision: pending.ticket.revision,
+                    items,
+                    raw: kept,
+                    resolved: 0,
+                });
+                self.resolve_next_lens(id);
+            }
+            SemanticResponse::Lens(lens) => {
+                let Purpose::Lens(index) = pending.purpose else {
+                    return;
+                };
+                let runnable = self.client_lens_commands();
+                let Some(doc) = self.documents.get(&id) else {
+                    return;
+                };
+                let item = Self::lens_item(&doc.text, &lens, &runnable);
+                if let Some(held) = self
+                    .semantic
+                    .lenses
+                    .as_mut()
+                    .filter(|l| l.doc == id && l.revision == pending.ticket.revision)
+                    && index < held.raw.len()
+                {
+                    let mut lens = *lens;
+                    // A lens that resolves to no command is not asked again.
+                    lens.data = lens.command.is_some().then_some(lens.data).flatten();
+                    held.raw[index] = lens;
+                    if let Some(item) = item {
+                        held.items[index] = item;
+                    }
+                }
+                self.resolve_next_lens(id);
+            }
+            SemanticResponse::CallItems(items) => {
+                let Purpose::Hierarchy(kind) = pending.purpose else {
+                    return;
+                };
+                let Some(item) = items.into_iter().next() else {
+                    events.push(IdeEvent::Notice(Notice::Info(
+                        "No call hierarchy here".into(),
+                    )));
+                    events.push(IdeEvent::Changed);
+                    return;
+                };
+                let request = if kind == Hierarchy::IncomingCalls {
+                    SemanticRequest::IncomingCalls(Box::new(item))
+                } else {
+                    SemanticRequest::OutgoingCalls(Box::new(item))
+                };
+                if let Err(err) = self.send_semantic(id, request, Purpose::Plain) {
+                    events.push(IdeEvent::Notice(Notice::Error(err)));
+                }
+            }
+            SemanticResponse::TypeItems(items) => {
+                let Purpose::Hierarchy(kind) = pending.purpose else {
+                    return;
+                };
+                let Some(item) = items.into_iter().next() else {
+                    events.push(IdeEvent::Notice(Notice::Info(
+                        "No type hierarchy here".into(),
+                    )));
+                    events.push(IdeEvent::Changed);
+                    return;
+                };
+                let request = if kind == Hierarchy::Supertypes {
+                    SemanticRequest::Supertypes(Box::new(item))
+                } else {
+                    SemanticRequest::Subtypes(Box::new(item))
+                };
+                if let Err(err) = self.send_semantic(id, request, Purpose::Plain) {
+                    events.push(IdeEvent::Notice(Notice::Error(err)));
+                }
+            }
+            SemanticResponse::Tokens { result_id, data } => {
+                let (types, modifiers) =
+                    self.services.token_legend(&pending.key).unwrap_or_default();
+                self.semantic.tokens = Some(SemanticTokens {
+                    doc: id,
+                    revision: pending.ticket.revision,
+                    generation: pending.ticket.generation,
+                    result_id,
+                    data,
+                    types,
+                    modifiers,
+                });
+            }
+            SemanticResponse::TokenEdits { result_id, edits } => {
+                let base = self
+                    .semantic
+                    .tokens
+                    .as_mut()
+                    .filter(|t| t.doc == id && t.generation == pending.ticket.generation);
+                let Some(base) = base else {
+                    self.retry_full_tokens(id);
+                    return;
+                };
+                let mut data = std::mem::take(&mut base.data);
+                match ide_languages::lsp::semantic::apply_token_edits(&mut data, edits) {
+                    Ok(()) => {
+                        base.data = data;
+                        base.revision = pending.ticket.revision;
+                        base.result_id = result_id;
+                    }
+                    Err(err) => {
+                        log::debug!("semantic tokens delta refused: {err}");
+                        self.retry_full_tokens(id);
+                        return;
+                    }
+                }
+            }
+            SemanticResponse::Folds(folds) => {
+                self.semantic.folds = Some(Folds {
+                    doc: id,
+                    revision: pending.ticket.revision,
+                    folds,
+                });
+            }
+            SemanticResponse::Hints(list) => {
+                let Some(doc) = self.documents.get(&id) else {
+                    return;
+                };
+                let range = self.semantic.hints_asked.take().unwrap_or(0..0);
+                let hints = list
+                    .into_iter()
+                    .filter_map(|h| {
+                        let offset = doc.text.checked_utf16_to_char(to_utf16(h.position))?;
+                        Some(InlayHint {
+                            offset,
+                            label: h.label,
+                            kind: h.kind,
+                            pad_left: h.pad_left,
+                            pad_right: h.pad_right,
+                        })
+                    })
+                    .collect();
+                self.semantic.hints = Some(InlayHints {
+                    doc: id,
+                    revision: pending.ticket.revision,
+                    range,
+                    hints,
+                });
+            }
+            // Routed to `finish_symbols` before any document lookup.
+            SemanticResponse::Symbols { .. } => {}
         }
         events.push(IdeEvent::Changed);
     }
@@ -1906,5 +3506,66 @@ fn capitalise(text: &str) -> String {
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
         None => String::new(),
+    }
+}
+
+/// Tab stops of an inserted snippet in document offsets (`base` is where
+/// the snippet text starts), with an exit stop at the final caret when the
+/// snippet has none, bounded to `MAX_SNIPPET_FIELDS` stops.
+fn snippet_session(
+    fields: Vec<Vec<Range<usize>>>,
+    caret: usize,
+    base: usize,
+) -> Vec<Vec<Range<usize>>> {
+    if fields.is_empty() {
+        return Vec::new();
+    }
+    let mut fields: Vec<Vec<Range<usize>>> = fields
+        .into_iter()
+        .take(ide_languages::lsp::semantic::MAX_SNIPPET_FIELDS)
+        .map(|f| {
+            f.into_iter()
+                .map(|r| base + r.start..base + r.end)
+                .collect()
+        })
+        .collect();
+    let exit = base + caret..base + caret;
+    if fields
+        .last()
+        .is_none_or(|last| last.as_slice() != [exit.clone()])
+    {
+        fields.push(vec![exit]);
+    }
+    fields
+}
+
+#[cfg(test)]
+mod markdown_tests {
+    use super::markdown_to_text;
+
+    #[test]
+    fn thematic_breaks_become_one_blank_line() {
+        let hover = "```rust\npub fn with_vat(net: u64) -> u64\n```\n\n---\n\nAdds VAT.\n\n* * *\n\n___\nMore.";
+        assert_eq!(
+            markdown_to_text(hover),
+            "pub fn with_vat(net: u64) -> u64\n\nAdds VAT.\n\nMore."
+        );
+    }
+
+    #[test]
+    fn fenced_content_is_kept_as_written() {
+        let hover = "```yaml\n---\nname: shop\n\n\nkind: `x`\n```\n---\nText.";
+        assert_eq!(
+            markdown_to_text(hover),
+            "---\nname: shop\n\n\nkind: `x`\n\nText."
+        );
+    }
+
+    #[test]
+    fn short_dashes_and_lists_are_kept() {
+        assert_eq!(
+            markdown_to_text("a -- b\n- item\n**bold** `code`"),
+            "a -- b\n- item\nbold code"
+        );
     }
 }

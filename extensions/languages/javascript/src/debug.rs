@@ -1,0 +1,573 @@
+//! Node.js and browser debug launch plans: how a program is started
+//! paused with the inspector listening on loopback, how a browser is
+//! started with its debugging port on loopback for a development server,
+//! and how the address they print is read. A debug adapter speaking the
+//! Debug Adapter Protocol (for example `js-debug`) attaches to these
+//! endpoints. Never listens on another interface; never attaches to a
+//! remote address.
+//!
+//! [`NodeDebug`] (019) is the shared debugger's Node.js provider:
+//! Microsoft's JavaScript debugger (`js-debug`, MIT) runs as a Debug
+//! Adapter Protocol server (`dapDebugServer.js`) on an ephemeral loopback
+//! port (contract 3.2, [`AdapterTransport::Server`]). It launches the
+//! program itself and asks for a child session per process it finds
+//! (`startDebugging`), which the host joins on the same server. The
+//! adapter is installed by the user (the `js-debug-dap` release, unpacked
+//! in `$JS_DEBUG_HOME` or the usual folders below); Sorite does not
+//! download it.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use ide_language_api::prelude::{
+    AdapterTransport, DebugConfig, DebugRequest, Invocation, LanguageProvider, LaunchPlan,
+    ProviderError, ProviderId, ProviderRole,
+};
+use serde_json::json;
+
+use crate::providers::{id, is_typescript};
+
+/// Paused at the first line, inspector on an ephemeral loopback port.
+pub const INSPECT_FLAG: &str = "--inspect-brk=127.0.0.1:0";
+
+/// A Node program to debug.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeLaunch {
+    /// The `node` program (the project's selected or resolved one).
+    pub node: PathBuf,
+    /// The entry file.
+    pub entry: PathBuf,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+}
+
+impl NodeLaunch {
+    /// The command: inspector paused on loopback, source maps on (stack
+    /// traces show the source a person wrote), TypeScript entries with
+    /// Node's type stripping.
+    pub fn invocation(&self) -> Result<Invocation, ProviderError> {
+        if !self.entry.is_absolute() || !self.entry.is_file() {
+            return Err(ProviderError::Invalid(format!(
+                "{} is not a file to run",
+                self.entry.display()
+            )));
+        }
+        let mut args = vec![INSPECT_FLAG.to_owned(), "--enable-source-maps".to_owned()];
+        if self
+            .entry
+            .file_name()
+            .is_some_and(|n| is_typescript(&n.to_string_lossy()))
+        {
+            args.push("--experimental-strip-types".into());
+        }
+        args.push(self.entry.to_string_lossy().into_owned());
+        args.extend(self.args.iter().cloned());
+        Ok(Invocation {
+            program: self.node.clone(),
+            args,
+            cwd: self.cwd.clone(),
+            env: BTreeMap::new(),
+        })
+    }
+}
+
+/// The WebSocket address of `Debugger listening on ws://…` (Node) or
+/// `DevTools listening on ws://…` (Chromium), when it is on loopback.
+pub fn listening_url(line: &str) -> Option<String> {
+    let rest = line
+        .strip_prefix("Debugger listening on ")
+        .or_else(|| line.strip_prefix("DevTools listening on "))?;
+    let url = rest.trim();
+    loopback_ws(url).then(|| url.to_owned())
+}
+
+/// Whether `url` is a `ws://` address on the loopback interface.
+pub fn loopback_ws(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("ws://") else {
+        return false;
+    };
+    let host = rest.split('/').next().unwrap_or("");
+    let host = match host.rsplit_once(':') {
+        Some((h, port)) if port.parse::<u16>().is_ok() => h,
+        _ => return false,
+    };
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+}
+
+/// The port of a loopback `ws://` address.
+pub fn port(url: &str) -> Option<u16> {
+    let host = url.strip_prefix("ws://")?.split('/').next()?;
+    host.rsplit_once(':')?.1.parse().ok()
+}
+
+/// Attaching to a running inspector: only on loopback.
+pub fn attach(url: &str) -> Result<String, ProviderError> {
+    if loopback_ws(url) {
+        Ok(url.to_owned())
+    } else {
+        Err(ProviderError::Invalid(format!(
+            "`{url}` is not an inspector on this computer's loopback interface; attaching elsewhere is not supported"
+        )))
+    }
+}
+
+/// A browser opened on a development server, with its debugging port on
+/// loopback and a throw-away profile (never the person's own profile).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrowserLaunch {
+    /// A Chromium-based browser program.
+    pub browser: PathBuf,
+    /// The development server's page, on loopback.
+    pub url: String,
+    /// The temporary profile folder.
+    pub profile: PathBuf,
+}
+
+impl BrowserLaunch {
+    pub fn invocation(&self) -> Result<Invocation, ProviderError> {
+        if !loopback_http(&self.url) {
+            return Err(ProviderError::Invalid(format!(
+                "`{}` is not a development server on this computer",
+                self.url
+            )));
+        }
+        Ok(Invocation {
+            program: self.browser.clone(),
+            args: vec![
+                "--remote-debugging-address=127.0.0.1".into(),
+                "--remote-debugging-port=0".into(),
+                format!("--user-data-dir={}", self.profile.display()),
+                "--no-first-run".into(),
+                "--no-default-browser-check".into(),
+                self.url.clone(),
+            ],
+            cwd: self.profile.clone(),
+            env: BTreeMap::new(),
+        })
+    }
+}
+
+/// Whether `url` is an `http(s)://` page on loopback.
+pub fn loopback_http(url: &str) -> bool {
+    let Some(rest) = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = match host.rsplit_once(':') {
+        Some((h, port)) if port.parse::<u16>().is_ok() => h,
+        _ => host,
+    };
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+}
+
+/// Where a development server says it serves (`Local: http://…` from
+/// Vite, `- Local: http://…` from Next.js, `http://localhost:4200/` from
+/// Angular), when on loopback. Colour codes are ignored.
+pub fn dev_server_url(line: &str) -> Option<String> {
+    let plain = strip_ansi(line);
+    let start = plain.find("http://").or_else(|| plain.find("https://"))?;
+    let url: String = plain[start..]
+        .chars()
+        .take_while(|c| !c.is_whitespace())
+        .collect();
+    let url = url.trim_end_matches([',', ')']).to_owned();
+    loopback_http(&url).then_some(url)
+}
+
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for c in chars.by_ref() {
+                    if c.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A generated file's original sources, for setting breakpoints where a
+/// person wrote them (the adapter maps them while debugging).
+pub fn original_sources(generated: &Path) -> Vec<PathBuf> {
+    match crate::sourcemap::for_generated(generated) {
+        Some(Ok(map)) => map.sources,
+        _ => Vec::new(),
+    }
+}
+
+/// The adapter's entry point, relative to an unpacked `js-debug-dap`
+/// release.
+const SERVER: &str = "src/dapDebugServer.js";
+
+/// Folders searched for js-debug, most specific first.
+fn js_debug_folders() -> Vec<PathBuf> {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    let mut folders: Vec<PathBuf> = std::env::var_os("JS_DEBUG_HOME")
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
+    if let Some(home) = &home {
+        folders.push(home.join(".local/share/js-debug"));
+    }
+    if cfg!(target_os = "linux") {
+        folders.push("/opt/js-debug".into());
+        folders.push("/usr/share/js-debug".into());
+    }
+    if cfg!(target_os = "macos")
+        && let Some(home) = &home
+    {
+        folders.push(home.join("Library/Application Support/js-debug"));
+    }
+    if cfg!(windows)
+        && let Some(local) = std::env::var_os("LOCALAPPDATA")
+    {
+        folders.push(PathBuf::from(local).join("js-debug"));
+    }
+    folders
+}
+
+/// js-debug's DAP server script in the first of `folders` holding one:
+/// the folder itself is the unpacked `js-debug` folder, or contains it
+/// (the release archive's layout).
+pub fn find_server_in(folders: &[PathBuf]) -> Option<PathBuf> {
+    folders.iter().find_map(|folder| {
+        [folder.join(SERVER), folder.join("js-debug").join(SERVER)]
+            .into_iter()
+            .find(|p| p.is_file())
+    })
+}
+
+/// The installed js-debug DAP server script, if any.
+pub fn find_server() -> Option<PathBuf> {
+    find_server_in(&js_debug_folders())
+}
+
+/// Files Node runs directly: JavaScript, and TypeScript through Node's
+/// type stripping.
+fn runnable(program: &Path) -> bool {
+    program
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .is_some_and(|e| matches!(e.as_str(), "js" | "mjs" | "cjs" | "ts" | "mts" | "cts"))
+}
+
+/// The folder holding the nearest `package.json` above `program`, else
+/// its folder.
+fn package_folder(program: &Path) -> PathBuf {
+    program
+        .ancestors()
+        .skip(1)
+        .find(|d| d.join("package.json").is_file())
+        .or_else(|| program.parent())
+        .map(Path::to_path_buf)
+        .unwrap_or_default()
+}
+
+#[derive(Debug)]
+pub struct NodeDebug {
+    id: ProviderId,
+}
+
+impl NodeDebug {
+    pub fn new() -> Self {
+        Self {
+            id: id("sorite.javascript/debug"),
+        }
+    }
+
+    /// The plan for `server` (js-debug's DAP server script): pure, for
+    /// tests.
+    pub fn plan_with(
+        &self,
+        config: &DebugConfig,
+        server: &Path,
+    ) -> Result<LaunchPlan, ProviderError> {
+        let DebugRequest::Launch { program, args } = &config.request else {
+            return Err(ProviderError::Failed(
+                "Attaching to a running Node.js process is not supported yet; start it from Sorite instead."
+                    .into(),
+            ));
+        };
+        if !program.is_absolute() || !program.is_file() || !runnable(program) {
+            return Err(ProviderError::Invalid(format!(
+                "{} is not a JavaScript or TypeScript file Node.js runs",
+                program.display()
+            )));
+        }
+        // Run and Debug use the same Node: the project's. It runs the
+        // adapter too.
+        let node = config
+            .toolchain
+            .clone()
+            .or_else(|| config.tools.get("node").map(Path::to_path_buf))
+            .ok_or_else(|| ProviderError::Failed("no Node.js is selected or found".into()))?;
+        let folder = package_folder(program);
+        let cwd = config.cwd.clone().unwrap_or_else(|| folder.clone());
+        let mut runtime_args = vec!["--enable-source-maps".to_owned()];
+        if program
+            .file_name()
+            .is_some_and(|n| is_typescript(&n.to_string_lossy()))
+        {
+            runtime_args.push("--experimental-strip-types".into());
+        }
+        // js-debug's documented `pwa-node` launch configuration. Output
+        // comes back as protocol events from the program's own streams.
+        let mut arguments = json!({
+            "type": "pwa-node",
+            "name": config.name,
+            "request": "launch",
+            "program": program,
+            "args": args,
+            "cwd": cwd,
+            "runtimeExecutable": node,
+            "runtimeArgs": runtime_args,
+            "console": "internalConsole",
+            "outputCapture": "std",
+            "sourceMaps": true,
+            "skipFiles": ["<node_internals>/**"],
+            "stopOnEntry": false,
+        });
+        if !config.env.is_empty() {
+            arguments["env"] = json!(config.env);
+        }
+        Ok(LaunchPlan {
+            adapter: Invocation {
+                program: node,
+                // Port 0: an ephemeral port, announced on stdout; loopback
+                // only.
+                args: vec![
+                    server.to_string_lossy().into_owned(),
+                    "0".into(),
+                    "127.0.0.1".into(),
+                ],
+                cwd: folder,
+                env: BTreeMap::new(),
+            },
+            adapter_id: "pwa-node".into(),
+            request: config.request.clone(),
+            arguments,
+            cwd,
+            // Previews can call getters.
+            locals_without_side_effects: false,
+            transport: AdapterTransport::Server,
+        })
+    }
+}
+
+impl Default for NodeDebug {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LanguageProvider for NodeDebug {
+    fn id(&self) -> &ProviderId {
+        &self.id
+    }
+    fn roles(&self) -> &[ProviderRole] {
+        &[ProviderRole::Debug]
+    }
+    fn debugs_single_files(&self) -> bool {
+        true
+    }
+
+    fn debug_plan(&self, config: &DebugConfig) -> Result<LaunchPlan, ProviderError> {
+        config.check_attach_options()?;
+        let server = find_server().ok_or_else(|| {
+            ProviderError::Failed(format!(
+                "Node.js debugging needs js-debug (the js-debug-dap release of vscode-js-debug, with {SERVER}) in $JS_DEBUG_HOME or ~/.local/share/js-debug; Sorite does not download it."
+            ))
+        })?;
+        self.plan_with(config, &server)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn node_listens_paused_on_loopback_with_source_maps() {
+        let dir = tempfile::tempdir().unwrap();
+        let entry = dir.path().join("main.ts");
+        std::fs::write(&entry, "console.log(1)\n").unwrap();
+        let launch = NodeLaunch {
+            node: "node".into(),
+            entry: entry.clone(),
+            args: vec!["--port".into(), "1".into()],
+            cwd: dir.path().into(),
+        };
+        let inv = launch.invocation().unwrap();
+        assert_eq!(inv.args[0], INSPECT_FLAG);
+        assert!(inv.args.contains(&"--enable-source-maps".to_owned()));
+        assert!(inv.args.contains(&"--experimental-strip-types".to_owned()));
+        assert_eq!(inv.args[inv.args.len() - 3], entry.to_string_lossy());
+        let missing = NodeLaunch {
+            entry: dir.path().join("gone.js"),
+            ..launch
+        };
+        assert!(missing.invocation().is_err());
+    }
+
+    #[test]
+    fn only_loopback_endpoints_are_used() {
+        let line =
+            "Debugger listening on ws://127.0.0.1:40123/3f1c0e2e-aaaa-bbbb-cccc-000000000000";
+        let url = listening_url(line).unwrap();
+        assert_eq!(port(&url), Some(40123));
+        assert!(
+            listening_url("DevTools listening on ws://127.0.0.1:9222/devtools/browser/x").is_some()
+        );
+        assert!(listening_url("Debugger listening on ws://10.0.0.5:9229/x").is_none());
+        assert!(attach("ws://192.168.1.2:9229/x").is_err());
+        assert!(attach("ws://localhost:9229/x").is_ok());
+        assert!(attach("ws://localhost.evil.com:9229/x").is_err());
+    }
+
+    #[test]
+    fn browser_opens_a_loopback_dev_server_with_its_own_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let launch = BrowserLaunch {
+            browser: "chromium".into(),
+            url: "http://localhost:5173/".into(),
+            profile: dir.path().into(),
+        };
+        let inv = launch.invocation().unwrap();
+        assert!(
+            inv.args
+                .contains(&"--remote-debugging-address=127.0.0.1".to_owned())
+        );
+        assert!(inv.args.iter().any(|a| a.starts_with("--user-data-dir=")));
+        let remote = BrowserLaunch {
+            url: "https://example.com".into(),
+            ..launch
+        };
+        assert!(remote.invocation().is_err());
+    }
+
+    #[test]
+    fn dev_server_addresses_are_read_from_their_banners() {
+        assert_eq!(
+            dev_server_url("  \u{1b}[32m➜\u{1b}[39m  \u{1b}[1mLocal\u{1b}[22m:   \u{1b}[36mhttp://localhost:\u{1b}[1m5173\u{1b}[22m/\u{1b}[39m").as_deref(),
+            Some("http://localhost:5173/")
+        );
+        assert_eq!(
+            dev_server_url("   - Local:        http://localhost:3000").as_deref(),
+            Some("http://localhost:3000")
+        );
+        assert_eq!(
+            dev_server_url("  ➜  Network: http://192.168.0.4:5173/"),
+            None
+        );
+    }
+
+    fn config(program: PathBuf, args: &[&str]) -> DebugConfig {
+        DebugConfig {
+            name: "main".into(),
+            project: None,
+            request: DebugRequest::Launch {
+                program,
+                args: args.iter().map(|a| a.to_string()).collect(),
+            },
+            toolchain: Some("/usr/bin/node".into()),
+            tools: Default::default(),
+            env: BTreeMap::from([("MODE".to_owned(), "test".to_owned())]),
+            cwd: None,
+        }
+    }
+
+    #[test]
+    fn js_debug_serves_on_loopback_and_launches_with_the_projects_node() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("package.json"), "{}").unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        let entry = dir.path().join("src/main.ts");
+        std::fs::write(&entry, "console.log(1)\n").unwrap();
+        let server = PathBuf::from("/opt/js-debug/src/dapDebugServer.js");
+        let plan = NodeDebug::new()
+            .plan_with(&config(entry.clone(), &["a b"]), &server)
+            .unwrap();
+        assert_eq!(plan.transport, AdapterTransport::Server);
+        assert_eq!(plan.adapter.program, PathBuf::from("/usr/bin/node"));
+        assert_eq!(plan.adapter.args[1..], ["0", "127.0.0.1"]);
+        assert_eq!(plan.adapter.cwd, dir.path());
+        let a = &plan.arguments;
+        assert_eq!(a["type"], "pwa-node");
+        assert_eq!(a["runtimeExecutable"], "/usr/bin/node");
+        assert_eq!(a["args"], json!(["a b"]));
+        assert_eq!(a["cwd"], json!(dir.path()));
+        assert_eq!(a["env"]["MODE"], "test");
+        assert!(
+            a["runtimeArgs"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("--experimental-strip-types"))
+        );
+
+        let js = dir.path().join("tool.mjs");
+        std::fs::write(&js, "").unwrap();
+        let mut plain = config(js, &[]);
+        plain.env.clear();
+        plain.cwd = Some(dir.path().join("src"));
+        let plan = NodeDebug::new().plan_with(&plain, &server).unwrap();
+        assert_eq!(
+            plan.arguments["runtimeArgs"],
+            json!(["--enable-source-maps"])
+        );
+        assert!(plan.arguments.get("env").is_none());
+        assert_eq!(plan.arguments["cwd"], json!(dir.path().join("src")));
+    }
+
+    #[test]
+    fn other_files_attach_and_a_missing_node_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = dir.path().join("dapDebugServer.js");
+        let jsx = dir.path().join("view.tsx");
+        std::fs::write(&jsx, "").unwrap();
+        assert!(
+            NodeDebug::new()
+                .plan_with(&config(jsx, &[]), &server)
+                .is_err()
+        );
+        let js = dir.path().join("main.js");
+        std::fs::write(&js, "").unwrap();
+        let mut no_node = config(js, &[]);
+        no_node.toolchain = None;
+        let err = NodeDebug::new().plan_with(&no_node, &server).unwrap_err();
+        assert!(err.to_string().contains("no Node.js"), "{err}");
+        let attach = DebugConfig {
+            request: DebugRequest::Attach { process_id: 7 },
+            env: BTreeMap::new(),
+            ..no_node
+        };
+        assert!(NodeDebug::new().plan_with(&attach, &server).is_err());
+    }
+
+    #[test]
+    fn the_server_is_found_in_a_release_folder_or_its_parent() {
+        let dir = tempfile::tempdir().unwrap();
+        let release = dir.path().join("js-debug/src");
+        std::fs::create_dir_all(&release).unwrap();
+        std::fs::write(release.join("dapDebugServer.js"), "").unwrap();
+        let expected = dir.path().join("js-debug/src/dapDebugServer.js");
+        assert_eq!(find_server_in(&[dir.path().into()]), Some(expected.clone()));
+        assert_eq!(
+            find_server_in(&[dir.path().join("none"), dir.path().join("js-debug")]),
+            Some(expected)
+        );
+        assert_eq!(find_server_in(&[dir.path().join("none")]), None);
+    }
+}

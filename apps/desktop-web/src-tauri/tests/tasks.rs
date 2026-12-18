@@ -6,8 +6,6 @@ use std::fs;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use ide_core::languages::provider::TaskAction;
-use ide_core::tasks::TaskConfig;
 use sorite_web::owner::{Owner, OwnerHandle, OwnerOptions};
 use sorite_web::protocol::{BridgeError, Event};
 use sorite_web::tasks::{
@@ -228,6 +226,8 @@ fn a_failed_build_reports_navigable_problems_and_its_output() {
 #[cfg(unix)]
 #[test]
 fn large_output_arrives_in_bounded_chunks_and_runs_can_be_cancelled() {
+    use ide_core::languages::provider::TaskAction;
+    use ide_core::tasks::TaskConfig;
     let s = session(true);
     let add = |s: &Session, label: &str, script: &str| {
         let (label, script) = (label.to_owned(), script.to_owned());
@@ -296,7 +296,10 @@ fn the_editor_adds_and_changes_commands_without_revealing_secrets() {
         action: WireTaskAction::Run,
         program: Some("sh".into()),
         provider: None,
-        args: vec!["-c".into(), "echo \"$GREETING $TOKEN\"".into()],
+        args: vec![
+            "-c".into(),
+            "echo \"$GREETING $TOKEN\"; [ \"$TOKEN\" = s3cret ] && echo received".into(),
+        ],
         cwd: "src".into(),
         env: vec![
             WireEnv {
@@ -328,7 +331,8 @@ fn the_editor_adds_and_changes_commands_without_revealing_secrets() {
     let run = s.call(move |o| o.run_task(&i)).unwrap();
     s.finished(&run);
     let (stdout, _) = s.output(&run, WireStream::Stdout);
-    assert_eq!(stdout, "hello s3cret\n");
+    // The program gets the value; the kept output masks it (018).
+    assert_eq!(stdout, "hello ******\nreceived\n");
     assert!(
         s.list()
             .tasks

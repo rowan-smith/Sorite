@@ -1,6 +1,6 @@
 # 0018: Supervised argv tasks with provider parsers, and a PTY terminal
 
-- Status: Proposed (implemented in Phase 2, task 011)
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint. Before: Proposed (implemented in Phase 2, task 011)
 - Date: 2026-12-05
 
 ## Context

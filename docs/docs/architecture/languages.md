@@ -13,7 +13,7 @@ The `LanguageRegistry` maps exact file names and extensions to a `LanguageDefini
 | Field | Meaning |
 |---|---|
 | `id`, `name` | e.g. `rust`, "Rust" |
-| `extensions`, `file_names` | e.g. `rs`; `Cargo.lock` |
+| `extensions`, `file_names` | e.g. `rs`; `Cargo.lock`. A language may have neither only when it names an analysis provider: it is then reached only as embedded code, such as `regex` |
 | `grammar` | Built-in Tree-sitter grammar, if any |
 | `server` | Language server command, if any (from the semantic provider) |
 | `providers` | Provider ids by role, from the contributing manifest |
@@ -21,7 +21,7 @@ The `LanguageRegistry` maps exact file names and extensions to a `LanguageDefini
 
 Detection looks only at the path, never at contents, and falls back to plain text. Registrations that would steal an existing extension or id are rejected, so an extension cannot silently take over `.rs`.
 
-Built in: TypeScript (`ts`, `mts`, `cts`), TypeScript JSX (`tsx`), JavaScript (`js`, `mjs`, `cjs`, `jsx`) and plain text. Rust (`rs`), C# (`cs`, `csx`, plus `.sln`, `.slnx`, `.csproj`, `.props` and `.targets` as plain text) and Python (`py`, `pyi`, `pyw`) are bundled extensions, so each can be turned off on its own.
+Built in: plain text and the supporting formats (JSON, YAML, TOML, Markdown, Git files and others). Rust (`rs`), C# (`cs`, `csx`, plus `.sln`, `.slnx`, `.csproj`, `.props` and `.targets` as plain text), Python (`py`, `pyi`, `pyw`), Java (`java`), TypeScript (`ts`, `mts`, `cts`), TypeScript JSX (`tsx`) and JavaScript (`js`, `mjs`, `cjs`, `jsx`), and C (`c`) and C++ (`cpp`, `cc`, `cxx`, `c++`, `h`, `hpp`, `hh`, `hxx`, `ipp`, `ixx`, `cppm`) are bundled extensions, so each can be turned off on its own. (JavaScript and TypeScript were built in until task 015.)
 
 ## Providers
 
@@ -29,12 +29,12 @@ Language-specific behaviour lives in **providers**: trusted code compiled into t
 
 | Role | Interface | Bundled providers |
 |---|---|---|
-| Project | Bounded workspace snapshot → `ProjectDescriptor` (id, root, language, targets) | `axiom.rust/project` (Cargo workspaces, see [Rust](#rust)), `axiom.csharp/project` (solutions, see [C#](#c-and-net)), `axiom.python/project` (packages and tests, see [Python](#python)) |
-| Toolchain | → `ToolchainStatus`: found (path, version) or missing (setup guidance); optionally candidates the user can choose from, validation of a choice, and language-server settings for it | `cargo` (with the `rust-toolchain` selection), `dotnet` (with the SDK `global.json` selects), `axiom.python/toolchain` (the interpreter chosen per project), without running them |
-| Semantic | → `SemanticConfig` (server, capabilities) | `axiom.rust/rust-analyzer`, `axiom.csharp/csharp-ls`, `axiom.python/pyright` |
-| Tasks | Project → `TaskDescriptor` (action: build, check, restore, run, test) → `TaskPlan`: typed `Invocation` (program, args, cwd, env) and an `OutputParser` ([tasks](./tasks.md)) | `axiom.rust/cargo`, `axiom.csharp/dotnet`, `axiom.python/tasks` |
-| Debug | `DebugConfig` → `LaunchPlan` (adapter invocation, `adapterID`, the adapter's own launch arguments) | `axiom.rust/lldb-dap`, `axiom.csharp/netcoredbg`, `axiom.python/debugpy` ([debugging](./debugging.md)) |
-| Prediction | Stop (source, paused line, typed locals, limits) → `PredictResult` (values, conditions, unreachable branches, return or failure, or where and why it stops); validates the debugger's values per adapter | `axiom.rust/predict`, `axiom.csharp/predict`, `axiom.python/predict` ([predictive debugging](./prediction.md)) |
+| Project | Bounded workspace snapshot → `ProjectDescriptor` (id, root, language, targets) | `sorite.rust/project` (Cargo workspaces, see [Rust](#rust)), `sorite.csharp/project` (solutions, see [C#](#c-and-net)), `sorite.python/project` (packages and tests, see [Python](#python)) |
+| Toolchain | → `ToolchainStatus`: found (path, version) or missing (setup guidance); optionally candidates the user can choose from, validation of a choice, and language-server settings for it | `cargo` (with the `rust-toolchain` selection), `dotnet` (with the SDK `global.json` selects), `sorite.python/toolchain` (the interpreter chosen per project), without running them |
+| Semantic | → `SemanticConfig` (server, capabilities) | `sorite.rust/rust-analyzer`, `sorite.csharp/csharp-ls`, `sorite.python/pyright` |
+| Tasks | Project → `TaskDescriptor` (action: build, check, restore, run, test) → `TaskPlan`: typed `Invocation` (program, args, cwd, env) and an `OutputParser` ([tasks](./tasks.md)) | `sorite.rust/cargo`, `sorite.csharp/dotnet`, `sorite.python/tasks` |
+| Debug | `DebugConfig` → `LaunchPlan` (adapter invocation, `adapterID`, the adapter's own launch arguments, and its transport: stdio, a loopback server, or started by the language server) | `sorite.rust/lldb-dap`, `sorite.csharp/netcoredbg`, `sorite.python/debugpy`, `sorite.cpp/native-debug`, `sorite.java/debug`, `sorite.javascript/debug` ([debugging](./debugging.md)) |
+| Prediction | Stop (source, paused line, typed locals, limits) → `PredictResult` (values, conditions, unreachable branches, return or failure, or where and why it stops); validates the debugger's values per adapter | `sorite.rust/predict`, `sorite.csharp/predict`, `sorite.python/predict`, `sorite.java/predict`, `sorite.javascript/predict`, `sorite.cpp/predict` ([predictive debugging](./prediction.md)) |
 | AI context | id reserved | none yet (tasks 008/019) |
 
 Rules every provider follows:
@@ -45,9 +45,13 @@ Rules every provider follows:
 - **Explicit absence.** A role a provider does not offer returns `Unsupported`, which callers show as "not available", not as a failure.
 - **Lazy.** `Ide::request_projects` starts discovery on a background worker; opening a workspace does not. Discovery never starts a language service. Changing which languages are enabled re-runs it.
 
+- **Versioned.** Each registration carries a provider header with contract `sorite.language.provider` at the provider's version (`LanguageProvider::contract`, default the current version). A provider written for a newer version is refused with `ProviderError::Contract`.
+
 `PATH` lookups ignore relative entries, so a program inside the workspace is never picked up by accident.
 
-Each document's language server is rooted at the deepest discovered project of its language that contains it, else at the workspace root. Documents of one project share one server ([ADR 0019](../adr/0019-rust-vertical-slice.md)).
+Language servers run under the shared supervision policy (`ide_process::supervision::ServicePolicy::LANGUAGE_SERVER`): at most 3 restarts, waiting 2 s times the restart number (at most 60 s), and a run of 2 minutes resets the count. A server's `window/logMessage` lines and its stderr go to its output channel, `language/<server id>`.
+
+Each document's language server is rooted at the deepest discovered project of its language (or of a language with the same project provider, such as a C file in a C++ project) that contains it, else at the workspace root. Documents of one project share one server ([ADR 0019](../adr/0019-rust-vertical-slice.md)).
 
 When a file is opened from the command line, the folder to open is the nearest ancestor (at most 8 levels) with a marker from an active project provider or a generic marker (`.git`, `package.json`, `tsconfig.json`, `go.mod`).
 
@@ -57,11 +61,13 @@ Rust is the first complete slice. You install the tools; Sorite finds them on `P
 
 | Feature | How | Needs |
 |---|---|---|
-| Projects | Static read of `Cargo.toml` files: one project per Cargo workspace, with library, binary, test and example targets per package | Nothing (works before trust) |
+| Projects | Static read of `Cargo.toml` files: one project per Cargo workspace, with library, binary, test and example targets per package. Each package also gets a package entry with its edition (inherited from `[workspace.package]` when set there), `rust-version`, whether it has a build script, and its features (declared ones, plus the implicit feature of each optional dependency; the defaults are marked) | Nothing (works before trust) |
 | Toolchain | `cargo` on `PATH`; the channel from `rust-toolchain.toml` or `rust-toolchain` is shown, and a missing one gets `rustup toolchain install <channel>` guidance | — |
-| Tasks | `cargo build`, `check`, `test`, `fetch` for the workspace; build and test per package; run per binary; test per integration test. Compiler errors, artifacts and test outcomes are parsed from Cargo's JSON and libtest's output | Trust, `cargo` |
+| Tasks | `cargo build`, `check`, `test`, `fetch` for the workspace; `check --all-features` and `check --no-default-features` when a package has features; each feature checked alone (`check -p <pkg> --no-default-features --features <f>`); build and test per package; run per binary and per example; test per integration test. Task names are checked against the discovered packages, targets and features. Compiler errors, artifacts and test outcomes are parsed from Cargo's JSON and libtest's output | Trust, `cargo` |
 | Semantic | rust-analyzer: completion, hover, signature help, diagnostics, definition, references, rename, formatting, code actions ([LSP](./lsp.md)) | Trust, `rust-analyzer` |
 | Debug | Debugging an executable a Cargo task reported building, with `lldb-dap` (LLVM 18 or newer; `lldb-vscode` before that) | Trust, `lldb-dap` ([debugging](./debugging.md)) |
+
+`cargo metadata` is not run. The static model already gives members, targets, features, editions and build scripts, and `cargo metadata` would run Cargo (reading `.cargo/config.toml`, and resolving dependencies unless `--no-deps`) when a folder opens. rust-analyzer runs it itself in trusted folders, which is what navigation into dependencies and the standard library uses. Generated assembly, LLVM IR and MIR come in [Phase 3 package 024](../roadmap/phase-3.md); coverage in 027.
 
 Set up: install Rust with [rustup](https://rustup.rs), then `rustup component add rust-analyzer`. Through rustup, rust-analyzer follows the project's toolchain selection, so add the component to the toolchain the project pins; otherwise the server stops with rustup's message in the status bar. Cargo tasks set `RUSTUP_AUTO_INSTALL=0`, so a project that selects a toolchain you do not have fails with a message instead of starting a download.
 
@@ -78,16 +84,18 @@ Modern, cross-platform C# on the .NET SDK. .NET Framework, Unity, MAUI, advanced
 | Syntax | Tree-sitter C# grammar (`tree-sitter-c-sharp` 0.24, MIT) | Nothing |
 | Projects | Static read of `.sln` (text) and `.slnx`, `.csproj` (XML, DTDs refused): one project per folder with solutions, its C# projects as targets with kind (executable, library, test), target frameworks and project references. Project files no solution lists get their own folder's project | Nothing (works before trust) |
 | Toolchain | `dotnet` on `PATH`; installed SDKs listed from the `sdk` folder beside it (what `dotnet --list-sdks` prints, without running it); the nearest `global.json` and its `rollForward` policy pick one; a project targeting a newer `netX.Y` than the picked SDK is reported | — |
-| Tasks | `dotnet build`, `test`, `restore` for the solution; build per project; `run` per executable; `test` per test project; one task per target framework when a project has several. MSBuild diagnostics, built assemblies (`Name -> path`) and TRX test results are parsed | Trust, the SDK |
+| Tasks | `dotnet build`, `test`, `restore` for the solution; build per project; `run` per executable; `test` per test project; one task per target framework when a project has several; **Evaluate with MSBuild** for a project with unresolved properties. Microsoft.Testing.Platform test projects run as programs. MSBuild diagnostics, built assemblies (`Name -> path`) and TRX test results (named `Namespace.Class.Method`) are parsed | Trust, the SDK |
 | Semantic | [csharp-ls](https://github.com/razzmatazz/csharp-language-server) (MIT, Roslyn-based): completion, hover, diagnostics, definition and the rest of the [LSP features](./lsp.md) | Trust, `csharp-ls` |
 | Debug | Debugging an assembly a build reported, with [netcoredbg](https://github.com/Samsung/netcoredbg) (MIT) | Trust, `netcoredbg` ([debugging](./debugging.md)) |
 
 Set up: install the [.NET SDK](https://dotnet.microsoft.com/download), then `dotnet tool install --global csharp-ls` and put `~/.dotnet/tools` on `PATH`. Opening a folder never restores packages. `build`, `run` and `test` restore implicitly, as `dotnet` does; `restore` is also its own task. Tasks turn off .NET telemetry and the banner.
 
-MSBuild is never evaluated. A property set under a `Condition`, built from another property, or possibly changed by `Directory.Build.props` is listed as **unresolved** on its target instead of being guessed. Choose a configuration such as Release by adding `-c Release` to a task's extra arguments; adjustments survive rediscovery.
+Discovery never evaluates MSBuild. A property set under a `Condition`, built from another property, or possibly changed by `Directory.Build.props` is listed as **unresolved** on its target instead of being guessed. Such a project gets an **Evaluate with MSBuild** task. It runs, only when you start it in a trusted folder, `dotnet msbuild <project> -getProperty:… -getResultOutputFile:obj/sorite-evaluation-v1.json` for `TargetFramework(s)`, `OutputType`, `AssemblyName`, `IsTestProject`, `IsTestingPlatformApplication` and `TargetPath`. Evaluation runs the project's MSBuild logic (props and targets files) but builds nothing. When it succeeds the folder is discovered again, and the evaluated values replace the unresolved ones while the result file is newer than the project file; after an edit the target says to evaluate again. The file name carries the protocol version, so a later version (Phase 4 package P4-008 generalises it) can ask for more without misreading this one. Choose a configuration such as Release by adding `-c Release` to a task's extra arguments; adjustments survive rediscovery.
+
+**Microsoft.Testing.Platform.** MSTest.Sdk projects, projects referencing xunit.v3 or TUnit, and projects that set `EnableMSTestRunner` or `UseMicrosoftTestingPlatformRunner` are test applications. From .NET 10, `dotnet test` in its default VSTest mode refuses them, so their test task runs `dotnet run --project <file> -- --report-trx --results-directory <temp>` (`--report-xunit-trx` for xunit.v3; no TRX for TUnit without the TrxReport extension, when results come from the exit status and output). A whole-solution test task that would include one says which projects and how to opt in instead of failing inside MSBuild. When `global.json` sets `"test": {"runner": "Microsoft.Testing.Platform"}`, `dotnet test --solution|--project` is used, with TRX when every test project here writes it with `--report-trx`.
 
 :::info Tested versions
-.NET SDK 10.0.115 (Ubuntu package) and csharp-ls 0.28.0, on Linux. csharp-ls 0.29.0 could not be installed with that SDK ("DotnetToolSettings.xml was not found"). CI installs .NET 10 and csharp-ls 0.28.0 for the real-toolchain tests.
+.NET SDK 10.0.115 (Ubuntu package), MSTest.Sdk 4.0.2 (Microsoft.Testing.Platform 2.0.2) and csharp-ls 0.28.0, on Linux. csharp-ls 0.29.0 could not be installed with that SDK ("DotnetToolSettings.xml was not found"). CI installs .NET 10 and csharp-ls 0.28.0 for the real-toolchain tests.
 :::
 
 ## Python
@@ -97,20 +105,85 @@ Python 3 projects with `pyproject.toml`, `setup.py` or `setup.cfg`. Nothing runs
 | Feature | How | Needs |
 |---|---|---|
 | Syntax | Tree-sitter Python grammar (`tree-sitter-python` 0.25, MIT) for `.py`, `.pyi` and `.pyw` | Nothing |
-| Projects | Static read: the distribution from `[project]` (name, `requires-python`), import packages (flat or `src` layout), runnable packages (`__main__.py`) and a `tests` or `test` folder. Dynamic metadata, `setup.py` and `setup.cfg` are shown as unresolved | Nothing (works before trust) |
-| Interpreter | Chosen per project in the Tasks panel (**Use:**). Offered: `.venv`, `venv` and `env` in the project and up to two parent folders, and `python3`/`python` on `PATH`. A broken environment (its base interpreter is gone) is shown and cannot be chosen. Without a choice, `PATH` is used | — |
+| Projects | Static read: the distribution from `[project]` (or Poetry 1's `[tool.poetry]`) with `requires-python`, version, build backend, lock files present (`uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile.lock`, `pylock.toml`) and its dependencies (up to 32 listed), import packages (flat or `src` layout), runnable packages (`__main__.py`) and a `tests` or `test` folder. Dynamic metadata, `setup.py` and `setup.cfg` are shown as unresolved | Nothing (works before trust) |
+| Interpreter | Chosen per project in the Tasks panel (**Use:**). Offered: `.venv`, `venv` and `env` in the project and up to two parent folders; the environment `UV_PROJECT_ENVIRONMENT` names; the project's Poetry environments; the conda environment `environment.yml` names; then every interpreter the toolchain service found (pyenv, uv, conda, asdf, mise, Homebrew, system, `PATH`). A broken environment (its base interpreter is gone) is shown and cannot be chosen. Without a choice, `PATH` is used | — |
 | Tasks | `python -m <package>` per runnable package, `pytest` (results from its JUnit report) and `unittest discover` (results from its verbose output) for the tests folder, all with the chosen interpreter. Tracebacks become problems | Trust, the interpreter; pytest installed in it for the pytest task |
 | Semantic | [Pyright](https://github.com/microsoft/pyright) (MIT): completion, hover, diagnostics, definition and the rest of the [LSP features](./lsp.md), with the chosen interpreter's packages | Trust, `pyright-langserver` (Node.js) |
 | Debug | Debugging a `.py` file with debugpy's adapter, run by the chosen interpreter. A module inside a `src`-layout package gets `src` on `PYTHONPATH`, as tasks do, so it can import its package | Trust, `debugpy` in the environment ([debugging](./debugging.md)) |
 
 Set up: install Python 3, create an environment yourself (`python3 -m venv .venv`, then install what the project needs), and install Pyright (`npm install --global pyright` or `pipx install pyright`). Open the Tasks panel, pick a Python task and choose the environment under **Use:**. Changing it restarts only the Python server of that project; other servers keep running.
 
+A Poetry environment lives outside the project, in `POETRY_VIRTUALENVS_PATH` or `virtualenvs` in Poetry's cache folder (`POETRY_CACHE_DIR`, else `~/.cache/pypoetry`, `~/Library/Caches/pypoetry` on macOS, `%LOCALAPPDATA%\pypoetry\Cache` on Windows). Sorite finds it the way Poetry 2 names it: the normalised project name, then the first 8 characters of the URL-safe base64 SHA-256 of the project's real folder path, then `-py<version>`. Poetry is not run, and a `virtualenvs.path` set only in Poetry's own `config.toml` is not read. Pipenv and PDM environments outside the project are not found; select their interpreter by path.
+
 The choice is saved in your configuration folder (`toolchains.toml`), per folder and project, never in the workspace. Tasks set `PYTHONDONTWRITEBYTECODE` and turn off pytest's cache, so running tests leaves no files in the project; the `src` folder is put on `PYTHONPATH` for the `src` layout.
 
 Python is dynamic: Pyright cannot see attributes created at run time, and imports that depend on `sys.path` changes or editable installs it does not know about can show as unresolved.
 
 :::info Tested versions
-Python 3.13 (with `venv` and pytest 9.1.1) and Pyright 1.1.414 on Node.js 22, on Linux. CI installs Python 3.13, pytest 9.1.1 and Pyright 1.1.414 for the real-toolchain tests.
+Python 3.13 (with `venv` and pytest 9.1.1), Poetry 2.4.3 and Pyright 1.1.414 on Node.js 22, on Linux. CI installs Python 3.13, pytest 9.1.1, Poetry 2.4.3 and Pyright 1.1.414 for the real-toolchain tests. Version-aware bytecode comes in [Phase 3 package 025](../roadmap/phase-3.md); coverage in 027.
+:::
+
+## Java
+
+Maven reactors, Gradle builds and loose `.java` files (crate `ide-lang-java`). Nothing runs when a folder opens: `pom.xml`, Gradle scripts and sources are read as text, so Maven and Gradle never run to discover anything.
+
+| Feature | How | Needs |
+|---|---|---|
+| Syntax | Tree-sitter Java grammar (`tree-sitter-java` 0.23.5, MIT), in the shared syntax service | Nothing |
+| Projects | One project per build: the top `pom.xml` and its `<modules>` (or Maven 4 `<subprojects>`); a Gradle settings script and its `include`d projects, or a lone build script; loose sources outside any build. Targets: each module, each class with a `main` method (Spring Boot applications marked), the Gradle `application` main class, and each module's test sources. Properties, profiles and script-computed values are shown as unresolved | Nothing (works before trust) |
+| JDK | Found by the shared probes (`JAVA_HOME`, `/usr/lib/jvm`, SDKMAN, jenv, asdf, mise, `java_home`, the registry). Chosen per project as a `java` program or a JDK folder; a runtime without `javac` is refused. `.java-version`, `.sdkmanrc`, `maven.compiler.release`, the Maven toolchains declaration and Gradle's `JavaLanguageVersion.of(..)` are requirements | — |
+| Tasks | Maven `compile`, `test` (also per module), `package`, `exec:java` and `spring-boot:run`; Gradle `build`, `test` (also per project), `run` and `bootRun`; loose files with `javac` (classes go to a temporary folder) and the source launcher. A project's `mvnw` or `gradlew` is preferred. Each task gets `JAVA_HOME` for the JDK the project resolved. Compiler problems, uncaught exceptions and JUnit reports (Surefire and Gradle) become problems and test results with locations | Trust, the JDK, Maven or Gradle |
+| Semantic | [Eclipse JDT LS](https://github.com/eclipse-jdtls/eclipse.jdt.ls) (EPL-2.0): diagnostics, completion, hover, definition, references, formatting, rename and code actions across modules. It compiles the project with the project's JDK; its own Java runtime is resolved separately. Its index is kept under the configuration folder (`server-data/jdtls/`), never in the workspace | Trust, `jdtls` (its launcher needs Python 3 and, for 1.64, Java 25) |
+| Debug | Debugging a class with a `main` method through Microsoft's java-debug plugin (EPL-1.0) inside JDT LS: the server resolves the class path and starts the adapter on a loopback port. Needs a plugin newer than 0.53.1, which listens on every network interface and is refused. Attach is not offered yet; JVM launch and attach plans (JDWP on loopback only) also exist as data | Trust, JDT LS, the java-debug plugin ([debugging](./debugging.md)) |
+
+Set up: install a JDK (for example Eclipse Temurin), Maven or Gradle (or keep the project's wrapper), and JDT LS (unpack its archive into `~/.local/share/jdtls`, `/opt/jdtls`, or a folder named by `JDTLS_HOME`). Choose a JDK in the Development Environment view if the project should not use the one found.
+
+Limits: running one module of a Maven reactor resolves its sibling modules from the local repository, so run `mvn install` once first (the task says so when it fails). Gradle runs only main classes the build names (`application`, Spring Boot). JDT's rename leaves out files with syntax errors.
+
+:::info Tested versions
+OpenJDK 21 and 25, Maven 3.9.11, Gradle 8.14.3 and 9.2.0 and JDT LS 1.64.0 on Linux. Gradle must support the JDK it runs on: Gradle 8 does not run on JDK 25. CI installs Temurin 17 and 25, Gradle 9.2.0 and JDT LS 1.64.0 (checksum pinned) for the real-toolchain tests.
+:::
+
+## JavaScript and TypeScript
+
+npm, pnpm and Yarn workspaces, lone packages and loose files (crate `ide-lang-javascript`). Nothing runs when a folder opens: `package.json`, `pnpm-workspace.yaml` and `tsconfig.json` are read as text, so no package manager or compiler runs to discover anything.
+
+| Feature | How | Needs |
+|---|---|---|
+| Syntax | Tree-sitter JavaScript (with JSX), TypeScript and TSX grammars, in the shared syntax service | Nothing |
+| Projects | One project per workspace (a `package.json` with `workspaces`, or a `pnpm-workspace.yaml`, and its member packages), per lone package, or per folder of loose files. Targets: each package (with recognised frameworks and the TypeScript it uses), its `main` entry, its development-server scripts (`dev`, `start`, `serve`, `preview`) and its tests (Vitest, Jest or a `test` script). Workspace dependencies and `tsconfig` references link packages. A `tsconfig` that extends a package's configuration is shown as unresolved | Nothing (works before trust) |
+| Node.js | Found by the shared probes (nvm, fnm, Volta, asdf, mise, Homebrew, system installs). Chosen per project as a `node` program or a Node folder. `.nvmrc`, `.node-version`, `engines` and `packageManager` are requirements. The package manager is the one `packageManager` names, else the one whose lock file is present, else npm | — |
+| Tasks | `install` and every `package.json` script through the workspace's package manager; `tsc -b` and `tsc --noEmit` with the project's own TypeScript (never a global one); Vitest and Jest with their JUnit or JSON reports; single files with `node` (TypeScript through the project's `tsx`, else Node's type stripping). Problems from `tsc`, ESLint's default output and uncaught errors (mapped through source maps to the TypeScript line); test results with failure locations; a development server's address is noted | Trust, Node.js, the package manager, installed packages |
+| Semantic | [typescript-language-server](https://github.com/typescript-language-server/typescript-language-server) (Apache-2.0): diagnostics, completion, hover, definition, references, formatting, rename and code actions. It uses the workspace's own TypeScript when installed; its Node is resolved separately from the project's | Trust, `typescript-language-server` |
+| Debug | Debugging a JavaScript or TypeScript file with js-debug (MIT) as a DAP server on a loopback port, run by the project's Node; each Node process is a child session. Attach and browser debugging are not offered yet: browser plans for a development server (debugging port on loopback, a temporary profile) and source-map reading exist | Trust, Node.js, js-debug ([debugging](./debugging.md)) |
+
+Set up: install Node.js and the package manager the project uses, run its install (the `install` task does it once the folder is trusted), and install `typescript-language-server` globally (`npm install --global typescript-language-server typescript`).
+
+Limits: Sorite never installs packages by itself. Yarn Plug'n'Play and Bun are not recognised (Bun projects with a `package.json` are treated as npm). Running a TypeScript file without `tsx` needs a Node with type stripping (22.6 or newer).
+
+:::info Tested versions
+Node.js 22, pnpm 10, TypeScript 5.9.3, Vitest 3.2.4, Jest 30.2.0 and typescript-language-server 5.3.0 on Linux. CI installs pnpm 10.34.10, TypeScript 5.9.3 and typescript-language-server 5.3.0 for the real-toolchain tests.
+:::
+
+## C and C++
+
+CMake, Meson and Make projects, compile databases and loose sources (crate `ide-lang-cpp`). Discovery never runs CMake, Meson, Make or a compiler: build files are read as text, and the exact build model comes only from files a configure wrote.
+
+| Feature | How | Needs |
+|---|---|---|
+| Syntax | Tree-sitter C and C++ grammars, in the shared syntax service. `.h` is C++ (one extension for both languages; clangd reads either from the compile database) | Nothing |
+| Projects | A CMake project (a `CMakeLists.txt` that no other listfile adds), a Meson project (a `meson.build` calling `project()`), a folder with a Makefile and C or C++ sources, a folder with only `compile_commands.json`, or loose sources (each with a `main` is runnable). Before a configure, targets come from the listfiles as written: names built from variables, targets inside `if()` and `find_package`/FetchContent dependencies are shown as unresolved. After a configure, targets, artifacts, include folders and defines come from CMake's File API codemodel or Meson's introspection files. Presets (with architecture) and the compile database (files, standards, compilers, generated sources) are shown | Nothing (works before trust) |
+| Compilers | GCC, Clang and MSVC (through `vswhere`), Xcode command line tools, CMake, Ninja, Meson, Make, clangd, clang-format and clang-tidy from the shared probes; LLDB and GDB from the shared native-debug probes. Default: GCC first on Linux, Clang on macOS, MSVC on Windows. A selected compiler is passed to CMake (`CMAKE_C_COMPILER`, `CMAKE_CXX_COMPILER`, its C++ driver beside it) and Meson (`CC`, `CXX`) | — |
+| Tasks | CMake configure, build, CTest and run for Debug (`build/`), Release (`build-release/`) and ASan (`build-asan/`, AddressSanitizer and UndefinedBehaviorSanitizer), per target, and per configure/build/test preset; Meson set up, compile, test and run; each explicit Make target; compile, compile with sanitizers and run for loose sources (outputs go to the temporary folder). Problems from GCC, Clang and MSVC; sanitizer reports at the first frame in the project; GoogleTest output and CTest or Meson JUnit results with failure locations; executables from the File API or introspection, never guessed | Trust, a compiler, the build tool |
+| Semantic | [clangd](https://clangd.llvm.org) (Apache-2.0 with LLVM exception) with `--clang-tidy`: diagnostics, completion, hover, definition, references, rename, clang-format formatting and code actions (clang-tidy fixes are reviewed like any code action). clangd finds `build/compile_commands.json`, which the Debug configure writes, and keeps its index in `.cache/clangd` | Trust, `clangd` |
+| Debug | lldb-dap first, else GDB 14 or newer through its own DAP interpreter (`gdb -i=dap`), launched on an executable a build reported | lldb-dap or GDB 14+ |
+
+Set up: install a compiler, CMake or Meson (with Ninja) and clangd from your system packages, the Xcode command line tools on macOS, or Visual Studio Build Tools with the C++ workload on Windows. Run the Debug configure once so clangd and discovery get the exact model; a successful configure makes discovery run again.
+
+Limits: Conan and vcpkg come later (028, 029). MSVC builds use CMake's Visual Studio generator; Sorite does not create a Developer Command Prompt environment, so Ninja with `cl` needs one started by the user. Make targets are offered as written; what they build is known only to Make, so they report no artifacts. Native register and assembly views come in 024; C and C++ prediction reports undefined and implementation-defined behaviour as unknown ([predictive debugging](./prediction.md)).
+
+:::info Tested versions
+GCC 13.3, Clang 18, CMake 3.28, Ninja, Meson 1.3, GoogleTest 1.14, clangd 18 and lldb-dap 18 on Linux. The GDB plan, MSVC and macOS paths are unit-tested only.
 :::
 
 ## The capability contract
@@ -137,8 +210,23 @@ enum ProviderKind { Syntax, Semantic }
 - Highlights are queried only for the window around the lines being drawn and reduced to non-overlapping spans of theme-independent classes (`keyword`, `function`, `type`, `string`, …). Themes map classes to colours.
 - Limits protect responsiveness and memory; see [lazy loading and resources](./lazy-loading.md#syntax-analysis-limits).
 
+## SQL and in-process analysers
+
+SQL has no language server. Its diagnostics, outline, folding, keyword completion and formatting come from an in-process analyser in the bundled `sorite.sql` extension, under limits the core enforces. The bundled `sorite.regex` extension checks regular expressions inside annotated strings of other languages, for the Rust engine only. See [language analysers](./language-analysers.md).
+
+## Crate layout
+
+Since Phase 3 task 013D ([ADR 0042](../adr/0042-ecosystem-language-crates.md)):
+
+- `ide-language-api` holds the contracts: language ids, capabilities, the provider roles and their models, `ServerConfig`, `ResolvedTools`, and small support helpers. It depends only on `ide-contracts`.
+- One crate per ecosystem holds its providers, prediction interpreter, probe file, requirement readers and named server configuration: `ide-lang-rust`, `ide-lang-dotnet`, `ide-lang-python`, `ide-lang-java` (014), `ide-lang-javascript` (015) and `ide-lang-cpp` (016). They depend on the contracts and shared infrastructure (`ide-toolchains`), never on each other, `ide-languages`, the core or UI code; `crates/ide-extensions/tests/source_layout.rs` enforces this ([ADR 0078](../adr/0078-extension-source-layout.md)).
+- `ide-languages` keeps the registry, grammars, the LSP client, structured formats and the composition of the bundled providers, one Cargo feature per ecosystem (`rust`, `dotnet`, `python`, `java`, `javascript`, `cpp`, all on by default). `ide-schemas` uses it without any ecosystem feature, so the structured-format code was not split into its own crate.
+- Providers never search `PATH`: the host passes the installations the toolchain service resolved (`ResolvedTools`); see [toolchains](./toolchains.md#consumers-as-built-013d).
+
+All crates are statically linked; there is no dynamic loading of language modules. Lower memory and faster startup still come from lazy activation and bounded caches, not from the split.
+
 ## Adding a language
 
 - **Declaratively** (no code): an extension can map file extensions to a new language id and reuse a built-in grammar. See [extensions](./extensions.md).
 - **With a new grammar**: add the grammar crate to `ide-languages`, a `GrammarId` variant and a registry entry. Grammars are C code; review licence and maintenance first.
-- **With providers**: implement the roles in `ide_languages::provider`, register them in `bundled_providers`, and name them from a bundled manifest. A language server is a semantic provider. [Profiles](./profiles.md) can still limit which servers start.
+- **With providers**: create an `ide-lang-*` crate against `ide-language-api` (its `prelude` has what a provider needs), give it a `probes.toml` for its tools, requirement readers for its version files and the named `ServerConfig` (with the runtimes and variable prefixes the server needs), add it as an optional dependency and feature of `ide-languages`, register it in `bundled_providers` and `PROBE_FILES`, and name the providers from a bundled manifest. Add the crate to `tools/ci/test-tiers.toml` and the test selection. A language server is a semantic provider. [Profiles](./profiles.md) can still limit which servers start.

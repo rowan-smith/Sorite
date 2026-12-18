@@ -27,10 +27,14 @@ use std::num::NonZeroU16;
 use std::path::PathBuf;
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ide_process::session::{Reaped, SessionTree};
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
+
+/// Bytes parsed under one hold of the parser lock: a frame never waits
+/// longer than one slice takes (NF-R18).
+const PARSE_SLICE: usize = 4 * 1024;
 
 /// Limits of one terminal.
 #[derive(Debug, Clone)]
@@ -121,6 +125,120 @@ pub struct ScreenSnapshot {
     /// Arrow keys should use application mode (`ESC O A`).
     pub application_cursor: bool,
     pub bracketed_paste: bool,
+    /// Per visible row, the runs whose style is not the default, in
+    /// column order (an all-default row has none). At most one run per
+    /// column. vt100 does not report the cursor shape (DECSCUSR).
+    pub styles: Vec<Vec<StyleRun>>,
+}
+
+/// A colour as the program set it; indexed colours 0-15 are the theme's
+/// palette.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum TermColor {
+    #[default]
+    Default,
+    Indexed(u8),
+    Rgb(u8, u8, u8),
+}
+
+impl From<vt100::Color> for TermColor {
+    fn from(color: vt100::Color) -> Self {
+        match color {
+            vt100::Color::Default => TermColor::Default,
+            vt100::Color::Idx(i) => TermColor::Indexed(i),
+            vt100::Color::Rgb(r, g, b) => TermColor::Rgb(r, g, b),
+        }
+    }
+}
+
+/// How a run of cells is drawn.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct CellStyle {
+    pub fg: TermColor,
+    pub bg: TermColor,
+    pub bold: bool,
+    pub dim: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub inverse: bool,
+}
+
+impl CellStyle {
+    fn of(cell: &vt100::Cell) -> Self {
+        CellStyle {
+            fg: cell.fgcolor().into(),
+            bg: cell.bgcolor().into(),
+            bold: cell.bold(),
+            dim: cell.dim(),
+            italic: cell.italic(),
+            underline: cell.underline(),
+            inverse: cell.inverse(),
+        }
+    }
+}
+
+/// Cells of one style: `bytes` in the row's text (empty for styled blank
+/// cells past the end of the text, such as a background fill) and `cols`
+/// in cells, so wide characters and fills line up without width tables.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StyleRun {
+    pub bytes: std::ops::Range<usize>,
+    pub cols: std::ops::Range<u16>,
+    pub style: CellStyle,
+}
+
+/// The visible rows' text (as `vt100::Screen::rows` writes it: blank
+/// cells inside the text as spaces, trailing blanks dropped) and their
+/// style runs, in one pass.
+fn styled_rows(screen: &vt100::Screen) -> (Vec<String>, Vec<Vec<StyleRun>>) {
+    let (rows, cols) = screen.size();
+    let (rows, cols) = (rows.get(), cols.get());
+    let mut texts = Vec::with_capacity(usize::from(rows));
+    let mut styles = Vec::with_capacity(usize::from(rows));
+    for row in 0..rows {
+        let mut text = String::new();
+        let mut runs: Vec<StyleRun> = Vec::new();
+        // Byte length up to the last cell with contents.
+        let mut kept = 0;
+        let mut col = 0;
+        while col < cols {
+            let Some(cell) = screen.cell(row, col) else {
+                break;
+            };
+            let width = if cell.is_wide() { 2 } else { 1 };
+            let start = text.len();
+            if cell.has_contents() {
+                text.push_str(cell.contents());
+                kept = text.len();
+            } else {
+                text.push(' ');
+            }
+            let end = text.len();
+            let style = CellStyle::of(cell);
+            if style != CellStyle::default() {
+                match runs.last_mut() {
+                    Some(run) if run.style == style && run.cols.end == col => {
+                        run.bytes.end = end;
+                        run.cols.end = col + width;
+                    }
+                    _ => runs.push(StyleRun {
+                        bytes: start..end,
+                        cols: col..col + width,
+                        style,
+                    }),
+                }
+            }
+            col += width;
+        }
+        text.truncate(kept);
+        for run in &mut runs {
+            run.bytes.start = run.bytes.start.min(kept);
+            run.bytes.end = run.bytes.end.min(kept);
+        }
+        texts.push(text);
+        styles.push(runs);
+    }
+    (texts, styles)
 }
 
 #[derive(Debug, Default)]
@@ -406,17 +524,25 @@ impl Terminal {
                         Ok(0) | Err(_) => break,
                         Ok(n) => n,
                     };
-                    let mut parser = lock(&shared.parser);
+                    // Parse in bounded slices, taking the lock for each, so
+                    // a frame's snapshot or resize waits for one slice at
+                    // most, never a whole read (NF-R18). Only this thread
+                    // parses, so the state between slices is consistent.
+                    let process = |bytes: &[u8]| {
+                        for slice in bytes.chunks(PARSE_SLICE) {
+                            lock(&shared.parser).process(slice);
+                        }
+                    };
                     // Answer status queries in order, each with the state
                     // at the point it was asked. Windows ConPTY waits for
                     // the cursor report before it shows any output.
                     let mut start = 0;
                     for (end, query) in queries.scan(&buf[..n]) {
-                        parser.process(&buf[start..end]);
+                        process(&buf[start..end]);
                         start = end;
                         let reply = match query {
                             Query::Cursor => {
-                                let (row, col) = parser.screen().cursor_position();
+                                let (row, col) = lock(&shared.parser).screen().cursor_position();
                                 format!("\x1b[{};{}R", row + 1, col + 1)
                             }
                             Query::Status => "\x1b[0n".to_owned(),
@@ -424,8 +550,7 @@ impl Terminal {
                         // A full queue drops the reply rather than block output.
                         let _ = replies.try_send(reply.into_bytes());
                     }
-                    parser.process(&buf[start..n]);
-                    drop(parser);
+                    process(&buf[start..n]);
                     shared
                         .version
                         .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -484,8 +609,7 @@ impl Terminal {
     pub fn paste(&self, text: &str) -> Result<(), TerminalError> {
         let text = text.replace("\r\n", "\r").replace('\n', "\r");
         if lock(&self.shared.parser).screen().bracketed_paste() {
-            // A paste must not end the bracket early.
-            let text = text.replace("\x1b[201~", "");
+            let text = without_paste_end(text);
             self.write(format!("\x1b[200~{text}\x1b[201~").as_bytes())
         } else {
             self.write(text.as_bytes())
@@ -538,8 +662,10 @@ impl Terminal {
         let parser = lock(&self.shared.parser);
         let screen = parser.screen();
         let (rows, cols) = screen.size();
+        let (texts, styles) = styled_rows(screen);
         ScreenSnapshot {
-            rows: screen.rows(0, cols.get()).collect(),
+            rows: texts,
+            styles,
             cursor: screen.cursor_position(),
             cursor_visible: !screen.hide_cursor() && screen.scrollback() == 0,
             size: (rows.get(), cols.get()),
@@ -592,6 +718,7 @@ fn tty_name(_master: &(dyn MasterPty + Send)) -> Option<PathBuf> {
 fn drain_input(shared: &Shared) {
     use rustix::fs::{Mode, OFlags};
     use std::sync::atomic::Ordering;
+    use std::time::Instant;
     if shared.pending.load(Ordering::SeqCst) == 0 {
         return;
     }
@@ -755,8 +882,75 @@ pub fn key_bytes(
     Some(bytes)
 }
 
+/// `text` with every bracketed-paste end marker removed, so a paste cannot
+/// end the bracket early. Removed until none is left: one pass would let a
+/// nested marker (`ESC[20` + marker + `1~`) join into a new one.
+fn without_paste_end(mut text: String) -> String {
+    const END: &str = "\x1b[201~";
+    while text.contains(END) {
+        text = text.replace(END, "");
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_paste_cannot_end_the_bracket_early_even_nested() {
+        let nested = "ls\x1b[20\x1b[201~1~; rm -rf ~".to_owned();
+        let out = super::without_paste_end(nested);
+        assert!(!out.contains("\x1b[201~"), "{out:?}");
+        let deep = "\x1b[2\x1b[20\x1b[201~1~01~x".to_owned();
+        assert!(!super::without_paste_end(deep).contains("\x1b[201~"));
+        assert_eq!(super::without_paste_end("plain".into()), "plain");
+    }
+
+    #[test]
+    fn styled_rows_match_vt100_text_and_carry_colours_and_attributes() {
+        let (rows, cols) = super::size(4, 20);
+        let mut parser = vt100::Parser::new(rows, cols, 0);
+        parser.process(
+            "plain \x1b[31;1mred\x1b[0m \x1b[4;7mul\x1b[0m\r\n\
+             \x1b[38;5;208mo\x1b[38;2;1;2;3mt\x1b[0m \x1b[32m\u{4e2d}x\x1b[0m\r\n\
+             \x1b[44m\x1b[K\x1b[0m\r\n"
+                .as_bytes(),
+        );
+        let screen = parser.screen();
+        let (texts, styles) = super::styled_rows(screen);
+        let expected: Vec<String> = screen.rows(0, 20).collect();
+        assert_eq!(texts, expected);
+        use super::{CellStyle, TermColor};
+        let red = CellStyle {
+            fg: TermColor::Indexed(1),
+            bold: true,
+            ..CellStyle::default()
+        };
+        let ul = CellStyle {
+            underline: true,
+            inverse: true,
+            ..CellStyle::default()
+        };
+        assert_eq!(styles[0].len(), 2, "{:?}", styles[0]);
+        assert_eq!(
+            (styles[0][0].bytes.clone(), styles[0][0].cols.clone()),
+            (6..9, 6..9)
+        );
+        assert_eq!(styles[0][0].style, red);
+        assert_eq!(&texts[0][styles[0][1].bytes.clone()], "ul");
+        assert_eq!(styles[0][1].style, ul);
+        // 256-colour, truecolour, and a wide character in a run.
+        let row = &styles[1];
+        assert_eq!(row[0].style.fg, TermColor::Indexed(208));
+        assert_eq!(row[1].style.fg, TermColor::Rgb(1, 2, 3));
+        assert_eq!(&texts[1][row[2].bytes.clone()], "\u{4e2d}x");
+        assert_eq!(row[2].cols, 3..6, "the wide character takes two cells");
+        // An erased line in a background colour: cells, no bytes.
+        assert_eq!(texts[2], "");
+        assert_eq!(styles[2][0].cols, 0..20);
+        assert!(styles[2][0].bytes.is_empty());
+        assert_eq!(styles[2][0].style.bg, TermColor::Indexed(4));
+        assert!(styles[3].is_empty());
+    }
 
     #[test]
     fn status_queries_are_found_across_reads() {

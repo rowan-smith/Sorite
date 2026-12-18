@@ -285,13 +285,17 @@ pub(crate) enum SaveStage {
     /// The temporary file is complete; nothing is published yet.
     BeforePublish,
     /// Exchange publish: the new file is at the target and the displaced
-    /// file at the temporary name, not yet verified.
+    /// file at the temporary name, not yet verified. (Exchange publishing
+    /// exists only where the platform can swap two names atomically.)
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
     AfterExchange,
     /// The displaced file was not an allowed version; about to put it
     /// back.
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
     BeforeRollback,
     /// The displaced file was put back; the temporary name holds what was
     /// at the target.
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
     AfterRollback,
 }
 
@@ -858,7 +862,7 @@ pub(crate) fn replace_owned_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     };
     fs::create_dir_all(parent)?;
     let mut temp = tempfile::Builder::new()
-        .prefix(".axiom-")
+        .prefix(".sorite-")
         .suffix(".tmp")
         .tempfile_in(parent)?;
     temp.as_file_mut().write_all(bytes)?;
@@ -866,6 +870,74 @@ pub(crate) fn replace_owned_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     temp.persist(path).map_err(|err| err.error)?;
     sync_dir(parent);
     Ok(())
+}
+
+/// Replace a file only the person may read (Unix without a credential
+/// store, [`crate::credentials`]): like [`replace_owned_file`], with the
+/// new file created with mode `0600` before anything is written to it
+/// (`O_CREAT | O_EXCL`, which never follows a link). When the file cannot
+/// be made private nothing is written and the error is returned.
+#[cfg(unix)]
+pub(crate) fn replace_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    fs::create_dir_all(parent)?;
+    let mut temp = tempfile::Builder::new()
+        .prefix(".sorite-")
+        .suffix(".tmp")
+        .make_in(parent, |path| {
+            fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(path)
+        })?;
+    temp.as_file_mut().write_all(bytes)?;
+    temp.as_file().sync_all()?;
+    temp.persist(path).map_err(|err| err.error)?;
+    sync_dir(parent);
+    Ok(())
+}
+
+/// Make an existing private file private again when other users could
+/// read it. `Ok(true)` when it had to be changed. A link, folder or other
+/// special file is left alone (`Ok(false)`). The file is opened once,
+/// without following links, and checked and changed through that handle.
+#[cfg(unix)]
+pub(crate) fn make_private(path: &Path) -> io::Result<bool> {
+    use rustix::fs::{Mode, OFlags};
+    use std::os::unix::fs::PermissionsExt;
+    // NOFOLLOW refuses a link; NONBLOCK keeps a FIFO from waiting for a
+    // writer. A file its owner may write but not read (`0200`) is opened
+    // for writing instead, without truncating; `fchmod` needs ownership,
+    // not access.
+    let common = OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOCTTY;
+    let opened = match rustix::fs::open(path, OFlags::RDONLY | common, Mode::empty()) {
+        Err(rustix::io::Errno::ACCESS) => {
+            rustix::fs::open(path, OFlags::WRONLY | common, Mode::empty())
+        }
+        other => other,
+    };
+    let file = match opened {
+        Ok(fd) => fs::File::from(fd),
+        // Linux and macOS report ELOOP for a link, FreeBSD EMLINK.
+        Err(rustix::io::Errno::LOOP | rustix::io::Errno::MLINK) => return Ok(false),
+        Err(err) => return Err(err.into()),
+    };
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Ok(false);
+    }
+    if meta.permissions().mode() & 0o077 == 0 {
+        return Ok(false);
+    }
+    // fchmod: changes the open file, whatever its path now names.
+    file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    Ok(true)
 }
 
 fn check_parent(path: &Path) -> Result<&Path, WriteError> {
@@ -937,9 +1009,8 @@ fn open_no_follow(path: &Path) -> Result<File, ReadError> {
     Ok(file)
 }
 
-/// Open a regular file without following a final link (non-Unix users of
-/// [`crate::workspace_fs`]).
-#[cfg(not(unix))]
+/// Open a regular file without following a final link (copies, and
+/// non-Unix users of [`crate::workspace_fs`]).
 pub(crate) fn open_no_follow_file(path: &Path) -> Result<File, ReadError> {
     let file = open_no_follow(path)?;
     check_regular(&file.metadata()?)?;
@@ -1403,7 +1474,7 @@ mod tests {
         // The old implementation's predictable temp name, pre-planted.
         let planted = dir
             .path()
-            .join(format!(".a.txt.axiom-save-{}", std::process::id()));
+            .join(format!(".a.txt.sorite-save-{}", std::process::id()));
         std::os::unix::fs::symlink(&sentinel, &planted).unwrap();
         save_checked(&path, b"mine", &[present(&path)], LIMIT).unwrap();
         assert_eq!(fs::read_to_string(&sentinel).unwrap(), "untouched");
@@ -1486,12 +1557,14 @@ mod tests {
 
     /// Replace `path` atomically with a file holding `text`, as an editor
     /// saving with rename would.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     fn replace_with(path: &Path, text: &str) -> io::Result<()> {
         let other = path.with_extension("other-writer");
         fs::write(&other, text)?;
         fs::rename(&other, path)
     }
 
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     fn kept_versions(dir: &Path) -> Vec<String> {
         let mut versions: Vec<String> = fs::read_dir(dir)
             .unwrap()

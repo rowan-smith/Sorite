@@ -6,36 +6,76 @@
 //! `ide-languages` and `ide-extensions`, and on no GUI toolkit; the desktop
 //! app is one client of this API, the benchmark tool another.
 
+pub mod access;
+mod ai_context_more;
+mod ai_context_sources;
 mod ai_edit;
 mod ai_host;
+pub mod ai_links;
 pub mod ai_session;
 pub mod ai_tools;
+pub mod appearance;
+mod artifact_listings;
+pub mod artifacts;
+pub mod attach;
 mod background;
+pub mod breakpoints;
+pub mod capabilities;
+mod capability_handlers;
+mod command_handlers;
 pub mod commands;
 pub mod config;
 pub mod decorations;
 pub mod documents;
+pub mod editorconfig;
+pub mod exclusions;
 mod fsio;
+pub mod inspections;
+pub mod invalidations;
 pub mod keybindings;
 pub mod metrics;
+pub mod notifications;
+pub mod output;
+pub mod pool;
+pub mod presentation;
 pub mod profile;
+pub mod proposals;
+pub mod run_configs;
+pub mod run_sessions;
+pub mod runconfig;
 mod session;
+pub mod startup;
+mod subsystem;
+pub mod targets;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 pub mod theme;
 pub mod tickets;
+mod tool_runs;
 pub mod trust;
 pub mod workspace;
 mod workspace_fs;
 
 pub use background::{BackgroundLimits, Busy};
 pub use session::{
-    Authorization, BUNDLED_EXTENSIONS, CloseError, CommandOutcome, Ide, IdeEvent, IdeOptions,
-    LanguageStatus, Notice, OpenRequest, OpenWorkspaceError, ProjectsState, SemanticStatus,
+    Authorization, BUNDLED_EXTENSIONS, CapabilityState, CloseError, CommandOutcome, Ide, IdeEvent,
+    IdeOptions, LanguageStatus, Notice, OpenRequest, OpenWorkspaceError, ProjectsState,
+    SemanticStatus,
 };
 pub use session::{
-    debug, fileops, prediction, recovery, replica, search, semantics, tasks, terminals, transaction,
+    ai_models, analysis, coverage, credentials, debug, dependencies, documentation, fileops,
+    history, hosting, http_client, package_ops, prediction, profiling, project_requirements,
+    project_templates, recent_projects, recovery, replica, resource_monitor, resources, roots,
+    search, semantics, settings_catalogue, settings_transfer, symbols, tasks, templates, terminals,
+    test_explorer, tool_discovery, toolchain_install, transaction, vcs, watch,
 };
 
 pub use ide_ai as ai;
+pub use ide_contracts as contracts;
 pub use ide_extensions as extensions;
 pub use ide_languages as languages;
+/// The one outbound HTTP client and its request log (PF-012).
+pub use ide_process::outbound;
+pub use ide_schemas as schemas;
 pub use ide_text as text;
+pub use ide_toolchains as toolchains;

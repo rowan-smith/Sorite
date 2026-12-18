@@ -23,7 +23,7 @@ on:
         type: boolean
         default: false
       dev_builds:
-        description: Also build experimental, unsigned WebView archives for Linux, Windows and macOS
+        description: Also build experimental, unsigned WebView and native archives for Linux, Windows and macOS
         type: boolean
         default: false
 
@@ -33,9 +33,17 @@ permissions:
 # Event name is part of the group so a push never cancels a manual or
 # scheduled run on the same branch; a manual run with development builds
 # has its own group too.
+#
+# A run in progress is never cancelled by a newer push: it finishes, saves
+# its caches and reports. Only the newest waiting run of a group is kept, so
+# a burst of pushes runs at most twice (the run in progress and the newest
+# commit). Cancelling in progress left the Rust caches cold: a cancelled job
+# saves no cache, and frequent pushes cancelled most runs before the
+# cold build finished. Pull request updates still cancel (CI speed-up, Dec
+# 2026; see docs/docs/testing/ci-strategy.md#ci-time).
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ inputs.dev_builds && '-dev-builds' || '' }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -46,6 +54,10 @@ jobs:
     name: Plan
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # actions: read finds the branch's last passing run (Select validation).
+    permissions:
+      contents: read
+      actions: read
     outputs:
       tier: ${{ steps.plan.outputs.tier }}
       reason: ${{ steps.plan.outputs.reason }}
@@ -54,16 +66,29 @@ jobs:
       desktop_smoke: ${{ steps.plan.outputs.desktop_smoke }}
       other_os: ${{ steps.plan.outputs.other_os }}
       other_os_tests: ${{ steps.plan.outputs.other_os_tests }}
+      platform_lint: ${{ steps.plan.outputs.platform_lint }}
+      required_jobs: ${{ steps.plan.outputs.required_jobs }}
       real_toolchains: ${{ steps.plan.outputs.real_toolchains }}
       dependencies: ${{ steps.plan.outputs.dependencies }}
       docs: ${{ steps.plan.outputs.docs }}
       web: ${{ steps.plan.outputs.web }}
+      preview_host: ${{ steps.plan.outputs.preview_host }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - name: Test the selection rules
         run: python3 -m unittest discover -s tools/ci
+      # Every push: a renamed or removed test must not leave a language
+      # compatibility cell pointing at nothing (013E).
+      - name: Language matrices and reference pages
+        run: |
+          python3 -m unittest discover -s tools/docs
+          python3 tools/docs/language_matrix.py --check
+          python3 tools/docs/reference.py --check
+      # Every push: no new use of the earlier working name (2026-12-17 rename).
+      - name: Legacy branding
+        run: python3 tools/ci/legacy_branding.py
       - name: Select validation
         id: plan
         env:
@@ -74,7 +99,21 @@ jobs:
           REPO: ${{ github.repository }}
           TIER: ${{ inputs.tier }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          BRANCH: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          # A branch push is compared with the last commit of this branch
+          # whose push run passed, not only with the previous push: pushes
+          # whose runs were skipped, cancelled or failed are tested again.
+          # Falls back to the previous push when there is no such commit.
+          if [ "$EVENT" = push ]; then
+            green=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=$BRANCH&event=push&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // empty' 2>/dev/null || true)
+            if [ -n "$green" ] && git merge-base --is-ancestor "$green" "$GITHUB_SHA" 2>/dev/null; then
+              echo "Comparing with $green, the last commit whose push run passed (previous push: $BASE)"
+              BASE=$green
+            fi
+          fi
           args=(--event "$EVENT" --ref "$REF" --base "$BASE" --head "$GITHUB_SHA" --github-output "$GITHUB_OUTPUT")
           [ "$DRAFT" = "true" ] && args+=(--draft)
           [ -n "$HEAD_REPO" ] && [ "$HEAD_REPO" != "$REPO" ] && args+=(--fork)
@@ -87,6 +126,22 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # ADR 0064: the supplementary unsafe boundary check and the seeded lint
+  # cases, on every push and pull request whatever the tier (cheap).
+  unsafe-boundary:
+    name: Unsafe boundary check
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Boundary check (register, lint tables, sources, patches, config)
+        run: python3 tools/ci/unsafe_check.py
+      - name: Install the toolchain pinned in rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Seeded cases (the lints or the check refuse each way unsafe can hide)
+        run: python3 tools/ci/unsafe_lint_cases.py
+
   rust-linux:
     name: Rust (Linux)
     needs: plan
@@ -96,8 +151,23 @@ jobs:
     env:
       TIER: ${{ needs.plan.outputs.tier }}
       PACKAGES: ${{ needs.plan.outputs.packages }}
+      # Line tables only for debug and test builds of this job: panics and
+      # backtraces keep file and line, and the target directory and its
+      # cache are much smaller, so they stay within the repository's cache
+      # limit (see ci-strategy.md#ci-time). Jobs that debug real programs
+      # (Real toolchains) keep full debug info.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v4
+      # The extended tier filled the runner's disk on 2026-12-15 (extended
+      # 49624011019: "No space left on device", runner lost): drop SDKs
+      # this job never uses, as the real-toolchain legs do.
+      - name: Free and report disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h /
       - name: Install the toolchain pinned in rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -105,9 +175,24 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy (affected packages, all targets)
         run: |
+          # Never lint nothing: the plan selected this job for Rust changes.
+          [ -n "$PACKAGES" ] || { echo "no packages selected although Rust changed"; exit 1; }
           args=()
           for p in $PACKAGES; do args+=(-p "$p"); done
           cargo clippy --locked --all-targets "${args[@]}" -- -D warnings
+      - name: Language ecosystems build one at a time (ADR 0042)
+        if: contains(format(' {0} ', env.PACKAGES), ' ide-languages ')
+        run: |
+          for f in "" rust dotnet python java javascript cpp; do
+            echo "features: [$f]"
+            cargo clippy --locked -p ide-languages --no-default-features --features "$f" --all-targets -- -D warnings
+          done
+          cargo test --locked -p ide-languages --no-default-features --lib
+      - name: Fonts for the editor view's text tests (Hebrew, CJK, emoji)
+        if: contains(format(' {0} ', env.PACKAGES), ' ide-editor-view ')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core fonts-freefont-ttf fonts-wqy-zenhei fonts-noto-color-emoji fonts-jetbrains-mono
       - name: Test (${{ needs.plan.outputs.tier }} tier)
         run: python3 tools/ci/selection.py test --tier "$TIER" --packages "$PACKAGES"
       - name: Install runtime libraries for a headless launch
@@ -118,106 +203,586 @@ jobs:
       - name: Smoke test - launch the desktop app
         if: needs.plan.outputs.desktop_smoke == 'true'
         run: |
-          cargo build -p axiom-desktop --locked
-          AXIOM_CONFIG_DIR="$RUNNER_TEMP/axiom-config" timeout 120 \
-            xvfb-run -a -s "-screen 0 1280x800x24" target/debug/axiom --perf-startup README.md
+          cargo build -p sorite-desktop --locked
+          # Software rendering (Mesa llvmpipe): the automatic choice (glow),
+          # then wgpu asked for (it may fall back to glow; the log says).
+          export RUST_LOG=sorite=info SORITE_CONFIG_DIR="$RUNNER_TEMP/sorite-config"
+          timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" target/debug/sorite --perf-startup README.md
+          timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" target/debug/sorite --renderer wgpu --perf-startup README.md
+      - name: Accessibility tree the screen readers read (AT-SPI, NF-005)
+        if: needs.plan.outputs.desktop_smoke == 'true'
+        run: |
+          sudo apt-get install -y --no-install-recommends at-spi2-core gir1.2-atspi-2.0 python3-gi dbus-x11
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" /usr/bin/python3 tools/native-frontend/a11y_tree_check.py target/debug/sorite
+      - name: Keyboard, input method and clipboard in a real window (X11, NF-006)
+        if: needs.plan.outputs.desktop_smoke == 'true'
+        run: |
+          sudo apt-get install -y --no-install-recommends xdotool x11-xkb-utils xclip
+          xvfb-run -a -s "-screen 0 1280x800x24" python3 tools/native-frontend/keyboard_check.py target/debug/sorite
+      - name: Measurement kit self-test (NF-009)
+        if: needs.plan.outputs.desktop_smoke == 'true'
+        run: python3 tools/native-frontend/kit.py selftest
+      - name: Owner-run results tool self-test (NF-027)
+        if: needs.plan.outputs.desktop_smoke == 'true'
+        run: python3 tools/native-frontend/owner_results.py selftest
+      - name: Measurement kit end to end on the runner (extended tier, advisory, NF-009)
+        # Figures from a CI runner: never a hardware result, never a gate.
+        # The step fails only if the kit cannot run or writes a result
+        # file without its conditions.
+        if: needs.plan.outputs.desktop_smoke == 'true' && needs.plan.outputs.tier == 'extended'
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" python3 tools/native-frontend/kit.py run \
+            --native target/debug/sorite --only self,workloads --workloads open50,split,multiselect,idle \
+            --runs 1 --out "$RUNNER_TEMP/kit-linux.json"
+      - uses: actions/upload-artifact@v4
+        if: needs.plan.outputs.desktop_smoke == 'true' && needs.plan.outputs.tier == 'extended'
+        with:
+          name: native-kit-linux
+          path: ${{ runner.temp }}/kit-linux.json
+          retention-days: 14
 
   other-platforms:
     name: Rust (${{ matrix.os }})
     needs: plan
-    if: needs.plan.outputs.other_os == 'true'
+    # Clippy runs for every Rust change (ADR 0064: code behind platform
+    # conditions is only linted here); builds and tests follow the tier.
+    if: needs.plan.outputs.other_os == 'true' || needs.plan.outputs.platform_lint == 'true'
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    # Code behind platform conditions is only compiled here: warnings
+    # (unused items, deprecations) fail the build as clippy does on Linux.
+    env:
+      RUSTFLAGS: -D warnings
+      PACKAGES: ${{ needs.plan.outputs.packages }}
+      # Line tables only (see the Rust (Linux) job and ci-strategy.md#ci-time).
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - name: Install the toolchain pinned in rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+      - name: Clippy (affected packages, all targets, this platform)
+        run: |
+          [ -n "$PACKAGES" ] || { echo "no packages selected although Rust changed"; exit 1; }
+          args=()
+          for p in $PACKAGES; do args+=(-p "$p"); done
+          cargo clippy --locked --all-targets "${args[@]}" -- -D warnings
+      - name: Seeded unsafe lint cases (the cfg(windows) case runs here)
+        if: matrix.os == 'windows-latest'
+        run: python tools/ci/unsafe_lint_cases.py
       - name: Build workspace and tests
+        if: needs.plan.outputs.other_os == 'true'
         run: cargo build --workspace --all-targets --locked
       # Full suites on these platforms run in the extended tier until they
       # have a passing history; ready PRs build only.
       - name: Test
         if: needs.plan.outputs.other_os_tests == 'true'
         run: cargo test --workspace --locked --no-fail-fast
+      - name: Launch the desktop app and draw a first frame (NF-004)
+        # The runner's own display, the automatic renderer (wgpu: Direct3D
+        # 12 or Metal). The log line says what was chosen and why.
+        # Only after "Build workspace and tests" built the app.
+        if: ${{ !cancelled() && needs.plan.outputs.other_os == 'true' }}
+        shell: bash
+        env:
+          RUST_LOG: sorite=info
+        run: |
+          # No `timeout` on macOS: perl's alarm bounds the run instead.
+          SORITE_CONFIG_DIR="$RUNNER_TEMP/sorite-config" perl -e 'alarm shift; exec @ARGV' 120 \
+            target/debug/sorite --perf-startup README.md
+      - name: Accessibility tree the screen readers read (UI Automation / AX, NF-005)
+        # Only after "Build workspace and tests" built the app.
+        if: ${{ !cancelled() && needs.plan.outputs.other_os == 'true' }}
+        shell: bash
+        run: |
+          py="$(command -v python3 || command -v python)"
+          if [ "$RUNNER_OS" = macOS ]; then
+            "$py" -m pip install --quiet --break-system-packages pyobjc-framework-ApplicationServices || "$py" -m pip install --quiet pyobjc-framework-ApplicationServices
+          fi
+          status=0
+          "$py" tools/native-frontend/a11y_tree_check.py target/debug/sorite || status=$?
+          if [ "$status" = 3 ]; then
+            # The AX API needs a permission this runner may not grant; the
+            # ledger keeps a pending verification row until it is checked.
+            echo "::warning::macOS accessibility tree not verified: no accessibility permission on this runner"
+            exit 0
+          fi
+          exit "$status"
+      - name: Measurement kit end to end on the runner (extended tier, advisory, NF-009)
+        if: ${{ !cancelled() && needs.plan.outputs.other_os_tests == 'true' }}
+        shell: bash
+        run: |
+          py="$(command -v python3 || command -v python)"
+          exe=target/debug/sorite; [ "$RUNNER_OS" = Windows ] && exe=target/debug/sorite.exe
+          "$py" tools/native-frontend/kit.py run --native "$exe" --only self --runs 1 --out "$RUNNER_TEMP/kit-${{ matrix.os }}.json"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && needs.plan.outputs.other_os_tests == 'true' }}
+        with:
+          name: native-kit-${{ matrix.os }}
+          path: ${{ runner.temp }}/kit-${{ matrix.os }}.json
+          retention-days: 14
+          if-no-files-found: ignore
+      # Advisory figures for the validation ledger (Phase 3 030): what one
+      # process-metrics sample costs here. Never a gate.
+      - name: Process metric costs (advisory, printed)
+        if: ${{ !cancelled() && needs.plan.outputs.other_os_tests == 'true' }}
+        run: |
+          # Tests run in parallel, so a figure can follow another test's
+          # "test name ... " on the same line: match it anywhere.
+          cargo test --locked -p ide-sys --test process_metrics -- --nocapture 2>&1 | grep -oE '\{"metric"[^}]*\}|test result.*' || true
+          cargo test --locked -p ide-core --test resource_monitor sample_cost -- --nocapture 2>&1 | grep -oE '\{"metric"[^}]*\}|test result.*' || true
 
+  # Split into independent legs (owner, NF-027): each installs only what
+  # its tests need, keeps its own cache, and can be re-run alone. Every leg
+  # is required (tools/ci/selection.py REAL_TOOLCHAIN_SLICES), and every
+  # test command is the same as when this was one job.
   real-toolchains:
-    name: Real toolchains (opt-in tests)
+    name: Real toolchains (${{ matrix.slice }})
     needs: plan
     if: needs.plan.outputs.real_toolchains == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Tools: ra rust-analyzer, llvmcov cargo-llvm-cov, audit cargo-audit,
+          # dotnet, python, node, cpp, perf, debug (lldb-dap, netcoredbg), java.
+          - slice: fuzz
+            tools: ' '
+          - slice: core
+            tools: ' ra dotnet python node cpp debug '
+          - slice: python
+            tools: ' python node '
+          - slice: java
+            tools: ' java '
+          - slice: javascript
+            tools: ' dotnet node '
+          - slice: cpp
+            tools: ' cpp '
+          - slice: tests-coverage
+            # debug: lldb-dap and netcoredbg, so tests_real debugs a test
+            # (required there, independent review RC-2).
+            tools: ' ra llvmcov dotnet python node cpp java debug '
+          - slice: dependencies-packages
+            tools: ' ra audit dotnet python node cpp java '
+          - slice: profiling
+            tools: ' dotnet python node cpp perf java '
+          - slice: debug-acceptance
+            tools: ' ra dotnet python node cpp debug java '
+          - slice: webview-acceptance
+            tools: ' ra dotnet python node cpp debug '
     steps:
       - uses: actions/checkout@v4
+      # Hosted runners shut down mid-run five times on 2026-12-15,
+      # consistent with running out of disk: drop preinstalled SDKs this
+      # job never uses and report the space before and after.
+      - name: Free and report disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h /
       - name: Install the toolchain pinned in rust-toolchain.toml
         run: rustup toolchain install
       - name: Install rust-analyzer
+        if: ${{ contains(matrix.tools, ' ra ') }}
         run: rustup component add rust-analyzer
+      - name: Install cargo-llvm-cov 0.9.4 and llvm-tools (coverage, Phase 3 027)
+        if: ${{ contains(matrix.tools, ' llvmcov ') }}
+        run: |
+          rustup component add llvm-tools
+          cargo install cargo-llvm-cov --version 0.9.4 --locked
+      - name: Install cargo-audit 0.23.0 (package audits, Phase 3 029)
+        if: ${{ contains(matrix.tools, ' audit ') }}
+        run: cargo install cargo-audit --version 0.23.0 --locked
       - name: Install the .NET SDK
+        if: ${{ contains(matrix.tools, ' dotnet ') }}
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
-      - name: Install csharp-ls
+      - name: Install csharp-ls and ilspycmd
+        if: ${{ contains(matrix.tools, ' dotnet ') }}
         run: |
           dotnet tool install --global csharp-ls --version 0.28.0
+          dotnet tool install --global ilspycmd --version 11.2.0.10050
+          # dotnet-trace (MIT): CPU profiles of .NET programs (Phase 3 032).
+          dotnet tool install --global dotnet-trace --version 10.0.750501
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
       - name: Install Python, pytest and Pyright
+        if: ${{ contains(matrix.tools, ' python ') }}
         uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: |
-          python -m pip install pytest==9.1.1 debugpy==1.8.22
+      - if: ${{ contains(matrix.tools, ' python ') }}
+        run: |
+          # uv and Conan: dependency graphs (Phase 3 028).
+          python -m pip install pytest==9.1.1 debugpy==1.8.22 poetry==2.4.3 coverage==7.18.0 gcovr==8.9 uv==0.11.32 conan==2.32.0 pip-audit==2.10.1 py-spy==0.4.1
           npm install --global pyright@1.1.414
+      # Node.js 22 pinned: run_configs_real runs TypeScript with
+      # --experimental-strip-types (22.6 or newer).
+      - uses: actions/setup-node@v4
+        if: ${{ contains(matrix.tools, ' node ') }}
+        with:
+          node-version: '22'
+      - name: Install pnpm, Yarn 1 and typescript-language-server
+        if: ${{ contains(matrix.tools, ' node ') }}
+        run: npm install --global pnpm@10.34.10 yarn@1.22.22 typescript-language-server@5.3.0 typescript@5.9.3
+      - name: Install C and C++ tools (CMake, Ninja, Meson, GoogleTest, clangd)
+        if: ${{ contains(matrix.tools, ' cpp ') }}
+        run: sudo apt-get install --yes cmake ninja-build meson libgtest-dev catch2 clangd-18 clang-18 llvm-18
+      - name: Install Linux perf for native profiles (Phase 3 033)
+        if: ${{ contains(matrix.tools, ' perf ') }}
+        # perf for the runner's kernel. Ubuntu forbids unprivileged
+        # sampling by default (perf_event_paranoid 4); the runner allows a
+        # program to profile what it starts (2). Sorite itself never
+        # changes this setting: without it the profile is refused with
+        # the reason, which the unit tests cover.
+        run: |
+          sudo apt-get install --yes "linux-tools-$(uname -r)" linux-tools-common
+          sudo sysctl -w kernel.perf_event_paranoid=2
+          perf --version
       - name: Install debug adapters (lldb-dap, netcoredbg)
+        if: ${{ contains(matrix.tools, ' debug ') }}
         run: |
           sudo apt-get install --yes lldb-18
           curl -sSfL -o "$RUNNER_TEMP/netcoredbg.tar.gz" \
             https://github.com/Samsung/netcoredbg/releases/download/3.1.3-1062/netcoredbg-linux-amd64.tar.gz
           tar -xzf "$RUNNER_TEMP/netcoredbg.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/netcoredbg" >> "$GITHUB_PATH"
+      - name: Install JDKs 17 and 25 (25 last, the default)
+        if: ${{ contains(matrix.tools, ' java ') }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            25
+      - name: Install Gradle 9.2.0 (8.x cannot run on JDK 25, the default)
+        if: ${{ contains(matrix.tools, ' java ') }}
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.2.0"
+      - name: Install Eclipse JDT LS 1.64.0 (checksum pinned)
+        if: ${{ contains(matrix.tools, ' java ') }}
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/jdtls.tar.gz" \
+            https://download.eclipse.org/jdtls/milestones/1.64.0/jdt-language-server-1.64.0-202612071418.tar.gz
+          echo "3621cbc4649c676873676bfde8bcf07bf3ed08da19e04bd98ab8aff5debdf6fd  $RUNNER_TEMP/jdtls.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/jdtls"
+          tar -xzf "$RUNNER_TEMP/jdtls.tar.gz" -C "$RUNNER_TEMP/jdtls"
+          echo "JDTLS_HOME=$RUNNER_TEMP/jdtls" >> "$GITHUB_ENV"
+          mvn --version
+      # Debug adapters are downloaded once and kept (Maven Central answers
+      # shared runners with HTTP 429 at times); the checksums are checked
+      # on every run.
+      # Restored and saved separately: a cache step saves only when the
+      # whole job passes, and an older key still holds the earlier jars.
+      - name: Restore debug adapter downloads
+        if: ${{ matrix.slice != 'fuzz' }}
+        id: adapters
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/sorite-ci/adapters
+          key: debug-adapters-java-debug-0.53.1-js-debug-1.105.0-vineflower-1.12.0
+          restore-keys: debug-adapters-
+      - name: Install the java-debug plugin 0.53.1 for JDT LS (checksum pinned)
+        if: ${{ matrix.slice != 'fuzz' }}
+        id: java-debug
+        run: |
+          mkdir -p ~/.cache/sorite-ci/adapters "$RUNNER_TEMP/java-debug"
+          jar=~/.cache/sorite-ci/adapters/com.microsoft.java.debug.plugin-0.53.1.jar
+          [ -f "$jar" ] || curl -sSfL --retry 6 --retry-delay 20 --retry-all-errors -o "$jar" \
+            https://repo1.maven.org/maven2/com/microsoft/java/com.microsoft.java.debug.plugin/0.53.1/com.microsoft.java.debug.plugin-0.53.1.jar
+          echo "4f4778d452a6a0665536f43ce4e32403a24be6593336b80dc85a322912859e24  $jar" | sha256sum -c -
+          cp "$jar" "$RUNNER_TEMP/java-debug/"
+          echo "JAVA_DEBUG_HOME=$RUNNER_TEMP/java-debug" >> "$GITHUB_ENV"
+      - name: Install js-debug 1.105.0 (the js-debug-dap release, checksum pinned)
+        # Each adapter installs even when an earlier download failed.
+        id: js-debug
+        if: ${{ !cancelled() && matrix.slice != 'fuzz' }}
+        run: |
+          mkdir -p ~/.cache/sorite-ci/adapters "$RUNNER_TEMP/js-debug"
+          archive=~/.cache/sorite-ci/adapters/js-debug-dap-v1.105.0.tar.gz
+          [ -f "$archive" ] || curl -sSfL --retry 6 --retry-delay 20 --retry-all-errors -o "$archive" \
+            https://github.com/microsoft/vscode-js-debug/releases/download/v1.105.0/js-debug-dap-v1.105.0.tar.gz
+          echo "5c3ccc47ee77d82ba796787de452e670478d331719d9332abd49bbde8e5d479c  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP/js-debug"
+          test -f "$RUNNER_TEMP/js-debug/js-debug/src/dapDebugServer.js"
+          echo "JS_DEBUG_HOME=$RUNNER_TEMP/js-debug" >> "$GITHUB_ENV"
+      # Vineflower (Apache-2.0), the optional Java decompiler of 023, as the
+      # `vineflower` command a person would install.
+      - name: Install Vineflower 1.12.0 (checksum pinned)
+        id: vineflower
+        if: ${{ !cancelled() && matrix.slice != 'fuzz' }}
+        run: |
+          mkdir -p ~/.cache/sorite-ci/adapters "$RUNNER_TEMP/vineflower/bin"
+          jar=~/.cache/sorite-ci/adapters/vineflower-1.12.0.jar
+          [ -f "$jar" ] || curl -sSfL --retry 6 --retry-delay 20 --retry-all-errors -o "$jar" \
+            https://repo1.maven.org/maven2/org/vineflower/vineflower/1.12.0/vineflower-1.12.0.jar
+          echo "1dfcfe974395734fa467ce620661c7623d05ba83670de0529b1fbd63ff548b9d  $jar" | sha256sum -c -
+          cp "$jar" "$RUNNER_TEMP/vineflower/vineflower.jar"
+          # Tools run with a minimal environment in which `java` was not
+          # found (run 48824505819); JAVA_ variables are kept, so the
+          # wrapper finds Java through JAVA_HOME.
+          printf '#!/bin/sh\nexec "${JAVA_HOME:-/usr}/bin/java" -jar "%s" "$@"\n' "$RUNNER_TEMP/vineflower/vineflower.jar" > "$RUNNER_TEMP/vineflower/bin/vineflower"
+          chmod +x "$RUNNER_TEMP/vineflower/bin/vineflower"
+          echo "$RUNNER_TEMP/vineflower/bin" >> "$GITHUB_PATH"
+      - name: Save debug adapter downloads
+        # Only a complete set is saved.
+        if: >-
+          ${{ matrix.slice != 'fuzz' && !cancelled() && steps.adapters.outputs.cache-hit != 'true'
+          && steps.java-debug.outcome == 'success' && steps.js-debug.outcome == 'success'
+          && steps.vineflower.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/sorite-ci/adapters
+          key: debug-adapters-java-debug-0.53.1-js-debug-1.105.0-vineflower-1.12.0
+      # Maven Central rate-limits shared runners (HTTP 429 seen on eee71b9):
+      # keep the artefacts the Java tests download between runs.
+      - name: Cache Maven and Gradle downloads
+        if: ${{ contains(matrix.tools, ' java ') }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gradle/caches/modules-2
+          key: java-real-${{ hashFiles('crates/ide-core/tests/java_real.rs', 'extensions/languages/java/tests/*.rs') }}
+          restore-keys: java-real-
+      # One Rust cache for the legs that share the dependency graph, saved
+      # by the core leg only (even if its tests fail: the dependencies are
+      # still good); fuzzing keeps its own. Eleven per-leg caches did not
+      # fit the repository's cache limit beside the other jobs and were
+      # evicted before they were reused (ci-strategy.md#ci-time).
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: real-${{ matrix.slice == 'fuzz' && 'fuzz' || 'toolchains' }}
+          save-if: ${{ matrix.slice == 'core' || matrix.slice == 'fuzz' }}
+          cache-on-failure: true
+      - name: Native editor view fuzzing (5 minutes, NF-002)
+        if: ${{ !cancelled() && matrix.slice == 'fuzz' }}
+        env:
+          SORITE_FUZZ_SECONDS: '300'
+        run: cargo test --locked --release -p ide-editor-view --test text_correctness arbitrary_text_never_panics
+      - name: Native label fuzzing (2 minutes, NF-025)
+        if: ${{ !cancelled() && matrix.slice == 'fuzz' }}
+        env:
+          SORITE_FUZZ_SECONDS: '120'
+        run: cargo test --locked --release -p ide-editor-view --test labels arbitrary_labels_are_bounded_and_never_panic
       - name: Opt-in tests that need real language servers
+        if: ${{ !cancelled() && matrix.slice == 'core' }}
         run: cargo test --locked -p ide-core --test session -- --ignored
+      - name: Extension manifest fuzzing (long campaign, PF-013)
+        if: ${{ !cancelled() && matrix.slice == 'fuzz' }}
+        env:
+          MANIFEST_FUZZ_ITERATIONS: "500000"
+          # A new seed each run; a failure prints it for replay.
+          MANIFEST_FUZZ_SEED: ${{ github.run_id }}
+        run: cargo test --locked --release -p ide-extensions --test manifest_fuzz -- --ignored --nocapture
+      - name: Preview channel fuzzing (long campaign, NF-025)
+        if: ${{ !cancelled() && matrix.slice == 'fuzz' }}
+        env:
+          CHANNEL_FUZZ_ITERATIONS: "1000000"
+          # A new seed each run; a failure prints it for replay.
+          CHANNEL_FUZZ_SEED: ${{ github.run_id }}
+        run: cargo test --locked --release -p ide-preview-channel --test channel_fuzz -- --ignored --nocapture
       - name: Rust vertical slice against real Cargo and rust-analyzer
         # Each slice reports even when an earlier one failed.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'core' }}
         run: cargo test --locked -p ide-core --test rust_real -- --ignored
       # dotnet_real runs in the dotnet-sdks job, once per pinned SDK.
       - name: Python vertical slice against a real interpreter and Pyright
         # Each slice reports even when an earlier one failed.
-        if: ${{ !cancelled() }}
-        run: cargo test --locked -p ide-core --test python_real -- --ignored
-      - name: Debugging with real adapters (lldb-dap, debugpy, netcoredbg)
+        if: ${{ !cancelled() && matrix.slice == 'python' }}
+        run: |
+          cargo test --locked -p ide-core --test python_real -- --ignored
+          cargo test --locked -p ide-lang-python --test bytecode_real -- --ignored
+      - name: Java vertical slice against a real JDK, Maven, Gradle and JDT LS
         # Each slice reports even when an earlier one failed.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'java' }}
+        run: |
+          cargo test --locked -p ide-core --test java_real -- --ignored --test-threads=1
+          cargo test --locked -p ide-lang-java --test jvm_real -- --ignored
+          cargo test --locked -p ide-lang-java --test predict_real -- --ignored
+          cargo test --locked -p ide-lang-java --test bytecode_real -- --ignored
+      - name: JavaScript and TypeScript vertical slice against Node.js, pnpm and typescript-language-server
+        if: ${{ !cancelled() && matrix.slice == 'javascript' }}
+        run: |
+          cargo test --locked -p ide-core --test javascript_real -- --ignored --test-threads=1
+          cargo test --locked -p ide-lang-javascript --test predict_real -- --ignored
+          cargo test --locked -p ide-lang-javascript --test generated_real -- --ignored
+      - name: Run configurations against .NET and Node.js (API + TypeScript frontend compound)
+        if: ${{ !cancelled() && matrix.slice == 'javascript' }}
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+        run: cargo test --locked -p ide-core --test run_configs_real -- --ignored --test-threads=1
+      - name: C and C++ vertical slice against GCC, CMake, Meson, Make, GoogleTest and clangd
+        if: ${{ !cancelled() && matrix.slice == 'cpp' }}
+        run: |
+          cargo test --locked -p ide-core --test cpp_real -- --ignored --test-threads=1
+          cargo test --locked -p ide-lang-cpp --test predict_real -- --ignored
+      - name: Test explorer against each ecosystem's test tools (Phase 3 026)
+        # Cargo, VSTest and the Testing Platform, pytest and unittest,
+        # Maven and Gradle, Jest and Vitest, CTest with GoogleTest and
+        # Catch2. The Gradle project asks for JDK 17 (.java-version), not
+        # the newest installed, and the test checks that it gets it.
+        if: ${{ !cancelled() && matrix.slice == 'tests-coverage' }}
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+          TESTS_GRADLE_JDK: "17"
+          # Every tool the suite uses is installed in this slice: a missing
+          # one fails instead of skipping (independent review RC-2).
+          TESTS_REAL_REQUIRED: "1"
+        run: cargo test --locked -p ide-core --test tests_real -- --ignored --test-threads=1
+      - name: One mixed multi-root workspace end to end (Phase 3 039)
+        # Cargo, VSTest, pytest, Maven and CTest tests, language-service
+        # diagnostics, nested Git repository, submodule and worktree,
+        # offline schema, local history, resource monitor and a clean
+        # shutdown, all in one workspace and one core.
+        # Every tool it uses is installed in this slice: a missing one fails.
+        if: ${{ !cancelled() && matrix.slice == 'tests-coverage' }}
+        env:
+          ACCEPTANCE_REAL_REQUIRED: "1"
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+        run: cargo test --locked -p ide-core --test acceptance_real -- --ignored --nocapture
+      - name: Dependency graphs against each ecosystem's resolver (Phase 3 028)
+        # Static graph read, then the tool's resolved graph on request,
+        # compared; resolving must change no project file.
+        if: ${{ !cancelled() && matrix.slice == 'dependencies-packages' }}
+        # Conan needs a default profile; vcpkg is the runner image's copy
+        # (VCPKG_INSTALLATION_ROOT).
+        env:
+          DEPENDENCIES_REAL_REQUIRED: "1"
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+        run: |
+          conan profile detect --exist-ok
+          export VCPKG_ROOT="$VCPKG_INSTALLATION_ROOT"
+          export PATH="$VCPKG_ROOT:$PATH"
+          vcpkg version
+          cargo test --locked -p ide-core --test dependencies_real -- --ignored --test-threads=1
+      - name: Package operations against each ecosystem's tool (Phase 3 029)
+        # Changes run in a copy and come back as a proposal; lifecycle
+        # scripts run only in a consented restore. Reaches public registries.
+        if: ${{ !cancelled() && matrix.slice == 'dependencies-packages' }}
+        env:
+          PACKAGES_REAL_REQUIRED: "1"
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+        run: |
+          conan profile detect --exist-ok
+          export VCPKG_ROOT="$VCPKG_INSTALLATION_ROOT"
+          export PATH="$VCPKG_ROOT:$PATH"
+          cargo test --locked -p ide-core --test packages_real -- --ignored --test-threads=1
+      - name: Coverage against each ecosystem's coverage tool (Phase 3 027)
+        # cargo llvm-cov, coverlet, coverage.py, JaCoCo through Maven and
+        # Gradle, Jest and gcovr. A missing tool fails here instead of
+        # skipping. Gradle runs on JDK 17, as in tests_real.
+        if: ${{ !cancelled() && matrix.slice == 'tests-coverage' }}
+        env:
+          TESTS_GRADLE_JDK: "17"
+          COVERAGE_REAL_REQUIRED: "1"
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+        run: cargo test --locked -p ide-core --test coverage_real -- --ignored --test-threads=1
+      - name: Profiles taken with Node's V8 profiler, Java Flight Recorder, dotnet-trace, py-spy and perf
+        if: ${{ !cancelled() && matrix.slice == 'profiling' }}
+        env:
+          PROFILING_REAL_REQUIRED: "1"
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+          # The perf slices probe whether this kernel lets perf record a
+          # minimal cpu-clock event; when it refuses (the hosted runners'
+          # kernel does), they report the environment as unavailable here
+          # with perf's reason instead of passing (035 owner decision).
+          SORITE_UNAVAILABLE_REPORT: ${{ runner.temp }}/unavailable.txt
+        run: cargo test --locked -p ide-core --test profiling_real -- --ignored --test-threads=1
+      - name: Environment-unavailable real tests
+        if: ${{ !cancelled() && matrix.slice == 'profiling' }}
+        env:
+          REPORT: ${{ runner.temp }}/unavailable.txt
+        run: |
+          if [ -s "$REPORT" ]; then
+            sort -u "$REPORT" | while IFS= read -r line; do
+              echo "::warning title=Environment unavailable::$line"
+              echo "- $line" >> "$GITHUB_STEP_SUMMARY"
+            done
+          else
+            echo "Every real profiling slice ran."
+          fi
+      - name: Project generators against Cargo and the .NET SDK
+        if: ${{ !cancelled() && matrix.slice == 'profiling' }}
+        env:
+          TEMPLATES_REAL_REQUIRED: "1"
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+        run: cargo test --locked -p ide-core --test project_templates -- --ignored
+      - name: Linux Secret Service against a real gnome-keyring (isolated D-Bus session)
+        # The credential store's Linux backend, for real (independent review
+        # MV-9): its own session bus and a keyring unlocked with a throwaway
+        # password, so nothing of the runner's is used. Required: an
+        # unavailable store fails here instead of being reported.
+        if: ${{ !cancelled() && matrix.slice == 'core' }}
+        env:
+          SYSTEM_STORE_REQUIRED: "1"
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends gnome-keyring dbus
+          dbus-run-session -- bash -c '
+            set -e
+            echo -n "ci-throwaway-keyring" | gnome-keyring-daemon --unlock --components=secrets > /dev/null
+            cargo test --locked -p ide-credentials --test system_store -- --nocapture
+          '
+      - name: Native binaries and compiler listings against llvm-objdump, clang and GCC
+        if: ${{ !cancelled() && matrix.slice == 'core' }}
+        env:
+          LLVM_OBJDUMP: llvm-objdump-18
+        run: cargo test --locked -p ide-artifacts-native --test native_real -- --ignored
+      - name: Managed installs from the bundled catalogue (Node.js, .NET SDK)
+        # Real downloads from the vendors, verified, then discovered (013C).
+        if: ${{ !cancelled() && matrix.slice == 'core' }}
+        run: cargo test --locked -p ide-core --test managed_toolchains -- --ignored --nocapture
+      - name: Debugging with real adapters (lldb-dap for Rust and C++, debugpy, netcoredbg)
+        # Each slice reports even when an earlier one failed.
+        if: ${{ !cancelled() && matrix.slice == 'debug-acceptance' }}
         env:
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
         run: cargo test --locked -p ide-core --test debug_real -- --ignored
-      - name: Polyglot acceptance through the desktop app (fixtures/polyglot)
+      - name: Polyglot acceptance and Java, TypeScript and C++ workflows through the desktop app
         # Each slice reports even when an earlier one failed.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'debug-acceptance' }}
         env:
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
-        run: cargo test --locked -p axiom-desktop acceptance -- --ignored --test-threads=1
+        run: cargo test --locked -p sorite-desktop acceptance -- --ignored --test-threads=1
       - name: WebKitGTK headers and the frontend for the WebView workbench
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'webview-acceptance' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev
           cd apps/desktop-web && npm ci && npm run build
       - name: Polyglot acceptance through the WebView session host (fixtures/polyglot)
         # The same language workflows as the WebView workbench drives them.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'webview-acceptance' }}
         env:
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
         run: cargo test --locked --manifest-path apps/desktop-web/src-tauri/Cargo.toml --test acceptance -- --ignored --test-threads=1
+      - name: Disk space at the end
+        if: always()
+        run: df -h /
 
   dotnet-sdks:
     name: .NET SDK ${{ matrix.sdk }} (opt-in tests)
@@ -241,9 +806,10 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "${{ matrix.sdk }}.x"
-      - name: Install csharp-ls
+      - name: Install csharp-ls and ilspycmd
         run: |
           dotnet tool install --global csharp-ls --version 0.28.0
+          dotnet tool install --global ilspycmd --version 11.2.0.10050
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
       - name: Pin the SDK for the test folders
         # Runners preinstall several SDKs and dotnet picks the newest; the
@@ -257,20 +823,38 @@ jobs:
           echo "TMPDIR=$RUNNER_TEMP/pinned" >> "$GITHUB_ENV"
           echo "NUGET_PACKAGES=$RUNNER_TEMP/nuget" >> "$GITHUB_ENV"
           cd "$RUNNER_TEMP/pinned" && dotnet --version && dotnet --list-sdks
+      # Reuses the Real toolchains cache; saves none of its own.
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: real-toolchains
+          save-if: false
       - name: .NET vertical slice against the pinned SDK and csharp-ls
         run: cargo test --locked -p ide-core --test dotnet_real -- --ignored
 
   real-tools-other-os:
     # Manual only (input real_tools_other_os), never part of CI result: a
-    # failure here is evidence to record, not a merge gate. Tools are the
-    # versions the Linux job pins, where the platform has a package.
-    name: Real tools (${{ matrix.os }}, manual)
+    # failure here is evidence to record, not a merge gate. Review MV-3,
+    # reopened by the owner on 2026-12-17: every ecosystem's real-tool
+    # workflows on macOS and Windows. Tools come from the shared action
+    # (.github/actions/real-tools), at the versions the Linux job pins.
+    name: Real tools (${{ matrix.os }}, ${{ matrix.slice }}, manual)
     if: github.event_name == 'workflow_dispatch' && inputs.real_tools_other_os
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
+        slice: [langs, java, javascript, cpp, tests-debug]
+        include:
+          - slice: langs
+            tools: ' ra dotnet python '
+          - slice: java
+            tools: ' java python '
+          - slice: javascript
+            tools: ' node dotnet '
+          - slice: cpp
+            tools: ' cpp '
+          - slice: tests-debug
+            tools: ' ra dotnet python node java cpp debug '
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
@@ -278,86 +862,235 @@ jobs:
       DOTNET_NOLOGO: "1"
     steps:
       - uses: actions/checkout@v4
-      - name: Install the toolchain pinned in rust-toolchain.toml and rust-analyzer
-        shell: bash
-        run: |
-          rustup toolchain install
-          rustup component add rust-analyzer
-      - name: Install the .NET SDK
-        uses: actions/setup-dotnet@v4
+      - uses: ./.github/actions/real-tools
         with:
-          dotnet-version: "10.0.x"
-      - name: Install csharp-ls
-        shell: bash
-        run: |
-          dotnet tool install --global csharp-ls --version 0.28.0
-          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
-      - name: Install Python, pytest, debugpy and Pyright
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-      - shell: bash
-        run: |
-          python -m pip install pytest==9.1.1 debugpy==1.8.22
-          npm install --global pyright@1.1.414
-      - name: Debug adapters available on this platform
-        shell: bash
-        run: |
-          # macOS: lldb-dap ships with Xcode. netcoredbg has no arm64 macOS
-          # build, so .NET debugging is not attempted there.
-          # Windows: netcoredbg's win64 build. No pinned lldb-dap package, so
-          # Rust debugging is not attempted there.
-          if [ "$RUNNER_OS" = macOS ]; then
-            # Only lldb-dap: Xcode's tool folder also holds a python3 that
-            # would shadow the one set up above.
-            mkdir -p "$RUNNER_TEMP/lldb"
-            ln -s "$(xcrun --find lldb-dap)" "$RUNNER_TEMP/lldb/lldb-dap"
-            echo "$RUNNER_TEMP/lldb" >> "$GITHUB_PATH"
-          else
-            curl -sSfL -o "$RUNNER_TEMP/netcoredbg.zip" \
-              https://github.com/Samsung/netcoredbg/releases/download/3.1.3-1062/netcoredbg-win64.zip
-            sha256sum "$RUNNER_TEMP/netcoredbg.zip"
-            unzip -q "$RUNNER_TEMP/netcoredbg.zip" -d "$RUNNER_TEMP"
-            echo "$RUNNER_TEMP/netcoredbg" >> "$GITHUB_PATH"
-          fi
+          tools: ${{ matrix.tools }}
       - name: Tool versions
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
-          rustc --version; rust-analyzer --version; dotnet --version
-          python --version; pyright --version
-          if [ "$RUNNER_OS" = macOS ]; then lldb-dap --version || true; else netcoredbg --version || true; fi
+          for t in rustc rust-analyzer dotnet python node tsc typescript-language-server java mvn gradle cmake ninja clangd clang++ lldb-dap netcoredbg; do
+            printf '%-28s' "$t"; (command -v "$t" >/dev/null && "$t" --version 2>&1 | head -1) || echo "(not on PATH)"
+          done
       - uses: Swatinem/rust-cache@v2
-      - name: Build the tests
-        run: cargo test --locked -p ide-core -p axiom-desktop --no-run
+        with:
+          shared-key: real-other-os
+          save-if: ${{ matrix.slice == 'langs' }}
+          cache-on-failure: true
       - name: Rust against real Cargo and rust-analyzer
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'langs' }}
         run: cargo test --locked -p ide-core --test rust_real -- --ignored
       - name: .NET against the real SDK and csharp-ls
-        if: ${{ !cancelled() }}
-        run: cargo test --locked -p ide-core --test dotnet_real -- --ignored
-      - name: Python against a real interpreter and Pyright
-        if: ${{ !cancelled() }}
-        run: cargo test --locked -p ide-core --test python_real -- --ignored
-      - name: Debugging with debugpy
-        if: ${{ !cancelled() }}
-        run: cargo test --locked -p ide-core --test debug_real -- --ignored debugpy
-      - name: Debugging with lldb-dap (macOS)
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
-        run: cargo test --locked -p ide-core --test debug_real -- --ignored lldb_dap
-      - name: Debugging with netcoredbg (Windows)
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
-        run: cargo test --locked -p ide-core --test debug_real -- --ignored netcoredbg
-      - name: Launch the desktop app and draw a first frame
-        # A native window on the runner's own display (no Xvfb). Windows
-        # runners have no OpenGL 2 driver, so a failure there is expected
-        # and recorded rather than hidden.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'langs' }}
         shell: bash
         run: |
-          cargo build --locked -p axiom-desktop
+          # Windows: the csharp-ls test runs on its own after the others
+          # (owner decision 2026-12-17, MV-3). Beside parallel .NET builds
+          # csharp-ls missed Sorite's unchanged 60 s start limit on the
+          # 4-core runner; alone it starts in about 13 s. This is a known
+          # limitation (P4H-010), not verification under contention.
+          if [ "$RUNNER_OS" = Windows ]; then
+            cargo test --locked -p ide-core --test dotnet_real -- --ignored --skip csharp_ls_serves_the_solution
+            cargo test --locked -p ide-core --test dotnet_real -- --ignored --exact csharp_ls_serves_the_solution
+          else
+            cargo test --locked -p ide-core --test dotnet_real -- --ignored
+          fi
+      - name: Python against a real interpreter and Pyright
+        if: ${{ !cancelled() && matrix.slice == 'langs' }}
+        shell: bash
+        run: |
+          cargo test --locked -p ide-core --test python_real -- --ignored
+          cargo test --locked -p ide-lang-python --test bytecode_real -- --ignored
+      - name: Managed installs from the bundled catalogue (macOS; Unix-only test)
+        if: ${{ !cancelled() && matrix.slice == 'langs' && runner.os == 'macOS' }}
+        run: cargo test --locked -p ide-core --test managed_toolchains -- --ignored --nocapture
+      - name: Launch the desktop app and draw a first frame
+        # A native window on the runner's own display (no Xvfb). Windows
+        # runners have no OpenGL 2 driver; the automatic renderer there is
+        # wgpu (NF-004, ADR 0045), with glow as the fallback.
+        if: ${{ !cancelled() && matrix.slice == 'langs' }}
+        shell: bash
+        run: |
+          cargo build --locked -p sorite-desktop
           # No `timeout` on macOS: perl's alarm bounds the run instead.
-          AXIOM_CONFIG_DIR="$RUNNER_TEMP/axiom-config" perl -e 'alarm shift; exec @ARGV' 120 \
-            target/debug/axiom --perf-startup README.md
+          SORITE_CONFIG_DIR="$RUNNER_TEMP/sorite-config" perl -e 'alarm shift; exec @ARGV' 120 \
+            target/debug/sorite --perf-startup README.md
+      - name: Java against a real JDK, Maven, Gradle and JDT LS
+        if: ${{ !cancelled() && matrix.slice == 'java' }}
+        shell: bash
+        run: |
+          cargo test --locked -p ide-core --test java_real -- --ignored --test-threads=1
+          cargo test --locked -p ide-lang-java --test jvm_real -- --ignored
+          cargo test --locked -p ide-lang-java --test predict_real -- --ignored
+          cargo test --locked -p ide-lang-java --test bytecode_real -- --ignored
+      - name: JavaScript and TypeScript against Node.js, pnpm and typescript-language-server
+        if: ${{ !cancelled() && matrix.slice == 'javascript' }}
+        shell: bash
+        run: |
+          cargo test --locked -p ide-core --test javascript_real -- --ignored --test-threads=1
+          cargo test --locked -p ide-lang-javascript --test predict_real -- --ignored
+          cargo test --locked -p ide-lang-javascript --test generated_real -- --ignored
+      - name: Run configurations against .NET and Node.js
+        if: ${{ !cancelled() && matrix.slice == 'javascript' }}
+        run: cargo test --locked -p ide-core --test run_configs_real -- --ignored --test-threads=1
+      - name: C and C++ against the platform compiler, CMake, Meson, Make, GoogleTest and clangd
+        if: ${{ !cancelled() && matrix.slice == 'cpp' }}
+        shell: bash
+        run: |
+          cargo test --locked -p ide-core --test cpp_real -- --ignored --test-threads=1
+          # Windows: PREDICT_CC/PREDICT_CXX name Clang 22 (real-tools action).
+          cargo test --locked -p ide-lang-cpp --test predict_real -- --ignored
+      - name: Native artifacts of a real build
+        if: ${{ !cancelled() && matrix.slice == 'cpp' }}
+        run: cargo test --locked -p ide-artifacts-native --test native_real -- --ignored
+      - name: Debugging with real adapters (all ecosystems)
+        if: ${{ !cancelled() && matrix.slice == 'tests-debug' }}
+        shell: bash
+        run: |
+          # netcoredbg has no arm64 macOS build: .NET debugging is
+          # unsupported there (MV-3 matrix), named here, not skipped silently.
+          skip=""
+          if [ "$RUNNER_OS" = macOS ]; then skip="--skip netcoredbg"; echo "::notice::netcoredbg: unsupported on arm64 macOS, not run"; fi
+          # lldb-dap's own protocol log, read by the diagnosis step below.
+          if [ "$RUNNER_OS" = Windows ]; then export LLDBDAP_LOG="$RUNNER_TEMP/lldb-dap.log"; fi
+          cargo test --locked -p ide-core --test debug_real -- --ignored --test-threads=1 $skip
+      - name: Diagnose lldb on a Rust (MSVC) program (Windows, after a failure)
+        # Evidence for MV-3: what LLDB itself says about a Rust PDB program.
+        if: ${{ failure() && runner.os == 'Windows' && matrix.slice == 'tests-debug' }}
+        shell: bash
+        run: |
+          d="$RUNNER_TEMP/lldb-rust"; mkdir -p "$d"
+          printf 'fn main() {\n    let a = 41;\n    let b = a + 1;\n    println!("{b}");\n}\n' > "$d/main.rs"
+          (cd "$d" && rustc -g main.rs -o main.exe)
+          ls "$d"
+          lldb="/c/Program Files/LLVM/bin/lldb.exe"
+          "$lldb" --version || true
+          code=0; timeout 120 "$lldb" -b -o "breakpoint set -f main.rs -l 3" -o run -o "frame variable" -o "thread backtrace" -o kill "$d/main.exe" 2>&1 | tail -40 || code=$?
+          echo "lldb batch exit code: $code"
+          # The same through Cargo, as the failing tests build it.
+          (cd "$d" && cargo new -q --vcs none calc && cd calc && cp ../main.rs src/main.rs && cargo build -q)
+          code=0; timeout 120 "$lldb" -b -o "breakpoint set -f main.rs -l 3" -o run -o "frame variable" -o kill "$d/calc/target/debug/calc.exe" 2>&1 | tail -20 || code=$?
+          echo "lldb batch (cargo build) exit code: $code"
+          # lldb-dap's log ends at its scopes request (locals, globals,
+          # registers): the same three, one at a time.
+          for cmd in "frame variable --no-args" "frame variable --show-globals" "register read"; do
+            code=0; timeout 120 "$lldb" -b -o "breakpoint set -f main.rs -l 3" -o run -o "$cmd" -o kill "$d/calc/target/debug/calc.exe" > "$d/out.txt" 2>&1 || code=$?
+            echo "lldb '$cmd': exit code $code"; tail -5 "$d/out.txt"
+          done
+          echo "--- end of lldb-dap's log from the failing tests ---"
+          tail -c 6000 "$RUNNER_TEMP/lldb-dap.log" 2>/dev/null || echo "no lldb-dap log"
+      - name: Reproduce the Rust lldb-dap failure without Sorite, then with the newest stable LLVM (Windows)
+        # Evidence for MV-3 (owner decision 2026-12-17): a plain DAP client
+        # (tools/ci/dap_scopes_repro.py) sends the requests Sorite sends.
+        if: ${{ failure() && runner.os == 'Windows' && matrix.slice == 'tests-debug' }}
+        shell: bash
+        run: |
+          d="$RUNNER_TEMP/lldb-rust"
+          exe="$d/calc/target/debug/calc.exe"; src="$d/calc/src/main.rs"
+          echo "== image LLVM: $("/c/Program Files/LLVM/bin/lldb.exe" --version | head -1)"
+          code=0; timeout 300 python -I tools/ci/dap_scopes_repro.py "C:/Program Files/LLVM/bin/lldb-dap.exe" "$exe" "$src" 3 || code=$?
+          echo "image lldb-dap without Sorite: exit $code"
+          # The newest stable LLVM release (diagnosis only; pinned in the
+          # real-tools action if it is used for verification).
+          # The newest stable release that has a Windows x64 installer (the
+          # latest tag can be published before its Windows build).
+          curl -sSf --retry 4 -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/llvm/llvm-project/releases?per_page=20" > "$RUNNER_TEMP/llvm-releases.json"
+          read -r tag url < <(python -I -c "
+          import json, re, sys
+          for r in json.load(open(sys.argv[1])):
+              if r['prerelease'] or r['draft']:
+                  continue
+              for a in r['assets']:
+                  if re.fullmatch(r'LLVM-[0-9.]+-win64\.exe', a['name']):
+                      print(r['tag_name'], a['browser_download_url']); sys.exit()
+          " "$RUNNER_TEMP/llvm-releases.json" | tr -d '\r')
+          ver=${tag#llvmorg-}
+          echo "== newest stable LLVM with a Windows x64 installer: $ver ($url)"
+          new="$RUNNER_TEMP/llvm-new"; mkdir -p "$new"
+          # The installer, not the clang+llvm archive: only the installer
+          # carries lldb. 7-Zip unpacks it without running it.
+          curl -sSfL --retry 6 --retry-delay 20 --retry-all-errors -o "$RUNNER_TEMP/llvm-new.exe" "$url"
+          sha256sum "$RUNNER_TEMP/llvm-new.exe"
+          7z x -y -bd "-o$new" "$RUNNER_TEMP/llvm-new.exe" 'bin/lldb*' 'bin/liblldb.dll' > /dev/null
+          bin="$new/bin"; ls "$bin"
+          dll=$("/c/Program Files/LLVM/bin/llvm-objdump.exe" -p "$bin/liblldb.dll" | grep -io 'python3[0-9]*\.dll' | head -1 || true)
+          echo "new liblldb.dll needs: ${dll:-no Python DLL}"
+          case "$dll" in
+            python310.dll) py=3.10.11 ;; python311.dll) py=3.11.9 ;; python312.dll) py=3.12.10 ;;
+            python313.dll) py=3.13.9 ;; python314.dll) py=3.14.2 ;; *) py= ;;
+          esac
+          if [ -n "$py" ]; then
+            curl -sSfL --retry 4 -o "$RUNNER_TEMP/py-new.zip" "https://www.python.org/ftp/python/$py/python-$py-embed-amd64.zip"
+            7z x -y -bd "-o$RUNNER_TEMP/py-new" "$RUNNER_TEMP/py-new.zip" > /dev/null
+            (cd "$RUNNER_TEMP/py-new" && cp python3*.dll python3*.zip python3*._pth *.pyd lib*.dll sqlite3.dll "$bin/" 2>/dev/null || true)
+          fi
+          "$bin/lldb.exe" --version | head -1 || true
+          code=0; timeout 300 python -I tools/ci/dap_scopes_repro.py "$(cygpath -m "$bin/lldb-dap.exe")" "$exe" "$src" 3 || code=$?
+          echo "newest lldb-dap ($ver) without Sorite: exit $code"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Test explorer against each ecosystem's test tools
+        if: ${{ !cancelled() && matrix.slice == 'tests-debug' }}
+        env:
+          TESTS_GRADLE_JDK: "17"
+          # A missing tool fails instead of skipping (review RC-2), except
+          # one the platform has no build of (MV-3 matrix).
+          TESTS_REAL_REQUIRED: "1"
+          TESTS_REAL_UNSUPPORTED: ${{ runner.os == 'macOS' && 'netcoredbg' || '' }}
+        run: cargo test --locked -p ide-core --test tests_real -- --ignored --test-threads=1
+      - name: One mixed multi-root workspace end to end
+        if: ${{ !cancelled() && matrix.slice == 'tests-debug' }}
+        env:
+          ACCEPTANCE_REAL_REQUIRED: "1"
+        run: cargo test --locked -p ide-core --test acceptance_real -- --ignored --nocapture
+
+  native-workflows-other-os:
+    # Manual only, with real_tools_other_os; evidence for MV-3, not a merge
+    # gate. The native workbench driven as a person would (egui_kittest),
+    # with real tools: Rust, .NET and Python (acceptance_tests.rs), Java,
+    # TypeScript and C++ (acceptance_tools_tests.rs). Tools come from the
+    # shared action at the Linux job's versions. Each test fails when a
+    # tool it needs is missing; nothing is skipped.
+    name: Native workflows (${{ matrix.os }}, manual)
+    if: github.event_name == 'workflow_dispatch' && inputs.real_tools_other_os
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/real-tools
+        with:
+          tools: ' ra dotnet python node java cpp debug '
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the native tests
+        run: cargo test --locked -p sorite-desktop --no-run
+      - name: Rust, .NET and Python through the native workbench
+        if: ${{ !cancelled() }}
+        env:
+          # No upstream arm64 macOS netcoredbg: the test checks that the
+          # workbench reports it missing and starts nothing (MV-3 matrix:
+          # unsupported), as the core's tests_real does.
+          TESTS_REAL_UNSUPPORTED: ${{ runner.os == 'macOS' && 'netcoredbg' || '' }}
+        run: "cargo test --locked -p sorite-desktop ui_tests::acceptance:: -- --ignored --test-threads=1"
+      - name: Java through the native workbench
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p sorite-desktop acceptance_tools::java -- --ignored --test-threads=1 --nocapture
+      - name: TypeScript through the native workbench
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p sorite-desktop acceptance_tools::typescript -- --ignored --test-threads=1 --nocapture
+      - name: C++ through the native workbench
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p sorite-desktop acceptance_tools::cpp -- --ignored --test-threads=1 --nocapture
+      - name: SQL through the native workbench (no database)
+        if: ${{ !cancelled() }}
+        run: "cargo test --locked -p sorite-desktop ui_tests::sql:: -- --test-threads=1"
 
   dependencies:
     name: Licences and advisories
@@ -374,9 +1107,11 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny
-      - name: WebView app (licences, advisories, bans, sources)
+      # NF-025: the native preview host is its own workspace (WebKitGTK,
+      # wry) and gets the same policy.
+      - name: WebView app and preview host (licences, advisories, bans, sources)
         run: |
-          for m in apps/desktop-web/src-tauri apps/desktop-web/session-host; do
+          for m in apps/desktop-web/src-tauri apps/desktop-web/session-host apps/preview-host; do
             cargo deny --manifest-path "$m/Cargo.toml" --config deny.toml check
           done
       - uses: actions/setup-node@v4
@@ -397,8 +1132,11 @@ jobs:
     name: Documentation build
     needs: plan
     if: needs.plan.outputs.docs == 'true'
-    runs-on: ubuntu-slim
-    timeout-minutes: 15
+    # Not ubuntu-slim: its jobs stop at 15 minutes whatever the timeout,
+    # and some slim runners compile the site 20 times slower than usual
+    # (runs 48816131246, 48832252239 and 49526074345 were cut off there).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: docs
@@ -412,6 +1150,99 @@ jobs:
       - run: npm ci
       - run: npm run build
 
+  preview-host:
+    # The isolated preview host (NF-021, ADR 0044 section 5): its own Cargo
+    # package outside the workspace, so the workbench never links a
+    # browser engine. Built on the WebView candidate's patched Wry.
+    name: Preview host (${{ matrix.name }})
+    needs: plan
+    if: needs.plan.outputs.preview_host == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-24.04 }
+          # ADR 0084: WebView2 and WKWebView hosts, each a window of its own.
+          - { name: Windows, os: windows-latest }
+          - { name: macOS, os: macos-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      # Line tables only: smaller test binaries and cache (ci-strategy.md#ci-time).
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/preview-host
+    steps:
+      - uses: actions/checkout@v4
+      - name: WebKitGTK, sandbox helpers and Xvfb
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev xvfb bubblewrap xdg-dbus-proxy
+      - name: Install the toolchain pinned in rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/preview-host
+          key: preview-host-${{ runner.os }}
+      - name: Format, lint and tests (sandbox preflight included)
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: The real host under Xvfb, as the unprivileged runner user
+        if: runner.os == 'Linux'
+        # Asserts the page's web process runs in its own PID, network,
+        # mount and user namespaces under seccomp, that the page's own
+        # script never runs, and that the host ends with its web
+        # processes when its input closes.
+        run: |
+          id
+          cargo build --locked
+          BIN="$PWD/target/debug/sorite-preview-host"
+          # Ubuntu 24.04 confines unprivileged user namespaces with
+          # AppArmor: the same profile the WebView job gives its binary.
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+            printf 'abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile sorite-preview-host %s flags=(unconfined) {\n  userns,\n}\n' \
+              "$BIN" | sudo tee /etc/apparmor.d/sorite-preview-host
+            sudo apparmor_parser -r /etc/apparmor.d/sorite-preview-host
+          fi
+          xvfb-run -a -s "-screen 0 1280x900x24" cargo test --locked -- --ignored --nocapture
+      - name: The real host on the runner's desktop
+        if: runner.os != 'Linux'
+        # Windows: one WebView2 browser process per host in its own data
+        # folder, renderers without any switch that turns the sandbox off,
+        # all ended with the host. macOS: a WebContent process started for
+        # the host and ended with it. Both: no page script, the hostile
+        # panel page reaches nothing, nothing kept between hosts.
+        run: cargo test --locked -- --ignored --nocapture
+      - name: Reclamation and open time in the native workbench (engineering evidence, not hardware)
+        if: runner.os != 'Linux'
+        # The workbench opens and closes a Markdown preview 100 times;
+        # the tool samples the process tree before, while open and 30 s
+        # after cycles 1, 20 and 100. A hosted runner is a virtual
+        # machine: the numbers are recorded as engineering evidence only.
+        working-directory: .
+        run: |
+          py="$(command -v python3 || command -v python)"
+          "$py" -m venv "$RUNNER_TEMP/venv"
+          if [ "$RUNNER_OS" = Windows ]; then py="$RUNNER_TEMP/venv/Scripts/python.exe"; else py="$RUNNER_TEMP/venv/bin/python"; fi
+          "$py" -m pip install --quiet psutil
+          cargo build --release --locked -p sorite-desktop
+          cargo build --release --locked --manifest-path apps/preview-host/Cargo.toml
+          exe="${{ runner.os == 'Windows' && '.exe' || '' }}"
+          SORITE_PREVIEW_HOST="$PWD/apps/preview-host/target/release/sorite-preview-host$exe" \
+            "$py" tools/perf/preview_reclamation.py "target/release/sorite$exe" | tee "$RUNNER_TEMP/preview-reclamation.json"
+      - uses: actions/upload-artifact@v4
+        if: runner.os != 'Linux' && always()
+        with:
+          name: preview-reclamation-${{ runner.os }}
+          path: ${{ runner.temp }}/preview-reclamation.json
+          if-no-files-found: ignore
+
   web-candidate:
     # Phase 2.5 WebView candidate (ADR 0027): separate Cargo workspace and
     # npm package, tested against the real ide-core.
@@ -423,6 +1254,10 @@ jobs:
     defaults:
       run:
         working-directory: apps/desktop-web
+    env:
+      # Line tables only (see the Rust (Linux) job and ci-strategy.md#ci-time).
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v4
       - name: WebKitGTK, sandbox helpers and Xvfb
@@ -521,6 +1356,9 @@ jobs:
         working-directory: apps/desktop-web
     env:
       SORITE_WEB: src-tauri/target/debug/sorite-web${{ matrix.os == 'windows-latest' && '.exe' || '' }}
+      # Line tables only (see the Rust (Linux) job and ci-strategy.md#ci-time).
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -535,6 +1373,9 @@ jobs:
           workspaces: apps/desktop-web/src-tauri
       - run: npm ci
       - run: npm run build
+      - name: Clippy (this platform)
+        working-directory: apps/desktop-web/src-tauri
+        run: cargo clippy --locked --all-targets -- -D warnings
       - name: Rust tests
         working-directory: apps/desktop-web/src-tauri
         run: cargo test --locked --no-fail-fast
@@ -552,13 +1393,22 @@ jobs:
 
 
   web-dev-builds:
-    # Phase 2.5H (H09): experimental, unsigned builds of the WebView
-    # workbench for testing on real hardware. Only in a manual run with
-    # dev_builds ticked. The archives are this run's artifacts (14 days):
-    # no release, no tag, no signing credentials, not part of CI result.
-    # See docs/docs/development/web-dev-builds.md.
+    # Experimental, unsigned builds of the WebView workbench for testing on
+    # real hardware. Built in a manual run with dev_builds ticked (at each
+    # checkpoint), or after a push whose head commit message ends with
+    # [dev-build] and that affected either desktop frontend, once its CI
+    # result passes. Not after every push: eight archives per push took the
+    # macOS runners and the cache space the test jobs need
+    # (ci-strategy.md#ci-time). The archives are this run's
+    # artifacts (14 days): no release, no tag, no signing credentials, not
+    # part of CI result. See docs/docs/development/web-dev-builds.md.
     name: WebView dev build (${{ matrix.target }})
-    if: github.event_name == 'workflow_dispatch' && inputs.dev_builds
+    needs: [plan, result]
+    if: >-
+      always() && needs.result.result == 'success' &&
+      ((github.event_name == 'push' && endsWith(github.event.head_commit.message, '[dev-build]') &&
+        (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' sorite-desktop '))) ||
+       (github.event_name == 'workflow_dispatch' && inputs.dev_builds))
     strategy:
       fail-fast: false
       matrix:
@@ -594,14 +1444,28 @@ jobs:
           rustup toolchain install
           rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
+        # Registry only: eight release target directories (about 5 GB) did
+        # not fit the repository's cache limit and evicted the test jobs'
+        # caches (ci-strategy.md#ci-time).
         with:
           workspaces: apps/desktop-web/src-tauri
           key: dev-build-${{ matrix.target }}
+          cache-targets: false
       - run: npm ci
       - run: npm run build
       - name: Release build
         working-directory: apps/desktop-web/src-tauri
+        # The commit is built in (About, splash); the archive's times come
+        # from the commit too (reproducible packaging, 038).
+        env:
+          SORITE_COMMIT: ${{ github.sha }}
         run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Version check (no window, no session)
+        if: matrix.target != 'x86_64-apple-darwin'
+        run: |
+          line="$("$BIN" --version)"
+          echo "$line"
+          case "$line" in "Sorite "*"${GITHUB_SHA:0:9}"*unsigned\)) ;; *) echo "unexpected --version output"; exit 1 ;; esac
       - name: Smoke test (bridge self-test in the real WebView)
         id: smoke
         env:
@@ -637,6 +1501,10 @@ jobs:
           "$py" scripts/package_dev_build.py --binary "$BIN" --target ${{ matrix.target }} \
             --out "$RUNNER_TEMP/dev-build" --smoke "${{ steps.smoke.outputs.result }}" \
             --smoke-note "${{ steps.smoke.outputs.note }}"
+      - name: Verify the archive (SHA-256, licence, notices, honest build info)
+        run: |
+          py="$(command -v python3 || command -v python)"
+          "$py" "$GITHUB_WORKSPACE/tools/packaging/devarchive.py" verify-dir "$RUNNER_TEMP/dev-build"
       - uses: actions/upload-artifact@v4
         with:
           name: sorite-web-experimental-${{ matrix.target }}
@@ -647,32 +1515,118 @@ jobs:
         if: steps.smoke.outputs.result == 'failed'
         run: exit 1
 
+  native-dev-builds:
+    # Experimental, unsigned builds of the native workbench (ADR 0044),
+    # beside the WebView builds and on the same rules: in a manual run with
+    # dev_builds ticked, or after a [dev-build] push whose CI result passed
+    # and that affected either desktop frontend. Run artifacts only (14 days): no release, no
+    # tag, no signing. See docs/docs/development/native-benchmarks.md.
+    name: Native dev build (${{ matrix.target }})
+    needs: [plan, result]
+    if: >-
+      always() && needs.result.result == 'success' &&
+      ((github.event_name == 'push' && endsWith(github.event.head_commit.message, '[dev-build]') &&
+        (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' sorite-desktop '))) ||
+       (github.event_name == 'workflow_dispatch' && inputs.dev_builds))
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      BIN: target/${{ matrix.target }}/release/sorite${{ contains(matrix.target, 'windows') && '.exe' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain pinned in rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        # Registry only, as for the WebView dev builds.
+        with:
+          key: native-dev-build-${{ matrix.target }}
+          cache-targets: false
+      - name: Runtime libraries for a headless launch
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libgl1 libegl1 libgl1-mesa-dri libwebkit2gtk-4.1-dev
+      - name: Release build (the workbench and its preview host, ADR 0084)
+        env:
+          SORITE_COMMIT: ${{ github.sha }}
+        run: |
+          cargo build --release --locked -p sorite-desktop --target ${{ matrix.target }}
+          cargo build --release --locked --manifest-path apps/preview-host/Cargo.toml --target ${{ matrix.target }}
+      - name: Smoke test (first frame presented)
+        id: smoke
+        env:
+          SORITE_CONFIG_DIR: ${{ runner.temp }}/sorite-config
+        run: |
+          if [ "${{ matrix.target }}" = x86_64-apple-darwin ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            echo "result=not-run" >> "$GITHUB_OUTPUT"
+            echo "note=this runner cannot execute x86_64 binaries (no Rosetta)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$RUNNER_OS" = Linux ]; then
+            cmd=(timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" "$BIN" --perf-startup README.md)
+          else
+            cmd=(perl -e 'alarm shift; exec @ARGV' 120 "$BIN" --perf-startup README.md)
+          fi
+          if "${cmd[@]}"; then
+            echo "result=passed" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=failed" >> "$GITHUB_OUTPUT"
+            echo "note=the first-frame smoke test failed on the CI runner; see the run log" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Package (README, licence, third-party notices, build info)
+        run: |
+          py="$(command -v python3 || command -v python)"
+          host="apps/preview-host/target/${{ matrix.target }}/release/sorite-preview-host${{ contains(matrix.target, 'windows') && '.exe' || '' }}"
+          "$py" tools/native-frontend/package_dev_build.py --binary "$BIN" --target ${{ matrix.target }} \
+            --preview-host "$host" \
+            --out "$RUNNER_TEMP/dev-build" --smoke "${{ steps.smoke.outputs.result }}" \
+            --smoke-note "${{ steps.smoke.outputs.note }}"
+      - name: Verify the archive (SHA-256, licence, notices, honest build info)
+        run: |
+          py="$(command -v python3 || command -v python)"
+          "$py" "$GITHUB_WORKSPACE/tools/packaging/devarchive.py" verify-dir "$RUNNER_TEMP/dev-build"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sorite-native-experimental-${{ matrix.target }}
+          path: ${{ runner.temp }}/dev-build/*
+          retention-days: 14
+          if-no-files-found: error
+      - name: A failed smoke test fails the job (the archive is still uploaded)
+        if: steps.smoke.outputs.result == 'failed'
+        run: exit 1
+
   result:
     name: CI result
-    needs: [plan, rust-linux, other-platforms, real-toolchains, dotnet-sdks, dependencies, docs, web-candidate, web-other-platforms]
+    needs: [plan, unsafe-boundary, rust-linux, other-platforms, real-toolchains, dotnet-sdks, dependencies, docs, web-candidate, web-other-platforms, preview-host]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 5
+    # Reads this run's jobs to see every matrix leg.
+    permissions:
+      actions: read
+      contents: read
     env:
       NEEDS: ${{ toJSON(needs) }}
+      REQUIRED: ${{ needs.plan.outputs.required_jobs }}
+      GITHUB_TOKEN: ${{ github.token }}
     steps:
-      - name: Every selected job passed
-        run: |
-          python3 - <<'PY'
-          import json, os, sys
-          needs = json.loads(os.environ["NEEDS"])
-          plan = needs["plan"]
-          if plan["result"] != "success":
-              sys.exit(f"plan: {plan['result']}")
-          tier = plan["outputs"].get("tier", "?")
-          failed = []
-          for job, data in needs.items():
-              status = data["result"]
-              shown = "not applicable" if status == "skipped" else status
-              print(f"{job}: {shown}")
-              if status not in ("success", "skipped"):
-                  failed.append(job)
-          print(f"tier: {tier} ({plan['outputs'].get('reason', '')})")
-          if failed:
-              sys.exit("failed: " + ", ".join(failed))
-          PY
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/ci
+      # A job the plan selected must have run and passed: skipped,
+      # cancelled or missing fails, whatever the reason (ADR 0064, UP-002).
+      - name: Every selected job ran and passed
+        run: python3 tools/ci/ci_result.py

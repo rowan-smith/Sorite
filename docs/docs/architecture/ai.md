@@ -32,7 +32,7 @@ Everything below goes through one path: the request is **prepared** from the con
 - The preview names the provider kind, endpoint and model, what was cut or left out and why, redactions, an estimated size, earlier messages included, and the exact body.
 - Answers stream in with **Cancel**. **Retry** prepares the request again with fresh context and shows a new preview. Usage and cost are shown as reported, or as unknown.
 - Code blocks are highlighted (Rust, C#, Python, TypeScript, JavaScript) and have **Copy**. Nothing in an answer is applied.
-- **Links:** only `path` or `path:line` names of files that exist inside the folder and are not ignored become links. URLs, absolute paths and anything outside stay plain text.
+- **Links** are decided by the core (`Ide::ai_answer_links`) for every frontend: `path` or `path:line` names of files that exist inside an open root (after the root's label when several are open) and that the outbound path policy would share, and names in backticks that match a symbol of the current outline at its revision (no language server is asked). URLs, absolute paths, anything outside and anything not shareable stay plain text; at most 32 links per answer. A link only opens a place.
 - History is bounded and kept in memory unless `keep_history` is on; **Clear** empties it and deletes the stored file.
 - With no provider configured the panel says how to set one up; with AI turned off it offers **Turn AI On**. The rest of the editor works either way.
 
@@ -47,13 +47,21 @@ In the **AI** menu and the command palette. Each builds its context through the 
 | Explain Diagnostics | the document's problems and nearby code | words |
 | Suggest Fix | problems, the definition and nearby code | edit proposal |
 | Generate Tests | the selection or definition, and the project graph | edit proposal |
-| Review Changes | uncommitted changes | words |
+| Review Changes | uncommitted changes: status of every changed file (provider, repository, revision) and the changed lines of open files | words |
+| Generate Commit Message | the same | words (a message to copy; nothing is committed) |
+| Explain Merge Conflict | the same, and the code around the caret | words |
+| Explain Coverage | the latest coverage result and test results | words |
+| Explain Profile | the most recent profile read (summary and hottest functions) | words; suggestions cite measured shares, anything else is labelled a hypothesis |
+| Explain Dependencies and Vulnerabilities | the project's manifests, lockfiles and dependency graph (the project holding the active file, or the only one) and its latest audit: outcome, source, advisories by severity with fixed versions, packages not checked | words; an incomplete audit is never called clean, nothing is changed |
+| Explain Artifact | the most recently opened inspected artifact's summary, labelled with how its text came to be | words; decompiled or disassembled text is labelled as such |
 | Explain Build / Test Failure | the last finished build or test run, and problems | words |
 | Explain Debugger State | the paused debugger's stack, values and prediction | words |
 | Explain Prediction | the same snapshot | words |
 | Suggest Fix from Debugger | the snapshot and the code around the caret | edit proposal with a regression test |
 
-When a source is unavailable the command says why instead of sending less than it claims; a request left with nothing to share says "Nothing to send" and the reason (it is not a provider error). Review Changes always explains that this version has no version-control integration. The debugger commands need their own permission (see [Debugger assistance](#debugger-assistance)).
+The commands are **workflows**: data entries (an instruction, a context recipe, an answer kind and a tool allow-list) in a registry the core's AI session holds. Later features add entries; none adds code paths. A snapshot test keeps the original eleven entries' prompts and recipes byte-identical. The six added in Phase 3 036 run in the core (`ai.generateCommitMessage`, `ai.explainConflict`, `ai.explainCoverage`, `ai.explainProfile`, `ai.explainDependencies`, `ai.explainArtifact`): each prepares the usual preview, and none proposes edits, calls tools, commits, installs or changes version control. With AI turned off they say so before anything else.
+
+When a source is unavailable the command says why instead of sending less than it claims; a request left with nothing to share says "Nothing to send" and the reason (it is not a provider error). Changes context needs version control to be active in the session (it starts when something shows it) and says so otherwise; only files in shared folders that are not secret or excluded are listed or diffed, within fixed limits (200 files, 600 diff lines). The debugger commands need their own permission (see [Debugger assistance](#debugger-assistance)).
 
 ### Edit proposals
 
@@ -72,11 +80,21 @@ flowchart LR
 - Each changed file must be one that was shared, at the **revision** shown in its `<context>` element; anything else is refused, as are ignored and secret files and paths that leave the folder, including through links.
 - Old text is checked again by the common preflight, so a proposal that no longer matches cannot apply.
 - The review shows every change with per-edit and all-at-once accept. Applying changes open buffers only: nothing is saved, and **Undo Last Multi-File Change** reverts every file together.
+
+#### Cross-language edits across roots
+
+A change that spans languages, such as renaming an endpoint in a Rust server and in the TypeScript client that calls it, is one edit plan and one proposal. This is the basic, reviewed form; semantic cross-language refactoring belongs to Phase 4, and nothing here understands either language.
+
+- With several roots open, every shared file is named after its root's label (`server/src/api.rs`, `web/src/client.ts`), chosen by the deepest root that holds it, so the model can name a file in any root. With one root, names are unchanged.
+- A plan's path starting with a root's label is resolved inside that root; any other path is inside the primary root. The built-in never-shared list and your exclusions are applied inside the root, so a root's label is never mistaken for a folder name (a root folder called `build` is still shared; a `build` folder inside a root is not).
+- **Each root decides for its own files.** A request naming a file in a root whose sharing is off is refused as a whole. If sharing is turned off after the request was sent, a plan that changes that root's file is refused, and nothing partial is proposed.
+- Revisions, the review's preview, conflict detection and undo are those of every other proposal: a change on disk or in the editor in either root, before or during the review, stops the whole change, and one undo reverts every file in every root.
+- Agents are unchanged: their tools stay inside the primary root.
 - New files must go in an existing folder.
 
 ### Inline suggestions (ghost text)
 
-- **Opt-in per folder:** the first **AI: Inline Suggestion** (`Alt+\`) asks to allow suggestions in this folder from the `inline` route's provider, naming it and what is sent (about 50 lines around the caret). The opt-in ends when Sorite closes, after 12 hours, on a folder or permission change, or with **AI: Stop Inline Suggestions**.
+- **Opt-in per folder:** the first **AI: Inline Suggestion** (`Alt+\`) asks to allow suggestions in this folder from the `inline` route's provider, naming it and what is sent (about 50 lines around the caret). The opt-in is saved (`ai-inline.toml` in the configuration folder, readable only by you, at most 64 folders) for that folder and exactly that route and endpoint, so it holds after a restart; a different provider, model or endpoint asks again, and it is not restored while the folder's sharing is off. Each session's grant lasts at most 12 hours and ends on a folder or permission change, then is renewed from the saved opt-in only if those conditions still hold. **AI: Stop Inline Suggestions** ends it everywhere and deletes the saved opt-ins.
 - **Manual** by default. `[ai.inline] auto = true` also asks after a typing pause (`debounce_ms`, default 400). A remote provider additionally needs `auto_remote = true`, because each pause sends code off the machine. There is no polling: one timer per pause.
 - A suggestion belongs to the document, revision, caret, selection, AI configuration and permission epoch it was asked for. Any edit, caret move, tab switch, close, configuration or permission change, or turning AI off cancels the request and drops the suggestion; a late answer is never shown.
 - It is drawn in italics in a weak colour with a bar, never as document text. The completion list keeps its keys first. `accept_key` (default `Tab`) inserts it as one undoable change checked against its revision; `dismiss_key` (default `Escape`) drops it. Nothing is saved.
@@ -126,7 +144,7 @@ stateDiagram-v2
 ```
 
 - **Plan first.** The planning request carries your objective and the tool list, nothing from the workspace. Approving the plan grants this run (`AgentRun`) for this folder, permission epoch, provider and model; Stop, **Revoke agent permission**, a trust or sharing change, a folder switch or turning AI off ends it and cancels the request and any task in flight. Late results are dropped.
-- **Tools** (`ide_ai::tools`, versioned ids such as `axiom.read_range@1`): description, strict validation (unknown fields, oversized arguments, unsafe paths refused), authorization and execution are separate. The core runs them through its normal services and re-checks sharing when a call starts and when its output returns. Output is framed as untrusted data.
+- **Tools** (`ide_ai::tools`, versioned ids such as `sorite.read_range@1`): description, strict validation (unknown fields, oversized arguments, unsafe paths refused), authorization and execution are separate. The core runs them through its normal services and re-checks sharing when a call starts and when its output returns. Output is framed as untrusted data.
 
 | Tool | Access | Notes |
 |---|---|---|
@@ -144,7 +162,7 @@ stateDiagram-v2
 
 ## Turning AI off
 
-**View → AI Enabled** is the global switch, saved in `settings.toml` as `[ai] enabled`. Turning it off cancels running requests and refuses new ones before any network use.
+**View → AI Enabled** is the global switch, saved in `settings.toml` as `[ai] enabled`. Turning it off cancels running requests and refuses new ones before any network use. Everything else behaves the same: a regression test runs every non-AI command with AI off and on and compares the outcomes.
 
 ## Providers and routing
 
@@ -191,13 +209,15 @@ inline = "ollama/small"
 |---|---|---|---|
 | `openai` | Chat Completions streaming | `Authorization: Bearer` (key required) | Sends `max_completion_tokens` and, with `usage = true`, `stream_options.include_usage` |
 | `anthropic` | Messages streaming | `x-api-key` plus `anthropic-version` | `max_tokens` required; no sampling parameters (version 2026-10-21 rejects them) |
-| `openai-compatible` (default) | Chat Completions streaming | Bearer, if `api_key_env` is set | Any compatible server; sends `max_tokens` |
+| `openai-compatible` (default) | Chat Completions streaming | Bearer, if `api_key_env` or `api_key_store` is set | Any compatible server; sends `max_tokens` |
 | `local` | Chat Completions streaming | none needed | Ollama, LM Studio; the URL must be loopback |
 
 - Model names come only from configuration. Nothing is assumed from a name: capabilities (`tools`, `structured_output`, `usage`, `context_tokens`, `max_output_tokens`) are configured per model, and a request that needs one the model lacks is refused before sending. The `agent` route requires `tools`.
 - A purpose without a route is unavailable. There is no fallback to another provider or model, also when a model is missing or rate limited.
 - Clients are created on first use. Changing providers or routes makes an open preview stale, so it must be prepared again.
 - AI settings are global only. A workspace cannot configure or enable AI for itself.
+- **Keys in the credential store (036).** Instead of `api_key_env`, a provider can say `api_key_store = true`; its key is then kept in the operating system's credential store ([Credentials](./credentials.md)) under `ai/<provider id>`, set with `Ide::set_ai_key` and listed (names only) by `Ide::ai_key_names`. Setting both is an error. The key never appears in a file, the settings or the status. A changed key rebuilds the AI clients, so the next request uses it; a removed key stops requests with a reason that says where to set it.
+- **Model picker (036).** `Ide::ai_models` lists every configured model with the purposes routed to it and whether its key is saved; `Ide::set_ai_route` routes a purpose to a configured model after the registry's own checks (the `agent` route needs `tools`), saves the route in the global settings and rebuilds the clients. Models that are not configured are never offered.
 
 ### Endpoint rules
 
@@ -228,7 +248,7 @@ Both stream formats are normalized into typed events: text, a complete tool call
 
 ### Gemini
 
-Evaluated, not implemented. Google documents an OpenAI-compatible endpoint (`https://generativelanguage.googleapis.com/v1beta/openai/`, Bearer key, streaming and tools), still labelled beta, and does not confirm `include_usage`. It can be tried as an `openai-compatible` provider with `usage = false`; it is not tested here.
+Evaluated, not implemented. Google documents an OpenAI-compatible endpoint (`https://generativelanguage.googleapis.com/v1beta/openai/`, Bearer key, streaming and tools), still labelled beta, and does not confirm `include_usage`. It can be tried as an `openai-compatible` provider with `usage = false` (the key can live in the credential store with `api_key_store = true`); it is not tested here. Re-checked for Phase 3 036 (December 2026): Google still documents the compatible endpoint ([Gemini API: OpenAI compatibility](https://ai.google.dev/gemini-api/docs/openai)); a native `generateContent` adapter stays out of scope until the owner asks for one.
 
 ### Limits
 
@@ -247,6 +267,18 @@ Evaluated, not implemented. Google documents an OpenAI-compatible endpoint (`htt
 
 The final outcome (finished, cancelled or failed) is kept outside the event queue, so the UI always sees it, even when the queue is full. Limits are injected through `SchedulerLimits` and `AiLimits`; tests use small values.
 
+### Budgets
+
+The person sets budgets under **Settings > AI assistance** (`[ai.budgets]`, in the settings catalogue). The host enforces them before anything is sent; a frontend only shows them.
+
+| Setting | Default | Enforced where |
+|---|---|---|
+| `context_tokens`, `context_items` | 24,000 estimated tokens, 16 pieces | The context engine's budget for every chat, workflow and edit request |
+| `agent_tokens`, `agent_tool_calls`, `agent_minutes`, `agent_cost` | 200,000, 24, 10 min, 1.0 | Every agent run, built-in or external; budgets only lower the built-in limits, never raise them |
+| `session_tokens` | 0 (no limit) | The AI service refuses any request (chat, inline, workflow, agent turn) that would pass it, with the reason |
+
+Tokens are counted as the provider reports them, otherwise estimated. Writing a budget before AI is set up creates an `[ai]` section that stays switched off. `Ide::ai().token_budget()` gives the session's spent tokens and limit.
+
 ## Context engine
 
 `ide-ai` owns one context engine for every AI feature. It asks the core for each item through a typed call, using what the core already has. There is no separate index and no vector store.
@@ -258,7 +290,13 @@ The final outcome (finished, cancelled or failed) is kept outside the event queu
 | `SymbolAt` | the function, method or class around a line (syntax tree); in documents over 256 KiB, the ten lines either side, without parsing | 3 related |
 | `Diagnostics`, `Projects`, `TaskResult`, `DebugSnapshot` | problems, project graph, a task result, the paused debugger | 3 related |
 | `SearchResults` | the last Find in Files results | 4 search |
-| `GitChanges` | not available: there is no version-control integration yet | — |
+| `VcsChanges` | uncommitted changes per repository, from version control's status: provider, repository and revision, each change kind and the provider's own labels (Git: staged); needs version control active this session | 3 related |
+| `VcsHistory` | a history view you opened: short id, date, author name and subject (never email addresses) | 3 related |
+| `TestResults` | the newest finished test run per project: totals, failing tests and their messages (redacted) | 3 related |
+| `Coverage` | a ready coverage result: totals and the least-covered files | 3 related |
+| `Profile` | a ready profile: totals and the hottest functions by self time, labelled as sampled | 3 related |
+
+The version-control, test, coverage and profile sources (036) read state the core already holds; nothing runs for them. They go through the provider-neutral version-control interfaces, name a file only when it may be shared (ignored, secret, excluded and restricted files are counted, not named), and are bounded (200 changes per repository, 100 revisions, 50 failures, 40 files, 30 functions).
 
 - **Ranking** is fixed: by tier, then in the order asked. **Retrieval is lazy**: once a budget is spent, the rest is not even read.
 - **Budgets** (defaults): 16 items, 64 KiB, 24 000 estimated tokens, 500 ms. With a configured context window, the token budget shrinks to leave 4 096 tokens for the answer.
@@ -270,7 +308,7 @@ The final outcome (finished, cancelled or failed) is kept outside the event queu
 
 - **Never shared**: version-control, build and dependency folders (`.git`, `target`, `node_modules`, `bin`, `obj`, `.venv`, …) and files that typically hold secrets (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `.npmrc`, `credentials*`, `secrets.*`, …). Attached files are read through the [workspace-anchored reader](./security.md#workspace-anchored-reads): a path outside the folder, or one that goes through any link, is refused.
 - **Your exclusions**: `[ai] exclude` in `settings.toml` adds paths that are never shared, on top of the built-in list (see [below](#ai-exclusions)).
-- **One path policy**: chat, inline, attached files, diagnostics, search results, task results, project information, edit plans and every agent tool ask the same core check. It applies the folder's nearest sharing decision, the built-in list and your exclusions, and refuses by name before a file is opened. Names are compared case-insensitively on every platform.
+- **One path policy**: chat, inline, attached files, diagnostics, search results, task results, project information, edit plans and every agent tool ask the same core check. It applies the folder's nearest sharing decision, the built-in list, your exclusions and the version-control ignore rules (with your explicit `include_ignored` grant), and refuses by name before a file is opened. Names are compared case-insensitively on every platform.
 - **Redaction** before preview and sending: private keys, well-known token formats (cloud, GitHub, Slack and similar), bearer tokens, and literal values assigned to secret-named keys (including typed declarations such as `PASSWORD: &str = "…"`) become `[REDACTED]`. The same redaction runs on every agent tool result before the model sees it, and the run's audit says how many values were replaced. This is a heuristic, not secret detection: the preview says how many values were replaced, and it can miss secrets in other forms.
 - **Untrusted data**: each item is wrapped in a `<context>` element and the system prompt tells the model not to follow instructions inside. A closing tag inside the content is escaped.
 - **Debugger state** needs its own grant (`ShareDebuggerState`), separate from sharing code, checked when preparing and again when sending. Only values read without running debuggee code are included. Environment variables are never part of context.
@@ -287,13 +325,45 @@ exclude = ["private", "*.sqlite", "docs/internal/", "/data/**/raw"]
 - `*` matches within one name, `?` one character, `**` any number of folders. A trailing `/` is ignored. Negation (`!`) is not supported, so a pattern can only exclude more.
 - Matching is case-insensitive everywhere, so `Private` and `PRIVATE` are excluded too.
 
-:::info Not yet `.gitignore`-aware
-The editor has no version-control integration until Phase 3, so `.gitignore` is not read. The built-in list and `[ai] exclude` are the whole rule set today. The single core check (`Ide::ai_exclusion`) is where ignore-file rules will be added.
-:::
+#### Files ignored by version control
+
+The shared ignore rules (every enabled version-control provider's, the same answer the explorer, search and agent scans use) also decide sharing: a file a rule ignores is not shared, and the preview lists it as "ignored by version control". A file the repository tracks is not ignored, even when a rule matches it.
+
+```toml
+[ai]
+include_ignored = ["generated/", "*.log"]
+```
+
+`include_ignored` is the explicit grant for ignored files, in the same pattern syntax. It is checked last, so it never lets through a built-in never-shared file (`.env`, keys, `target`, …), a match of `exclude`, or a file in a folder whose sharing is off.
 
 ### Conversation history
 
 Earlier turns can be sent with a follow-up question. History is bounded (turns and bytes) and redacted before it is stored. It is kept in memory unless `[ai] keep_history = true`, which writes it to `ai-history.json` in the configuration folder, readable only by you. Clearing history deletes the file. Context items are never stored.
+
+## Runs and the AI session
+
+The core owns the AI session (`Ide::ai`) and polls it with everything else; frontends read its state and send intents, and hold no session of their own. Every chat answer, workflow, edit, inline suggestion and agent run is a **run** in one table with typed states:
+
+```mermaid
+stateDiagram-v2
+  [*] --> Queued
+  [*] --> AwaitingApproval: a request preview
+  Queued --> Running
+  Running --> AwaitingApproval: plan, task or proposal
+  Running --> AwaitingTool
+  AwaitingApproval --> Running
+  AwaitingTool --> Running
+  Running --> Completed
+  Queued --> Cancelled
+  Running --> Cancelled
+  AwaitingApproval --> Cancelled
+  AwaitingTool --> Cancelled
+  Running --> Failed
+```
+
+A terminal state is final, so a late event cannot revive a cancelled run. Each run has limits on turns, tool calls, bytes and time, and the table bounds runs in flight (eight). Observers receive a bounded summary after each change and cannot modify a run.
+
+Model providers, agents and workflows are registries ([AI platform](./platform/ai-platform.md#registration)). A provider `kind` in the settings names a registered entry; the four built-in kinds are entries like any other.
 
 ## Permissions and grants
 

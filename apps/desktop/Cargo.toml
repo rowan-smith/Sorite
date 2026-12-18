@@ -1,5 +1,5 @@
 [package]
-name = "axiom-desktop"
+name = "sorite-desktop"
 description = "Desktop IDE application (egui/eframe presentation layer)."
 version.workspace = true
 edition.workspace = true
@@ -9,19 +9,52 @@ repository.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "axiom"
+name = "sorite"
 path = "src/main.rs"
+
+[features]
+default = ["wgpu"]
+# The wgpu window renderer besides glow (NF-004, ADR 0045; chosen at run
+# time). The default on Windows and macOS, the fallback on Linux.
+wgpu = ["eframe/wgpu"]
 
 [dependencies]
 ide-core.workspace = true
 ide-ai.workspace = true
+ide-editor-view.workspace = true
+ide-workbench.workspace = true
+ide-vcs.workspace = true
+# The preview host (NF-021): the channel, and supervised processes for the host.
+ide-preview-channel.workspace = true
+ide-process.workspace = true
+# The workbench window's X11 id, to place a preview inside it (already in
+# the tree through eframe and winit).
+raw-window-handle = "0.6"
 eframe.workspace = true
 rfd.workspace = true
 log.workspace = true
 env_logger.workspace = true
+# The clipboard read by the editor's context menu Paste (every platform)
+# and the Linux primary selection (select to copy, middle-click to paste).
+# Already in the tree through eframe's clipboard support; same features.
+arboard = { version = "3.7", default-features = false }
+
+# The native macOS menu bar (UI-008 owner decision, macOS only): built
+# from the shared application menu structure; the same crate and version
+# the WebView build ships. No default features (no GTK, no serde).
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "0.22.2", default-features = false }
+
+# Windows CI and remote desktops can lack an OpenGL 2 driver.
+# Reuse eframe's wgpu backend on Windows; other targets retain glow.
+[target.'cfg(windows)'.dependencies]
+eframe = { workspace = true, features = ["wgpu"] }
 
 [dev-dependencies]
-egui_kittest.workspace = true
+egui_kittest = { workspace = true, features = ["wgpu"] }
+# The synthetic execution target (PF-006A) for the shell's slow and
+# disconnected workspace tests (NF-011).
+ide-core = { workspace = true, features = ["testing"] }
 serde_json.workspace = true
 tempfile.workspace = true
 

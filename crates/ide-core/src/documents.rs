@@ -131,6 +131,8 @@ pub struct DocumentDiagnostic {
     pub severity: Severity,
     pub message: String,
     pub source: Option<String>,
+    /// The server's code for the rule (numbers as text).
+    pub code: Option<String>,
 }
 
 #[derive(Debug)]
@@ -147,6 +149,8 @@ pub struct OpenDocument {
     pub preferred_column: Option<usize>,
     /// Syntax state mirrored from the background syntax worker.
     pub(crate) syntax: Option<SyntaxState>,
+    /// Structured analysis (JSON, YAML, TOML) mirrored from its worker.
+    pub(crate) structured: Option<crate::session::supporting::StructuredDoc>,
     pub diagnostics: Vec<DocumentDiagnostic>,
     /// How far `diagnostics` can be trusted for the current text.
     pub diagnostics_freshness: DiagnosticsFreshness,
@@ -156,6 +160,10 @@ pub struct OpenDocument {
     pub(crate) uri: Option<Uri>,
     /// Language service this document is registered with, if any.
     pub(crate) service: Option<ServiceKey>,
+    /// The language service the user unloaded for it: the document is not
+    /// attached again (by discovery, trust or root changes) until that
+    /// service, or every service, is restarted.
+    pub(crate) unloaded: Option<ServiceKey>,
     /// The version last loaded or saved; `None` before the first save.
     pub(crate) fingerprint: Option<Fingerprint>,
     pub disk_state: DiskState,
@@ -237,6 +245,12 @@ pub enum OpenError {
     IsDirectory { path: PathBuf },
     #[error("{path} is a {kind}, not a regular file")]
     NotRegular { path: PathBuf, kind: &'static str },
+    /// The folder's execution target is not connected (PF-006A).
+    #[error("{path}: {error}")]
+    Target {
+        path: PathBuf,
+        error: ide_contracts::wire::ContractError,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -256,6 +270,13 @@ pub enum SaveError {
     /// now could publish out of order.
     #[error("{path} is still being saved; try again when that save finishes")]
     InProgress { path: PathBuf },
+    /// The folder's execution target is not connected, or the connection
+    /// was lost while saving (PF-006A). The buffer keeps its text.
+    #[error("could not save {path}: {error}")]
+    Target {
+        path: PathBuf,
+        error: ide_contracts::wire::ContractError,
+    },
 }
 
 /// Read and decode a document through the single bounded reader.

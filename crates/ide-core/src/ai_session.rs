@@ -14,7 +14,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ide_ai::agent::{AgentLimits, AgentRun, AgentState};
+use ide_ai::agent::{AgentRun, AgentState};
+use ide_ai::agents::{AgentDriver, Agents, BUILT_IN_AGENT};
 use ide_ai::commands::{AiCommand, CommandSite};
 use ide_ai::context::ContextBudget;
 use ide_ai::conversation::Conversation;
@@ -22,16 +23,22 @@ use ide_ai::edit::parse_edit_plan;
 use ide_ai::host::{AiHost, ContextRequest};
 use ide_ai::inline::{GhostKey, InlineLimits, clean_suggestion};
 use ide_ai::permission::{Operation, PathScope};
-use ide_ai::registry::{AiRegistry, Purpose, ResolvedRoute, default_factory};
+use ide_ai::registry::{AiRegistry, Purpose, ResolvedRoute, factory_for};
+use ide_ai::run::{RunId, RunKind, RunLimits, RunState, Runs, RunsLimits};
 use ide_ai::service::{AiJobId, AiService, Answer, Instruction, Prepared, SchedulerLimits};
+use ide_ai::workflows::{TaskKind, Workflows};
 use ide_ai::{AiError, AiEvent, ChatMessage};
 
 use crate::ai_tools::{AgentTools, ToolSession};
+
+#[path = "ai_interop.rs"]
+mod interop;
 use crate::config::{AI_HISTORY_BYTES, AI_HISTORY_TURNS, AiInlineSettings};
 use crate::documents::DocumentId;
 use crate::languages::provider::TaskAction;
 use crate::transaction::{ChangeTarget, EditProposal, FileChange, ProposalSource, TextChange};
 use crate::{Ide, Notice};
+pub use interop::{ExternalToolInfo, Interop, MAX_ACTIVITY};
 
 /// How long an inline opt-in lasts.
 pub const INLINE_GRANT: Duration = Duration::from_secs(12 * 60 * 60);
@@ -144,6 +151,8 @@ pub struct Preview {
     pub id: u64,
     pub prepared: Prepared,
     pub pending: Pending,
+    /// The run waiting for the person's approval of this request.
+    pub run: Option<RunId>,
 }
 
 #[derive(Debug)]
@@ -161,6 +170,8 @@ pub struct InlineState {
     pub ghost: Option<Ghost>,
     /// An automatic request due after the typing pause, for this state.
     pub due: Option<(Instant, GhostKey)>,
+    /// The saved opt-ins (loaded once) and where they are saved.
+    saved: Option<(crate::config::ConfigPaths, Vec<crate::config::InlineOptIn>)>,
 }
 
 /// Why a manual inline request did not start.
@@ -197,7 +208,10 @@ pub struct Agent {
     pub reviewing: Option<u64>,
 }
 
-/// Something the front end shows after [`AiSession::poll`].
+/// Most outputs held for the frontend.
+pub const MAX_OUTPUTS: usize = 64;
+
+/// Something the front end shows, from [`Ide::take_ai_outputs`].
 #[derive(Debug)]
 pub enum AiOutput {
     Notice(Notice),
@@ -214,6 +228,21 @@ pub struct AiSession {
     next_preview: u64,
     pub inline: InlineState,
     pub agent: Agent,
+    /// Registered workflows (the built-in commands are entries).
+    workflows: Workflows,
+    /// Registered agents (Sorite's own loop is an entry).
+    agents: Agents,
+    /// Every run: one state machine for chat, workflows, edits, inline
+    /// suggestions and agents.
+    runs: Runs,
+    /// The run each model job belongs to.
+    job_runs: std::collections::HashMap<AiJobId, RunId>,
+    /// The run of the current agent.
+    agent_run: Option<RunId>,
+    /// Interoperability adapters and their runs.
+    interop: Interop,
+    /// Produced by polling, until the frontend takes them (bounded).
+    outputs: std::collections::VecDeque<AiOutput>,
     /// Moves whenever the state above may have changed.
     version: u64,
 }
@@ -251,6 +280,13 @@ impl AiSession {
             next_preview: 0,
             inline: InlineState::default(),
             agent: Agent::default(),
+            workflows: Workflows::built_in(),
+            agents: Agents::built_in(),
+            runs: Runs::new(RunsLimits::default()),
+            job_runs: std::collections::HashMap::new(),
+            agent_run: None,
+            outputs: std::collections::VecDeque::new(),
+            interop: Interop::default(),
             version: 0,
         }
     }
@@ -264,6 +300,16 @@ impl AiSession {
         self.version = self.version.wrapping_add(1);
     }
 
+    /// The model providers registered for this session.
+    pub fn interop_model_providers(&self) -> ide_ai::providers::ModelProviders {
+        self.interop.model_providers.clone()
+    }
+
+    /// The service exists (AI was used this session).
+    pub fn has_service(&self) -> bool {
+        self.service.is_some()
+    }
+
     pub fn service(&self) -> Option<&AiService> {
         self.service.as_ref()
     }
@@ -274,6 +320,30 @@ impl AiSession {
 
     /// The AI service, created from the global settings the first time it
     /// is needed. No provider is contacted here.
+    /// The budgets in the settings now (defaults without an `[ai]`
+    /// section).
+    fn budgets(ide: &Ide) -> crate::config::AiBudgetSettings {
+        ide.settings()
+            .ai
+            .as_ref()
+            .map(|a| a.budgets.clone())
+            .unwrap_or_default()
+    }
+
+    /// Apply the session token limit from the settings before anything
+    /// is sent, so a change takes effect at the next request.
+    fn sync_budget(&mut self, ide: &Ide) {
+        let limit = Self::budgets(ide).session_limit();
+        if let Some(service) = self.service.as_mut() {
+            service.set_token_limit(limit);
+        }
+    }
+
+    /// Tokens spent this session and the limit, once AI is set up.
+    pub fn token_budget(&self) -> Option<ide_ai::service::TokenBudget> {
+        self.service.as_ref().map(AiService::token_budget)
+    }
+
     pub fn ensure_service(&mut self, ide: &Ide) -> Result<(), String> {
         if self.service.is_none() {
             let Some(settings) = ide.settings().ai.clone() else {
@@ -283,9 +353,21 @@ impl AiSession {
                 ));
             };
             let config = settings.to_config().map_err(|e| e.to_string())?;
-            let registry =
-                AiRegistry::new(config, default_factory(), Arc::new(ide_ai::process_env))
-                    .map_err(|e| e.to_string())?;
+            let providers = self.interop.model_providers.clone();
+            // Keys come from the environment or, for `api_key_store`,
+            // from the credential service's view of `ai/…` (never a file).
+            let stored = ide.credentials.shared();
+            let lookup = move |key: &str| match key.strip_prefix(ide_ai::CREDENTIAL_PREFIX) {
+                Some(account) => stored.get(account),
+                None => ide_ai::process_env(key),
+            };
+            let registry = AiRegistry::with_providers(
+                config,
+                factory_for(providers.clone()),
+                Arc::new(lookup),
+                providers,
+            )
+            .map_err(|e| e.to_string())?;
             let wake = self.wake.clone();
             self.service = Some(AiService::new(
                 registry,
@@ -294,7 +376,60 @@ impl AiSession {
             ));
             self.changed();
         }
+        self.sync_budget(ide);
+        self.restore_inline(ide);
         Ok(())
+    }
+
+    /// The saved inline opt-ins, loaded on first use.
+    fn saved_inline(&mut self, ide: &Ide) -> &mut Vec<crate::config::InlineOptIn> {
+        let paths = ide.config_paths();
+        if self.inline.saved.as_ref().is_none_or(|(p, _)| p != paths) {
+            let loaded = crate::config::load_inline_opt_ins(paths);
+            self.inline.saved = Some((paths.clone(), loaded));
+        }
+        &mut self.inline.saved.as_mut().expect("loaded above").1
+    }
+
+    /// Renew the folder's inline grant from its saved opt-in: only for the
+    /// same folder and exactly the same route and endpoint, and only while
+    /// the folder still allows sharing. Anything else asks again.
+    fn restore_inline(&mut self, ide: &Ide) {
+        // Loaded even when nothing is restored, so Stop Inline Suggestions
+        // can always forget what was saved.
+        self.saved_inline(ide);
+        let (Some(route), Some(scope)) = (self.inline_route(), ide.ai_scope()) else {
+            return;
+        };
+        if self.inline_granted(ide)
+            || ide
+                .authorize_in(crate::trust::Permission::ExternalSharing, &scope.root)
+                .is_err()
+        {
+            return;
+        }
+        let wanted = crate::config::InlineOptIn {
+            folder: scope.root.clone(),
+            route: route.route.to_string(),
+            endpoint: route.endpoint.as_str().to_owned(),
+        };
+        if !self.saved_inline(ide).contains(&wanted) {
+            return;
+        }
+        let root = scope.root.clone();
+        if let Some(service) = self.service.as_mut()
+            && service
+                .grant(
+                    scope,
+                    &route,
+                    Operation::AutomaticCompletion,
+                    PathScope::Under(root),
+                    Instant::now() + INLINE_GRANT,
+                )
+                .is_ok()
+        {
+            self.changed();
+        }
     }
 
     pub fn setup(&mut self, ide: &Ide) -> Setup {
@@ -363,33 +498,86 @@ impl AiSession {
             }),
             has_selection: doc.is_some_and(|d| !d.selection.is_empty()),
             last_run,
+            profile: ide
+                .performance_profiles()
+                .into_iter()
+                .filter(|p| p.summary.is_some())
+                .map(|p| p.id.0)
+                .max(),
+            project: {
+                let projects = ide.dependency_projects();
+                doc.and_then(|d| {
+                    projects
+                        .iter()
+                        .filter(|p| d.path.starts_with(&p.root))
+                        .max_by_key(|p| p.root.components().count())
+                })
+                .or_else(|| (projects.len() == 1).then(|| &projects[0]))
+                .map(|p| p.id.clone())
+            },
+            artifact: ide
+                .artifacts()
+                .iter()
+                .filter(|a| a.inspection().is_some())
+                .map(|a| a.id.0)
+                .max(),
         }
     }
 
-    /// A contextual command: build its context and prepare the preview.
+    /// A contextual command: runs its built-in workflow.
     pub fn command(
         &mut self,
         ide: &Ide,
         active: Option<DocumentId>,
         command: AiCommand,
     ) -> Result<u64, String> {
-        let action = match command {
-            AiCommand::ExplainBuildFailure => Some(TaskAction::Build),
-            AiCommand::ExplainTestFailure => Some(TaskAction::Test),
-            _ => None,
-        };
+        self.run_workflow(ide, active, command.id())
+    }
+
+    /// The workflow registry.
+    pub fn workflows(&self) -> &Workflows {
+        &self.workflows
+    }
+
+    pub fn workflows_mut(&mut self) -> &mut Workflows {
+        &mut self.workflows
+    }
+
+    /// Run a registered workflow: build its context recipe at the user's
+    /// site and prepare the preview.
+    pub fn run_workflow(
+        &mut self,
+        ide: &Ide,
+        active: Option<DocumentId>,
+        id: &str,
+    ) -> Result<u64, String> {
+        let workflow = self
+            .workflows
+            .get(id)
+            .cloned()
+            .ok_or_else(|| format!("no workflow `{id}` is registered"))?;
+        // AI turned off is the answer, whatever the site lacks.
+        if matches!(self.setup(ide), Setup::Disabled) {
+            return Err("AI is turned off. Turn it on in View > AI Enabled.".into());
+        }
+        let action = workflow.task.map(|task| match task {
+            TaskKind::Build => TaskAction::Build,
+            TaskKind::Test => TaskAction::Test,
+        });
         let site = Self::command_site(ide, active, action);
-        let requests = command
+        let requests = workflow
             .context(&site)
-            .map_err(|reason| format!("{}: {reason}", command.title()))?;
+            .map_err(|reason| format!("{}: {reason}", workflow.title))?;
+        let purpose = workflow.purpose();
+        let shown = workflow.title.clone().into_owned();
         self.prepare(
             ide,
             Pending {
-                instruction: Instruction::Command(command),
+                instruction: Instruction::Workflow(Box::new(workflow)),
                 requests,
-                purpose: command.purpose(),
+                purpose,
                 with_history: false,
-                shown: command.title().to_owned(),
+                shown,
             },
         )
     }
@@ -503,16 +691,36 @@ impl AiSession {
             pending.instruction.clone(),
             &pending.requests,
             &history,
-            ContextBudget::default(),
+            Self::budgets(ide).context(),
         );
         match result {
             Ok(prepared) => {
+                let kind = match &pending.instruction {
+                    Instruction::Workflow(_) => RunKind::Workflow,
+                    Instruction::Edit(_) => RunKind::Edit,
+                    _ => RunKind::Chat,
+                };
+                if let Some(old) = self.preview.take() {
+                    self.run_end(old.run, RunState::Cancelled, "the preview was replaced");
+                }
+                let run = self
+                    .runs
+                    .start(
+                        kind,
+                        &pending.shown,
+                        ide_contracts::wire::Origin::BuiltIn,
+                        RunLimits::default(),
+                        RunState::AwaitingApproval,
+                        Instant::now(),
+                    )
+                    .map_err(|err| format!("Not prepared: {err}"))?;
                 self.next_preview += 1;
                 let id = self.next_preview;
                 self.preview = Some(Preview {
                     id,
                     prepared,
                     pending,
+                    run: Some(run),
                 });
                 self.changed();
                 Ok(id)
@@ -532,8 +740,8 @@ impl AiSession {
 
     /// Close the preview without sending (only the one named).
     pub fn dismiss_preview(&mut self, id: u64) {
-        if self.preview.as_ref().is_some_and(|p| p.id == id) {
-            self.preview = None;
+        if let Some(preview) = self.preview.take_if(|p| p.id == id) {
+            self.run_end(preview.run, RunState::Cancelled, "the preview was closed");
             self.changed();
         }
     }
@@ -543,7 +751,10 @@ impl AiSession {
     /// sources again.
     pub fn send(&mut self, ide: &Ide, id: u64) -> Result<(), String> {
         let Some(Preview {
-            prepared, pending, ..
+            prepared,
+            pending,
+            run,
+            ..
         }) = self.preview.take_if(|p| p.id == id)
         else {
             return Err("Not sent: the preview was closed or replaced".into());
@@ -559,13 +770,25 @@ impl AiSession {
             .contains(&Operation::ShareDebuggerState)
             .then(|| Self::debugger_revision(ide))
             .flatten();
+        self.sync_budget(ide);
         let result = match &mut self.service {
             Some(service) => service.send(ide, prepared, Instant::now()),
             None => Err(AiError::Disabled),
         };
         // Sharing turned off, workspace switched, settings changed, a
         // source edited or AI switched off while the preview was open.
-        let job = result.map_err(|err| format!("Not sent: {err}"))?;
+        let job = match result {
+            Ok(job) => job,
+            Err(err) => {
+                let reason = format!("Not sent: {err}");
+                self.run_end(run, RunState::Failed, &reason);
+                return Err(reason);
+            }
+        };
+        if let Some(run) = run {
+            let _ = self.runs.transition(run, RunState::Running);
+            self.job_runs.insert(job, run);
+        }
         let chat = &mut self.chat;
         chat.turns.push(ChatTurn {
             role: Role::User,
@@ -600,6 +823,10 @@ impl AiSession {
     pub fn cancel(&mut self) {
         if let (Some(job), Some(service)) = (self.chat.job, &mut self.service) {
             service.cancel(job);
+            // The run ends now; a late event cannot revive it.
+            if let Some(run) = self.job_runs.remove(&job) {
+                self.runs.cancel(run, "stopped by the person");
+            }
         }
         self.changed();
     }
@@ -692,8 +919,63 @@ impl AiSession {
 
     /// Deliver AI events to the conversation, the inline suggestion and the
     /// agent, and advance the agent.
-    pub fn poll(&mut self, ide: &mut Ide, now: Instant) -> Vec<AiOutput> {
+    /// Nothing to poll: no service, or no run in flight.
+    pub fn idle(&self) -> bool {
+        if self.interop_busy() {
+            return false;
+        }
+        self.service.is_none()
+            || (self.runs.active().next().is_none()
+                && self.service.as_ref().is_some_and(|s| s.active_jobs() == 0))
+    }
+
+    /// The core's poll (the session is owned by [`Ide`]).
+    pub(crate) fn poll_owned(&mut self, ide: &mut Ide, now: Instant) {
+        for output in self.poll(ide, now) {
+            if self.outputs.len() >= MAX_OUTPUTS {
+                // Keep proposals; drop the oldest notice.
+                if let Some(at) = self
+                    .outputs
+                    .iter()
+                    .position(|o| matches!(o, AiOutput::Notice(_)))
+                {
+                    self.outputs.remove(at);
+                } else {
+                    log::warn!("AI output dropped: the frontend is not taking them");
+                    continue;
+                }
+            }
+            self.outputs.push_back(output);
+        }
+    }
+
+    /// Outputs since the last call.
+    pub fn take_outputs(&mut self) -> Vec<AiOutput> {
+        self.outputs.drain(..).collect()
+    }
+
+    /// Stop work at shutdown: model jobs and runs end as cancelled.
+    pub fn shutdown(&mut self) {
+        self.cancel();
+        self.drop_ghost();
+        if let Some(service) = &mut self.service {
+            for job in self.job_runs.keys() {
+                service.cancel(*job);
+            }
+        }
+        let active: Vec<RunId> = self.runs.active().map(|r| r.id).collect();
+        for run in active {
+            self.runs.cancel(run, "Sorite is closing");
+        }
+        self.interop_shutdown();
+    }
+
+    fn poll(&mut self, ide: &mut Ide, now: Instant) -> Vec<AiOutput> {
         let mut out = Vec::new();
+        for _ in self.runs.expire(now) {
+            self.changed();
+        }
+        self.interop_tick(ide, now);
         let Some(service) = &mut self.service else {
             return out;
         };
@@ -702,6 +984,7 @@ impl AiSession {
             self.changed();
         }
         for (job, event) in events {
+            self.run_event(job, &event);
             if let Some(run) = self.agent.run.as_mut()
                 && run.job() == Some(job)
             {
@@ -715,7 +998,99 @@ impl AiSession {
             }
         }
         self.agent_tick(ide, now, &mut out);
+        self.sync_agent_run();
         out
+    }
+
+    // ---- runs ---------------------------------------------------------------
+
+    /// Every run, one state machine (PF-015).
+    pub fn runs(&self) -> &Runs {
+        &self.runs
+    }
+
+    /// Observe run changes (bounded summaries; cannot change a run).
+    pub fn observe_runs(
+        &mut self,
+        observer: Box<dyn ide_ai::run::RunObserver>,
+    ) -> Result<(), ide_ai::run::RunError> {
+        self.runs.observe(observer)
+    }
+
+    fn run_end(&mut self, run: Option<RunId>, state: RunState, reason: &str) {
+        if let Some(run) = run {
+            let _ = self.runs.finish(run, state, Some(reason));
+        }
+    }
+
+    /// Count a model job's events against its run and end the run with
+    /// the job.
+    fn run_event(&mut self, job: AiJobId, event: &AiEvent) {
+        let Some(&run) = self.job_runs.get(&job) else {
+            return;
+        };
+        let end = match event {
+            AiEvent::Chunk(text) => {
+                if self.runs.account(run, 0, 0, text.len() as u64).is_err()
+                    && let Some(service) = &mut self.service
+                {
+                    // A limit failed the run: stop the job too.
+                    service.cancel(job);
+                }
+                None
+            }
+            AiEvent::Finished => Some((RunState::Completed, None)),
+            AiEvent::Cancelled => Some((RunState::Cancelled, Some("cancelled".to_owned()))),
+            AiEvent::Failed(message) => Some((RunState::Failed, Some(message.clone()))),
+            AiEvent::Usage(_) | AiEvent::ToolCall(_) | AiEvent::Stopped(_) => None,
+        };
+        if let Some((state, reason)) = end {
+            self.job_runs.remove(&job);
+            if state == RunState::Completed {
+                let _ = self.runs.account(run, 1, 0, 0);
+            }
+            let _ = self.runs.finish(run, state, reason.as_deref());
+        }
+    }
+
+    /// Mirror the agent's own state machine into its run.
+    fn sync_agent_run(&mut self) {
+        let (Some(id), Some(agent)) = (self.agent_run, self.agent.run.as_ref()) else {
+            return;
+        };
+        let (state, reason) = match agent.state() {
+            AgentState::Planning | AgentState::Working => (RunState::Running, None),
+            AgentState::PlanReady { .. }
+            | AgentState::NeedsApproval { .. }
+            | AgentState::ReviewingProposal { .. } => (RunState::AwaitingApproval, None),
+            AgentState::RunningTool { .. } => (RunState::AwaitingTool, None),
+            AgentState::Finished { .. } => (RunState::Completed, None),
+            AgentState::Stopped { reason } => (RunState::Cancelled, Some(reason.as_str())),
+            AgentState::Failed { reason } => (RunState::Failed, Some(reason.as_str())),
+        };
+        let Some(record) = self.runs.get(id) else {
+            return;
+        };
+        let (turns, calls) = (agent.iterations(), agent.tool_calls());
+        let (dt, dc) = (
+            turns.saturating_sub(record.turns),
+            calls.saturating_sub(record.tool_calls),
+        );
+        if record.state.is_terminal() {
+            return;
+        }
+        if dt > 0 || dc > 0 {
+            let _ = self.runs.account(id, dt, dc, 0);
+        }
+        let current = self.runs.get(id).map(|r| r.state);
+        if current != Some(state) {
+            // Awaiting states go back through Running.
+            if current.is_some_and(|c| !c.can_move_to(state)) {
+                let _ = self.runs.transition(id, RunState::Running);
+            }
+            let _ = self.runs.finish(id, state, reason);
+            self.changed();
+        }
     }
 
     /// When [`AiSession::poll`] should run again without news.
@@ -736,6 +1111,8 @@ impl AiSession {
             }
         }
         consider(self.inline.due.as_ref().map(|(t, _)| *t));
+        consider(self.interop_deadline(now));
+        consider(self.runs.next_deadline());
         next
     }
 
@@ -992,6 +1369,7 @@ impl AiSession {
             return Ok(()); // already asked for exactly this state
         }
         self.drop_ghost();
+        self.sync_budget(ide);
         let Some(service) = self.service.as_mut() else {
             return Err(InlineRefused::Unavailable("AI is not set up".into()));
         };
@@ -1014,6 +1392,16 @@ impl AiSession {
         let job = prepared
             .and_then(|p| service.send_granted(ide, p, Instant::now()))
             .map_err(|err| InlineRefused::Unavailable(format!("No inline suggestion: {err}")))?;
+        if let Ok(run) = self.runs.start(
+            RunKind::Inline,
+            "Inline suggestion",
+            ide_contracts::wire::Origin::BuiltIn,
+            RunLimits::default(),
+            RunState::Running,
+            Instant::now(),
+        ) {
+            self.job_runs.insert(job, run);
+        }
         self.inline.ghost = Some(Ghost {
             key,
             job: Some(job),
@@ -1086,6 +1474,7 @@ impl AiSession {
             source: ProposalSource::Ai(model),
             explanation: String::new(),
             evidence: Vec::new(),
+            resources: Vec::new(),
             changes: vec![FileChange {
                 target: ChangeTarget::Document {
                     id: doc,
@@ -1139,6 +1528,11 @@ impl AiSession {
         let Some(service) = self.service.as_mut() else {
             return Err("AI is not set up".into());
         };
+        let saved = crate::config::InlineOptIn {
+            folder: root.clone(),
+            route: route.route.to_string(),
+            endpoint: route.endpoint.as_str().to_owned(),
+        };
         service
             .grant(
                 scope,
@@ -1149,8 +1543,21 @@ impl AiSession {
             )
             .map_err(|err| err.to_string())?;
         self.changed();
+        // Saved, so the opt-in holds after a restart for this folder and
+        // this destination only.
+        let list = self.saved_inline(ide);
+        list.retain(|o| o.folder != saved.folder);
+        list.push(saved);
+        let list = list.clone();
+        let saved_note = match crate::config::save_inline_opt_ins(ide.config_paths(), &list) {
+            Ok(()) => "",
+            Err(err) => {
+                log::warn!("saving the inline opt-in: {err}");
+                " (it could not be saved, so it ends when Sorite closes)"
+            }
+        };
         Ok(format!(
-            "Inline suggestions allowed in this folder. Trigger one with {}.",
+            "Inline suggestions allowed in this folder{saved_note}. Trigger one with {}.",
             ide.keymap()
                 .chord_for(crate::commands::ids::AI_INLINE_SUGGEST)
                 .map_or_else(
@@ -1160,11 +1567,18 @@ impl AiSession {
         ))
     }
 
-    /// Stop inline suggestions: drop the opt-in and any suggestion.
+    /// Stop inline suggestions: drop every folder's opt-in, saved ones
+    /// included, and any suggestion.
     pub fn stop_inline(&mut self) {
         self.drop_ghost();
         if let Some(service) = &mut self.service {
             service.revoke_operation(Operation::AutomaticCompletion);
+        }
+        if let Some((paths, saved)) = &mut self.inline.saved {
+            saved.clear();
+            if let Err(err) = crate::config::save_inline_opt_ins(paths, &[]) {
+                log::warn!("forgetting the inline opt-ins: {err}");
+            }
         }
         self.changed();
     }
@@ -1291,6 +1705,37 @@ impl AiSession {
         objective: &str,
         accept_unknown_cost: bool,
     ) -> Result<(), String> {
+        self.agent_start_with(ide, BUILT_IN_AGENT, objective, accept_unknown_cost)
+    }
+
+    /// The agent registry.
+    pub fn agents(&self) -> &Agents {
+        &self.agents
+    }
+
+    pub fn agents_mut(&mut self) -> &mut Agents {
+        &mut self.agents
+    }
+
+    /// Start a run of a registered agent.
+    pub fn agent_start_with(
+        &mut self,
+        ide: &Ide,
+        agent: &str,
+        objective: &str,
+        accept_unknown_cost: bool,
+    ) -> Result<(), String> {
+        let descriptor = self
+            .agents
+            .get(agent)
+            .cloned()
+            .ok_or_else(|| format!("no agent `{agent}` is registered"))?;
+        if let AgentDriver::External { adapter } = &descriptor.driver {
+            return Err(format!(
+                "{} runs through the adapter `{adapter}`; start it from there",
+                descriptor.title
+            ));
+        }
         self.ensure_service(ide)
             .map_err(|message| format!("AI is not set up. {message}"))?;
         let Some(service) = self.service.as_mut() else {
@@ -1305,11 +1750,31 @@ impl AiSession {
             service,
             ide,
             objective,
-            AgentLimits::default(),
+            Self::budgets(ide).cap_agent(descriptor.limits),
             accept_unknown_cost,
             Instant::now(),
         )
         .map_err(|err| format!("The agent cannot start: {err}"))?;
+        let limits = run.limits();
+        let id = self
+            .runs
+            .start(
+                RunKind::Agent,
+                objective,
+                descriptor.origin.clone(),
+                RunLimits {
+                    max_turns: limits.max_iterations.saturating_add(1),
+                    max_tool_calls: limits.max_tool_calls,
+                    max_wall: limits.max_wall,
+                    ..RunLimits::default()
+                },
+                RunState::Running,
+                Instant::now(),
+            )
+            .map_err(|err| format!("The agent cannot start: {err}"))?;
+        if let Some(old) = self.agent_run.replace(id) {
+            self.runs.cancel(old, "a new agent run started");
+        }
         self.agent.tools = AgentTools::new(&model);
         self.agent.run = Some(run);
         self.changed();
@@ -1327,6 +1792,7 @@ impl AiSession {
             Instant,
         ) -> Result<(), String>,
     ) -> Result<(), String> {
+        self.sync_budget(ide);
         let (Some(run), Some(service)) = (self.agent.run.as_mut(), self.service.as_mut()) else {
             return Ok(());
         };
@@ -1335,6 +1801,7 @@ impl AiSession {
             tools: &mut self.agent.tools,
         };
         let result = f(run, service, &mut host, Instant::now());
+        self.sync_agent_run();
         self.changed();
         result.map_err(|err| format!("Agent: {err}"))
     }
@@ -1346,6 +1813,9 @@ impl AiSession {
         })
     }
 
+    /// The user approved the waiting task (a frontend's approval command):
+    /// the approved plan becomes a one-use confirmation of exactly that
+    /// plan for this run (see `ai_tools::run_task_operation`).
     pub fn agent_approve_task(&mut self, ide: &mut Ide) -> Result<(), String> {
         self.with_agent(ide, |run, service, host, now| {
             run.approve_execution(service, host, now)
@@ -1374,10 +1844,14 @@ impl AiSession {
         }
         let mut out = Vec::new();
         self.agent_tick(ide, Instant::now(), &mut out);
+        self.sync_agent_run();
     }
 
     /// Forget a finished run (New run).
     pub fn agent_new(&mut self) {
+        if let Some(run) = self.agent_run.take() {
+            self.runs.cancel(run, "a new agent run was started");
+        }
         self.agent.run = None;
         self.agent.tools = AgentTools::default();
         self.agent.reviewing = None;

@@ -6,8 +6,7 @@
 //! `debugChanged` (coalesced) follows any change; the page pulls.
 
 use std::collections::BTreeSet;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
+use std::hash::Hash;
 
 use ide_core::ProjectsState;
 use ide_core::debug::{Children, SessionState, SourceMatch, WatchResult};
@@ -19,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::bounded;
 use crate::owner::Owner;
-use crate::protocol::{BridgeError, Event};
+use crate::protocol::BridgeError;
 
 /// Console lines sent (the newest).
 pub const MAX_CONSOLE: usize = 500;
@@ -400,8 +399,9 @@ impl Owner {
             .map(|d| d.id.as_u64().to_string())
     }
 
-    /// What can be debugged now: the active Python file of a discovered
-    /// project, and executables of finished builds (as in the egui app).
+    /// What can be debugged now: the active file of a discovered project
+    /// whose debugger runs single source files (Python), and executables
+    /// of finished builds (as in the egui app).
     pub fn debug_targets(&self, doc: Option<&str>) -> Result<Vec<WireTargetOption>, BridgeError> {
         let mut targets = Vec::new();
         let file = match doc {
@@ -411,12 +411,8 @@ impl Owner {
             }
             None => None,
         };
-        if let (Some(path), ProjectsState::Ready(report)) = (file, self.ide.projects())
-            && let Some(project) = report
-                .projects
-                .iter()
-                .filter(|p| path.starts_with(&p.root) && p.language.as_str() == "python")
-                .max_by_key(|p| p.root.components().count())
+        if let Some(path) = file
+            && let Some(project) = self.ide.single_file_debug_project(&path)
         {
             targets.push(WireTargetOption {
                 label: path
@@ -734,9 +730,13 @@ impl Owner {
         }
     }
 
-    /// What `debugChanged` follows: the state and every opened node.
+    /// What `debugChanged` followed before the core marked debugger
+    /// changes (PF-004): the state and every opened node. Kept for the test
+    /// that no change goes unmarked.
+    #[cfg(test)]
     pub(crate) fn debug_fingerprint(&self) -> u64 {
-        let mut h = DefaultHasher::new();
+        use std::hash::Hasher as _;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
         let state = self.debug_state();
         state.hash(&mut h);
         if let Some(s) = self.ide.debug_session() {
@@ -765,13 +765,5 @@ impl Owner {
             run.artifacts.len().hash(&mut h);
         }
         h.finish()
-    }
-
-    pub(crate) fn report_debug_changes(&mut self) {
-        let now = self.debug_fingerprint();
-        if now != self.debug_seen {
-            self.debug_seen = now;
-            self.emit(Event::DebugChanged);
-        }
     }
 }

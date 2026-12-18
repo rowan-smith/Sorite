@@ -32,10 +32,9 @@ impl Ide {
         plan: &EditPlan,
         shared: &[(PathBuf, u64)],
     ) -> Result<EditProposal, Vec<String>> {
-        let Some(root) = self.workspace().map(|w| w.root().to_path_buf()) else {
+        if self.workspace().is_none() {
             return Err(vec!["no folder is open".into()]);
-        };
-        let canonical_root = crate::workspace::canonicalize(&root).unwrap_or_else(|_| root.clone());
+        }
         let shared: Vec<(PathBuf, u64)> = shared
             .iter()
             .filter_map(|(p, r)| Some((crate::workspace::canonicalize(p).ok()?, *r)))
@@ -43,7 +42,8 @@ impl Ide {
         let mut problems = Vec::new();
         let mut changes = Vec::new();
         for file in &plan.changes {
-            match self.planned_change(&root, &shared, file) {
+            let (root, relative) = self.plan_root(&file.path);
+            match self.planned_change(&root, &relative, &shared, file) {
                 Ok(change) => changes.push(change),
                 Err(problem) => problems.push(format!("{}: {problem}", file.path)),
             }
@@ -54,11 +54,14 @@ impl Ide {
                 problems.push(e.to_string());
                 continue;
             }
-            if let Some(reason) = self.ai_exclusion(path) {
+            let (root, relative) = self.plan_root(path);
+            let canonical_root =
+                crate::workspace::canonicalize(&root).unwrap_or_else(|_| root.clone());
+            if let Some(reason) = self.ai_exclusion(&relative) {
                 problems.push(format!("{path}: refused ({reason})"));
                 continue;
             }
-            let full = root.join(path);
+            let full = root.join(&relative);
             // The parent, where it exists, must resolve inside the folder.
             if let Some(parent) = nearest_existing(&full)
                 && !crate::workspace::canonicalize(&parent)
@@ -96,18 +99,36 @@ impl Ide {
             source: ProposalSource::Ai(model.to_owned()),
             explanation: plan.explanation.clone(),
             evidence,
+            resources: Vec::new(),
             changes,
         })
+    }
+
+    /// The root a plan's path is in and the path inside it. With several
+    /// roots open, shared files are named after their root's label (see
+    /// `WorkspaceScope::roots`), so a leading label picks that root;
+    /// anything else is inside the primary root. Each root's own sharing
+    /// decision is checked later, on the resolved file.
+    fn plan_root(&self, path: &str) -> (PathBuf, String) {
+        let roots = self.roots();
+        if roots.len() > 1
+            && let Some((label, rest)) = path.split_once('/')
+            && let Some(root) = self.root_by_label(label)
+        {
+            return (root.root().to_path_buf(), rest.to_owned());
+        }
+        (roots[0].root().to_path_buf(), path.to_owned())
     }
 
     fn planned_change(
         &self,
         root: &Path,
+        relative: &str,
         shared: &[(PathBuf, u64)],
         file: &ide_ai::edit::PlannedFile,
     ) -> Result<FileChange, String> {
         check_relative(&file.path).map_err(|e| e.to_string())?;
-        if let Some(reason) = self.ai_exclusion(&file.path) {
+        if let Some(reason) = self.ai_exclusion(relative) {
             return Err(format!("refused ({reason})"));
         }
         // Resolved like a shared file: lexically inside the workspace, no
@@ -115,9 +136,9 @@ impl Ide {
         let files = crate::workspace_fs::WorkspaceFs::open(root)
             .map_err(|e| format!("the folder cannot be read: {e}"))?;
         let rel = files
-            .relative(Path::new(&file.path))
+            .relative(Path::new(relative))
             .map_err(|_| "outside the folder".to_owned())?;
-        let requested = root.join(&file.path);
+        let requested = root.join(relative);
         let canonical = files.join(&rel);
         if let Err(e) = self.share_path(&canonical) {
             return Err(format!("refused ({e})"));

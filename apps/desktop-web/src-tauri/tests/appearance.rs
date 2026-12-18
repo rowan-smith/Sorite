@@ -160,3 +160,61 @@ fn decorations_come_from_providers_in_utf16_and_breakpoints_toggle() {
         .unwrap_err();
     assert!(matches!(err, BridgeError::Refused(_)), "{err:?}");
 }
+
+/// Rainbow Brackets reach the page as the core's text colours (ADR 0073,
+/// NF-028): the page computes no nesting, and nothing is sent while the
+/// extension is off.
+#[test]
+fn rainbow_brackets_arrive_as_the_cores_text_colours() {
+    let colours = |enabled: bool| {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        fs::create_dir_all(&ws).unwrap();
+        fs::write(ws.join("lib.rs"), "fn f() { g(a[1], (b)); }\n").unwrap();
+        let config = dir.path().join("config");
+        fs::create_dir_all(&config).unwrap();
+        if enabled {
+            fs::write(
+                config.join("settings.toml"),
+                "[editor]\nrainbow_brackets = true\n",
+            )
+            .unwrap();
+        }
+        let owner = OwnerHandle::start(OwnerOptions {
+            config: Some(config),
+            workspace: Some(ws),
+            ..Default::default()
+        });
+        let g = owner.generation().to_owned();
+        let opened = owner
+            .call_deferred_blocking(&g, |o, r| o.open_document("lib.rs", None, r))
+            .unwrap();
+        let d = opened.doc.clone();
+        let reply = owner
+            .call_blocking(&g, move |o| o.document_decorations(&d, 0, 1))
+            .unwrap();
+        let utf16: Vec<u16> = opened.text.encode_utf16().collect();
+        reply
+            .foreground
+            .iter()
+            .map(|f| {
+                assert!(is_colour(&f.colour), "{}", f.colour);
+                (
+                    String::from_utf16(&utf16[f.from..f.to]).unwrap(),
+                    f.colour.clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        colours(false).is_empty(),
+        "nothing while the extension is off"
+    );
+    let on = colours(true);
+    let brackets: String = on.iter().map(|(t, _)| t.as_str()).collect();
+    assert_eq!(brackets, "(){([]())}", "{on:?}");
+    // Nesting levels get different colours; a pair shares one.
+    let colour_of = |i: usize| on[i].1.clone();
+    assert_eq!(colour_of(0), colour_of(1), "the pair ( )");
+    assert_ne!(colour_of(2), colour_of(3), "{{ and ( are different levels");
+}

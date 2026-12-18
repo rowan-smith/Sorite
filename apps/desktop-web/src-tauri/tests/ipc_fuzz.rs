@@ -162,6 +162,11 @@ const MALFORMED_ONLY: &[&str] = &["quit"];
 fn invoke(webview: &WebviewWindow<MockRuntime>, cmd: &str, body: Value) -> Result<Value, Value> {
     let (tx, rx) = mpsc::channel();
     let webview = webview.clone();
+    let cmd_name = cmd.to_owned();
+    let shown = {
+        let t = body.to_string();
+        t[..t.len().min(200)].to_owned()
+    };
     let cmd = cmd.to_owned();
     std::thread::spawn(move || {
         let res = get_ipc_response(
@@ -184,8 +189,14 @@ fn invoke(webview: &WebviewWindow<MockRuntime>, cmd: &str, body: Value) -> Resul
         );
         let _ = tx.send(res.map(|b| b.deserialize::<Value>().unwrap_or(Value::Null)));
     });
+    let started = Instant::now();
     rx.recv_timeout(Duration::from_secs(20))
-        .expect("every request is answered")
+        .unwrap_or_else(|e| {
+            panic!(
+                "every request is answered: {cmd_name} gave no answer after {:?} ({e}); payload {shown}",
+                started.elapsed()
+            )
+        })
 }
 
 /// A refusal is a typed bridge error, or Tauri's own argument error.
@@ -240,6 +251,9 @@ fn every_command_answers_malformed_and_hostile_payloads() {
     let hostile = hostile_values();
     let mut rng = Rng(0x5eed_1234_abcd_0001);
     let (mut sent, mut refused) = (0usize, 0usize);
+    // The slowest answer per command, printed at the end: evidence for
+    // backlog P2-8 (a one-off 20 s wait on macOS).
+    let mut slowest: std::collections::BTreeMap<String, Duration> = Default::default();
     for (cmd, fields) in &fields {
         let base: serde_json::Map<String, Value> = fields
             .iter()
@@ -297,7 +311,12 @@ fn every_command_answers_malformed_and_hostile_payloads() {
                 let t = body.to_string();
                 eprintln!("{cmd} {}", &t[..t.len().min(200)]);
             }
-            match invoke(&webview, cmd, body.clone()) {
+            let started = Instant::now();
+            let answer = invoke(&webview, cmd, body.clone());
+            let took = started.elapsed();
+            let slow = slowest.entry(cmd.clone()).or_insert(Duration::ZERO);
+            *slow = (*slow).max(took);
+            match answer {
                 Ok(_) => {}
                 Err(err) => {
                     refused += 1;
@@ -326,6 +345,11 @@ fn every_command_answers_malformed_and_hostile_payloads() {
     );
     assert!(invoke(&webview, "no_such_command", json!({})).is_err());
     eprintln!("{sent} payloads, {refused} refused");
+    let mut ranked: Vec<_> = slowest.into_iter().collect();
+    ranked.sort_by_key(|b| std::cmp::Reverse(b.1));
+    for (cmd, took) in ranked.iter().take(5) {
+        eprintln!("ipc_fuzz slowest: {cmd} {} ms", took.as_millis());
+    }
 
     // The session still works, and the workspace file is untouched
     // unless a command wrote it through the core.
@@ -337,4 +361,147 @@ fn every_command_answers_malformed_and_hostile_payloads() {
         json!({"args": {"generation": generation}}),
     );
     assert!(files.is_ok(), "{files:?}");
+}
+
+/// Phase 3 001: requests over their command's size limit are refused with
+/// a typed error before the command runs (so their arguments never wait in
+/// the owner's queue), while a large edit under its own limit still works.
+#[test]
+fn oversized_requests_are_refused_before_their_command_runs() {
+    use sorite_web::app::{MAX_REQUEST_BYTES, request_limit};
+
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    fs::write(ws.join("a.txt"), "alpha\n").unwrap();
+    let app = build(
+        mock_builder(),
+        Args {
+            path: Some(ws.clone()),
+            config: Some(dir.path().join("config")),
+            ..Args::default()
+        },
+        Instant::now(),
+        |_| Ok(()),
+    );
+    let webview = WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let hello = invoke(&webview, "hello", json!({"args": {}})).expect("hello");
+    let generation = hello["generation"].as_str().unwrap().to_owned();
+    let opened = invoke(
+        &webview,
+        "open_document",
+        json!({"args": {"generation": generation, "path": "a.txt", "request": null}}),
+    )
+    .expect("open");
+    let doc = opened["doc"].as_str().unwrap().to_owned();
+    let revision = opened["state"]["revision"].as_str().unwrap().to_owned();
+
+    // An ordinary command with a 2 MiB string: refused as too large.
+    assert_eq!(request_limit("find_in_document"), MAX_REQUEST_BYTES);
+    let huge = "x".repeat(2 * MAX_REQUEST_BYTES);
+    let refused = invoke(
+        &webview,
+        "close_document",
+        json!({"args": {"generation": generation, "doc": huge}}),
+    )
+    .unwrap_err();
+    assert_eq!(refused["kind"], json!("invalid"), "{refused}");
+    assert_eq!(refused["detail"], json!("request too large"));
+
+    // A 2 MiB paste is a normal edit: accepted and applied.
+    let paste = "p".repeat(2 * MAX_REQUEST_BYTES);
+    let synced = invoke(
+        &webview,
+        "sync_document",
+        json!({"args": {
+            "generation": generation,
+            "doc": doc,
+            "base": revision,
+            "txn": "t1",
+            "updates": [{
+                "changes": [{"from": 0, "to": 0, "insert": paste}],
+                "hint": "standalone",
+                "seal": true,
+                "selection": null,
+            }],
+        }}),
+    )
+    .expect("a large edit under the sync limit is applied");
+    assert_eq!(
+        synced["status"],
+        json!("applied"),
+        "{}",
+        &synced.to_string()[..200]
+    );
+
+    // Over the sync limit: refused before it is queued.
+    let too_big = "q".repeat(request_limit("sync_document") + 1);
+    let refused = invoke(
+        &webview,
+        "sync_document",
+        json!({"args": {
+            "generation": generation,
+            "doc": doc,
+            "base": "0",
+            "txn": "t2",
+            "updates": [{
+                "changes": [{"from": 0, "to": 0, "insert": too_big}],
+                "hint": "standalone",
+                "seal": true,
+                "selection": null,
+            }],
+        }}),
+    )
+    .unwrap_err();
+    assert_eq!(refused["detail"], json!("request too large"));
+
+    // The session still answers.
+    assert!(invoke(&webview, "hello", json!({"args": {}})).is_ok());
+}
+
+/// Tagged input enums refuse fields they do not know (serde
+/// `deny_unknown_fields`). The TypeScript generator does not model that
+/// attribute on enums, so this guards it directly.
+#[test]
+fn tagged_inputs_refuse_unknown_fields() {
+    fn check<T: serde::de::DeserializeOwned>(name: &str, good: Value) {
+        assert!(
+            serde_json::from_value::<T>(good.clone()).is_ok(),
+            "{name}: {good}"
+        );
+        let mut bad = good;
+        bad.as_object_mut()
+            .unwrap()
+            .insert("extra".into(), json!(1));
+        assert!(
+            serde_json::from_value::<T>(bad).is_err(),
+            "{name} accepted an extra field"
+        );
+    }
+    check::<sorite_web::debug::WireDebugTarget>(
+        "WireDebugTarget",
+        json!({"kind": "program", "project": "p", "path": "a.py"}),
+    );
+    check::<sorite_web::history::WireResourceOp>(
+        "WireResourceOp",
+        json!({"kind": "move", "from": "a", "to": "b"}),
+    );
+    check::<sorite_web::terminal::WireTermInput>(
+        "WireTermInput",
+        json!({"kind": "text", "text": "x"}),
+    );
+    check::<sorite_web::semantics::WireSemanticRequest>(
+        "WireSemanticRequest",
+        json!({"kind": "hover", "at": 1}),
+    );
+    check::<sorite_web::semantics::WireSemanticAction>(
+        "WireSemanticAction",
+        json!({"kind": "select", "delta": 1}),
+    );
+    check::<sorite_web::navigation::WireLocationAction>(
+        "WireLocationAction",
+        json!({"kind": "open", "index": 0}),
+    );
 }

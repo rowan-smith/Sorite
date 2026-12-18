@@ -37,10 +37,7 @@ impl Host {
 }
 
 fn scope(epoch: u64) -> WorkspaceScope {
-    WorkspaceScope {
-        root: PathBuf::from("/work"),
-        epoch,
-    }
+    WorkspaceScope::single(PathBuf::from("/work"), epoch)
 }
 
 impl AiHost for Host {
@@ -132,7 +129,7 @@ fn config_for(models: &[&str], purposes: &[Purpose]) -> AiConfig {
         enabled: true,
         providers: vec![ProviderConfig {
             id: provider.clone(),
-            kind: ProviderKind::OpenAiCompatible,
+            kind: ProviderKind::OpenAiCompatible.into(),
             endpoint: Endpoint::parse("http://127.0.0.1:9/v1").unwrap(),
             secret: None,
             api_version: None,
@@ -852,13 +849,15 @@ fn edit_and_command_requests_ask_for_the_strict_format_on_their_routes() {
         line: Some(2),
         has_selection: false,
         last_run: None,
+        profile: None,
+        ..ide_ai::commands::CommandSite::default()
     };
     let prepared = s
         .service
         .prepare_with(
             &host,
             fix.purpose(),
-            Instruction::Command(fix),
+            Instruction::Workflow(Box::new(fix.workflow())),
             &fix.context(&site).unwrap(),
             &[],
             ContextBudget::default(),

@@ -9,9 +9,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use ide_core::ai::ToolCall;
-use ide_core::ai::tools::{
-    ToolError, ToolErrorKind, ToolHost, ToolOutput, ToolRegistry, ToolStart,
-};
+use ide_core::ai::tools::{ToolError, ToolErrorKind, ToolHost, ToolOutput, ToolStart};
 use ide_core::ai_tools::{AgentTools, ToolSession};
 use ide_core::config::ConfigPaths;
 use ide_core::text::EditCommand;
@@ -46,7 +44,7 @@ fn start(
     name: &str,
     args: Value,
 ) -> Result<ToolStart, ToolError> {
-    let tools = ToolRegistry::builtin();
+    let tools = ide_core::capabilities::builtin_tool_registry();
     let (def, input) = tools.parse(&ToolCall {
         id: format!("c{id}"),
         name: name.into(),
@@ -73,8 +71,8 @@ fn run(s: &mut ToolSession<'_>, id: u64, name: &str, args: Value) -> Result<Tool
     }
 }
 
-const LIST: &str = "axiom__list_files__v1";
-const SEARCH: &str = "axiom__search_text__v1";
+const LIST: &str = "sorite__list_files__v1";
+const SEARCH: &str = "sorite__search_text__v1";
 
 #[test]
 fn listing_and_search_are_scans_bounded_by_depth_lines_and_output() {

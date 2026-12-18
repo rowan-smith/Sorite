@@ -655,9 +655,9 @@ fn model_catalogs_are_fetched_only_on_request_with_provider_headers() {
             &json!({"object":"list","data":[{"id":"llama-local","object":"model"}]}).to_string(),
         ),
     ]);
-    let config = |kind, api_version: Option<&str>| ProviderConfig {
+    let config = |kind: ProviderKind, api_version: Option<&str>| ProviderConfig {
         id: AiProviderId::new("p").unwrap(),
-        kind,
+        kind: kind.into(),
         endpoint: Endpoint::parse(&url).unwrap(),
         secret: Some(SecretSource::Env("UNUSED".into())),
         api_version: api_version.map(str::to_owned),
@@ -665,6 +665,7 @@ fn model_catalogs_are_fetched_only_on_request_with_provider_headers() {
     };
     let secret = Secret::new("sk-ant-catalog-0000".into());
     let catalog = list_models(
+        ProviderKind::Anthropic,
         &config(ProviderKind::Anthropic, Some("2023-06-01")),
         Some(&secret),
         Timeouts::default(),
@@ -700,6 +701,7 @@ fn model_catalogs_are_fetched_only_on_request_with_provider_headers() {
     );
 
     let local = list_models(
+        ProviderKind::Local,
         &config(ProviderKind::Local, None),
         None,
         Timeouts::default(),

@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(shop CXX)
+find_package(fmt REQUIRED)
+find_package(spdlog REQUIRED)
+add_executable(shop main.cpp)
+target_link_libraries(shop fmt::fmt spdlog::spdlog)

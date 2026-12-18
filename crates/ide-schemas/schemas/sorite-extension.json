@@ -1,0 +1,335 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://sorite.dev/schemas/extension.json",
+  "title": "Sorite extension manifest",
+  "description": "An extension's `extension.toml`, formats 1 to 5: data only, never code. Sorite checks more than this schema (`ide_extensions::validate`).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["manifest_version", "id", "name", "version"],
+  "properties": {
+    "manifest_version": {"type": "integer", "enum": [1, 2, 3, 4, 5], "description": "Manifest format version; 5 is current."},
+    "id": {"$ref": "#/definitions/extensionId", "description": "`publisher.name`, such as `acme.todo-marks`. `sorite.*` is reserved for Sorite's own extensions."},
+    "name": {"type": "string", "minLength": 1, "maxLength": 1024},
+    "version": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$", "description": "Semantic version of the extension."},
+    "engine": {"type": "string", "description": "Formats 1 to 3: semantic version range of the extension API. Format 4 uses `host.api`."},
+    "description": {"type": "string", "maxLength": 1024},
+    "publisher": {"type": "string", "maxLength": 1024, "description": "Display name; grants never attach to it."},
+    "host": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["api"],
+      "description": "Format 4: the host the extension needs.",
+      "properties": {
+        "api": {"type": "string", "description": "Semantic version range of the extension API, such as `^0.1`."},
+        "runs_on": {"enum": ["ui", "workspace"], "description": "Where its logic runs when the workspace is remote.", "default": "ui"}
+      }
+    },
+    "requires": {
+      "type": "array",
+      "maxItems": 16,
+      "description": "Extensions this one needs. Format 4 may give a version range.",
+      "items": {
+        "anyOf": [
+          {"$ref": "#/definitions/extensionId"},
+          {"type": "object", "additionalProperties": false, "required": ["id"], "properties": {"id": {"$ref": "#/definitions/extensionId"}, "version": {"type": "string", "description": "Semantic version range, such as `^2`."}}}
+        ]
+      }
+    },
+    "conflicts": {"type": "array", "maxItems": 16, "items": {"$ref": "#/definitions/extensionId"}, "description": "Format 4: extensions that cannot be enabled with this one."},
+    "permissions": {
+      "type": "array",
+      "maxItems": 32,
+      "description": "Format 4: what the extension needs, each with the reason shown to the user before it is enabled.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "reason"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^(workspace\\.read|workspace\\.structure|workspace\\.propose|commands\\.run|vcs\\.read|debug\\.read|terminal\\.read|tasks\\.read|ai\\.tools|ai\\.context|ai\\.workflows|ai\\.model|process\\.languageServer|process\\.debugAdapter|process\\.launch:[a-z0-9][a-z0-9._+-]{0,63}|network:[a-z0-9.-]+|secrets:[a-z0-9._-]{1,64})$",
+            "patternErrorMessage": "A permission from the documented table, such as `workspace.read` or `process.launch:gopls`."
+          },
+          "reason": {"type": "string", "minLength": 1, "maxLength": 200}
+        }
+      }
+    },
+    "activation": {
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "description": "Format 4: when the extension wakes. Contributed languages and commands are implicit events.",
+      "items": {
+        "type": "string",
+        "pattern": "^(onStartup|onLanguage:[a-z0-9_-]+|onCommand:([a-z0-9_.-]+/)?[a-z0-9_-]+|onView:[a-z0-9_-]+(\\.[a-z0-9_-]+)+/[a-z0-9_-]+|onWorkspaceContains:[^/\\\\:]+(/[^/\\\\:]+){0,3})$"
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Format 4: ceilings the extension asks for; the host applies its own maximum.",
+      "properties": {
+        "memory_mib": {"type": "integer", "minimum": 1},
+        "call_timeout_ms": {"type": "integer", "minimum": 1},
+        "concurrent_calls": {"type": "integer", "minimum": 1},
+        "calls_per_minute": {"type": "integer", "minimum": 1}
+      }
+    },
+    "authors": {
+      "type": "array",
+      "maxItems": 16,
+      "description": "Format 5: who made the extension. Names only, no e-mail addresses. Never a trust signal.",
+      "items": {"type": "object", "additionalProperties": false, "required": ["name"], "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[^@]*$"}, "kind": {"enum": ["person", "organisation"], "default": "person"}, "url": {"$ref": "#/definitions/httpsUrl"}}}
+    },
+    "categories": {"type": "array", "maxItems": 4, "items": {"type": "string"}, "description": "Format 5: up to 4 discovery categories. Known: languages, services, version-control, themes, icon-packs, databases, frameworks, build-tools, debuggers, testing, code-quality, formatters, ai, remote-development, productivity, keymaps, editor, other. Unknown ones are ignored with a warning.", "examples": [["languages", "services", "version-control", "themes", "icon-packs", "databases", "frameworks", "build-tools", "debuggers", "testing", "code-quality", "formatters", "ai", "remote-development", "productivity", "keymaps", "editor", "other"]]},
+    "tags": {"type": "array", "maxItems": 16, "items": {"type": "string", "pattern": "^[a-z0-9-]{1,32}$"}, "description": "Format 5: free lower-case search tags."},
+    "license": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Format 5: SPDX licence expression, such as `MIT OR Apache-2.0`; `NOASSERTION` and `LicenseRef-` are allowed."},
+    "repository": {"$ref": "#/definitions/httpsUrl", "description": "Format 5: source repository, shown and never fetched."},
+    "homepage": {"$ref": "#/definitions/httpsUrl", "description": "Format 5: home page, shown and never fetched."},
+    "compatibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Format 5: where the extension works. Elsewhere it is listed as incompatible.",
+      "properties": {"platforms": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["linux", "macos", "windows"]}, "description": "Omit for all platforms."}}
+    },
+    "contributes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "themes": {"type": "array", "maxItems": 64, "items": {"type": "object", "additionalProperties": false, "required": ["id", "label", "kind"], "properties": {"id": {"$ref": "#/definitions/localId"}, "label": {"type": "string"}, "kind": {"enum": ["dark", "light"]}, "editor": {"$ref": "#/definitions/colours"}, "syntax": {"$ref": "#/definitions/colours"}}}},
+        "languages": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "name"],
+            "properties": {
+              "id": {"$ref": "#/definitions/localId"},
+              "name": {"type": "string"},
+              "extensions": {"type": "array", "items": {"type": "string", "pattern": "^[^./\\\\]+$"}},
+              "file_names": {"type": "array", "items": {"type": "string"}},
+              "grammar": {"type": "string", "description": "Built-in grammar id."},
+              "provider_contract": {"type": "integer", "minimum": 1},
+              "icon": {
+                "type": "object",
+                "description": "File-type icon (format 4): a badge of one to three visible characters in a theme tone.",
+                "additionalProperties": false,
+                "required": ["badge", "tone"],
+                "properties": {
+                  "badge": {"type": "string", "minLength": 1, "maxLength": 12},
+                  "tone": {"enum": ["green", "blue", "yellow", "orange", "purple", "red", "teal", "muted"]}
+                }
+              },
+              "classify": {
+                "type": "array",
+                "description": "Classification rules (format 4): exact names, suffixes or folder names and the file role they give.",
+                "maxItems": 64,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["role"],
+                  "minProperties": 2,
+                  "maxProperties": 2,
+                  "properties": {
+                    "name": {"type": "string", "minLength": 1, "maxLength": 255},
+                    "suffix": {"type": "string", "minLength": 1, "maxLength": 255},
+                    "folder": {"type": "string", "minLength": 1, "maxLength": 255},
+                    "role": {"type": "string", "pattern": "^[a-z0-9_-]+$"}
+                  }
+                }
+              },
+              "providers": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "project": {"$ref": "#/definitions/providerId"},
+                  "toolchain": {"$ref": "#/definitions/providerId"},
+                  "semantic": {"$ref": "#/definitions/providerId"},
+                  "tasks": {"$ref": "#/definitions/providerId"},
+                  "debug": {"$ref": "#/definitions/providerId"},
+                  "prediction": {"$ref": "#/definitions/providerId"},
+                  "ai_context": {"$ref": "#/definitions/providerId"},
+                  "tests": {"$ref": "#/definitions/providerId"},
+                  "dependencies": {"$ref": "#/definitions/providerId"},
+                  "profiling": {"$ref": "#/definitions/providerId"},
+                  "analysis": {"$ref": "#/definitions/providerId"},
+                  "literals": {"$ref": "#/definitions/providerId"}
+                }
+              }
+            }
+          }
+        },
+        "decorations": {"type": "array", "maxItems": 64, "items": {"type": "object", "additionalProperties": false, "required": ["id", "pattern", "style"], "properties": {"id": {"$ref": "#/definitions/localId"}, "pattern": {"type": "string", "maxLength": 512}, "style": {"enum": ["info", "warning", "error", "highlight"]}, "languages": {"type": "array", "items": {"type": "string"}}}}},
+        "commands": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "title", "action"],
+            "properties": {
+              "id": {"$ref": "#/definitions/localId"},
+              "title": {"type": "string", "minLength": 1, "maxLength": 300},
+              "action": {"type": "object", "additionalProperties": false, "minProperties": 1, "maxProperties": 1, "properties": {"insert_text": {"type": "string"}, "set_editor_theme": {"type": "string"}}},
+              "description": {"type": "string", "maxLength": 300},
+              "category": {"type": "string", "maxLength": 32},
+              "icon": {"enum": ["file", "folder", "search", "play", "debug", "stop", "gear", "history", "terminal", "sparkle", "check", "close", "edit", "copy", "link", "list", "tag", "beaker"]},
+              "key": {"type": "string", "minLength": 1, "maxLength": 64},
+              "when": {"type": "array", "uniqueItems": true, "items": {"enum": ["workspace", "trusted", "editor", "selection", "explorerFile", "explorerFolder"]}},
+              "menus": {"type": "array", "uniqueItems": true, "items": {"enum": ["palette", "mainMenu", "toolbar", "editorContext", "explorerContext", "tabContext"]}}
+            }
+          }
+        },
+        "setting_groups": {
+          "type": "array",
+          "maxItems": 64,
+          "description": "Format 5: titled groups that order the settings.",
+          "items": {"type": "object", "additionalProperties": false, "required": ["id", "title"], "properties": {"id": {"$ref": "#/definitions/localId"}, "title": {"type": "string", "minLength": 1}, "order": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647}}}
+        },
+        "settings": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "title", "value"],
+            "properties": {
+              "id": {"$ref": "#/definitions/localId"},
+              "title": {"type": "string", "minLength": 1},
+              "description": {"type": "string"},
+              "scope": {"enum": ["user", "workspace", "language"], "description": "Format 4: where the setting may be set."},
+              "scopes": {"type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true, "items": {"enum": ["user", "workspace", "language"]}, "description": "Format 5: every scope the setting may be set in, instead of `scope`."},
+              "group": {"$ref": "#/definitions/localId", "description": "Format 5: a `setting_groups` id."},
+              "order": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647, "description": "Format 5: lower first within the group."},
+              "visible_when": {"type": "object", "additionalProperties": false, "required": ["setting", "equals"], "description": "Format 5: shown only while another setting of this extension has this value.", "properties": {"setting": {"$ref": "#/definitions/localId"}, "equals": {"type": ["boolean", "integer", "string"]}}},
+              "value": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "maxProperties": 1,
+                "properties": {
+                  "bool": {"type": "object", "additionalProperties": false, "required": ["default"], "properties": {"default": {"type": "boolean"}}},
+                  "integer": {"type": "object", "additionalProperties": false, "required": ["default", "min", "max"], "properties": {"default": {"type": "integer"}, "min": {"type": "integer"}, "max": {"type": "integer"}, "step": {"type": "integer", "minimum": 1, "description": "Format 5."}, "slider": {"type": "boolean", "description": "Format 5."}}},
+                  "string": {"type": "object", "additionalProperties": false, "required": ["default", "max_length"], "properties": {"default": {"type": "string"}, "max_length": {"type": "integer", "minimum": 0, "maximum": 4096}}},
+                  "enum": {"type": "object", "additionalProperties": false, "required": ["default", "values"], "description": "Format 4.", "properties": {"default": {"type": "string"}, "values": {"type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true, "items": {"type": "string"}}, "labels": {"type": "array", "items": {"type": "string"}}}},
+                  "list": {"type": "object", "additionalProperties": false, "required": ["max_items", "max_length"], "description": "Format 4.", "properties": {"default": {"type": "array", "items": {"type": "string"}}, "max_items": {"type": "integer", "minimum": 1, "maximum": 64}, "max_length": {"type": "integer", "minimum": 1, "maximum": 4096}, "reorderable": {"type": "boolean", "description": "Format 5."}}},
+                  "colour": {"type": "object", "additionalProperties": false, "description": "Format 5: one colour; with `role`, the user's override of a colour role this extension owns.", "properties": {"default": {"$ref": "#/definitions/colour"}, "role": {"type": "string", "not": {"pattern": "^safety\\."}}}},
+                  "colour_sequence": {"type": "object", "additionalProperties": false, "description": "Format 5: 2 to 12 colours in order; with `role`, one per role of a sequence this extension owns.", "properties": {"default": {"type": "array", "minItems": 2, "maxItems": 12, "items": {"$ref": "#/definitions/colour"}}, "role": {"type": "string", "not": {"pattern": "^safety\\."}}}}
+                }
+              }
+            }
+          }
+        },
+        "capabilities": {"type": "array", "maxItems": 64, "items": {"type": "object", "additionalProperties": false, "required": ["contract", "version", "provider"], "properties": {"contract": {"type": "string", "pattern": "^sorite(\\.[a-z][A-Za-z0-9]*)+$"}, "version": {"type": "integer", "minimum": 1}, "provider": {"$ref": "#/definitions/providerId"}, "languages": {"type": "array", "items": {"$ref": "#/definitions/localId"}}}}},
+        "adapters": {
+          "type": "array",
+          "maxItems": 8,
+          "description": "Format 4: a language server or debug adapter you install, started by Sorite after you approve the program it resolves to. Needs `process.languageServer` or `process.debugAdapter`.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "kind", "languages", "tool"],
+            "properties": {
+              "id": {"$ref": "#/definitions/localId"},
+              "kind": {"enum": ["language-server", "debug-adapter"]},
+              "languages": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"$ref": "#/definitions/localId"}},
+              "tool": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$", "description": "The tool name, found by the toolchain service; never a path."},
+              "args": {"type": "array", "maxItems": 32, "items": {"type": "string", "maxLength": 512}, "description": "Passed as written; only `{root}` and `{data}` are replaced."},
+              "initialization_options": {"type": "object", "description": "Language servers: initializationOptions, as data."},
+              "adapter_type": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$", "description": "Debug adapters: the adapterID."},
+              "launch": {"type": "object", "description": "Debug adapters: launch arguments; strings may use `{program}` and `{cwd}`."}
+            }
+          }
+        },
+        "keymaps": {
+          "type": "array",
+          "maxItems": 64,
+          "description": "Format 4: a named base keymap, chosen with the `keymap` setting (`publisher.extension/id`). Data only; the user's `[keybindings]` still win.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "label", "bindings"],
+            "properties": {
+              "id": {"$ref": "#/definitions/localId"},
+              "label": {"type": "string", "maxLength": 1024},
+              "description": {"type": "string", "maxLength": 1024},
+              "bindings": {
+                "type": "object",
+                "maxProperties": 512,
+                "description": "Command id to chord, such as `Ctrl+Alt+L`; an empty chord removes Sorite's default.",
+                "propertyNames": {"pattern": "^[A-Za-z0-9._/-]{1,128}$"},
+                "additionalProperties": {"type": "string", "pattern": "^[A-Za-z0-9+]{0,64}$"}
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"manifest_version": {"minimum": 4}}},
+      "then": {
+        "required": ["host"],
+        "not": {"required": ["engine"]}
+      },
+      "else": {
+        "required": ["engine"],
+        "properties": {
+          "host": {"not": {}},
+          "conflicts": {"not": {}},
+          "permissions": {"not": {}},
+          "activation": {"not": {}},
+          "limits": {"not": {}},
+          "contributes": {"properties": {"adapters": {"not": {}}, "keymaps": {"not": {}}}}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"manifest_version": {"maximum": 4}}},
+      "then": {
+        "properties": {
+          "authors": {"not": {}},
+          "categories": {"not": {}},
+          "tags": {"not": {}},
+          "license": {"not": {}},
+          "repository": {"not": {}},
+          "homepage": {"not": {}},
+          "compatibility": {"not": {}},
+          "contributes": {
+            "properties": {
+              "setting_groups": {"not": {}},
+              "settings": {
+                "items": {
+                  "properties": {
+                    "scopes": {"not": {}},
+                    "group": {"not": {}},
+                    "order": {"not": {}},
+                    "visible_when": {"not": {}},
+                    "value": {
+                      "properties": {
+                        "integer": {"properties": {"step": {"not": {}}, "slider": {"not": {}}}},
+                        "list": {"properties": {"reorderable": {"not": {}}}},
+                        "colour": {"not": {}},
+                        "colour_sequence": {"not": {}}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "definitions": {
+    "httpsUrl": {"type": "string", "maxLength": 512, "pattern": "^https://[^/?#@\\s]+([/?#][!-~]*)?$"},
+    "extensionId": {"type": "string", "maxLength": 64, "pattern": "^[a-z0-9]+([_-][a-z0-9]+)*(\\.[a-z0-9]+([_-][a-z0-9]+)*)+$"},
+    "localId": {"type": "string", "maxLength": 64, "pattern": "^[a-z0-9]+([_-][a-z0-9]+)*$"},
+    "providerId": {"type": "string", "maxLength": 128, "pattern": "^[a-z0-9]+([_-][a-z0-9]+)*(\\.[a-z0-9]+([_-][a-z0-9]+)*)+/[a-z0-9]+([_-][a-z0-9]+)*$"},
+    "colour": {"type": "string", "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"},
+    "colours": {"type": "object", "additionalProperties": {"type": "string", "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"}}
+  }
+}

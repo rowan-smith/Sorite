@@ -64,4 +64,4 @@ The 1 MiB limit stays: it bounds the memory of one tree (about 40 MiB). Lifting 
 
 ## Measuring
 
-The status bar shows PSS (or RSS) of the IDE plus all child processes on Linux. `axiom-perf` and `axiom --perf-idle-memory` report the same per process; see [benchmarking](../development/benchmarking.md).
+The status bar shows PSS (or RSS) of the IDE plus all child processes on Linux. `sorite-perf` and `sorite --perf-idle-memory` report the same per process; see [benchmarking](../development/benchmarking.md).

@@ -735,7 +735,7 @@ A repeat of the default run gave the same shape (host 196–205 MiB from 20 cycl
 
 **Proposed changes (not made):**
 
-1. Bound the host's arenas on Linux glibc, for example with `mallopt(M_ARENA_MAX, 2)` at startup or a replacement global allocator such as mimalloc. Both need measurement on the full workbench, on the typing workload and on real hardware first. `mallopt` needs `unsafe` FFI, which the shell forbids today (`unsafe_code = "forbid"`), so it would belong in a small audited crate. A replacement allocator adds a dependency to review.
+1. Bound the host's arenas on Linux glibc, for example with `mallopt(M_ARENA_MAX, 2)` at startup or a replacement global allocator such as mimalloc. Both need measurement on the full workbench, on the typing workload and on real hardware first. `mallopt` needs `unsafe` FFI, which the shell forbids (`unsafe_code = "forbid"`), so it would belong in a small audited crate. (Since 2026-12-11 this is register entry E-05 under [ADR 0064](../adr/0064-unsafe-rust-exception-policy.md), unapproved; see P4H-006.) A replacement allocator adds a dependency to review.
 2. Optionally call `malloc_trim(0)` after a large document closes (same `unsafe` caveat). The trim takes milliseconds but returned about 50 MiB here.
 3. Do nothing about the web process: it returns the memory on its own.
 

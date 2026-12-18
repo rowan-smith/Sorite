@@ -1,54 +1,109 @@
 //! Providers compiled into the IDE.
 //!
-//! The generic workspace-root marker, the list of bundled providers, and
-//! small helpers. Each language's providers live in its own module
-//! (`rust`, `dotnet`, `python`); none of them runs a build tool,
-//! interpreter or project script to discover anything.
+//! The generic workspace-root marker and the list of bundled providers.
+//! Each ecosystem's providers live in its own crate (`ide-lang-rust`,
+//! `ide-lang-dotnet`, `ide-lang-python`, `ide-lang-java`, `ide-lang-javascript`, `ide-lang-cpp`, ADR
+//! 0042), compiled in by a
+//! Cargo feature; none of them runs a build tool, interpreter or project
+//! script to discover anything.
 
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::{
-    LanguageProvider, ProviderError, ProviderId, ProviderRole, RootMarker, SemanticConfig,
-};
-use crate::capability::{Capability, CapabilitySet};
-use crate::lsp::ServerConfig;
+use super::{LanguageProvider, ProviderId, ProviderRole, RootMarker};
+use ide_language_api::support::builtin_id;
 
-/// Largest manifest file read to name a target.
-const MAX_MANIFEST_READ: u64 = 256 * 1024;
-
+/// The providers compiled into this build: the generic workspace-root
+/// markers and each enabled ecosystem crate's providers.
+#[cfg_attr(
+    not(any(
+        feature = "rust",
+        feature = "dotnet",
+        feature = "python",
+        feature = "java",
+        feature = "javascript",
+        feature = "cpp",
+        feature = "sql",
+        feature = "regex"
+    )),
+    allow(unused_mut)
+)]
 pub fn bundled_providers() -> Vec<Arc<dyn LanguageProvider>> {
-    vec![
-        Arc::new(MarkerOnly::new(
-            "axiom.generic/workspace-root",
-            GENERIC_MARKERS,
-        )),
-        Arc::new(super::rust::CargoProjects::new()),
-        Arc::new(super::rust::RustToolchain::new()),
-        Arc::new(super::rust::CargoTasks::new()),
-        Arc::new(super::rust::RustDebug::new()),
-        Arc::new(super::rust_predict::RustPrediction::new()),
-        Arc::new(Semantic::new(
-            "axiom.rust/rust-analyzer",
-            ServerConfig::rust_analyzer(),
-        )),
-        Arc::new(super::dotnet::DotnetProjects::new()),
-        Arc::new(super::dotnet::DotnetToolchain::new()),
-        Arc::new(super::dotnet::DotnetTasks::new()),
-        Arc::new(super::dotnet::DotnetDebug::new()),
-        Arc::new(super::csharp_predict::CSharpPrediction::new()),
-        Arc::new(Semantic::new(
-            "axiom.csharp/csharp-ls",
-            ServerConfig::csharp_ls(),
-        )),
-        Arc::new(super::python::PythonProjects::new()),
-        Arc::new(super::python::PythonToolchain::new()),
-        Arc::new(super::python::PyrightSemantic::new()),
-        Arc::new(super::python::PythonTasks::new()),
-        Arc::new(super::python::PythonDebug::new()),
-        Arc::new(super::python_predict::PythonPrediction::new()),
-    ]
+    let mut providers: Vec<Arc<dyn LanguageProvider>> = vec![Arc::new(MarkerOnly::new(
+        "sorite.generic/workspace-root",
+        GENERIC_MARKERS,
+    ))];
+    #[cfg(feature = "rust")]
+    providers.extend(ide_lang_rust::providers());
+    #[cfg(feature = "dotnet")]
+    providers.extend(ide_lang_dotnet::providers());
+    #[cfg(feature = "python")]
+    providers.extend(ide_lang_python::providers());
+    #[cfg(feature = "java")]
+    providers.extend(ide_lang_java::providers());
+    #[cfg(feature = "javascript")]
+    providers.extend(ide_lang_javascript::providers());
+    #[cfg(feature = "cpp")]
+    providers.extend(ide_lang_cpp::providers());
+    #[cfg(feature = "sql")]
+    providers.extend(ide_lang_sql::providers());
+    #[cfg(feature = "regex")]
+    providers.extend(ide_lang_regex::providers());
+    providers
+}
+
+/// Artifact inspectors of the enabled ecosystem crates, with the bundled
+/// module that contributes each (Phase 3 021/022).
+#[cfg_attr(
+    not(any(
+        feature = "dotnet",
+        feature = "java",
+        feature = "javascript",
+        feature = "sql"
+    )),
+    allow(unused_mut)
+)]
+pub fn bundled_artifact_providers() -> Vec<(&'static str, Arc<dyn ide_artifacts::ArtifactProvider>)>
+{
+    let mut providers: Vec<(&'static str, Arc<dyn ide_artifacts::ArtifactProvider>)> = Vec::new();
+    #[cfg(feature = "dotnet")]
+    providers.extend(
+        ide_lang_dotnet::artifact_providers()
+            .into_iter()
+            .map(|p| ("sorite.csharp", p)),
+    );
+    #[cfg(feature = "java")]
+    providers.extend(
+        ide_lang_java::artifact_providers()
+            .into_iter()
+            .map(|p| ("sorite.java", p)),
+    );
+    #[cfg(feature = "javascript")]
+    providers.extend(
+        ide_lang_javascript::artifact_providers()
+            .into_iter()
+            .map(|p| ("sorite.javascript", p)),
+    );
+    #[cfg(feature = "sql")]
+    providers.extend(
+        ide_lang_sql::artifact_providers()
+            .into_iter()
+            .map(|p| ("sorite.sql", p)),
+    );
+    providers
+}
+
+/// Listing providers of the bundled language modules (Phase 3 025), with
+/// the module that contributes each.
+pub fn bundled_listing_providers() -> Vec<(&'static str, Arc<dyn ide_artifacts::ListingProvider>)> {
+    #[allow(unused_mut)]
+    let mut providers: Vec<(&'static str, Arc<dyn ide_artifacts::ListingProvider>)> = Vec::new();
+    #[cfg(feature = "python")]
+    providers.extend(
+        ide_lang_python::listing_providers()
+            .into_iter()
+            .map(|p| ("sorite.python", p)),
+    );
+    providers
 }
 
 const GENERIC_MARKERS: &[RootMarker] = &[
@@ -57,14 +112,6 @@ const GENERIC_MARKERS: &[RootMarker] = &[
     RootMarker::File("tsconfig.json"),
     RootMarker::File("go.mod"),
 ];
-
-fn id(text: &str) -> ProviderId {
-    ProviderId::parse(text).expect("bundled provider ids are valid")
-}
-
-pub(crate) fn bundled_id(text: &str) -> ProviderId {
-    id(text)
-}
 
 /// Contributes root markers only (no projects).
 #[derive(Debug)]
@@ -76,7 +123,7 @@ struct MarkerOnly {
 impl MarkerOnly {
     fn new(text: &str, markers: &'static [RootMarker]) -> Self {
         Self {
-            id: id(text),
+            id: builtin_id(text),
             markers,
         }
     }
@@ -94,85 +141,63 @@ impl LanguageProvider for MarkerOnly {
     }
 }
 
-pub(crate) fn read_small_toml(path: &Path) -> Option<toml::Table> {
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > MAX_MANIFEST_READ {
-        return None;
-    }
-    std::fs::read_to_string(path).ok()?.parse().ok()
-}
+/// The generic template (`sorite.templates/basic`): an empty project
+/// with a README, for any language.
+static BASIC_TEMPLATES: ide_language_api::project_templates::StaticTemplates =
+    ide_language_api::project_templates::StaticTemplates {
+        id: "basic",
+        label: "General",
+        templates: &[ide_language_api::project_templates::StaticTemplate {
+            id: "empty",
+            name: "Empty project",
+            description: "A folder with a README.",
+            languages: &[],
+            files: &[("README.md", "# {{name}}\n")],
+            open: Some("README.md"),
+        }],
+    };
 
-/// Find `program` in the absolute entries of a `PATH` value. Relative
-/// entries are ignored so a workspace folder can never supply the program.
-pub fn find_on_path(program: &str, path_var: Option<&OsStr>) -> Option<PathBuf> {
-    let file = format!("{program}{}", std::env::consts::EXE_SUFFIX);
-    std::env::split_paths(path_var?)
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(&file))
-        .find(|candidate| candidate.is_file())
-}
-
-/// The newest `<stem>-<major>` program on `PATH` (for example
-/// `lldb-dap-18`, as Debian and Ubuntu name versioned LLVM tools), when no
-/// unversioned name exists.
-pub fn find_versioned_on_path(stem: &str, path_var: Option<&OsStr>) -> Option<PathBuf> {
-    let prefix = format!("{stem}-");
-    let mut best: Option<(u32, PathBuf)> = None;
-    for dir in std::env::split_paths(path_var?).filter(|dir| dir.is_absolute()) {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten().take(10_000) {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let name = name
-                .strip_suffix(std::env::consts::EXE_SUFFIX)
-                .unwrap_or(&name)
-                .to_owned();
-            let Some(major) = name
-                .strip_prefix(&prefix)
-                .and_then(|v| v.parse::<u32>().ok())
-            else {
-                continue;
-            };
-            let path = entry.path();
-            if path.is_file() && best.as_ref().is_none_or(|(m, _)| major > *m) {
-                best = Some((major, path));
-            }
-        }
-    }
-    best.map(|(_, path)| path)
-}
-
-/// Names the language server for a language.
-#[derive(Debug)]
-struct Semantic {
-    id: ProviderId,
-    server: ServerConfig,
-}
-
-impl Semantic {
-    fn new(text: &str, server: ServerConfig) -> Self {
-        Self {
-            id: id(text),
-            server,
-        }
-    }
-}
-
-impl LanguageProvider for Semantic {
-    fn id(&self) -> &ProviderId {
-        &self.id
-    }
-    fn roles(&self) -> &[ProviderRole] {
-        &[ProviderRole::Semantic]
-    }
-    fn semantic(&self) -> Result<SemanticConfig, ProviderError> {
-        Ok(SemanticConfig {
-            server: self.server.clone(),
-            // What the LSP client implements today.
-            capabilities: CapabilitySet::empty()
-                .with(Capability::Diagnostics)
-                .with(Capability::Definition),
-        })
-    }
+/// The project template providers compiled into this build (Phase 3 035):
+/// the generic one and each enabled ecosystem crate's.
+pub fn bundled_template_providers() -> Vec<ide_language_api::project_templates::Registration> {
+    use ide_language_api::project_templates::{BUILT_IN_EXTENSION, Registration};
+    #[cfg_attr(
+        not(any(
+            feature = "rust",
+            feature = "dotnet",
+            feature = "python",
+            feature = "javascript"
+        )),
+        allow(unused_mut)
+    )]
+    let mut out = vec![Registration::built_in(
+        BUILT_IN_EXTENSION,
+        Arc::new(&BASIC_TEMPLATES),
+    )];
+    #[cfg(feature = "rust")]
+    out.push(Registration::built_in(
+        "sorite.rust",
+        Arc::new(&ide_lang_rust::templates::TEMPLATES),
+    ));
+    #[cfg(feature = "rust")]
+    out.push(Registration::built_in(
+        "sorite.rust",
+        Arc::new(&ide_lang_rust::templates::GENERATORS),
+    ));
+    #[cfg(feature = "dotnet")]
+    out.push(Registration::built_in(
+        "sorite.dotnet",
+        Arc::new(&ide_lang_dotnet::templates::GENERATORS),
+    ));
+    #[cfg(feature = "python")]
+    out.push(Registration::built_in(
+        "sorite.python",
+        Arc::new(&ide_lang_python::templates::TEMPLATES),
+    ));
+    #[cfg(feature = "javascript")]
+    out.push(Registration::built_in(
+        "sorite.javascript",
+        Arc::new(&ide_lang_javascript::templates::TEMPLATES),
+    ));
+    out
 }

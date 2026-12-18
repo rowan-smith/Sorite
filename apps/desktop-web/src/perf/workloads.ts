@@ -193,7 +193,8 @@ const WORKLOADS: Record<string, Workload> = {
     await mark(d, "end");
   },
 
-  // Scrolling a 900 KB Rust file with indent guides and rainbow brackets.
+  // Scrolling a 900 KB Rust file with indent guides (and the core's
+  // Rainbow Brackets colours when that extension is enabled).
   async scroll(d, steps) {
     const { view } = await steps.timeAndGet("open", () => d.open("big.rs"));
     await mark(d, "start");

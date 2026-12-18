@@ -31,6 +31,9 @@ pub enum FileOp {
 pub enum FileOpError {
     #[error("no folder is open")]
     NoWorkspace,
+    /// The folder's execution target is not connected (PF-006A).
+    #[error("{0}")]
+    Target(ide_contracts::wire::ContractError),
     #[error("{0} is outside the open folder")]
     Outside(String),
     #[error("`{0}` is not a valid name")]
@@ -75,7 +78,7 @@ impl FileOp {
 }
 
 #[cfg(target_os = "linux")]
-fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
     match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
         Ok(()) => Ok(()),
@@ -86,7 +89,7 @@ fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     checked_rename(from, to)
 }
 
@@ -117,12 +120,9 @@ impl Ide {
     /// An existing entry inside the open folder, not followed if a link,
     /// and not the folder itself.
     fn existing_in_workspace(&self, path: &Path) -> Result<PathBuf, FileOpError> {
-        let root = self
-            .workspace
-            .as_ref()
-            .ok_or(FileOpError::NoWorkspace)?
-            .root()
-            .to_path_buf();
+        if self.roots().is_empty() {
+            return Err(FileOpError::NoWorkspace);
+        }
         let outside = || FileOpError::Outside(path.display().to_string());
         let name = match path.components().next_back() {
             Some(Component::Normal(name)) => name.to_owned(),
@@ -131,10 +131,12 @@ impl Ide {
         let parent = path.parent().ok_or_else(outside)?;
         let parent = crate::workspace::canonicalize(parent).map_err(|_| outside())?;
         let resolved = parent.join(name);
-        if resolved == root {
+        // A root folder itself is removed from the workspace, never
+        // renamed or deleted here.
+        if self.roots().iter().any(|r| r.root() == resolved) {
             return Err(FileOpError::Root);
         }
-        if !resolved.starts_with(&root) {
+        if self.owner_root(&resolved).is_none() {
             return Err(outside());
         }
         fs::symlink_metadata(&resolved)
@@ -144,15 +146,12 @@ impl Ide {
 
     /// A folder inside (or equal to) the open folder.
     fn folder_in_workspace(&self, dir: &Path) -> Result<PathBuf, FileOpError> {
-        let root = self
-            .workspace
-            .as_ref()
-            .ok_or(FileOpError::NoWorkspace)?
-            .root()
-            .to_path_buf();
+        if self.roots().is_empty() {
+            return Err(FileOpError::NoWorkspace);
+        }
         let resolved = crate::workspace::canonicalize(dir)
             .map_err(|_| FileOpError::Outside(dir.display().to_string()))?;
-        if !resolved.starts_with(&root) || !resolved.is_dir() {
+        if self.owner_root(&resolved).is_none() || !resolved.is_dir() {
             return Err(FileOpError::Outside(dir.display().to_string()));
         }
         Ok(resolved)
@@ -210,7 +209,24 @@ impl Ide {
         {
             return Err(FileOpError::Unsaved(doc.file_name()));
         }
-        self.submit_file_op(FileOp::Delete(target))
+        match self.history_delete_plan(&target) {
+            // Local history copies the files just before they go.
+            Some(capture) => {
+                let op = FileOp::Delete(target);
+                let id = self
+                    .background
+                    .submit(Job::DeleteWithHistory(op.clone(), capture))?;
+                self.jobs.insert(
+                    id,
+                    PendingJob::FileOp {
+                        epoch: self.workspace_epoch,
+                        op,
+                    },
+                );
+                Ok(())
+            }
+            None => self.submit_file_op(FileOp::Delete(target)),
+        }
     }
 
     /// A save in flight would write the old path after the move or
@@ -227,6 +243,11 @@ impl Ide {
     }
 
     fn submit_file_op(&mut self, op: FileOp) -> Result<(), FileOpError> {
+        let path = match &op {
+            FileOp::CreateFile(p) | FileOp::CreateFolder(p) | FileOp::Delete(p) => p,
+            FileOp::Rename { from, .. } => from,
+        };
+        self.target_ready(path).map_err(FileOpError::Target)?;
         let id = self.background.submit(Job::FileOp(op.clone()))?;
         self.jobs.insert(
             id,
@@ -270,6 +291,7 @@ impl Ide {
             }
             FileOp::CreateFolder(_) => {}
             FileOp::Rename { from, to } => {
+                self.history_moved(from, to);
                 let moved: Vec<_> = self
                     .documents
                     .values()
@@ -289,6 +311,7 @@ impl Ide {
                 }
             }
             FileOp::Delete(path) => {
+                self.history_deleted();
                 let gone: Vec<_> = self
                     .documents
                     .values()
@@ -300,7 +323,7 @@ impl Ide {
                 }
             }
         }
-        self.invalidate_file_list();
+        self.refresh_file_list();
         if let Err(err) = self.refresh_tree() {
             log::warn!("explorer refresh after a file operation: {err}");
         }

@@ -1,0 +1,1219 @@
+//! Screenshots for the product documentation (owner decision 2026-12-17):
+//! the real native workbench, rendered offscreen through wgpu (software
+//! rendering is enough) from the example workspaces in
+//! `fixtures/docs-workspaces`. Nothing is mocked: each scene drives the
+//! application as a user would and waits for real results from real tools
+//! (rust-analyzer, cargo, lldb-dap, git and the other ecosystems' tools).
+//!
+//! Run on demand, not in CI (pictures depend on fonts and tool versions):
+//!
+//! ```text
+//! cargo test -p sorite-desktop --bin sorite docs_screenshots -- --ignored --test-threads=1
+//! ```
+//!
+//! The PNGs go to `docs/static/img/docs/<page>/<shot>-<theme>.png`, where
+//! `<page>` is the page's path under `docs/docs/` (so a page and its
+//! pictures share a path).
+//! `DOC_SHOTS=<part>,<part>` runs only the scenes whose name contains one
+//! of the parts. Optimise the files losslessly afterwards (`oxipng`).
+
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use egui::{Key, Modifiers};
+use egui_kittest::Harness;
+use ide_core::commands::ids;
+
+use super::kit::{Workspace, active_file, frames, wait_until};
+use super::*;
+
+/// Window size in points; pictures are 1.5x that in pixels.
+const SIZE: egui::Vec2 = egui::vec2(1280.0, 800.0);
+const SCALE: f32 = 2.0;
+/// Taller, for scenes whose subject is a bottom panel.
+const TALL: egui::Vec2 = egui::vec2(1280.0, 960.0);
+
+fn out_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/static/img/docs")
+}
+
+fn wanted(scene: &str) -> bool {
+    std::env::var("DOC_SHOTS").map_or(true, |v| v.split(',').any(|s| scene.contains(s.trim())))
+}
+
+/// The application on `open` (a folder or a file of `ws`), rendering
+/// through wgpu so that `render` gives pixels.
+fn launch(ws: &Workspace, open: PathBuf, size: egui::Vec2) -> Harness<'static, SoriteApp> {
+    let args = Args {
+        path: Some(open),
+        config: Some(ws.config.clone()),
+        key_labels: Some(ide_workbench::keys::Platform::Other),
+        ..Args::default()
+    };
+    Harness::builder()
+        .with_size(size)
+        .with_pixels_per_point(SCALE)
+        .wgpu()
+        .build_eframe(move |cc| SoriteApp::new(cc, args, Instant::now()))
+}
+
+/// The application on the workspace's root folder, trusted (the pictures
+/// show the workbench as a user who trusts their own project sees it).
+fn launch_trusted(ws: &Workspace) -> Harness<'static, SoriteApp> {
+    launch_trusted_sized(ws, SIZE)
+}
+
+fn launch_trusted_sized(ws: &Workspace, size: egui::Vec2) -> Harness<'static, SoriteApp> {
+    let mut h = launch(ws, ws.root.clone(), size);
+    frames(&mut h, 2);
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    frames(&mut h, 2);
+    h
+}
+
+fn shoot(h: &mut Harness<'static, SoriteApp>, scene: &str, theme: &str) {
+    // No pointer in the picture (a click leaves one where it happened).
+    h.event(egui::Event::PointerGone);
+    frames(h, 4);
+    let image = h.render().expect("wgpu rendering");
+    let path = out_dir().join(format!("{scene}-{theme}.png"));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    image.save(&path).unwrap();
+    eprintln!("wrote {}", path.display());
+}
+
+fn themed(theme: &str) -> Workspace {
+    Workspace::new().settings(&format!("theme = \"builtin.{theme}\"\n"))
+}
+
+fn open_file(h: &mut Harness<'static, SoriteApp>, path: &Path) {
+    h.state_mut().open_file(path);
+    wait_until(h, "the file to open", |app| {
+        active_file(app).as_deref() == Some(path)
+    });
+    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+    h.get_by_label(&format!("Editor: {name}")).click();
+    frames(h, 2);
+}
+
+// ---- Example workspaces -------------------------------------------------
+
+/// A copy of `fixtures/docs-workspaces/<name>` with the theme set.
+fn example(theme: &str, name: &str) -> Workspace {
+    let ws = themed(theme);
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/docs-workspaces")
+        .join(name);
+    copy_dir(&source, &ws.root);
+    ws
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// Run frames until the active file's language server is running.
+fn wait_for_server(h: &mut Harness<'static, SoriteApp>) {
+    use ide_core::languages::lsp::ServiceState;
+    wait_long(h, "the language server", |app| {
+        matches!(
+            app.ide.language_status(app.active().unwrap()).semantic,
+            ide_core::SemanticStatus::Service {
+                state: ServiceState::Running,
+                ..
+            }
+        )
+    });
+}
+
+/// Like `wait_until`, for real tools on a cold machine (5 minutes).
+fn wait_long(h: &mut Harness<'static, SoriteApp>, what: &str, done: impl Fn(&SoriteApp) -> bool) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(300);
+    while !done(h.state()) {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        h.step();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    frames(h, 2);
+}
+
+/// Put the caret on the first `needle` of 1-based `line`, with keys.
+fn caret_on(h: &mut Harness<'static, SoriteApp>, line: usize, needle: &str) {
+    let text = super::kit::active_text(h.state());
+    let row = text.lines().nth(line - 1).unwrap().to_owned();
+    let column = row[..row.find(needle).unwrap()].chars().count() + 1;
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Home);
+    for _ in 1..line {
+        h.key_press(Key::ArrowDown);
+    }
+    for _ in 0..column {
+        h.key_press(Key::ArrowRight);
+    }
+    frames(h, 1);
+}
+
+/// Run `id` (a Build or Test command) and wait for the run to end.
+fn run_to_end(h: &mut Harness<'static, SoriteApp>, id: &str) {
+    let before = h.state().ide.task_runs().len();
+    command(h, id);
+    wait_long(h, "the run to end", |app| {
+        app.ide.task_runs().len() > before
+            && app
+                .ide
+                .task_runs()
+                .last()
+                .is_some_and(|r| !r.state.is_active())
+    });
+}
+
+// ---- Scenes ---------------------------------------------------------------
+
+/// SQL: the analyser's error in the editor and in Problems.
+fn sql_problems(theme: &str) {
+    let ws = example(theme, "sql");
+    let path = ws.path("queries/recent_orders.sql");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &path);
+    wait_until(&mut h, "the SQL diagnostic", |app| {
+        app.ide.problems().iter().any(|f| f.path == path)
+    });
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::M);
+    frames(&mut h, 3);
+    shoot(&mut h, "languages/sql/problems", theme);
+}
+
+/// SQL: keyword completion after "ord".
+fn sql_completion(theme: &str) {
+    let ws = example(theme, "sql");
+    let path = ws.path("queries/report.sql");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &path);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::End);
+    h.event(egui::Event::Text("ord".into()));
+    frames(&mut h, 2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Space);
+    wait_until(&mut h, "the completion list", |app| {
+        app.ide
+            .completion()
+            .is_some_and(|c| !c.loading && !c.entries.is_empty())
+    });
+    shoot(&mut h, "languages/sql/completion", theme);
+}
+
+/// The command palette over a project.
+fn command_palette(theme: &str) {
+    let ws = example(theme, "sql");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("queries/recent_orders.sql"));
+    command(&mut h, ids::COMMAND_PALETTE);
+    frames(&mut h, 2);
+    h.event(egui::Event::Text("format".into()));
+    frames(&mut h, 3);
+    shoot(&mut h, "guides/search-and-problems/command-palette", theme);
+}
+
+/// Rust: hover over a call, served by rust-analyzer.
+fn rust_hover(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    wait_for_server(&mut h);
+    caret_on(&mut h, 3, "basket_total");
+    let deadline = Instant::now() + std::time::Duration::from_secs(300);
+    loop {
+        command(&mut h, ids::SHOW_HOVER);
+        let until = Instant::now() + std::time::Duration::from_secs(5);
+        while Instant::now() < until && h.state().ide.hover().is_none() {
+            h.step();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if h.state()
+            .ide
+            .hover()
+            .is_some_and(|hover| hover.text.contains("basket"))
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "hover: {:?}",
+            h.state().ide.hover()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    shoot(&mut h, "guides/editor/hover", theme);
+}
+
+/// Rust: the test run in the Run window, one test failing.
+fn rust_tests(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted_sized(&ws, TALL);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    run_to_end(&mut h, ids::TEST_TASK);
+    // The run's toast expires on its own; the picture shows the window.
+    h.state_mut().toasts.clear();
+    h.get_by_label_contains("Tests (2 passed, 1 failed)")
+        .click();
+    frames(&mut h, 3);
+    shoot(&mut h, "guides/testing/test-results", theme);
+}
+
+/// Rust: paused at a breakpoint in lldb-dap, with locals and the stack.
+fn rust_debug(theme: &str) {
+    debug_at(theme, 11, "guides/debugging/stopped-debugger");
+}
+
+/// Paused before the discount's arithmetic: the prediction shows the
+/// values the next statements would produce.
+fn rust_prediction(theme: &str) {
+    debug_at(theme, 16, "guides/debugging/predictions");
+}
+
+/// The shop binary built, then debugged to a breakpoint on `line` of
+/// the library, Locals open.
+fn debug_at(theme: &str, line: u32, page: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted_sized(&ws, egui::vec2(1280.0, 1080.0));
+    let lib = ws.path("src/lib.rs");
+    let main = ws.path("src/main.rs");
+    open_file(&mut h, &main);
+    run_to_end(&mut h, ids::BUILD_TASK);
+    let build = h.state().ide.task_runs().last().unwrap().id;
+    h.state_mut().ide.toggle_breakpoint(&lib, line).unwrap();
+    let target = h
+        .state()
+        .debug_targets()
+        .into_iter()
+        .find(|t| matches!(t, ide_workbench::model::debug::DebugTarget::Artifact { run, target } if *run == build && target == "shop"))
+        .expect("the shop binary as a debug target");
+    h.state_mut().debug.model.target = Some(target);
+    h.state_mut().toasts.clear();
+    h.key_press(Key::F5);
+    wait_long(&mut h, "the breakpoint", |app| {
+        app.ide.debug_position() == Some((lib.as_path(), line))
+            && app
+                .ide
+                .debug_session()
+                .is_some_and(|s| !s.scopes().is_empty())
+    });
+    // Select Locals with the keyboard, then open it (Right expands).
+    h.get_by_label("Locals").focus();
+    frames(&mut h, 2);
+    h.key_press(Key::ArrowRight);
+    frames(&mut h, 2);
+    wait_long(&mut h, "the locals", |app| {
+        app.ide.debug_session().is_some_and(|s| {
+            let reference = s.scopes()[0].reference;
+            matches!(
+                s.children(reference),
+                Some(ide_core::debug::Children::Loaded { .. })
+            )
+        })
+    });
+    h.state_mut().toasts.clear();
+    shoot(&mut h, page, theme);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F5);
+    frames(&mut h, 10);
+}
+
+/// Version Control: changed files of a Git repository and their diff.
+fn vcs_changes(theme: &str) {
+    let ws = example(theme, "rust").file(".gitignore", "/target\n");
+    git(&ws.root, &["init", "-q"]);
+    git(&ws.root, &["add", "."]);
+    git(&ws.root, &["commit", "-q", "-m", "Prices with VAT"]);
+    std::fs::write(
+        ws.path("src/lib.rs"),
+        std::fs::read_to_string(ws.path("src/lib.rs"))
+            .unwrap()
+            .replace("net * 12 / 10", "net * 6 / 5")
+            .replace("discounted(999, 10), 899", "discounted(999, 10), 900"),
+    )
+    .unwrap();
+    std::fs::write(ws.path("README.md"), "# Shop\n\nPrices for the shop.\n").unwrap();
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    h.state_mut().show_view("vcs");
+    wait_until(&mut h, "the changes", |app| {
+        app.ide
+            .vcs_changes("git", app.ide.workspace().unwrap().root())
+            .len()
+            >= 2
+    });
+    frames(&mut h, 4);
+    shoot(&mut h, "guides/version-control/changes", theme);
+}
+
+/// Find in Files over a project.
+fn find_in_files(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    command(&mut h, ids::FIND_IN_FILES);
+    frames(&mut h, 2);
+    h.event(egui::Event::Text("basket".into()));
+    h.key_press(Key::Enter);
+    wait_until(&mut h, "the results", |app| {
+        matches!(
+            app.ide.search_state(),
+            ide_core::search::SearchState::Done(_)
+        )
+    });
+    frames(&mut h, 4);
+    shoot(&mut h, "guides/search-and-problems/find-in-files", theme);
+}
+
+/// The terminal, running the project's binary.
+fn terminal(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted_sized(&ws, TALL);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    // Built first: the build's warning is not this picture's subject.
+    run_to_end(&mut h, ids::BUILD_TASK);
+    h.state_mut().toasts.clear();
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Backtick);
+    frames(&mut h, 4);
+    h.get_by_label_contains("Terminal: ").click();
+    frames(&mut h, 2);
+    // A short prompt and a clear screen: the picture shows no machine
+    // or temporary folder names.
+    h.event(egui::Event::Text("PS1='shop$ '; clear\n".into()));
+    // Cleared: the first row is the new prompt.
+    wait_long(&mut h, "the cleared screen", |app| {
+        app.ide.terminals().first().is_some_and(|(id, _)| {
+            app.ide.terminal(*id).is_some_and(|t| {
+                let rows: Vec<String> = t
+                    .snapshot()
+                    .rows
+                    .into_iter()
+                    .filter(|r| !r.trim().is_empty())
+                    .collect();
+                rows.len() == 1 && rows[0].trim() == "shop$"
+            })
+        })
+    });
+    h.event(egui::Event::Text("cargo run -q\n".into()));
+    wait_long(&mut h, "the program's output", |app| {
+        app.ide.terminals().first().is_some_and(|(id, _)| {
+            app.ide
+                .terminal(*id)
+                .is_some_and(|t| t.snapshot().rows.iter().any(|r| r.contains("Total: 39.41")))
+        })
+    });
+    shoot(&mut h, "guides/terminal/terminal", theme);
+}
+
+/// The settings dialog.
+fn settings(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    command(&mut h, ide_workbench::model::toolbar::SETTINGS);
+    frames(&mut h, 4);
+    shoot(&mut h, "guides/settings/settings-dialog", theme);
+}
+
+/// The Extensions view: the bundled extensions.
+fn extensions(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    command(&mut h, ids::MANAGE_EXTENSIONS);
+    frames(&mut h, 4);
+    shoot(&mut h, "guides/extensions/extensions-view", theme);
+}
+
+/// The welcome page, with no folder open.
+fn welcome(theme: &str) {
+    let ws = themed(theme);
+    let args = Args {
+        path: None,
+        config: Some(ws.config.clone()),
+        key_labels: Some(ide_workbench::keys::Platform::Other),
+        ..Args::default()
+    };
+    let mut h = Harness::builder()
+        .with_size(SIZE)
+        .with_pixels_per_point(SCALE)
+        .wgpu()
+        .build_eframe(move |cc| SoriteApp::new(cc, args, Instant::now()));
+    frames(&mut h, 6);
+    shoot(&mut h, "getting-started/running/welcome", theme);
+}
+
+fn git(root: &Path, args: &[&str]) {
+    let out = git_output(root, args);
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+}
+
+fn git_output(root: &Path, args: &[&str]) -> std::process::Output {
+    std::process::Command::new("git")
+        .current_dir(root)
+        .args([
+            "-c",
+            "user.name=Sam Example",
+            "-c",
+            "user.email=sam@example.invalid",
+        ])
+        .args([
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "commit.gpgSign=false",
+        ])
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("HOME", root)
+        .output()
+        .expect("git on PATH")
+}
+
+/// One language's editor: the shop example's prices file with its
+/// server running, the deliberate warning in the Problems window.
+fn language_editor(theme: &str, workspace: &str, file: &str, prepare: fn(&Path), page: &str) {
+    let ws = example(theme, workspace);
+    prepare(&ws.root);
+    let path = ws.path(file);
+    let mut h = launch_trusted_sized(&ws, TALL);
+    open_file(&mut h, &path);
+    wait_for_server(&mut h);
+    wait_long(&mut h, "the deliberate warning", |app| {
+        app.ide.problems().iter().any(|f| f.path == path)
+    });
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::M);
+    frames(&mut h, 3);
+    h.state_mut().toasts.clear();
+    // Late semantic colouring and inlay hints settle.
+    for _ in 0..50 {
+        h.step();
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    shoot(&mut h, &format!("languages/{page}/editor"), theme);
+}
+
+fn nothing(_: &Path) {}
+
+/// CMake writes the compile database clangd reads, as the CMake
+/// configure task would.
+fn cmake_configure(root: &Path) {
+    let ok = std::process::Command::new("cmake")
+        .args(["-S", ".", "-B", "build"])
+        .current_dir(root)
+        .output()
+        .expect("cmake")
+        .status
+        .success();
+    assert!(ok, "cmake configure failed");
+}
+
+fn rust_editor(theme: &str) {
+    language_editor(theme, "rust", "src/lib.rs", nothing, "rust");
+}
+
+fn csharp_editor(theme: &str) {
+    language_editor(theme, "dotnet", "Shop/Prices.cs", nothing, "csharp");
+}
+
+fn python_editor(theme: &str) {
+    language_editor(theme, "python", "shop/prices.py", nothing, "python");
+}
+
+fn java_editor(theme: &str) {
+    language_editor(
+        theme,
+        "java",
+        "src/main/java/shop/Prices.java",
+        nothing,
+        "java",
+    );
+}
+
+fn typescript_editor(theme: &str) {
+    language_editor(theme, "typescript", "src/prices.ts", nothing, "javascript");
+}
+
+fn cpp_editor(theme: &str) {
+    language_editor(theme, "cpp", "src/prices.cpp", cmake_configure, "cpp");
+}
+
+/// The workspace trust question, on a folder opened for the first time.
+fn trust_prompt(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch(&ws, ws.root.clone(), SIZE);
+    frames(&mut h, 6);
+    shoot(&mut h, "getting-started/running/trust", theme);
+}
+
+/// Rust completion after `shop::w`.
+fn rust_completion(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    wait_for_server(&mut h);
+    caret_on(&mut h, 4, "let");
+    h.key_press(Key::End);
+    h.key_press(Key::Enter);
+    h.event(egui::Event::Text("let vat = shop::w".into()));
+    frames(&mut h, 2);
+    let deadline = Instant::now() + std::time::Duration::from_secs(300);
+    loop {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Space);
+        let until = Instant::now() + std::time::Duration::from_secs(5);
+        while Instant::now() < until
+            && !h.state().ide.completion().is_some_and(|c| {
+                !c.loading && c.entries.iter().any(|e| e.label.contains("with_vat"))
+            })
+        {
+            h.step();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if h.state()
+            .ide
+            .completion()
+            .is_some_and(|c| !c.loading && c.entries.iter().any(|e| e.label.contains("with_vat")))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "no completion");
+        h.key_press(Key::Escape);
+    }
+    frames(&mut h, 3);
+    shoot(&mut h, "guides/editor/completion", theme);
+}
+
+/// A tool window beside the Rust example's library.
+fn tool_window(theme: &str, view: &str, page: &str) {
+    tool_window_in(theme, "rust", "src/lib.rs", view, page);
+}
+
+fn tool_window_in(theme: &str, workspace: &str, file: &str, view: &str, page: &str) {
+    tool_window_expanded(theme, workspace, file, view, None, page);
+}
+
+/// `expand`: a tree row to open first, with the keyboard.
+fn tool_window_expanded(
+    theme: &str,
+    workspace: &str,
+    file: &str,
+    view: &str,
+    expand: Option<&str>,
+    page: &str,
+) {
+    let ws = example(theme, workspace);
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path(file));
+    wait_for_server(&mut h);
+    h.state_mut().show_view(view);
+    for _ in 0..25 {
+        h.step();
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    if let Some(row) = expand {
+        // The tool window's row: the Project tree may show the same name.
+        h.get_all_by_label(row)
+            .max_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+            .unwrap()
+            .focus();
+        frames(&mut h, 1);
+        h.key_press(Key::ArrowRight);
+        frames(&mut h, 4);
+    }
+    h.state_mut().toasts.clear();
+    shoot(&mut h, page, theme);
+}
+
+fn tasks_view(theme: &str) {
+    tool_window(theme, "tasks", "guides/tasks/tasks");
+}
+
+fn ai_no_provider(theme: &str) {
+    tool_window(theme, "ai", "guides/ai/no-provider");
+}
+
+fn notifications_view(theme: &str) {
+    tool_window(theme, "notifications", "guides/notifications/notifications");
+}
+
+fn resources_view(theme: &str) {
+    tool_window(
+        theme,
+        "resources",
+        "guides/profiling-and-resources/resources",
+    );
+}
+
+fn dependencies_view(theme: &str) {
+    // The .NET example: a test project with three NuGet packages.
+    tool_window_expanded(
+        theme,
+        "dotnet",
+        "Shop.Tests/PricesTests.cs",
+        "dependencies",
+        Some("Shop.Tests"),
+        "guides/dependencies/dependencies",
+    );
+}
+
+/// The Rust example as a small Git repository: three commits on main and
+/// a merged branch, so history, blame and diffs have something to show.
+fn shop_repo(theme: &str) -> Workspace {
+    let ws = example(theme, "rust").file(".gitignore", "/target\n");
+    let lib = ws.path("src/lib.rs");
+    let full = std::fs::read_to_string(&lib).unwrap();
+    // A committed lock file, as a real Rust project has.
+    let ok = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&ws.root)
+        .status()
+        .expect("cargo")
+        .success();
+    assert!(ok, "cargo generate-lockfile");
+    git(&ws.root, &["init", "-q"]);
+    std::fs::write(&lib, full.replace("net * 12 / 10", "net * 11 / 10")).unwrap();
+    git(&ws.root, &["add", "."]);
+    git(&ws.root, &["commit", "-q", "-m", "Prices with 10% VAT"]);
+    std::fs::write(&lib, &full).unwrap();
+    git(&ws.root, &["commit", "-qam", "Raise VAT to 20%"]);
+    git(&ws.root, &["switch", "-qc", "readme"]);
+    std::fs::write(ws.path("README.md"), "# Shop\n\nPrices for the shop.\n").unwrap();
+    git(&ws.root, &["add", "README.md"]);
+    git(&ws.root, &["commit", "-qm", "Add a README"]);
+    git(&ws.root, &["switch", "-q", "main"]);
+    std::fs::write(
+        &lib,
+        full.replace(
+            "/// The total of a basket",
+            "/// The total of a basket of prices",
+        ),
+    )
+    .unwrap();
+    git(&ws.root, &["commit", "-qam", "Say what a basket holds"]);
+    git(&ws.root, &["merge", "-q", "--no-edit", "--no-ff", "readme"]);
+    ws
+}
+
+fn settle(h: &mut Harness<'static, SoriteApp>) {
+    for _ in 0..25 {
+        h.step();
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    h.state_mut().toasts.clear();
+}
+
+/// The repository's history with its graph.
+fn vcs_history(theme: &str) {
+    let ws = shop_repo(theme);
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    command(&mut h, "vcs.history");
+    settle(&mut h);
+    shoot(&mut h, "guides/version-control/history", theme);
+}
+
+/// Line annotations (blame) on the library.
+fn vcs_blame(theme: &str) {
+    let ws = shop_repo(theme);
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    command(&mut h, "vcs.annotate");
+    settle(&mut h);
+    shoot(&mut h, "guides/version-control/blame", theme);
+}
+
+/// An uncommitted change opened as a diff.
+fn vcs_diff(theme: &str) {
+    let ws = shop_repo(theme);
+    let lib = ws.path("src/lib.rs");
+    std::fs::write(
+        &lib,
+        std::fs::read_to_string(&lib)
+            .unwrap()
+            .replace("net * 12 / 10", "net * 6 / 5"),
+    )
+    .unwrap();
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &lib);
+    h.state_mut().show_view("vcs");
+    wait_until(&mut h, "the change", |app| {
+        !app.ide
+            .vcs_changes("git", app.ide.workspace().unwrap().root())
+            .is_empty()
+    });
+    command(&mut h, "vcs.openChanges");
+    settle(&mut h);
+    shoot(&mut h, "guides/version-control/diff", theme);
+}
+
+/// The run configuration editor.
+fn run_configurations(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    command(&mut h, ids::EDIT_CONFIGURATIONS);
+    frames(&mut h, 3);
+    h.get_by_label("Add Configuration").click();
+    frames(&mut h, 3);
+    // Start from what the Rust module found: the shop binary.
+    h.get_by_label("From Your Projects").click();
+    frames(&mut h, 3);
+    h.get_all_by_label_contains("·  Launch")
+        .next()
+        .unwrap()
+        .click();
+    settle(&mut h);
+    shoot(&mut h, "guides/debugging/run-configurations", theme);
+}
+
+/// Local History after two saves.
+fn local_history(theme: &str) {
+    let ws = example(theme, "rust");
+    let lib = ws.path("src/lib.rs");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &lib);
+    // Local History is off for a new folder; switch it on as a user would.
+    command(&mut h, "view.toggleHistory");
+    frames(&mut h, 3);
+    h.get_by_label("Keep local copies for project").click();
+    frames(&mut h, 3);
+    open_file(&mut h, &lib);
+    for edit in ["// Prices in cents.", "// All prices in cents."] {
+        // The empty second line.
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Home);
+        h.key_press(Key::ArrowDown);
+        h.event(egui::Event::Text(format!("{edit}\n")));
+        frames(&mut h, 2);
+        command(&mut h, ids::SAVE);
+        frames(&mut h, 4);
+    }
+    settle(&mut h);
+    shoot(&mut h, "guides/local-history/local-history", theme);
+}
+
+/// A page of the Settings dialog, chosen by its category title.
+fn settings_page(theme: &str, category: &str, page: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    command(&mut h, ide_workbench::model::toolbar::SETTINGS);
+    frames(&mut h, 3);
+    h.get_by_label(category).click();
+    settle(&mut h);
+    shoot(&mut h, page, theme);
+}
+
+fn appearance(theme: &str) {
+    settings_page(theme, "Appearance", "guides/editor-appearance/appearance");
+}
+
+fn keyboard(theme: &str) {
+    settings_page(theme, "Keymap", "guides/keyboard/keymap");
+}
+
+/// The HTTP Requests window: a request from an `.http` file sent to a
+/// small loopback service, with its response.
+fn http_client(theme: &str) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 1024];
+        while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = stream.read(&mut buf).unwrap();
+            if n == 0 {
+                break;
+            }
+            got.extend_from_slice(&buf[..n]);
+        }
+        let body =
+            r#"{"items":[{"name":"tea","net":1250},{"name":"biscuits","net":2034}],"total":3940}"#;
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+    });
+    let ws = example(theme, "rust").file(
+        "api.http",
+        &format!(
+            "### Basket total\nGET http://127.0.0.1:{port}/basket/total\nAccept: application/json\n"
+        ),
+    );
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("api.http"));
+    h.state_mut().show_view("http");
+    wait_until(&mut h, "the file's requests", |app| {
+        app.http
+            .file
+            .as_ref()
+            .is_some_and(|(_, f)| f.requests.len() == 1)
+    });
+    frames(&mut h, 3);
+    h.get_by_label_contains("Preview Basket total").click();
+    frames(&mut h, 3);
+    h.get_by_label("Send").click();
+    wait_until(&mut h, "the response", |app| {
+        app.ide
+            .http_history()
+            .last()
+            .is_some_and(|e| e.state == ide_core::http_client::HttpState::Done)
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/http-client/response", theme);
+}
+
+/// A saved PostgreSQL execution plan inspected as an artifact.
+fn sql_plan(theme: &str) {
+    use ide_core::artifacts::DocumentView;
+    let ws = example(theme, "sql");
+    let plan =
+        ide_core::workspace::canonicalize(&ws.path("plans/recent-orders.plan.json")).unwrap();
+    let mut h = launch_trusted_sized(&ws, TALL);
+    h.state_mut().inspect_artifact_path(&plan);
+    let id = match h.state().shell.active_tab() {
+        Some(ide_workbench::model::shell::TabKey::Artifact(id)) => id,
+        other => panic!("the plan's tab is active: {other:?}"),
+    };
+    wait_until(&mut h, "the plan", |app| {
+        let page = app.artifact_tabs.pages.get(id);
+        let entry = app.ide.artifact(id);
+        matches!(
+            (page.and_then(|p| p.document.clone()), entry),
+            (Some(key), Some(e)) if matches!(e.document(&key), Some(DocumentView::Ready(_)))
+        )
+    });
+    settle(&mut h);
+    shoot(&mut h, "languages/sql/plan", theme);
+}
+
+/// Three carets made with Ctrl+Alt+Down, typing at once.
+fn multi_caret(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    wait_for_server(&mut h);
+    caret_on(&mut h, 2, "let");
+    h.key_press(Key::End);
+    for _ in 0..2 {
+        h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::ALT), Key::ArrowDown);
+    }
+    h.key_press(Key::End);
+    h.event(egui::Event::Text(" // in cents".into()));
+    settle(&mut h);
+    shoot(&mut h, "guides/editor/multi-caret", theme);
+}
+
+/// The bundled Rainbow Brackets and Rainbow Indents extensions, switched on.
+fn rainbow(theme: &str) {
+    let ws = example(theme, "rust").settings(&format!(
+        "theme = \"builtin.{theme}\"\nenabled_extensions = [\"sorite.rainbow-brackets\", \"sorite.rainbow-indents\"]\n"
+    ));
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    wait_for_server(&mut h);
+    caret_on(&mut h, 26, "assert_eq");
+    settle(&mut h);
+    shoot(&mut h, "guides/editor-appearance/rainbow", theme);
+}
+
+/// A merge conflict on the VAT line, in the merge editor.
+fn vcs_merge(theme: &str) {
+    let ws = shop_repo(theme);
+    let lib = ws.path("src/lib.rs");
+    let text = std::fs::read_to_string(&lib).unwrap();
+    git(&ws.root, &["switch", "-qc", "exact-vat"]);
+    std::fs::write(&lib, text.replace("net * 12 / 10", "net * 6 / 5")).unwrap();
+    git(&ws.root, &["commit", "-qam", "Write VAT as 6/5"]);
+    git(&ws.root, &["switch", "-q", "main"]);
+    std::fs::write(&lib, text.replace("net * 12 / 10", "(net * 12 + 5) / 10")).unwrap();
+    git(
+        &ws.root,
+        &["commit", "-qam", "Round VAT to the nearest cent"],
+    );
+    let out = git_output(&ws.root, &["merge", "-q", "exact-vat"]);
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("CONFLICT"),
+        "the merge conflicts: {out:?}"
+    );
+    let mut h = launch_trusted_sized(&ws, TALL);
+    h.state_mut().show_view("vcs");
+    wait_until(&mut h, "the conflict", |app| {
+        app.ide.vcs_repositories().iter().any(|r| r.changes >= 1)
+    });
+    open_file(&mut h, &lib);
+    command(&mut h, "vcs.merge");
+    wait_until(&mut h, "the merge to load", |app| {
+        app.merge_ready_blocks() == Some(1)
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/version-control/merge", theme);
+}
+
+/// The reference pages' data: every command and setting of the running
+/// application, as `docs/docs/reference/data/{commands,settings}.json`.
+/// Sorted and pretty-printed so a change shows as a small diff.
+fn reference(_theme: &str) {
+    use ide_core::extensions::{SettingScope, SettingValue};
+    use ide_core::settings_catalogue::{Editable, ScopeKind, SettingKind};
+    use ide_workbench::keys::Platform;
+    use ide_workbench::model::keymap::shortcut_label;
+    use serde_json::{Value, json};
+
+    let ws = example("dark", "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    frames(&mut h, 4);
+    let ide = &h.state().ide;
+
+    let keymap = ide.keymap();
+    let mut commands: Vec<Value> = ide
+        .commands()
+        .iter()
+        .map(|c| {
+            let other = shortcut_label(keymap, &c.id, Platform::Other);
+            let mac = shortcut_label(keymap, &c.id, Platform::Mac);
+            let when: Vec<&str> = c.meta.when.iter().map(|w| context_name(*w)).collect();
+            json!({
+                "id": c.id,
+                "title": c.title,
+                "category": c.meta.category,
+                "source": c.source.label(),
+                "shortcut": { "windowsLinux": other, "macos": mac },
+                "when": when,
+            })
+        })
+        .collect();
+    commands.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+
+    let mut settings: Vec<Value> = ide
+        .settings_catalogue()
+        .iter()
+        .filter(|d| !d.secret)
+        .map(|d| {
+            let (kind, values, min, max) = match &d.kind {
+                SettingKind::Bool => ("boolean", None, None, None),
+                SettingKind::Integer { min, max } => {
+                    ("integer", None, min.map(Value::from), max.map(Value::from))
+                }
+                SettingKind::Number { min, max } => {
+                    ("number", None, min.map(Value::from), max.map(Value::from))
+                }
+                SettingKind::Text { .. } => ("string", None, None, None),
+                SettingKind::Choice { values } => (
+                    "enum",
+                    Some(values.iter().map(|(v, _)| v.clone()).collect::<Vec<_>>()),
+                    None,
+                    None,
+                ),
+                SettingKind::List { values } => ("list", values.clone(), None, None),
+                SettingKind::Colour => ("colour", None, None, None),
+            };
+            let scopes: Vec<&str> = d
+                .scopes
+                .iter()
+                .map(|s| match s {
+                    ScopeKind::Application => "application",
+                    ScopeKind::Language => "language",
+                })
+                .collect();
+            json!({
+                "key": d.key,
+                "title": d.title,
+                "description": d.description,
+                "group": ide_workbench::model::settings::category_of(d.category).title(),
+                "type": kind,
+                "values": values,
+                "min": min,
+                "max": max,
+                "default": d.default,
+                "scopes": scopes,
+                "restartNeeded": d.restart_needed,
+                "readOnly": !matches!(d.editable, Editable::Yes),
+            })
+        })
+        .collect();
+    // Every bundled extension's settings, also of those off by default
+    // (the rainbow extensions): this is a fresh profile, so the state is
+    // the default one.
+    let mut seen = std::collections::BTreeSet::new();
+    let declared = ide
+        .extensions()
+        .records()
+        .iter()
+        .filter(|r| seen.insert(r.id.clone()))
+        .filter_map(|r| Some((r.id.as_str(), r.is_enabled(), r.manifest.as_ref()?)))
+        .flat_map(|(id, on, m)| {
+            m.contributes
+                .settings
+                .iter()
+                .map(move |s| (id, on, &m.contributes.setting_groups, s))
+        });
+    for (extension_id, enabled, groups, s) in declared {
+        let group = s
+            .group
+            .as_ref()
+            .and_then(|g| groups.iter().find(|x| &x.id == g))
+            .map(|g| g.title.clone());
+        let (kind, default, values) = match &s.value {
+            SettingValue::Bool { default } => ("boolean", json!(default), None),
+            SettingValue::Integer { default, .. } => ("integer", json!(default), None),
+            SettingValue::String { default, .. } => ("string", json!(default), None),
+            SettingValue::Enum {
+                default, values, ..
+            } => ("enum", json!(default), Some(values.clone())),
+            SettingValue::List { default, .. } => ("list", json!(default), None),
+            SettingValue::Colour { default, .. } => ("colour", json!(default), None),
+            SettingValue::ColourSequence { default, .. } => {
+                ("colourSequence", json!(default), None)
+            }
+        };
+        let mut scopes = vec!["user"];
+        for scope in [SettingScope::Workspace, SettingScope::Language] {
+            if s.allows(scope) {
+                scopes.push(if scope == SettingScope::Workspace {
+                    "workspace"
+                } else {
+                    "language"
+                });
+            }
+        }
+        settings.push(json!({
+            "key": format!("extensions.\"{extension_id}\".{}", s.id),
+            "extension": extension_id,
+            "extensionEnabledByDefault": enabled,
+            "title": s.title,
+            "description": s.description,
+            "group": group,
+            "type": kind,
+            "values": values,
+            "default": default,
+            "scopes": scopes,
+        }));
+    }
+    settings.sort_by(|a, b| a["key"].as_str().cmp(&b["key"].as_str()));
+
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/docs/reference/data");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (file, list) in [("commands.json", commands), ("settings.json", settings)] {
+        let text = serde_json::to_string_pretty(&strip_nulls(Value::Array(list))).unwrap();
+        std::fs::write(dir.join(file), text + "\n").unwrap();
+    }
+}
+
+fn context_name(c: ide_core::commands::CommandContext) -> &'static str {
+    use ide_core::commands::CommandContext as C;
+    match c {
+        C::Workspace => "workspace",
+        C::Trusted => "trusted",
+        C::Editor => "editor",
+        C::Selection => "selection",
+        C::ExplorerFile => "explorerFile",
+        C::ExplorerFolder => "explorerFolder",
+    }
+}
+
+/// Leaves out absent fields, so entries list only what applies.
+fn strip_nulls(v: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match v {
+        Value::Array(items) => Value::Array(items.into_iter().map(strip_nulls).collect()),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .filter(|(_, v)| !v.is_null())
+                .map(|(k, v)| (k, strip_nulls(v)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+type Scene = fn(&str);
+
+/// Light and dark, or dark only (the default theme).
+const BOTH: &[&str] = &["dark", "light"];
+const DARK: &[&str] = &["dark"];
+
+const SCENES: &[(&str, Scene, &[&str])] = &[
+    ("reference/data", reference, DARK),
+    ("guides/debugging/predictions", rust_prediction, DARK),
+    ("guides/version-control/merge", vcs_merge, DARK),
+    ("guides/editor/multi-caret", multi_caret, DARK),
+    ("guides/editor-appearance/rainbow", rainbow, BOTH),
+    ("languages/sql/plan", sql_plan, DARK),
+    ("guides/http-client/response", http_client, DARK),
+    ("guides/version-control/history", vcs_history, DARK),
+    ("guides/version-control/blame", vcs_blame, DARK),
+    ("guides/version-control/diff", vcs_diff, BOTH),
+    (
+        "guides/debugging/run-configurations",
+        run_configurations,
+        DARK,
+    ),
+    ("guides/local-history/local-history", local_history, DARK),
+    ("guides/editor-appearance/appearance", appearance, BOTH),
+    ("guides/keyboard/keymap", keyboard, DARK),
+    ("getting-started/running/trust", trust_prompt, DARK),
+    ("guides/editor/completion", rust_completion, BOTH),
+    ("guides/tasks/tasks", tasks_view, DARK),
+    ("guides/ai/no-provider", ai_no_provider, DARK),
+    (
+        "guides/notifications/notifications",
+        notifications_view,
+        DARK,
+    ),
+    (
+        "guides/profiling-and-resources/resources",
+        resources_view,
+        DARK,
+    ),
+    ("guides/dependencies/dependencies", dependencies_view, DARK),
+    ("languages/rust/editor", rust_editor, BOTH),
+    ("languages/csharp/editor", csharp_editor, DARK),
+    ("languages/python/editor", python_editor, DARK),
+    ("languages/java/editor", java_editor, DARK),
+    ("languages/javascript/editor", typescript_editor, DARK),
+    ("languages/cpp/editor", cpp_editor, DARK),
+    ("getting-started/running/welcome", welcome, BOTH),
+    ("languages/sql/problems", sql_problems, DARK),
+    ("languages/sql/completion", sql_completion, DARK),
+    (
+        "guides/search-and-problems/command-palette",
+        command_palette,
+        DARK,
+    ),
+    ("guides/editor/hover", rust_hover, BOTH),
+    ("guides/testing/test-results", rust_tests, DARK),
+    ("guides/debugging/stopped-debugger", rust_debug, DARK),
+    ("guides/version-control/changes", vcs_changes, DARK),
+    (
+        "guides/search-and-problems/find-in-files",
+        find_in_files,
+        DARK,
+    ),
+    ("guides/terminal/terminal", terminal, DARK),
+    ("guides/settings/settings-dialog", settings, DARK),
+    ("guides/extensions/extensions-view", extensions, DARK),
+];
+
+#[test]
+#[ignore = "writes the documentation's screenshots; run on demand"]
+fn docs_screenshots() {
+    for (name, scene, themes) in SCENES {
+        if !wanted(name) {
+            continue;
+        }
+        for theme in *themes {
+            scene(theme);
+        }
+    }
+}

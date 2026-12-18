@@ -28,9 +28,16 @@
 //!   does not exist;
 //! - `--semantic` advertises and answers completion, hover, signature help,
 //!   references, formatting, rename and code actions (see `semantic.rs`);
-//! - `--delay <method>=<ms>` (repeatable) answers that method after a delay;
+//! - `--delay <method>=<ms>` (repeatable) answers that method (a semantic
+//!   request or `workspace/executeCommand`) after a delay;
 //! - a document containing `PUBLISH_OTHER` also gets a warning published for
 //!   `other.rs` in the same folder, which the client never opened.
+//! - `workspace/executeCommand`: `fake.echo` answers its arguments;
+//!   `fake.fail` fails; `fake.startServer` starts its arguments as a child
+//!   process (a debug adapter server), waits for the loopback port it
+//!   prints and answers that port, as JDT LS does for its debugger (an
+//!   object as the first argument, `{token, host?}`, answers `{host, port,
+//!   authToken}` instead).
 //!
 //! It is not a general-purpose server and is never shipped to users.
 
@@ -50,6 +57,13 @@ static UNVERSIONED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // The arguments exactly as received, one per line (declared adapter
+    // tests check that nothing interpreted them).
+    if let Some(i) = args.iter().position(|a| a == "--record-args")
+        && let Some(path) = args.get(i + 1)
+    {
+        let _ = std::fs::write(path, args[1..].join("\n"));
+    }
     if args.iter().any(|a| a == "--sleeper") {
         loop {
             std::thread::sleep(std::time::Duration::from_secs(3600));
@@ -86,6 +100,10 @@ fn main() {
         .and_then(|v| v.parse::<u64>().ok())
         .map(std::time::Duration::from_millis);
     let semantic_enabled = args.iter().any(|a| a == "--semantic");
+    // `--indexing`: like a server still indexing, answer inlay hints, code
+    // lenses and semantic tokens with nothing until each has been asked
+    // once, then ask the client to refresh all three and answer normally.
+    let mut indexing: Option<Vec<&str>> = args.iter().any(|a| a == "--indexing").then(Vec::new);
     let delays: HashMap<String, std::time::Duration> = args
         .windows(2)
         .filter(|w| w[0] == "--delay")
@@ -139,6 +157,38 @@ fn main() {
                             "serverInfo": { "name": "ide-fake-lsp" }
                         })
                     }
+                    "workspace/executeCommand" => {
+                        if let Some(delay) = delays.get("workspace/executeCommand") {
+                            std::thread::sleep(*delay);
+                        }
+                        let params = &request.params;
+                        let arguments = params["arguments"].as_array().cloned().unwrap_or_default();
+                        match params["command"].as_str().unwrap_or_default() {
+                            "fake.echo" => Value::Array(arguments),
+                            "fake.startServer" => match start_server(&arguments) {
+                                // An object first: answer as java-debug
+                                // after 0.53.1 does, with its token.
+                                Some(port) => match arguments.first().filter(|a| a.is_object()) {
+                                    Some(options) => json!({
+                                        "host": options.get("host").cloned().unwrap_or(json!("127.0.0.1")),
+                                        "port": port,
+                                        "authToken": options["token"],
+                                    }),
+                                    None => json!(port),
+                                },
+                                None => Value::Null,
+                            },
+                            other => {
+                                let response = Response::new_err(
+                                    request.id,
+                                    lsp_server::ErrorCode::InvalidParams as i32,
+                                    format!("command {other} failed"),
+                                );
+                                let _ = Message::Response(response).write(&mut stdout);
+                                continue;
+                            }
+                        }
+                    }
                     "shutdown" if ignore_shutdown => continue,
                     "shutdown" => Value::Null,
                     "textDocument/definition" if never_answer_definition => continue,
@@ -147,6 +197,41 @@ fn main() {
                             std::thread::sleep(delay);
                         }
                         definition(&documents, &request.params)
+                    }
+                    method
+                        if semantic_enabled
+                            && let Some(waiting) = indexing.as_mut()
+                            && let Some(empty) = match method {
+                                "textDocument/inlayHint" => Some(Value::Null),
+                                "textDocument/codeLens" => Some(json!([])),
+                                "textDocument/semanticTokens/full" => Some(json!({ "data": [] })),
+                                _ => None,
+                            } =>
+                    {
+                        if !waiting.contains(&method) {
+                            waiting.push(match method {
+                                "textDocument/inlayHint" => "textDocument/inlayHint",
+                                "textDocument/codeLens" => "textDocument/codeLens",
+                                _ => "textDocument/semanticTokens/full",
+                            });
+                        }
+                        let _ = Message::Response(Response::new_ok(request.id, empty))
+                            .write(&mut stdout);
+                        if waiting.len() == 3 {
+                            indexing = None;
+                            for (i, kind) in ["inlayHint", "codeLens", "semanticTokens"]
+                                .iter()
+                                .enumerate()
+                            {
+                                let _ = Message::Request(lsp_server::Request::new(
+                                    format!("refresh-{i}").into(),
+                                    format!("workspace/{kind}/refresh"),
+                                    Value::Null,
+                                ))
+                                .write(&mut stdout);
+                            }
+                        }
+                        continue;
                     }
                     method
                         if semantic_enabled
@@ -384,6 +469,30 @@ fn publish(stdout: &mut io::Stdout, documents: &HashMap<String, Open>, uri: &str
         })
         .collect();
     let mut diagnostics = diagnostics;
+    // A linter's warning with a numeric code (inspection settings tests).
+    for (byte, _) in text.match_indices("LINT") {
+        let start = doc.char_to_utf16(doc.byte_to_char(byte));
+        let end = doc.char_to_utf16(doc.byte_to_char(byte) + 4);
+        diagnostics.push(json!({
+            "range": {
+                "start": { "line": start.line, "character": start.character },
+                "end": { "line": end.line, "character": end.character },
+            },
+            "severity": 2,
+            "source": "fake-lint",
+            "code": 42,
+            "message": "lint warning",
+        }));
+    }
+    if text.contains("LOG_NOW") {
+        // Output channel tests: one log line and one stderr line.
+        let _ = Message::Notification(Notification::new(
+            "window/logMessage".into(),
+            json!({ "type": 2, "message": "fake log line" }),
+        ))
+        .write(stdout);
+        eprintln!("fake stderr line");
+    }
     if text.contains("BAD_RANGE") {
         diagnostics.push(json!({
             "range": {
@@ -456,4 +565,36 @@ fn definition(documents: &HashMap<String, Open>, params: &Value) -> Value {
         }
     }
     Value::Null
+}
+
+/// Start a server process (`arguments`: program, then its arguments) and
+/// the loopback port it announces. The process lives as long as this one.
+fn start_server(arguments: &[Value]) -> Option<u16> {
+    use std::io::BufRead;
+    let words: Vec<&str> = arguments.iter().filter_map(Value::as_str).collect();
+    let (program, rest) = words.split_first()?;
+    let mut child = std::process::Command::new(program)
+        .args(rest)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .ok()?;
+    let mut out = BufReader::new(child.stdout.take()?);
+    let mut port = None;
+    for _ in 0..50 {
+        let mut line = String::new();
+        if out.read_line(&mut line).ok()? == 0 {
+            break;
+        }
+        if let Some(at) = line.find("127.0.0.1:") {
+            port = line[at + 10..].trim().parse().ok();
+            break;
+        }
+    }
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut out, &mut std::io::sink());
+    });
+    // Left running; it ends with this process's tree.
+    std::mem::forget(child);
+    port
 }

@@ -18,11 +18,21 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use ide_process::framing::FrameLimits;
-use ide_process::{Owner, Supervisor};
+use ide_process::framing::{FrameError, FrameLimits};
+use ide_process::{Decision, ExecutionTarget, Owner, ServicePolicy, Stop, Supervision, Supervisor};
 use serde_json::{Value, json};
 
-use crate::connection::{AdapterCommand, Connection, ConnectionError, Incoming, Waker};
+use crate::breakpoints::{
+    BreakpointOptions, DataAccess, DataBreakpoint, FunctionBreakpoint, FunctionBreakpointStatus,
+    InitialBreakpoints, MAX_DATA_BREAKPOINTS, MAX_FUNCTION_BREAKPOINTS, SourceBreakpoint,
+};
+
+use crate::native::{
+    DisassemblyState, DisassemblyView, Instruction, InstructionStep, MAX_INSTRUCTIONS,
+    MAX_MEMORY_READ, MemoryState, MemoryView, decode_base64,
+};
+
+use crate::connection::{AdapterCommand, Connection, ConnectionError, Incoming, Transport, Waker};
 use crate::protocol::Message;
 
 /// Finite limits for one session. Tests inject tiny ones.
@@ -49,6 +59,14 @@ pub struct Limits {
     pub max_breakpoints_per_source: usize,
     pub console_lines: usize,
     pub console_line_bytes: usize,
+    /// Console expressions waiting for an answer at once.
+    pub max_console_evaluations: usize,
+    /// Loaded sources kept (the adapter's list and `loadedSource` events).
+    pub max_loaded_sources: usize,
+    /// Sources fetched by reference (generated or decompiled code) kept at
+    /// once, and bytes kept of each.
+    pub max_sources: usize,
+    pub max_source_bytes: usize,
     /// Between asking politely and killing the adapter's process tree.
     pub stop_grace: Duration,
 }
@@ -73,12 +91,17 @@ impl Default for Limits {
             max_breakpoints_per_source: 256,
             console_lines: 2_000,
             console_line_bytes: 4_096,
+            max_console_evaluations: 8,
+            max_loaded_sources: 5_000,
+            max_sources: 16,
+            max_source_bytes: 4 * 1024 * 1024,
             stop_grace: Duration::from_secs(3),
         }
     }
 }
 
-/// `launch` starts the program; `attach` is refused by the host for now.
+/// `launch` starts the program; `attach` connects to a running one, which
+/// stopping detaches from rather than ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RequestKind {
     Launch,
@@ -94,7 +117,99 @@ pub struct LaunchSpec {
     pub request: RequestKind,
     /// The adapter-specific `launch`/`attach` arguments.
     pub arguments: Value,
+    /// Where the adapter runs (PF-011); only `Local` starts.
+    pub target: ExecutionTarget,
+    /// How the adapter is reached.
+    pub transport: Transport,
 }
+
+/// An adapter's `startDebugging` request: run part of the program (a
+/// worker, a child process, the real target behind a launcher) in a new
+/// session joined to the same adapter server. The owner starts it, or
+/// refuses, and answers with [`Session::answer_child`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChildRequest {
+    pub seq: i64,
+    pub request: RequestKind,
+    /// The new session's `launch`/`attach` arguments, as the adapter gave
+    /// them.
+    pub configuration: Value,
+}
+
+/// A child session may only join a target its adapter already started
+/// for the parent: its configuration names the debugger `type` (the
+/// parent's), a display `name`, the `request`, and the adapter's own
+/// correlation keys (`__` names, such as js-debug's `__pendingTargetId`,
+/// short scalar values). Anything that would choose a target or how it
+/// runs (a program, a process id, a port, a host, arguments, variables, a
+/// folder) is refused: a child never widens what the person started, and
+/// attaching to another process goes through the person's attach, never
+/// an adapter's request.
+pub fn check_child_configuration(
+    parent: &Value,
+    request: RequestKind,
+    configuration: &Value,
+) -> Result<(), String> {
+    let object = configuration
+        .as_object()
+        .ok_or("`configuration` must be an object")?;
+    let mut correlated = false;
+    for (key, value) in object {
+        match key.as_str() {
+            "type" => {
+                let kind = value.as_str().ok_or("`type` must be text")?;
+                if let Some(parent) = parent.get("type").and_then(Value::as_str)
+                    && parent != kind
+                {
+                    return Err(format!(
+                        "a child of a `{parent}` session cannot be a `{kind}` session"
+                    ));
+                }
+            }
+            "name" => {
+                if value.as_str().is_none_or(|n| n.len() > 1024) {
+                    return Err("`name` must be short text".into());
+                }
+            }
+            "request" => {
+                let wanted = match request {
+                    RequestKind::Launch => "launch",
+                    RequestKind::Attach => "attach",
+                };
+                if value.as_str() != Some(wanted) {
+                    return Err("the configuration's `request` differs from the request".into());
+                }
+            }
+            private if private.starts_with("__") => {
+                let short = match value {
+                    Value::String(text) => text.len() <= 256,
+                    Value::Number(_) | Value::Bool(_) => true,
+                    _ => false,
+                };
+                if !short {
+                    return Err(format!("`{private}` must be a short value"));
+                }
+                correlated = true;
+            }
+            other => {
+                return Err(format!(
+                    "the adapter asked for a child session with its own `{other}`; a child may only join a target the adapter already started"
+                ));
+            }
+        }
+    }
+    if !correlated {
+        return Err(
+            "the adapter asked for a child session without naming a target it started".into(),
+        );
+    }
+    Ok(())
+}
+
+/// Child requests waiting for the owner, at most; more are refused.
+const MAX_CHILD_REQUESTS: usize = 4;
+/// Size of a child's configuration, at most.
+const MAX_CHILD_CONFIGURATION: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionState {
@@ -141,6 +256,15 @@ pub struct Capabilities {
     /// Exception filters, with whether each is on by default.
     pub exception_filters: Vec<(String, String, bool)>,
     pub delayed_stack_trace_loading: bool,
+    pub conditional_breakpoints: bool,
+    pub hit_conditional_breakpoints: bool,
+    pub log_points: bool,
+    pub function_breakpoints: bool,
+    pub data_breakpoints: bool,
+    pub loaded_sources: bool,
+    pub read_memory: bool,
+    pub disassemble: bool,
+    pub stepping_granularity: bool,
 }
 
 impl Capabilities {
@@ -152,6 +276,15 @@ impl Capabilities {
             exception_info: flag("supportsExceptionInfoRequest"),
             evaluate_for_hovers: flag("supportsEvaluateForHovers"),
             delayed_stack_trace_loading: flag("supportsDelayedStackTraceLoading"),
+            conditional_breakpoints: flag("supportsConditionalBreakpoints"),
+            hit_conditional_breakpoints: flag("supportsHitConditionalBreakpoints"),
+            log_points: flag("supportsLogPoints"),
+            function_breakpoints: flag("supportsFunctionBreakpoints"),
+            data_breakpoints: flag("supportsDataBreakpoints"),
+            loaded_sources: flag("supportsLoadedSourcesRequest"),
+            read_memory: flag("supportsReadMemoryRequest"),
+            disassemble: flag("supportsDisassembleRequest"),
+            stepping_granularity: flag("supportsSteppingGranularity"),
             exception_filters: body
                 .get("exceptionBreakpointFilters")
                 .and_then(Value::as_array)
@@ -179,12 +312,27 @@ impl Capabilities {
 pub struct Breakpoint {
     /// The line asked for (1-based).
     pub line: u32,
+    /// Its condition, hit count and log message.
+    pub options: BreakpointOptions,
     /// The adapter's id, for later `breakpoint` events.
     pub id: Option<i64>,
     pub verified: bool,
     /// Where the adapter actually put it, if elsewhere.
     pub actual_line: Option<u32>,
     pub message: Option<String>,
+}
+
+impl Breakpoint {
+    pub(crate) fn new(spec: &SourceBreakpoint) -> Self {
+        Self {
+            line: spec.line,
+            options: spec.options.clone(),
+            id: None,
+            verified: false,
+            actual_line: None,
+            message: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,6 +350,18 @@ pub struct StopInfo {
     pub all_threads: bool,
 }
 
+/// How the adapter asks for a frame to be shown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FrameHint {
+    #[default]
+    Normal,
+    /// Not a frame: a boundary such as an `await` between an async
+    /// function and what scheduled it. It cannot be selected.
+    Label,
+    /// Library or runtime code, shown dimmed.
+    Subtle,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
     pub id: i64,
@@ -209,8 +369,46 @@ pub struct Frame {
     pub path: Option<PathBuf>,
     /// Source name when there is no path (for example generated code).
     pub source_name: Option<String>,
+    /// The adapter serves this frame's source itself
+    /// ([`Session::load_source`]); for code with no file on disk.
+    pub source_reference: Option<i64>,
     pub line: u32,
     pub column: u32,
+    pub hint: FrameHint,
+    /// Memory reference of the frame's current instruction, for
+    /// [`Session::disassemble`] (native code).
+    pub instruction_pointer: Option<String>,
+}
+
+/// A source the debuggee has loaded (a script, a module).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedSource {
+    pub name: String,
+    pub path: Option<PathBuf>,
+    /// Served by the adapter ([`Session::load_source`]) when there is no
+    /// file.
+    pub reference: Option<i64>,
+}
+
+/// The text of a source served by the adapter. Read-only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceText {
+    Loading,
+    Loaded {
+        text: String,
+        /// Longer than [`Limits::max_source_bytes`]; the rest is not kept.
+        truncated: bool,
+    },
+    Failed(String),
+}
+
+/// The debuggee, as the adapter's `process` event describes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessInfo {
+    pub name: String,
+    pub pid: Option<u32>,
+    /// `launch`, `attach` or `attachForSuspendedLaunch`.
+    pub start_method: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -219,6 +417,8 @@ pub struct Scope {
     pub reference: i64,
     /// Fetching it may be slow; never fetched automatically.
     pub expensive: bool,
+    /// The adapter marks it as the processor's registers.
+    pub registers: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -230,6 +430,8 @@ pub struct Variable {
     pub reference: i64,
     /// The adapter marks it lazy: showing it would run code (a getter).
     pub lazy: bool,
+    /// Where it lives, for [`Session::read_memory`] (native code).
+    pub memory_reference: Option<String>,
 }
 
 /// Children of one expanded node.
@@ -273,8 +475,14 @@ pub struct Watch {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsoleLine {
+    /// The adapter's output category (`console`, `stdout`, `stderr`,
+    /// `important`), or for an expression typed in the console `input`
+    /// (what was typed), `result` and `error`.
     pub category: String,
     pub text: String,
+    /// A `result` with children: expand it with [`Session::expand`] while
+    /// the stop it was evaluated in lasts; 0 otherwise.
+    pub reference: i64,
 }
 
 /// Where an observed value came from.
@@ -327,6 +535,8 @@ pub enum SessionEvent {
     },
     Ended,
     Failed(String),
+    /// The adapter asked for a child session ([`Session::take_child_requests`]).
+    ChildRequested,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -334,6 +544,9 @@ enum Pending {
     Initialize,
     Start,
     SetBreakpoints { path: PathBuf, lines: Vec<u32> },
+    SetFunctionBreakpoints { names: Vec<String> },
+    DataBreakpointInfo { name: String, access: DataAccess },
+    SetDataBreakpoints { count: usize },
     SetExceptionBreakpoints,
     ConfigurationDone,
     Threads,
@@ -341,6 +554,11 @@ enum Pending {
     Scopes { suspend: u64, frame: i64 },
     Variables { suspend: u64, reference: i64 },
     Evaluate { suspend: u64, watch: u64 },
+    ConsoleEvaluate { suspend: u64 },
+    LoadedSources,
+    Source { reference: i64 },
+    ReadMemory { suspend: u64 },
+    Disassemble { suspend: u64 },
     ExceptionInfo { suspend: u64 },
     Resume,
     Pause,
@@ -358,6 +576,10 @@ struct Outstanding {
 #[derive(Debug)]
 pub struct Session {
     connection: Connection,
+    /// The shared supervised-service policy ([`ServicePolicy::DEBUG_ADAPTER`]):
+    /// an adapter is never restarted behind the person's back.
+    supervision: Supervision,
+    target: ExecutionTarget,
     limits: Limits,
     request: RequestKind,
     arguments: Value,
@@ -374,7 +596,13 @@ pub struct Session {
     disconnect_at: Option<Instant>,
     suspend: u64,
     breakpoints: BTreeMap<PathBuf, Vec<Breakpoint>>,
+    functions: Vec<FunctionBreakpointStatus>,
+    data: Vec<DataBreakpoint>,
+    /// Exception filters turned on; `None` for the adapter's defaults.
+    exception_filters: Option<Vec<String>>,
     threads: Vec<Thread>,
+    /// The thread chosen to inspect, when not the one that stopped.
+    selected_thread: Option<i64>,
     stop: Option<StopInfo>,
     frames: Vec<Frame>,
     total_frames: Option<usize>,
@@ -388,9 +616,26 @@ pub struct Session {
     next_watch: u64,
     console: VecDeque<ConsoleLine>,
     console_dropped: u64,
+    loaded_sources: Vec<LoadedSource>,
+    loaded_sources_dropped: u64,
+    /// Sources served by the adapter, oldest first.
+    sources: VecDeque<(i64, SourceText)>,
+    process: Option<ProcessInfo>,
+    /// The last memory read and disassembly, of this stop only.
+    memory: Option<MemoryView>,
+    disassembly: Option<DisassemblyView>,
+    /// Values masked as `******` in console output (secrets the debuggee
+    /// was given), longest first.
+    masked: Vec<String>,
     exit_code: Option<i64>,
     debuggee_pid: Option<u32>,
     refused_reverse: Vec<String>,
+    child_requests: Vec<ChildRequest>,
+    /// A deferred session not yet given its port: nothing can time out
+    /// (the owner bounds the wait).
+    waiting_for_port: bool,
+    /// Moves whenever `poll` handled something (PF-004).
+    version: u64,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -410,6 +655,33 @@ fn u(value: &Value, name: &str) -> Option<u32> {
         .get(name)
         .and_then(Value::as_u64)
         .and_then(|n| u32::try_from(n).ok())
+}
+
+fn parse_source(source: &Value) -> Option<LoadedSource> {
+    let path = source
+        .get("path")
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute());
+    let reference = source
+        .get("sourceReference")
+        .and_then(Value::as_i64)
+        .filter(|&r| r > 0);
+    if path.is_none() && reference.is_none() {
+        return None;
+    }
+    let name = s(source, "name")
+        .or_else(|| {
+            path.as_ref()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+        })
+        .unwrap_or_default();
+    Some(LoadedSource {
+        name: truncate(name, 500),
+        path,
+        reference,
+    })
 }
 
 fn truncate(mut text: String, limit: usize) -> String {
@@ -433,18 +705,24 @@ impl Session {
         supervisor: &Supervisor,
         limits: Limits,
         waker: Option<Waker>,
-        breakpoints: &BTreeMap<PathBuf, Vec<u32>>,
+        breakpoints: &InitialBreakpoints,
     ) -> Result<Self, SessionError> {
         let connection = Connection::spawn(
             &spec.adapter,
+            spec.transport,
+            &spec.target,
             owner,
             supervisor,
             limits.frame,
             limits.queue,
             waker,
         )?;
+        let mut supervision = Supervision::new();
+        supervision.started(Instant::now());
         let mut session = Self {
             connection,
+            supervision,
+            target: spec.target.clone(),
             request: spec.request,
             arguments: spec.arguments.clone(),
             state: SessionState::Launching,
@@ -458,26 +736,35 @@ impl Session {
             disconnect_at: None,
             suspend: 0,
             breakpoints: breakpoints
+                .sources
                 .iter()
-                .map(|(path, lines)| {
+                .map(|(path, specs)| {
                     (
                         path.clone(),
-                        lines
+                        specs
                             .iter()
                             .take(limits.max_breakpoints_per_source)
-                            .map(|&line| Breakpoint {
-                                line,
-                                id: None,
-                                verified: false,
-                                actual_line: None,
-                                message: None,
-                            })
+                            .map(Breakpoint::new)
                             .collect(),
                     )
                 })
                 .collect(),
+            functions: breakpoints
+                .functions
+                .iter()
+                .take(MAX_FUNCTION_BREAKPOINTS)
+                .map(|f| FunctionBreakpointStatus {
+                    breakpoint: f.clone(),
+                    id: None,
+                    verified: false,
+                    message: None,
+                })
+                .collect(),
+            data: Vec::new(),
+            exception_filters: breakpoints.exception_filters.clone(),
             limits,
             threads: Vec::new(),
+            selected_thread: None,
             stop: None,
             frames: Vec::new(),
             total_frames: None,
@@ -490,12 +777,22 @@ impl Session {
             next_watch: 1,
             console: VecDeque::new(),
             console_dropped: 0,
+            loaded_sources: Vec::new(),
+            loaded_sources_dropped: 0,
+            sources: VecDeque::new(),
+            process: None,
+            memory: None,
+            disassembly: None,
+            masked: Vec::new(),
             exit_code: None,
             debuggee_pid: None,
             refused_reverse: Vec::new(),
+            child_requests: Vec::new(),
+            waiting_for_port: spec.transport == Transport::Deferred,
+            version: 0,
         };
         let arguments = json!({
-            "clientID": "axiom",
+            "clientID": "sorite",
             "clientName": "Sorite",
             "adapterID": spec.adapter_id,
             "locale": "en",
@@ -505,7 +802,8 @@ impl Session {
             "supportsVariableType": true,
             "supportsVariablePaging": false,
             "supportsRunInTerminalRequest": false,
-            "supportsStartDebuggingRequest": false,
+            // Child sessions join server adapters only.
+            "supportsStartDebuggingRequest": spec.transport != Transport::Stdio,
             "supportsMemoryReferences": false,
             "supportsProgressReporting": false,
             "supportsInvalidatedEvent": false,
@@ -586,6 +884,14 @@ impl Session {
     pub fn refused_requests(&self) -> &[String] {
         &self.refused_reverse
     }
+    /// Moves whenever [`Session::poll`] handled a message, a request
+    /// expired or the state changed: what the debugger view shows may
+    /// differ. Calls that change the session directly are the caller's to
+    /// report.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
     pub fn pending_requests(&self) -> usize {
         self.pending.len()
     }
@@ -643,9 +949,8 @@ impl Session {
     }
 
     fn current_thread(&self) -> Option<i64> {
-        self.stop
-            .as_ref()
-            .and_then(|s| s.thread)
+        self.selected_thread
+            .or_else(|| self.stop.as_ref().and_then(|s| s.thread))
             .or_else(|| self.threads.first().map(|t| t.id))
     }
 
@@ -660,6 +965,11 @@ impl Session {
                 | Pending::Scopes { .. }
                 | Pending::Variables { .. }
                 | Pending::Evaluate { .. }
+                | Pending::ConsoleEvaluate { .. }
+                | Pending::LoadedSources
+                | Pending::Source { .. }
+                | Pending::ReadMemory { .. }
+                | Pending::Disassemble { .. }
                 | Pending::Threads
                 | Pending::ExceptionInfo { .. }
         );
@@ -702,24 +1012,33 @@ impl Session {
 
     /// Replace the breakpoints of one source (1-based lines).
     pub fn set_breakpoints(&mut self, path: &Path, lines: &[u32]) -> Result<(), SessionError> {
-        let mut lines: Vec<u32> = lines.to_vec();
-        lines.sort_unstable();
-        lines.dedup();
-        lines.truncate(self.limits.max_breakpoints_per_source);
-        let entries: Vec<Breakpoint> = lines
+        let specs: Vec<SourceBreakpoint> = lines.iter().map(|&l| SourceBreakpoint::at(l)).collect();
+        self.set_source_breakpoints(path, &specs)
+    }
+
+    /// Replace the breakpoints of one source, with their options. Options
+    /// the adapter cannot take leave that breakpoint unset, with a message.
+    pub fn set_source_breakpoints(
+        &mut self,
+        path: &Path,
+        specs: &[SourceBreakpoint],
+    ) -> Result<(), SessionError> {
+        let mut specs: Vec<SourceBreakpoint> = specs.to_vec();
+        specs.sort_by_key(|s| s.line);
+        specs.dedup_by_key(|s| s.line);
+        specs.truncate(self.limits.max_breakpoints_per_source);
+        let entries: Vec<Breakpoint> = specs
             .iter()
-            .map(|&line| {
-                // Keep what the adapter said about lines that stay.
+            .map(|spec| {
+                // Keep what the adapter said about breakpoints that stay.
                 self.breakpoints
                     .get(path)
-                    .and_then(|old| old.iter().find(|b| b.line == line).cloned())
-                    .unwrap_or(Breakpoint {
-                        line,
-                        id: None,
-                        verified: false,
-                        actual_line: None,
-                        message: None,
+                    .and_then(|old| {
+                        old.iter()
+                            .find(|b| b.line == spec.line && b.options == spec.options)
+                            .cloned()
                     })
+                    .unwrap_or_else(|| Breakpoint::new(spec))
             })
             .collect();
         if entries.is_empty() {
@@ -727,25 +1046,235 @@ impl Session {
         } else {
             self.breakpoints.insert(path.to_owned(), entries);
         }
-        if self.initialized && self.state.is_live() && self.state != SessionState::Terminating {
-            self.send_breakpoints(path.to_owned(), lines)?;
+        if self.can_configure() {
+            self.send_breakpoints(path.to_owned())?;
         }
         Ok(())
     }
 
-    fn send_breakpoints(&mut self, path: PathBuf, lines: Vec<u32>) -> Result<(), SessionError> {
+    fn can_configure(&self) -> bool {
+        self.initialized && self.state.is_live() && self.state != SessionState::Terminating
+    }
+
+    /// Send one source's breakpoints: those the adapter can take.
+    fn send_breakpoints(&mut self, path: PathBuf) -> Result<(), SessionError> {
+        let capabilities = self.capabilities.clone();
+        let entries = self.breakpoints.entry(path.clone()).or_default();
+        let mut sent = Vec::new();
+        for entry in entries.iter_mut() {
+            match crate::breakpoints::unsupported(&capabilities, &entry.options) {
+                Some(why) => {
+                    entry.verified = false;
+                    entry.id = None;
+                    entry.message = Some(why);
+                }
+                None => sent.push(SourceBreakpoint {
+                    line: entry.line,
+                    options: entry.options.clone(),
+                }),
+            }
+        }
+        if entries.is_empty() {
+            self.breakpoints.remove(&path);
+        }
         let arguments = json!({
             "source": {
                 "path": path.to_string_lossy(),
                 "name": path.file_name().map(|n| n.to_string_lossy().into_owned()),
             },
-            "breakpoints": lines.iter().map(|l| json!({ "line": l })).collect::<Vec<_>>(),
+            "breakpoints": sent.iter().map(SourceBreakpoint::to_dap).collect::<Vec<_>>(),
             "sourceModified": false,
         });
+        let lines = sent.iter().map(|s| s.line).collect();
         self.send(
             "setBreakpoints",
             arguments,
             Pending::SetBreakpoints { path, lines },
+        )
+    }
+
+    // ---- function, data and exception breakpoints ------------------------
+
+    pub fn function_breakpoints(&self) -> &[FunctionBreakpointStatus] {
+        &self.functions
+    }
+
+    /// Replace the function breakpoints. Refused when the adapter has none.
+    pub fn set_function_breakpoints(
+        &mut self,
+        breakpoints: &[FunctionBreakpoint],
+    ) -> Result<(), SessionError> {
+        if self.initialized && !self.capabilities.function_breakpoints {
+            return Err(SessionError::Invalid(
+                "this debugger does not support function breakpoints".into(),
+            ));
+        }
+        if breakpoints.len() > MAX_FUNCTION_BREAKPOINTS {
+            return Err(SessionError::Invalid(format!(
+                "at most {MAX_FUNCTION_BREAKPOINTS} function breakpoints"
+            )));
+        }
+        for b in breakpoints {
+            b.check().map_err(SessionError::Invalid)?;
+        }
+        self.functions = breakpoints
+            .iter()
+            .map(|b| {
+                self.functions
+                    .iter()
+                    .find(|old| &old.breakpoint == b)
+                    .cloned()
+                    .unwrap_or(FunctionBreakpointStatus {
+                        breakpoint: b.clone(),
+                        id: None,
+                        verified: false,
+                        message: None,
+                    })
+            })
+            .collect();
+        if self.can_configure() {
+            self.send_function_breakpoints()?;
+        }
+        Ok(())
+    }
+
+    fn send_function_breakpoints(&mut self) -> Result<(), SessionError> {
+        if !self.capabilities.function_breakpoints {
+            for f in &mut self.functions {
+                f.verified = false;
+                f.message = Some("this debugger does not support function breakpoints".into());
+            }
+            return Ok(());
+        }
+        let entries: Vec<Value> = self
+            .functions
+            .iter()
+            .map(|f| f.breakpoint.to_dap(&self.capabilities))
+            .collect();
+        let names = self
+            .functions
+            .iter()
+            .map(|f| f.breakpoint.name.clone())
+            .collect();
+        self.send(
+            "setFunctionBreakpoints",
+            json!({ "breakpoints": entries }),
+            Pending::SetFunctionBreakpoints { names },
+        )
+    }
+
+    pub fn data_breakpoints(&self) -> &[DataBreakpoint] {
+        &self.data
+    }
+
+    /// Watch a variable (by its container's reference and its name) for
+    /// `access`. The adapter is asked whether it can, then the whole set is
+    /// sent; see [`Self::data_breakpoints`] for the outcome.
+    pub fn add_data_breakpoint(
+        &mut self,
+        container: i64,
+        name: &str,
+        access: DataAccess,
+    ) -> Result<(), SessionError> {
+        if !self.capabilities.data_breakpoints {
+            return Err(SessionError::Invalid(
+                "this debugger does not support data breakpoints".into(),
+            ));
+        }
+        if self.data.len() >= MAX_DATA_BREAKPOINTS {
+            return Err(SessionError::Invalid(format!(
+                "at most {MAX_DATA_BREAKPOINTS} data breakpoints"
+            )));
+        }
+        if !self.can_configure() {
+            return Err(SessionError::Invalid("the session is not running".into()));
+        }
+        self.send(
+            "dataBreakpointInfo",
+            json!({ "variablesReference": container, "name": name }),
+            Pending::DataBreakpointInfo {
+                name: name.to_owned(),
+                access,
+            },
+        )
+    }
+
+    pub fn remove_data_breakpoint(&mut self, index: usize) -> Result<(), SessionError> {
+        if index >= self.data.len() {
+            return Err(SessionError::Invalid("no such data breakpoint".into()));
+        }
+        self.data.remove(index);
+        if self.can_configure() {
+            self.send_data_breakpoints()?;
+        }
+        Ok(())
+    }
+
+    fn send_data_breakpoints(&mut self) -> Result<(), SessionError> {
+        let entries: Vec<Value> = self
+            .data
+            .iter()
+            .filter_map(|d| {
+                Some(json!({ "dataId": d.data_id.as_ref()?, "accessType": d.access.as_dap() }))
+            })
+            .collect();
+        let count = entries.len();
+        self.send(
+            "setDataBreakpoints",
+            json!({ "breakpoints": entries }),
+            Pending::SetDataBreakpoints { count },
+        )
+    }
+
+    /// Exception filters turned on, and whether each is the adapter's own
+    /// default: `(filter, label, on)`.
+    pub fn exception_filters(&self) -> Vec<(String, String, bool)> {
+        self.capabilities
+            .exception_filters
+            .iter()
+            .map(|(filter, label, default)| {
+                let on = match &self.exception_filters {
+                    Some(chosen) => chosen.contains(filter),
+                    None => *default,
+                };
+                (filter.clone(), label.clone(), on)
+            })
+            .collect()
+    }
+
+    /// Choose the exception filters (unknown ones are refused).
+    pub fn set_exception_filters(&mut self, filters: &[String]) -> Result<(), SessionError> {
+        if self.initialized
+            && let Some(unknown) = filters.iter().find(|f| {
+                !self
+                    .capabilities
+                    .exception_filters
+                    .iter()
+                    .any(|(id, _, _)| id == *f)
+            })
+        {
+            return Err(SessionError::Invalid(format!(
+                "this debugger has no exception filter `{unknown}`"
+            )));
+        }
+        self.exception_filters = Some(filters.to_vec());
+        if self.can_configure() {
+            self.send_exception_filters()?;
+        }
+        Ok(())
+    }
+
+    fn send_exception_filters(&mut self) -> Result<(), SessionError> {
+        let filters: Vec<String> = self
+            .exception_filters()
+            .into_iter()
+            .filter(|(_, _, on)| *on)
+            .map(|(f, _, _)| f)
+            .collect();
+        self.send(
+            "setExceptionBreakpoints",
+            json!({ "filters": filters }),
+            Pending::SetExceptionBreakpoints,
         )
     }
 
@@ -781,8 +1310,14 @@ impl Session {
     /// Show another frame of the stopped thread.
     pub fn select_frame(&mut self, frame: i64) -> Result<Vec<SessionEvent>, SessionError> {
         self.require_stopped()?;
-        if !self.frames.iter().any(|f| f.id == frame) {
-            return Err(SessionError::Invalid("that frame is gone".into()));
+        match self.frames.iter().find(|f| f.id == frame) {
+            None => return Err(SessionError::Invalid("that frame is gone".into())),
+            Some(f) if f.hint == FrameHint::Label => {
+                return Err(SessionError::Invalid(
+                    "that line marks an async boundary; it is not a frame".into(),
+                ));
+            }
+            Some(_) => {}
         }
         if self.selected_frame == Some(frame) {
             return Ok(Vec::new());
@@ -910,6 +1445,375 @@ impl Session {
         Ok(())
     }
 
+    /// The thread being inspected: the one chosen with
+    /// [`Session::select_thread`], else the one that stopped.
+    pub fn selected_thread(&self) -> Option<i64> {
+        if self.state != SessionState::Stopped {
+            return None;
+        }
+        self.current_thread()
+    }
+
+    /// Inspect another thread of the paused program: its call stack
+    /// replaces the shown one.
+    pub fn select_thread(&mut self, thread: i64) -> Result<Vec<SessionEvent>, SessionError> {
+        let current = self.require_stopped()?;
+        if !self.threads.iter().any(|t| t.id == thread) {
+            return Err(SessionError::Invalid("that thread is gone".into()));
+        }
+        if current == thread {
+            return Ok(Vec::new());
+        }
+        self.selected_thread = Some(thread);
+        self.frames.clear();
+        self.total_frames = None;
+        self.selected_frame = None;
+        self.scopes.clear();
+        self.children.clear();
+        self.origins.clear();
+        for watch in &mut self.watches {
+            watch.result = WatchResult::NotEvaluated;
+        }
+        self.request_frames(thread, 0)?;
+        Ok(vec![SessionEvent::Changed])
+    }
+
+    /// Evaluate an expression typed in the debug console, in the selected
+    /// frame when the program is paused (else as the adapter evaluates
+    /// without a frame). Explicit user action only: the expression can run
+    /// the program's code and change its state; nothing else (prediction,
+    /// snapshots) ever evaluates. The answer is written to the console.
+    pub fn evaluate_console(&mut self, expression: &str) -> Result<(), SessionError> {
+        let expression = expression.trim();
+        if expression.is_empty() {
+            return Err(SessionError::Invalid("the expression is empty".into()));
+        }
+        if expression.len() > 10_000 {
+            return Err(SessionError::Invalid("the expression is too long".into()));
+        }
+        if !matches!(self.state, SessionState::Running | SessionState::Stopped) {
+            return Err(SessionError::Invalid("the program is not running".into()));
+        }
+        let waiting = self
+            .pending
+            .values()
+            .filter(|p| matches!(p.what, Pending::ConsoleEvaluate { .. }))
+            .count();
+        if waiting >= self.limits.max_console_evaluations {
+            return Err(SessionError::Invalid(
+                "earlier expressions are still being evaluated".into(),
+            ));
+        }
+        let mut arguments = json!({ "expression": expression, "context": "repl" });
+        if self.state == SessionState::Stopped
+            && let Some(frame) = self.selected_frame
+        {
+            arguments["frameId"] = json!(frame);
+        }
+        let suspend = self.suspend;
+        self.send("evaluate", arguments, Pending::ConsoleEvaluate { suspend })?;
+        self.push_console("input", expression.to_owned());
+        Ok(())
+    }
+
+    /// Ask the adapter for every source the program has loaded. Explicit:
+    /// the list can be long.
+    pub fn request_loaded_sources(&mut self) -> Result<(), SessionError> {
+        if !self.capabilities.loaded_sources {
+            return Err(SessionError::Invalid(
+                "this debugger does not list loaded sources".into(),
+            ));
+        }
+        if !matches!(self.state, SessionState::Running | SessionState::Stopped) {
+            return Err(SessionError::Invalid("the program is not running".into()));
+        }
+        self.send("loadedSources", Value::Null, Pending::LoadedSources)
+    }
+
+    pub fn loaded_sources(&self) -> &[LoadedSource] {
+        &self.loaded_sources
+    }
+
+    /// Loaded sources left out because there were more than the limit.
+    pub fn loaded_sources_dropped(&self) -> u64 {
+        self.loaded_sources_dropped
+    }
+
+    fn add_loaded_source(&mut self, source: LoadedSource) {
+        if self.loaded_sources.len() >= self.limits.max_loaded_sources {
+            self.loaded_sources_dropped += 1;
+        } else {
+            self.loaded_sources.push(source);
+        }
+    }
+
+    /// Fetch the text of a source the adapter serves by reference (code
+    /// with no file: generated, decompiled, evaluated). Read-only; the
+    /// oldest fetched source is forgotten past [`Limits::max_sources`].
+    pub fn load_source(&mut self, reference: i64) -> Result<(), SessionError> {
+        if reference <= 0 {
+            return Err(SessionError::Invalid("that source has no reference".into()));
+        }
+        if !matches!(self.state, SessionState::Running | SessionState::Stopped) {
+            return Err(SessionError::Invalid("the program is not running".into()));
+        }
+        if let Some(entry) = self.sources.iter().find(|(r, _)| *r == reference)
+            && !matches!(entry.1, SourceText::Failed(_))
+        {
+            return Ok(());
+        }
+        self.send(
+            "source",
+            json!({ "source": { "sourceReference": reference }, "sourceReference": reference }),
+            Pending::Source { reference },
+        )?;
+        self.sources.retain(|(r, _)| *r != reference);
+        if self.sources.len() >= self.limits.max_sources.max(1) {
+            self.sources.pop_front();
+        }
+        self.sources.push_back((reference, SourceText::Loading));
+        Ok(())
+    }
+
+    pub fn source_text(&self, reference: i64) -> Option<&SourceText> {
+        self.sources
+            .iter()
+            .find(|(r, _)| *r == reference)
+            .map(|(_, text)| text)
+    }
+
+    /// Read the debuggee's memory at `reference` (from a variable or a
+    /// frame) plus `offset`, at most [`MAX_MEMORY_READ`] bytes. Read-only
+    /// and explicit; the result is kept until the program moves on, and a
+    /// new read replaces it.
+    pub fn read_memory(
+        &mut self,
+        reference: &str,
+        offset: i64,
+        count: u64,
+    ) -> Result<(), SessionError> {
+        self.require_stopped()?;
+        if !self.capabilities.read_memory {
+            return Err(SessionError::Invalid(
+                "this debugger cannot read memory".into(),
+            ));
+        }
+        if reference.is_empty() || reference.len() > 200 {
+            return Err(SessionError::Invalid(
+                "that memory reference is not valid".into(),
+            ));
+        }
+        if count == 0 || count > MAX_MEMORY_READ {
+            return Err(SessionError::Invalid(format!(
+                "read between 1 and {MAX_MEMORY_READ} bytes at a time"
+            )));
+        }
+        let suspend = self.suspend;
+        self.send(
+            "readMemory",
+            json!({ "memoryReference": reference, "offset": offset, "count": count }),
+            Pending::ReadMemory { suspend },
+        )?;
+        self.memory = Some(MemoryView {
+            reference: reference.to_owned(),
+            offset,
+            count,
+            state: MemoryState::Loading,
+        });
+        Ok(())
+    }
+
+    pub fn memory(&self) -> Option<&MemoryView> {
+        self.memory.as_ref()
+    }
+
+    /// Disassemble `count` instructions (at most [`MAX_INSTRUCTIONS`])
+    /// from `reference` (a frame's instruction pointer) plus
+    /// `instruction_offset`. Kept until the program moves on.
+    pub fn disassemble(
+        &mut self,
+        reference: &str,
+        instruction_offset: i64,
+        count: u64,
+    ) -> Result<(), SessionError> {
+        self.require_stopped()?;
+        if !self.capabilities.disassemble {
+            return Err(SessionError::Invalid(
+                "this debugger cannot disassemble".into(),
+            ));
+        }
+        if reference.is_empty() || reference.len() > 200 {
+            return Err(SessionError::Invalid(
+                "that memory reference is not valid".into(),
+            ));
+        }
+        if count == 0 || count > MAX_INSTRUCTIONS {
+            return Err(SessionError::Invalid(format!(
+                "disassemble between 1 and {MAX_INSTRUCTIONS} instructions at a time"
+            )));
+        }
+        let suspend = self.suspend;
+        self.send(
+            "disassemble",
+            json!({
+                "memoryReference": reference,
+                "instructionOffset": instruction_offset,
+                "instructionCount": count,
+                "resolveSymbols": true
+            }),
+            Pending::Disassemble { suspend },
+        )?;
+        self.disassembly = Some(DisassemblyView {
+            reference: reference.to_owned(),
+            offset: instruction_offset,
+            count,
+            state: DisassemblyState::Loading,
+        });
+        Ok(())
+    }
+
+    pub fn disassembly(&self) -> Option<&DisassemblyView> {
+        self.disassembly.as_ref()
+    }
+
+    /// Step one machine instruction (in a disassembly view).
+    pub fn step_instruction(&mut self, step: InstructionStep) -> Result<(), SessionError> {
+        let thread = self.require_stopped()?;
+        if !self.capabilities.stepping_granularity {
+            return Err(SessionError::Invalid(
+                "this debugger cannot step by instruction".into(),
+            ));
+        }
+        let command = match step {
+            InstructionStep::Over => "next",
+            InstructionStep::Into => "stepIn",
+        };
+        self.send(
+            command,
+            json!({ "threadId": thread, "granularity": "instruction" }),
+            Pending::Resume,
+        )?;
+        self.resumed();
+        Ok(())
+    }
+
+    fn child_request(&self, seq: i64, arguments: &Value) -> Result<ChildRequest, String> {
+        if !matches!(
+            self.state,
+            SessionState::Configuring | SessionState::Running | SessionState::Stopped
+        ) || self.stop_requested
+        {
+            return Err("the session is ending".into());
+        }
+        if self.child_requests.len() >= MAX_CHILD_REQUESTS {
+            return Err("too many child sessions are waiting".into());
+        }
+        let request = match arguments.get("request").and_then(Value::as_str) {
+            Some("launch") => RequestKind::Launch,
+            Some("attach") => RequestKind::Attach,
+            _ => return Err("`request` must be `launch` or `attach`".into()),
+        };
+        let configuration = arguments
+            .get("configuration")
+            .filter(|c| c.is_object())
+            .ok_or("`configuration` must be an object")?;
+        if configuration.to_string().len() > MAX_CHILD_CONFIGURATION {
+            return Err("the child session's configuration is too large".into());
+        }
+        check_child_configuration(&self.arguments, request, configuration)?;
+        Ok(ChildRequest {
+            seq,
+            request,
+            configuration: configuration.clone(),
+        })
+    }
+
+    /// Child sessions the adapter asked for and the owner has not taken.
+    pub fn child_requests(&self) -> &[ChildRequest] {
+        &self.child_requests
+    }
+
+    /// Child sessions the adapter asked for, oldest first; each must be
+    /// answered with [`Session::answer_child`].
+    pub fn take_child_requests(&mut self) -> Vec<ChildRequest> {
+        std::mem::take(&mut self.child_requests)
+    }
+
+    /// Tell the adapter whether its child session started.
+    pub fn answer_child(&mut self, seq: i64, result: Result<(), String>) {
+        if let Err(reason) = &result {
+            self.push_console(
+                "important",
+                format!("A child session was not started: {reason}"),
+            );
+        }
+        let _ = self.connection.respond(seq, "startDebugging", result);
+    }
+
+    /// Connect a session started with [`Transport::Deferred`] to the
+    /// adapter's loopback port, or fail it with the reason there is none.
+    pub fn connect(&mut self, port: Result<crate::connection::Endpoint, String>) {
+        if !self.waiting_for_port {
+            return;
+        }
+        self.waiting_for_port = false;
+        if let Err(reason) = &port
+            && self.state.is_live()
+        {
+            self.fail(reason.clone());
+        }
+        // The wait for the port is the owner's; answers are timed from now.
+        let now = Instant::now();
+        for outstanding in self.pending.values_mut() {
+            outstanding.deadline = now + self.limits.launch_timeout;
+        }
+        self.connection.connect_deferred(port);
+    }
+
+    /// Set one of the `launch`/`attach` arguments before they are sent
+    /// (values a language server resolved); `pointer` names an object
+    /// member path such as `/classPaths`. Refused once they were sent.
+    pub fn set_launch_argument(&mut self, pointer: &str, value: Value) -> Result<(), SessionError> {
+        if self.launched || self.state != SessionState::Launching {
+            return Err(SessionError::Invalid(
+                "the program was already started".into(),
+            ));
+        }
+        let names: Vec<&str> = pointer.strip_prefix('/').unwrap_or("").split('/').collect();
+        if names.iter().any(|n| n.is_empty()) {
+            return Err(SessionError::Invalid(format!(
+                "`{pointer}` is not an argument path"
+            )));
+        }
+        if !self.arguments.is_object() {
+            self.arguments = json!({});
+        }
+        let mut target = &mut self.arguments;
+        for name in &names[..names.len() - 1] {
+            let map = target.as_object_mut().expect("objects only");
+            target = map.entry(name.to_string()).or_insert_with(|| json!({}));
+            if !target.is_object() {
+                *target = json!({});
+            }
+        }
+        target
+            .as_object_mut()
+            .expect("objects only")
+            .insert(names[names.len() - 1].to_owned(), value);
+        Ok(())
+    }
+
+    /// The loopback port of the adapter's server (a child session joins
+    /// it); `None` for an adapter on standard input and output.
+    pub fn server_port(&self) -> Option<u16> {
+        self.connection.server_port()
+    }
+
+    /// The debuggee, once the adapter has described it.
+    pub fn process(&self) -> Option<&ProcessInfo> {
+        self.process.as_ref()
+    }
+
     /// End the session: `terminate` if the adapter supports it, then
     /// `disconnect` (ending the debuggee), then the process tree is killed
     /// if it is still there after the grace period.
@@ -920,7 +1824,8 @@ impl Session {
         self.stop_requested = true;
         self.state = SessionState::Terminating;
         let started = self.launched && self.configured;
-        if started && self.capabilities.terminate {
+        // An attached process was not ours to start: detach, never end it.
+        if started && self.capabilities.terminate && self.request == RequestKind::Launch {
             let _ = self.send("terminate", json!({}), Pending::Terminate);
             self.disconnect_at = Some(Instant::now() + self.limits.stop_grace);
         } else {
@@ -935,7 +1840,10 @@ impl Session {
         }
         let _ = self.send(
             "disconnect",
-            json!({ "restart": false, "terminateDebuggee": true }),
+            json!({
+                "restart": false,
+                "terminateDebuggee": self.request == RequestKind::Launch,
+            }),
             Pending::Disconnect,
         );
         self.kill_at = Some(Instant::now() + self.limits.stop_grace);
@@ -950,6 +1858,31 @@ impl Session {
         }
     }
 
+    /// Where the adapter runs.
+    pub fn target(&self) -> &ExecutionTarget {
+        &self.target
+    }
+
+    /// The adapter's restart bookkeeping (the shared policy).
+    pub fn supervision(&self) -> &Supervision {
+        &self.supervision
+    }
+
+    /// The session's execution target disconnected: the adapter cannot be
+    /// reached, so the session ends (failed) and is not restarted; a new
+    /// session can start once the target is back.
+    pub fn target_lost(&mut self) {
+        self.supervision.suspend();
+        if self.state.is_live() {
+            self.connection.kill();
+            self.pending.clear();
+            self.state = SessionState::Failed(
+                "the debug target disconnected; start the session again when it is back".into(),
+            );
+            self.version += 1;
+        }
+    }
+
     fn fail(&mut self, message: String) {
         if self.state.is_live() {
             self.state = SessionState::Failed(message);
@@ -961,6 +1894,9 @@ impl Session {
         self.suspend += 1;
         self.state = SessionState::Running;
         self.stop = None;
+        self.selected_thread = None;
+        self.memory = None;
+        self.disassembly = None;
         self.frames.clear();
         self.total_frames = None;
         self.selected_frame = None;
@@ -977,6 +1913,9 @@ impl Session {
 
     /// The next instant [`Session::poll`] has timed work.
     pub fn next_deadline(&self) -> Option<Instant> {
+        if self.waiting_for_port {
+            return None;
+        }
         self.pending
             .values()
             .map(|p| p.deadline)
@@ -989,10 +1928,13 @@ impl Session {
     pub fn poll(&mut self, now: Instant) -> Vec<SessionEvent> {
         let mut events = Vec::new();
         let was = self.state.clone();
+        let pending = self.pending.len();
+        let mut handled = false;
         for _ in 0..self.limits.messages_per_poll {
             let Ok(item) = self.connection.incoming.try_recv() else {
                 break;
             };
+            handled = true;
             match item {
                 Incoming::Message(message) => self.handle(message, &mut events),
                 Incoming::Refused { command } => {
@@ -1003,7 +1945,24 @@ impl Session {
                     self.refused_reverse.push(command);
                     events.push(SessionEvent::Changed);
                 }
+                Incoming::StartDebugging { seq, arguments } => {
+                    match self.child_request(seq, &arguments) {
+                        Ok(request) => {
+                            self.child_requests.push(request);
+                            events.push(SessionEvent::ChildRequested);
+                        }
+                        Err(reason) => {
+                            self.push_console(
+                                "important",
+                                format!("A child session was not started: {reason}"),
+                            );
+                            let _ = self.connection.respond(seq, "startDebugging", Err(reason));
+                            events.push(SessionEvent::Changed);
+                        }
+                    }
+                }
                 Incoming::Closed(reason) => self.closed(reason),
+                Incoming::Truncated => self.truncated(),
             }
         }
         self.timeouts(now);
@@ -1017,6 +1976,9 @@ impl Session {
                 self.state = SessionState::Ended;
             }
         }
+        if handled || self.state != was || self.pending.len() != pending || !events.is_empty() {
+            self.version = self.version.wrapping_add(1);
+        }
         if self.state != was {
             events.push(SessionEvent::Changed);
             match &self.state {
@@ -1029,6 +1991,9 @@ impl Session {
     }
 
     fn timeouts(&mut self, now: Instant) {
+        if self.waiting_for_port {
+            return;
+        }
         let expired: Vec<i64> = self
             .pending
             .iter()
@@ -1050,12 +2015,39 @@ impl Session {
                 Pending::Evaluate { suspend, watch } if suspend == self.suspend => {
                     self.set_watch(watch, WatchResult::Error(message));
                 }
+                Pending::ConsoleEvaluate { .. } => self.push_console("error", message),
+                Pending::ReadMemory { suspend } if suspend == self.suspend => {
+                    if let Some(view) = &mut self.memory {
+                        view.state = MemoryState::Failed(message);
+                    }
+                }
+                Pending::Disassemble { suspend } if suspend == self.suspend => {
+                    if let Some(view) = &mut self.disassembly {
+                        view.state = DisassemblyState::Failed(message);
+                    }
+                }
+                Pending::Source { reference } => {
+                    if let Some(entry) = self.sources.iter_mut().find(|(r, _)| *r == reference) {
+                        entry.1 = SourceText::Failed(message);
+                    }
+                }
                 Pending::Terminate => self.disconnect(),
                 Pending::Disconnect => {
                     self.connection.kill();
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// The adapter's output stopped partway through a message. After the
+    /// program exited or a stop was asked for, the adapter is tearing down
+    /// and the session ends normally; before that it is broken output.
+    fn truncated(&mut self) {
+        if self.stop_requested || self.exit_code.is_some() {
+            self.closed(None);
+        } else {
+            self.closed(Some(FrameError::Truncated.to_string()));
         }
     }
 
@@ -1069,6 +2061,17 @@ impl Session {
         // The adapter's tree goes with it.
         self.connection.terminate(self.limits.stop_grace);
         let ending = self.stop_requested || self.exit_code.is_some();
+        if !ending {
+            let stop = if self.state == SessionState::Launching {
+                Stop::LaunchFailure
+            } else {
+                Stop::Crash
+            };
+            let decision =
+                self.supervision
+                    .stopped(&ServicePolicy::DEBUG_ADAPTER, stop, true, Instant::now());
+            debug_assert_eq!(decision, Decision::GiveUp, "adapters are not restarted");
+        }
         match reason {
             None if ending => self.state = SessionState::Ended,
             None => {
@@ -1156,8 +2159,13 @@ impl Session {
                 let Some(entries) = self.breakpoints.get_mut(&path) else {
                     return;
                 };
+                let capabilities = &self.capabilities;
+                let mut sent: Vec<&mut Breakpoint> = entries
+                    .iter_mut()
+                    .filter(|b| crate::breakpoints::unsupported(capabilities, &b.options).is_none())
+                    .collect();
                 // Only apply the answer if these are still the lines asked.
-                if entries.iter().map(|b| b.line).ne(lines.iter().copied()) {
+                if sent.iter().map(|b| b.line).ne(lines.iter().copied()) {
                     return;
                 }
                 let reported = body
@@ -1165,7 +2173,7 @@ impl Session {
                     .and_then(Value::as_array)
                     .cloned()
                     .unwrap_or_default();
-                for (i, entry) in entries.iter_mut().enumerate() {
+                for (i, entry) in sent.iter_mut().enumerate() {
                     match (&error, reported.get(i)) {
                         (Some(error), _) => {
                             entry.verified = false;
@@ -1235,8 +2243,19 @@ impl Session {
                                         .map(PathBuf::from)
                                         .filter(|p| p.is_absolute()),
                                     source_name: source.and_then(|src| s(src, "name")),
+                                    source_reference: source
+                                        .and_then(|src| src.get("sourceReference"))
+                                        .and_then(Value::as_i64)
+                                        .filter(|&r| r > 0),
                                     line: u(f, "line").unwrap_or(0),
                                     column: u(f, "column").unwrap_or(0),
+                                    instruction_pointer: s(f, "instructionPointerReference")
+                                        .map(|m| truncate(m, 200)),
+                                    hint: match f.get("presentationHint").and_then(Value::as_str) {
+                                        Some("label") => FrameHint::Label,
+                                        Some("subtle") => FrameHint::Subtle,
+                                        _ => FrameHint::Normal,
+                                    },
                                 })
                             })
                             .take(room.min(self.limits.frames_page))
@@ -1248,8 +2267,13 @@ impl Session {
                     .and_then(Value::as_u64)
                     .and_then(|t| usize::try_from(t).ok());
                 self.frames.extend(frames);
+                // The first real frame: an async boundary is not one.
                 if start == 0
-                    && let Some(top) = self.frames.first().map(|f| f.id)
+                    && let Some(top) = self
+                        .frames
+                        .iter()
+                        .find(|f| f.hint != FrameHint::Label)
+                        .map(|f| f.id)
                 {
                     events.extend(self.choose_frame(top));
                 }
@@ -1273,6 +2297,8 @@ impl Session {
                                         .get("expensive")
                                         .and_then(Value::as_bool)
                                         .unwrap_or(false),
+                                    registers: sc.get("presentationHint").and_then(Value::as_str)
+                                        == Some("registers"),
                                 })
                             })
                             .take(32)
@@ -1314,6 +2340,7 @@ impl Session {
                                 .pointer("/presentationHint/lazy")
                                 .and_then(Value::as_bool)
                                 .unwrap_or(false),
+                            memory_reference: s(v, "memoryReference").map(|m| truncate(m, 200)),
                         })
                     })
                     .collect();
@@ -1350,6 +2377,138 @@ impl Session {
                 };
                 self.set_watch(watch, result);
             }
+            Pending::ConsoleEvaluate { suspend } => match error {
+                Some(error) => self.push_console("error", error),
+                None => {
+                    let text = truncate(s(body, "result").unwrap_or_default(), 2_000);
+                    self.push_console("result", text);
+                    // Children only while the stop it was evaluated in lasts.
+                    let reference = body
+                        .get("variablesReference")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
+                    if suspend == self.suspend
+                        && self.state == SessionState::Stopped
+                        && reference > 0
+                        && let Some(line) = self.console.back_mut()
+                    {
+                        line.reference = reference;
+                    }
+                }
+            },
+            Pending::ReadMemory { suspend } => {
+                if suspend != self.suspend {
+                    return;
+                }
+                let Some(view) = &mut self.memory else {
+                    return;
+                };
+                view.state = match error {
+                    Some(error) => MemoryState::Failed(error),
+                    None => {
+                        match decode_base64(body.get("data").and_then(Value::as_str).unwrap_or(""))
+                        {
+                            // Never more than was asked for.
+                            Some(bytes) if bytes.len() as u64 <= view.count => {
+                                MemoryState::Loaded {
+                                    address: truncate(s(body, "address").unwrap_or_default(), 100),
+                                    bytes,
+                                    unreadable: body
+                                        .get("unreadableBytes")
+                                        .and_then(Value::as_u64)
+                                        .unwrap_or(0),
+                                }
+                            }
+                            Some(_) => MemoryState::Failed(
+                                "the debugger sent more memory than was asked for".into(),
+                            ),
+                            None => MemoryState::Failed("the debugger sent unreadable data".into()),
+                        }
+                    }
+                };
+            }
+            Pending::Disassemble { suspend } => {
+                if suspend != self.suspend {
+                    return;
+                }
+                let Some(view) = &mut self.disassembly else {
+                    return;
+                };
+                view.state = match error {
+                    Some(error) => DisassemblyState::Failed(error),
+                    None => {
+                        let mut path: Option<PathBuf> = None;
+                        let mut line: Option<u32> = None;
+                        let list = body
+                            .get("instructions")
+                            .and_then(Value::as_array)
+                            .map(Vec::as_slice)
+                            .unwrap_or_default();
+                        let mut instructions = Vec::new();
+                        for i in list.iter().take(view.count as usize) {
+                            // Written when it changes: carried forward.
+                            if let Some(location) = i.get("location") {
+                                path = location
+                                    .get("path")
+                                    .and_then(Value::as_str)
+                                    .map(PathBuf::from)
+                                    .filter(|p| p.is_absolute());
+                            }
+                            if let Some(l) = u(i, "line") {
+                                line = Some(l);
+                            }
+                            let Some(address) = s(i, "address") else {
+                                continue;
+                            };
+                            instructions.push(Instruction {
+                                address: truncate(address, 100),
+                                bytes: s(i, "instructionBytes").map(|b| truncate(b, 100)),
+                                text: truncate(s(i, "instruction").unwrap_or_default(), 500),
+                                symbol: s(i, "symbol").map(|t| truncate(t, 500)),
+                                path: path.clone(),
+                                line,
+                            });
+                        }
+                        DisassemblyState::Loaded(instructions)
+                    }
+                };
+            }
+            Pending::LoadedSources => {
+                if let Some(error) = error {
+                    self.push_console("important", format!("Loaded sources unavailable: {error}"));
+                    return;
+                }
+                self.loaded_sources.clear();
+                self.loaded_sources_dropped = 0;
+                let sources: Vec<LoadedSource> = body
+                    .get("sources")
+                    .and_then(Value::as_array)
+                    .map(|list| list.iter().filter_map(parse_source).collect())
+                    .unwrap_or_default();
+                for source in sources {
+                    self.add_loaded_source(source);
+                }
+            }
+            Pending::Source { reference } => {
+                let Some(entry) = self.sources.iter_mut().find(|(r, _)| *r == reference) else {
+                    return;
+                };
+                entry.1 = match error {
+                    Some(error) => SourceText::Failed(error),
+                    None => {
+                        let mut text = s(body, "content").unwrap_or_default();
+                        let truncated = text.len() > self.limits.max_source_bytes;
+                        if truncated {
+                            let mut end = self.limits.max_source_bytes;
+                            while !text.is_char_boundary(end) {
+                                end -= 1;
+                            }
+                            text.truncate(end);
+                        }
+                        SourceText::Loaded { text, truncated }
+                    }
+                };
+            }
             Pending::ExceptionInfo { suspend } => {
                 if suspend != self.suspend || error.is_some() {
                     return;
@@ -1370,7 +2529,111 @@ impl Session {
                     self.disconnect();
                 }
             }
-            Pending::SetExceptionBreakpoints => {}
+            Pending::SetExceptionBreakpoints => {
+                if let Some(error) = error {
+                    self.push_console(
+                        "console",
+                        format!("The exception filters were not set: {error}"),
+                    );
+                }
+            }
+            Pending::SetFunctionBreakpoints { names } => {
+                if self
+                    .functions
+                    .iter()
+                    .map(|f| &f.breakpoint.name)
+                    .ne(names.iter())
+                {
+                    return;
+                }
+                let reported = body
+                    .get("breakpoints")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                for (i, f) in self.functions.iter_mut().enumerate() {
+                    match (&error, reported.get(i)) {
+                        (Some(error), _) => {
+                            f.verified = false;
+                            f.message = Some(error.clone());
+                        }
+                        (None, Some(b)) => {
+                            f.id = b.get("id").and_then(Value::as_i64);
+                            f.verified =
+                                b.get("verified").and_then(Value::as_bool).unwrap_or(false);
+                            f.message = s(b, "message");
+                        }
+                        (None, None) => {
+                            f.verified = false;
+                            f.message = Some("the adapter did not report it".into());
+                        }
+                    }
+                }
+            }
+            Pending::DataBreakpointInfo { name, access } => {
+                let data_id = if error.is_none() {
+                    s(body, "dataId")
+                } else {
+                    None
+                };
+                let description = s(body, "description").unwrap_or_else(|| name.clone());
+                let can = data_id.is_some()
+                    && body
+                        .get("accessTypes")
+                        .and_then(Value::as_array)
+                        .is_none_or(|types| {
+                            types.iter().any(|t| t.as_str() == Some(access.as_dap()))
+                        });
+                let message = match (&error, &data_id, can) {
+                    (Some(e), _, _) => Some(e.clone()),
+                    (None, None, _) => Some(format!("{description}: this value cannot be watched")),
+                    (None, Some(_), false) => Some(format!(
+                        "{description}: this debugger cannot stop on {} of it",
+                        access.as_dap()
+                    )),
+                    _ => None,
+                };
+                if self.data.len() >= MAX_DATA_BREAKPOINTS {
+                    return;
+                }
+                self.data.push(DataBreakpoint {
+                    name,
+                    access,
+                    data_id: data_id.filter(|_| can),
+                    description,
+                    verified: false,
+                    message,
+                });
+                if can && self.can_configure() {
+                    let _ = self.send_data_breakpoints();
+                }
+            }
+            Pending::SetDataBreakpoints { count } => {
+                let reported = body
+                    .get("breakpoints")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let mut sent = self.data.iter_mut().filter(|d| d.data_id.is_some());
+                if reported.len() != count && error.is_none() {
+                    return;
+                }
+                for i in 0..count {
+                    let Some(d) = sent.next() else { break };
+                    match (&error, reported.get(i)) {
+                        (Some(e), _) => {
+                            d.verified = false;
+                            d.message = Some(e.clone());
+                        }
+                        (None, Some(b)) => {
+                            d.verified =
+                                b.get("verified").and_then(Value::as_bool).unwrap_or(false);
+                            d.message = s(b, "message");
+                        }
+                        (None, None) => {}
+                    }
+                }
+            }
             Pending::Disconnect => {
                 // The adapter should now exit; give it the grace period.
                 self.connection.terminate(self.limits.stop_grace);
@@ -1400,29 +2663,22 @@ impl Session {
 
     fn configure(&mut self) {
         self.state = SessionState::Configuring;
-        let sources: Vec<(PathBuf, Vec<u32>)> = self
-            .breakpoints
-            .iter()
-            .map(|(path, entries)| (path.clone(), entries.iter().map(|b| b.line).collect()))
-            .collect();
-        for (path, lines) in sources {
-            if self.send_breakpoints(path, lines).is_err() {
+        let sources: Vec<PathBuf> = self.breakpoints.keys().cloned().collect();
+        for path in sources {
+            if self.send_breakpoints(path).is_err() {
                 return;
             }
         }
+        if !self.functions.is_empty() && self.send_function_breakpoints().is_err() {
+            return;
+        }
         if !self.capabilities.exception_filters.is_empty() {
-            let filters: Vec<&str> = self
-                .capabilities
-                .exception_filters
-                .iter()
-                .filter(|(_, _, default)| *default)
-                .map(|(f, _, _)| f.as_str())
-                .collect();
-            let _ = self.send(
-                "setExceptionBreakpoints",
-                json!({ "filters": filters }),
-                Pending::SetExceptionBreakpoints,
-            );
+            // Filters the adapter does not offer are dropped, not sent.
+            if let Some(chosen) = &mut self.exception_filters {
+                let offered = &self.capabilities.exception_filters;
+                chosen.retain(|f| offered.iter().any(|(id, _, _)| id == f));
+            }
+            let _ = self.send_exception_filters();
         }
         if self.capabilities.configuration_done {
             let _ = self.send("configurationDone", Value::Null, Pending::ConfigurationDone);
@@ -1531,6 +2787,31 @@ impl Session {
                     .get("systemProcessId")
                     .and_then(Value::as_u64)
                     .and_then(|p| u32::try_from(p).ok());
+                self.process = Some(ProcessInfo {
+                    name: truncate(s(body, "name").unwrap_or_default(), 500),
+                    pid: self.debuggee_pid,
+                    start_method: s(body, "startMethod"),
+                });
+            }
+            "loadedSource" => {
+                let Some(source) = body.get("source").and_then(parse_source) else {
+                    return;
+                };
+                let same = |l: &LoadedSource| {
+                    (l.path.is_some() && l.path == source.path)
+                        || (l.reference.is_some() && l.reference == source.reference)
+                };
+                match s(body, "reason").as_deref() {
+                    Some("removed") => self.loaded_sources.retain(|l| !same(l)),
+                    Some("changed") | Some("new") => {
+                        if let Some(existing) = self.loaded_sources.iter_mut().find(|l| same(l)) {
+                            *existing = source;
+                        } else {
+                            self.add_loaded_source(source);
+                        }
+                    }
+                    _ => {}
+                }
             }
             "exited" => {
                 self.exit_code = body.get("exitCode").and_then(Value::as_i64);
@@ -1551,7 +2832,26 @@ impl Session {
         let _ = events;
     }
 
+    /// Mask what `parent` masks (a child session of the same program).
+    pub fn inherit_masks(&mut self, parent: &Session) {
+        self.masked = parent.masked.clone();
+    }
+
+    /// Mask these values in console output from now on (every length;
+    /// a value split between two output events is masked in both).
+    pub fn mask_values(&mut self, values: Vec<String>) {
+        let mut values: Vec<String> = values.into_iter().filter(|v| !v.is_empty()).collect();
+        values.sort_by_key(|v| std::cmp::Reverse(v.len()));
+        values.dedup();
+        self.masked = values;
+    }
+
     fn push_console(&mut self, category: &str, text: String) {
+        let text = if self.masked.is_empty() {
+            text
+        } else {
+            self.mask_console(category, text)
+        };
         if self.console.len() >= self.limits.console_lines {
             self.console.pop_front();
             self.console_dropped += 1;
@@ -1559,12 +2859,112 @@ impl Session {
         self.console.push_back(ConsoleLine {
             category: category.to_owned(),
             text: truncate(text, self.limits.console_line_bytes),
+            reference: 0,
         });
     }
+
+    /// `text` with masked values replaced, and a value that started in
+    /// the previous line of the same category and ends here masked in
+    /// both.
+    fn mask_console(&mut self, category: &str, text: String) -> String {
+        let prev = self
+            .console
+            .back_mut()
+            .filter(|l| l.category == category)
+            .map(|l| &mut l.text);
+        mask_text(&self.masked, prev, text)
+    }
+}
+
+/// `text` with every `masked` value (longest first) replaced by `******`;
+/// a value whose start ends `prev` and whose rest starts `text` is masked
+/// in both.
+fn mask_text(masked: &[String], prev: Option<&mut String>, text: String) -> String {
+    let mut bytes = text.into_bytes();
+    if let Some(prev) = prev {
+        // A split point k: the value's first k bytes end the previous
+        // line, the rest start this one.
+        let split = masked.iter().map(String::as_bytes).find_map(|value| {
+            (1..value.len())
+                .find(|&k| prev.as_bytes().ends_with(&value[..k]) && bytes.starts_with(&value[k..]))
+                .map(|k| (k, value.len() - k))
+        });
+        if let Some((before, after)) = split {
+            let keep = prev.len() - before;
+            let mut new_prev = prev.as_bytes()[..keep].to_vec();
+            new_prev.extend_from_slice(b"******");
+            *prev = String::from_utf8_lossy(&new_prev).into_owned();
+            bytes.drain(..after);
+        }
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match masked
+            .iter()
+            .map(String::as_bytes)
+            .find(|v| bytes[i..].starts_with(v))
+        {
+            Some(v) => {
+                out.extend_from_slice(b"******");
+                i += v.len();
+            }
+            None => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
         self.connection.kill();
+    }
+}
+
+#[cfg(test)]
+mod masking_tests {
+    use super::mask_text;
+
+    fn values(v: &[&str]) -> Vec<String> {
+        let mut v: Vec<String> = v.iter().map(|s| s.to_string()).collect();
+        v.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        v
+    }
+
+    #[test]
+    fn every_length_is_masked_and_the_longest_value_wins() {
+        let masked = values(&["k", "k3y-value"]);
+        assert_eq!(
+            mask_text(&masked, None, "key=k3y-value k".into()),
+            "******ey=****** ******"
+        );
+    }
+
+    #[test]
+    fn a_value_split_between_two_lines_is_masked_in_both() {
+        let masked = values(&["s3cr3t"]);
+        let mut prev = "token: s3c".to_owned();
+        let next = mask_text(&masked, Some(&mut prev), "r3t done\n".into());
+        assert_eq!(prev, "token: ******");
+        assert_eq!(next, " done\n");
+        assert!(!format!("{prev}{next}").contains("s3"));
+    }
+
+    #[test]
+    fn text_without_values_and_partial_lookalikes_are_untouched() {
+        let masked = values(&["s3cr3t"]);
+        let mut prev = "nothing here s3".to_owned();
+        let next = mask_text(&masked, Some(&mut prev), "x s3cr3".into());
+        assert_eq!(prev, "nothing here s3");
+        assert_eq!(next, "x s3cr3");
+    }
+
+    #[test]
+    fn multibyte_values_are_masked_without_breaking_text() {
+        let masked = values(&["пароль"]);
+        assert_eq!(mask_text(&masked, None, "a пароль ü".into()), "a ****** ü");
     }
 }

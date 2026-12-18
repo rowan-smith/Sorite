@@ -1,0 +1,55 @@
+# path | kind | roles | language | icon
+.editorconfig | File | role.config | language.editorconfig | file text
+.env | File | role.env | language.plaintext | file text
+.gitattributes | File | role.config | language.gitattributes | file[GIT] muted
+.gitignore | File | role.ignore-file | language.gitignore | file[GIT] muted
+App | Folder |  |  | folder text
+App/App.csproj | File | role.build-manifest | language.dotnet-project | file[NET] purple
+App/Form1.Designer.cs | File | role.generated | language.csharp | file[C#] green
+CMakeLists.txt | File | role.build-manifest | language.plaintext | file text
+Cargo.lock | File | role.lockfile | language.toml | file[TML] muted
+Cargo.toml | File | role.build-manifest | language.toml | file[TML] muted
+Db | Folder |  |  | folder text
+Db/Migrations | Folder |  |  | folder text
+Db/Migrations/001_init.cs | File | role.migration | language.csharp | file[C#] green
+LICENSE | File | role.license | language.plaintext | file text
+Makefile | File | role.build-manifest | language.plaintext | file text
+README.md | File | role.readme | language.markdown | file[M↓] blue
+build | Folder |  |  | folder text
+build/gen.rs | File |  | language.rust | file[RS] orange
+config.yaml | File |  | language.yaml | file[YML] purple
+data.unknownext | File |  | language.plaintext | file text
+docs | Folder | folder-role.docs |  | folder text
+docs/guide.md | File |  | language.markdown | file[M↓] blue
+lib | Folder |  |  | folder text
+lib/util_test.cpp | File | role.test | language.cpp | file[C++] blue
+node_modules | Folder | folder-role.dependencies |  | folder text
+node_modules/x | Folder |  |  | folder text
+node_modules/x/index.js | File |  | language.javascript | file[JS] yellow
+notes.txt | File |  | language.plaintext | file text
+pkg | Folder |  |  | folder text
+pkg/conftest.py | File | role.test-fixture | language.python | file[PY] blue
+pkg/tests | Folder | folder-role.test |  | folder text
+pkg/tests/test_x.py | File | role.test | language.python | file[PY] blue
+pom.xml | File | role.build-manifest | language.plaintext | file text
+pyproject.toml | File | role.build-manifest | language.toml | file[TML] muted
+src | Folder | folder-role.source |  | folder text
+src/api.g.cs | File | role.generated | language.csharp | file[C#] green
+src/main | Folder |  |  | folder text
+src/main.rs | File |  | language.rust | file[RS] orange
+src/main/java | Folder |  |  | folder text
+src/main/java/App.java | File |  | language.java | file[J] red
+src/test | Folder | folder-role.test |  | folder text
+src/test/java | Folder |  |  | folder text
+src/test/java/AppTest.java | File | role.test | language.java | file[J] red
+target | Folder | folder-role.output |  | folder text
+target/debug | Folder |  |  | folder text
+target/debug/demo | File |  | language.plaintext | file text
+tests | Folder | folder-role.test |  | folder text
+tests/smoke.rs | File | role.test | language.rust | file[RS] orange
+web | Folder |  |  | folder text
+web/app.spec.ts | File | role.test | language.typescript | file[TS] blue
+web/index.ts | File |  | language.typescript | file[TS] blue
+web/package.json | File | role.build-manifest | language.json | file[{}] yellow
+web/view.tsx | File |  | language.typescriptreact | file[TSX] teal
+yarn.lock | File | role.lockfile | language.yarnlock | file text

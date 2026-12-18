@@ -138,6 +138,32 @@ fn renaming_keeps_open_documents_and_their_unsaved_changes() {
     assert!(f.root.join("notes.txt").exists());
 }
 
+/// A frontend forgets a document on `DocumentClosed`, whoever closed it:
+/// the person, or the core when its file was deleted.
+#[test]
+fn every_close_marks_document_closed() {
+    use ide_core::invalidations::{Invalidation, document};
+    let f = fixture();
+    let mut ide = ide(&f);
+    let a = ide.open_file(&f.root.join("src/a.rs")).unwrap();
+    let notes = ide.open_file(&f.root.join("notes.txt")).unwrap();
+    settle(&mut ide);
+    ide.take_invalidations();
+    ide.close_document(notes, false).unwrap();
+    assert!(
+        ide.take_invalidations()
+            .contains(&Invalidation::DocumentClosed {
+                doc: document(notes)
+            })
+    );
+    ide.delete_path(&f.root.join("src"), true).unwrap();
+    settle(&mut ide);
+    assert!(
+        ide.take_invalidations()
+            .contains(&Invalidation::DocumentClosed { doc: document(a) })
+    );
+}
+
 #[test]
 fn deleting_asks_about_unsaved_changes_and_closes_documents() {
     let f = fixture();
@@ -526,13 +552,34 @@ fn the_last_edit_is_backed_up_without_another_event() {
     ide.set_selection(a, Selection::caret(0));
     ide.edit(a, EditCommand::Type("one ".into()));
     settle(&mut ide);
+    let edited = Instant::now();
     ide.edit(a, EditCommand::Type("two ".into()));
     ide.poll(Instant::now());
-    let due = ide.next_wakeup().expect("a snapshot is due later");
-    assert!(due <= Instant::now() + Duration::from_millis(200));
-    std::thread::sleep(due.saturating_duration_since(Instant::now()));
-    settle(&mut ide);
-    assert!(ide.next_wakeup().is_none(), "nothing left to write");
+    // Normally a snapshot is now due within the debounce. On a slow
+    // runner the debounce can already have passed by this poll, which then
+    // wrote it; the recovery check below covers both.
+    match ide.next_wakeup() {
+        Some(due) => assert!(due <= Instant::now() + Duration::from_millis(200)),
+        None => assert!(
+            edited.elapsed() >= Duration::from_millis(200),
+            "no wakeup although the debounce has not passed: {:?}",
+            ide.wakeup_reasons()
+        ),
+    }
+    // Behave like the host: sleep until the next wakeup and poll, until no
+    // source wants one. Other sources (late file-system events, the
+    // repository refresh that follows them) may wake it first, so this
+    // is a loop, bounded well above the debounce.
+    let give_up = Instant::now() + Duration::from_secs(10);
+    while let Some(due) = ide.next_wakeup() {
+        assert!(
+            Instant::now() < give_up,
+            "nothing left to write: {:?}",
+            ide.wakeup_reasons()
+        );
+        std::thread::sleep(due.saturating_duration_since(Instant::now()));
+        settle(&mut ide);
+    }
     ide.abandon_for_tests();
     let ide = ide_with(&f, limits());
     let key = ide.recoverable()[0].key.clone();

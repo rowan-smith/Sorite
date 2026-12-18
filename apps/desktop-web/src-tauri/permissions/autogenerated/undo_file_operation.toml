@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-undo-file-operation"
+description = "Enables the undo_file_operation command without any pre-configured scope."
+commands.allow = ["undo_file_operation"]
+
+[[permission]]
+identifier = "deny-undo-file-operation"
+description = "Denies the undo_file_operation command without any pre-configured scope."
+commands.deny = ["undo_file_operation"]

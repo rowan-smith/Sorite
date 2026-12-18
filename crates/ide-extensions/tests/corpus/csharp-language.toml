@@ -1,0 +1,31 @@
+# Bundled C# support. Data only: the providers named here are compiled into
+# the IDE; csharp-ls, the .NET SDK and netcoredbg are programs the user
+# installs.
+manifest_version = 2
+id = "sorite.csharp"
+name = "C#"
+version = "0.3.0"
+engine = "^0.1"
+publisher = "sorite"
+description = "C# files, Tree-sitter highlighting, solution and project discovery, .NET SDK selection, dotnet tasks, csharp-ls and netcoredbg launch plans, debugger prediction."
+
+[[contributes.languages]]
+id = "csharp"
+name = "C#"
+extensions = ["cs", "csx"]
+grammar = "c_sharp"
+provider_contract = 3
+
+[contributes.languages.providers]
+project = "sorite.csharp/project"
+toolchain = "sorite.csharp/toolchain"
+semantic = "sorite.csharp/csharp-ls"
+tasks = "sorite.csharp/dotnet"
+debug = "sorite.csharp/netcoredbg"
+prediction = "sorite.csharp/predict"
+
+# Solution and MSBuild files open as plain text.
+[[contributes.languages]]
+id = "dotnet-project"
+name = ".NET project file"
+extensions = ["sln", "slnx", "csproj", "props", "targets"]

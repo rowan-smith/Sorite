@@ -4,9 +4,11 @@ title: WebView frontend bridge
 
 # WebView frontend bridge
 
-:::info[Default frontend]
+:::info[Foundation of the browser and cloud IDE]
 
-This page describes `apps/desktop-web`, Sorite's default desktop frontend since 2026-12-09 ([ADR 0029](../adr/0029-frontend-roles-after-phase-2-5h.md); introduced by [ADR 0027](../adr/0027-webview-frontend-candidate.md)). The egui app in `apps/desktop` stays as a lightweight fallback over the same core.
+This page describes `apps/desktop-web`. It was Sorite's default desktop frontend from 2026-12-09 to 2026-12-17 (introduced by [ADR 0027](../adr/0027-webview-frontend-candidate.md)). Since 2026-12-17 the native workbench in `apps/desktop` is the default desktop IDE, and this frontend is the architectural foundation for the future browser-based and cloud-hosted IDE ([ADR 0029 amendment](../adr/0029-frontend-roles-after-phase-2-5h.md#amendment-2026-12-17-native-default)).
+
+It stays maintained, buildable and tested over the same core. A browser or cloud IDE will reuse its components over a browser-compatible transport and remote workspace services. The Tauri app described here is a local desktop process and is **not** cloud-ready: authentication, workspace isolation and permissions for remote use are still to be designed (P4-039).
 
 :::
 
@@ -35,7 +37,14 @@ flowchart LR
 
 ## Session owner
 
-`Ide` has a single-owner `&mut` API. The host starts one owner thread that holds it and processes commands from a bounded channel in arrival order; each command carries a reply slot. Background work in the core wakes the owner through `IdeOptions::waker`; the owner calls `Ide::poll` and emits events. A full channel answers `busy` instead of queueing without limit.
+`Ide` has a single-owner `&mut` API. The host starts one owner thread that holds it and processes commands from a bounded channel in arrival order; each command carries a reply slot. Background work in the core wakes the owner through `IdeOptions::waker`; the owner calls `Ide::poll`, drains the core's invalidations (`Ide::take_invalidations`) and maps each to its wire event (`tasksChanged`, `semanticChanged`, `vcsChanged` and so on). The host does not hash state to find out what changed; a new area adds an invalidation in the core, never a fingerprint in the host. A full channel answers `busy` instead of queueing without limit.
+
+Requests are bounded in bytes as well as in number:
+
+- **Per request.** The host refuses a request larger than its command's limit with `invalid` ("request too large") before the command runs: 1 MiB by default, 4 MiB for terminal input, 64 MiB for document edits.
+- **Across queued edits.** Edits waiting for the owner share a 64 MiB budget (`MAX_QUEUED_PAYLOAD_BYTES`). A request that would exceed it gets `busy`, and the page retries with backoff. Each reservation is released exactly once, when its job has run or is dropped unrun.
+
+If a command panics on the owner thread, the session is not used again. The owner tells the page in an error notice, stops child processes and ends. Later requests answer `sessionEnded`. Unsaved changes stay in the recovery store for the next start.
 
 Each host start gets a random **session generation**. Every command must carry it; a reloaded or stale frontend gets `stale-session` and must reinitialise.
 
@@ -96,15 +105,41 @@ The core decides about unsaved changes; the workbench flushes first, so the core
 | Reload | `reload_document` | Refused unless `force` (the user chose Discard and reload); the new text reaches every view as `documentChanged` |
 | Close | `close_document` | The last view's close is refused unless `force`; the workbench offers Save and close, Close without saving, Cancel |
 | Open another folder | `switch_workspace` | Unsaved documents are listed before the chooser appears; `force` discards them. Opens still reading answer `cancelled`; the workbench resets on `workspaceChanged` |
+| Open a workspace file | `open_workspace_file` | As for another folder; the file is chosen natively and read in the background, then `workspaceChanged` (a damaged file changes nothing and gives a notice) |
+| Remove a folder | `remove_workspace_folder` | Refused while a document only that folder owns has unsaved changes (`unsaved` lists them); nothing changes |
 | Quit | `quit` | Unsaved documents are listed; `saveAll` saves them first (and quits only if every save succeeds), `force` quits without saving |
 
 **Recovery.** While a document has unsaved changes the core keeps a private copy in the recovery store (`ide_core::recovery`, the same store as the egui app). The next session offers the copies for its folder: `list_recoverable`, then `recover_document` (opens the text as unsaved changes, as one more view; the file on disk is never written, and a file that changed since opens as an untitled buffer for Save As) or `discard_recovery`. The workbench shows them in a banner with Recover and Discard. The debounced copy of the last edits is part of `Ide::next_wakeup`, so a host that only polls when woken still writes it.
 
 Before closing, switching or quitting, the workbench waits up to 5 s for every view's unconfirmed edits. If they are still not confirmed, it does not act: quitting then asks whether to quit without them, since the core cannot list edits it never received.
 
+## Several folders
+
+A workspace can hold several folders ([ADR 0030](../adr/0030-multi-root-workspaces.md)). The core decides which folder owns a path and checks each folder's own trust and sharing; the bridge only names them.
+
+- **Paths.** With one folder, wire paths are relative to it, as before. With several, the first segment is the folder's unique label: `app/src/main.rs`. `list_folder("")` then lists the folders. When the number of folders crosses one, open documents get `documentRenamed`.
+- **Commands.** `add_workspace_folder` and `open_workspace_file` show native choosers, `save_workspace_file` a native save dialog; the page never names a path outside the workspace. `remove_workspace_folder` and `move_workspace_folder` take a folder id from `WorkspaceInfo.roots`. Adding and opening answer `pending`; `rootsChanged` (or `workspaceChanged`) follows.
+- **Permissions.** `set_root_permission` grants or revokes trust or sharing for one folder; a grant is confirmed natively with that folder's real path, and is refused if the id names another folder by then. The status bar shows the active document's folder.
+
 ## Workbench
 
 The shell (`src/workbench/App.tsx`) is a CSS grid: toolbar, activity bar, sidebar, editor area with tabs and a bottom panel, and the status bar. Each open document keeps its own CodeMirror view, mounted while its tab is hidden. Commands come from the core's registry (`list_commands`), so titles and shortcuts, including user overrides, match the egui app; the page runs the workbench's own commands and sends core ones to `execute_command`, which runs only extension actions and `language.restartServers`. Layout and recent folders are saved by the host in `workbench.toml` (`ide_core::config::WorkbenchState`), clamped and size-bounded; recent folders are reopened by index, never by a path from the page. Docking is our own split layout; dockview and Radix are not used until a measured need appears.
+
+### Docks, views and tabs (Phase 3 task 011)
+
+Views live in three docks: the **left** and **right** side bars, each with its own icon rail, and the **bottom** panel. By default the left holds Explorer, Search, Run and Debug and Local History; the right holds AI; the bottom holds Problems, References, Tasks, Terminal and Output. Views planned for later tasks (structure, tests, dependencies, documentation, profiling and so on) join this registry when they exist; there are no placeholders. `src/workbench/dock.ts` is the model, with pure functions over the stored layout:
+
+| Action | How |
+|---|---|
+| Show, collapse | A rail button shows its view, or collapses the dock if that view is already shown; each dock collapses on its own (*Toggle Left Side Bar*, *Toggle Right Side Bar*, *Toggle Bottom Panel*) |
+| Move, reorder, hide | Right-click a rail button or panel tab (or press the menu key): *Move to Left Side / Right Side / Bottom Panel*, *Move Up*, *Move Down*, *Hide* |
+| Distraction-free | *Toggle Distraction-Free Mode* hides the rails, side bars, panel and run toolbar; showing any view leaves it |
+| Reset | *Reset Layout* returns every view to its default place (sizes are kept) |
+| Persistence | The core stores the layout globally and per workspace (the 10 most recent), clamped and bounded (`WorkbenchState::set_layout`). Moved views and order are kept by id, so a view an extension removed comes back in its place |
+
+Only the view a dock shows is rendered: hidden views draw nothing and hold no subscriptions (the Problems list is not fetched while hidden). Hiding never stops work: tasks, terminals and debug sessions run in Rust and are shown again as they are. Collapsing the dock that held the keyboard focus returns it to the editor.
+
+Editor tabs can be **pinned** (kept first, skipped by *Close Others*), **dragged** to reorder (never across the pinned boundary), and **reopened** after closing (*Reopen Closed Editor*, the last 20 files, opened again from disk through the core). *Duplicate Line*, *Move Line Up/Down* and *Delete Line* are palette commands as well as keys; their edits go to the core like typing, so undo is the core's. The toolbar's **Run** group (Build, Test, Debug, Stop) runs the same registry commands as the palette and is disabled when they are; run profiles come in task 018.
 
 ## Editor
 
@@ -116,7 +151,7 @@ The shell (`src/workbench/App.tsx`) is a CSS grid: toolbar, activity bar, sideba
 - **Split view** shares one replica: the second view mirrors the first, which alone syncs with the core. **Compare with Saved** shows the file and the buffer with `@codemirror/merge`, loaded on demand.
 - **Folding** (by indentation) and **bracket matching** are presentation only. Multi-cursor ranges are selections of record in the core.
 - **Inline AI suggestions** are the core's, requested after a typing pause where the folder opted in. The editor draws one as ghost text only while it matches the replica's revision and caret; Tab inserts it through the core as one undoable change.
-- **Appearance.** The core's theme reaches the page as colours (`appearance`), written as CSS variables; a switch (`set_theme`, `appearanceChanged`) repaints without reopening anything. The core's decoration providers (`document_decorations`) and breakpoints are drawn like spans, by revision; indentation guides and rainbow brackets are drawn locally for visible lines.
+- **Appearance.** The core's theme reaches the page as colours (`appearance`), written as CSS variables; a switch (`set_theme`, `appearanceChanged`) repaints without reopening anything. The core's decoration providers (`document_decorations`) and breakpoints are drawn like spans, by revision; indentation guides are drawn locally for visible lines; Rainbow Brackets arrive from the core as text colours (`foreground`, ADR 0073) and the page computes no nesting.
 
 ## Transports
 
@@ -186,7 +221,8 @@ flowchart LR
 ```
 
 - **Sandbox, on by default.** The preflight checks for bubblewrap and xdg-dbus-proxy and tries the namespaces WebKit needs (a few milliseconds). If anything is missing, the app stops with the cause and the fix, in a dialog and on stderr (stderr only in self-test and benchmark runs). Where AppArmor restricts unprivileged user namespaces (Ubuntu 23.10 and later), the fix it prints is an AppArmor profile for the Sorite executable that allows `userns`. Packages will ship that profile (task 012), and CI installs it for its build instead of lifting the restriction. It never runs unsandboxed on its own: only WebKit's `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1` turns the sandbox off, and the window then says so. Inside Flatpak, WebKit uses the portal's sub-sandbox. If a web process dies before the frontend connects, the app explains and exits. Later crashes reload the view (at most 3 a minute).
-- **Renderer, `--renderer auto|gpu|software`.** `auto` turns accelerated compositing off for this view only when no usable GPU render node exists, the node's kernel driver is software-only (`vgem`, `vkms`), or an earlier run found the GPU path unused. Otherwise it keeps WebKit's default (DMA-BUF included) and checks once after the first paint whether the web process holds the render node open. If it does not, the view switches to software compositing and `renderer-probe.json` in the config directory applies the choice before creation from then on. WebGL's renderer string cannot decide: WebKit reports "Apple GPU" everywhere. DMA-BUF is never disabled globally.
+- **Renderer, `--renderer auto|gpu|software`.** `auto` turns accelerated compositing off for this view only when no usable GPU render node exists, the node's kernel driver is software-only (`vgem`, `vkms`), or an earlier run found the GPU path unused. Otherwise it keeps WebKit's default (DMA-BUF included) and checks once after the first paint whether the web process holds the render node open. If it does not, the view switches to software compositing and `renderer-probe.json` in the config directory applies the choice before creation from then on. WebGL's renderer string cannot decide: WebKit reports "Apple GPU" everywhere. DMA-BUF is never disabled globally. Under WSL2 (WSLg) the GPU is `/dev/dxg` (Mesa's d3d12 driver), not a DRM render node; it counts as a GPU and the after-paint check accepts it.
+- **Renderer diagnostic.** One stderr line at start names the outcome and why: `sorite: renderer GPU|software compositing (reason); GPU device …; display Wayland|X11[, WSL][, GDK_BACKEND=…]`. Render nodes that exist but cannot be opened are named, with the usual fix (membership of the `render` group). The `libEGL warning: …`, `MESA-LOADER` and `ZINK: vkCreateInstance failed` lines that follow come from Mesa probing drivers inside WebKit's processes; they appear even with software compositing (reproduced under a headless Wayland compositor with no GPU) and are not errors in themselves. Sorite does not hide them.
 
 Tests: `scripts/sandbox_check.py --assert` fails unless every web process has its own PID, network and mount namespaces (and user namespace when not root), a seccomp filter, only loopback networking, and no view of the workspace or configuration. CI runs it, the self-test, `input_check.py` and `keyboard_ime_check.py` as the runner's unprivileged user.
 
@@ -194,6 +230,7 @@ Limitations that remain:
 
 - **Network process.** WebKit's network process is not sandboxed by WebKitGTK. The frontend makes no network requests (CSP, bundled assets only), so it handles only the custom protocol, but a compromised web process could still ask it to fetch.
 - **X11.** Under X11 WebKit binds the X server socket into the web process sandbox (checked: `/tmp/.X11-unix` and `DISPLAY` are visible inside it). X11 does not isolate clients, so a compromised web process could read input from, or send events to, other windows on the same display. Only Wayland isolates clients from each other.
+- **GTK popups on Wayland.** Sorite opens no GTK popups of its own: its menus are HTML, and its native dialogs are GTK dialogs with the main window as their parent. The popups GTK creates belong to WebKit: `<select>` lists, WebKit's own context menu where Sorite shows none, and tooltips for `title` text. GTK 3 on Wayland prints `Tried to map a popup with a non-top most parent` when one of those is shown while another popup is open (for example a tooltip during a `<select>` list); that popup is then not shown. This is a hypothesis from GTK's source and reports, not reproduced here (the headless compositor used has no pointer input).
 - **IME pre-edit.** Upstream Wry calls `set_enable_preedit(false)` on the view's input method context, so IBus and fcitx show composition text in their own window instead of inline in the editor. The vendored copy keeps that behaviour unchanged. Whether inline pre-edit works with CodeMirror needs a real CJK input method and is part of task 012.
 
 The patch is temporary. The upstream plan:

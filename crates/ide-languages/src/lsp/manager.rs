@@ -18,13 +18,14 @@ use std::time::{Duration, Instant};
 use ide_text::{AppliedChange, Utf16Position};
 use lsp_types::{
     ClientCapabilities, CodeActionCapabilityResolveSupport, CodeActionClientCapabilities,
-    CodeActionKindLiteralSupport, CodeActionLiteralSupport, CompletionClientCapabilities,
-    CompletionItemCapability, CompletionItemCapabilityResolveSupport, Diagnostic,
-    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    CodeActionKindLiteralSupport, CodeActionLiteralSupport, CodeLensWorkspaceClientCapabilities,
+    CompletionClientCapabilities, CompletionItemCapability, CompletionItemCapabilityResolveSupport,
+    Diagnostic, DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
     DidSaveTextDocumentParams, FailureHandlingKind, GeneralClientCapabilities, GotoCapability,
-    HoverClientCapabilities, InitializeParams, InitializeResult, MarkupKind,
-    ParameterInformationSettings, Position, PositionEncodingKind,
-    PublishDiagnosticsClientCapabilities, Range, RenameClientCapabilities, ServerCapabilities,
+    HoverClientCapabilities, InitializeParams, InitializeResult,
+    InlayHintWorkspaceClientCapabilities, MarkupKind, ParameterInformationSettings, Position,
+    PositionEncodingKind, PublishDiagnosticsClientCapabilities, Range, RenameClientCapabilities,
+    ResourceOperationKind, SemanticTokensWorkspaceClientCapabilities, ServerCapabilities,
     SignatureHelpClientCapabilities, SignatureInformationSettings, TextDocumentClientCapabilities,
     TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem,
     TextDocumentSyncCapability, TextDocumentSyncClientCapabilities, TextDocumentSyncKind, Uri,
@@ -33,7 +34,7 @@ use lsp_types::{
 };
 use serde_json::Value;
 
-use ide_process::Supervisor;
+use ide_process::{Decision, ExecutionTarget, ServicePolicy, Stop, Supervision, Supervisor};
 
 use super::client::{ClientError, LspClient, PendingKind, TransportEvent, TransportLimits};
 use super::inbox::{InboundBudget, Inbox, Terminal};
@@ -57,6 +58,9 @@ pub struct ResourcePolicy {
     pub restart_backoff: Duration,
     pub init_timeout: Duration,
     pub request_timeout: Duration,
+    /// `workspace/executeCommand` requests, which can wait for a project
+    /// import (JDT LS starting a debug session on a cold workspace).
+    pub command_timeout: Duration,
     pub shutdown_timeout: Duration,
     /// Queue and message limits of each connection.
     pub transport: TransportLimits,
@@ -72,6 +76,26 @@ pub struct ResourcePolicy {
     pub poll_budget: Duration,
 }
 
+impl ResourcePolicy {
+    /// How long a request of `kind` may wait for its answer.
+    pub fn timeout_for(&self, kind: &PendingKind) -> Duration {
+        match kind {
+            PendingKind::Command { .. } => self.command_timeout.max(self.request_timeout),
+            _ => self.request_timeout,
+        }
+    }
+
+    /// The shared supervised-service policy with this policy's restart
+    /// limits ([`ServicePolicy::LANGUAGE_SERVER`] by default).
+    pub fn service_policy(&self) -> ServicePolicy {
+        ServicePolicy {
+            max_restarts: self.max_restarts,
+            restart_backoff: self.restart_backoff,
+            ..ServicePolicy::LANGUAGE_SERVER
+        }
+    }
+}
+
 impl Default for ResourcePolicy {
     fn default() -> Self {
         Self {
@@ -81,6 +105,7 @@ impl Default for ResourcePolicy {
             restart_backoff: Duration::from_secs(2),
             init_timeout: Duration::from_secs(60),
             request_timeout: Duration::from_secs(10),
+            command_timeout: Duration::from_secs(60),
             shutdown_timeout: Duration::from_secs(2),
             transport: TransportLimits::default(),
             max_inbound_bytes: 256 * 1024 * 1024,
@@ -94,6 +119,9 @@ impl Default for ResourcePolicy {
 pub struct ServiceKey {
     pub root: PathBuf,
     pub server_id: String,
+    /// Where the server runs (PF-011). Only `Local` starts; a service of
+    /// any other target is refused at launch, never run here instead.
+    pub target: ExecutionTarget,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,8 +189,51 @@ pub enum ManagerEvent {
         generation: u64,
         result: Result<SemanticResponse, String>,
     },
+    /// The answer to [`LanguageServiceManager::execute_command`], or why
+    /// there is none. Every command completes exactly once.
+    Command {
+        key: ServiceKey,
+        tag: u64,
+        generation: u64,
+        result: Result<Value, String>,
+    },
     /// `window/showMessage` from the server.
     Message { key: ServiceKey, message: String },
+    /// The server asked for results of `kind` to be fetched again for
+    /// every document it serves (`workspace/*/refresh`).
+    Refresh {
+        key: ServiceKey,
+        kind: super::client::RefreshKind,
+    },
+    /// A line for the server's output log: `window/logMessage`, or a
+    /// (redacted) line the server wrote to stderr.
+    Log {
+        key: ServiceKey,
+        level: LogLevel,
+        message: String,
+    },
+}
+
+/// Where a server log line came from, and its severity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogLevel {
+    Error,
+    Warning,
+    Info,
+    Log,
+    Stderr,
+}
+
+impl LogLevel {
+    /// The `window/logMessage` `type` (1 error .. 4 log, 5 debug).
+    fn from_lsp(kind: Option<u64>) -> Self {
+        match kind {
+            Some(1) => LogLevel::Error,
+            Some(2) => LogLevel::Warning,
+            Some(3) => LogLevel::Info,
+            _ => LogLevel::Log,
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -191,6 +262,8 @@ struct TrackedDocument {
 
 #[derive(Debug)]
 struct Service {
+    /// Its own key, for events about it.
+    key: ServiceKey,
     config: ServerConfig,
     state: ServiceState,
     client: Option<LspClient>,
@@ -199,8 +272,13 @@ struct Service {
     /// not a suitable map key.
     documents: HashMap<String, TrackedDocument>,
     idle_since: Option<Instant>,
-    restarts: u32,
-    restart_at: Option<Instant>,
+    /// Holders that need the server running without a document (a debug
+    /// session whose adapter lives in the server); never idle while held.
+    holds: u32,
+    /// Crash budget and scheduled restart (the shared policy).
+    supervision: Supervision,
+    /// Stderr lines of this connection already reported as `Log`.
+    stderr_seen: u64,
     started_at: Instant,
     stop_deadline: Option<Instant>,
     capabilities: Option<ServerCapabilities>,
@@ -218,20 +296,38 @@ impl Drop for Service {
     }
 }
 
+/// The event that completes a request the host is waiting for, when it
+/// ends without an answer.
+fn unanswered(
+    key: &ServiceKey,
+    kind: PendingKind,
+    generation: u64,
+    reason: &str,
+) -> Option<ManagerEvent> {
+    match kind {
+        PendingKind::Semantic { tag, op } => Some(ManagerEvent::Semantic {
+            tag,
+            op,
+            generation,
+            result: Err(reason.to_owned()),
+        }),
+        PendingKind::Command { tag } => Some(ManagerEvent::Command {
+            key: key.clone(),
+            tag,
+            generation,
+            result: Err(reason.to_owned()),
+        }),
+        PendingKind::Initialize | PendingKind::Shutdown => None,
+    }
+}
+
 /// Retire a service's connection: kill the process, stop its reader and
 /// complete every outstanding request exactly once with `reason`.
 fn retire(service: &mut Service, reason: &str, events: &mut Vec<ManagerEvent>) {
     if let Some(client) = service.client.take() {
         client.kill();
         for kind in client.take_all_pending() {
-            if let PendingKind::Semantic { tag, op } = kind {
-                events.push(ManagerEvent::Semantic {
-                    tag,
-                    op,
-                    generation: service.generation,
-                    result: Err(reason.to_owned()),
-                });
-            }
+            events.extend(unanswered(&service.key, kind, service.generation, reason));
         }
     }
     service.inbox.cancel();
@@ -277,15 +373,34 @@ impl Service {
 
 /// No open documents and no outstanding requests (operation leases).
 fn is_idle(service: &Service) -> bool {
-    service.documents.is_empty()
+    service.holds == 0
+        && service.documents.is_empty()
         && service
             .client
             .as_ref()
             .is_none_or(|c| c.pending_count() == 0)
 }
 
-/// Uptime after which a crash no longer counts towards `max_restarts`.
-const STABLE_RUN: Duration = Duration::from_secs(120);
+/// The meaningful start of a server's stderr: up to eight non-empty lines,
+/// at most 700 bytes, joined with `; `.
+fn stderr_cause(stderr: &str) -> String {
+    let mut out = String::new();
+    for line in stderr
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("Learn more") && !l.starts_with("https://"))
+        .take(8)
+    {
+        if out.len() + line.len() > 700 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push_str("; ");
+        }
+        out.push_str(line);
+    }
+    out
+}
 
 type Waker = Arc<dyn Fn() + Send + Sync>;
 
@@ -352,6 +467,12 @@ impl LanguageServiceManager {
         self.spawn_count
     }
 
+    /// The supervisor of every server process (the resource monitor
+    /// reads what it reports about them).
+    pub fn supervisor(&self) -> &Supervisor {
+        &self.supervisor
+    }
+
     pub fn statuses(&self) -> Vec<ServiceStatus> {
         let mut statuses: Vec<_> = self
             .services
@@ -366,6 +487,22 @@ impl LanguageServiceManager {
             .collect();
         statuses.sort_by(|a, b| a.key.cmp(&b.key));
         statuses
+    }
+
+    /// The executables of services with a live process (starting,
+    /// running or stopping), for "in use" checks.
+    pub fn live_commands(&self) -> Vec<(ServiceKey, PathBuf)> {
+        self.services
+            .iter()
+            .filter(|(_, s)| s.client.is_some())
+            .filter(|(_, s)| {
+                matches!(
+                    s.state,
+                    ServiceState::Starting | ServiceState::Running | ServiceState::Stopping
+                )
+            })
+            .map(|(k, s)| (k.clone(), s.config.command.clone()))
+            .collect()
     }
 
     pub fn status(&self, key: &ServiceKey) -> Option<ServiceStatus> {
@@ -592,6 +729,19 @@ impl LanguageServiceManager {
             .is_some_and(|caps| op.supported_by(caps))
     }
 
+    /// [`Self::supports`] for an optional service (`None`: never).
+    pub fn supports_opt(&self, key: Option<&ServiceKey>, op: SemanticOp) -> bool {
+        key.is_some_and(|k| self.supports(k, op))
+    }
+
+    /// The running server's semantic token legend (type and modifier names).
+    pub fn token_legend(&self, key: &ServiceKey) -> Option<(Vec<String>, Vec<String>)> {
+        self.services
+            .get(key)
+            .and_then(|s| s.capabilities.as_ref())
+            .and_then(super::semantic::token_legend)
+    }
+
     /// Characters that start completion or signature help on this server.
     pub fn trigger_characters(&self, key: &ServiceKey) -> TriggerCharacters {
         self.services
@@ -629,6 +779,65 @@ impl LanguageServiceManager {
             op.method(),
             request.params(uri),
             PendingKind::Semantic { tag, op },
+        )?;
+        Ok(service.generation)
+    }
+
+    /// Keep the server at `key` running (starting it if needed) without a
+    /// document open in it, until [`LanguageServiceManager::release`].
+    pub fn hold(&mut self, key: &ServiceKey, config: &ServerConfig) -> Result<(), ServiceError> {
+        if let Some(service) = self.services.get(key)
+            && let ServiceState::Failed { message } = &service.state
+        {
+            return Err(ServiceError::Unavailable(message.clone()));
+        }
+        if !self.services.contains_key(key) {
+            self.make_room()?;
+            let service = self.start(key, config)?;
+            self.services.insert(key.clone(), service);
+        }
+        let service = self.services.get_mut(key).expect("inserted above");
+        service.holds += 1;
+        service.idle_since = None;
+        Ok(())
+    }
+
+    /// Undo one [`LanguageServiceManager::hold`].
+    pub fn release(&mut self, key: &ServiceKey) {
+        if let Some(service) = self.services.get_mut(key) {
+            service.holds = service.holds.saturating_sub(1);
+            if service.holds == 0 && service.documents.is_empty() {
+                service.idle_since = Some(Instant::now());
+            }
+        }
+    }
+
+    /// The state of the server at `key`, if it is known.
+    pub fn state(&self, key: &ServiceKey) -> Option<&ServiceState> {
+        self.services.get(key).map(|s| &s.state)
+    }
+
+    /// Run a command on a running server (`workspace/executeCommand`); the
+    /// answer arrives as [`ManagerEvent::Command`] with the same `tag`.
+    /// The host decides which commands it runs; servers register many
+    /// dynamically, so the advertised list is not checked. Returns the
+    /// generation of the service that will answer.
+    pub fn execute_command(
+        &mut self,
+        key: &ServiceKey,
+        command: &str,
+        arguments: Vec<Value>,
+        tag: u64,
+    ) -> Result<u64, ServiceError> {
+        let service = self.services.get_mut(key).ok_or(ServiceError::NotReady)?;
+        if service.state != ServiceState::Running {
+            return Err(ServiceError::NotReady);
+        }
+        let client = service.client.as_mut().ok_or(ServiceError::NotReady)?;
+        client.request(
+            "workspace/executeCommand",
+            serde_json::json!({ "command": command, "arguments": arguments }),
+            PendingKind::Command { tag },
         )?;
         Ok(service.generation)
     }
@@ -682,7 +891,7 @@ impl LanguageServiceManager {
             &mut self.outbox,
         );
         service.state = ServiceState::Stopped;
-        service.restarts = 0;
+        service.supervision.reset();
         for document in service.documents.values_mut() {
             document.opened_on_server = false;
         }
@@ -696,6 +905,65 @@ impl LanguageServiceManager {
         Ok(())
     }
 
+    /// The services of `target` cannot be reached: their connections end,
+    /// each is marked unavailable and none restarts until
+    /// [`Self::target_reconnected`] (no restart loop while away).
+    pub fn target_disconnected(&mut self, target: &ExecutionTarget) {
+        let mut events = std::mem::take(&mut self.outbox);
+        for (key, service) in self
+            .services
+            .iter_mut()
+            .filter(|(k, _)| &k.target == target)
+        {
+            service.supervision.suspend();
+            if matches!(
+                service.state,
+                ServiceState::Stopped | ServiceState::Failed { .. }
+            ) && service.client.is_none()
+            {
+                continue;
+            }
+            retire(
+                service,
+                "the target of the language server disconnected",
+                &mut events,
+            );
+            for document in service.documents.values_mut() {
+                document.opened_on_server = false;
+            }
+            let state = ServiceState::Failed {
+                message: "its target disconnected; it starts again when the target is back".into(),
+            };
+            service.state = state.clone();
+            events.push(ManagerEvent::StateChanged {
+                key: key.clone(),
+                state,
+            });
+        }
+        self.outbox = events;
+    }
+
+    /// `target` is back: services suspended by its disconnection start
+    /// again (with a fresh budget) if documents still need them.
+    pub fn target_reconnected(&mut self, target: &ExecutionTarget) -> Result<(), ServiceError> {
+        let keys: Vec<ServiceKey> = self
+            .services
+            .iter_mut()
+            .filter(|(k, _)| &k.target == target)
+            .filter_map(|(k, s)| s.supervision.resume().then(|| k.clone()))
+            .collect();
+        for key in keys {
+            self.restart(&key)?;
+            if let Some(service) = self.services.get(&key) {
+                self.outbox.push(ManagerEvent::StateChanged {
+                    key: key.clone(),
+                    state: service.state.clone(),
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// Drain transport events and apply lifecycle timers. Call from the UI
     /// loop whenever the waker fires, and periodically for idle eviction.
     pub fn poll(&mut self, now: Instant) -> Vec<ManagerEvent> {
@@ -703,6 +971,21 @@ impl LanguageServiceManager {
         let started = Instant::now();
         let mut keys: Vec<ServiceKey> = self.services.keys().cloned().collect();
         keys.sort();
+        // New stderr lines (bounded by the client's stderr tail), before a
+        // terminal state retires the connection.
+        for key in &keys {
+            if let Some(service) = self.services.get_mut(key)
+                && let Some(client) = &service.client
+            {
+                let (lines, seen) = client.stderr_since(service.stderr_seen);
+                service.stderr_seen = seen;
+                events.extend(lines.into_iter().map(|message| ManagerEvent::Log {
+                    key: key.clone(),
+                    level: LogLevel::Stderr,
+                    message,
+                }));
+            }
+        }
         // Terminal states first, outside the queues: a full queue cannot
         // hide a dead connection.
         for key in &keys {
@@ -767,15 +1050,14 @@ impl LanguageServiceManager {
                 s.idle_since.map(|t| t + self.policy.idle_grace)
             }
             ServiceState::Stopping => s.stop_deadline,
-            ServiceState::Crashed { .. } => s.restart_at,
+            ServiceState::Crashed { .. } => s.supervision.restart_at(),
             ServiceState::Starting => Some(s.started_at + self.policy.init_timeout),
             _ => None,
         });
         let requests = self.services.values().filter_map(|s| {
             s.client
                 .as_ref()
-                .and_then(LspClient::oldest_pending)
-                .map(|sent| sent + self.policy.request_timeout)
+                .and_then(|c| c.next_expiry(|kind| self.policy.timeout_for(kind)))
         });
         lifecycle.chain(requests).min()
     }
@@ -835,14 +1117,7 @@ impl LanguageServiceManager {
                 let client = s.client.take()?;
                 // Every outstanding request completes exactly once.
                 for kind in client.take_all_pending() {
-                    if let PendingKind::Semantic { tag, op } = kind {
-                        outbox.push(ManagerEvent::Semantic {
-                            tag,
-                            op,
-                            generation: s.generation,
-                            result: Err("shutting down".into()),
-                        });
-                    }
+                    outbox.extend(unanswered(&s.key, kind, s.generation, "shutting down"));
                 }
                 Some(client)
             })
@@ -871,22 +1146,39 @@ impl LanguageServiceManager {
             Arc::clone(&self.inbound),
             Arc::clone(&self.waker),
         );
-        let spawned = LspClient::spawn(
-            config,
-            &key.root,
-            &self.supervisor,
-            generation,
-            self.policy.transport,
-            Arc::clone(&inbox),
-        );
+        // A program a manifest declared starts only while it is the one
+        // the user approved; this covers automatic restarts too (PF-014).
+        let changed = config
+            .approved
+            .as_deref()
+            .filter(|approved| !ide_process::identity::still_approved(&config.command, approved))
+            .map(|_| {
+                format!(
+                    "`{}` changed since it was approved; approve the extension again to start it",
+                    config.command.display()
+                )
+            });
+        let spawned = match changed {
+            Some(message) => Err(message),
+            None => LspClient::spawn(
+                config,
+                &key.root,
+                &key.target,
+                &self.supervisor,
+                generation,
+                self.policy.transport,
+                Arc::clone(&inbox),
+            )
+            .map_err(|e| e.to_string()),
+        };
         let mut client = match spawned {
             Ok(client) => client,
-            Err(err) => {
-                let message = err.to_string();
+            Err(message) => {
                 // Remember the failure so we do not retry on every open.
                 self.services.insert(
                     key.clone(),
                     Service {
+                        key: key.clone(),
                         config: config.clone(),
                         state: ServiceState::Failed {
                             message: message.clone(),
@@ -895,8 +1187,9 @@ impl LanguageServiceManager {
                         generation,
                         documents: HashMap::new(),
                         idle_since: None,
-                        restarts: 0,
-                        restart_at: None,
+                        holds: 0,
+                        supervision: Supervision::new(),
+                        stderr_seen: 0,
                         started_at: Instant::now(),
                         stop_deadline: None,
                         capabilities: None,
@@ -914,18 +1207,28 @@ impl LanguageServiceManager {
         );
         client.request(
             "initialize",
-            initialize_params(&key.root),
+            initialize_params(
+                &key.root,
+                config.initialization_options.clone(),
+                &config.client_commands,
+            ),
             PendingKind::Initialize,
         )?;
         Ok(Service {
+            key: key.clone(),
             config: config.clone(),
             state: ServiceState::Starting,
             client: Some(client),
             generation,
             documents: HashMap::new(),
             idle_since: None,
-            restarts: 0,
-            restart_at: None,
+            holds: 0,
+            supervision: {
+                let mut supervision = Supervision::new();
+                supervision.started(Instant::now());
+                supervision
+            },
+            stderr_seen: 0,
             started_at: Instant::now(),
             stop_deadline: None,
             capabilities: None,
@@ -1001,8 +1304,21 @@ impl LanguageServiceManager {
             TransportEvent::Response { kind, result, .. } => {
                 match kind {
                     PendingKind::Initialize => match result.map_err(|e| e.message).and_then(|v| {
-                        serde_json::from_value::<InitializeResult>(v).map_err(|e| e.to_string())
+                        let type_hierarchy = !matches!(
+                            v["capabilities"].get("typeHierarchyProvider"),
+                            None | Some(Value::Null) | Some(Value::Bool(false))
+                        );
+                        let mut init = serde_json::from_value::<InitializeResult>(v)
+                            .map_err(|e| e.to_string())?;
+                        if type_hierarchy {
+                            record_type_hierarchy(&mut init.capabilities);
+                        }
+                        Ok(init)
                     }) {
+                        // Stopped while starting: the stop stands. The
+                        // shutdown already sent ends the connection, which
+                        // then reads as stopped, never as a crash.
+                        _ if service.state == ServiceState::Stopping => {}
                         Ok(init)
                             if init.capabilities.position_encoding.as_ref().is_some_and(
                                 |encoding| *encoding != PositionEncodingKind::UTF16,
@@ -1060,6 +1376,12 @@ impl LanguageServiceManager {
                     }
                     // Decoded by the reader into `TransportEvent::Semantic`.
                     PendingKind::Semantic { .. } => {}
+                    PendingKind::Command { tag } => events.push(ManagerEvent::Command {
+                        key: key.clone(),
+                        tag,
+                        generation,
+                        result: result.map_err(|e| e.message),
+                    }),
                 }
             }
             TransportEvent::Semantic { tag, op, result } => {
@@ -1078,6 +1400,12 @@ impl LanguageServiceManager {
                     diagnostics: params.diagnostics,
                 });
             }
+            TransportEvent::Refresh(kind) => {
+                events.push(ManagerEvent::Refresh {
+                    key: key.clone(),
+                    kind,
+                });
+            }
             TransportEvent::Notification(notification) => {
                 if notification.method == "window/showMessage"
                     && let Some(message) =
@@ -1085,6 +1413,16 @@ impl LanguageServiceManager {
                 {
                     events.push(ManagerEvent::Message {
                         key: key.clone(),
+                        message: message.to_owned(),
+                    });
+                } else if notification.method == "window/logMessage"
+                    && let Some(message) =
+                        notification.params.get("message").and_then(Value::as_str)
+                {
+                    let kind = notification.params.get("type").and_then(Value::as_u64);
+                    events.push(ManagerEvent::Log {
+                        key: key.clone(),
+                        level: LogLevel::from_lsp(kind),
                         message: message.to_owned(),
                     });
                 }
@@ -1133,30 +1471,48 @@ impl LanguageServiceManager {
         let state = if service.state == ServiceState::Stopping {
             ServiceState::Stopped
         } else {
-            // A server that ran stably for a while gets a fresh budget;
-            // one that crashes right after start (e.g. on didOpen) does not.
-            if service.started_at.elapsed() >= STABLE_RUN {
-                service.restarts = 0;
-            }
-            service.restarts += 1;
-            let status = exit.unwrap_or_else(|| "unknown status".to_owned());
+            let status = exit.clone().unwrap_or_else(|| "unknown status".to_owned());
             let mut message = match &protocol_error {
                 Some(error) => format!("language server connection closed: {error}"),
                 None => format!("language server exited unexpectedly ({status})"),
             };
-            // The first meaningful stderr line usually names the cause
-            // (e.g. a missing toolchain component or a panic message).
-            if let Some(first) = stderr.lines().map(str::trim).find(|l| !l.is_empty()) {
+            // The first meaningful stderr lines name the cause (a missing
+            // toolchain component, a panic, the .NET host's "Framework:
+            // 'Microsoft.NETCore.App', version '11.0.0'" and what it found).
+            let cause = stderr_cause(&stderr);
+            if !cause.is_empty() {
                 message.push_str(": ");
-                message.push_str(first);
+                message.push_str(&cause);
             }
             log::warn!("{message}\n{stderr}");
-            if service.restarts <= policy.max_restarts && !service.documents.is_empty() {
-                service.restart_at =
-                    Some(Instant::now() + policy.restart_backoff * service.restarts);
-                ServiceState::Crashed { message }
+            // Exiting on its own (an exit code) before the handshake
+            // finished is a launch problem (wrong runtime, bad arguments),
+            // not a crash: restarting would fail the same way. It is
+            // retried when the toolchains change or on request. A server
+            // killed by a signal while starting (OOM, `kill`) is a crash.
+            let ended_itself = exit.as_deref().is_some_and(|s| s.starts_with("exit code"));
+            let never_started = service.state == ServiceState::Starting && ended_itself;
+            if never_started {
+                message.push_str(
+                    " (it exited before it finished starting; not restarted automatically)",
+                );
+            }
+            // The shared policy: a stable run earns a fresh budget, a
+            // crash right after start (e.g. on didOpen) does not; capped
+            // backoff; no restart nobody needs.
+            let stop = if never_started {
+                Stop::LaunchFailure
             } else {
-                ServiceState::Failed { message }
+                Stop::Crash
+            };
+            match service.supervision.stopped(
+                &policy.service_policy(),
+                stop,
+                !service.documents.is_empty(),
+                Instant::now(),
+            ) {
+                Decision::Restart { .. } => ServiceState::Crashed { message },
+                Decision::GiveUp => ServiceState::Failed { message },
             }
         };
         service.state = state.clone();
@@ -1189,16 +1545,17 @@ impl LanguageServiceManager {
                 for document in service.documents.values_mut() {
                     document.opened_on_server = false;
                 }
-                service.restarts += 1;
                 let message =
                     "language server fell behind; restarting it to resynchronise".to_owned();
-                let state =
-                    if service.restarts <= policy.max_restarts && !service.documents.is_empty() {
-                        service.restart_at = Some(now);
-                        ServiceState::Crashed { message }
-                    } else {
-                        ServiceState::Failed { message }
-                    };
+                let state = match service.supervision.stopped(
+                    &policy.service_policy(),
+                    Stop::LostSync,
+                    !service.documents.is_empty(),
+                    now,
+                ) {
+                    Decision::Restart { .. } => ServiceState::Crashed { message },
+                    Decision::GiveUp => ServiceState::Failed { message },
+                };
                 service.state = state.clone();
                 // Late events of the old connection are ignored.
                 *next_generation += 1;
@@ -1244,7 +1601,7 @@ impl LanguageServiceManager {
                 ServiceState::Crashed { .. } => {
                     if service.documents.is_empty() {
                         to_remove.push(key.clone());
-                    } else if service.restart_at.is_some_and(|t| now >= t) {
+                    } else if service.supervision.restart_due(now) {
                         to_restart.push(key.clone());
                     }
                 }
@@ -1259,15 +1616,13 @@ impl LanguageServiceManager {
                 _ => {}
             }
             if let Some(client) = &service.client {
-                for (_, kind) in client.take_expired(now, policy.request_timeout) {
-                    if let PendingKind::Semantic { tag, op } = kind {
-                        events.push(ManagerEvent::Semantic {
-                            tag,
-                            op,
-                            generation: service.generation,
-                            result: Err("the language server did not answer in time".into()),
-                        });
-                    }
+                for (_, kind) in client.take_expired(now, |kind| policy.timeout_for(kind)) {
+                    events.extend(unanswered(
+                        key,
+                        kind,
+                        service.generation,
+                        "the language server did not answer in time",
+                    ));
                 }
             }
         }
@@ -1287,7 +1642,7 @@ impl LanguageServiceManager {
             let Some(mut old) = self.services.remove(&key) else {
                 continue;
             };
-            let restarts = old.restarts;
+            let supervision = old.supervision.clone();
             let mut documents = std::mem::take(&mut old.documents);
             match self.start(&key, &old.config) {
                 Ok(mut service) => {
@@ -1295,7 +1650,9 @@ impl LanguageServiceManager {
                         document.opened_on_server = false;
                     }
                     service.documents = documents;
-                    service.restarts = restarts;
+                    // The budget carries over; the new start is recorded.
+                    service.supervision = supervision;
+                    service.supervision.started(Instant::now());
                     self.services.insert(key.clone(), service);
                     events.push(ManagerEvent::StateChanged {
                         key,
@@ -1330,7 +1687,11 @@ fn lsp_position(position: Utf16Position) -> Position {
 }
 
 #[allow(deprecated)] // root_uri is deprecated but still read by many servers.
-fn initialize_params(root: &std::path::Path) -> InitializeParams {
+fn initialize_params(
+    root: &std::path::Path,
+    options: Option<Value>,
+    commands: &[String],
+) -> InitializeParams {
     let root_uri = path_to_uri(root);
     InitializeParams {
         process_id: Some(std::process::id()),
@@ -1351,26 +1712,65 @@ fn initialize_params(root: &std::path::Path) -> InitializeParams {
             text_document: Some(text_document_capabilities()),
             workspace: Some(WorkspaceClientCapabilities {
                 // Edits are reviewed and applied by the IDE; servers cannot
-                // apply edits on their own or create, rename or delete files.
+                // apply edits on their own. File operations in an edit (a
+                // rename that moves a module, say) are reviewed with it and
+                // run as one checked, undoable resource transaction.
                 apply_edit: Some(false),
                 workspace_edit: Some(WorkspaceEditClientCapabilities {
                     document_changes: Some(true),
-                    resource_operations: Some(Vec::new()),
+                    resource_operations: Some(vec![
+                        ResourceOperationKind::Create,
+                        ResourceOperationKind::Rename,
+                        ResourceOperationKind::Delete,
+                    ]),
                     failure_handling: Some(FailureHandlingKind::Abort),
                     normalizes_line_endings: Some(false),
                     change_annotation_support: None,
                 }),
                 configuration: Some(true),
                 workspace_folders: Some(true),
+                // Servers only send `workspace/*/refresh` to clients that
+                // say they handle it (rust-analyzer included); held
+                // results are then dropped and asked for again.
+                inlay_hint: Some(InlayHintWorkspaceClientCapabilities {
+                    refresh_support: Some(true),
+                }),
+                code_lens: Some(CodeLensWorkspaceClientCapabilities {
+                    refresh_support: Some(true),
+                }),
+                semantic_tokens: Some(SemanticTokensWorkspaceClientCapabilities {
+                    refresh_support: Some(true),
+                }),
                 ..Default::default()
             }),
+            // The server-specific commands the editor carries out (code
+            // lens commands); servers may leave out lenses otherwise.
+            experimental: (!commands.is_empty())
+                .then(|| serde_json::json!({ "commands": { "commands": commands } })),
             ..Default::default()
         },
         client_info: Some(lsp_types::ClientInfo {
-            name: "axiom".into(),
+            name: "sorite".into(),
             version: Some(env!("CARGO_PKG_VERSION").into()),
         }),
+        initialization_options: options,
         ..Default::default()
+    }
+}
+
+/// Note `typeHierarchyProvider` (missing from the typed capabilities)
+/// under [`super::semantic::TYPE_HIERARCHY_KEY`] in `experimental`.
+fn record_type_hierarchy(caps: &mut lsp_types::ServerCapabilities) {
+    let key = super::semantic::TYPE_HIERARCHY_KEY.to_owned();
+    match &mut caps.experimental {
+        Some(Value::Object(map)) => {
+            map.insert(key, Value::Bool(true));
+        }
+        other => {
+            let mut map = serde_json::Map::new();
+            map.insert(key, Value::Bool(true));
+            *other = Some(Value::Object(map));
+        }
     }
 }
 
@@ -1400,7 +1800,7 @@ fn text_document_capabilities() -> TextDocumentClientCapabilities {
             completion_item: Some(CompletionItemCapability {
                 // Snippets are expanded to plain text (a documented subset),
                 // so servers are asked for plain text in the first place.
-                snippet_support: Some(false),
+                snippet_support: Some(true),
                 documentation_format: markup.clone(),
                 deprecated_support: Some(true),
                 insert_replace_support: Some(true),
@@ -1429,6 +1829,83 @@ fn text_document_capabilities() -> TextDocumentClientCapabilities {
             ..Default::default()
         }),
         formatting: Some(Default::default()),
+        range_formatting: Some(Default::default()),
+        document_symbol: Some(lsp_types::DocumentSymbolClientCapabilities {
+            hierarchical_document_symbol_support: Some(true),
+            ..Default::default()
+        }),
+        document_highlight: Some(Default::default()),
+        folding_range: Some(lsp_types::FoldingRangeClientCapabilities {
+            line_folding_only: Some(true),
+            range_limit: Some(super::semantic::MAX_FOLDING_RANGES as u32),
+            ..Default::default()
+        }),
+        implementation: Some(GotoCapability {
+            link_support: Some(true),
+            ..Default::default()
+        }),
+        call_hierarchy: Some(Default::default()),
+        code_lens: Some(Default::default()),
+        type_hierarchy: Some(Default::default()),
+        semantic_tokens: Some(lsp_types::SemanticTokensClientCapabilities {
+            requests: lsp_types::SemanticTokensClientCapabilitiesRequests {
+                range: Some(false),
+                full: Some(lsp_types::SemanticTokensFullOptions::Delta { delta: Some(true) }),
+            },
+            token_types: [
+                "namespace",
+                "type",
+                "class",
+                "enum",
+                "interface",
+                "struct",
+                "typeParameter",
+                "parameter",
+                "variable",
+                "property",
+                "enumMember",
+                "event",
+                "function",
+                "method",
+                "macro",
+                "keyword",
+                "modifier",
+                "comment",
+                "string",
+                "number",
+                "regexp",
+                "operator",
+                "decorator",
+            ]
+            .into_iter()
+            .map(lsp_types::SemanticTokenType::new)
+            .collect(),
+            token_modifiers: [
+                "declaration",
+                "definition",
+                "readonly",
+                "static",
+                "deprecated",
+                "abstract",
+                "async",
+                "modification",
+                "documentation",
+                "defaultLibrary",
+            ]
+            .into_iter()
+            .map(lsp_types::SemanticTokenModifier::new)
+            .collect(),
+            formats: vec![lsp_types::TokenFormat::RELATIVE],
+            overlapping_token_support: Some(false),
+            multiline_token_support: Some(false),
+            server_cancel_support: Some(true),
+            augments_syntax_tokens: Some(true),
+            dynamic_registration: Some(false),
+        }),
+        inlay_hint: Some(lsp_types::InlayHintClientCapabilities {
+            dynamic_registration: Some(false),
+            resolve_support: None,
+        }),
         rename: Some(RenameClientCapabilities {
             prepare_support: Some(true),
             ..Default::default()
@@ -1443,8 +1920,10 @@ fn text_document_capabilities() -> TextDocumentClientCapabilities {
                         "refactor.extract",
                         "refactor.inline",
                         "refactor.rewrite",
+                        "refactor.move",
                         "source",
                         "source.organizeImports",
+                        "source.fixAll",
                     ]
                     .into_iter()
                     .map(String::from)

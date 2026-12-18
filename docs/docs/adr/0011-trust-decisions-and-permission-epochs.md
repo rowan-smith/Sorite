@@ -1,6 +1,6 @@
 # 0011: Trust decisions and permission epochs
 
-- Status: Proposed (implemented in Phase 2, task 002; refines [0007](./0007-workspace-trust.md); scope checks added by hardening task 004)
+- Status: Accepted by the owner on 2026-12-10 at the Phase 3 013E checkpoint. Before: Proposed (implemented in Phase 2, task 002; refines [0007](./0007-workspace-trust.md); scope checks added by hardening task 004)
 - Date: 2026-12-05
 
 ## Context

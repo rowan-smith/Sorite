@@ -1,0 +1,149 @@
+{
+  "$schema": "./schema.json",
+  "id": "dotnet",
+  "name": "C# and .NET",
+  "order": 2,
+  "package": "existing",
+  "provisioning": "managed",
+  "cells": {
+    "syntax": {
+      "status": "verified",
+      "summary": "Tree-sitter C# highlighting from the bundled grammar.",
+      "evidence": [
+        "test:crates/ide-languages/src/syntax.rs::highlights_csharp"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
+      ]
+    },
+    "language-versions": {
+      "status": "partial",
+      "summary": "C# LangVersion is not tracked; the SDK's default applies."
+    },
+    "sdk-versions": {
+      "status": "verified",
+      "summary": "global.json version, rollForward and allowPrerelease resolved; SDKs 10.0 and 11.0 exercised; mismatches refused with guidance.",
+      "detail": "global.json paths are refused.",
+      "evidence": [
+        "test:extensions/languages/dotnet/src/providers/tests.rs::sdk_selection_follows_roll_forward_policies",
+        "test:crates/ide-core/tests/dotnet_real.rs::sdk_mismatch_missing_sdk_and_untrusted_folders_never_run",
+        "test:crates/ide-core/tests/project_requirements.rs::editing_a_version_file_is_picked_up_and_conflicts_are_reported"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)"
+      ]
+    },
+    "targets-runtimes": {
+      "status": "partial",
+      "summary": "Declared target frameworks get a task each; conditional frameworks are resolved by the explicit MSBuild evaluation task; no project model per framework.",
+      "evidence": [
+        "test:extensions/languages/dotnet/src/providers/tests.rs::several_frameworks_get_a_task_each",
+        "test:crates/ide-core/tests/dotnet_real.rs::evaluation_resolves_conditions_and_testing_platform_tests_report_results"
+      ]
+    },
+    "project-build": {
+      "status": "partial",
+      "summary": "Static .sln and .slnx reading; conditional and computed properties stay unresolved until the person runs the trusted, versioned MSBuild evaluation task.",
+      "evidence": [
+        "test:crates/ide-core/tests/dotnet_real.rs::solutions_are_discovered_statically_in_both_formats",
+        "test:extensions/languages/dotnet/src/providers/tests.rs::unresolvable_facts_are_reported",
+        "test:crates/ide-core/tests/dotnet_real.rs::evaluation_resolves_conditions_and_testing_platform_tests_report_results",
+        "test:extensions/languages/dotnet/src/providers/tests.rs::an_evaluation_newer_than_the_project_resolves_conditions",
+        "doc:docs/docs/roadmap/phase-3-validation.md#017--rust-net-and-python-integration-improvements"
+      ]
+    },
+    "semantic": {
+      "status": "verified",
+      "summary": "csharp-ls serves the solution: completion, diagnostics, definition; its own .NET runtime is resolved apart from the project's SDK.",
+      "evidence": [
+        "test:crates/ide-core/tests/dotnet_real.rs::csharp_ls_serves_the_solution",
+        "test:crates/ide-core/tests/project_requirements.rs::a_service_runtime_is_resolved_apart_from_the_projects_sdk"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "Linux x86_64 (development VM)"
+      ]
+    },
+    "refactoring-inspections": {
+      "status": "implemented",
+      "summary": "Server code actions filtered by scope (extract, move, organise imports, fix all); inspection levels, profiles and suppressions.",
+      "detail": "Checked with the fake server; depth depends on the language server.",
+      "evidence": [
+        "test:crates/ide-core/tests/semantics.rs::refactorings_and_imports_are_the_servers_code_actions_filtered_by_scope",
+        "test:crates/ide-core/tests/semantics.rs::inspection_levels_profiles_and_suppressions_follow_the_settings"
+      ]
+    },
+    "debugging-testing": {
+      "status": "verified",
+      "summary": "One netcoredbg session: stop, inspect, step, end; VSTest and Microsoft.Testing.Platform (MSTest.Sdk, xunit.v3, TUnit) results from TRX.",
+      "detail": "No attach or conditional breakpoints (019).",
+      "evidence": [
+        "test:crates/ide-core/tests/debug_real.rs::netcoredbg_stops_inspects_steps_and_ends",
+        "test:crates/ide-core/tests/dotnet_real.rs::dotnet_tasks_build_run_and_test_with_structured_results",
+        "test:crates/ide-core/tests/dotnet_real.rs::evaluation_resolves_conditions_and_testing_platform_tests_report_results",
+        "test:extensions/languages/dotnet/src/providers/tests.rs::testing_platform_tests_run_as_programs"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)"
+      ]
+    },
+    "profiling-coverage": {
+      "status": "verified",
+      "summary": "Coverage through coverlet (VSTest); CPU profiles traced by dotnet-trace, hot methods opened through the PDB.",
+      "detail": "Projects on Microsoft.Testing.Platform are refused for coverage with a reason. Allocation, GC and counters: P4-025.",
+      "evidence": [
+        "test:crates/ide-core/tests/coverage_real.rs::dotnet_coverage_through_coverlet",
+        "test:crates/ide-core/tests/profiling_real.rs::a_dotnet_program_is_traced_and_its_hot_method_opens_through_its_pdb",
+        "test:crates/ide-core/tests/profiling_real.rs::a_cancelled_dotnet_trace_leaves_nothing",
+        "doc:docs/docs/roadmap/phase-3-validation.md#027--coverage-and-opt-in-continuous-testing",
+        "doc:docs/docs/roadmap/phase-3-validation.md#032--net-and-jvm-profiling"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)"
+      ]
+    },
+    "package-management": {
+      "status": "verified",
+      "summary": "Graph from the restore lockfiles and dotnet list; NuGet changes edit the project file in a copy; audits read from the restore.",
+      "detail": "Restore-based previews are disclosed and never applied automatically (ADR 0086 amendment).",
+      "evidence": [
+        "test:crates/ide-core/tests/dependencies_real.rs::dotnet_list_reports_what_the_lockfiles_pin",
+        "test:crates/ide-core/tests/packages_real.rs::nuget_changes_edit_the_project_file_and_audits_read_the_restore",
+        "test:crates/ide-core/tests/packages_real.rs::nuget_updates_without_a_version_restore_in_the_copy_and_show_resolved_changes",
+        "doc:docs/docs/roadmap/phase-3-validation.md#028--dependency-discovery-manifestlockfile-navigation-and-graphs",
+        "doc:docs/docs/roadmap/phase-3-validation.md#029--package-management-version-browsing-and-vulnerability-information"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)"
+      ]
+    },
+    "framework-intelligence": {
+      "status": "planned",
+      "summary": "Framework-aware navigation and inspections.",
+      "package": "P4-020"
+    },
+    "os-architecture": {
+      "status": "partial",
+      "summary": "Real tools verified on Linux x86_64, macOS arm64 and Windows x64 CI runners ([MV-3](phase-3-acceptance.md#mv-3-matrix)).",
+      "evidence": [
+        "doc:docs/docs/roadmap/phase-3-validation.md#013d--development-environment-settings-and-migration-of-existing-providers",
+        "doc:docs/docs/roadmap/phase-3-acceptance.md#mv-3-matrix"
+      ],
+      "detail": "Checked through the core and the native workbench. .NET debugging is unsupported on arm64 macOS (no netcoredbg build). x86_64 macOS and physical hardware are not run (MV-5, ADR 0098)."
+    },
+    "toolchain": {
+      "status": "verified",
+      "summary": "SDKs found in the .NET install folders and the user's dotnet; .NET SDK 10.0.405 installs from Microsoft with verification when the dotnet source is enabled.",
+      "evidence": [
+        "test:crates/ide-core/tests/managed_toolchains.rs::real_installs_from_the_bundled_catalogue",
+        "test:extensions/languages/dotnet/src/providers/tests.rs::toolchain_reports_the_selected_sdk_and_explains_mismatches",
+        "doc:docs/docs/roadmap/phase-3-validation.md#013c--sorite-managed-tool-installations-with-verified-acquisition"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)"
+      ]
+    }
+  }
+}

@@ -8,15 +8,18 @@
 //! Background work in the core wakes the thread through `IdeOptions::waker`.
 
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use ide_core::config::{ConfigPaths, WorkbenchState};
 use ide_core::documents::DocumentId;
+use ide_core::invalidations::Invalidation;
 use ide_core::trust::Permission;
-use ide_core::{Ide, IdeEvent, IdeOptions, Notice};
+use ide_core::{Ide, IdeOptions, Notice};
 use serde::{Deserialize, Serialize};
 
 use crate::protocol::{BridgeError, Event, NoticeLevel};
@@ -47,6 +50,18 @@ pub(crate) struct PendingOpen {
     pub(crate) prefetch: bool,
 }
 
+/// Bytes of request payload (document edits) that may wait for the owner
+/// at once, across every queued request. The per-request limit of the core
+/// ([`ide_core::replica::ReplicaLimits`]) bounds one request; this bounds
+/// their sum, so a flood of large requests from the page cannot hold the
+/// whole queue's worth of payloads in memory. Beyond it, requests answer
+/// [`BridgeError::Busy`] and the frontend retries with backoff.
+pub const MAX_QUEUED_PAYLOAD_BYTES: usize = 64 * 1024 * 1024;
+
+/// Shown when the owner thread stops after an internal error.
+pub const SESSION_FAILED_NOTICE: &str = "Sorite stopped this session after an internal error. \
+Unsaved changes are kept for recovery: restart Sorite to restore them.";
+
 /// Longest client request id accepted.
 pub const MAX_REQUEST_ID: usize = 64;
 
@@ -70,6 +85,26 @@ pub type EventSink = Box<dyn Fn(Event) + Send>;
 pub struct OwnerHandle {
     tx: SyncSender<Message>,
     generation: String,
+    /// Payload bytes reserved by queued and running requests.
+    payload: Arc<AtomicUsize>,
+    payload_limit: usize,
+}
+
+/// A reservation of queued payload bytes ([`OwnerHandle::reserve_payload`]).
+/// Released exactly once, when dropped: move it into the job so that it is
+/// released when the job has run, or when the job is dropped unrun (queue
+/// full, session ended).
+#[derive(Debug)]
+#[must_use = "the reservation is released when dropped"]
+pub struct PayloadPermit {
+    bytes: usize,
+    pool: Arc<AtomicUsize>,
+}
+
+impl Drop for PayloadPermit {
+    fn drop(&mut self) {
+        self.pool.fetch_sub(self.bytes, Ordering::AcqRel);
+    }
 }
 
 impl std::fmt::Debug for OwnerHandle {
@@ -86,12 +121,19 @@ pub struct OwnerOptions {
     pub config: Option<PathBuf>,
     pub workspace: Option<PathBuf>,
     pub capacity: Option<usize>,
+    /// Queued payload budget instead of [`MAX_QUEUED_PAYLOAD_BYTES`] (tests).
+    pub payload_limit: Option<usize>,
     /// Language server per language instead of the built-in choice (tests
     /// use the deterministic fake server).
     pub server_overrides: Vec<(
         ide_core::languages::LanguageId,
         Option<ide_core::languages::lsp::ServerConfig>,
     )>,
+    /// Digest of the generated command contract (reported in `hello`).
+    pub contract_digest: Option<String>,
+    /// The machine toolchain discovery looks at instead of this one
+    /// (tests use a synthetic home and `PATH`).
+    pub toolchain_host: Option<ide_core::toolchains::Host>,
 }
 
 impl OwnerHandle {
@@ -99,11 +141,13 @@ impl OwnerHandle {
     /// first request never races construction.
     pub fn start(options: OwnerOptions) -> Self {
         let capacity = options.capacity.unwrap_or(CHANNEL_CAPACITY);
+        let payload_limit = options.payload_limit.unwrap_or(MAX_QUEUED_PAYLOAD_BYTES);
         let (tx, rx) = mpsc::sync_channel::<Message>(capacity);
         let generation = new_generation();
         let waker_tx = tx.clone();
-        let ai_waker = tx.clone();
         let server_overrides = options.server_overrides;
+        let toolchain_host = options.toolchain_host;
+        let contract_digest = options.contract_digest.clone();
         let config = options
             .config
             .clone()
@@ -116,35 +160,31 @@ impl OwnerHandle {
                 let workbench = WorkbenchState::load(&config.workbench_state());
                 let mut ide_options = IdeOptions::new(config.clone());
                 ide_options.server_overrides = server_overrides;
+                ide_options.toolchain_host = toolchain_host;
                 // A full channel already guarantees a wake-up; dropping the
                 // signal then is harmless.
                 ide_options.waker = Box::new(move || {
                     let _ = waker_tx.try_send(Message::Wake);
                 });
-                let ide = Ide::new(ide_options);
-                let ai = crate::ai::new_session(move || {
-                    let _ = ai_waker.try_send(Message::Wake);
-                });
+                let mut ide = Ide::new(ide_options);
+                crate::commands::register_web_commands(&mut ide);
+                ide.check_keybindings();
                 let mut owner = Owner {
                     ide,
                     generation: generation_for_thread,
                     sink: None,
                     known: HashMap::new(),
                     paths: HashMap::new(),
-                    tree_seen: 0,
-                    search_seen: 0,
-                    tasks_seen: 0,
-                    debug_seen: 0,
-                    ai,
+                    toolchains_seen: 0,
+                    managed_seen: 0,
+                    vcs_ops_seen: 0,
+                    roots_seen: (0, 0),
                     ai_seen: 0,
                     inline_doc: None,
-                    terminals_seen: Default::default(),
                     disk_seen: HashMap::new(),
                     language_seen: HashMap::new(),
-                    diagnostics_seen: 0,
-                    semantic_seen: 0,
-                    semantic_docs: Vec::new(),
                     nav: Default::default(),
+                    view_requests: Default::default(),
                     quit: false,
                     shut_down: false,
                     initial_file: None,
@@ -154,26 +194,66 @@ impl OwnerHandle {
                     views: HashMap::new(),
                     config,
                     workbench,
+                    contract_digest,
                 };
                 if let Some(path) = &options.workspace {
                     owner.open_path(path);
                 }
                 // The page reads the tree when it starts; only later
                 // changes are announced.
-                owner.tree_seen = owner.tree_version();
-                owner.search_seen = owner.search_fingerprint();
-                owner.tasks_seen = owner.tasks_fingerprint();
-                owner.debug_seen = owner.debug_fingerprint();
+                owner.roots_seen = (owner.ide.workspace_epoch(), owner.ide.roots_generation());
+                // The same holds for what the core marked while opening.
+                let _ = owner.ide.take_invalidations();
                 let _ = ready_tx.send(());
                 owner.run(rx);
             })
             .expect("spawn session owner thread");
         let _ = ready_rx.recv();
-        Self { tx, generation }
+        Self {
+            tx,
+            generation,
+            payload: Arc::new(AtomicUsize::new(0)),
+            payload_limit,
+        }
     }
 
     pub fn generation(&self) -> &str {
         &self.generation
+    }
+
+    /// Reserve `bytes` of the queued payload budget for one request.
+    /// [`BridgeError::Busy`] when other requests hold too much of it (the
+    /// caller retries); [`BridgeError::Invalid`] when the request alone is
+    /// larger than the whole budget (retrying would never help).
+    pub fn reserve_payload(&self, bytes: usize) -> Result<PayloadPermit, BridgeError> {
+        if bytes > self.payload_limit {
+            return Err(BridgeError::invalid("request too large"));
+        }
+        let mut current = self.payload.load(Ordering::Acquire);
+        loop {
+            if current + bytes > self.payload_limit {
+                return Err(BridgeError::Busy);
+            }
+            match self.payload.compare_exchange_weak(
+                current,
+                current + bytes,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => {
+                    return Ok(PayloadPermit {
+                        bytes,
+                        pool: self.payload.clone(),
+                    });
+                }
+                Err(actual) => current = actual,
+            }
+        }
+    }
+
+    /// Payload bytes currently reserved (tests and diagnostics).
+    pub fn queued_payload_bytes(&self) -> usize {
+        self.payload.load(Ordering::Acquire)
     }
 
     /// Run `f` on the owner thread and wait for its result. Checks the
@@ -285,21 +365,18 @@ pub struct Owner {
     /// Path of each open document as last reported, to notice the core
     /// moving (rename) or closing (delete) it (`files`).
     pub(crate) paths: HashMap<DocumentId, std::path::PathBuf>,
-    /// Explorer tree version last reported (`explorerChanged`).
-    pub(crate) tree_seen: u64,
-    /// Search and quick-open state last reported (`searchChanged`).
-    pub(crate) search_seen: u64,
-    /// Fingerprint of what the tasks panel shows (`tasksChanged`).
-    pub(crate) tasks_seen: u64,
-    /// Fingerprint of what the Debug panel shows (`debugChanged`).
-    pub(crate) debug_seen: u64,
+    /// Digest of the generated command contract, for `hello`.
+    contract_digest: Option<String>,
+    /// The toolchain snapshot version last reported.
+    pub(crate) toolchains_seen: u64,
+    pub(crate) managed_seen: u64,
+    pub(crate) vcs_ops_seen: u64,
+    /// Workspace epoch and roots generation last reported.
+    pub(crate) roots_seen: (u64, u64),
     /// Chat, previews, inline suggestions and the agent (`aiChanged`).
-    pub(crate) ai: ide_core::ai_session::AiSession,
     pub(crate) ai_seen: u64,
     /// The document automatic inline suggestions follow.
     pub(crate) inline_doc: Option<DocumentId>,
-    /// Terminals announced, and each screen's version.
-    pub(crate) terminals_seen: (Vec<crate::terminal::WireTerminal>, HashMap<u64, u64>),
     /// Disk state of each open document as last reported (`diskChanged`).
     pub(crate) disk_seen: HashMap<DocumentId, Option<crate::disk::WireDiskState>>,
     /// Last language status announced per open document.
@@ -318,15 +395,10 @@ pub struct Owner {
     pub(crate) config: ConfigPaths,
     /// Layout and recent folders (`workbench.toml`).
     pub(crate) workbench: WorkbenchState,
-    /// What the frontend was last told about diagnostics (see
-    /// [`Owner::diagnostics_fingerprint`]).
-    diagnostics_seen: u64,
-    /// The same for completion, hover and signature help.
-    semantic_seen: u64,
-    /// Documents with a popup at the last `semanticChanged`.
-    semantic_docs: Vec<DocumentId>,
     /// Location list and pending review (`navigation`).
     pub(crate) nav: crate::navigation::NavState,
+    /// Declarative views' calls and answers (`presentation`).
+    pub(crate) view_requests: crate::presentation::ViewRequests,
 }
 
 impl std::fmt::Debug for Owner {
@@ -351,6 +423,22 @@ pub struct Hello {
     pub initial_file: Option<String>,
     pub workspace: Option<WorkspaceInfo>,
     pub notices: Vec<String>,
+    /// Digest of the generated command contract the host was built with;
+    /// a page built from another contract refuses to run (version skew).
+    /// `None` when the transport does not know it.
+    pub contract: Option<String>,
+    /// Capability contracts this build knows, with their versions.
+    pub contracts: Vec<WireContract>,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireContract {
+    pub id: String,
+    pub version: u32,
+    /// Why it is not available in this build, if it is not.
+    pub unsupported: Option<String>,
 }
 
 /// Version of the frontend <-> session host protocol. Bump on any
@@ -372,6 +460,7 @@ pub const CAPABILITIES: &[&str] = &[
     "permissions",
     "commands",
     "workbenchState",
+    "presentation",
     "find",
     "diagnostics",
     "semantics",
@@ -382,7 +471,19 @@ pub const CAPABILITIES: &[&str] = &[
     "breakpoints",
     "explorer",
     "fileOps",
+    "localHistory",
+    "markdownPreview",
+    "versionControl",
+    "versionControlDiff",
+    "versionControlOperations",
+    "versionControlHistory",
+    "versionControlMerge",
+    "toolchains",
+    "managedToolchains",
+    "developmentEnvironment",
+    "fileTransactions",
     "quickOpen",
+    "workspaceSymbols",
     "searchFiles",
     "externalChanges",
     "languageStatus",
@@ -391,6 +492,7 @@ pub const CAPABILITIES: &[&str] = &[
     "debugger",
     "ai",
     "extensions",
+    "workspaceRoots",
 ];
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -401,25 +503,47 @@ pub struct WorkspaceInfo {
     pub trusted: bool,
     /// Whether the folder's content may be sent to external services.
     pub sharing: bool,
+    /// Every folder of the workspace, in order; `trusted` and `sharing`
+    /// above are the first one's.
+    pub roots: Vec<crate::roots::RootInfo>,
+    /// File name of the saved workspace file it was opened from or saved
+    /// to.
+    pub definition: Option<String>,
+    /// Folders are being added or a workspace file is loading.
+    pub pending: bool,
 }
 
 impl Owner {
     fn run(&mut self, rx: mpsc::Receiver<Message>) {
         loop {
             let now = Instant::now();
-            let next = match (self.ide.next_wakeup(), self.ai.next_deadline(now)) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            };
+            // The core's wakeup includes the AI session's deadlines.
+            let next = self.ide.next_wakeup();
             let timeout = next.map_or(Duration::from_secs(3600), |t| {
                 t.saturating_duration_since(now)
             });
-            match rx.recv_timeout(timeout) {
-                Ok(Message::Job(job)) => job(self),
-                Ok(Message::Wake) | Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => break,
+            let turn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                match rx.recv_timeout(timeout) {
+                    Ok(Message::Job(job)) => job(self),
+                    Ok(Message::Wake) | Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return false,
+                }
+                self.pump();
+                true
+            }));
+            match turn {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(_) => {
+                    // An internal error: the session's state can no longer
+                    // be trusted, so it is not used again. Say so (the page
+                    // would otherwise only see requests fail) and stop.
+                    // Unsaved changes stay in the recovery store, which a
+                    // stopping session never removes.
+                    self.stop_after_panic();
+                    return;
+                }
             }
-            self.pump();
             self.flush_events();
             if self.quit {
                 break;
@@ -428,38 +552,134 @@ impl Owner {
         self.shutdown_now();
     }
 
+    /// The owner thread is about to end after a panic: tell the frontend
+    /// and stop child processes. The session is not polled again; a panic
+    /// while stopping is contained, and dropping the session afterwards
+    /// still kills its process trees.
+    fn stop_after_panic(&mut self) {
+        eprintln!("sorite: session owner stopped after an internal error");
+        self.outbox.clear();
+        let _ = self.emit(Event::Notice {
+            level: NoticeLevel::Error,
+            text: SESSION_FAILED_NOTICE.into(),
+        });
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.flush_events()));
+        self.shut_down = true;
+        self.quit = true;
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.ide.shutdown()));
+    }
+
     /// Poll the core and forward what the frontend needs.
-    fn pump(&mut self) {
+    pub(crate) fn pump(&mut self) {
         let events = self.ide.poll(Instant::now());
-        // Diagnostics arrive with `Changed`; compare only then.
-        if events.contains(&IdeEvent::Changed) {
-            let fingerprint = self.diagnostics_fingerprint();
-            if fingerprint != self.diagnostics_seen {
-                self.diagnostics_seen = fingerprint;
-                self.emit(Event::DiagnosticsChanged);
-            }
-        }
-        // Popups change after any job (typing, closing) or answer.
-        let fingerprint = self.semantic_fingerprint();
-        if fingerprint != self.semantic_seen {
-            self.semantic_seen = fingerprint;
-            self.emit_semantic_changed();
-        }
         self.handle_ide_events(events);
+        self.report_invalidations();
         self.check_locations();
         for notice in self.ide.take_notices() {
             self.emit_notice(&notice);
         }
         self.finish_opens();
         self.report_file_changes();
-        self.report_search_changes();
+        self.report_vcs_diff_changes();
+        self.report_vcs_operation_changes();
+        self.report_vcs_history_changes();
+        self.report_vcs_merge_changes();
+        self.report_toolchains_changes();
+        self.report_managed_changes();
         self.report_disk_changes();
         self.report_language_changes();
-        self.report_task_changes();
-        self.report_terminal_changes();
-        self.report_debug_changes();
         self.report_ai_changes();
         self.report_backend_changes();
+        self.report_view_data();
+    }
+
+    /// Forward what the core said changed (ADR 0052) as the page's
+    /// events. `Resync` means more changed than the core's set holds: every
+    /// converted area is announced.
+    pub(crate) fn report_invalidations(&mut self) {
+        let values = self.ide.take_invalidations();
+        let resync = values
+            .iter()
+            .any(|v| matches!(v, Invalidation::Resync { .. }));
+        // Roots first: a replaced workspace is read again from scratch, so
+        // nothing else from this drain is announced.
+        let mut roots_changed = false;
+        if resync || values.contains(&Invalidation::Roots) {
+            let before = self.roots_seen;
+            if self.report_root_changes() {
+                return;
+            }
+            roots_changed = self.roots_seen != before;
+        }
+        let mut explorer = false;
+        for value in values {
+            self.report_presentation_invalidation(&value);
+            match value {
+                Invalidation::Tasks => {
+                    self.emit(Event::TasksChanged);
+                }
+                Invalidation::Terminals => {
+                    self.emit(Event::TerminalsChanged);
+                }
+                Invalidation::Terminal { id } => {
+                    self.emit(Event::TerminalChanged { id: id.to_string() });
+                }
+                Invalidation::Debug => {
+                    self.emit(Event::DebugChanged);
+                }
+                Invalidation::Search => {
+                    self.emit(Event::SearchChanged);
+                }
+                Invalidation::Diagnostics { .. } => {
+                    self.emit(Event::DiagnosticsChanged);
+                }
+                Invalidation::Semantics { doc } => {
+                    self.emit(Event::SemanticChanged {
+                        doc: doc.0.to_string(),
+                    });
+                }
+                Invalidation::History => {
+                    self.emit(Event::HistoryChanged);
+                }
+                Invalidation::Vcs => {
+                    // Badges in the tree come from version control.
+                    self.emit(Event::VcsChanged);
+                    explorer = true;
+                }
+                // `RootsChanged` already makes the page read the tree.
+                Invalidation::Explorer => explorer |= !roots_changed,
+                Invalidation::Resync { .. } => {
+                    self.announce_everything();
+                    explorer = true;
+                }
+                _ => {}
+            }
+        }
+        if explorer {
+            self.emit(Event::ExplorerChanged);
+        }
+    }
+
+    /// After `Resync`: every area the core marks, as if all had changed.
+    fn announce_everything(&mut self) {
+        self.emit(Event::TasksChanged);
+        self.emit(Event::DebugChanged);
+        self.emit(Event::SearchChanged);
+        self.emit(Event::DiagnosticsChanged);
+        self.emit(Event::TerminalsChanged);
+        self.emit(Event::HistoryChanged);
+        self.emit(Event::VcsChanged);
+        let docs: Vec<u64> = self.ide.documents().map(|d| d.id.as_u64()).collect();
+        for doc in docs {
+            self.emit(Event::SemanticChanged {
+                doc: doc.to_string(),
+            });
+        }
+        for (id, _) in self.ide.terminals() {
+            self.emit(Event::TerminalChanged {
+                id: id.0.to_string(),
+            });
+        }
     }
 
     /// Tell the frontend about documents whose revision moved without a
@@ -479,34 +699,6 @@ impl Owner {
             let _ = self.emit(Event::DocumentChanged {
                 doc: doc.to_string(),
                 revision: revision.to_string(),
-            });
-        }
-    }
-
-    fn emit_semantic_changed(&mut self) {
-        let docs = [
-            self.ide.completion().map(|c| c.doc),
-            self.ide.hover().map(|h| h.doc),
-            self.ide.signature_help().map(|s| s.doc),
-            self.ide.code_actions_document(),
-        ];
-        let mut current = Vec::new();
-        for id in docs.into_iter().flatten() {
-            if !current.contains(&id) {
-                current.push(id);
-            }
-        }
-        // A popup that closed belongs to a document the frontend heard
-        // about before: tell it too.
-        let mut sent = std::mem::replace(&mut self.semantic_docs, current.clone());
-        for id in current {
-            if !sent.contains(&id) {
-                sent.push(id);
-            }
-        }
-        for id in sent {
-            let _ = self.emit(Event::SemanticChanged {
-                doc: id.as_u64().to_string(),
             });
         }
     }
@@ -538,6 +730,12 @@ impl Owner {
             | Event::ReviewRequested
             | Event::AppearanceChanged
             | Event::ExplorerChanged
+            | Event::HistoryChanged
+            | Event::PresentationChanged
+            | Event::ViewDataChanged { .. }
+            | Event::VcsChanged
+            | Event::ToolchainsChanged
+            | Event::ManagedToolchainsChanged
             | Event::SearchChanged
             | Event::LanguageChanged { .. }
             | Event::TasksChanged
@@ -628,6 +826,19 @@ impl Owner {
     /// Open a folder, or a file's project folder and remember the file
     /// for the frontend to open (as the egui app does).
     fn open_path(&mut self, path: &Path) {
+        // A saved workspace opens in the background; `workspaceChanged`
+        // follows (or a notice if it is damaged).
+        if path.is_file()
+            && path
+                .to_str()
+                .is_some_and(|p| p.ends_with(ide_core::workspace::DEFINITION_SUFFIX))
+        {
+            if let Err(err) = self.ide.open_workspace_definition(path) {
+                self.notices
+                    .push(format!("could not open {}: {err}", path.display()));
+            }
+            return;
+        }
         let (folder, file) = if path.is_file() {
             (self.ide.project_root_for(path), Some(path.to_path_buf()))
         } else {
@@ -660,7 +871,7 @@ impl Owner {
         }
     }
 
-    fn workspace_info(&self) -> Option<WorkspaceInfo> {
+    pub(crate) fn workspace_info(&self) -> Option<WorkspaceInfo> {
         self.ide.workspace().map(|w| WorkspaceInfo {
             name: w.name().to_owned(),
             trusted: w.trust().is_trusted(),
@@ -668,6 +879,13 @@ impl Owner {
                 .ide
                 .workspace_permission(Permission::ExternalSharing)
                 .is_some_and(|r| r.is_granted()),
+            roots: self.root_infos(),
+            definition: self
+                .ide
+                .workspace_definition()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned()),
+            pending: self.ide.roots_pending(),
         })
     }
 
@@ -703,6 +921,22 @@ impl Owner {
         self.ide
             .open_workspace(folder)
             .map_err(|e| BridgeError::Refused(e.to_string()))?;
+        self.reset_workspace_state();
+        self.roots_seen = (self.ide.workspace_epoch(), self.ide.roots_generation());
+        let workspace = self.workspace_info().expect("just opened");
+        if let Some(root) = self.workspace_root() {
+            self.remember_folder(&root);
+        }
+        self.emit(Event::WorkspaceChanged {
+            workspace: workspace.clone(),
+        });
+        Ok(WorkspaceSwitch::Opened { workspace })
+    }
+
+    /// Forget everything of the previous workspace (the core closed its
+    /// documents): opens still reading answer `cancelled`, and the page
+    /// re-reads everything on `workspaceChanged`.
+    pub(crate) fn reset_workspace_state(&mut self) {
         for open in self.pending_opens.drain(..) {
             if let Some(reply) = open.reply {
                 reply(Err(BridgeError::Cancelled));
@@ -713,20 +947,9 @@ impl Owner {
         self.paths.clear();
         self.disk_seen.clear();
         self.language_seen.clear();
-        // The page reads the new tree on `workspaceChanged`.
-        self.tree_seen = self.tree_version();
-        self.search_seen = self.search_fingerprint();
-        self.tasks_seen = self.tasks_fingerprint();
-        self.debug_seen = self.debug_fingerprint();
+        // The page reads everything again after `workspaceChanged`.
+        let _ = self.ide.take_invalidations();
         self.initial_file = None;
-        let workspace = self.workspace_info().expect("just opened");
-        if let Some(root) = self.workspace_root() {
-            self.remember_folder(&root);
-        }
-        self.emit(Event::WorkspaceChanged {
-            workspace: workspace.clone(),
-        });
-        Ok(WorkspaceSwitch::Opened { workspace })
     }
 
     /// The open folder's root, for a confirmation the host shows.
@@ -768,34 +991,23 @@ impl Owner {
     /// A document path as the frontend names it: relative to the workspace,
     /// or the file name for a buffer outside it; `/` on every platform.
     pub fn relative_of(&self, path: &Path) -> String {
-        slash_path(
-            self.ide
-                .workspace()
-                .and_then(|w| path.strip_prefix(w.root()).ok())
-                .unwrap_or_else(|| Path::new(path.file_name().unwrap_or(path.as_os_str()))),
-        )
+        self.wire_path_of(path)
     }
 
     /// Resolve a workspace-relative path for a file that does not exist
     /// yet (Save As): its folder must exist inside the workspace.
     pub fn resolve_new(&self, relative: &str) -> Result<PathBuf, BridgeError> {
-        let workspace = self.ide.workspace().ok_or(BridgeError::NoWorkspace)?;
-        if relative.is_empty() || relative.len() > 4096 {
+        if relative.is_empty() {
             return Err(BridgeError::invalid("path length"));
         }
-        let path = Path::new(relative);
-        if !path.components().all(|c| matches!(c, Component::Normal(_))) {
-            return Err(BridgeError::invalid("path must be workspace-relative"));
-        }
+        let (root, path) = self.split_wire(relative)?;
         let name = path
             .file_name()
             .ok_or_else(|| BridgeError::invalid("no file name"))?;
-        let parent = workspace
-            .root()
-            .join(path.parent().unwrap_or(Path::new("")));
+        let parent = root.root().join(path.parent().unwrap_or(Path::new("")));
         let parent = ide_core::workspace::canonicalize(&parent)
             .map_err(|e| BridgeError::NotFound(e.to_string()))?;
-        if !parent.starts_with(workspace.root()) {
+        if !parent.starts_with(root.root()) {
             return Err(BridgeError::invalid("path resolves outside the workspace"));
         }
         Ok(parent.join(name))
@@ -809,6 +1021,20 @@ impl Owner {
             generation: self.generation.clone(),
             workspace: self.workspace_info(),
             notices: std::mem::take(&mut self.notices),
+            contract: self.contract_digest.clone(),
+            contracts: ide_core::extensions::contracts::CONTRACTS
+                .iter()
+                .map(|c| WireContract {
+                    id: c.id.to_owned(),
+                    version: c.version,
+                    unsupported: match c.status {
+                        ide_core::extensions::contracts::ContractStatus::Implemented => None,
+                        ide_core::extensions::contracts::ContractStatus::Unsupported(why) => {
+                            Some(why.to_owned())
+                        }
+                    },
+                })
+                .collect(),
         }
     }
 
@@ -832,18 +1058,13 @@ impl Owner {
     /// Resolve a workspace-relative path from the frontend. Absolute paths,
     /// `..`, and anything that resolves outside the workspace are refused.
     pub fn resolve_relative(&self, relative: &str) -> Result<PathBuf, BridgeError> {
-        let workspace = self.ide.workspace().ok_or(BridgeError::NoWorkspace)?;
-        if relative.is_empty() || relative.len() > 4096 {
+        if relative.is_empty() {
             return Err(BridgeError::invalid("path length"));
         }
-        let path = Path::new(relative);
-        if !path.components().all(|c| matches!(c, Component::Normal(_))) {
-            return Err(BridgeError::invalid("path must be workspace-relative"));
-        }
-        let joined = workspace.root().join(path);
-        let canonical = ide_core::workspace::canonicalize(&joined)
+        let (root, path) = self.split_wire(relative)?;
+        let canonical = ide_core::workspace::canonicalize(&root.root().join(path))
             .map_err(|e| BridgeError::NotFound(e.to_string()))?;
-        if !canonical.starts_with(workspace.root()) {
+        if !canonical.starts_with(root.root()) {
             return Err(BridgeError::invalid("path resolves outside the workspace"));
         }
         Ok(canonical)

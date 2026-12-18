@@ -16,7 +16,7 @@ body:
     id: command
     attributes:
       label: How it was measured
-      description: Exact commands, e.g. `axiom-perf --iterations 30 --json` or `axiom --perf-typing 300 FILE`.
+      description: Exact commands, e.g. `sorite-perf --iterations 30 --json` or `sorite --perf-typing 300 FILE`.
       render: text
     validations:
       required: true

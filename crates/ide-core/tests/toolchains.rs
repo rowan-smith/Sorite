@@ -96,6 +96,12 @@ impl Fixture {
                 format!("ask-configuration:{section}"),
             ],
             settings: None,
+            inherit_env: Vec::new(),
+            runtimes: Vec::new(),
+            env: Vec::new(),
+            initialization_options: None,
+            approved: None,
+            client_commands: Vec::new(),
         };
         options.server_overrides = vec![
             (
@@ -168,7 +174,7 @@ fn configuration_answers(log: &Path) -> Vec<serde_json::Value> {
         .collect()
 }
 
-const PROJECT: &str = "axiom.python/project#py";
+const PROJECT: &str = "sorite.python/project#py";
 
 #[test]
 fn choosing_an_interpreter_is_validated_saved_and_restarts_only_that_service() {
@@ -228,11 +234,15 @@ fn choosing_an_interpreter_is_validated_saved_and_restarts_only_that_service() {
         use ide_core::ai::host::{AiHost, ContextRequest};
         ide.set_workspace_sharing(true).unwrap();
         let graph = ide.ai_context(&ContextRequest::Projects).unwrap().text;
+        // Workspace paths are shown `/`-separated on every platform.
+        let shown: Vec<_> = venv
+            .strip_prefix(&f.root)
+            .unwrap()
+            .iter()
+            .map(|c| c.to_string_lossy().into_owned())
+            .collect();
         assert!(
-            graph.contains(&format!(
-                "selected toolchain: {}",
-                venv.strip_prefix(&f.root).unwrap().display()
-            )),
+            graph.contains(&format!("selected toolchain: {}", shown.join("/"))),
             "{graph}"
         );
         assert!(
@@ -278,4 +288,197 @@ fn a_broken_environment_is_shown_and_cannot_be_chosen() {
     let err = ide.select_toolchain(PROJECT, Some(&venv)).unwrap_err();
     assert!(err.contains("the environment is broken"), "{err}");
     assert_eq!(ide.selected_toolchain(PROJECT), None);
+}
+
+/// A language server's own runtime (Node for Pyright, the .NET runtime
+/// for csharp-ls) comes from the toolchain service, never from `PATH`:
+/// only the server's environment gets its folder and variables.
+#[cfg(unix)]
+#[test]
+fn server_runtimes_are_resolved_by_the_toolchain_service() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let machine = dir.path().join("machine");
+    let home = machine.join("home");
+    let exe = |path: PathBuf| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let node_bin = home.join(".nvm/versions/node/v22.4.0/bin");
+    exe(node_bin.join("node"));
+    let dotnet = home.join(".dotnet");
+    exe(dotnet.join("dotnet"));
+    fs::create_dir_all(dotnet.join("shared/Microsoft.NETCore.App/9.0.1")).unwrap();
+    let empty = machine.join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    let mut env = std::collections::BTreeMap::new();
+    env.insert("PATH".to_owned(), empty.to_string_lossy().into_owned());
+    let mut host = ide_toolchains::Host::new(
+        ide_toolchains::Os::current(),
+        ide_toolchains::Arch::current(),
+        Some(home.clone()),
+        env,
+    );
+    host.system_root = Some(machine.clone());
+    let mut options = IdeOptions::new(ConfigPaths::at(dir.path().join("config")));
+    options.toolchain_host = Some(host);
+    let ide = Ide::new(options);
+
+    let node = ide.server_runtime_environment(&["node".to_owned()]);
+    let path = &node.iter().find(|(k, _)| k == "PATH").unwrap().1;
+    let mut dirs = std::env::split_paths(path);
+    assert_eq!(dirs.next().unwrap(), node_bin);
+    assert!(node.iter().all(|(k, _)| k == "PATH"), "{node:?}");
+
+    let runtime = ide.server_runtime_environment(&["dotnet-runtime".to_owned()]);
+    let root = &runtime.iter().find(|(k, _)| k == "DOTNET_ROOT").unwrap().1;
+    assert_eq!(Path::new(root), dotnet);
+
+    // A runtime nobody has installed adds nothing; the server reports it.
+    let mut options = IdeOptions::new(ConfigPaths::at(dir.path().join("config2")));
+    let mut bare = ide_toolchains::Host::new(
+        ide_toolchains::Os::current(),
+        ide_toolchains::Arch::current(),
+        Some(empty.clone()),
+        Default::default(),
+    );
+    bare.system_root = Some(empty);
+    options.toolchain_host = Some(bare);
+    let ide = Ide::new(options);
+    // Only the launch environment's PATH (unset here): no runtime ahead.
+    for runtime in ["node", "no-such-tool"] {
+        let env = ide.server_runtime_environment(&[runtime.to_owned()]);
+        assert_eq!(env, vec![("PATH".to_owned(), String::new())], "{runtime}");
+    }
+    assert!(ide.server_runtime_environment(&[]).is_empty());
+}
+
+/// An interpreter chosen before the toolchain service (a `[[project]]`
+/// entry) becomes the service's per-project choice once discovery lists
+/// it, and the file is saved in the new form.
+#[cfg(unix)]
+#[test]
+fn an_interpreter_chosen_before_the_service_migrates_to_a_tool_choice() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let project = {
+        let ide = f.ide();
+        let ProjectsState::Ready(report) = ide.projects() else {
+            unreachable!()
+        };
+        report
+            .projects
+            .iter()
+            .find(|p| p.language.as_str() == "python")
+            .unwrap()
+            .id
+            .clone()
+    };
+    let home = f.dir.path().join("home");
+    let python = home.join(".pyenv/versions/3.12.4/bin/python3");
+    fs::create_dir_all(python.parent().unwrap()).unwrap();
+    fs::write(&python, "#!/bin/sh\necho Python 3.12.4\n").unwrap();
+    fs::set_permissions(&python, fs::Permissions::from_mode(0o755)).unwrap();
+    let config = f.dir.path().join("config-legacy");
+    fs::create_dir_all(&config).unwrap();
+    let file = config.join("toolchains.toml");
+    fs::write(
+        &file,
+        format!(
+            "version = 1\n\n[[project]]\nworkspace = {:?}\nproject = {:?}\ntoolchain = {:?}\n",
+            f.root.to_string_lossy(),
+            project,
+            python.to_string_lossy()
+        ),
+    )
+    .unwrap();
+
+    let mut env = std::collections::BTreeMap::new();
+    env.insert("PATH".to_owned(), String::new());
+    let mut host = ide_toolchains::Host::new(
+        ide_toolchains::Os::current(),
+        ide_toolchains::Arch::current(),
+        Some(home.clone()),
+        env,
+    );
+    host.system_root = Some(f.dir.path().join("no-system"));
+    let mut options = IdeOptions::new(ConfigPaths::at(&config));
+    options.toolchain_host = Some(host);
+    let mut ide = Ide::new(options);
+    ide.open_workspace(&f.root).unwrap();
+    ide.request_projects().unwrap();
+    ide.toolchains_activate_all();
+    poll_until(&mut ide, "migration", |_| {
+        fs::read_to_string(&file).is_ok_and(|t| t.contains("[[tool]]"))
+    });
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("tool = \"python\""), "{text}");
+    // The old entry stays for the provider that reads it.
+    assert!(text.contains("[[project]]"), "{text}");
+}
+
+/// Overrides set from the view: validated, kept in the user's
+/// configuration (never settings.toml or the workspace), used before
+/// discovery's own finds, and cleared again.
+#[test]
+fn overrides_from_the_view_are_validated_saved_and_used() {
+    let f = Fixture::new();
+    let mut ide = f.ide();
+    let outside = f
+        .dir
+        .path()
+        .join("tools")
+        .join(if cfg!(windows) { "node.exe" } else { "node" });
+    fs::create_dir_all(outside.parent().unwrap()).unwrap();
+    fs::write(&outside, "").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&outside, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let err = ide
+        .set_tool_override("no-such-tool", Some(&outside))
+        .unwrap_err();
+    assert!(err.contains("not a tool"), "{err}");
+    let err = ide
+        .set_tool_override("node", Some(Path::new("relative/node")))
+        .unwrap_err();
+    assert!(err.contains("absolute"), "{err}");
+    let err = ide
+        .set_tool_override("node", Some(&f.dir.path().join("missing")))
+        .unwrap_err();
+    assert!(err.contains("does not exist"), "{err}");
+
+    // Inside a folder that may not run programs.
+    let inside = f.root.join("py").join(".venv");
+    ide.set_workspace_trust(false).unwrap();
+    let err = ide.set_tool_override("python", Some(&inside)).unwrap_err();
+    assert!(err.contains("may not run programs"), "{err}");
+    ide.set_workspace_trust(true).unwrap();
+
+    ide.set_tool_override("node", Some(&outside)).unwrap();
+    assert!(
+        ide.tool_overrides()
+            .iter()
+            .any(|(t, p, from_view)| t == "node" && *p == outside && *from_view)
+    );
+    let saved = fs::read_to_string(f.dir.path().join("config").join("toolchains.toml")).unwrap();
+    assert!(saved.contains("[[override]]"), "{saved}");
+    assert!(!f.dir.path().join("config").join("settings.toml").exists());
+    poll_until(&mut ide, "discovery", |ide| !ide.toolchains_discovering());
+    // (An empty file is no Windows executable; the lookup is checked on
+    // Unix, where the file is made executable.)
+    if cfg!(unix) {
+        let env = ide.server_runtime_environment(&["node".to_owned()]);
+        let path = &env.iter().find(|(k, _)| k == "PATH").unwrap().1;
+        assert_eq!(
+            std::env::split_paths(path).next().unwrap(),
+            outside.parent().unwrap()
+        );
+    }
+
+    ide.set_tool_override("node", None).unwrap();
+    assert!(ide.tool_overrides().is_empty());
 }

@@ -1,0 +1,120 @@
+# P4H-010 — Language-service, debugger and process-tree resource governance
+
+**Task identifier:** P4H-010. **Phase:** Phase 4H — Performance, reliability and hardening. **Priority:** P1.
+
+## Objective
+
+Account for and govern the whole process tree: language servers, hosts, debug adapters, terminals and WebView processes, in multi-root and polyglot workspaces.
+
+## Relevant architectural context
+
+Owner brief section 7. rust-analyzer alone adds hundreds of MiB; several services multiply it. The resource monitor (Phase 3 030) and unloading policy (P4-010) exist.
+
+## Dependencies and prerequisites
+
+P4H-001.
+
+## Existing implementation to inspect or reuse
+
+Resource monitor; lifecycle owners; ide-process session trees.
+
+## Functional requirements
+
+- Process-tree measurements per workload separating IDE and toolchain cost.
+- Review of idle-unload defaults, per-service memory budgets with user-visible warnings, and restart limits.
+- Multi-root and polyglot overhead: shared versus duplicated service instances.
+- Process lifecycle audit: no orphaned processes after close, crash or trust revocation on each OS.
+
+## Architectural and integration requirements
+
+- Budgets are advisory to the user and enforced only through lifecycle owners, never by killing arbitrary processes.
+
+## Performance and resource requirements
+
+- No work on the UI thread or the session owner thread beyond bounded bookkeeping.
+- Every queue, cache, job and output buffer has a stated bound and overload behaviour.
+- Nothing runs or polls while the feature is unused or its view is hidden.
+- Measurements are advisory and recorded with environment; no numeric CI gate (AGENTS.md).
+
+## Security and data-integrity requirements
+
+- Workspace trust and per-root permissions are enforced in the Rust host, never in the WebView.
+- No workspace-controlled code or configuration is executed without the execution permission.
+- No network access without the explicit consent this package defines.
+- Untrusted input (files, tool output, provider replies) is size-, depth- and time-bounded.
+
+## Platform compatibility requirements
+
+- Linux x86_64, macOS arm64 and x64, Windows x64. Record which evidence comes from CI runners and which from physical machines; never claim a platform that was not exercised.
+
+## Exclusions and scope boundaries
+
+- No modification of third-party servers.
+
+## Required automated and manual tests
+
+- Orphan checks on all OSes.
+- Unload and restart under load.
+
+## Measurable acceptance criteria
+
+- After closing each workload, no owned process remains and memory returns to the idle baseline within the recorded bound.
+
+## Required documentation and ADR updates
+
+- performance.md.
+- architecture/process-supervision.md.
+
+## Known risks and limitations
+
+- Server memory is largely outside Sorite's control; transparency is the deliverable.
+
+## Completion and validation requirements
+
+- Read AGENTS.md, /.skills/README.md, the queue README in this directory, this file and the matching section of /docs/docs/roadmap/phase-4h.md. Load only the skills named here: performance, cross-platform-testing.
+- Inspect the code named above before writing; names in this file are proposals unless marked existing. Reuse working functionality and do not repeat delivered work.
+- Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
+- Append a section for P4H-010 to the ledger /docs/docs/roadmap/phase-4h-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
+- Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4h(010): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
+
+## Amendment 2026-12-10: platform foundations
+
+Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). Uses the supervised-service policy (PF-011) and the per-origin accounting of the registries. Language-service memory and background resource coordination are investigated here and in the neighbouring packages on their own evidence; Phase 3A set no targets for them.
+
+## Amendment 2026-12-11: task limit (ADR 0063, amendment 5)
+
+Approved by the owner with ADR 0063. Phase 3 018 raised the number of tasks that run at once from 2 to 4 so a compound backend and frontend can run beside a build. The owner keeps 4 provisionally: review it here with the process-tree accounting, as a governed budget rather than a permanent architectural constant.
+
+## Amendment 2026-12-11: debug sessions (ADR 0066)
+
+Approved by the owner at the Phase 3 019 checkpoint. Four live debug sessions at once (`MAX_LIVE_SESSIONS`, child sessions included) is provisional. Review it together with task concurrency (the four-task limit above), language-service resource use and the shared resource governance of this package, as a governed budget rather than a constant.
+
+## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
+
+Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12, queue /next-impl/agentic-workbench/). Agent-owned process trees, the conversation store and the AI run set are governed resources with stated bounds; Sorite AI disabled must leave no AI thread, timer, cache or process.
+
+## Amendment (2026-12-16): embedded regions (ADR 0096)
+
+Include embedded regions in the aggregate workspace resource and lifecycle verification:
+- the region sets the syntax worker keeps (about 234 KB for 512 regions in the advisory baseline);
+- region analysis results (64 per document, 256 in total);
+- region jobs on analyser workers;
+- clean-up when documents close or extensions are disabled.
+
+The ledger's region-discovery figures are the advisory baseline.
+
+## Amendment 2026-12-17: Phase 3 advisory measurements not yet taken (owner decision, review MV-7)
+
+The owner deferred the outstanding advisory measurements of Phase 3 039 to the Phase 4H packages. This package measures: profiler and resource-monitor overhead beyond the Phase 3 030 measurements. Advisory only, no numerical gate; VM and CI figures are labelled as such. This does not waive the physical-hardware verification, which is deferred to the end of Phase 5 (FINAL-000).
+
+## Amendment 2026-12-17: language-server start under contention (owner decision, MV-3)
+
+On a Windows x64 CI runner, csharp-ls missed Sorite's 60 s initialisation limit in 4 of 7 runs while other .NET builds ran beside it. Run alone, it started and the test passed in about 13 s. The owner approved running that test on its own for MV-3. The 60 s limit is unchanged, and the result under contention is recorded as a known limitation, not as verification ([MV-3](../../docs/docs/roadmap/phase-3-acceptance.md#mv-3-limits)). Production behaviour is not changed just to fit CI resource contention. Running the test on its own is not the permanent fix.
+
+This package must:
+
+- **Startup priority.** Prioritise language-server start-up, so the servers for open and visible documents start before background work.
+- **Bounded background concurrency.** Bound background builds, indexing and restores so they cannot starve a starting server. Coordinate with P4H-009.
+- **Adaptive initialisation.** Replace the fixed initialisation limit with a policy that tells a slow start under load from a hung server. For example: progress-aware deadlines, a load-scaled grace period, and a visible "still starting" state with retry. Every limit stays bounded.
+- **Never block editing.** Language-server initialisation must never block the workbench. Editing stays available, and semantic features appear progressively as servers become ready. Add tests for this.
+- **Contention benchmark.** Add a separate resource-contention benchmark: language-server start, first diagnostics and first completion while concurrent builds, indexing and other workloads run, on each OS. Like other benchmarks it is advisory (ADR 0098), and its conditions are recorded.

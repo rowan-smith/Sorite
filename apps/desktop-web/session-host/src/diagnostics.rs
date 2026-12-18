@@ -4,9 +4,6 @@
 //! change with one `diagnosticsChanged` event; the frontend then pulls what
 //! it shows. Offsets are UTF-16; answers are bounded.
 
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
-
 use ide_core::documents::Severity;
 use serde::Serialize;
 
@@ -69,9 +66,45 @@ pub struct WireProblem {
     pub severity: WireSeverity,
     pub message: String,
     pub source: Option<String>,
+    /// The rule's code; with `source` it names the rule for `inspection`.
+    pub code: Option<String>,
     /// Zero-based line and UTF-16 column.
     pub line: u32,
     pub character: u32,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WireInspectionLevel {
+    Error,
+    Warning,
+    Info,
+    Hint,
+    Off,
+}
+
+/// A change to the inspection settings. A rule is `source/code`, `code`
+/// or `source` of a problem.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum WireInspectionAction {
+    /// Set the rule's level in the active profile (`null`: the server's).
+    Level {
+        rule: String,
+        level: Option<WireInspectionLevel>,
+    },
+    /// Turn the rule off for files matching `path` (a workspace-relative
+    /// glob; empty: every file).
+    Suppress { rule: String, path: String },
+    /// Choose the active profile (empty: none).
+    Profile { name: String },
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -131,19 +164,16 @@ impl Owner {
     }
 
     pub fn problems(&self) -> Result<ProblemsReply, BridgeError> {
-        let root = self
-            .ide
-            .workspace()
-            .ok_or(BridgeError::NoWorkspace)?
-            .root()
-            .to_path_buf();
+        if self.ide.workspace().is_none() {
+            return Err(BridgeError::NoWorkspace);
+        }
         let mut left = MAX_PROBLEMS;
         let mut truncated = false;
         let mut files = Vec::new();
         for file in self.ide.problems() {
-            let Ok(relative) = file.path.strip_prefix(&root) else {
+            if self.ide.owner_root(&file.path).is_none() {
                 continue;
-            };
+            }
             if left == 0 {
                 truncated = true;
                 break;
@@ -152,7 +182,7 @@ impl Owner {
             truncated |= take < file.problems.len();
             left -= take;
             files.push(WireProblemFile {
-                path: relative.to_string_lossy().replace('\\', "/"),
+                path: self.relative_of(&file.path),
                 doc: file.open.map(|id| id.as_u64().to_string()),
                 problems: file
                     .problems
@@ -162,6 +192,7 @@ impl Owner {
                         severity: p.severity.into(),
                         message: bounded(&p.message),
                         source: p.source.as_deref().map(bounded),
+                        code: p.code.as_deref().map(bounded),
                         line: p.position.line,
                         character: p.position.character,
                     })
@@ -175,11 +206,40 @@ impl Owner {
         })
     }
 
-    /// A cheap summary of every diagnostic the frontend can see, to tell
-    /// whether `diagnosticsChanged` is due.
+    /// Change a rule's level, suppress it for some files or choose the
+    /// profile; the editor and the problems list follow at once.
+    pub fn inspection(&mut self, action: &WireInspectionAction) -> Result<(), BridgeError> {
+        use ide_core::inspections::Level;
+        let result = match action {
+            WireInspectionAction::Level { rule, level } => {
+                let level = level.map(|l| match l {
+                    WireInspectionLevel::Error => Level::Error,
+                    WireInspectionLevel::Warning => Level::Warning,
+                    WireInspectionLevel::Info => Level::Info,
+                    WireInspectionLevel::Hint => Level::Hint,
+                    WireInspectionLevel::Off => Level::Off,
+                });
+                self.ide.set_inspection_level(rule, level)
+            }
+            WireInspectionAction::Suppress { rule, path } => {
+                self.ide.suppress_inspection(rule, path)
+            }
+            WireInspectionAction::Profile { name } => self.ide.set_inspection_profile(name),
+        };
+        result.map_err(|e| BridgeError::Refused(bounded(&e)))?;
+        self.pump();
+        Ok(())
+    }
+
+    /// A summary of every diagnostic the frontend can see. Tests use it to
+    /// check that every change is marked as an invalidation.
+    #[cfg(test)]
     pub(crate) fn diagnostics_fingerprint(&self) -> u64 {
-        let mut h = DefaultHasher::new();
-        for doc in self.ide.documents() {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        // A document without diagnostics shows nothing: opening one is
+        // announced by its own events, not by `diagnosticsChanged`.
+        for doc in self.ide.documents().filter(|d| !d.diagnostics.is_empty()) {
             doc.id.as_u64().hash(&mut h);
             doc.diagnostics.len().hash(&mut h);
             for d in &doc.diagnostics {

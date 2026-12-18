@@ -1,11 +1,13 @@
 // Decorations from the core: its providers (extension highlights such as
-// TODO marks), breakpoints, and the ghost-text primitive. Provider ranges
+// TODO marks, and text colours such as Rainbow Brackets' nesting roles,
+// ADR 0073: computed by the core, drawn here), breakpoints, and the
+// ghost-text primitive. Provider ranges
 // are tagged with the core revision they describe: used only when that is
 // the replica's confirmed revision, mapped through unconfirmed local edits,
 // then through later edits by CodeMirror until the next answer.
 // Breakpoints are lines of the file, as in the core (they do not move with
 // edits there), so they are drawn by line number, not mapped.
-import { type EditorState, type Range, RangeSet, StateEffect, StateField } from "@codemirror/state";
+import { type EditorState, Prec, type Range, RangeSet, StateEffect, StateField } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -14,7 +16,7 @@ import {
   gutter,
   WidgetType,
 } from "@codemirror/view";
-import type { WireDecoration } from "../bridge/generated/contract";
+import type { WireDecoration, WireForeground } from "../bridge/generated/contract";
 import { confirmedMapper } from "./find";
 
 // ---- provider decorations ----------------------------------------------
@@ -62,6 +64,54 @@ export function providerDecorations(
     const from = map(d.from, 1);
     const to = map(d.to, -1);
     if (from < to && to <= state.doc.length) ranges.push(providerMark(d).range(from, to));
+  }
+  return Decoration.set(ranges, true);
+}
+
+// ---- text colours (computed decorations) ---------------------------------
+
+export const setForegroundDecorations = StateEffect.define<DecorationSet>();
+
+/** Text colours over syntax colours, as the native editor draws them. */
+export const foregroundField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    let next = value.map(tr.changes);
+    for (const e of tr.effects) if (e.is(setForegroundDecorations)) next = e.value;
+    return next;
+  },
+  provide: (f) => Prec.highest(EditorView.decorations.from(f)),
+});
+
+const COLOUR = /^#[0-9a-f]{8}$/;
+const colourCache = new Map<string, Decoration>();
+function colourMark(colour: string): Decoration | null {
+  // The host formats colours from parsed values; anything else is dropped.
+  if (!COLOUR.test(colour)) return null;
+  let m = colourCache.get(colour);
+  if (!m) {
+    m = Decoration.mark({ class: "cm-deco-fg", attributes: { style: `color: ${colour}` } });
+    if (colourCache.size < 256) colourCache.set(colour, m);
+  }
+  return m;
+}
+
+/** The core's text colours in confirmed-text coordinates, mapped to the
+ * editor's text (null: an answer for other text). */
+export function foregroundDecorations(
+  state: EditorState,
+  items: readonly WireForeground[],
+  confirmedLength: number,
+): DecorationSet | null {
+  const map = confirmedMapper(state, confirmedLength);
+  if (!map) return null;
+  const ranges: Range<Decoration>[] = [];
+  for (const d of items) {
+    if (d.to > confirmedLength) continue;
+    const from = map(d.from, 1);
+    const to = map(d.to, -1);
+    const mark = colourMark(d.colour);
+    if (mark && from < to && to <= state.doc.length) ranges.push(mark.range(from, to));
   }
   return Decoration.set(ranges, true);
 }

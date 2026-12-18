@@ -2,9 +2,67 @@
 title: Native-platform benchmarks
 ---
 
-# Native-platform benchmarks (WebView candidate)
+# Native-platform benchmarks
 
-The Phase 2.5 measurements ([feasibility evidence](../roadmap/phase-2-5-feasibility.md)) all come from one Linux VM with software rendering (llvmpipe). WebView2 on Windows, WKWebView on macOS and WebKitGTK on a real GPU may behave very differently. This page explains how to measure them so that the results can be compared with the VM. **No native numbers exist yet.** Record what you measure, including failures, and never fill a table with estimates.
+The Phase 2.5 measurements ([feasibility evidence](../roadmap/phase-2-5-feasibility.md)) all come from one Linux VM with software rendering (llvmpipe). WebView2 on Windows, WKWebView on macOS and WebKitGTK on a real GPU may behave very differently. The sections below the measurement kit explain how to measure the WebView workbench so that the results can be compared with the VM. **No native numbers exist yet.** Record what you measure, including failures, and never fill a table with estimates.
+
+## Native application and the measurement kit
+
+The native application (`sorite`, [ADR 0044](../adr/0044-native-workbench-and-editor.md)) is measured with one command, the kit. It runs the same workloads on the native app and, when given, the WebView app, and writes one result file with the machine's conditions.
+
+```sh
+# Release builds of the app and of the external tools (X11 only)
+cargo build --release -p sorite-desktop
+(cd experiments/native-frontend && cargo build --release -p xlatency)
+
+python3 tools/native-frontend/kit.py run \
+  --native target/release/sorite \
+  --web path/to/sorite-web \
+  --tools experiments/native-frontend/target/release \
+  --machine physical --runs 3 --out result.json
+python3 tools/native-frontend/kit.py check result.json
+```
+
+`--web` is optional. `--only self,workloads,external` and `--workloads open50,split,...` narrow a run. `check` rejects a file without its conditions; `run` checks what it wrote.
+
+### What the kit measures
+
+Figures with different boundaries are never compared with each other. Each row in the result file says its boundary.
+
+| Part | Boundary | Platforms |
+|---|---|---|
+| Start-up, typing (`--perf-startup`, `--perf-typing 200` on 100 KB) | Inside the app: process start to first frame presented; UI pass and frame CPU per keystroke | All |
+| Idle memory and its scopes (`--perf-idle-memory 12`) | Process tree, from `/proc` | Linux |
+| Workload matrix (`apps/desktop-web/scripts/workloads.py`) | Steps inside the app; memory and CPU of the process tree | Linux, X11 |
+| `xready`, `xlatency` | Outside the process: spawn to a stable editor picture; key handed to the X server to changed pixels | X11 only |
+
+The native app runs every workload of the WebView matrix it has (`open50`, `typing`, `files`, `terminal`, `ai`, `language`), plus `split`, `multiselect` (10 carets), `idle` (a 10 s window after 5 s of settling), and two native-only workloads added for the unified UI (UI-001): `panels` (show eight tool windows in turn, ten rounds: step `show_view`) and `search` (a workspace text search to its last result: step `search`). The WebView app has no equivalent of the last two, so its figures are recorded as missing. Workloads only the WebView app has (`lifecycle`, `ipc`) are skipped for the native app.
+
+:::warning External measurement on Windows, macOS and Wayland
+There is no equivalent of `xready` and `xlatency` there yet. On those systems the kit records the app's own start-up and typing figures only, which have a different boundary. The [pending verification table](../roadmap/native-frontend-validation.md#pending-verification) tracks this.
+:::
+
+### Memory by scope
+
+The native app reports its idle memory split by [budget scope](../roadmap/native-frontend-migration.md#performance-budgets-and-regression-criteria) (`"metric": "memory_scopes"`, PSS on Linux):
+
+| Field | Meaning |
+|---|---|
+| `whole_tree_kib` | The app and every child process |
+| `frontend_overhead_kib` | The app process less the documents' text |
+| `document_text_kib` | Bytes of open documents' text (the core document cost the app can count) |
+| `language_services` | Each language server process, by name |
+| `other_processes_kib` | Children that are not language servers (terminals, tasks) |
+
+The document figure counts text only; the core's other per-document state (syntax trees, undo) is still inside the frontend line. The split is computed in `ide_workbench::scopes`.
+
+### Conditions
+
+Every result file has `os`, `os_version`, `cpu`, `logical_cpus`, `memory_gib`, `machine` (physical, virtual or CI runner, as stated by the person running it), `renderer`, `commit`, `binaries` (path and SHA-256), `display_server`, `display_resolution`, `display_scale`, `refresh_rate_hz`, `gpu` and `gpu_driver`. A condition the kit cannot read is written as `{"unavailable": reason}`, never left out. On Linux it reads `xrandr`, `xrdb` and `glxinfo` (package `mesa-utils`); on Windows, WMI; on macOS, `system_profiler`.
+
+### Development builds of the native app
+
+CI builds unsigned, unpublished archives of the native app beside the WebView ones (job **Native dev build**), for Linux x64, Windows x64 and macOS arm64 and x64. Each holds the binary, `README`, `LICENSE`, `THIRD_PARTY_NOTICES` and `BUILD-INFO.json`, made by `tools/native-frontend/package_dev_build.py`. Use them with the kit's `--native` and record `BUILD-INFO.json`.
 
 ## What to measure
 
@@ -18,7 +76,7 @@ The same workloads as 004G and 004K, on the same commit, on each machine:
 | Idle memory of the whole process tree, 5 s and 60 s after start | OS tools below | Per OS |
 | Idle CPU over 10 s and 60 s, editor focused | OS tools below | Per OS |
 | Memory after 20, 100 and 500 open/close cycles | `--perf-cycles 500` plus OS tools below | Per OS |
-| The egui app, same machine: `axiom --perf-startup FILE`, `--perf-idle-memory 5 FILE`, `--perf-typing 300 FILE` | [Benchmarking](benchmarking.md) | The baseline |
+| The egui app, same machine: `sorite --perf-startup FILE`, `--perf-idle-memory 5 FILE`, `--perf-typing 300 FILE` | [Benchmarking](benchmarking.md) | The baseline |
 
 `apps/desktop-web/scripts/native_bench.py` uses only the Python standard library and works on all three platforms. The other scripts in that folder (`compare.py`, `idle_cpu.py`, `memory_cycles.py`, `startup_breakdown.py`, `sandbox_check.py`) read `/proc` and are Linux only.
 
@@ -33,7 +91,7 @@ cd src-tauri
 cargo build --release                         # target/release/sorite-web(.exe)
 cargo build --release --example bare_wry      # target/release/examples/bare_wry(.exe)
 cd ../../..
-cargo build --release -p axiom-desktop        # egui baseline: target/release/axiom(.exe)
+cargo build --release -p sorite-desktop        # egui baseline: target/release/sorite(.exe)
 ```
 
 Prerequisites, beyond Rust (see `rust-toolchain.toml`) and Node 22:

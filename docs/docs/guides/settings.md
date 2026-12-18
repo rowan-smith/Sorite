@@ -1,0 +1,69 @@
+---
+title: Settings and appearance
+---
+
+# Settings and appearance
+
+The native workbench has a Settings dialog. Open it with the cog at the right of the toolbar, **Settings…** in Search Everywhere, or the application menu. Everything it changes is written to `settings.toml`, which you can still edit by hand (**Open Settings File**).
+
+:::note
+This page describes the native workbench, Sorite's default desktop IDE. The WebView workbench (the foundation for a browser version) edits `settings.toml` with schema completion and has its own theme picker.
+:::
+
+## The dialog
+
+Categories are listed on the left and only appear when they have something to show. **Experiments** is always last. Type in the search field above them to filter categories and settings by title and description; the arrow keys move between categories.
+
+- **Apply** writes the changes and keeps the dialog open. **OK** applies and closes. **Cancel** or Escape discards them.
+- **Restore Defaults** puts the page's settings back to their defaults; Cancel still undoes it.
+- A setting that needs a restart says *takes effect after a restart*.
+- If Sorite refuses a value (out of range, wrong type), the reason is shown and the change stays pending, so you can correct it.
+- Every setting shows its effective value and where it comes from: the default, the application settings, or a language's settings.
+
+Settings are also found by Search Everywhere: type at least two characters of a setting's name (*tab size*, *colour theme*) and choose it to open the dialog on its page.
+
+### Scopes
+
+Editor settings that differ per language (tab size, insert spaces, format on save) have a scope selector: **All languages** writes the application value, and choosing a language writes `[language.<id>]` for that language only. Other settings have the application scope only.
+
+![The Settings dialog on General: profile, On startup set to Welcome, Splash screen and Notifications shown briefly, with each setting showing where its value comes from.](/img/docs/guides/settings/settings-dialog-dark.png)
+
+## Appearance
+
+| Setting | Effect |
+|---|---|
+| Colour theme | Sorite Dark or Sorite Light. The window previews a theme as soon as you choose it; Cancel puts the previous one back. |
+| Icon size | Small (14 points), Medium (16, the default) or Large (20). Rows grow with large icons so that nothing overlaps. |
+| High-contrast icons | Icon tones are drawn in the text colour. |
+
+The colours of the rainbow extensions are edited in their own settings under **Extensions**, with a contrast check against the editor background ([editor appearance extensions](./editor-appearance.md)).
+
+The workbench's colours come from theme tokens: every view takes its colours, sizes and icons from them, never its own. Both built-in themes pass WCAG AA contrast (4.5:1) for text, muted text, links, warnings and errors on every surface they are drawn on, and 3:1 for icons; the checks run as tests ([theming](../architecture/theming.md)).
+
+## Languages and frameworks
+
+This page is the development environment:
+
+- **Installations** found on this computer, grouped by ecosystem, with their version and any health problem. **Rediscover** looks again.
+- **Overrides**: a tool fixed to one executable. Overrides set from Sorite can be cleared here; overrides written in `settings.toml` say so.
+- **Installed by Sorite**: tools Sorite downloaded, with **Remove**, and downloads in progress with **Cancel Download**.
+- **Available to install**: tools from Sorite's reviewed catalogue. Installing asks first, naming the source, and downloads only from sources you allowed.
+- **File associations**: the explicit language associations (`[files] associations`) and schema associations (`[schemas] associations`) from `settings.toml`. They are listed here and edited in the settings file.
+
+The page reads the environment only while it is shown, and again only when something changed.
+
+## Build, execution and deployment
+
+**Project requirements** lists each project's tools, whether a matching installation is present, and lets you choose which installation a project uses.
+
+## Extensions
+
+Lists the extensions that have settings. Choosing one opens its settings inside the dialog, as in the Extensions view, with **Extensions** to go back. If the extension is enabled, disabled or removed elsewhere while its page is open, the page follows.
+
+## Keymap and Experiments
+
+**Keymap** chooses the base keymap. **Experiments** has switches for features that work but are not finished (predictive debugging, continuous testing), and lists planned features as unavailable, each with the package that will deliver it.
+
+## Keyboard and screen readers
+
+Every control in the dialog is reachable with Tab and named for a screen reader. Escape cancels.

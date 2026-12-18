@@ -77,6 +77,12 @@ pub enum PendingKind {
         tag: u64,
         op: SemanticOp,
     },
+    /// `workspace/executeCommand` issued by the host (for example to have
+    /// a language server start a debug adapter); `tag` correlates the
+    /// answer.
+    Command {
+        tag: u64,
+    },
 }
 
 /// A message from the server. Payloads the UI applies are decoded into
@@ -99,6 +105,32 @@ pub enum TransportEvent {
     /// `textDocument/publishDiagnostics`, already decoded.
     Diagnostics(PublishDiagnosticsParams),
     Notification(Notification),
+    /// The server asked the client to refresh results of one kind
+    /// (`workspace/*/refresh`); it has already been answered.
+    Refresh(RefreshKind),
+}
+
+/// What a server's `workspace/*/refresh` request asks to fetch again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RefreshKind {
+    SemanticTokens,
+    InlayHints,
+    CodeLenses,
+    /// Pulled diagnostics (`workspace/diagnostic/refresh`).
+    Diagnostics,
+}
+
+impl RefreshKind {
+    /// The kind a server request method asks to refresh.
+    pub fn of_method(method: &str) -> Option<RefreshKind> {
+        match method {
+            "workspace/semanticTokens/refresh" => Some(RefreshKind::SemanticTokens),
+            "workspace/inlayHint/refresh" => Some(RefreshKind::InlayHints),
+            "workspace/codeLens/refresh" => Some(RefreshKind::CodeLenses),
+            "workspace/diagnostic/refresh" => Some(RefreshKind::Diagnostics),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -283,6 +315,7 @@ impl LspClient {
     pub fn spawn(
         config: &ServerConfig,
         root: &Path,
+        target: &ide_process::ExecutionTarget,
         supervisor: &Supervisor,
         generation: u64,
         limits: TransportLimits,
@@ -299,7 +332,14 @@ impl LspClient {
             },
         )
         .args(&config.args);
+        spec.target = target.clone();
         spec.env_policy = EnvPolicy::Minimal;
+        spec.inherit_prefixes = config.inherit_env.clone();
+        spec.env = config
+            .env
+            .iter()
+            .map(|(k, v)| (k.into(), v.into()))
+            .collect();
         spec.stdin = Input::Piped;
         spec.stdout = OutputMode::Piped;
         spec.stderr_lines = STDERR_TAIL_LINES;
@@ -525,15 +565,27 @@ impl LspClient {
         lock(&self.pending).values().map(|(_, sent)| *sent).min()
     }
 
-    /// Remove and return requests older than `timeout`, telling the server
-    /// to cancel them. Each request times out at most once; a late
-    /// response is ignored.
-    pub fn take_expired(&self, now: Instant, timeout: Duration) -> Vec<(RequestId, PendingKind)> {
+    /// When the next pending request expires, given each kind's timeout.
+    pub fn next_expiry(&self, timeout: impl Fn(&PendingKind) -> Duration) -> Option<Instant> {
+        lock(&self.pending)
+            .values()
+            .map(|(kind, sent)| *sent + timeout(kind))
+            .min()
+    }
+
+    /// Remove and return requests older than their kind's `timeout`,
+    /// telling the server to cancel them. Each request times out at most
+    /// once; a late response is ignored.
+    pub fn take_expired(
+        &self,
+        now: Instant,
+        timeout: impl Fn(&PendingKind) -> Duration,
+    ) -> Vec<(RequestId, PendingKind)> {
         let expired: Vec<_> = {
             let mut pending = lock(&self.pending);
             let expired: Vec<_> = pending
                 .iter()
-                .filter(|(_, (_, sent))| now.duration_since(*sent) >= timeout)
+                .filter(|(_, (kind, sent))| now.duration_since(*sent) >= timeout(kind))
                 .map(|(id, (kind, _))| (id.clone(), *kind))
                 .collect();
             for (id, _) in &expired {
@@ -573,6 +625,13 @@ impl LspClient {
         self.process
             .with(ProcessHandle::stderr_tail)
             .unwrap_or_default()
+    }
+
+    /// Stderr lines after the first `seen`, and the new count.
+    pub fn stderr_since(&self, seen: u64) -> (Vec<String>, u64) {
+        self.process
+            .with(|p| p.stderr_since(seen))
+            .unwrap_or((Vec::new(), seen))
     }
 }
 
@@ -658,7 +717,7 @@ fn read_loop(
                 ))) {
                     return Some(format!("could not answer a server request: {err}"));
                 }
-                None
+                RefreshKind::of_method(&request.method).map(TransportEvent::Refresh)
             }
         };
         // Events not published release their reservation here.
@@ -731,6 +790,25 @@ pub(crate) fn answer_server_request(request: &Request, settings: Option<&Value>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_requests_are_answered_and_named() {
+        for (method, kind) in [
+            (
+                "workspace/semanticTokens/refresh",
+                RefreshKind::SemanticTokens,
+            ),
+            ("workspace/inlayHint/refresh", RefreshKind::InlayHints),
+            ("workspace/codeLens/refresh", RefreshKind::CodeLenses),
+            ("workspace/diagnostic/refresh", RefreshKind::Diagnostics),
+        ] {
+            assert_eq!(RefreshKind::of_method(method), Some(kind));
+            let request = Request::new(RequestId::from(1), method.into(), Value::Null);
+            let answer = answer_server_request(&request, None);
+            assert!(answer.response_result.is_ok(), "{method}");
+        }
+        assert_eq!(RefreshKind::of_method("workspace/configuration"), None);
+    }
 
     #[test]
     fn messages_carry_the_json_rpc_version() {

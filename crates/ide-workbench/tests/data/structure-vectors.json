@@ -1,0 +1,529 @@
+{
+  "cases": [
+    {
+      "foldEnd": [
+        3,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "guideColumns": [
+        0,
+        4,
+        4,
+        4,
+        0,
+        0,
+        0
+      ],
+      "indent": [
+        0,
+        4,
+        null,
+        4,
+        0,
+        null,
+        0
+      ],
+      "sticky": [
+        [],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [],
+        [],
+        []
+      ],
+      "tab": 4,
+      "text": "fn a() {\n    one\n\n    two\n}\n\nfn b() {}"
+    },
+    {
+      "foldEnd": [
+        2,
+        2,
+        null,
+        null
+      ],
+      "guideColumns": [
+        0,
+        4,
+        8,
+        0
+      ],
+      "indent": [
+        0,
+        4,
+        8,
+        0
+      ],
+      "sticky": [
+        [],
+        [
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        []
+      ],
+      "tab": 4,
+      "text": "a:\n\tb\n\t\tc\nd"
+    },
+    {
+      "foldEnd": [
+        2,
+        2,
+        null,
+        null
+      ],
+      "guideColumns": [
+        0,
+        2,
+        4,
+        0
+      ],
+      "indent": [
+        0,
+        2,
+        4,
+        0
+      ],
+      "sticky": [
+        [],
+        [
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        []
+      ],
+      "tab": 2,
+      "text": "a:\n\tb\n\t\tc\nd"
+    },
+    {
+      "foldEnd": [
+        4,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "guideColumns": [
+        0,
+        0,
+        0,
+        2,
+        1,
+        0,
+        0
+      ],
+      "indent": [
+        0,
+        null,
+        null,
+        2,
+        1,
+        null,
+        null
+      ],
+      "sticky": [
+        [],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          4
+        ]
+      ],
+      "tab": 2,
+      "text": "x\n\n\n  y\n z\n\n"
+    },
+    {
+      "foldEnd": [
+        null
+      ],
+      "guideColumns": [
+        0
+      ],
+      "indent": [
+        null
+      ],
+      "sticky": [
+        []
+      ],
+      "tab": 4,
+      "text": ""
+    },
+    {
+      "foldEnd": [
+        null,
+        null,
+        null
+      ],
+      "guideColumns": [
+        0,
+        0,
+        0
+      ],
+      "indent": [
+        null,
+        null,
+        null
+      ],
+      "sticky": [
+        [],
+        [],
+        []
+      ],
+      "tab": 4,
+      "text": "\n\n"
+    },
+    {
+      "foldEnd": [
+        null,
+        null
+      ],
+      "guideColumns": [
+        4,
+        0
+      ],
+      "indent": [
+        4,
+        null
+      ],
+      "sticky": [
+        [],
+        [
+          0
+        ]
+      ],
+      "tab": 4,
+      "text": "    lone\n"
+    },
+    {
+      "foldEnd": [
+        8,
+        5,
+        3,
+        null,
+        null,
+        null,
+        null,
+        8,
+        null,
+        null
+      ],
+      "guideColumns": [
+        0,
+        4,
+        8,
+        12,
+        8,
+        8,
+        4,
+        4,
+        8,
+        0
+      ],
+      "indent": [
+        0,
+        4,
+        8,
+        12,
+        null,
+        8,
+        null,
+        4,
+        8,
+        null
+      ],
+      "sticky": [
+        [],
+        [
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          1,
+          2
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0,
+          7
+        ],
+        [
+          0,
+          7,
+          8
+        ]
+      ],
+      "tab": 4,
+      "text": "class A:\n    def f(self):\n        if x:\n            return 1\n\n        return 2\n\n    def g(self):\n        pass\n"
+    },
+    {
+      "foldEnd": [
+        2,
+        2,
+        null,
+        null
+      ],
+      "guideColumns": [
+        5,
+        6,
+        8,
+        0
+      ],
+      "indent": [
+        5,
+        6,
+        8,
+        0
+      ],
+      "sticky": [
+        [],
+        [
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        []
+      ],
+      "tab": 4,
+      "text": "  \t mixed\n\t  mixed\n \t\tdeep\nout"
+    },
+    {
+      "foldEnd": [
+        7,
+        7,
+        7,
+        7,
+        7,
+        7,
+        7,
+        null,
+        null
+      ],
+      "guideColumns": [
+        0,
+        2,
+        4,
+        6,
+        8,
+        10,
+        12,
+        14,
+        0
+      ],
+      "indent": [
+        0,
+        2,
+        4,
+        6,
+        8,
+        10,
+        12,
+        14,
+        null
+      ],
+      "sticky": [
+        [],
+        [
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          1,
+          2
+        ],
+        [
+          0,
+          1,
+          2,
+          3
+        ],
+        [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        [
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        [
+          3,
+          4,
+          5,
+          6,
+          7
+        ]
+      ],
+      "tab": 2,
+      "text": "root\n  a\n    b\n      c\n        d\n          e\n            f\n              g\n"
+    },
+    {
+      "foldEnd": [
+        5,
+        4,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "guideColumns": [
+        0,
+        2,
+        4,
+        4,
+        4,
+        2,
+        0,
+        0
+      ],
+      "indent": [
+        0,
+        2,
+        4,
+        null,
+        4,
+        2,
+        0,
+        null
+      ],
+      "sticky": [
+        [],
+        [
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0
+        ],
+        [],
+        [
+          6
+        ]
+      ],
+      "tab": 2,
+      "text": "{\n  [\n    1,\n\n    2\n  ]\n}\n"
+    },
+    {
+      "foldEnd": [
+        3,
+        null,
+        3,
+        null,
+        null
+      ],
+      "guideColumns": [
+        0,
+        4,
+        2,
+        4,
+        0
+      ],
+      "indent": [
+        0,
+        4,
+        2,
+        4,
+        0
+      ],
+      "sticky": [
+        [],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0,
+          2
+        ],
+        []
+      ],
+      "tab": 4,
+      "text": "a\n    b\n  c\n    d\ne"
+    }
+  ],
+  "maxSticky": 5,
+  "note": "Generated by crates/ide-workbench/tests/structure_vectors.rs; lines are 0-based."
+}

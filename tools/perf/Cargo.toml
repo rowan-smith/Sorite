@@ -1,5 +1,5 @@
 [package]
-name = "axiom-perf"
+name = "sorite-perf"
 description = "Reproducible headless benchmarks of the IDE core (startup paths, edits, parsing, language services, memory)."
 version.workspace = true
 edition.workspace = true
@@ -12,3 +12,6 @@ publish.workspace = true
 ide-core.workspace = true
 tempfile.workspace = true
 serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,38 @@
+# Bundled Rust support. Data only: the providers named here are compiled
+# into the IDE, and rust-analyzer is a program the user installs.
+manifest_version = 4
+id = "sorite.rust"
+name = "Rust"
+version = "0.3.0"
+publisher = "sorite"
+description = "Rust files, Tree-sitter highlighting, Cargo project discovery, Cargo tasks, rust-analyzer and lldb-dap launch plans, debugger prediction."
+
+# Built in: active from start-up, as before format 4. Data only.
+activation = ["onStartup"]
+
+[host]
+api = "^0.1"
+
+[[contributes.languages]]
+id = "rust"
+name = "Rust"
+icon = { badge = "RS", tone = "orange" }
+classify = [
+  { name = "Cargo.toml", role = "build-manifest" },
+  { name = "Cargo.lock", role = "lockfile" },
+  { name = "rust-toolchain.toml", role = "config" },
+  { name = "rustfmt.toml", role = "config" },
+  { name = "clippy.toml", role = "config" },
+  { folder = "tests", role = "test" },
+]
+extensions = ["rs"]
+grammar = "rust"
+provider_contract = 3
+
+[contributes.languages.providers]
+project = "sorite.rust/project"
+toolchain = "sorite.rust/toolchain"
+semantic = "sorite.rust/rust-analyzer"
+tasks = "sorite.rust/cargo"
+debug = "sorite.rust/lldb-dap"
+prediction = "sorite.rust/predict"

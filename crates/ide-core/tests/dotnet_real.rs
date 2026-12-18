@@ -270,10 +270,10 @@ fn direct_build(f: &Fixture) -> String {
     };
     let fresh = tempfile::tempdir().unwrap();
     copy_sources(&f.root, fresh.path());
-    let like_axiom_env = tempfile::tempdir().unwrap();
-    copy_sources(&f.root, like_axiom_env.path());
-    let like_axiom_group = tempfile::tempdir().unwrap();
-    copy_sources(&f.root, like_axiom_group.path());
+    let like_sorite_env = tempfile::tempdir().unwrap();
+    copy_sources(&f.root, like_sorite_env.path());
+    let like_sorite_group = tempfile::tempdir().unwrap();
+    copy_sources(&f.root, like_sorite_group.path());
     let dropped: Vec<String> = std::env::vars_os()
         .filter_map(|(name, _)| name.to_str().map(str::to_owned))
         .filter(|name| looks_secret(name))
@@ -284,8 +284,8 @@ fn direct_build(f: &Fixture) -> String {
         run(&f.root, &["--list-sdks"]),
         run(fresh.path(), &["build", "Shop.slnx", "-nologo", "-v:m"]),
         run(&f.root, &["build", "Shop.slnx", "-nologo", "-v:m"]),
-        like_axiom(like_axiom_env.path(), true),
-        like_axiom(like_axiom_group.path(), false),
+        like_sorite(like_sorite_env.path(), true),
+        like_sorite(like_sorite_group.path(), false),
     )
 }
 
@@ -312,7 +312,7 @@ fn looks_secret(name: &str) -> bool {
 /// `dotnet build Shop.slnx -nologo` started the way the task runner starts
 /// it: its own process group, no stdin, the provider's variables, and (when
 /// `filtered`) the inherited environment without secret-like names.
-fn like_axiom(cwd: &std::path::Path, filtered: bool) -> String {
+fn like_sorite(cwd: &std::path::Path, filtered: bool) -> String {
     let mut command = std::process::Command::new("dotnet");
     command
         .args(["build", "Shop.slnx", "-nologo"])
@@ -557,9 +557,22 @@ fn sdk_mismatch_missing_sdk_and_untrusted_folders_never_run() {
         secret: false,
     });
     ide.update_task(config).unwrap();
-    let err = ide.run_task(&build).unwrap_err();
-    assert!(err.contains("not found on PATH"), "{err}");
-    assert!(ide.task_runs().is_empty());
+    // The program is looked up on the task's own PATH when the run starts
+    // (since 013D), so the run fails before anything is started.
+    let run = ide.run_task(&build).unwrap();
+    wait(
+        &mut ide,
+        "the run to fail",
+        Duration::from_secs(30),
+        |ide| {
+            ide.task_run(run)
+                .is_some_and(|r| matches!(r.state, RunState::Failed(_)))
+        },
+    );
+    let RunState::Failed(reason) = ide.task_run(run).unwrap().state else {
+        unreachable!()
+    };
+    assert!(reason.contains("was not found on PATH"), "{reason}");
     assert!(!f.root.join("src/Shop.App/obj").exists());
 }
 
@@ -672,4 +685,436 @@ fn csharp_ls_serves_the_solution() {
                 .caret_display(pricing)
                 .is_some_and(|(line, _)| line == 6)
     });
+}
+
+/// The folder of the installation the `dotnet` on PATH belongs to, links
+/// followed (`/usr/bin/dotnet` -> `/usr/lib/dotnet`).
+#[cfg(unix)]
+fn real_dotnet_root() -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("dotnet"))
+        .find(|candidate| candidate.is_file())
+        .and_then(|found| fs::canonicalize(found).ok())
+        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf))
+}
+
+/// The SDK feature band of the `dotnet` on PATH (`10.0.115` -> 10).
+#[cfg(unix)]
+fn installed_major() -> u32 {
+    let out = std::process::Command::new("dotnet")
+        .arg("--version")
+        .current_dir(std::env::temp_dir())
+        .output()
+        .expect("dotnet on PATH");
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .split('.')
+        .next()
+        .and_then(|m| m.parse().ok())
+        .expect("a version")
+}
+
+/// A home with a newer SDK under `~/.dotnet` whose `dotnet` is not on
+/// `PATH` and does not work, as a half-removed `dotnet-install` leaves it.
+#[cfg(unix)]
+fn home_with_stray_dotnet(dir: &std::path::Path, major: u32) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let home = dir.join("home");
+    let root = home.join(".dotnet");
+    fs::create_dir_all(root.join(format!("sdk/{major}.0.998"))).unwrap();
+    fs::create_dir_all(root.join(format!("shared/Microsoft.NETCore.App/{major}.0.98"))).unwrap();
+    fs::write(
+        root.join("dotnet"),
+        "#!/bin/sh\necho stray dotnet >&2\nexit 1\n",
+    )
+    .unwrap();
+    fs::set_permissions(root.join("dotnet"), fs::Permissions::from_mode(0o755)).unwrap();
+    home
+}
+
+#[cfg(unix)]
+fn ide_with_home(f: &Fixture, home: &std::path::Path) -> Ide {
+    let mut options = IdeOptions::new(ConfigPaths::at(&f.config));
+    let mut env: std::collections::BTreeMap<String, String> = std::env::vars().collect();
+    env.insert("HOME".into(), home.display().to_string());
+    // The real installation stays findable as it is for its owner: hosted
+    // macOS runners keep it in the real `~/.dotnet` (behind the
+    // `/usr/local/bin/dotnet` link), which the stand-in home hides. Name
+    // it the way an installer does, through DOTNET_ROOT.
+    match real_dotnet_root() {
+        Some(root) => env.insert("DOTNET_ROOT".into(), root.display().to_string()),
+        None => env.remove("DOTNET_ROOT"),
+    };
+    options.toolchain_host = Some(ide_toolchains::Host::new(
+        ide_toolchains::Os::current(),
+        ide_toolchains::Arch::current(),
+        Some(home.to_path_buf()),
+        env,
+    ));
+    let mut ide = Ide::new(options);
+    ide.open_workspace(&f.root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    ide
+}
+
+#[cfg(unix)]
+fn toolchains_settled(ide: &mut Ide) -> ide_core::project_requirements::RequirementsView {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        ide.poll(Instant::now());
+        ide.wait_for_background(Duration::from_millis(20));
+        let view = ide.project_toolchains();
+        if !view.reading && !view.projects.is_empty() {
+            return view;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "toolchains never settled: {view:#?}"
+        );
+    }
+}
+
+/// Regression (Ubuntu 26.04 under WSL, multi-solution monorepo): the SDK
+/// Sorite reports is the one the `dotnet` on PATH uses in each folder,
+/// following nested `global.json` files; a nested pin that cannot be met
+/// shows the host's own reason; a newer SDK under another `dotnet` is
+/// reported, never chosen.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires the .NET SDK on PATH"]
+fn nested_global_json_is_resolved_by_the_dotnet_that_runs() {
+    let major = installed_major();
+    let f = fixture(true);
+    f.write(
+        "global.json",
+        &format!("{{ \"sdk\": {{ \"version\": \"{major}.0.100\", \"rollForward\": \"latestFeature\" }} }}\n"),
+    );
+    // A second solution with its own pin, which this machine cannot meet.
+    f.write(
+        "legacy/global.json",
+        &format!("{{ \"sdk\": {{ \"version\": \"{major}.0.999\", \"rollForward\": \"latestPatch\" }} }}\n"),
+    );
+    f.write(
+        "legacy/Legacy.slnx",
+        "<Solution>\n  <Project Path=\"Old/Old.csproj\" />\n</Solution>\n",
+    );
+    f.write(
+        "legacy/Old/Old.csproj",
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>\n",
+    );
+    f.write("legacy/Old/Program.cs", "System.Console.WriteLine(1);\n");
+    let home = home_with_stray_dotnet(f.dir.path(), major);
+    let mut ide = ide_with_home(&f, &home);
+    discover(&mut ide);
+    let view = toolchains_settled(&mut ide);
+
+    let expected = std::process::Command::new("dotnet")
+        .arg("--version")
+        .current_dir(&f.root)
+        .output()
+        .unwrap();
+    let expected = String::from_utf8_lossy(&expected.stdout).trim().to_owned();
+    let sdk_of = |root: &std::path::Path| {
+        view.projects
+            .iter()
+            .find(|p| p.root == root)
+            .unwrap_or_else(|| panic!("no project at {}: {view:#?}", root.display()))
+            .resolutions
+            .iter()
+            .find(|r| r.requirement.tool == "dotnet-sdk")
+            .unwrap()
+            .clone()
+    };
+    let main = sdk_of(&f.root);
+    assert_eq!(
+        main.chosen().and_then(|c| c.version.as_deref()),
+        Some(expected.as_str()),
+        "{main:#?}"
+    );
+    assert!(
+        main.explanation.contains("Confirmed"),
+        "{}",
+        main.explanation
+    );
+    assert!(
+        main.problems
+            .iter()
+            .any(|p| p.contains(&format!("{major}.0.998")) && p.contains("is not used")),
+        "{:?}",
+        main.problems
+    );
+
+    let legacy = sdk_of(&f.root.join("legacy"));
+    assert!(legacy.chosen().is_none(), "{legacy:#?}");
+    assert!(
+        legacy
+            .problems
+            .iter()
+            .any(|p| p.contains(&format!("{major}.0.999")) && p.contains("global.json")),
+        "the host's own reason: {:?}",
+        legacy.problems
+    );
+}
+
+/// Regression: tasks run the `dotnet` on PATH, not one beside a newer SDK
+/// somewhere else (which here fails on purpose).
+#[cfg(unix)]
+#[test]
+#[ignore = "requires the .NET SDK on PATH"]
+fn builds_use_the_dotnet_that_runs_in_a_terminal() {
+    let major = installed_major();
+    let f = fixture(true);
+    // No test project: this needs no packages from nuget.org.
+    fs::remove_dir_all(f.root.join("tests")).unwrap();
+    f.write("Shop.slnx", "<Solution>\n  <Project Path=\"src/Shop.Core/Shop.Core.csproj\" />\n  <Project Path=\"src/Shop.App/Shop.App.csproj\" />\n</Solution>\n");
+    for p in [
+        "src/Shop.Core/Shop.Core.csproj",
+        "src/Shop.App/Shop.App.csproj",
+    ] {
+        let text = fs::read_to_string(f.root.join(p)).unwrap();
+        f.write(p, &text.replace("net10.0", &format!("net{major}.0")));
+    }
+    let home = home_with_stray_dotnet(f.dir.path(), major);
+    let mut ide = ide_with_home(&f, &home);
+    discover(&mut ide);
+    toolchains_settled(&mut ide);
+    let (build, state) = run(&mut ide, "build");
+    let out = output(&ide, build);
+    assert!(succeeded(&state), "{state:?}\n{out}");
+    assert!(!out.contains("stray dotnet"), "{out}");
+}
+
+/// The project targets of the folder's C# project, once discovery is Ready
+/// (empty while it is not).
+fn csharp_targets(ide: &Ide) -> Vec<ide_core::languages::provider::ProjectTarget> {
+    match ide.projects() {
+        ProjectsState::Ready(report) => report
+            .projects
+            .iter()
+            .filter(|p| p.language.as_str() == "csharp")
+            .flat_map(|p| p.targets.clone())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+#[ignore = "requires the .NET SDK on PATH and nuget.org"]
+fn evaluation_resolves_conditions_and_testing_platform_tests_report_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("lab");
+    fs::create_dir_all(&root).unwrap();
+    let f = Fixture {
+        root: ide_core::workspace::canonicalize(&root).unwrap(),
+        config: dir.path().join("config"),
+        dir,
+    };
+    f.write(
+        "Lab.slnx",
+        "<Solution>\n  <Project Path=\"App/App.csproj\" />\n  <Project Path=\"Calc.Tests/Calc.Tests.csproj\" />\n</Solution>\n",
+    );
+    // A framework and output type that only MSBuild can tell.
+    f.write(
+        "Directory.Build.props",
+        "<Project><PropertyGroup><LabFramework>net10.0</LabFramework></PropertyGroup></Project>\n",
+    );
+    f.write(
+        "App/App.csproj",
+        r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup Condition="'$(LabFramework)' != ''"><TargetFramework>$(LabFramework)</TargetFramework><OutputType>Exe</OutputType></PropertyGroup>
+</Project>
+"#,
+    );
+    f.write("App/Program.cs", "System.Console.WriteLine(\"hi\");\n");
+    // An MSTest.Sdk project: Microsoft.Testing.Platform, run as a program.
+    f.write(
+        "Calc.Tests/Calc.Tests.csproj",
+        r#"<Project Sdk="MSTest.Sdk/4.0.2">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+</Project>
+"#,
+    );
+    f.write(
+        "Calc.Tests/CalcTests.cs",
+        "using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace Calc.Tests;
+
+[TestClass]
+public class CalcTests
+{
+    [TestMethod]
+    public void Adds() => Assert.AreEqual(3, 1 + 2);
+
+    [TestMethod]
+    public void Subtracts()
+    {
+        var difference = 5 - 2;
+        Assert.AreEqual(4, difference);
+    }
+}
+",
+    );
+    let mut ide = ide(&f, true);
+    discover(&mut ide);
+    let app = |ide: &Ide| {
+        csharp_targets(ide)
+            .into_iter()
+            .find(|t| t.package.as_deref() == Some("App/App.csproj"))
+    };
+    let before = app(&ide).unwrap();
+    assert!(before.frameworks.is_empty(), "{before:?}");
+    assert_eq!(before.kind, TargetKind::Library);
+    assert!(!before.unresolved.is_empty());
+
+    let (eval, state) = run(&mut ide, "evaluate:App/App.csproj");
+    assert!(succeeded(&state), "{state:?}\n{}", output(&ide, eval));
+    assert!(f.root.join("App/obj/sorite-evaluation-v1.json").is_file());
+    // A successful restore-kind task rediscovers: the evaluated values.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !app(&ide).is_some_and(|t| t.frameworks == ["net10.0"]) {
+        assert!(Instant::now() < deadline, "rediscovery: {:?}", app(&ide));
+        // Discovery runs again on request once the task asked for it.
+        ide.request_projects().unwrap();
+        ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let after = app(&ide).unwrap();
+    assert_eq!(after.kind, TargetKind::Binary);
+    assert!(after.unresolved.is_empty(), "{:?}", after.unresolved);
+    let ids: Vec<String> = ide.task_configs().iter().map(|c| c.id.0.clone()).collect();
+    assert!(
+        ids.iter().any(|id| id.ends_with("#run:App/App.csproj")),
+        "{ids:?}"
+    );
+    assert!(
+        !ids.iter().any(|id| id.contains("#evaluate:App")),
+        "{ids:?}"
+    );
+
+    // `dotnet test` (VSTest mode) refuses the solution's MTP project: the
+    // whole-solution task says so before running anything.
+    let (_, state) = run(&mut ide, "test");
+    assert!(
+        matches!(&state, RunState::Failed(why) if why.contains("Calc.Tests/Calc.Tests.csproj")),
+        "{state:?}"
+    );
+
+    let (tests, state) = run(&mut ide, "test:Calc.Tests/Calc.Tests.csproj");
+    assert!(
+        matches!(state, RunState::Exited { success: false, .. }),
+        "{state:?}\n{}",
+        output(&ide, tests)
+    );
+    let view = ide.task_run(tests).unwrap();
+    let mut results: Vec<(String, TestOutcome)> = view
+        .tests
+        .iter()
+        .map(|t| (t.result.name.clone(), t.result.outcome))
+        .collect();
+    results.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        results,
+        [
+            ("Calc.Tests.CalcTests.Adds".into(), TestOutcome::Passed),
+            ("Calc.Tests.CalcTests.Subtracts".into(), TestOutcome::Failed),
+        ],
+        "{}",
+        output(&ide, tests)
+    );
+    let failed = view
+        .tests
+        .iter()
+        .find(|t| t.result.outcome == TestOutcome::Failed)
+        .unwrap();
+    assert_eq!(
+        failed.location.as_deref(),
+        Some(f.root.join("Calc.Tests/CalcTests.cs").as_path())
+    );
+}
+
+/// Phase 3 022: decompiled C# of an inspected assembly, made by ILSpy's
+/// `ilspycmd` (MIT; `dotnet tool install --global ilspycmd`) found
+/// through the toolchain service and run on a private copy.
+#[test]
+#[ignore = "requires the .NET runtime and ilspycmd (a dotnet global tool)"]
+fn ilspycmd_decompiles_an_inspected_assembly() {
+    use ide_core::artifacts::{ArtifactView, DocumentView, Provenance};
+    let f = fixture(true);
+    let assembly = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../extensions/languages/dotnet/tests/fixtures/assembly/portable/Fix.dll");
+    let dll = f.root.join("lib/Fix.dll");
+    fs::create_dir_all(dll.parent().unwrap()).unwrap();
+    fs::copy(&assembly, &dll).unwrap();
+    let before = fs::read(&dll).unwrap();
+
+    // Untrusted: nothing runs.
+    let mut untrusted = ide(&f, false);
+    let id = untrusted.inspect_artifact(&dll).unwrap();
+    wait(
+        &mut untrusted,
+        "inspection",
+        Duration::from_secs(20),
+        |ide| {
+            matches!(
+                ide.artifact(id).map(|e| &e.view),
+                Some(ArtifactView::Ready(_))
+            )
+        },
+    );
+    untrusted
+        .open_artifact_document(id, "cs/Acme.Tools.Calculator")
+        .unwrap();
+    match untrusted
+        .artifact(id)
+        .and_then(|e| e.document("cs/Acme.Tools.Calculator"))
+    {
+        Some(DocumentView::Failed(why)) => assert!(why.contains("runs a program"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    drop(untrusted);
+
+    let mut ide = ide(&f, true);
+    let id = ide.inspect_artifact(&dll).unwrap();
+    wait(&mut ide, "inspection", Duration::from_secs(20), |ide| {
+        matches!(
+            ide.artifact(id).map(|e| &e.view),
+            Some(ArtifactView::Ready(_))
+        )
+    });
+    let key = "cs/Acme.Tools.Calculator";
+    ide.open_artifact_document(id, key).unwrap();
+    wait(&mut ide, "the decompiler", Duration::from_secs(60), |ide| {
+        !matches!(
+            ide.artifact(id).and_then(|e| e.document(key)),
+            Some(DocumentView::Loading)
+        )
+    });
+    let document = match ide.artifact(id).and_then(|e| e.document(key)) {
+        Some(DocumentView::Ready(d)) => std::sync::Arc::clone(d),
+        other => panic!("ilspycmd did not decompile: {other:?}"),
+    };
+    assert_eq!(document.provenance, Provenance::Decompiled);
+    assert_eq!(document.language.as_deref(), Some("csharp"));
+    for expected in [
+        "class Calculator",
+        "public int Add(int a, int b)",
+        "DivideByZeroException",
+        "class Nested",
+    ] {
+        assert!(
+            document.text.contains(expected),
+            "{expected} not in\n{}",
+            document.text
+        );
+    }
+    // Only the requested type.
+    assert!(
+        !document.text.contains("interface IShape"),
+        "{}",
+        document.text
+    );
+    // The artifact itself is never written.
+    assert_eq!(fs::read(&dll).unwrap(), before);
 }

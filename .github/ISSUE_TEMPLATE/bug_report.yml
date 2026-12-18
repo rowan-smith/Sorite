@@ -15,7 +15,7 @@ body:
       label: Steps to reproduce
       description: Minimal, numbered steps from a fresh start. Attach a small sample file or folder if possible.
       placeholder: |
-        1. Run `axiom path/to/folder`
+        1. Run `sorite path/to/folder`
         2. Open `src/main.rs`
         3. …
     validations:

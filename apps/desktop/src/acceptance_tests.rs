@@ -8,7 +8,7 @@
 //!
 //! Opt-in, because each test needs the tools installed (CI's real-toolchains
 //! job installs them):
-//! `cargo test -p axiom-desktop acceptance -- --ignored --test-threads=1`.
+//! `cargo test -p sorite-desktop acceptance -- --ignored --test-threads=1`.
 
 use std::path::Path;
 use std::process::Command;
@@ -21,14 +21,14 @@ use ide_core::tasks::RunState;
 
 use super::*;
 
-type H = Harness<'static, AxiomApp>;
+type H = Harness<'static, SoriteApp>;
 
 /// Language servers index, builds restore packages and adapters start
 /// slowly on a cold CI runner.
 const SLOW: Duration = Duration::from_secs(300);
 const STEP: Duration = Duration::from_secs(60);
 
-fn wait_for(h: &mut H, what: &str, limit: Duration, done: impl Fn(&AxiomApp) -> bool) {
+fn wait_for(h: &mut H, what: &str, limit: Duration, done: impl Fn(&SoriteApp) -> bool) {
     let deadline = Instant::now() + limit;
     loop {
         h.step();
@@ -39,12 +39,23 @@ fn wait_for(h: &mut H, what: &str, limit: Duration, done: impl Fn(&AxiomApp) -> 
         if let Some(SessionState::Failed(message)) =
             h.state().ide.debug_session().map(|s| s.state().clone())
         {
-            panic!("debugging failed while waiting for {what}: {message}");
+            // The console holds the adapter's own words, if it said any.
+            let console: Vec<String> = h
+                .state()
+                .ide
+                .debug_session()
+                .map(|s| s.console().map(|l| l.text.clone()).collect())
+                .unwrap_or_default();
+            panic!("debugging failed while waiting for {what}: {message}; console: {console:?}");
         }
         assert!(
             Instant::now() < deadline,
             "timed out waiting for {what}; notices: {:?}; chat: {} / {}; debug: {:?}",
-            h.state().notices,
+            h.state()
+                .notifications
+                .rows()
+                .map(|e| e.title.clone())
+                .collect::<Vec<_>>(),
             chat_status(h.state()),
             notes(h.state()),
             h.state().ide.debug_session().map(|s| (
@@ -119,7 +130,7 @@ fn tool_version(program: &str, args: &[&str]) -> String {
     }
 }
 
-fn editor_label(app: &AxiomApp) -> String {
+fn editor_label(app: &SoriteApp) -> String {
     let name = active_path(app).unwrap();
     format!("Editor: {}", name.file_name().unwrap().to_string_lossy())
 }
@@ -200,15 +211,15 @@ fn undo_to(h: &mut H, original: &str) {
 
 fn save(h: &mut H) {
     h.key_press_modifiers(Modifiers::COMMAND, Key::S);
-    let doc = h.state().active.unwrap();
+    let doc = h.state().active().unwrap();
     wait_for(h, "the save", STEP, |app| {
         !app.ide.document(doc).unwrap().is_dirty()
     });
 }
 
-fn service_running(app: &AxiomApp) -> bool {
+fn service_running(app: &SoriteApp) -> bool {
     use ide_core::languages::lsp::ServiceState;
-    let status = app.ide.language_status(app.active.unwrap()).semantic;
+    let status = app.ide.language_status(app.active().unwrap()).semantic;
     if let ide_core::SemanticStatus::Service {
         state: ServiceState::Failed { message },
         ..
@@ -403,7 +414,7 @@ fn run_and_wait(h: &mut H, id: &str) -> ide_core::tasks::RunId {
     run
 }
 
-fn run_text(app: &AxiomApp, run: ide_core::tasks::RunId) -> String {
+fn run_text(app: &SoriteApp, run: ide_core::tasks::RunId) -> String {
     use ide_core::languages::provider::OutputStream;
     format!(
         "{:?}\n{}\n{}",
@@ -413,14 +424,14 @@ fn run_text(app: &AxiomApp, run: ide_core::tasks::RunId) -> String {
     )
 }
 
-fn succeeded(app: &AxiomApp, run: ide_core::tasks::RunId) -> bool {
+fn succeeded(app: &SoriteApp, run: ide_core::tasks::RunId) -> bool {
     matches!(
         app.ide.task_run(run).unwrap().state,
         RunState::Exited { success: true, .. }
     )
 }
 
-fn paused_at(app: &AxiomApp, path: &Path, line: u32) -> bool {
+fn paused_at(app: &SoriteApp, path: &Path, line: u32) -> bool {
     app.ide.debug_position() == Some((path, line))
         && app
             .ide
@@ -436,6 +447,16 @@ fn open_locals(h: &mut H) {
     if session.children(reference).is_none() {
         let name = session.scopes()[0].name.clone();
         frames(h, 2);
+        // A transient notification (bottom right, a few seconds) can lie
+        // over the row; a person would dismiss it or wait for it to go.
+        let row = h.get_by_label(&name).rect().center();
+        if h.ctx
+            .layer_id_at(row)
+            .is_some_and(|l| l.order != egui::Order::Background)
+        {
+            h.state_mut().toasts.clear();
+            frames(h, 2);
+        }
         h.get_by_label(&name).click();
     }
     wait_for(h, "locals", STEP, |app| {
@@ -461,6 +482,24 @@ fn predicted(h: &mut H, line: u32) -> std::sync::Arc<PredictResult> {
 }
 
 /// Every workflow of one language through the desktop application.
+/// The debug adapter of `lang` when the job names it as having no build
+/// for this platform (`TESTS_REAL_UNSUPPORTED`, as in the core's
+/// `tests_real`): the platform matrix records that debugging as
+/// unsupported, and this test checks the refusal instead.
+fn unsupported_adapter(lang: &Lang) -> Option<&'static str> {
+    let adapter = match lang.name {
+        "csharp" => "netcoredbg",
+        "rust" => "lldb-dap",
+        "python" => "debugpy",
+        _ => return None,
+    };
+    std::env::var("TESTS_REAL_UNSUPPORTED")
+        .unwrap_or_default()
+        .split_whitespace()
+        .any(|t| t == adapter)
+        .then_some(adapter)
+}
+
 fn language_acceptance(lang: &'static Lang) {
     eprintln!(
         "tools: {} | {} | {} | {} | {} | {}",
@@ -527,7 +566,7 @@ fn language_acceptance(lang: &'static Lang) {
             app.ide.task_configs().iter().any(|c| {
                 c.project
                     .as_deref()
-                    .is_some_and(|p| p.starts_with("axiom.python"))
+                    .is_some_and(|p| p.starts_with("sorite.python"))
             })
         });
         frames(&mut h, 2);
@@ -539,7 +578,7 @@ fn language_acceptance(lang: &'static Lang) {
             .find(|c| {
                 c.project
                     .as_deref()
-                    .is_some_and(|p| p.starts_with("axiom.python"))
+                    .is_some_and(|p| p.starts_with("sorite.python"))
                     && c.action == ide_core::languages::provider::TaskAction::Test
             })
             .unwrap()
@@ -550,7 +589,7 @@ fn language_acceptance(lang: &'static Lang) {
         h.get_by_label(&format!("{} ({})", config.label, config.action.label()))
             .click_accesskit();
         frames(&mut h, 3);
-        assert_eq!(h.state().tasks.selected.as_ref(), Some(&config.id));
+        assert_eq!(h.state().tasks.model.selected.as_ref(), Some(&config.id));
         h.get_by_label("Use:").click();
         frames(&mut h, 2);
         h.get_by_label_contains(".venv (Python").click();
@@ -626,7 +665,7 @@ fn language_acceptance(lang: &'static Lang) {
     // ---- Diagnostics: a type error, listed and navigable ----------------
     type_after(&mut h, lang.error_after, lang.error_text);
     let error_line = lang.error_after; // zero-based index of the new line
-    let doc = h.state().active.unwrap();
+    let doc = h.state().active().unwrap();
     // Saved, as rust-analyzer reports compiler errors from `cargo check`
     // on save.
     save(&mut h);
@@ -654,11 +693,11 @@ fn language_acceptance(lang: &'static Lang) {
     h.key_press_modifiers(Modifiers::COMMAND, Key::Home);
     h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::M);
     frames(&mut h, 3);
+    // The Problems row's name (NF-015): severity, message, rule, position.
+    let (message, detail) = ide_workbench::model::problems::row_text(&problem);
     h.get_by_label(&format!(
-        "error {}:{}  {}",
-        problem.position.line + 1,
-        problem.position.character + 1,
-        problem.message.lines().next().unwrap()
+        "{} {message} {detail}",
+        ide_workbench::model::problems::severity_label(problem.severity)
     ))
     .click();
     frames(&mut h, 2);
@@ -688,15 +727,16 @@ fn language_acceptance(lang: &'static Lang) {
                 )
             });
         let p = &view.problems[index];
+        // The Run window's result row: message, severity, place.
         let row = format!(
-            "error {}:{}{}  {}",
+            "{}, error, {}:{}{}",
+            p.diagnostic.message,
             p.diagnostic.path.display(),
             p.diagnostic.line,
             p.diagnostic
                 .column
                 .map(|c| format!(":{c}"))
-                .unwrap_or_default(),
-            p.diagnostic.message
+                .unwrap_or_default()
         );
         h.key_press_modifiers(Modifiers::COMMAND, Key::Home);
         h.get_by_label_contains("Problems (").click();
@@ -769,6 +809,9 @@ fn language_acceptance(lang: &'static Lang) {
     // ---- AI edit: proposal, review, accept, undo as one change ----------
     open(&mut h, &library);
     let library_text = active_text(h.state());
+    // The file as it is on disk: a Windows checkout has CRLF endings, which
+    // the buffer keeps aside, so the disk is compared with itself.
+    let library_on_disk = fs::read_to_string(&library).unwrap();
     // Go to Line (Ctrl+G) moves the caret; the selection is made with keys.
     go_to_line(&mut h, lang.vat_line);
     keyboard_to_line(&mut h, lang.vat_line);
@@ -785,7 +828,7 @@ fn language_acceptance(lang: &'static Lang) {
     assert!(edited.contains(lang.vat_new.trim()), "{edited}");
     assert_eq!(
         fs::read_to_string(&library).unwrap(),
-        library_text,
+        library_on_disk,
         "applied to the buffer only"
     );
     command(&mut h, ids::UNDO_TRANSACTION);
@@ -839,7 +882,7 @@ fn language_acceptance(lang: &'static Lang) {
     frames(&mut h, 2);
     if has_location {
         open(&mut h, &main);
-        h.get_by_label_contains(&format!("FAIL {failing_name}"))
+        h.get_by_label_contains(&format!("{failing_name}, failed"))
             .click();
         wait_for(&mut h, "the failing test", STEP, |app| {
             active_path(app).as_deref() == Some(tests.as_path())
@@ -849,7 +892,7 @@ fn language_acceptance(lang: &'static Lang) {
             "{}: the runner reported no location for the failure",
             lang.name
         );
-        h.get_by_label_contains(&format!("FAIL {failing_name}"));
+        h.get_by_label_contains(&format!("{failing_name}, failed"));
     }
     open(&mut h, &tests);
     undo_to(&mut h, &tests_text);
@@ -891,225 +934,251 @@ fn language_acceptance(lang: &'static Lang) {
     let target = match build {
         Some(run) => targets
             .iter()
-            .find(|t| matches!(t, crate::debug_ui::DebugTarget::Artifact { run: r, target } if *r == run && target == lang.artifact))
+            .find(|t| matches!(t, ide_workbench::model::debug::DebugTarget::Artifact { run: r, target } if *r == run && target == lang.artifact))
             .unwrap_or_else(|| panic!("{targets:?}")),
         None => targets
             .iter()
-            .find(|t| matches!(t, crate::debug_ui::DebugTarget::Program { path, .. } if *path == main))
+            .find(|t| matches!(t, ide_workbench::model::debug::DebugTarget::Program { path, .. } if *path == main))
             .unwrap_or_else(|| panic!("{targets:?}")),
     }
     .clone();
-    h.state_mut().debug.target = Some(target);
+    h.state_mut().debug.model.target = Some(target);
     h.key_press(Key::F5);
-    let main_line = lang.main_call as u32;
-    wait_for(&mut h, "the first breakpoint", SLOW, |app| {
-        paused_at(app, &main, main_line)
-    });
-    frames(&mut h, 2);
-    assert!(
-        h.state()
-            .ide
-            .breakpoint_status(&main, main_line)
-            .unwrap()
-            .verified
-    );
-    wait_for(&mut h, "source evidence", STEP, |app| {
-        app.ide.debug_source_match(&main) != SourceMatch::Unknown
-    });
-    assert_eq!(
-        h.state().ide.debug_source_match(&main),
-        SourceMatch::Verified
-    );
+    'debug: {
+        if let Some(adapter) = unsupported_adapter(lang) {
+            // The platform has no build of the adapter (netcoredbg on arm64
+            // macOS): the job names it, and the workbench must say it is
+            // missing and start nothing, rather than hang or fail obscurely.
+            wait_for(&mut h, "the missing adapter notice", STEP, |app| {
+                app.notifications
+                    .rows()
+                    .any(|e| e.title.contains(&format!("{adapter} was not found")))
+            });
+            assert!(
+                h.state()
+                    .ide
+                    .debug_session()
+                    .is_none_or(|s| !s.state().is_live()),
+                "no session starts without {adapter}"
+            );
+            eprintln!(
+                "{adapter}: unsupported on this platform (TESTS_REAL_UNSUPPORTED); its debugging was not run"
+            );
+            for (file, set) in h.state().ide.breakpoints().clone() {
+                for line in set {
+                    h.state_mut().ide.toggle_breakpoint(&file, line).unwrap();
+                }
+            }
+            break 'debug;
+        }
+        let main_line = lang.main_call as u32;
+        wait_for(&mut h, "the first breakpoint", SLOW, |app| {
+            paused_at(app, &main, main_line)
+        });
+        frames(&mut h, 2);
+        assert!(
+            h.state()
+                .ide
+                .breakpoint_status(&main, main_line)
+                .unwrap()
+                .verified
+        );
+        wait_for(&mut h, "source evidence", STEP, |app| {
+            app.ide.debug_source_match(&main) != SourceMatch::Unknown
+        });
+        assert_eq!(
+            h.state().ide.debug_source_match(&main),
+            SourceMatch::Verified
+        );
 
-    // 1. At the call: the prediction stops there and says why.
-    if matches!(h.state().ide.prediction(), PredictionView::Unavailable(why) if why.contains("Open Locals"))
-        || lang.name != "rust"
-    {
-        open_locals(&mut h);
-    }
-    let result = predicted(&mut h, main_line);
-    assert!(
-        matches!(&result.end, PredictEnd::Unknown { line, reason } if *line == main_line && reason.contains("calls")),
-        "{result:?}"
-    );
+        // 1. At the call: the prediction stops there and says why.
+        if matches!(h.state().ide.prediction(), PredictionView::Unavailable(why) if why.contains("Open Locals"))
+            || lang.name != "rust"
+        {
+            open_locals(&mut h);
+        }
+        let result = predicted(&mut h, main_line);
+        assert!(
+            matches!(&result.end, PredictEnd::Unknown { line, reason } if *line == main_line && reason.contains("calls")),
+            "{result:?}"
+        );
 
-    // 2. In classify: assignment, branch and return, predicted.
-    h.key_press(Key::F5);
-    frames(&mut h, 1);
-    assert!(
-        !matches!(h.state().ide.prediction(), PredictionView::Ready { .. }),
-        "hidden on resume"
-    );
-    let classify = lang.classify as u32;
-    wait_for(&mut h, "classify", STEP, |app| {
-        paused_at(app, &library, classify)
-    });
-    if lang.name != "rust" {
-        open_locals(&mut h);
-    }
-    let result = predicted(&mut h, classify);
-    let assigned: Vec<_> = result
-        .items
-        .iter()
-        .filter_map(|i| match &i.kind {
-            PredictKind::Assigned { name, value } => Some((name.as_str(), value.as_str())),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(assigned, [("c", "16")], "{result:?}");
-    assert!(
-        result
+        // 2. In classify: assignment, branch and return, predicted.
+        h.key_press(Key::F5);
+        frames(&mut h, 1);
+        assert!(
+            !matches!(h.state().ide.prediction(), PredictionView::Ready { .. }),
+            "hidden on resume"
+        );
+        let classify = lang.classify as u32;
+        wait_for(&mut h, "classify", STEP, |app| {
+            paused_at(app, &library, classify)
+        });
+        if lang.name != "rust" {
+            open_locals(&mut h);
+        }
+        let result = predicted(&mut h, classify);
+        let assigned: Vec<_> = result
             .items
             .iter()
-            .any(|i| i.line == lang.condition as u32 && i.kind == PredictKind::Condition(true))
-    );
-    assert_eq!(
-        result.path,
-        [classify, lang.condition as u32, lang.ret as u32],
-        "{result:?}"
-    );
-    assert!(
-        matches!(&result.end, PredictEnd::Returns { line, value: Some(v) } if *line == lang.ret as u32 && v == "5"),
-        "{result:?}"
-    );
-    // Shown in the debug panel.
-    h.get_by_label_contains(&format!("predicted return 5 at line {}", lang.ret));
-    // The observed value, in the variables tree.
-    open_locals(&mut h);
-    if h.query_by_label_contains("a = 9").is_none() {
-        // Loaded for the prediction, but not yet opened in the panel.
-        let name = h.state().ide.debug_session().unwrap().scopes()[0]
-            .name
-            .clone();
-        h.get_by_label(&name).click();
-        frames(&mut h, 3);
-    }
-    h.get_by_label_contains("a = 9");
-
-    // Ask AI about the paused state: its own permission first.
-    let suspend = h.state().ide.debug_session().unwrap().suspend_generation();
-    command(&mut h, ids::AI_EXPLAIN_PREDICTION);
-    frames(&mut h, 2);
-    assert!(matches!(
-        h.state().dialog,
-        Some(Dialog::AllowDebugger { .. })
-    ));
-    h.get_by_label("Allow").click();
-    send_preview(&mut h);
-    wait_for(&mut h, "the debugger explanation", STEP, |app| {
-        chat_status(app) == "Done"
-    });
-    let sent = ai.requests.lock().unwrap().last().unwrap().clone();
-    assert!(
-        sent.contains("Observed (reported by the debug adapter"),
-        "{sent}"
-    );
-    assert!(sent.contains("Predicted (computed by Sorite"), "{sent}");
-    // The observed local, as `name[: type] = value`.
-    assert!(
-        sent.split("\\n")
-            .any(|l| l.trim_start().starts_with("a") && l.trim_end().ends_with("= 9")),
-        "{sent}"
-    );
-    // Predicting and asking moved nothing.
-    let session = h.state().ide.debug_session().unwrap();
-    assert_eq!(session.suspend_generation(), suspend);
-    assert!(paused_at(h.state(), &library, classify));
-
-    // Now step for real with F10: the lines run are the predicted ones.
-    let mut visited = vec![classify];
-    for _ in 0..8 {
-        let before = h.state().ide.debug_session().unwrap().suspend_generation();
-        h.key_press(Key::F10);
-        wait_for(&mut h, "a step", STEP, |app| {
-            app.ide.debug_session().is_some_and(|s| {
-                *s.state() == SessionState::Stopped && s.suspend_generation() > before
-            }) && app.ide.debug_position().is_some()
-        });
-        let (path, line) = h.state().ide.debug_position().unwrap();
-        if path != library || !(classify..=lang.classify_end as u32).contains(&line) {
-            break;
-        }
-        visited.push(line);
-    }
-    let mut expected = result.path.iter().peekable();
-    for line in &visited {
-        if expected.peek() == Some(&line) {
-            expected.next();
-        }
-    }
-    assert!(
-        expected.next().is_none(),
-        "predicted {:?}, ran {visited:?}",
-        result.path
-    );
-    assert!(!visited.contains(&(lang.not_run as u32)), "ran {visited:?}");
-
-    // 3. A certain failure, predicted, then observed.
-    h.key_press(Key::F5);
-    let divide = lang.divide as u32;
-    wait_for(&mut h, "divide", STEP, |app| {
-        paused_at(app, &library, divide)
-    });
-    if lang.name != "rust" {
+            .filter_map(|i| match &i.kind {
+                PredictKind::Assigned { name, value } => Some((name.as_str(), value.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(assigned, [("c", "16")], "{result:?}");
+        assert!(
+            result
+                .items
+                .iter()
+                .any(|i| i.line == lang.condition as u32 && i.kind == PredictKind::Condition(true))
+        );
+        assert_eq!(
+            result.path,
+            [classify, lang.condition as u32, lang.ret as u32],
+            "{result:?}"
+        );
+        assert!(
+            matches!(&result.end, PredictEnd::Returns { line, value: Some(v) } if *line == lang.ret as u32 && v == "5"),
+            "{result:?}"
+        );
+        // Shown in the debug panel.
+        h.get_by_label_contains(&format!("predicted return 5 at line {}", lang.ret));
+        // The observed value, in the variables tree.
         open_locals(&mut h);
-    }
-    let result = predicted(&mut h, divide);
-    assert!(
-        matches!(&result.end, PredictEnd::Fails { line, message } if *line == divide && message.contains(lang.failure)),
-        "{result:?}"
-    );
-    for (file, set) in h.state().ide.breakpoints().clone() {
-        for line in set {
-            h.state_mut().ide.toggle_breakpoint(&file, line).unwrap();
+        if h.query_by_label_contains("a = 9").is_none() {
+            // Loaded for the prediction, but not yet opened in the panel.
+            let name = h.state().ide.debug_session().unwrap().scopes()[0]
+                .name
+                .clone();
+            h.get_by_label(&name).click();
+            frames(&mut h, 3);
         }
-    }
-    h.key_press(Key::F5);
-    wait_for(&mut h, "the failure", STEP, |app| {
-        app.ide.debug_session().is_some_and(|s| {
-            !s.state().is_live()
-                || (*s.state() == SessionState::Stopped
-                    && s.stop_info().is_some_and(|i| i.reason == "exception"))
-        })
-    });
-    let session = h.state().ide.debug_session().unwrap();
-    let mut seen: Vec<String> = session.console().map(|l| l.text.clone()).collect();
-    if let Some(e) = session.exception() {
-        seen.push(format!(
-            "{} {}",
-            e.id,
-            e.description.clone().unwrap_or_default()
-        ));
-    }
-    if let Some(stop) = session.stop_info() {
-        seen.extend(stop.text.clone());
-        seen.extend(stop.description.clone());
-    }
-    let text = seen.join("\n");
-    assert!(text.contains("r=5"), "{text}");
-    assert!(text.contains("n=5"), "label ran: {text}");
-    assert!(text.contains(lang.failure), "{text}");
-    assert!(!text.contains("s="), "{text}");
-    let pids: Vec<u32> = std::iter::once(session.adapter_pid())
-        .chain(session.debuggee_pid())
-        .collect();
-    h.key_press_modifiers(Modifiers::SHIFT, Key::F5);
-    wait_for(&mut h, "the end", STEP, |app| {
-        app.ide
-            .debug_session()
-            .is_some_and(|s| !s.state().is_live())
-    });
-    assert_eq!(*h.state().ide.prediction(), PredictionView::Hidden);
-    if cfg!(target_os = "linux") {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let gone = |pid: &u32| {
-            fs::read_to_string(format!("/proc/{pid}/status")).map_or(true, |s| s.contains("zombie"))
-        };
-        while !pids.iter().all(gone) && Instant::now() < deadline {
-            h.step();
-            std::thread::sleep(Duration::from_millis(20));
+        h.get_by_label_contains("a = 9");
+
+        // Ask AI about the paused state: its own permission first.
+        let suspend = h.state().ide.debug_session().unwrap().suspend_generation();
+        command(&mut h, ids::AI_EXPLAIN_PREDICTION);
+        frames(&mut h, 2);
+        assert!(matches!(h.state().dialog, Some(Dialog::AiApproval { .. })));
+        h.get_by_label("Allow").click();
+        send_preview(&mut h);
+        wait_for(&mut h, "the debugger explanation", STEP, |app| {
+            chat_status(app) == "Done"
+        });
+        let sent = ai.requests.lock().unwrap().last().unwrap().clone();
+        assert!(
+            sent.contains("Observed (reported by the debug adapter"),
+            "{sent}"
+        );
+        assert!(sent.contains("Predicted (computed by Sorite"), "{sent}");
+        // The observed local, as `name[: type] = value`.
+        assert!(
+            sent.split("\\n")
+                .any(|l| l.trim_start().starts_with("a") && l.trim_end().ends_with("= 9")),
+            "{sent}"
+        );
+        // Predicting and asking moved nothing.
+        let session = h.state().ide.debug_session().unwrap();
+        assert_eq!(session.suspend_generation(), suspend);
+        assert!(paused_at(h.state(), &library, classify));
+
+        // Now step for real with F10: the lines run are the predicted ones.
+        let mut visited = vec![classify];
+        for _ in 0..8 {
+            let before = h.state().ide.debug_session().unwrap().suspend_generation();
+            h.key_press(Key::F10);
+            wait_for(&mut h, "a step", STEP, |app| {
+                app.ide.debug_session().is_some_and(|s| {
+                    *s.state() == SessionState::Stopped && s.suspend_generation() > before
+                }) && app.ide.debug_position().is_some()
+            });
+            let (path, line) = h.state().ide.debug_position().unwrap();
+            if path != library || !(classify..=lang.classify_end as u32).contains(&line) {
+                break;
+            }
+            visited.push(line);
         }
-        assert!(pids.iter().all(gone), "left running: {pids:?}");
+        let mut expected = result.path.iter().peekable();
+        for line in &visited {
+            if expected.peek() == Some(&line) {
+                expected.next();
+            }
+        }
+        assert!(
+            expected.next().is_none(),
+            "predicted {:?}, ran {visited:?}",
+            result.path
+        );
+        assert!(!visited.contains(&(lang.not_run as u32)), "ran {visited:?}");
+
+        // 3. A certain failure, predicted, then observed.
+        h.key_press(Key::F5);
+        let divide = lang.divide as u32;
+        wait_for(&mut h, "divide", STEP, |app| {
+            paused_at(app, &library, divide)
+        });
+        if lang.name != "rust" {
+            open_locals(&mut h);
+        }
+        let result = predicted(&mut h, divide);
+        assert!(
+            matches!(&result.end, PredictEnd::Fails { line, message } if *line == divide && message.contains(lang.failure)),
+            "{result:?}"
+        );
+        for (file, set) in h.state().ide.breakpoints().clone() {
+            for line in set {
+                h.state_mut().ide.toggle_breakpoint(&file, line).unwrap();
+            }
+        }
+        h.key_press(Key::F5);
+        wait_for(&mut h, "the failure", STEP, |app| {
+            app.ide.debug_session().is_some_and(|s| {
+                !s.state().is_live()
+                    || (*s.state() == SessionState::Stopped
+                        && s.stop_info().is_some_and(|i| i.reason == "exception"))
+            })
+        });
+        let session = h.state().ide.debug_session().unwrap();
+        let mut seen: Vec<String> = session.console().map(|l| l.text.clone()).collect();
+        if let Some(e) = session.exception() {
+            seen.push(format!(
+                "{} {}",
+                e.id,
+                e.description.clone().unwrap_or_default()
+            ));
+        }
+        if let Some(stop) = session.stop_info() {
+            seen.extend(stop.text.clone());
+            seen.extend(stop.description.clone());
+        }
+        let text = seen.join("\n");
+        assert!(text.contains("r=5"), "{text}");
+        assert!(text.contains("n=5"), "label ran: {text}");
+        assert!(text.contains(lang.failure), "{text}");
+        assert!(!text.contains("s="), "{text}");
+        let pids: Vec<u32> = std::iter::once(session.adapter_pid())
+            .chain(session.debuggee_pid())
+            .collect();
+        h.key_press_modifiers(Modifiers::SHIFT, Key::F5);
+        wait_for(&mut h, "the end", STEP, |app| {
+            app.ide
+                .debug_session()
+                .is_some_and(|s| !s.state().is_live())
+        });
+        assert_eq!(*h.state().ide.prediction(), PredictionView::Hidden);
+        if cfg!(target_os = "linux") {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let gone = |pid: &u32| {
+                fs::read_to_string(format!("/proc/{pid}/status"))
+                    .map_or(true, |s| s.contains("zombie"))
+            };
+            while !pids.iter().all(gone) && Instant::now() < deadline {
+                h.step();
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(pids.iter().all(gone), "left running: {pids:?}");
+        }
     }
 
     // ---- AI off: no request, and the normal workflows still work --------
@@ -1190,7 +1259,7 @@ fn service_of<'a>(
     statuses.iter().find(|s| s.key.server_id.contains(server))
 }
 
-fn running(app: &AxiomApp, server: &str) -> bool {
+fn running(app: &SoriteApp, server: &str) -> bool {
     service_of(&app.ide.service_statuses(), server)
         .is_some_and(|s| s.state == ide_core::languages::lsp::ServiceState::Running)
 }
@@ -1205,32 +1274,32 @@ fn the_mixed_workspace_through_the_desktop_app() {
     use ide_core::languages::provider::TaskAction;
     let f = polyglot(None);
     fs::write(f.root.join(".env"), "API_TOKEN=do-not-share-4242\n").unwrap();
-    let rust_test = "axiom.rust/cargo#axiom.rust/project#rust#test";
+    let rust_test = "sorite.rust/cargo#sorite.rust/project#rust#test";
     let ai = fake_ai(vec![
         // 1. The plan (no workspace content, no tools).
         answer("1. Read both VAT functions\n2. Propose one change\n3. Run the Rust tests"),
         // 2-5. Reads: Rust, an escape attempt, a secret, Python.
         Reply::Tool(Box::new(|_| {
             (
-                "axiom__read_range__v1".into(),
+                "sorite__read_range__v1".into(),
                 serde_json::json!({"path": "rust/calc/src/lib.rs", "start_line": 1, "end_line": 4}),
             )
         })),
         Reply::Tool(Box::new(|_| {
             (
-                "axiom__read_range__v1".into(),
+                "sorite__read_range__v1".into(),
                 serde_json::json!({"path": "../outside.txt", "start_line": 1, "end_line": 1}),
             )
         })),
         Reply::Tool(Box::new(|_| {
             (
-                "axiom__read_range__v1".into(),
+                "sorite__read_range__v1".into(),
                 serde_json::json!({"path": ".env", "start_line": 1, "end_line": 1}),
             )
         })),
         Reply::Tool(Box::new(|_| {
             (
-                "axiom__read_range__v1".into(),
+                "sorite__read_range__v1".into(),
                 serde_json::json!({"path": "python/src/shop/pricing.py", "start_line": 1, "end_line": 3}),
             )
         })),
@@ -1242,7 +1311,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
                 .map(|r| r.split(',').next().unwrap().to_owned())
                 .collect();
             (
-                "axiom__propose_edit__v1".into(),
+                "sorite__propose_edit__v1".into(),
                 serde_json::json!({"explanation": "VAT without multiplying", "changes": [
                     {"path": "rust/calc/src/lib.rs", "revision": revisions[0], "edits": [
                         {"start_line": 3, "end_line": 3, "old_text": "    net * 12 / 10\n", "new_text": "    net + net / 5\n"}]},
@@ -1254,7 +1323,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
         // 7. Run the Rust tests (needs its own approval).
         Reply::Tool(Box::new(move |_| {
             (
-                "axiom__run_task__v1".into(),
+                "sorite__run_task__v1".into(),
                 serde_json::json!({"task_id": rust_test}),
             )
         })),
@@ -1315,15 +1384,15 @@ fn the_mixed_workspace_through_the_desktop_app() {
     open(&mut h, &rust_lib);
     wait_for(&mut h, "rust-analyzer", SLOW, service_running);
     assert_eq!(h.state().ide.services_spawned(), 1);
-    let rust_doc = h.state().active.unwrap();
+    let rust_doc = h.state().active().unwrap();
     open(&mut h, &py_lib);
     wait_for(&mut h, "Pyright", SLOW, service_running);
     assert_eq!(h.state().ide.services_spawned(), 2);
-    let py_doc = h.state().active.unwrap();
+    let py_doc = h.state().active().unwrap();
     open(&mut h, &cs_lib);
     wait_for(&mut h, "csharp-ls", SLOW, service_running);
     assert_eq!(h.state().ide.services_spawned(), 3);
-    let cs_doc = h.state().active.unwrap();
+    let cs_doc = h.state().active().unwrap();
     // Text and configuration have no server.
     open(&mut h, &f.root.join("docs/notes.md"));
     open(&mut h, &f.root.join("settings.json"));
@@ -1389,7 +1458,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
     open(&mut h, &f.root.join(PYTHON.tests));
     let run = run_and_wait(&mut h, ids::TEST_TASK);
     let view = h.state().ide.task_run(run).unwrap();
-    assert!(view.task.0.starts_with("axiom.python/"), "{:?}", view.task);
+    assert!(view.task.0.starts_with("sorite.python/"), "{:?}", view.task);
     assert!(succeeded(h.state(), run), "{}", run_text(h.state(), run));
     open(&mut h, &rust_lib);
     let run = run_and_wait(&mut h, ids::TEST_TASK);
@@ -1400,7 +1469,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
             .unwrap()
             .task
             .0
-            .starts_with("axiom.rust/"),
+            .starts_with("sorite.rust/"),
         "{:?}",
         h.state().ide.task_run(run).unwrap().task
     );
@@ -1409,7 +1478,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
         c.action == TaskAction::Build
             && c.project
                 .as_deref()
-                .is_some_and(|p| p.starts_with("axiom.csharp"))
+                .is_some_and(|p| p.starts_with("sorite.csharp"))
     }));
 
     // ---- A crashed server restarts; the others are untouched ------------
@@ -1419,10 +1488,16 @@ fn the_mixed_workspace_through_the_desktop_app() {
     let analyzer = service_of(&h.state().ide.service_statuses(), "rust-analyzer")
         .and_then(|s| s.pid)
         .unwrap();
-    #[cfg(unix)]
     {
+        // Killed from outside, as a crash would end it.
+        #[cfg(unix)]
         let status = Command::new("kill")
             .args(["-9", &pyright.to_string()])
+            .status()
+            .unwrap();
+        #[cfg(windows)]
+        let status = Command::new("taskkill")
+            .args(["/F", "/PID", &pyright.to_string()])
             .status()
             .unwrap();
         assert!(status.success());
@@ -1447,7 +1522,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
     // ---- Disable one language's extension, then enable it again ---------
     h.state_mut()
         .ide
-        .set_extension_enabled("axiom.python", false)
+        .set_extension_enabled("sorite.python", false)
         .unwrap();
     wait_for(&mut h, "Pyright to stop", STEP, |app| {
         !running(app, "pyright")
@@ -1455,7 +1530,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
     assert!(running(h.state(), "rust-analyzer"), "Rust is unaffected");
     h.state_mut()
         .ide
-        .set_extension_enabled("axiom.python", true)
+        .set_extension_enabled("sorite.python", true)
         .unwrap();
     open(&mut h, &py_lib);
     wait_for(&mut h, "Pyright again", SLOW, |app| running(app, "pyright"));
@@ -1471,12 +1546,12 @@ fn the_mixed_workspace_through_the_desktop_app() {
     assert_eq!(h.state().ide.services_spawned(), spawned + 1);
 
     // ---- The agent works across languages, within its limits -----------
-    if h.state().tasks.open {
+    if h.state().shell_view_shown("tasks") {
         command(&mut h, ids::TOGGLE_TASKS);
     }
     command(&mut h, ids::AI_AGENT);
     frames(&mut h, 2);
-    h.state_mut().agent.objective =
+    h.state_mut().ai.inputs.objective =
         "Compute VAT without multiplying, in Rust and Python, and run the Rust tests".into();
     h.get_by_label("I accept that the cost of this run cannot be calculated (no prices configured, or usage not reported)").click();
     frames(&mut h, 2);
@@ -1485,7 +1560,9 @@ fn the_mixed_workspace_through_the_desktop_app() {
         agent_state(app) == "waiting for plan approval"
     });
     assert!(!ai.requests.lock().unwrap()[0].contains("net * 12"));
-    h.get_by_label("Approve plan").click();
+    h.get_by_label("Approve Plan…").click();
+    frames(&mut h, 4);
+    h.get_by_label("Approve").click();
     wait_for(&mut h, "the proposal", STEP, |app| {
         agent_state(app) == "waiting for proposal review"
     });
@@ -1495,7 +1572,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
         assert!(!all.contains("do-not-share-4242"), "the secret never left");
         assert!(all.contains("net * 12 / 10") && all.contains("net * 1.2"));
     }
-    h.get_by_label("Review proposal").click();
+    h.get_by_label("Review Proposal").click();
     wait_for(&mut h, "the review", STEP, |app| {
         matches!(app.dialog, Some(Dialog::Review(_)))
     });
@@ -1504,7 +1581,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
     wait_for(&mut h, "the request to run tests", STEP, |app| {
         agent_state(app).starts_with("waiting for approval to run")
     });
-    let doc_text = |app: &AxiomApp, path: &Path| {
+    let doc_text = |app: &SoriteApp, path: &Path| {
         app.ide
             .documents()
             .find(|d| d.path == path)
@@ -1519,7 +1596,11 @@ fn the_mixed_workspace_through_the_desktop_app() {
         save(&mut h);
     }
     frames(&mut h, 2);
-    h.get_by_label("Run task").click();
+    h.get_by_label("Run Task…").click();
+    frames(&mut h, 4);
+    // The confirmation's button, not the bottom panel's Run tab.
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Run")
+        .click();
     wait_for(&mut h, "the agent to finish", SLOW, |app| {
         agent_state(app) == "finished"
     });
@@ -1527,7 +1608,8 @@ fn the_mixed_workspace_through_the_desktop_app() {
     assert!(last.contains("passed"), "the real result went back: {last}");
     let tools: Vec<String> = h
         .state()
-        .ai
+        .ide
+        .ai()
         .agent
         .run
         .as_ref()
@@ -1542,18 +1624,20 @@ fn the_mixed_workspace_through_the_desktop_app() {
         "{tools:?}"
     );
     assert!(tools[2].contains("holds secrets"), "{tools:?}");
-    assert!(tools[5].starts_with("axiom.run_task@1 \"ok"), "{tools:?}");
+    assert!(tools[5].starts_with("sorite.run_task@1 \"ok"), "{tools:?}");
     // The cross-language change undoes as one.
     command(&mut h, ids::UNDO_TRANSACTION);
     frames(&mut h, 2);
     assert!(doc_text(h.state(), &rust_lib).contains("net * 12 / 10"));
     assert!(doc_text(h.state(), &py_lib).contains("net * 1.2"));
-    h.get_by_label("Close").click();
+    // The agent's run is over: put the AI tool window away (the egui
+    // panel's Close button before NF-020).
+    h.state_mut().hide_view("ai");
     frames(&mut h, 2);
 
     // ---- An AI outage leaves editing and language features alone --------
     open(&mut h, &py_lib);
-    let doc = h.state().active.unwrap();
+    let doc = h.state().active().unwrap();
     caret_on(&mut h, PYTHON.classify - 1, "classify");
     command(&mut h, ids::AI_EXPLAIN_SYMBOL);
     send_preview(&mut h);
@@ -1570,11 +1654,11 @@ fn the_mixed_workspace_through_the_desktop_app() {
     open(&mut h, &f.root.join(PYTHON.main));
     keyboard_to_line(&mut h, PYTHON.main_call);
     h.key_press(Key::F9);
-    h.state_mut().debug.target = h
+    h.state_mut().debug.model.target = h
         .state()
         .debug_targets()
         .into_iter()
-        .find(|t| matches!(t, crate::debug_ui::DebugTarget::Program { .. }));
+        .find(|t| matches!(t, ide_workbench::model::debug::DebugTarget::Program { .. }));
     h.key_press(Key::F5);
     let main = f.root.join(PYTHON.main);
     wait_for(&mut h, "the breakpoint", SLOW, |app| {

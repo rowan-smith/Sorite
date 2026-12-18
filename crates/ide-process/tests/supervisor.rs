@@ -232,7 +232,7 @@ fn environment_is_minimal_unless_set_explicitly() {
     let supervisor = Supervisor::new();
     let mut s = spec(&["env"]);
     s.stdout = OutputMode::Capture { limit: 1 << 16 };
-    s.env.push(("AXIOM_EXPLICIT".into(), "1".into()));
+    s.env.push(("SORITE_EXPLICIT".into(), "1".into()));
     let report = supervisor
         .spawn(s, None)
         .unwrap()
@@ -240,7 +240,7 @@ fn environment_is_minimal_unless_set_explicitly() {
         .unwrap();
     let names = String::from_utf8(report.stdout).unwrap();
     let names: Vec<&str> = names.lines().collect();
-    assert!(names.contains(&"AXIOM_EXPLICIT"));
+    assert!(names.contains(&"SORITE_EXPLICIT"));
     for name in &names {
         let upper = name.to_ascii_uppercase();
         assert!(
@@ -259,7 +259,7 @@ fn environment_is_minimal_unless_set_explicitly() {
 fn missing_programs_are_reported() {
     let supervisor = Supervisor::new();
     let s = ProcessSpec::new(
-        PathBuf::from("definitely-not-a-real-program-axiom"),
+        PathBuf::from("definitely-not-a-real-program-sorite"),
         std::env::temp_dir(),
         owner(),
     );
@@ -284,5 +284,68 @@ fn shutdown_reaps_everything_and_refuses_new_work() {
     assert!(matches!(
         supervisor.spawn(spec(&["sleep"]), None),
         Err(SpawnError::ShuttingDown)
+    ));
+}
+
+#[test]
+fn only_the_local_target_launches() {
+    let supervisor = Supervisor::new();
+    let named = |name: &str| ide_process::ExecutionTarget::Named {
+        id: ide_contracts::wire::TargetId::parse(name).unwrap(),
+    };
+    let mut remote = spec(&["exit", "0"]);
+    remote.target = named("elsewhere");
+    match supervisor.spawn(remote, None) {
+        Err(SpawnError::Target { target, .. }) => assert_eq!(target, named("elsewhere")),
+        other => panic!("{other:?}"),
+    }
+    // A synthetic test target runs here.
+    ide_process::emulate_target_locally(named("emulated"));
+    let mut emulated = spec(&["exit", "0"]);
+    emulated.target = named("emulated");
+    let handle = supervisor.spawn(emulated, None).unwrap();
+    assert!(handle.wait_timeout(Duration::from_secs(10)).is_some());
+}
+
+#[test]
+fn merged_output_keeps_the_order_the_child_wrote() {
+    use std::io::Read;
+    let supervisor = Supervisor::new();
+    // Alternating streams, many times: two pipes read on two threads
+    // would interleave them as they arrive.
+    let steps: Vec<String> = (0..200)
+        .map(|i| {
+            if i % 2 == 0 {
+                format!("err:e{i}")
+            } else {
+                format!("out:o{i}")
+            }
+        })
+        .collect();
+    let mut args = vec!["script"];
+    args.extend(steps.iter().map(String::as_str));
+    let mut s = spec(&args);
+    s.stdout = OutputMode::Piped;
+    s.stderr = ide_process::ErrorMode::Merged;
+    let mut handle = supervisor.spawn(s, None).unwrap();
+    assert!(handle.take_stdout().is_none() && handle.take_stderr().is_none());
+    let mut text = String::new();
+    handle
+        .take_merged()
+        .expect("one stream")
+        .read_to_string(&mut text)
+        .unwrap();
+    let want: Vec<String> = (0..200)
+        .map(|i| format!("{}{i}", if i % 2 == 0 { 'e' } else { 'o' }))
+        .collect();
+    assert_eq!(text.lines().collect::<Vec<_>>(), want);
+    assert!(handle.wait_timeout(WAIT).unwrap().success);
+
+    // Merging needs a piped stdout.
+    let mut wrong = spec(&["exit", "0"]);
+    wrong.stderr = ide_process::ErrorMode::Merged;
+    assert!(matches!(
+        supervisor.spawn(wrong, None),
+        Err(SpawnError::Spawn { .. })
     ));
 }

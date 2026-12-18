@@ -9,7 +9,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
-use ide_core::documents::DocumentId;
+use ide_core::documents::{DocumentId, Severity};
 use ide_core::languages::LanguageId;
 use ide_core::languages::lsp::semantic::CompletionTrigger;
 use ide_core::languages::lsp::{ServerConfig, ServiceState};
@@ -39,7 +39,13 @@ struct Fixture {
 const MAIN: &str = "fn helper(a: i32, b: &str) {}\nfn main() {\n    hel\n}\n";
 
 fn fixture(args: &[&str], files: &[(&str, &str)]) -> Fixture {
+    fixture_with_settings(args, files, "")
+}
+
+fn fixture_with_settings(args: &[&str], files: &[(&str, &str)], settings: &str) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("config")).unwrap();
+    fs::write(dir.path().join("config").join("settings.toml"), settings).unwrap();
     let root = dir.path().join("project");
     fs::create_dir_all(root.join("src")).unwrap();
     for (name, text) in files {
@@ -53,6 +59,12 @@ fn fixture(args: &[&str], files: &[(&str, &str)]) -> Fixture {
             command: fake_server(),
             args: args.iter().map(|a| (*a).to_owned()).collect(),
             settings: None,
+            inherit_env: Vec::new(),
+            runtimes: Vec::new(),
+            env: Vec::new(),
+            initialization_options: None,
+            approved: None,
+            client_commands: Vec::new(),
         }),
     )];
     let mut ide = Ide::new(options);
@@ -213,7 +225,21 @@ fn resolved_import_edits_snippets_and_refused_edits() {
     poll_until(&mut f.ide, "the snippet", |ide, _| {
         text(ide, main).contains("    snippet_call(arg)\n")
     });
+    // The placeholder is selected and the tab stops are offered: `arg`,
+    // then `$0` after the parenthesis.
+    let after = text(&f.ide, main);
+    let doc = f.ide.document(main).unwrap();
+    let arg = doc
+        .text
+        .byte_to_char(after.find("snippet_call(arg)").unwrap() + 13);
+    assert_eq!((doc.selection.anchor, doc.selection.head), (arg, arg + 3));
+    let fields = f.ide.snippet_fields(main).expect("snippet fields");
+    assert_eq!(
+        fields.fields,
+        vec![vec![arg..arg + 3], vec![arg + 4..arg + 4]]
+    );
     f.ide.undo(main);
+    assert!(f.ide.snippet_fields(main).is_none(), "an edit ends them");
 
     // An edit outside the document and an overlapping additional edit are
     // refused; nothing changes.
@@ -321,6 +347,313 @@ fn hover_and_signature_help_follow_the_text() {
     });
     type_text(&mut f.ide, main, " x)");
     assert!(f.ide.signature_help().is_none(), "closed by `)`");
+}
+
+#[test]
+fn outline_and_occurrences_follow_the_document_revision() {
+    let source = "mod tools {\n    fn helper() {}\n    fn other() {}\n}\nfn main() {\n    let x = 1;\n    x = x + 2;\n}\n";
+    let mut f = fixture(&["--semantic"], &[("src/main.rs", source)]);
+    let main = open(&mut f, "src/main.rs");
+    poll_until(&mut f.ide, "server ready", |ide, _| {
+        ide.request_outline(main).is_ok()
+    });
+    poll_until(&mut f.ide, "outline", |ide, _| ide.outline(main).is_some());
+    let outline = f.ide.outline(main).unwrap().clone();
+    let names: Vec<(&str, usize, u32)> = outline
+        .entries
+        .iter()
+        .map(|e| (e.name.as_str(), e.depth, e.kind))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("tools", 0, 2),
+            ("helper", 1, 12),
+            ("other", 1, 12),
+            ("main", 0, 12)
+        ]
+    );
+    assert!(!outline.truncated);
+    let text = f.ide.document(main).unwrap().text.text();
+    let helper = &outline.entries[1];
+    assert_eq!(&text[helper.selection.clone()], "helper");
+    // The module spans its children (for breadcrumbs).
+    assert!(outline.entries[0].range.end >= helper.range.end);
+
+    // Occurrences of `x`: one read-only declaration, one write, one read.
+    let x = text.find("x = x").unwrap();
+    f.ide.request_occurrences(main, x).unwrap();
+    poll_until(&mut f.ide, "occurrences", |ide, _| {
+        ide.occurrences(main).is_some()
+    });
+    let occ = f.ide.occurrences(main).unwrap();
+    assert_eq!(occ.ranges.len(), 3, "{:?}", occ.ranges);
+    assert_eq!(occ.ranges.iter().filter(|(_, w)| *w).count(), 2);
+
+    // An edit makes both stale until asked again.
+    caret_after(&mut f.ide, main, "fn main() {");
+    type_text(&mut f.ide, main, " ");
+    assert!(f.ide.outline(main).is_none() && f.ide.occurrences(main).is_none());
+    f.ide.request_outline(main).unwrap();
+    poll_until(&mut f.ide, "outline again", |ide, _| {
+        ide.outline(main).is_some()
+    });
+}
+
+#[test]
+fn folding_ranges_and_inlay_hints_follow_the_revision() {
+    let source = "// é\nfn main() {\n    let x = 1;\n    if x {\n        let y = 2;\n    }\n}\n";
+    let mut f = fixture(&["--semantic"], &[("src/main.rs", source)]);
+    let main = open(&mut f, "src/main.rs");
+    poll_until(&mut f.ide, "server ready", |ide, _| {
+        ide.request_folds(main).is_ok()
+    });
+    poll_until(&mut f.ide, "folds", |ide, _| ide.folds(main).is_some());
+    let folds: Vec<(u32, u32)> = f
+        .ide
+        .folds(main)
+        .unwrap()
+        .folds
+        .iter()
+        .map(|f| (f.start_line, f.end_line))
+        .collect();
+    assert_eq!(folds, [(1, 6), (3, 5)]);
+
+    // Hints for lines 0-3 only: one for `x`, placed after the name.
+    let text = f.ide.document(main).unwrap().text.text();
+    let line4 = text
+        .char_indices()
+        .filter(|(_, c)| *c == '\n')
+        .nth(3)
+        .unwrap()
+        .0;
+    let end = text[..line4].chars().count();
+    f.ide.request_inlay_hints(main, 0..end).unwrap();
+    poll_until(&mut f.ide, "hints", |ide, _| {
+        ide.inlay_hints(main).is_some()
+    });
+    let hints = f.ide.inlay_hints(main).unwrap().clone();
+    assert_eq!(hints.hints.len(), 1);
+    let x = text.chars().collect::<Vec<_>>();
+    let at = hints.hints[0].offset;
+    assert_eq!(x[at - 1], 'x', "after the name, in chars (é before it)");
+    assert_eq!(hints.hints[0].label, ": i32");
+    assert_eq!(hints.hints[0].kind.as_deref(), Some("type"));
+    // A covered range is not asked again; an edit makes both stale.
+    f.ide.request_inlay_hints(main, 2..end).unwrap();
+    assert!(f.ide.inlay_hints(main).is_some());
+    caret_after(&mut f.ide, main, "fn main() {");
+    type_text(&mut f.ide, main, " ");
+    assert!(f.ide.folds(main).is_none() && f.ide.inlay_hints(main).is_none());
+}
+
+/// Decode relative tokens to (line, start, len, type name).
+fn decode_tokens(t: &ide_core::semantics::SemanticTokens) -> Vec<(u32, u32, u32, String)> {
+    let (mut line, mut start) = (0, 0);
+    t.data
+        .chunks(5)
+        .map(|c| {
+            line += c[0];
+            start = if c[0] == 0 { start + c[1] } else { c[1] };
+            (line, start, c[2], t.types[c[3] as usize].clone())
+        })
+        .collect()
+}
+
+#[test]
+fn semantic_tokens_use_deltas_and_fall_back_to_the_whole_set() {
+    let source = "fn main() {\n    let x = 1;\n}\n";
+    let mut f = fixture(&["--semantic"], &[("src/main.rs", source)]);
+    let main = open(&mut f, "src/main.rs");
+    poll_until(&mut f.ide, "server ready", |ide, _| {
+        ide.request_semantic_tokens(main).is_ok()
+    });
+    poll_until(&mut f.ide, "tokens", |ide, _| {
+        ide.semantic_tokens(main).is_some()
+    });
+    let tokens = decode_tokens(f.ide.semantic_tokens(main).unwrap());
+    assert_eq!(
+        tokens,
+        [
+            (0, 0, 2, "keyword".into()),
+            (0, 3, 4, "function".into()),
+            (1, 4, 3, "keyword".into()),
+            (1, 8, 1, "variable".into()),
+        ]
+    );
+    assert_eq!(f.ide.semantic_token_requests(), (1, 0));
+
+    // An edit asks for a delta, applied to the kept set.
+    caret_after(&mut f.ide, main, "    let x = 1;");
+    type_text(&mut f.ide, main, "\n    let yy = 2;");
+    f.ide.request_semantic_tokens(main).unwrap();
+    poll_until(&mut f.ide, "delta", |ide, _| {
+        ide.semantic_tokens(main).is_some()
+    });
+    assert_eq!(f.ide.semantic_token_requests(), (1, 1));
+    let tokens = decode_tokens(f.ide.semantic_tokens(main).unwrap());
+    assert_eq!(tokens.last().unwrap(), &(2, 8, 2, "variable".into()));
+    assert_eq!(tokens.len(), 6);
+
+    // Typing while a request runs cancels it; nothing stale is shown.
+    f.ide.request_semantic_tokens(main).unwrap(); // current: nothing sent
+    assert_eq!(f.ide.semantic_token_requests(), (1, 1));
+    type_text(&mut f.ide, main, " ");
+    f.ide.request_semantic_tokens(main).unwrap();
+    type_text(&mut f.ide, main, " ");
+    assert!(f.ide.semantic_tokens(main).is_none());
+    f.ide.request_semantic_tokens(main).unwrap();
+    poll_until(&mut f.ide, "after typing", |ide, _| {
+        ide.semantic_tokens(main).is_some()
+    });
+
+    // A delta that does not fit the kept set is refused: the whole set is
+    // asked for instead.
+    let (full, _) = f.ide.semantic_token_requests();
+    type_text(&mut f.ide, main, " // BAD_DELTA");
+    f.ide.request_semantic_tokens(main).unwrap();
+    poll_until(&mut f.ide, "full again", |ide, _| {
+        ide.semantic_tokens(main).is_some() && ide.semantic_token_requests().0 == full + 1
+    });
+    assert_eq!(decode_tokens(f.ide.semantic_tokens(main).unwrap()).len(), 6);
+}
+
+/// Run `ask` with the caret inside `needle`, then the location list's lines.
+fn list_lines(
+    f: &mut Fixture,
+    id: DocumentId,
+    needle: &str,
+    ask: impl Fn(&mut Ide) -> Result<(), String>,
+) -> (String, Vec<u32>) {
+    f.ide.close_locations();
+    caret_after(&mut f.ide, id, needle);
+    ask(&mut f.ide).unwrap();
+    poll_until(&mut f.ide, needle, |ide, _| ide.locations().is_some());
+    let list = f.ide.locations().unwrap();
+    (
+        list.title.clone(),
+        list.items.iter().map(|i| i.position.line).collect(),
+    )
+}
+
+#[test]
+fn implementations_and_call_and_type_hierarchies_become_location_lists() {
+    use ide_core::semantics::Hierarchy;
+    let source = "trait Shape {}\nstruct Circle;\nimpl Shape for Circle {}\nfn helper() {}\nfn main() {\n    helper();\n}\nfn other() {\n    helper();\n}\n";
+    let mut f = fixture(&["--semantic"], &[("src/main.rs", source)]);
+    let main = open(&mut f, "src/main.rs");
+    // One implementation navigates.
+    caret_after(&mut f.ide, main, "trait Sha");
+    poll_until(&mut f.ide, "server ready", |ide, _| {
+        ide.go_to_implementations(main).is_ok()
+    });
+    poll_until(&mut f.ide, "navigated", |ide, _| {
+        let d = ide.document(main).unwrap();
+        d.text.char_to_utf16(d.selection.head).line == 2
+    });
+
+    let (title, lines) = list_lines(&mut f, main, "fn hel", |ide| {
+        ide.show_hierarchy(main, Hierarchy::IncomingCalls)
+    });
+    assert_eq!((title.as_str(), lines), ("2 callers", vec![5, 8]));
+    let (title, lines) = list_lines(&mut f, main, "fn ma", |ide| {
+        ide.show_hierarchy(main, Hierarchy::OutgoingCalls)
+    });
+    assert_eq!((title.as_str(), lines), ("1 callees", vec![3]));
+    let (title, lines) = list_lines(&mut f, main, "trait Sha", |ide| {
+        ide.show_hierarchy(main, Hierarchy::Subtypes)
+    });
+    assert_eq!((title.as_str(), lines), ("1 subtypes", vec![2]));
+    let (title, lines) = list_lines(&mut f, main, "struct Cir", |ide| {
+        ide.show_hierarchy(main, Hierarchy::Supertypes)
+    });
+    assert_eq!((title.as_str(), lines), ("1 supertypes", vec![2]));
+}
+
+#[test]
+fn code_lenses_resolve_and_only_allowlisted_commands_run() {
+    let source = "fn helper() {}\nfn main() {\n    helper();\n    helper();\n}\n";
+    let mut f = fixture(&["--semantic"], &[("src/main.rs", source)]);
+    let main = open(&mut f, "src/main.rs");
+    poll_until(&mut f.ide, "server ready", |ide, _| {
+        ide.request_code_lenses(main).is_ok()
+    });
+    poll_until(&mut f.ide, "resolved lenses", |ide, _| {
+        ide.code_lenses(main)
+            .is_some_and(|l| l.iter().filter(|l| l.title.is_some()).count() == 3)
+    });
+    let lenses = f.ide.code_lenses(main).unwrap().to_vec();
+    let titles: Vec<(Option<&str>, bool)> = lenses
+        .iter()
+        .map(|l| (l.title.as_deref(), l.runnable))
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            (Some("2 references"), true),
+            (Some("0 references"), true),
+            (Some("Run"), false),
+        ]
+    );
+    // An allowlisted command shows its locations; a server command is refused.
+    f.ide.run_code_lens(main, 0).unwrap();
+    let list = f.ide.locations().unwrap();
+    assert_eq!(list.title, "2 references");
+    assert_eq!(
+        list.items
+            .iter()
+            .map(|i| i.position.line)
+            .collect::<Vec<_>>(),
+        [2, 3]
+    );
+    let err = f.ide.run_code_lens(main, 2).unwrap_err();
+    assert!(
+        err.contains("rust-analyzer.runSingle") && err.contains("not run"),
+        "{err}"
+    );
+    // Out of date after an edit.
+    caret_after(&mut f.ide, main, "fn main() {");
+    type_text(&mut f.ide, main, " ");
+    assert!(f.ide.code_lenses(main).is_none());
+    assert!(f.ide.run_code_lens(main, 0).is_err());
+}
+
+#[test]
+fn format_on_save_range_formatting_and_language_indentation() {
+    let source = "fn main() {   \n    let x = 1;   \n}   \n// TAB_SIZE\n";
+    let mut f = fixture_with_settings(
+        &["--semantic"],
+        &[("src/main.rs", source)],
+        "[editor]\nformat_on_save = true\n[language.rust]\ntab_size = 2\ninsert_spaces = false\n",
+    );
+    let main = open(&mut f, "src/main.rs");
+    let path = f.root.join("src/main.rs");
+    // Range formatting touches only the selected lines.
+    poll_until(&mut f.ide, "server ready", |ide, _| {
+        ide.format_range(main, 0..5).is_ok()
+    });
+    poll_until(&mut f.ide, "range formatted", |ide, _| {
+        text(ide, main).starts_with("fn main() {\n")
+    });
+    let after_range = text(&f.ide, main);
+    assert!(after_range.contains("let x = 1;   \n"), "{after_range}");
+    // Saving formats the whole file first, with the language's indentation.
+    caret_after(&mut f.ide, main, "fn main() {");
+    type_text(&mut f.ide, main, " ");
+    f.ide.save_formatted_async(main).unwrap();
+    assert!(f.ide.formatting_before_save(main));
+    poll_until(&mut f.ide, "saved", |ide, _| {
+        !ide.formatting_before_save(main)
+            && !ide.is_saving(main)
+            && !ide.document(main).unwrap().is_dirty()
+    });
+    let saved = fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        saved,
+        "fn main() {\n    let x = 1;\n}\n// tab=2 spaces=false\n"
+    );
+    // The buffer is what was saved.
+    assert_eq!(text(&f.ide, main), saved);
 }
 
 #[test]
@@ -490,6 +823,41 @@ fn servers_without_a_capability_are_not_asked() {
     assert!(err.contains("does not support completion"), "{err}");
     assert!(f.ide.request_hover(main, 3).unwrap_err().contains("hover"));
     assert!(f.ide.prepare_rename(main).unwrap_err().contains("rename"));
+    // The 012 requests are refused before anything is sent as well.
+    use ide_core::semantics::Hierarchy;
+    for (err, what) in [
+        (f.ide.request_outline(main).unwrap_err(), "outline"),
+        (
+            f.ide.request_occurrences(main, 3).unwrap_err(),
+            "occurrences",
+        ),
+        (f.ide.request_folds(main).unwrap_err(), "folding"),
+        (
+            f.ide.request_inlay_hints(main, 0..5).unwrap_err(),
+            "inlay hints",
+        ),
+        (
+            f.ide.request_semantic_tokens(main).unwrap_err(),
+            "semantic highlighting",
+        ),
+        (
+            f.ide.go_to_implementations(main).unwrap_err(),
+            "implementations",
+        ),
+        (
+            f.ide
+                .show_hierarchy(main, Hierarchy::IncomingCalls)
+                .unwrap_err(),
+            "call hierarchy",
+        ),
+        (
+            f.ide.show_hierarchy(main, Hierarchy::Subtypes).unwrap_err(),
+            "type hierarchy",
+        ),
+    ] {
+        assert!(err.contains(what), "{what}: {err}");
+    }
+    assert_eq!(f.ide.semantic_token_requests(), (0, 0), "nothing was sent");
     // Typing does not ask either.
     caret_after(&mut f.ide, main, "    hel");
     type_text(&mut f.ide, main, "p");
@@ -547,4 +915,443 @@ fn tool_locations_answer_the_caller_without_moving_the_caret_and_go_stale_on_edi
     std::thread::sleep(Duration::from_millis(200));
     f.ide.poll(Instant::now());
     assert!(f.ide.take_tool_locations(43).is_none());
+}
+
+#[test]
+fn workspace_symbols_stream_from_running_servers_and_go_stale() {
+    let mut f = fixture(
+        &["--semantic"],
+        &[
+            ("src/main.rs", MAIN),
+            ("src/util.rs", "fn util_helper() {}\nfn other() {}\n"),
+        ],
+    );
+    // Nothing runs yet: the query starts nothing and says why.
+    f.ide.request_workspace_symbols("help").unwrap();
+    let search = f.ide.workspace_symbols().unwrap();
+    assert_eq!((search.servers, search.pending), (0, 0));
+    assert!(search.errors[0].contains("No running language server"));
+    assert_eq!(f.ide.services_spawned(), 0, "symbol search starts nothing");
+
+    open(&mut f, "src/main.rs");
+    open(&mut f, "src/util.rs");
+    let generation = f.ide.request_workspace_symbols("help").unwrap();
+    poll_until(&mut f.ide, "symbols", |ide, _| {
+        ide.workspace_symbols().unwrap().pending == 0
+    });
+    let search = f.ide.workspace_symbols().unwrap();
+    assert_eq!(search.generation, generation);
+    let names: Vec<_> = search.items.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["helper", "util_helper"]);
+    let helper = &search.items[0];
+    // The core holds roots canonical (macOS `/private/var`, Windows long
+    // names), so results are spelled that way.
+    let root = ide_core::workspace::canonicalize(&f.root).unwrap();
+    assert_eq!(helper.path, root.join("src/main.rs"));
+    assert_eq!(helper.kind, "function");
+    assert_eq!(
+        helper.position,
+        Some(Utf16Position {
+            line: 0,
+            character: 3
+        })
+    );
+    assert!(!helper.external);
+    let util = search
+        .items
+        .iter()
+        .position(|s| s.name == "util_helper")
+        .unwrap();
+    let opened = f.ide.open_workspace_symbol(generation, util).unwrap();
+    let util_doc = match opened.as_slice() {
+        [IdeEvent::Navigate(id)] => *id,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(f.ide.document(util_doc).unwrap().selection.head, 3);
+    assert!(
+        f.ide.open_workspace_symbol(generation + 1, 0).is_err(),
+        "stale list"
+    );
+
+    // Dependencies are kept and marked; non-file results are left out.
+    f.ide.request_workspace_symbols("dep").unwrap();
+    poll_until(&mut f.ide, "dependency symbols", |ide, _| {
+        ide.workspace_symbols().unwrap().pending == 0
+    });
+    let search = f.ide.workspace_symbols().unwrap();
+    assert_eq!(search.skipped, 1);
+    let dep = search.items.iter().find(|s| s.name == "dep_fn").unwrap();
+    assert!(dep.external);
+    assert_eq!(
+        search.items.last().unwrap().name,
+        "dep_fn",
+        "workspace first"
+    );
+
+    // A newer query replaces an outstanding one: only its answer shows.
+    f.ide.request_workspace_symbols("util").unwrap();
+    let newer = f.ide.request_workspace_symbols("other").unwrap();
+    poll_until(&mut f.ide, "the newer query", |ide, _| {
+        ide.workspace_symbols().unwrap().pending == 0
+    });
+    let search = f.ide.workspace_symbols().unwrap();
+    assert_eq!(search.generation, newer);
+    let names: Vec<_> = search.items.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["other"]);
+
+    // A permission change drops outstanding answers.
+    f.ide.request_workspace_symbols("help").unwrap();
+    f.ide.set_workspace_trust(false).unwrap();
+    assert!(f.ide.workspace_symbols().is_none());
+    poll_until(&mut f.ide, "quiet", |_, _| true);
+    std::thread::sleep(Duration::from_millis(50));
+    f.ide.poll(Instant::now());
+    assert!(f.ide.workspace_symbols().is_none(), "nothing stale appears");
+}
+
+#[test]
+fn live_and_surround_templates_expand_with_tab_stops_and_undo_as_one_step() {
+    let settings = r#"
+[editor]
+tab_size = 2
+
+[[template]]
+prefix = "iflet"
+body = "if let ${1:Some(x)} = ${2:value} {\n\t$1$0\n}"
+description = "if let"
+languages = ["rust"]
+
+[[template]]
+prefix = "pyonly"
+body = "pass"
+languages = ["python"]
+
+[[template]]
+prefix = "dbg"
+body = "dbg!(${TM_SELECTED_TEXT:expr})"
+"#;
+    let source = "fn main() {\n    iflet\n    a + b;\n}\n";
+    let mut f = fixture_with_settings(&[], &[("src/main.rs", source)], settings);
+    let main = f.ide.open_file(&f.root.join("src/main.rs")).unwrap();
+    let list = f.ide.templates_for(main);
+    let prefixes: Vec<&str> = list.iter().map(|t| t.prefix.as_str()).collect();
+    assert_eq!(
+        &prefixes[..2],
+        ["iflet", "dbg"],
+        "other languages' templates are left out"
+    );
+    assert!(list[1].surround && !list[0].surround);
+    assert!(
+        list.iter().any(|t| t.prefix == "(" && t.surround),
+        "built-in surrounds"
+    );
+
+    // Live: the typed prefix becomes the template, indented like its line,
+    // tabs as two spaces; the first stop is selected and linked with `$1`.
+    let doc = f.ide.document(main).unwrap();
+    let start = doc.text.byte_to_char(source.find("iflet").unwrap());
+    f.ide.expand_template(main, 0, start..start + 5).unwrap();
+    let after = text(&f.ide, main);
+    assert_eq!(
+        after,
+        "fn main() {\n    if let Some(x) = value {\n      Some(x)\n    }\n    a + b;\n}\n"
+    );
+    let doc = f.ide.document(main).unwrap();
+    let first = doc.text.byte_to_char(after.find("Some(x) =").unwrap());
+    let linked = doc
+        .text
+        .byte_to_char(after.find("      Some(x)").unwrap() + 6);
+    assert_eq!(
+        (doc.selection.anchor, doc.selection.head),
+        (first, first + 7)
+    );
+    assert_eq!(
+        doc.secondary_selections
+            .iter()
+            .map(|s| (s.anchor, s.head))
+            .collect::<Vec<_>>(),
+        [(linked, linked + 7)]
+    );
+    let fields = &f.ide.snippet_fields(main).unwrap().fields;
+    assert_eq!(fields.len(), 3, "$1, $2 and the final stop");
+    f.ide.undo(main);
+    assert_eq!(text(&f.ide, main), source);
+
+    // Surround: the selection becomes the variable's value.
+    let doc = f.ide.document(main).unwrap();
+    let a = doc.text.byte_to_char(source.find("a + b").unwrap());
+    f.ide.expand_template(main, 1, a..a + 5).unwrap();
+    assert!(text(&f.ide, main).contains("    dbg!(a + b);\n"));
+    let doc = f.ide.document(main).unwrap();
+    assert_eq!(doc.selection.head, a + 11, "caret after the template");
+    assert!(f.ide.snippet_fields(main).is_none(), "no stops to visit");
+
+    // Bad indexes and ranges are refused without edits.
+    let before = text(&f.ide, main);
+    assert!(f.ide.expand_template(main, 99, 0..0).is_err());
+    assert!(f.ide.expand_template(main, 1, 5..usize::MAX).is_err());
+    assert_eq!(text(&f.ide, main), before);
+}
+
+#[test]
+fn refactorings_and_imports_are_the_servers_code_actions_filtered_by_scope() {
+    use ide_core::semantics::ActionScope;
+    let source =
+        "use zeta;\nuse unused_thing;\nuse alpha;\nfn main() {\n    let total = 1 + 2;\n}\n";
+    let mut f = fixture(&["--semantic"], &[("src/main.rs", source)]);
+    let main = open(&mut f, "src/main.rs");
+    let titles = |ide: &Ide| -> Vec<String> {
+        ide.code_actions()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|a| a.title)
+            .collect()
+    };
+
+    // Refactor: every refactoring the server sent, never its quick fix.
+    caret_after(&mut f.ide, main, "1 + ");
+    f.ide
+        .request_code_actions_in(main, ActionScope::Refactor)
+        .unwrap();
+    poll_until(&mut f.ide, "refactorings", |ide, _| {
+        ide.code_actions().is_some()
+    });
+    assert_eq!(
+        titles(&f.ide),
+        ["Extract into variable", "Inline variable", "Move to module"]
+    );
+    f.ide.close_code_actions();
+    // Extract and Move narrow further (the server ignores `only`).
+    f.ide
+        .request_code_actions_in(main, ActionScope::Extract)
+        .unwrap();
+    poll_until(&mut f.ide, "extractions", |ide, _| {
+        ide.code_actions().is_some()
+    });
+    assert_eq!(titles(&f.ide), ["Extract into variable"]);
+    // Choosing it is a reviewed proposal, as for any code action.
+    let events = f.ide.choose_code_action(0).unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, IdeEvent::Review(p) if p.title == "Extract into variable")),
+        "{events:?}"
+    );
+    assert_eq!(text(&f.ide, main), source, "nothing applied before review");
+    f.ide
+        .request_code_actions_in(main, ActionScope::Move)
+        .unwrap();
+    poll_until(&mut f.ide, "moves", |ide, _| ide.code_actions().is_some());
+    assert_eq!(titles(&f.ide), ["Move to module"]);
+    f.ide.close_code_actions();
+
+    // Organize imports: one action for the whole file, proposed at once.
+    f.ide
+        .request_code_actions_in(main, ActionScope::OrganizeImports)
+        .unwrap();
+    let events = poll_until(&mut f.ide, "organize imports", |_, events| {
+        events.iter().any(|e| matches!(e, IdeEvent::Review(_)))
+    });
+    let Some(IdeEvent::Review(proposal)) = events.iter().find(|e| matches!(e, IdeEvent::Review(_)))
+    else {
+        unreachable!()
+    };
+    assert_eq!(proposal.title, "Organize imports");
+
+    // Remove unused imports: only the matching quick fix, at once.
+    f.ide
+        .request_code_actions_in(main, ActionScope::RemoveUnusedImports)
+        .unwrap();
+    let events = poll_until(&mut f.ide, "remove unused imports", |_, events| {
+        events.iter().any(|e| matches!(e, IdeEvent::Review(_)))
+    });
+    let Some(IdeEvent::Review(proposal)) = events.iter().find(|e| matches!(e, IdeEvent::Review(_)))
+    else {
+        unreachable!()
+    };
+    assert_eq!(proposal.title, "Remove all unused imports");
+
+    // Nothing in scope: a notice, no menu.
+    f.ide
+        .request_code_actions_in(main, ActionScope::FixAll)
+        .unwrap();
+    let events = poll_until(&mut f.ide, "fix all", |_, events| {
+        events.iter().any(|e| matches!(e, IdeEvent::Notice(_)))
+    });
+    assert!(
+        events.iter().any(|e| matches!(e, IdeEvent::Notice(n) if format!("{n:?}").contains("No fixes for the whole file here"))),
+        "{events:?}"
+    );
+    assert!(f.ide.code_actions().is_none());
+}
+
+#[test]
+fn inspection_levels_profiles_and_suppressions_follow_the_settings() {
+    use ide_core::inspections::Level;
+    let mut f = fixture(
+        &["--semantic"],
+        &[
+            ("src/main.rs", "fn main() {}\n// ERROR LINT PUBLISH_OTHER\n"),
+            ("src/other.rs", "fn x() {\n    oops();\n}\n"),
+        ],
+    );
+    let main = open(&mut f, "src/main.rs");
+    let shown = |ide: &Ide| -> Vec<(String, Severity, Option<String>)> {
+        ide.document(main)
+            .unwrap()
+            .diagnostics
+            .iter()
+            .map(|d| (d.message.clone(), d.severity, d.code.clone()))
+            .collect()
+    };
+    poll_until(&mut f.ide, "diagnostics", |ide, _| shown(ide).len() == 2);
+    assert!(shown(&f.ide).contains(&("lint warning".into(), Severity::Warning, Some("42".into()))));
+
+    // A level for `source/code` changes the severity at once (no new
+    // publication needed) and is saved.
+    f.ide
+        .set_inspection_level("fake-lint/42", Some(Level::Error))
+        .unwrap();
+    assert!(shown(&f.ide).contains(&("lint warning".into(), Severity::Error, Some("42".into()))));
+    let saved = fs::read_to_string(f._dir.path().join("config").join("settings.toml")).unwrap();
+    assert!(
+        saved.contains("[inspections.rules]") && saved.contains("\"fake-lint/42\" = \"error\""),
+        "{saved}"
+    );
+    f.ide.set_inspection_level("42", Some(Level::Off)).unwrap();
+    assert!(
+        shown(&f.ide).contains(&("lint warning".into(), Severity::Error, Some("42".into()))),
+        "`source/code` wins over `code`"
+    );
+    f.ide.set_inspection_level("fake-lint/42", None).unwrap();
+    assert_eq!(shown(&f.ide).len(), 1, "now `code` decides: off");
+    f.ide.set_inspection_level("42", None).unwrap();
+    assert_eq!(shown(&f.ide).len(), 2);
+
+    // Suppressing by source for a folder hides them in the editor and the
+    // problems list, including files that are not open.
+    let problems = |ide: &Ide| {
+        ide.problems()
+            .iter()
+            .map(|p| p.problems.len())
+            .sum::<usize>()
+    };
+    poll_until(&mut f.ide, "problems", |ide, _| problems(ide) == 3);
+    f.ide.suppress_inspection("fake-lsp", "src/**").unwrap();
+    assert_eq!(shown(&f.ide).len(), 1, "only the lint is left");
+    assert_eq!(problems(&f.ide), 1, "{:?}", f.ide.problems());
+    f.ide.suppress_inspection("fake-lint", "").unwrap();
+    assert!(shown(&f.ide).is_empty());
+    assert_eq!(problems(&f.ide), 0);
+    assert!(
+        f.ide.suppress_inspection("x", "[[").is_err(),
+        "invalid globs are refused"
+    );
+
+    // Profiles: unknown ones are refused.
+    assert!(f.ide.set_inspection_profile("strict").is_err());
+    f.ide.set_inspection_profile("").unwrap();
+}
+
+/// A server that is still indexing answers hints, lenses and tokens with
+/// nothing, then sends `workspace/*/refresh` (rust-analyzer does). The
+/// empty answers are dropped, the refresh is counted and marked, and the
+/// next request gets the real results without an edit (NF-R14).
+#[test]
+fn server_refresh_requests_drop_held_results_so_they_are_asked_again() {
+    let source = "fn helper() {}\nfn main() {\n    let x = 1;\n    helper();\n}\n";
+    let mut f = fixture(&["--semantic", "--indexing"], &[("src/main.rs", source)]);
+    let main = open(&mut f, "src/main.rs");
+    let end = source.chars().count();
+    assert_eq!(f.ide.semantic_refreshes(main), 0);
+    f.ide.request_inlay_hints(main, 0..end).unwrap();
+    f.ide.request_code_lenses(main).unwrap();
+    f.ide.request_semantic_tokens(main).unwrap();
+    f.ide.take_invalidations();
+    // One refresh each for hints, lenses and tokens.
+    poll_until(&mut f.ide, "the refreshes", |ide, _| {
+        ide.semantic_refreshes(main) == 3
+    });
+    let marks = f.ide.take_invalidations();
+    assert!(
+        marks
+            .iter()
+            .any(|m| matches!(m, ide_core::invalidations::Invalidation::Semantics { .. })),
+        "{marks:?}"
+    );
+    // Whatever was held from the indexing answers is gone.
+    assert!(f.ide.inlay_hints(main).is_none());
+    assert!(f.ide.code_lenses(main).is_none());
+    assert!(f.ide.semantic_tokens(main).is_none());
+    // Asked again at the same revision, the real results arrive.
+    f.ide.request_inlay_hints(main, 0..end).unwrap();
+    f.ide.request_code_lenses(main).unwrap();
+    f.ide.request_semantic_tokens(main).unwrap();
+    poll_until(&mut f.ide, "real results", |ide, _| {
+        ide.inlay_hints(main).is_some_and(|h| !h.hints.is_empty())
+            && ide.code_lenses(main).is_some_and(|l| !l.is_empty())
+            && ide.semantic_tokens(main).is_some()
+    });
+    assert_eq!(f.ide.semantic_refreshes(main), 3);
+}
+
+#[test]
+fn the_server_is_told_which_lens_commands_the_editor_carries_out() {
+    // rust-analyzer leaves out reference and implementation lenses unless
+    // the client lists `rust-analyzer.showReferences`.
+    let dir = tempfile::tempdir().unwrap();
+    let record = dir.path().join("received.jsonl");
+    let record_arg = record.to_string_lossy().into_owned();
+    let mut f = fixture(&["--record", &record_arg], &[("src/main.rs", MAIN)]);
+    open(&mut f, "src/main.rs");
+    let initialize = fs::read_to_string(&record)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+        .find(|m| m["method"] == "initialize")
+        .expect("initialize recorded");
+    let commands = &initialize["params"]["capabilities"]["experimental"]["commands"]["commands"];
+    assert_eq!(
+        *commands,
+        serde_json::json!(["rust-analyzer.showReferences"])
+    );
+}
+
+/// 036 review: the definitions/references list and the hovered symbol's
+/// documentation as AI context: what the server answered, with files the
+/// person excluded counted, never named.
+#[test]
+fn references_and_symbol_documentation_are_shared_as_context_within_the_policy() {
+    use ide_core::ai::host::{AiHost, ContextRequest};
+    let main_text = "fn helper() {}\nfn main() {\n    helper();\n}\n";
+    let lib_text = "pub fn other() { helper(); }\n";
+    let mut f = fixture_with_settings(
+        &["--semantic"],
+        &[("src/main.rs", main_text), ("src/lib.rs", lib_text)],
+        "[ai]\nexclude = [\"src/lib.rs\"]\n",
+    );
+    let main = open(&mut f, "src/main.rs");
+    let _lib = open(&mut f, "src/lib.rs");
+    caret_after(&mut f.ide, main, "    help");
+    f.ide.find_references(main).unwrap();
+    poll_until(&mut f.ide, "references", |ide, _| ide.locations().is_some());
+    let item = f.ide.ai_context(&ContextRequest::Locations).unwrap();
+    let text = &item.text;
+    assert!(text.starts_with("references: "), "{text}");
+    assert!(text.contains("src/main.rs:3:5: helper();"), "{text}");
+    assert!(
+        !text.contains("lib.rs") && !text.contains("other"),
+        "{text}"
+    );
+    assert!(text.contains("(1 in files that are not shared)"), "{text}");
+
+    let offset = main_text.find("    helper").unwrap() + 6;
+    f.ide.request_hover(main, offset).unwrap();
+    poll_until(&mut f.ide, "hover", |ide, _| ide.hover().is_some());
+    let doc = f
+        .ide
+        .ai_context(&ContextRequest::SymbolDocumentation)
+        .unwrap();
+    assert!(doc.text.contains("fn helper()"), "{doc:?}");
+    assert_eq!(doc.revision, f.ide.document(main).unwrap().revision().0);
 }

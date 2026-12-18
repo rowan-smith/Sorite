@@ -1,0 +1,22 @@
+[
+  {
+    "filename": "src/config.rs",
+    "status": "modified",
+    "additions": 2,
+    "deletions": 1,
+    "patch": "@@ -1,3 +1,4 @@ mod config;\n use std::fs;\n-fn read() {}\n+fn read() -> String {\n+    String::new()\n+}"
+  },
+  {
+    "filename": "docs/new name.md",
+    "previous_filename": "docs/old.md",
+    "status": "renamed",
+    "additions": 0,
+    "deletions": 0
+  },
+  {
+    "filename": "assets/logo.png",
+    "status": "added",
+    "additions": 0,
+    "deletions": 0
+  }
+]

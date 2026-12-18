@@ -1,0 +1,43 @@
+view explorer "Explorer" Left when=[Workspace]
+view search "Search" Left when=[Workspace]
+view debug "Run and Debug" Left when=[Workspace]
+view history "Local History" Left when=[Capability("localHistory")]
+view tests "Tests" Left when=[Capability("tests")]
+view outline "Outline" Left when=[]
+view toolchains "Development Environment" Left when=[Capability("developmentEnvironment")]
+view ai "AI" Right when=[Capability("ai")]
+view preview "Markdown Preview" Right when=[Capability("markdownPreview")]
+view dependencies "Dependencies" Right when=[Capability("dependencies")]
+view resources "Resources" Right when=[]
+view http "HTTP Requests" Right when=[]
+view documentation "Documentation" Right when=[]
+view changerequests "Pull and Merge Requests" Left when=[]
+view problems "Problems" Bottom when=[]
+view locations "References" Bottom when=[]
+view tasks "Tasks" Bottom when=[Workspace]
+view terminal "Terminal" Bottom when=[Workspace]
+view output "Output" Bottom when=[]
+view profiler "Profiler" Bottom when=[Workspace]
+activity sorite.activity.primary "Primary side bar" ["explorer", "search", "debug", "history", "tests", "outline", "toolchains", "changerequests"]
+activity sorite.activity.secondary "Secondary side bar" ["ai", "preview", "dependencies", "resources", "http", "documentation"]
+activity sorite.activity.panel "Panel" ["problems", "locations", "tasks", "terminal", "output", "profiler"]
+status sorite.status.trust Left 0
+status sorite.status.sharing Left 10
+status sorite.status.profile Left 20
+status sorite.status.vcs Left 30
+status sorite.status.run Left 40
+status sorite.status.tests Left 50
+status sorite.status.caret Right 0
+status sorite.status.indent Right 10
+status sorite.status.encoding Right 20
+status sorite.status.eol Right 30
+status sorite.status.language Right 40
+status sorite.status.language_service Right 50
+status sorite.status.generated Right 60
+status sorite.status.editing Right 70
+status sorite.status.schema Right 80
+status sorite.status.saved Right 90
+status sorite.status.revision Right 100
+status sorite.status.sync Right 110
+status sorite.status.activity Right 120
+status sorite.status.ai Right 130

@@ -12,15 +12,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ide_extensions::contracts::{BindingStatus, CapabilityBinding};
 use ide_extensions::{
-    CommandAction, Contributed, ExtensionRegistry, ExtensionSource, SettingContribution,
+    ActiveContributions, CommandAction, Contributed, ExtensionRegistry, ExtensionSource,
+    SettingContribution,
 };
 use ide_languages::lsp::{
     LanguageServiceManager, ManagerEvent, ServerConfig, ServiceKey, ServiceState, path_to_uri,
 };
 use ide_languages::provider::{
     CancelToken, DiscoveryReport, LanguageProvider, LanguageProviders, PROVIDER_CONTRACT_VERSION,
-    ProviderError, ProviderRegistry, ProviderRole, RootMarker, SnapshotLimits,
+    ProviderError, ProviderId, ProviderRegistry, ProviderRole, RootMarker, SnapshotLimits,
 };
 use ide_languages::{
     Capability, CapabilitySet, DefinitionSource, DocumentCapabilities, GrammarId, HighlightClass,
@@ -28,23 +30,22 @@ use ide_languages::{
     SyntaxUpdate,
 };
 use ide_text::{
-    AppliedChange, EditCommand, Movement, Revision, SaveMarker, Selection, TextPosition,
-    Utf16Position,
+    AppliedChange, EditCommand, Movement, Revision, SaveMarker, Selection, SelectionSet,
+    TextPosition, Utf16Position,
 };
 
 use crate::background::{Background, BackgroundLimits, Busy, Job, JobId, Outcome};
 use crate::fsio::{Fingerprint, Probe};
 
-use crate::commands::{CommandHandler, CommandRegistry, ids};
+use crate::commands::{CommandHandler, CommandRegistry};
 use crate::config::{ConfigPaths, Settings};
-use crate::decorations::{
-    Decoration, DecorationProvider, PatternDecorationProvider, diagnostic_decorations,
-};
+use crate::decorations::{Decoration, PatternDecorationProvider, diagnostic_decorations};
 use crate::documents::{
     DiagnosticsFreshness, DiskState, DocumentDiagnostic, DocumentId, ExternalVersion,
     MAX_MAPPED_EDITS, OpenDocument, OpenError, SaveError, Severity, SyntaxState, read_document,
 };
 use crate::profile::Profile;
+use crate::subsystem::{Cx, Subsystem};
 use crate::theme::{self, Theme, ThemeVariant};
 use crate::trust::{Permission, Resolved, TrustStore};
 use crate::workspace::{ExpandJob, NodeId, Workspace, WorkspaceError};
@@ -58,14 +59,98 @@ pub mod fileops;
 #[path = "recovery.rs"]
 pub mod recovery;
 
+#[path = "roots.rs"]
+pub mod roots;
+
 #[path = "search.rs"]
 pub mod search;
+
+#[path = "watch.rs"]
+pub mod watch;
+
+#[path = "symbols.rs"]
+pub mod symbols;
+
+#[path = "history.rs"]
+pub mod history;
+
+#[path = "resources.rs"]
+pub mod resources;
+
+#[path = "vcs.rs"]
+pub mod vcs;
 
 #[path = "semantics.rs"]
 pub mod semantics;
 
 #[path = "tasks.rs"]
 pub mod tasks;
+
+#[path = "templates.rs"]
+pub mod templates;
+
+#[path = "test_explorer.rs"]
+pub mod test_explorer;
+
+#[path = "coverage.rs"]
+pub mod coverage;
+
+#[path = "dependencies.rs"]
+pub mod dependencies;
+
+#[path = "analysis.rs"]
+pub mod analysis;
+
+#[path = "package_ops.rs"]
+pub mod package_ops;
+
+#[path = "settings_catalogue.rs"]
+pub mod settings_catalogue;
+#[path = "settings_transfer.rs"]
+pub mod settings_transfer;
+
+#[path = "resource_monitor.rs"]
+pub mod resource_monitor;
+
+#[path = "profiling.rs"]
+pub mod profiling;
+
+#[path = "ai_models.rs"]
+pub mod ai_models;
+#[path = "credentials.rs"]
+pub mod credentials;
+#[path = "http_client.rs"]
+pub mod http_client;
+
+#[path = "documentation.rs"]
+pub mod documentation;
+#[path = "hosting.rs"]
+pub mod hosting;
+#[path = "project_templates.rs"]
+pub mod project_templates;
+#[path = "recent_projects.rs"]
+pub mod recent_projects;
+
+#[path = "supporting.rs"]
+pub(crate) mod supporting;
+
+#[path = "declared_adapters.rs"]
+pub(crate) mod declared_adapters;
+#[path = "extension_host.rs"]
+pub(crate) mod extension_host;
+#[path = "extension_settings.rs"]
+pub(crate) mod extension_settings;
+
+#[path = "linefiles.rs"]
+pub(crate) mod linefiles;
+#[path = "project_requirements.rs"]
+pub mod project_requirements;
+#[path = "resolved_tools.rs"]
+pub mod resolved_tools;
+#[path = "tool_discovery.rs"]
+pub mod tool_discovery;
+#[path = "toolchain_install.rs"]
+pub mod toolchain_install;
 
 #[path = "terminals.rs"]
 pub mod terminals;
@@ -85,17 +170,39 @@ use semantics::SemanticState;
 /// Extensions compiled into the application. They go through the same
 /// manifest validation as user extensions.
 pub const BUNDLED_EXTENSIONS: &[&str] = &[
-    include_str!("../../../extensions/todo-highlights/extension.toml"),
-    include_str!("../../../extensions/solarized-themes/extension.toml"),
-    include_str!("../../../extensions/rust-language/extension.toml"),
-    include_str!("../../../extensions/csharp-language/extension.toml"),
-    include_str!("../../../extensions/python-language/extension.toml"),
+    include_str!("../../../extensions/editor/todo-highlights/extension.toml"),
+    include_str!("../../../extensions/themes/solarized/extension.toml"),
+    include_str!("../../../extensions/keymaps/intellij/extension.toml"),
+    include_str!("../../../extensions/languages/rust/extension.toml"),
+    include_str!("../../../extensions/languages/dotnet/extension.toml"),
+    include_str!("../../../extensions/languages/python/extension.toml"),
+    include_str!("../../../extensions/languages/java/extension.toml"),
+    include_str!("../../../extensions/languages/javascript/extension.toml"),
+    include_str!("../../../extensions/languages/cpp/extension.toml"),
+    include_str!("../../../extensions/languages/sql/extension.toml"),
+    include_str!("../../../extensions/languages/regex/extension.toml"),
+    include_str!("../../../extensions/editor/rainbow/brackets/extension.toml"),
+    include_str!("../../../extensions/editor/rainbow/indents/extension.toml"),
 ];
+
+/// Longest key chord text [`Ide::set_keybinding`] accepts.
+const MAX_CHORD_BYTES: usize = 64;
+/// Most entries in `[keybindings]` [`Ide::set_keybinding`] adds.
+const MAX_KEYBINDINGS: usize = 1_000;
 
 /// Folders searched upwards from a file for a project root marker.
 const ROOT_SEARCH_DEPTH: usize = 8;
 /// Names read per folder when a marker is a file-name suffix.
 const ROOT_SEARCH_ENTRIES: usize = 512;
+
+/// A capability binding of an active extension and what the host made of
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CapabilityState {
+    pub extension: String,
+    pub binding: CapabilityBinding,
+    pub status: BindingStatus,
+}
 
 /// Project discovery for the open workspace. Discovery is lazy: it starts
 /// on the first [`Ide::request_projects`] and reads names only.
@@ -173,6 +280,12 @@ pub struct LanguageStatus {
     /// [`ide_languages::syntax::MAX_SYNTAX_BYTES`].
     pub syntax_too_large: bool,
     pub semantic: SemanticStatus,
+    /// A lockfile: the tool that writes it and the command that
+    /// regenerates it (shown, never run by Sorite).
+    pub generated: Option<ide_languages::formats::Lockfile>,
+    /// The language server was declared by an extension (PF-014):
+    /// "third-party, from <extension name>".
+    pub third_party: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -196,14 +309,7 @@ pub enum CommandOutcome {
     NotHandledByCore,
 }
 
-/// Proof that work needing a permission was allowed at dispatch. Re-check
-/// it with [`Ide::is_authorized`] before applying results.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Authorization {
-    pub permission: Permission,
-    epoch: u64,
-    root: PathBuf,
-}
+pub use crate::access::Authorization;
 
 /// Options for constructing an [`Ide`].
 pub struct IdeOptions {
@@ -221,6 +327,9 @@ pub struct IdeOptions {
     pub providers: Vec<Arc<dyn LanguageProvider>>,
     /// Extra manifests treated as bundled (tests).
     pub extra_extensions: Vec<String>,
+    /// Computed decoration providers compiled in (`sorite.decorations` 2):
+    /// the `editor-decorations` crate's by default; tests add their own.
+    pub decoration_providers: Vec<std::sync::Arc<dyn ide_contracts::decorations::ScanProvider>>,
     /// Bounds of the workspace listing used for project discovery.
     pub snapshot_limits: SnapshotLimits,
     /// Bounds of the unsaved-changes recovery store.
@@ -231,6 +340,25 @@ pub struct IdeOptions {
     pub debug: debug::DebugLimits,
     /// Bounds of one debugger prediction.
     pub prediction: ide_languages::predict::PredictLimits,
+    /// The user's global Git excludes (tests pin a file or none).
+    pub global_excludes: crate::exclusions::GlobalExcludes,
+    /// Bounds of the file system watcher.
+    pub watch: watch::WatchLimits,
+    /// Bounds of version control.
+    pub vcs: vcs::VcsLimits,
+    /// Version control providers after Git (tests add a synthetic one).
+    pub vcs_providers: Vec<Arc<dyn ide_vcs::VcsProvider>>,
+    /// Git to run; `None` looks on `PATH` (absolute entries only).
+    pub git: Option<PathBuf>,
+    /// The machine toolchain discovery looks at; `None`: this process's
+    /// (tests describe a synthetic one).
+    pub toolchain_host: Option<ide_toolchains::Host>,
+    /// Managed installations: catalogue, network and platform (tests use
+    /// a fixture).
+    pub managed_toolchains: toolchain_install::ManagedOptions,
+    /// Where secrets are kept: the operating system's store, or a given
+    /// one (tests).
+    pub credentials: credentials::CredentialChoice,
 }
 
 impl std::fmt::Debug for IdeOptions {
@@ -250,11 +378,20 @@ impl IdeOptions {
             server_overrides: Vec::new(),
             providers: Vec::new(),
             extra_extensions: Vec::new(),
+            decoration_providers: default_decoration_providers(),
             snapshot_limits: SnapshotLimits::default(),
             recovery: recovery::RecoveryLimits::default(),
             tasks: tasks::TaskLimits::default(),
             debug: debug::DebugLimits::default(),
             prediction: ide_languages::predict::PredictLimits::default(),
+            global_excludes: crate::exclusions::GlobalExcludes::default(),
+            watch: watch::WatchLimits::default(),
+            vcs: vcs::VcsLimits::default(),
+            vcs_providers: Vec::new(),
+            git: None,
+            toolchain_host: None,
+            managed_toolchains: toolchain_install::ManagedOptions::default(),
+            credentials: credentials::CredentialChoice::System,
             waker: Box::new(|| {}),
             background: BackgroundLimits::default(),
         }
@@ -287,8 +424,14 @@ enum PendingJob {
         known: Fingerprint,
     },
     List {
-        epoch: u64,
+        root: crate::workspace::RootId,
         job: ExpandJob,
+    },
+    /// Folders to add, or a saved definition, resolving.
+    Roots {
+        kind: roots::RootRequestKind,
+        generation: u64,
+        epoch: u64,
     },
     Discover {
         epoch: u64,
@@ -314,6 +457,16 @@ enum PendingJob {
         call: u64,
         epoch: u64,
     },
+    /// A local history job; reads name the entry they read.
+    History {
+        read: Option<String>,
+    },
+    /// A resource transaction (or its undo).
+    Resources {
+        id: resources::ResourceTxnId,
+        mode: resources::Mode,
+        epoch: u64,
+    },
 }
 
 impl PendingJob {
@@ -325,10 +478,13 @@ impl PendingJob {
             PendingJob::Open { .. }
             | PendingJob::List { .. }
             | PendingJob::Discover { .. }
+            | PendingJob::Roots { .. }
             | PendingJob::FileOp { .. }
             | PendingJob::Recovery { .. }
             | PendingJob::Search { .. }
-            | PendingJob::AgentScan { .. } => None,
+            | PendingJob::AgentScan { .. }
+            | PendingJob::History { .. }
+            | PendingJob::Resources { .. } => None,
         }
     }
 }
@@ -346,8 +502,13 @@ pub enum OpenRequest {
 }
 
 pub struct Ide {
+    /// What changed since consumers last drained (ADR 0052).
+    pub(crate) invalidations: crate::invalidations::Invalidations,
+    pub(crate) access: crate::access::AccessState,
     paths: ConfigPaths,
     settings: Settings,
+    /// Compiled `[files] associations` (explicit language overrides).
+    associations: crate::config::Associations,
     profiles: Vec<Profile>,
     profile: Profile,
     base_languages: LanguageRegistry,
@@ -356,19 +517,37 @@ pub struct Ide {
     providers: ProviderRegistry,
     server_overrides: Vec<(LanguageId, Option<ServerConfig>)>,
     projects: ProjectsState,
+    /// The last report while a manifest change re-runs discovery: still
+    /// right for choosing which project the active file belongs to.
+    stale_projects: Option<DiscoveryReport>,
     /// The running discovery, cancelled when its inputs change.
     discovery: Option<(JobId, CancelToken)>,
     /// Bumped when the set of active providers changes.
     providers_generation: u64,
     snapshot_limits: SnapshotLimits,
     settings_contributions: Vec<Contributed<SettingContribution>>,
+    /// Every capability binding of the active extensions and what became
+    /// of it.
+    capability_states: Vec<CapabilityState>,
     extensions: ExtensionRegistry,
     themes: Vec<Theme>,
     theme: Theme,
-    decorators: Vec<Box<dyn DecorationProvider>>,
-    commands: CommandRegistry,
-    trust: TrustStore,
-    workspace: Option<Workspace>,
+    /// Subsystem: pattern and computed decorations with their checkpoint
+    /// caches (EM-005A).
+    decorations: crate::decorations::Decorations,
+    pub(crate) commands: CommandRegistry,
+    pub(crate) trust: TrustStore,
+    /// The workspace's root folders in the user's order (empty: nothing
+    /// open). The first is the primary root that single-folder callers see
+    /// through [`Ide::workspace`]. See [`roots`].
+    roots: Vec<Workspace>,
+    next_root: u64,
+    /// Saved definition file of the open workspace, if it came from one.
+    definition: Option<PathBuf>,
+    /// Bumped whenever the set or order of roots changes.
+    roots_generation: u64,
+    /// Root additions and definition loads resolving in the background.
+    root_requests: roots::RootRequests,
     documents: BTreeMap<DocumentId, OpenDocument>,
     next_document: u64,
     services: LanguageServiceManager,
@@ -380,9 +559,62 @@ pub struct Ide {
     terminals: terminals::TerminalState,
     debug: debug::DebugState,
     prediction: prediction::PredictionState,
+    /// The shared ignore and exclusion service (explorer, search, scans,
+    /// watcher).
+    exclusions: crate::exclusions::Exclusions,
+    /// The shared file system watcher.
+    watch: watch::WatchState,
+    /// Version control: providers, repositories and status.
+    vcs: vcs::VcsState,
+    tools: tool_discovery::ToolDiscovery,
+    managed: toolchain_install::ManagedState,
+    /// The workspace symbol query.
+    symbols: symbols::SymbolState,
+    /// Local history (off until turned on per root).
+    history: history::HistoryState,
+    /// File operation transactions.
+    resources: resources::ResourceState,
+    /// Proposals waiting for review, change journals (PF-008).
+    pub(crate) proposals: crate::proposals::ProposalStore,
+    pub(crate) capabilities: crate::capabilities::CapabilityState,
+    /// The AI session: every AI run, owned and polled here (PF-015).
+    /// `None` only while [`Ide::with_ai`] lends it out.
+    ai: Option<Box<crate::ai_session::AiSession>>,
+    /// Views, activities, status items and settings sections (PF-010).
+    pub(crate) presentation: crate::presentation::PresentationRegistry,
+    pub(crate) output: crate::output::OutputLog,
+    pub(crate) notifications: crate::notifications::Notifications,
+    pub(crate) run_configs: crate::run_configs::RunConfigState,
+    pub(crate) test_explorer: crate::test_explorer::TestExplorer,
+    pub(crate) coverage: crate::coverage::CoverageState,
+    pub(crate) dependencies: crate::dependencies::DependencyState,
+    /// In-process language analysers (ADR 0095).
+    pub(crate) analysis: analysis::AnalysisState,
+    /// The resource monitor (Phase 3 030).
+    pub(crate) resource_monitor: resource_monitor::ResourceMonitor,
+    pub(crate) profiling: profiling::ProfilingState,
+    pub(crate) http: http_client::HttpClientState,
+    pub(crate) documentation: documentation::DocumentationState,
+    /// Hosted Git services: GitHub and GitLab over Git (037).
+    pub(crate) hosting: hosting::HostingState,
+    pub(crate) recent: recent_projects::RecentProjectsState,
+    pub(crate) scaffolds: project_templates::ProjectTemplatesState,
+    /// The shared credential service (036).
+    pub(crate) credentials: credentials::CredentialState,
+    pub(crate) breakpoints: crate::breakpoints::BreakpointStore,
+    pub(crate) appearance: crate::appearance::Appearance,
+    pub(crate) artifacts: crate::artifacts::ArtifactState,
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
     syntax: SyntaxService,
+    /// Structured documents (JSON, YAML, TOML, Markdown) and schemas.
+    supporting: supporting::SupportingState,
+    /// Execution targets of the root folders and their connection state
+    /// (kernel, PF-006A).
+    pub(crate) targets: crate::targets::Targets,
+    /// Events produced outside a poll (a Markdown link followed from a
+    /// command), delivered by the next [`Ide::poll`].
+    pub(crate) pending_events: Vec<IdeEvent>,
     background: Background,
     /// What each background job was for, to apply or drop its result.
     jobs: HashMap<JobId, PendingJob>,
@@ -394,9 +626,17 @@ pub struct Ide {
     /// Bumped only when another folder is opened.
     workspace_epoch: u64,
     next_tag: u64,
-    notices: Vec<Notice>,
+    pub(crate) notices: Vec<Notice>,
+    /// EditorConfig properties per open document (read on open, again on
+    /// save, and dropped when an `.editorconfig` is saved).
+    pub(crate) editorconfigs:
+        std::sync::Mutex<HashMap<DocumentId, Arc<crate::editorconfig::EditorConfig>>>,
     /// Saved toolchain choices per (workspace, project).
     selections: toolchains::Selections,
+    tool_selections: toolchains::ToolSelections,
+    /// Overrides set from the Development Environment view (user scope).
+    saved_overrides: Vec<toolchains::SavedOverride>,
+    requirements: project_requirements::RequirementState,
     /// Largest file opened, reloaded or compared, in bytes.
     max_document_bytes: usize,
     /// Applied edit transactions, for multi-file undo.
@@ -422,7 +662,10 @@ impl std::fmt::Debug for Ide {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Ide")
             .field("profile", &self.profile.id)
-            .field("workspace", &self.workspace.as_ref().map(Workspace::root))
+            .field(
+                "roots",
+                &self.roots.iter().map(Workspace::root).collect::<Vec<_>>(),
+            )
             .field("documents", &self.documents.len())
             .finish()
     }
@@ -436,10 +679,13 @@ impl Ide {
         let paths = options.config;
         let recovery = recovery::RecoveryState::new(paths.recovery(), options.recovery);
         let mut notices = Vec::new();
-        let settings = Settings::load(&paths.settings()).unwrap_or_else(|err| {
+        let mut settings = Settings::load(&paths.settings()).unwrap_or_else(|err| {
             notices.push(Notice::Error(format!("{err}; using default settings")));
             Settings::default()
         });
+        // In memory only: saved with the next change, and harmless to
+        // repeat until then.
+        settings.migrate_legacy();
         let (profiles, profile_errors) = Profile::load_all(&paths.profiles());
         notices.extend(
             profile_errors
@@ -482,9 +728,18 @@ impl Ide {
             }
         }
 
-        let mut disabled = settings.disabled_extensions.clone();
+        let mut disabled = settings.initially_disabled();
         disabled.extend(profile.extensions.disabled.iter().cloned());
-        let mut extensions = ExtensionRegistry::new();
+        let (installs, installs_error) =
+            ide_extensions::Installations::load(&paths.extension_installs());
+        let (grants, grants_error) = ide_extensions::Grants::load(&paths.extension_grants());
+        for error in [installs_error, grants_error].into_iter().flatten() {
+            notices.push(Notice::Warning(format!(
+                "Extension permissions were reset: {error}"
+            )));
+        }
+        // No folder is open yet: grants for "no workspace" until one is.
+        let mut extensions = ExtensionRegistry::with_identity(installs, grants, "");
         for manifest in BUNDLED_EXTENSIONS {
             extensions.add(ExtensionSource::Bundled, manifest, &disabled);
         }
@@ -497,8 +752,23 @@ impl Ide {
                 paths.extensions().display()
             )));
         }
+        if let Err(err) = extensions
+            .installations_mut()
+            .save(&paths.extension_installs())
+        {
+            notices.push(Notice::Warning(format!(
+                "could not save extension installations: {err}"
+            )));
+        }
+        for record in extensions.records() {
+            for note in &record.notes {
+                notices.push(Notice::Info(format!("{}: {note}", record.id)));
+            }
+        }
 
         let (selections, selections_error) = toolchains::load(&paths.toolchain_selections());
+        let tool_selections = toolchains::load_tools(&paths.toolchain_selections());
+        let saved_overrides = toolchains::load_overrides(&paths.toolchain_selections());
         if let Some(err) = selections_error {
             notices.push(Notice::Warning(format!(
                 "Saved toolchain choices were ignored: {err}"
@@ -506,21 +776,117 @@ impl Ide {
         }
         let waker: Arc<dyn Fn() + Send + Sync> = Arc::from(options.waker);
         let manager_waker = Arc::clone(&waker);
+        let git_provider = match options.git.clone() {
+            Some(git) => ide_vcs_git::GitProvider::new(Some(git), options.global_excludes.clone()),
+            // Through the toolchain service's Git probes (a quick discovery
+            // that runs nothing), the first time version control needs Git:
+            // not at session creation (R-23).
+            None => {
+                let host = options
+                    .toolchain_host
+                    .clone()
+                    .unwrap_or_else(ide_toolchains::Host::current);
+                let overrides = toolchains::user_overrides(&settings, &saved_overrides);
+                ide_vcs_git::GitProvider::lazy(
+                    move || ide_vcs_git::command::find_git(&host, &overrides),
+                    options.global_excludes.clone(),
+                )
+            }
+        };
+        let mut vcs_providers: Vec<Arc<dyn ide_vcs::VcsProvider>> = vec![Arc::new(git_provider)];
+        vcs_providers.extend(options.vcs_providers);
+        let vcs = vcs::VcsState::new(vcs_providers, options.vcs, Arc::clone(&waker));
+        for refused in vcs.refused() {
+            notices.push(Notice::Warning(refused.reason.clone()));
+        }
         let mut ide = Self {
             selections,
+            tool_selections,
+            saved_overrides,
+            requirements: project_requirements::RequirementState::default(),
             services: LanguageServiceManager::new(profile.resources.policy(), move || {
                 manager_waker()
             }),
             syntax: SyntaxService::new(SyntaxLimits::default(), Arc::clone(&waker)),
+            supporting: supporting::SupportingState {
+                structured: ide_languages::structured::StructuredService::new(
+                    ide_languages::structured::Limits::default(),
+                    Arc::clone(&waker),
+                ),
+                wanted: supporting::Wanted::default(),
+                structured_pending: BTreeSet::new(),
+                schema_associations: ide_schemas::Associations::new(&settings.schemas.associations),
+                schema_cache: supporting::SchemaCache::default(),
+                project_schemas: HashMap::new(),
+                project_schemas_edited: false,
+                schema_download: None,
+            },
+            targets: Default::default(),
+            pending_events: Vec::new(),
             background: Background::new(options.background, Arc::clone(&waker)),
+            watch: watch::WatchState::new(options.watch, Arc::clone(&waker)),
+            symbols: symbols::SymbolState::default(),
+            history: history::HistoryState::default(),
+            resources: resources::ResourceState::default(),
+            proposals: crate::proposals::ProposalStore::default(),
+            capabilities: crate::capabilities::CapabilityState::builtin(),
+            ai: Some(Box::new(crate::ai_session::AiSession::new(Arc::clone(
+                &waker,
+            )))),
+            presentation: crate::presentation::PresentationRegistry::builtin(),
+            output: crate::output::OutputLog::default(),
+            notifications: crate::notifications::Notifications::default(),
+            run_configs: crate::run_configs::RunConfigState::new(&paths),
+            test_explorer: crate::test_explorer::TestExplorer::new(),
+            coverage: crate::coverage::CoverageState::new(),
+            dependencies: crate::dependencies::DependencyState::new(),
+            resource_monitor: resource_monitor::ResourceMonitor::new(),
+            profiling: profiling::ProfilingState::new(),
+            http: http_client::HttpClientState::new(),
+            documentation: documentation::DocumentationState::new(),
+            hosting: hosting::HostingState::new(),
+            analysis: analysis::AnalysisState::new(),
+            recent: recent_projects::RecentProjectsState::new(&paths),
+            scaffolds: project_templates::ProjectTemplatesState::new(),
+            credentials: credentials::CredentialState::new(
+                &paths,
+                options.credentials.clone(),
+                Arc::clone(&waker),
+            ),
+            breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
+            appearance: crate::appearance::Appearance::new(
+                settings.appearance.clone(),
+                &base_languages,
+            ),
+            artifacts: crate::artifacts::ArtifactState::new(),
+            tools: tool_discovery::ToolDiscovery::new(
+                Arc::clone(&waker),
+                options.toolchain_host.clone(),
+                toolchain_install::layout_for(&paths.dir).root,
+            ),
+            managed: toolchain_install::ManagedState::new(
+                &paths.dir,
+                options.managed_toolchains.clone(),
+            ),
             waker,
             tasks: tasks::TaskState::new(options.tasks),
             terminals: terminals::TerminalState::default(),
             debug: debug::DebugState::new(options.debug),
             prediction: prediction::PredictionState::new(options.prediction),
+            exclusions: crate::exclusions::Exclusions::new(
+                crate::workspace::DEFAULT_EXCLUDED_DIRS
+                    .iter()
+                    .map(|s| (*s).to_owned())
+                    .chain(profile.workspace.excluded_dirs.iter().cloned()),
+                vcs.ignore_rules(),
+            ),
+            vcs,
             jobs: HashMap::new(),
             resave: HashSet::new(),
+            invalidations: Default::default(),
+            access: Default::default(),
             paths,
+            associations: crate::config::Associations::new(&settings.files),
             settings,
             profiles,
             profile,
@@ -529,17 +895,23 @@ impl Ide {
             providers,
             server_overrides: options.server_overrides,
             projects: ProjectsState::NotRequested,
+            stale_projects: None,
             discovery: None,
             providers_generation: 0,
             snapshot_limits: options.snapshot_limits,
             settings_contributions: Vec::new(),
+            capability_states: Vec::new(),
             extensions,
             themes: Vec::new(),
             theme: theme::builtin_dark(),
-            decorators: Vec::new(),
+            decorations: crate::decorations::Decorations::new(options.decoration_providers.clone()),
             commands: CommandRegistry::with_builtins(),
             trust,
-            workspace: None,
+            roots: Vec::new(),
+            next_root: 0,
+            definition: None,
+            roots_generation: 0,
+            root_requests: roots::RootRequests::default(),
             max_document_bytes: ide_text::MAX_DOCUMENT_BYTES,
             documents: BTreeMap::new(),
             next_document: 0,
@@ -549,6 +921,7 @@ impl Ide {
             workspace_epoch: 0,
             next_tag: 0,
             notices,
+            editorconfigs: std::sync::Mutex::default(),
             journal: transaction::Journal::default(),
             next_untitled: 0,
             recovery,
@@ -557,6 +930,7 @@ impl Ide {
             agent_scans: AgentScans::default(),
         };
         ide.rebuild_contributions();
+        ide.scan_interrupted_changes();
         ide
     }
 
@@ -637,12 +1011,12 @@ impl Ide {
         ) {
             return Ok(());
         }
-        let Some(workspace) = &self.workspace else {
+        if self.roots.is_empty() {
             return Ok(());
-        };
+        }
         let cancel = CancelToken::new();
         let job = Job::Discover {
-            root: workspace.root().to_path_buf(),
+            roots: self.discovery_roots(),
             limits: self.snapshot_limits.clone(),
             providers: self.active_providers(ProviderRole::Project),
             task_providers: self.task_providers(),
@@ -652,12 +1026,13 @@ impl Ide {
         self.jobs.insert(
             id,
             PendingJob::Discover {
-                epoch: self.workspace_epoch,
+                epoch: self.roots_generation,
                 providers: self.providers_generation,
             },
         );
         self.discovery = Some((id, cancel));
         self.projects = ProjectsState::Discovering;
+        self.mark(crate::invalidations::Invalidation::Tasks);
         Ok(())
     }
 
@@ -711,15 +1086,40 @@ impl Ide {
             self.jobs.remove(&job);
         }
         self.projects = ProjectsState::NotRequested;
+        self.stale_projects = None;
+        self.mark(crate::invalidations::Invalidation::Tasks);
     }
 
+    /// Manifests changed: discover again when asked, keeping the current
+    /// report for choosing projects until the new one arrives.
+    pub(crate) fn rediscover_projects(&mut self) {
+        let previous = std::mem::take(&mut self.projects);
+        self.cancel_discovery();
+        self.stale_projects = match previous {
+            ProjectsState::Ready(report) => Some(report),
+            _ => None,
+        };
+    }
+
+    /// The current project report, or the previous one while discovery
+    /// re-runs after a manifest change.
+    pub(crate) fn current_or_stale_projects(&self) -> Option<&DiscoveryReport> {
+        match &self.projects {
+            ProjectsState::Ready(report) => Some(report),
+            _ => self.stale_projects.as_ref(),
+        }
+    }
+
+    /// The primary (first) root. Single-folder callers, such as the egui
+    /// fallback, use it; multi-root aware code uses [`Ide::roots`] and
+    /// [`Ide::owner_root`].
     pub fn workspace(&self) -> Option<&Workspace> {
-        self.workspace.as_ref()
+        self.roots.first()
     }
 
-    /// Mutable access for expanding the file tree.
+    /// Mutable access to the primary root, for expanding its file tree.
     pub fn workspace_mut(&mut self) -> Option<&mut Workspace> {
-        self.workspace.as_mut()
+        self.roots.first_mut()
     }
 
     pub fn document(&self, id: DocumentId) -> Option<&OpenDocument> {
@@ -756,9 +1156,18 @@ impl Ide {
         self.services.spawn_count()
     }
 
+    /// Headers of the registered language providers.
+    pub(crate) fn language_provider_headers(&self) -> Vec<ide_contracts::wire::ProviderHeader> {
+        self.providers.headers()
+    }
+
     /// Notices produced outside `poll` (startup, command errors).
     pub fn take_notices(&mut self) -> Vec<Notice> {
-        std::mem::take(&mut self.notices)
+        let notices = std::mem::take(&mut self.notices);
+        for notice in &notices {
+            self.log_notice(notice);
+        }
+        notices
     }
 
     // ---- workspace ------------------------------------------------------------
@@ -772,44 +1181,39 @@ impl Ide {
         // Decisions another running instance saved since this one started.
         self.trust.refresh();
         let trust = &self.trust;
-        let workspace = Workspace::open(
+        let mut workspace = Workspace::open(
             path,
             |root| trust.state(root),
             &self.profile.workspace.excluded_dirs,
         )?;
-        let ids: Vec<_> = self.documents.keys().copied().collect();
-        for id in ids {
-            let _ = self.close_document(id, true);
-        }
-        // Non-blocking: old services finish stopping in the background.
-        self.services.stop_all();
-        self.reported_failures.clear();
-        self.reset_semantics();
-        // Listings and opens for the old folder no longer apply.
-        self.cancel_jobs(|job| matches!(job, PendingJob::Open { .. } | PendingJob::List { .. }));
-        self.cancel_discovery();
-        self.reset_tasks();
-        self.close_all_terminals();
-        self.debug_kill("another folder was opened");
-        self.permission_epoch += 1;
+        workspace.tree.set_exclusions(self.exclusions.clone());
+        workspace.tree.remark_ignored();
+        // Everything of the old workspace stops; a root request still
+        // resolving for it is dropped when it finishes (epoch).
+        self.close_workspace_state("another folder was opened");
         self.workspace_epoch += 1;
+        self.mark(crate::invalidations::Invalidation::Roots);
         log::info!(
             "opened workspace {} ({:?})",
             workspace.root().display(),
             workspace.trust()
         );
-        self.workspace = Some(workspace);
-        self.cancel_search();
-        self.cancel_agent_scans();
-        self.invalidate_file_list();
+        self.adopt_root(&mut workspace, None);
+        self.roots.push(workspace);
+        self.roots_changed();
         self.scan_recovery();
+        // A list that cannot be written is shown on the welcome page; it
+        // never stops a folder from opening.
+        if let Some(root) = self.roots.last().map(|r| r.root().to_path_buf()) {
+            let _ = self.remember_recent_project(&root);
+        }
         Ok(())
     }
 
     /// How `permission` resolves for the open workspace (explicit,
     /// inherited or default), for display.
     pub fn workspace_permission(&self, permission: Permission) -> Option<Resolved> {
-        let workspace = self.workspace.as_ref()?;
+        let workspace = self.roots.first()?;
         Some(self.trust.resolve(workspace.root(), permission))
     }
 
@@ -818,27 +1222,15 @@ impl Ide {
         self.trust.unavailable_reason()
     }
 
-    /// Authorise work that needs `permission` in the open workspace. Check
+    /// Authorise work that needs `permission` in the primary root. Check
     /// the returned token again with [`Ide::is_authorized`] before applying
-    /// results; a trust change or workspace switch invalidates it.
+    /// results; a change to that root's permissions or removing it
+    /// invalidates it. Work with a known location uses
+    /// [`Ide::authorize_in`] or [`Ide::authorize_scope`], which use the
+    /// root that owns it.
     pub fn authorize(&self, permission: Permission) -> Result<Authorization, String> {
-        let workspace = self.workspace.as_ref().ok_or("no workspace is open")?;
-        let resolved = self.trust.resolve(workspace.root(), permission);
-        if !resolved.is_granted() {
-            return Err(match permission {
-                Permission::WorkspaceExecution => {
-                    "this folder is restricted; trust it to run its tools".into()
-                }
-                Permission::ExternalSharing => {
-                    "sharing this folder with external services is turned off".into()
-                }
-            });
-        }
-        Ok(Authorization {
-            permission,
-            epoch: self.permission_epoch,
-            root: workspace.root().to_path_buf(),
-        })
+        let workspace = self.roots.first().ok_or("no workspace is open")?;
+        self.authorize_in(permission, workspace.root())
     }
 
     /// Authorise `permission` for work whose actual scope is `scope` (a
@@ -851,30 +1243,14 @@ impl Ide {
         permission: Permission,
         scope: &Path,
     ) -> Result<Authorization, String> {
-        let authorization = self.authorize(permission)?;
-        self.trust
-            .scope_check(&authorization.root, permission)
-            .allows_scope(scope)?;
-        Ok(authorization)
+        self.access_view().scope(permission, scope)
     }
 
     /// Decisions for `permission` around the open workspace, for checks
     /// off the UI thread and per path.
     pub(crate) fn scope_check(&self, permission: Permission) -> Option<crate::trust::ScopeCheck> {
-        let workspace = self.workspace.as_ref()?;
+        let workspace = self.roots.first()?;
         Some(self.trust.scope_check(workspace.root(), permission))
-    }
-
-    /// Whether an earlier authorisation still holds.
-    pub fn is_authorized(&self, authorization: &Authorization) -> bool {
-        authorization.epoch == self.permission_epoch
-            && self.workspace.as_ref().is_some_and(|w| {
-                w.root() == authorization.root
-                    && self
-                        .trust
-                        .resolve(w.root(), authorization.permission)
-                        .is_granted()
-            })
     }
 
     /// Grant or revoke trust (workspace execution) for the open folder.
@@ -896,18 +1272,29 @@ impl Ide {
         permission: Permission,
         granted: bool,
     ) -> Result<(), String> {
-        let Some(workspace) = &self.workspace else {
+        let Some(workspace) = self.roots.first() else {
             return Err("no workspace is open".into());
         };
         let root = workspace.root().to_path_buf();
+        self.set_permission_at(&root, permission, granted)
+    }
+
+    /// Grant or revoke `permission` for exactly the folder `root`.
+    pub(super) fn set_permission_at(
+        &mut self,
+        root: &Path,
+        permission: Permission,
+        granted: bool,
+    ) -> Result<(), String> {
+        let root = root.to_path_buf();
         let result = if granted {
             self.trust.grant(&root, permission)
         } else {
             self.trust.deny(&root, permission)
         };
         // Any change (even a failed revoke, which still applies) invalidates
-        // earlier authorisations.
-        self.permission_epoch += 1;
+        // earlier authorisations of every root it can affect.
+        self.bump_root_epochs(&root);
         // Scans started under the old decision stop now rather than at
         // their deadline; their results would be refused anyway.
         self.cancel_agent_scans();
@@ -927,44 +1314,15 @@ impl Ide {
         persisted
     }
 
-    /// Bring running services in line with the current execution trust.
-    fn apply_execution_trust(&mut self) {
-        let Some(workspace) = &mut self.workspace else {
-            return;
-        };
-        let state = self.trust.state(workspace.root());
-        workspace.set_trust(state);
-        let ids: Vec<_> = self.documents.keys().copied().collect();
-        if state.is_trusted() {
-            self.reported_failures.clear();
-            for id in ids {
-                self.attach_service(id);
-            }
-        } else {
-            self.reset_semantics();
-            self.cancel_all_tasks("trust was revoked");
-            self.close_all_terminals();
-            self.debug_kill("trust was revoked");
-            let mut keys = BTreeSet::new();
-            for id in ids {
-                if let Some(doc) = self.documents.get_mut(&id)
-                    && let Some(key) = doc.service.take()
-                {
-                    doc.diagnostics.clear();
-                    keys.insert(key);
-                }
-            }
-            for key in keys {
-                self.services.stop(&key);
-            }
-        }
-    }
-
     // ---- documents ------------------------------------------------------------
 
     /// Open a file, or return the existing document for it. Reads on the
     /// calling thread; the UI uses [`Ide::open_file_async`].
     pub fn open_file(&mut self, path: &Path) -> Result<DocumentId, OpenError> {
+        self.target_ready(path).map_err(|error| OpenError::Target {
+            path: path.to_path_buf(),
+            error,
+        })?;
         let canonical = crate::workspace::canonicalize(path).map_err(|err| OpenError::Io {
             path: path.to_path_buf(),
             message: err.to_string(),
@@ -996,6 +1354,11 @@ impl Ide {
     }
 
     fn start_open(&mut self, path: &Path, reveal: Option<Utf16Position>) -> Result<(), Busy> {
+        if let Err(error) = self.target_ready(path) {
+            self.notices
+                .push(Notice::Error(format!("{}: {error}", path.display())));
+            return Ok(());
+        }
         let id = self.background.submit(Job::Open {
             path: path.to_path_buf(),
             limit: self.max_document_bytes,
@@ -1011,6 +1374,33 @@ impl Ide {
         Ok(())
     }
 
+    /// The language of `path`: an explicit `[files] associations` entry
+    /// first, then the registry's name, convention and extension rules,
+    /// then (for unknown names) a bounded look at the start of `text`.
+    pub fn detect_language(
+        &self,
+        path: &Path,
+        text: Option<&ide_text::Document>,
+    ) -> &LanguageDefinition {
+        if let Some(language) = self
+            .associations
+            .language_for(path)
+            .and_then(|id| self.languages.get(&LanguageId::new(id)))
+        {
+            return language;
+        }
+        match text {
+            Some(text) => {
+                let end = text.len_bytes().min(ide_languages::formats::SNIFF_BYTES);
+                let rope = text.rope();
+                let chars = rope.byte_to_char(end);
+                let head = rope.slice(..chars).to_string();
+                self.languages.detect_with_head(path, &head)
+            }
+            None => self.languages.detect(path),
+        }
+    }
+
     /// Register a loaded document (the owner commit), then start syntax and
     /// language-service work for it.
     fn insert_document(
@@ -1019,7 +1409,15 @@ impl Ide {
         text: ide_text::Document,
         fingerprint: Option<Fingerprint>,
     ) -> DocumentId {
-        let language = self.languages.detect(&canonical);
+        let mut language = self.detect_language(&canonical, Some(&text)).clone();
+        // Opening a document of a language wakes the extensions waiting
+        // for it (PF-013), before the document picks its providers.
+        if self.activate_extensions(
+            &ide_extensions::ActivationEvent::Language(language.id.as_str().to_owned()),
+            None,
+        ) {
+            language = self.detect_language(&canonical, Some(&text)).clone();
+        }
         self.next_document += 1;
         let id = DocumentId(self.next_document);
         let text_revision = text.revision();
@@ -1033,10 +1431,12 @@ impl Ide {
             secondary_selections: Vec::new(),
             preferred_column: None,
             syntax: None,
+            structured: None,
             diagnostics: Vec::new(),
             diagnostics_freshness: DiagnosticsFreshness::None,
             lsp_base: 0,
             service: None,
+            unloaded: None,
             fingerprint,
             disk_state: DiskState::InSync,
             external: None,
@@ -1052,7 +1452,14 @@ impl Ide {
             )));
         }
         let grammar = language.grammar;
+        let from_disk = document.fingerprint.is_some();
         self.documents.insert(id, document);
+        self.debug_document_touched();
+        self.reconcile_watches();
+        if from_disk {
+            // A restore point for what was on disk before any edit.
+            self.history_capture_document(id, "Opened");
+        }
         self.start_syntax(id, grammar);
         self.attach_service(id);
         id
@@ -1078,7 +1485,9 @@ impl Ide {
 
     /// Hand a document to the syntax worker (or stop if it has no grammar).
     fn start_syntax(&mut self, id: DocumentId, grammar: Option<GrammarId>) {
+        self.start_structured(id);
         self.syntax.close(id.0);
+        self.analysis.embedded.forget(id);
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };
@@ -1104,24 +1513,42 @@ impl Ide {
         }
         self.recovery_remove(id);
         let doc = self.documents.remove(&id).expect("checked above");
+        self.decorations.document_closed(id.0);
+        self.debug_document_touched();
+        if !doc.diagnostics.is_empty() || self.semantic.diagnostics.has_files() {
+            self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
+        }
         self.journal.forget(id);
         if let (Some(key), Some(uri)) = (&doc.service, &doc.uri) {
             self.services.close_document(key, uri);
         }
         self.syntax.close(id.0);
+        self.supporting.structured.close(id.0);
+        self.forget_editorconfig(id);
         self.resave.remove(&id);
         self.semantics_document_changed(id, true);
         self.cancel_jobs(|job| job.document() == Some(id));
+        // Every close (the person's, a deleted file, a removed folder)
+        // comes through here.
+        self.mark(crate::invalidations::Invalidation::DocumentClosed {
+            doc: crate::invalidations::document(id),
+        });
         Ok(())
     }
 
-    /// Apply an editing command at the document's selection.
+    /// Apply an editing command at the document's selections: the primary
+    /// and every secondary (multi-cursor), as one undo step. Ranges that
+    /// share text act once, and carets that meet become one.
     pub fn edit(&mut self, id: DocumentId, command: EditCommand) {
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };
         let mut selection = doc.selection;
-        let options = self.settings.editor.edit_options();
+        let mut options = self.settings.editor.edit_options();
+        options.indent_unit = self.indent_unit_of(id);
+        let Some(doc) = self.documents.get_mut(&id) else {
+            return;
+        };
         let typed = match &command {
             EditCommand::Type(text) => Some(text.clone()),
             _ => None,
@@ -1131,11 +1558,18 @@ impl Ide {
             EditCommand::Backspace | EditCommand::DeleteForward | EditCommand::DeleteWordBackward
         );
         let typing = typed.is_some() || deleted;
-        match doc.text.execute_with(&mut selection, command, options) {
+        // Every caret gets the same typing rules, as one undo step.
+        let mut selections = SelectionSet::new(selection, doc.secondary_selections.clone());
+        match doc
+            .text
+            .execute_each_with(&mut selections, command, options)
+        {
             Ok(changes) => {
+                selection = selections.primary;
                 doc.selection = selection;
                 doc.preferred_column = None;
                 self.after_changes(id, &changes);
+                self.set_secondary_selections(id, selections.secondary);
                 if typing {
                     self.semantics_typed(id, typed.as_deref(), deleted);
                 } else {
@@ -1148,6 +1582,8 @@ impl Ide {
         }
     }
 
+    /// Move the caret, and every further caret the same way (they have no
+    /// remembered column of their own); carets that meet become one.
     pub fn move_caret(&mut self, id: DocumentId, movement: Movement, extend: bool) {
         self.caret_moved(id);
         if let Some(doc) = self.documents.get_mut(&id) {
@@ -1156,14 +1592,33 @@ impl Ide {
                 doc.text
                     .move_selection(doc.selection, movement, extend, &mut preferred);
             doc.preferred_column = preferred;
+            if !doc.secondary_selections.is_empty() {
+                let moved = doc
+                    .secondary_selections
+                    .iter()
+                    .map(|s| doc.text.move_selection(*s, movement, extend, &mut None))
+                    .collect();
+                let set = SelectionSet::new(doc.selection, moved).normalized();
+                doc.selection = set.primary;
+                doc.secondary_selections = set.secondary;
+            }
             doc.text.break_undo_group();
         }
     }
 
+    /// Make `selection` the only selection.
     pub fn set_selection(&mut self, id: DocumentId, selection: Selection) {
+        self.set_selections(id, selection.into());
+    }
+
+    /// Set every selection (multi-cursor): ranges are clamped to the text,
+    /// and ranges that share text merge.
+    pub fn set_selections(&mut self, id: DocumentId, selections: SelectionSet) {
         self.caret_moved(id);
         if let Some(doc) = self.documents.get_mut(&id) {
-            doc.selection = selection.clamped(doc.text.len_chars());
+            let set = selections.clamped(doc.text.len_chars()).normalized();
+            doc.selection = set.primary;
+            doc.secondary_selections = set.secondary;
             doc.preferred_column = None;
             doc.text.break_undo_group();
         }
@@ -1173,6 +1628,7 @@ impl Ide {
         self.caret_moved(id);
         if let Some(doc) = self.documents.get_mut(&id) {
             doc.selection = Selection::new(0, doc.text.len_chars());
+            doc.secondary_selections.clear();
         }
     }
 
@@ -1218,10 +1674,25 @@ impl Ide {
         }
         // Any edit makes outstanding answers about this document stale.
         self.semantics_document_changed(id, false);
+        self.debug_document_touched();
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };
         let revision = doc.revision().0;
+        let first = changes.iter().map(|c| c.start_byte).min().unwrap_or(0);
+        let first_line = doc
+            .text
+            .rope()
+            .byte_to_line(first.min(doc.text.len_bytes()));
+        self.decorations.edited(id.0, first_line, revision);
+        if let Some(path) = self.documents.get(&id).map(|d| d.path.clone()) {
+            self.tests_document_edited(&path);
+            self.coverage_file_changed(&path);
+            self.dependency_file_changed(&path, false);
+        }
+        let Some(doc) = self.documents.get_mut(&id) else {
+            return;
+        };
         doc.secondary_selections.clear();
         doc.feed.record(changes, doc.revision());
         self.trim_replica_feeds();
@@ -1246,13 +1717,34 @@ impl Ide {
             );
             syntax.posted = revision;
         }
+        if let Some(state) = &mut doc.structured {
+            // Posted (with its schema decided again) at the next poll.
+            self.supporting.structured_pending.insert(id);
+            if doc.path.ends_with(ide_schemas::PROJECT_FILE) {
+                // Every structured document decides its schema again.
+                self.supporting.project_schemas_edited = true;
+            }
+            if let Some(lock) = state.lockfile.filter(|_| !state.warned) {
+                state.warned = true;
+                self.notices.push(Notice::Warning(format!(
+                    "{} is generated by {}: edits here are overwritten the next time it runs. \
+                     Change the project's manifest and run `{}` instead (Sorite never runs it for you).",
+                    doc.file_name(),
+                    lock.tool,
+                    lock.regenerate
+                )));
+            }
+        }
+        let mut diagnostics_moved = false;
         match doc.diagnostics_freshness {
             // Unknown base text: clearing is the only safe mapping.
             DiagnosticsFreshness::Unversioned => {
+                diagnostics_moved = !doc.diagnostics.is_empty();
                 doc.diagnostics.clear();
                 doc.diagnostics_freshness = DiagnosticsFreshness::None;
             }
             DiagnosticsFreshness::Versioned { version, .. } => {
+                diagnostics_moved = !doc.diagnostics.is_empty();
                 for change in changes {
                     doc.shift_diagnostics(change);
                 }
@@ -1262,6 +1754,10 @@ impl Ide {
                 };
             }
             DiagnosticsFreshness::None => {}
+        }
+        if diagnostics_moved {
+            self.invalidations
+                .mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
         }
         if doc.service.is_some() && doc.checked_lsp_version().is_none() {
             // The LSP version would overflow `i32`: reopen at version 0.
@@ -1292,6 +1788,7 @@ impl Ide {
         doc.lsp_base = i64::try_from(doc.revision().0).unwrap_or(i64::MAX);
         doc.diagnostics.clear();
         doc.diagnostics_freshness = DiagnosticsFreshness::None;
+        self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
         self.attach_service(id);
     }
 
@@ -1307,6 +1804,18 @@ impl Ide {
 
     fn caret_moved(&mut self, id: DocumentId) {
         self.semantics_caret_moved(id);
+        // The active guide run follows the caret.
+        let follows = self.documents.get(&id).is_some_and(|doc| {
+            let language = doc.language.as_str();
+            self.decorations.follows_caret(language, &|extension, key| {
+                self.decoration_setting(extension, key, language)
+            })
+        });
+        if follows {
+            self.mark(crate::invalidations::Invalidation::Decorations {
+                doc: Some(crate::invalidations::document(id)),
+            });
+        }
     }
 
     fn cancel_jobs(&mut self, matches: impl Fn(&PendingJob) -> bool) {
@@ -1332,6 +1841,9 @@ impl Ide {
     /// disk unless the user acknowledged that exact version (see
     /// [`Ide::overwrite`] and [`Ide::keep_buffer_over_disk`]).
     pub fn save(&mut self, id: DocumentId) -> Result<(), SaveError> {
+        if !self.is_saving(id) {
+            self.apply_editorconfig_before_save(id);
+        }
         let Some(doc) = self.documents.get(&id) else {
             return Ok(());
         };
@@ -1344,6 +1856,12 @@ impl Ide {
             return Err(SaveError::Unsafe {
                 path: doc.path.clone(),
                 reason: "it has no location yet; use Save As".into(),
+            });
+        }
+        if let Err(error) = self.target_ready(&doc.path) {
+            return Err(SaveError::Target {
+                path: doc.path.clone(),
+                error,
             });
         }
         let mut allowed = vec![
@@ -1375,6 +1893,11 @@ impl Ide {
                 if let (Some(key), Some(uri)) = (&doc.service, &doc.uri) {
                     self.services.save_document(key, uri);
                 }
+                self.debug_document_touched();
+                if !self.documents[&id].is_dirty() {
+                    self.history_capture_document(id, "Saved");
+                }
+                self.continuous_paths_changed(std::slice::from_ref(&path));
                 Ok(())
             }
             Err(crate::fsio::WriteError::Conflict(external)) => {
@@ -1411,6 +1934,7 @@ impl Ide {
             self.resave.insert(id);
             return Ok(());
         }
+        self.apply_editorconfig_before_save(id);
         let Some(doc) = self.documents.get_mut(&id) else {
             return Ok(());
         };
@@ -1421,6 +1945,17 @@ impl Ide {
             )));
             return Ok(());
         }
+        let path = doc.path.clone();
+        if let Err(error) = self.target_ready(&path) {
+            self.pending_events.push(IdeEvent::SaveFailed {
+                id,
+                error: SaveError::Target { path, error },
+            });
+            return Ok(());
+        }
+        let Some(doc) = self.documents.get_mut(&id) else {
+            return Ok(());
+        };
         let mut allowed = vec![
             doc.fingerprint
                 .map_or(ExternalVersion::Missing, ExternalVersion::Present),
@@ -1485,6 +2020,12 @@ impl Ide {
                 path: doc.path.clone(),
             });
         }
+        if let Err(error) = self.target_ready(target) {
+            return Err(SaveError::Target {
+                path: target.to_path_buf(),
+                error,
+            });
+        }
         let unsafe_err = |reason: String| SaveError::Unsafe {
             path: target.to_path_buf(),
             reason,
@@ -1530,6 +2071,7 @@ impl Ide {
             doc.text.mark_saved();
         }
         self.relocate_document(id, resolved);
+        self.debug_document_touched();
         Ok(())
     }
 
@@ -1542,7 +2084,9 @@ impl Ide {
         if let (Some(key), Some(uri)) = (doc.service.take(), &doc.uri) {
             self.services.close_document(&key, uri);
         }
-        let language = self.languages.detect(&path);
+        let language = self
+            .detect_language(&path, self.documents.get(&id).map(|d| &d.text))
+            .clone();
         let doc = self.documents.get_mut(&id).expect("checked above");
         let language_changed = doc.language != language.id;
         if language_changed {
@@ -1552,6 +2096,7 @@ impl Ide {
         doc.path = path;
         doc.diagnostics.clear();
         doc.diagnostics_freshness = DiagnosticsFreshness::None;
+        self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
         if language_changed {
             self.start_syntax(id, language.grammar);
         }
@@ -1590,6 +2135,11 @@ impl Ide {
         let Some(doc) = self.documents.get(&id) else {
             return Ok(());
         };
+        self.target_ready(&doc.path)
+            .map_err(|error| OpenError::Target {
+                path: doc.path.clone(),
+                error,
+            })?;
         let (fresh, fingerprint) = read_document(&doc.path, self.max_document_bytes)?;
         self.apply_reload(id, fresh, fingerprint);
         Ok(())
@@ -1606,6 +2156,13 @@ impl Ide {
         let Some(doc) = self.documents.get(&id) else {
             return Ok(());
         };
+        if let Err(error) = self.target_ready(&doc.path) {
+            if !automatic {
+                self.notices
+                    .push(Notice::Error(format!("{}: {error}", doc.path.display())));
+            }
+            return Ok(());
+        }
         if self
             .jobs
             .values()
@@ -1634,6 +2191,14 @@ impl Ide {
         fresh: ide_text::Document,
         fingerprint: Fingerprint,
     ) {
+        if let Some(doc) = self.documents.get(&id) {
+            let label = if doc.is_dirty() {
+                "Unsaved changes replaced by reload"
+            } else {
+                "Before reload"
+            };
+            self.history_capture_document(id, label);
+        }
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };
@@ -1645,6 +2210,7 @@ impl Ide {
         doc.selection = doc.selection.clamped(doc.text.len_chars());
         doc.diagnostics.clear();
         doc.diagnostics_freshness = DiagnosticsFreshness::None;
+        self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
         self.after_changes(id, &[change]);
     }
 
@@ -1667,6 +2233,12 @@ impl Ide {
     /// dirty ones are flagged and left untouched. Reads on the calling
     /// thread; the UI uses [`Ide::check_external_changes_async`].
     pub fn check_external_changes(&mut self) -> Vec<IdeEvent> {
+        let events = self.external_change_events();
+        self.log_notice_events(&events);
+        events
+    }
+
+    fn external_change_events(&mut self) -> Vec<IdeEvent> {
         let mut events = Vec::new();
         let ids: Vec<_> = self.documents.keys().copied().collect();
         for id in ids {
@@ -1689,14 +2261,26 @@ impl Ide {
     /// a save, reload or check in progress are skipped; results arrive
     /// through [`Ide::poll`].
     pub fn check_external_changes_async(&mut self) {
+        let ids: HashSet<DocumentId> = self.documents.keys().copied().collect();
+        self.check_documents_async(&ids);
+        // Folders that are not watched (not expanded) may have changed too.
+        self.vcs_mark_all_dirty();
+    }
+
+    /// [`Ide::check_external_changes_async`] for some documents (the
+    /// watcher's changed files).
+    pub(crate) fn check_documents_async(&mut self, ids: &HashSet<DocumentId>) {
         let busy: HashSet<DocumentId> = self
             .jobs
             .values()
             .filter_map(PendingJob::document)
             .collect();
-        let ids: Vec<_> = self.documents.keys().copied().collect();
+        let mut ids: Vec<_> = ids.iter().copied().collect();
+        ids.sort();
         for id in ids {
-            let doc = &self.documents[&id];
+            let Some(doc) = self.documents.get(&id) else {
+                continue;
+            };
             let Some(known) = doc.fingerprint else {
                 continue;
             };
@@ -1810,7 +2394,7 @@ impl Ide {
             return Vec::new();
         };
         let Some(syntax) = &doc.syntax else {
-            return Vec::new();
+            return line_format_spans(doc, lines);
         };
         let text = &doc.text;
         let rope = text.rope();
@@ -1867,16 +2451,146 @@ impl Ide {
             return Vec::new();
         };
         let mut out = Vec::new();
-        for provider in self
-            .decorators
-            .iter()
-            .filter(|p| p.applies_to(&doc.language))
-        {
-            provider.decorate(&doc.text, lines.clone(), &mut out);
-        }
+        self.decorations
+            .patterns(&doc.text, &doc.language, lines.clone(), &mut out);
+        let input = self.scan_input(doc);
+        self.decorations.computed(
+            id.0,
+            &input,
+            &|extension, key| self.decoration_setting(extension, key, doc.language.as_str()),
+            lines.clone(),
+            &mut out,
+        );
         diagnostic_decorations(&doc.text, &doc.diagnostics, lines, &mut out);
         out.sort_by_key(|d| d.layer);
         out
+    }
+
+    /// What a computed decoration scan of `doc` reads.
+    fn scan_input<'a>(&self, doc: &'a OpenDocument) -> crate::decorations::ScanInput<'a> {
+        crate::decorations::ScanInput {
+            document: &doc.text,
+            revision: doc.revision().0,
+            language: doc.language.as_str(),
+            tab_size: self.settings.formatting_for(doc.language.as_str()).tab_size,
+            caret_line: Some(
+                doc.text
+                    .char_to_line(doc.selection.head.min(doc.text.len_chars())),
+            ),
+        }
+    }
+
+    /// A computed provider's decorations of its fixed settings sample,
+    /// with the extension's current settings: `(language, text,
+    /// decorations)`. Works while the extension is disabled and never
+    /// activates it; `None` for an extension without a previewable
+    /// provider.
+    pub fn decoration_preview(
+        &self,
+        extension: &str,
+    ) -> Option<(
+        &'static str,
+        &'static str,
+        Vec<ide_contracts::decorations::ComputedDecoration>,
+    )> {
+        let id = extension.to_owned();
+        let provider = self.decorations.preview_provider(&id)?;
+        let (language, text) = provider.preview()?;
+        let lookup = |key: &str| self.decoration_setting(&id, key, language);
+        let tab_size = self.settings.formatting_for(language).tab_size;
+        let found =
+            crate::decorations::preview(provider.as_ref(), language, text, tab_size, &lookup);
+        Some((language, text, found))
+    }
+
+    /// An extension setting as a decoration provider reads it, for the
+    /// open workspace and `language`.
+    fn decoration_setting(
+        &self,
+        extension: &str,
+        key: &str,
+        language: &str,
+    ) -> Option<ide_contracts::decorations::SettingValue> {
+        use ide_contracts::decorations::SettingValue;
+        use ide_extensions::SettingData;
+        Some(
+            match self
+                .extension_setting(extension, key, Some(language))?
+                .value
+            {
+                SettingData::Bool(b) => SettingValue::Bool(b),
+                SettingData::Integer(n) => SettingValue::Integer(n),
+                SettingData::Text(t) => SettingValue::Text(t),
+                SettingData::List(l) => SettingValue::List(l),
+            },
+        )
+    }
+
+    /// Fill checkpoints that visible-line requests are waiting for, in
+    /// bounded steps, and mark the documents that can now be drawn.
+    fn decorations_tick(&mut self) {
+        let waiting = self.decorations.pending_documents();
+        if waiting.is_empty() {
+            return;
+        }
+        let inputs: BTreeMap<u64, crate::decorations::ScanInput> = waiting
+            .iter()
+            .filter_map(|d| {
+                let doc = self.documents.get(&DocumentId(*d))?;
+                Some((*d, self.scan_input(doc)))
+            })
+            .collect();
+        let (ready, more) = self.decorations.fill(&inputs, &|doc, extension, key| {
+            let language = inputs.get(&doc).map_or("", |i| i.language);
+            self.decoration_setting(extension, key, language)
+        });
+        for doc in ready {
+            self.mark(crate::invalidations::Invalidation::Decorations {
+                doc: Some(crate::invalidations::document(DocumentId(doc))),
+            });
+        }
+        if more {
+            (self.waker)();
+        }
+    }
+
+    /// Bound computed decoration providers (`sorite.decorations` 2), in
+    /// binding order: only those of active extensions.
+    pub fn decoration_providers(&self) -> Vec<String> {
+        self.decorations.bound_ids()
+    }
+
+    /// Cached decoration checkpoints, as (document, provider, checkpoints),
+    /// for resource reports.
+    pub fn decoration_caches(&self) -> Vec<(DocumentId, String, usize)> {
+        self.decorations
+            .cached()
+            .into_iter()
+            .map(|(d, p, n)| (DocumentId(d), p, n))
+            .collect()
+    }
+
+    /// The colour of a role (`editor.bracketNesting.2`): the user's
+    /// appearance override, else the active theme's, else the role
+    /// sequence's fallback for a light or dark theme. `None` for a role
+    /// the host does not know.
+    pub fn colour_role(&self, role: &str) -> Option<crate::theme::Rgba> {
+        let (sequence, n) = ide_contracts::colour_roles::role(role)?;
+        if let Some(colour) = self
+            .settings
+            .appearance
+            .overrides
+            .colours
+            .get(role)
+            .and_then(|c| crate::theme::Rgba::parse(c))
+        {
+            return Some(colour);
+        }
+        if let Some(colour) = self.theme.editor.roles.get(role) {
+            return Some(*colour);
+        }
+        let dark = self.theme.variant() == crate::theme::ThemeVariant::Dark;
+        crate::theme::Rgba::parse(sequence.fallback(dark)[n - 1])
     }
 
     pub fn capabilities(&self, id: DocumentId) -> DocumentCapabilities {
@@ -1905,6 +2619,8 @@ impl Ide {
                 grammar: None,
                 syntax_too_large: false,
                 semantic: SemanticStatus::NoServer,
+                generated: None,
+                third_party: None,
             };
         };
         let definition = self.languages.get(&doc.language);
@@ -1923,9 +2639,8 @@ impl Ide {
                     server: server.id.clone(),
                 }
             }
-            Some(server) => match &self.workspace {
+            Some(server) => match self.owner_root(&doc.path) {
                 None => SemanticStatus::OutsideWorkspace,
-                Some(ws) if !doc.path.starts_with(ws.root()) => SemanticStatus::OutsideWorkspace,
                 Some(ws) if !ws.trust().is_trusted() => SemanticStatus::RestrictedWorkspace {
                     server: server.id.clone(),
                 },
@@ -1935,6 +2650,7 @@ impl Ide {
                             .service_root(&doc.path, &doc.language)
                             .unwrap_or_else(|| ws.root().to_path_buf()),
                         server_id: server.id.clone(),
+                        target: self.target_of(&doc.path),
                     });
                     match self.services.status(&key) {
                         Some(status) => SemanticStatus::Service {
@@ -1956,12 +2672,19 @@ impl Ide {
             grammar,
             syntax_too_large,
             semantic,
+            generated: ide_languages::formats::classify(&doc.path).and_then(|c| c.lockfile),
+            third_party: definition
+                .and_then(|d| d.server.as_ref())
+                .and_then(|server| self.third_party_label(&server.id)),
         }
     }
 
     /// Restart every language service used by open documents.
     pub fn restart_language_services(&mut self) {
         self.reset_semantics();
+        for doc in self.documents.values_mut() {
+            doc.unloaded = None;
+        }
         let keys: BTreeSet<_> = self
             .documents
             .values()
@@ -1989,22 +2712,28 @@ impl Ide {
     }
 
     /// The folder a language server for `path` is rooted at: the deepest
-    /// discovered project of `language` that contains the file, else the
-    /// workspace root. One server runs per root, never per file. `None`
-    /// while discovery for a language with a project provider has not
-    /// finished.
+    /// discovered project of `language` (or of a language with the same
+    /// project provider, such as a C file in a C++ project) that contains
+    /// the file, else the workspace root. One server runs per root, never
+    /// per file. `None` while discovery for a language with a project
+    /// provider has not finished.
     pub(crate) fn service_root(&self, path: &Path, language: &LanguageId) -> Option<PathBuf> {
-        let workspace = self.workspace.as_ref()?;
-        let has_projects = self
+        // The root that owns the file; a server never spans roots.
+        let workspace = self.owner_root(path)?;
+        let project_provider = self
             .languages
             .get(language)
-            .is_some_and(|l| l.providers.get(ProviderRole::Project).is_some());
+            .and_then(|l| l.providers.get(ProviderRole::Project));
+        let has_projects = project_provider.is_some();
         match &self.projects {
             ProjectsState::Ready(report) => Some(
                 report
                     .projects
                     .iter()
-                    .filter(|p| &p.language == language && path.starts_with(&p.root))
+                    .filter(|p| {
+                        (&p.language == language || Some(&p.provider) == project_provider)
+                            && path.starts_with(&p.root)
+                    })
                     .map(|p| p.root.clone())
                     .filter(|root| root.starts_with(workspace.root()))
                     .max_by_key(|root| root.components().count())
@@ -2021,21 +2750,20 @@ impl Ide {
         let Some(doc) = self.documents.get(&id) else {
             return;
         };
-        if doc.service.is_some() {
+        if doc.service.is_some() || doc.unloaded.is_some() {
             return;
         }
-        let Some(workspace) = &self.workspace else {
-            return;
-        };
-        if !doc.path.starts_with(workspace.root())
-            || self.authorize(Permission::WorkspaceExecution).is_err()
+        // Authorised by the root that owns the document.
+        if self
+            .authorize_in(Permission::WorkspaceExecution, &doc.path)
+            .is_err()
         {
             return;
         }
         // The document's own folder must not be restricted either.
         if let Some(parent) = doc.path.parent()
             && self
-                .scope_check(Permission::WorkspaceExecution)
+                .scope_check_for(Permission::WorkspaceExecution, &doc.path)
                 .is_none_or(|c| c.allows_path(parent).is_err())
         {
             return;
@@ -2060,16 +2788,27 @@ impl Ide {
                 if matches!(self.projects, ProjectsState::Discovering) {
                     return;
                 }
-                match &self.workspace {
+                match self.owner_root(&path) {
                     Some(workspace) => workspace.root().to_path_buf(),
                     None => return,
                 }
             }
         };
-        let server = self.server_config_for(&server, &language, &root);
         let key = ServiceKey {
-            root,
+            target: self.target_of(&root),
+            root: root.clone(),
             server_id: server.id.clone(),
+        };
+        let server = match self.launch_config(&server, &language, &root) {
+            Ok(server) => server,
+            Err(reason) => {
+                if self.reported_failures.insert(key) {
+                    self.notices.push(Notice::Warning(format!(
+                        "{reason}. Syntax highlighting still works; semantic features are unavailable."
+                    )));
+                }
+                return;
+            }
         };
         // The server runs at its root and can reach everything below it.
         if let Err(reason) = self.authorize_scope(Permission::WorkspaceExecution, &key.root) {
@@ -2092,6 +2831,18 @@ impl Ide {
         {
             Ok(()) => {
                 self.documents.get_mut(&id).expect("exists").service = Some(key);
+                // A served document hides its stored (closed-file) problems.
+                if self.semantic.diagnostics.has_files() {
+                    self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
+                }
+            }
+            Err(ide_languages::lsp::ServiceError::Client(
+                ide_languages::lsp::ClientError::Disconnected,
+            )) => {
+                // The server process ended (it may never have started): the
+                // service's own Crashed or Failed state reports that once,
+                // with the reason, so the closed connection adds nothing.
+                log::debug!("didOpen on an ended language server: {}", key.server_id);
             }
             Err(err) => {
                 if self.reported_failures.insert(key) {
@@ -2105,19 +2856,52 @@ impl Ide {
 
     /// Process language-service events and timers.
     pub fn poll(&mut self, now: Instant) -> Vec<IdeEvent> {
-        let mut events: Vec<IdeEvent> = self
-            .take_notices()
+        let events = self.poll_events(now);
+        self.log_notice_events(&events);
+        events
+    }
+
+    fn poll_events(&mut self, now: Instant) -> Vec<IdeEvent> {
+        let mut events: Vec<IdeEvent> = std::mem::take(&mut self.notices)
             .into_iter()
             .map(IdeEvent::Notice)
             .collect();
+        events.append(&mut self.pending_events);
         let done = self.background.take();
+        let done = self.through_targets(done, &mut events);
         self.apply_job_results(done, &mut events);
         self.recovery_tick(now);
         self.semantics_tick(now);
-        self.tasks_tick();
+        self.subsystems_poll(now);
+        self.credentials_tick();
+        self.hosting_tick();
+        self.resources_tick();
+        self.decorations_tick();
+        self.tests_tick(now);
+        self.coverage_tick();
+        self.profiling_tick();
+        self.ai_tick(now);
+        self.start_queued_tasks_if_any();
         self.debug_tick(now, &mut events);
-        if self.apply_syntax_updates() {
+        self.flush_structured();
+        self.analysis_tick(now);
+        self.schema_download_tick(&mut events);
+        if self.apply_syntax_updates() | self.apply_structured_results() | self.search_progressed()
+        {
             events.push(IdeEvent::Changed);
+        }
+        self.watch_tick(now, &mut events);
+        self.vcs_tick(now, &mut events);
+        self.toolchains_tick(&mut events);
+        self.managed_tick();
+        self.requirements_tick(&mut events);
+        // Run sessions move on from task and debug results.
+        if self.run_sessions_active() {
+            self.sync_run_sessions();
+        }
+        // After tasks, version control and installs took their results.
+        if self.notifications_running() {
+            self.sync_operation_notifications();
         }
         for event in self.services.poll(now) {
             match event {
@@ -2137,16 +2921,30 @@ impl Ide {
                     events.push(IdeEvent::Changed);
                 }
                 ManagerEvent::StateChanged { key, state } => {
-                    match &state {
-                        ServiceState::Crashed { message } => events.push(IdeEvent::Notice(Notice::Warning(format!(
+                    let notice = match &state {
+                        ServiceState::Crashed { message } => Some(Notice::Warning(format!(
                             "{} crashed and will restart: {message}",
                             key.server_id
-                        )))),
-                        ServiceState::Failed { message } => events.push(IdeEvent::Notice(Notice::Error(format!(
-                            "{} stopped: {message}. Use \"Restart Language Servers\" to try again.",
-                            key.server_id
-                        )))),
-                        _ => {}
+                        ))),
+                        ServiceState::Failed { message } => {
+                            // Reported here; documents opened later on this
+                            // service add no second notice.
+                            self.reported_failures.insert(key.clone());
+                            Some(Notice::Error(format!(
+                                "{} stopped: {message}. Use \"Restart Language Servers\" to try again.",
+                                key.server_id
+                            )))
+                        }
+                        _ => None,
+                    };
+                    if let Some(notice) = notice {
+                        // A service in trouble: its notification opens the
+                        // Resources view, where it can be restarted (030).
+                        self.notifications.target_notice(
+                            notice.text(),
+                            crate::notifications::NotificationTarget::View("resources".into()),
+                        );
+                        events.push(IdeEvent::Notice(notice));
                     }
                     if !matches!(state, ServiceState::Running | ServiceState::Starting) {
                         self.clear_stored_diagnostics(&key.server_id);
@@ -2158,6 +2956,7 @@ impl Ide {
                             doc.diagnostics.clear();
                             doc.diagnostics_freshness = DiagnosticsFreshness::None;
                         }
+                        self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
                     }
                     events.push(IdeEvent::Changed);
                 }
@@ -2187,11 +2986,23 @@ impl Ide {
                 } => {
                     self.finish_semantic(tag, op, generation, result, &mut events);
                 }
+                ManagerEvent::Log {
+                    key,
+                    level,
+                    message,
+                } => self.log_language(&key.server_id, level, &message),
+                ManagerEvent::Command { tag, result, .. } => {
+                    self.debug_command_answered(tag, result);
+                }
                 ManagerEvent::Message { key, message } => {
                     events.push(IdeEvent::Notice(Notice::Info(format!(
                         "{}: {message}",
                         key.server_id
                     ))));
+                }
+                ManagerEvent::Refresh { key, kind } => {
+                    self.semantic_refresh(&key, kind);
+                    events.push(IdeEvent::Changed);
                 }
             }
         }
@@ -2203,6 +3014,7 @@ impl Ide {
     /// drawn); a newer one is impossible because revisions only grow.
     fn apply_syntax_updates(&mut self) -> bool {
         let mut changed = false;
+        let mut embedded = Vec::new();
         for (key, update) in self.syntax.take_updates() {
             let Some(doc) = self.documents.get_mut(&DocumentId(key)) else {
                 continue; // closed since
@@ -2215,7 +3027,11 @@ impl Ide {
                     highlights,
                     has_tree,
                     parse_time,
+                    regions,
                 } => {
+                    if let Some(set) = regions {
+                        embedded.push((DocumentId(key), set));
+                    }
                     if syntax
                         .highlights
                         .as_ref()
@@ -2238,6 +3054,9 @@ impl Ide {
                 }
             }
             changed = true;
+        }
+        for (id, set) in embedded {
+            self.embedded_regions_arrived(id, set);
         }
         changed
     }
@@ -2276,12 +3095,27 @@ impl Ide {
                     self.agent_scans.done.insert(call, result);
                     events.push(IdeEvent::Changed);
                 }
+                (PendingJob::Roots { .. }, Outcome::Skipped) => {
+                    self.root_requests.finish(job);
+                }
                 (_, Outcome::Skipped) => {}
+                (
+                    PendingJob::Roots {
+                        kind,
+                        generation,
+                        epoch,
+                    },
+                    Outcome::RootsResolved(resolved),
+                ) => {
+                    self.finish_roots(job, kind, generation, epoch, resolved, events);
+                }
                 (PendingJob::Discover { epoch, providers }, Outcome::Discovered(result)) => {
-                    if epoch != self.workspace_epoch || providers != self.providers_generation {
+                    if epoch != self.roots_generation || providers != self.providers_generation {
                         continue;
                     }
                     self.discovery = None;
+                    self.stale_projects = None;
+                    self.mark(crate::invalidations::Invalidation::Tasks);
                     self.projects = match result {
                         Ok(report) => {
                             for (provider, message) in &report.failures {
@@ -2294,7 +3128,18 @@ impl Ide {
                         Err(ProviderError::Cancelled) => ProjectsState::NotRequested,
                         Err(err) => ProjectsState::Failed(err.to_string()),
                     };
+                    if let ProjectsState::Ready(report) = &self.projects {
+                        let languages: BTreeSet<String> = report
+                            .projects
+                            .iter()
+                            .map(|p| p.language.as_str().to_owned())
+                            .collect();
+                        let languages: Vec<&str> = languages.iter().map(String::as_str).collect();
+                        self.toolchains_activate_languages(&languages);
+                        self.requirements_reread();
+                    }
                     self.apply_toolchain_selections();
+                    self.migrate_toolchain_selections();
                     self.sync_provider_tasks();
                     self.attach_unattached();
                     events.push(IdeEvent::Changed);
@@ -2373,9 +3218,8 @@ impl Ide {
                         self.apply_probe(doc, probe, true, events);
                     }
                 }
-                (PendingJob::List { epoch, job }, Outcome::Listed(listing)) => {
-                    if epoch == self.workspace_epoch
-                        && let Some(workspace) = &mut self.workspace
+                (PendingJob::List { root, job }, Outcome::Listed(listing)) => {
+                    if let Some(workspace) = self.root_mut(root)
                         && workspace.tree.finish_expand(&job, listing)
                     {
                         events.push(IdeEvent::Changed);
@@ -2389,6 +3233,12 @@ impl Ide {
                 }
                 (PendingJob::Recovery { key, write }, Outcome::FileOpDone(result)) => {
                     self.finish_recovery_job(key, write, result);
+                }
+                (PendingJob::History { read }, Outcome::History(outcome)) => {
+                    self.finish_history(read, outcome, events);
+                }
+                (PendingJob::Resources { id, mode, epoch }, Outcome::Resources(outcome)) => {
+                    self.finish_resources(id, mode, epoch, outcome, events);
                 }
 
                 (pending, _) => log::error!("mismatched background result for {pending:?}"),
@@ -2422,7 +3272,12 @@ impl Ide {
                 if let (Some(key), Some(uri)) = (&doc.service, &doc.uri) {
                     self.services.save_document(key, uri);
                 }
+                self.debug_document_touched();
                 events.push(IdeEvent::Saved(id));
+                self.continuous_paths_changed(std::slice::from_ref(&path));
+                if !self.documents[&id].is_dirty() {
+                    self.history_capture_document(id, "Saved");
+                }
                 if self.resave.remove(&id)
                     && self.documents.get(&id).is_some_and(OpenDocument::is_dirty)
                     && let Err(err) = self.save_async(id)
@@ -2456,9 +3311,33 @@ impl Ide {
         }
     }
 
-    /// Read a directory of the explorer tree in the background.
+    /// Read a directory of the primary root's explorer tree in the
+    /// background.
     pub fn expand_directory(&mut self, node: NodeId) -> Result<(), Busy> {
-        let Some(workspace) = &mut self.workspace else {
+        let Some(id) = self.roots.first().map(Workspace::id) else {
+            return Ok(());
+        };
+        self.expand_root_directory(id, node)
+    }
+
+    /// Read a directory of one root's explorer tree in the background.
+    pub fn expand_root_directory(
+        &mut self,
+        root: crate::workspace::RootId,
+        node: NodeId,
+    ) -> Result<(), Busy> {
+        if let Some(path) = self
+            .roots
+            .iter()
+            .find(|r| r.id() == root)
+            .map(|r| r.root().to_path_buf())
+            && let Err(error) = self.target_ready(&path)
+        {
+            self.notices
+                .push(Notice::Error(format!("{}: {error}", path.display())));
+            return Ok(());
+        }
+        let Some(workspace) = self.roots.iter_mut().find(|r| r.id() == root) else {
             return Ok(());
         };
         let Some(job) = workspace.tree.begin_expand(node) else {
@@ -2466,32 +3345,35 @@ impl Ide {
         };
         match self.background.submit(Job::List(job.clone())) {
             Ok(id) => {
-                self.jobs.insert(
-                    id,
-                    PendingJob::List {
-                        epoch: self.workspace_epoch,
-                        job,
-                    },
-                );
+                self.jobs.insert(id, PendingJob::List { root, job });
+                // Watch before the listing is read, so nothing between the
+                // read and the subscription is missed.
+                self.watch.invalidate();
+                self.reconcile_watches();
                 Ok(())
             }
             Err(err) => {
                 // Not loading after all; the explorer may ask again.
-                workspace.tree.cancel_expand(&job);
+                if let Some(workspace) = self.roots.iter_mut().find(|r| r.id() == root) {
+                    workspace.tree.cancel_expand(&job);
+                }
                 Err(err)
             }
         }
     }
 
-    /// Re-read the explorer tree from the root, in the background.
+    /// Re-read every root's explorer tree, in the background.
     pub fn refresh_tree(&mut self) -> Result<(), Busy> {
-        let Some(workspace) = &mut self.workspace else {
-            return Ok(());
-        };
-        workspace.tree.reset();
-        let root = workspace.tree.root();
         self.cancel_jobs(|job| matches!(job, PendingJob::List { .. }));
-        self.expand_directory(root)
+        let mut nodes = Vec::new();
+        for workspace in &mut self.roots {
+            workspace.tree.reset();
+            nodes.push((workspace.id(), workspace.tree.root()));
+        }
+        for (root, node) in nodes {
+            self.expand_root_directory(root, node)?;
+        }
+        Ok(())
     }
 
     /// Convert and apply diagnostics. Returns `true` if anything changed.
@@ -2504,6 +3386,21 @@ impl Ide {
     ) -> bool {
         // Late results from a service the document no longer uses (for
         // example after revoking trust) are dropped.
+        let Some(path) = self
+            .documents
+            .values()
+            .find(|d| d.uri.as_ref() == Some(uri) && d.service.as_ref() == Some(key))
+            .map(|d| d.path.clone())
+        else {
+            return false;
+        };
+        let inspections = crate::inspections::Inspections::new(&self.settings.inspections);
+        // A server an extension declared is labelled as third-party (PF-014).
+        let third_party = self.third_party_label(&key.server_id);
+        let relative = match self.owner_root(&path) {
+            Some(w) => path.strip_prefix(w.root()).unwrap_or(&path).to_path_buf(),
+            None => path,
+        };
         let Some(doc) = self
             .documents
             .values_mut()
@@ -2524,6 +3421,14 @@ impl Ide {
         let converted: Vec<DocumentDiagnostic> = diagnostics
             .into_iter()
             .filter_map(|d| {
+                let code = d.code.as_ref().map(code_text);
+                // The user's profile may change the severity or hide it.
+                let severity = inspections.severity(
+                    Severity::from_lsp(d.severity),
+                    d.source.as_deref(),
+                    code.as_deref(),
+                    &relative,
+                )?;
                 // Strict: a range outside the text is reported, not clamped
                 // onto some other code.
                 let start = text.checked_utf16_to_char(to_utf16(d.range.start));
@@ -2531,9 +3436,16 @@ impl Ide {
                 match (start, end) {
                     (Some(start), Some(end)) if start <= end => Some(DocumentDiagnostic {
                         range: start..end,
-                        severity: Severity::from_lsp(d.severity),
+                        severity,
                         message: d.message,
-                        source: d.source,
+                        source: match &third_party {
+                            Some(label) => Some(format!(
+                                "{} ({label})",
+                                d.source.as_deref().unwrap_or(&key.server_id)
+                            )),
+                            None => d.source,
+                        },
+                        code,
                     }),
                     _ => {
                         invalid += 1;
@@ -2548,8 +3460,22 @@ impl Ide {
                 key.server_id
             );
         }
+        let id = self
+            .documents
+            .iter()
+            .find(|(_, d)| d.uri.as_ref() == Some(uri) && d.service.as_ref() == Some(key))
+            .map(|(id, _)| *id);
+        let mut converted = converted;
+        if let Some(id) = id {
+            // An analyser's diagnostics stay when they are merged.
+            self.analysis_merge_into(id, &mut converted);
+        }
+        let Some(doc) = id.and_then(|id| self.documents.get_mut(&id)) else {
+            return false;
+        };
         doc.diagnostics = converted;
         doc.diagnostics_freshness = freshness;
+        self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
         true
     }
 
@@ -2581,18 +3507,31 @@ impl Ide {
         })
     }
 
+    /// The shared ignore and exclusion service.
+    pub fn exclusions(&self) -> &crate::exclusions::Exclusions {
+        &self.exclusions
+    }
+
     /// Block until the syntax worker has caught up and its results are
     /// applied (tests and headless tools; the UI never calls this).
     /// Returns `false` on timeout.
     pub fn wait_for_syntax(&mut self, timeout: Duration) -> bool {
-        let done = self.syntax.wait_idle(timeout);
+        self.flush_structured();
+        let done = self.syntax.wait_idle(timeout) & self.supporting.structured.wait_idle(timeout);
         self.apply_syntax_updates();
+        self.apply_structured_results();
         done
     }
 
     /// Block until every background file job has finished, applying the
     /// results (tests and headless tools). Returns the resulting events.
     pub fn wait_for_background(&mut self, timeout: Duration) -> Vec<IdeEvent> {
+        let events = self.wait_for_background_events(timeout);
+        self.log_notice_events(&events);
+        events
+    }
+
+    fn wait_for_background_events(&mut self, timeout: Duration) -> Vec<IdeEvent> {
         let deadline = Instant::now() + timeout;
         let mut events = Vec::new();
         while self.background.in_flight() > 0 {
@@ -2601,6 +3540,7 @@ impl Ide {
                 break;
             }
             let done = self.background.take_blocking(deadline - now);
+            let done = self.through_targets(done, &mut events);
             self.apply_job_results(done, &mut events);
         }
         events
@@ -2704,93 +3644,339 @@ impl Ide {
             self.semantics_deadline(),
             self.debug.next_deadline(),
             self.recovery_deadline(),
+            self.watch.next_deadline(),
+            self.vcs.next_deadline(),
+            self.run_sessions_deadline(),
+            self.ai
+                .as_ref()
+                .and_then(|ai| ai.next_deadline(Instant::now())),
         ]
         .into_iter()
         .flatten()
         .min()
     }
 
+    // ---- AI session (PF-015) ----------------------------------------------
+
+    /// The AI session the core owns: frontends read its state here.
+    pub fn ai(&self) -> &crate::ai_session::AiSession {
+        self.ai.as_deref().expect("the AI session is lent out")
+    }
+
+    /// The AI session, for intents that need no other core state.
+    pub fn ai_mut(&mut self) -> &mut crate::ai_session::AiSession {
+        self.mark(crate::invalidations::Invalidation::Ai);
+        self.ai.as_deref_mut().expect("the AI session is lent out")
+    }
+
+    /// Run an intent that needs the session and the core together (the
+    /// session acts through the core's checked interfaces). Marks the AI
+    /// invalidation when the session's state moved.
+    pub fn with_ai<R>(
+        &mut self,
+        f: impl FnOnce(&mut crate::ai_session::AiSession, &mut Ide) -> R,
+    ) -> R {
+        let mut ai = self.ai.take().expect("the AI session is lent out");
+        let before = ai.version();
+        let result = f(&mut ai, self);
+        if ai.version() != before {
+            self.mark(crate::invalidations::Invalidation::Ai);
+        }
+        self.ai = Some(ai);
+        result
+    }
+
+    /// What the AI session produced since the last call: notices and
+    /// proposals to open for review.
+    pub fn take_ai_outputs(&mut self) -> Vec<crate::ai_session::AiOutput> {
+        self.ai
+            .as_deref_mut()
+            .map(crate::ai_session::AiSession::take_outputs)
+            .unwrap_or_default()
+    }
+
+    fn ai_tick(&mut self, now: Instant) {
+        if self.ai.as_ref().is_some_and(|ai| ai.idle()) {
+            return;
+        }
+        self.with_ai(|ai, ide| ai.poll_owned(ide, now));
+    }
+
+    /// Which sources want a wakeup, and why (tests and diagnostics).
+    #[doc(hidden)]
+    pub fn wakeup_reasons(&self) -> Vec<String> {
+        let mut reasons = Vec::new();
+        for (name, due) in [
+            ("services", self.services.next_deadline()),
+            ("semantics", self.semantics_deadline()),
+            ("debug", self.debug.next_deadline()),
+            ("recovery", self.recovery_deadline()),
+            ("vcs", self.vcs.next_deadline()),
+        ] {
+            if let Some(due) = due {
+                reasons.push(format!(
+                    "{name}: in {:?}",
+                    due.saturating_duration_since(Instant::now())
+                ));
+            }
+        }
+        reasons.extend(self.watch.wakeup_reason());
+        reasons
+    }
+
     // ---- commands, themes, extensions -----------------------------------------
 
-    /// Execute a command by id against the active document.
+    /// Run a command after checking its contexts and permission. The
+    /// caller reports where it was invoked (`selection`, the Explorer);
+    /// the workspace, trust and active editor are the core's own facts.
+    pub fn execute_command_in(
+        &mut self,
+        id: &str,
+        active: Option<DocumentId>,
+        reported: crate::commands::CommandState,
+    ) -> Result<CommandOutcome, String> {
+        let state = self.command_state(active, reported);
+        self.dispatch(&crate::access::user(), id, active, Some(&state))
+    }
+
+    /// A context menu for the person, with availability judged on the
+    /// core's own facts (workspace, trust, active editor) plus what the
+    /// frontend reports (selection, Explorer item), exactly as
+    /// [`Ide::execute_command_in`] judges the chosen entry.
+    pub fn context_menu(
+        &self,
+        location: crate::commands::MenuLocation,
+        active: Option<DocumentId>,
+        reported: crate::commands::CommandState,
+    ) -> Vec<crate::commands::MenuItem> {
+        self.commands
+            .context_menu(location, &self.command_state(active, reported))
+    }
+
+    fn command_state(
+        &self,
+        active: Option<DocumentId>,
+        reported: crate::commands::CommandState,
+    ) -> crate::commands::CommandState {
+        crate::commands::CommandState {
+            workspace: !self.roots.is_empty(),
+            // The folder of the active document decides (multi-root),
+            // else the first folder.
+            trusted: active
+                .and_then(|d| self.documents.get(&d))
+                .and_then(|d| self.owner_root(&d.path))
+                .or_else(|| self.workspace())
+                .is_some_and(|ws| ws.trust().is_trusted()),
+            editor: active.is_some_and(|d| self.documents.contains_key(&d)),
+            selection: reported.selection && active.is_some(),
+            explorer_file: reported.explorer_file,
+            explorer_folder: reported.explorer_folder,
+        }
+    }
+
     pub fn execute_command(
         &mut self,
         id: &str,
         active: Option<DocumentId>,
     ) -> Result<CommandOutcome, String> {
-        let descriptor = self
-            .commands
-            .get(id)
-            .cloned()
-            .ok_or_else(|| format!("unknown command `{id}`"))?;
-        if let CommandHandler::Action(action) = descriptor.handler {
-            return match action {
-                CommandAction::InsertText(text) => {
-                    let doc = active.ok_or("open a document first")?;
-                    self.edit(doc, EditCommand::Insert(text));
-                    Ok(CommandOutcome::Done)
-                }
-                CommandAction::SetEditorTheme(theme) => {
-                    let qualified = if theme.contains('/') || theme.starts_with("builtin.") {
-                        theme
-                    } else {
-                        let extension = match &descriptor.source {
-                            crate::commands::CommandSource::Extension(ext) => ext.clone(),
-                            crate::commands::CommandSource::BuiltIn => String::new(),
-                        };
-                        format!("{extension}/{theme}")
-                    };
-                    self.set_theme(&qualified)?;
-                    Ok(CommandOutcome::Done)
-                }
-            };
+        self.execute_command_as(&crate::access::user(), id, active)
+    }
+
+    /// The access class of a registered command. A native or declarative
+    /// one that runs or starts tools is a privileged process step in a
+    /// trusted folder; a frontend command is never privileged (the trusted
+    /// folder stays its precondition, and what it leads to is checked
+    /// where it happens); the rest are commands.
+    pub fn command_class(&self, id: &str) -> Option<crate::access::AccessClass> {
+        use crate::access::{AccessClass, Privilege};
+        let descriptor = self.commands.get(id)?;
+        Some(match (&descriptor.handler, descriptor.meta.permission) {
+            (CommandHandler::Frontend, _) => AccessClass::Command,
+            // A built-in that starts processes (Run, Debug, Rerun of a run
+            // configuration) is the person's own request: the trusted
+            // folder is its precondition and the step it starts (a task,
+            // a debug session) has its own check, as for a frontend's.
+            (CommandHandler::Native(_), crate::commands::CommandPermission::Trusted)
+                if descriptor.source == crate::commands::CommandSource::BuiltIn =>
+            {
+                AccessClass::Command
+            }
+            (_, crate::commands::CommandPermission::Trusted) => {
+                AccessClass::Privileged(Privilege::Process)
+            }
+            (_, crate::commands::CommandPermission::None) => AccessClass::Command,
+        })
+    }
+
+    /// Run command `id` for `cx` (the user, or a caller passing its
+    /// context on). Goes through the access check first.
+    pub fn execute_command_as(
+        &mut self,
+        cx: &crate::access::CallContext,
+        id: &str,
+        active: Option<DocumentId>,
+    ) -> Result<CommandOutcome, String> {
+        self.dispatch(cx, id, active, None)
+    }
+
+    /// The one dispatch path (PF-007): look up, check access, check
+    /// enablement when the caller reported where it was invoked, invoke
+    /// the handler. Counted per origin.
+    fn dispatch(
+        &mut self,
+        cx: &crate::access::CallContext,
+        id: &str,
+        active: Option<DocumentId>,
+        state: Option<&crate::commands::CommandState>,
+    ) -> Result<CommandOutcome, String> {
+        use crate::commands::Counter;
+        let Some(descriptor) = self.commands.get(id) else {
+            return Err(format!("unknown command `{id}`"));
+        };
+        let handler = descriptor.handler.clone();
+        let needs_trust = descriptor.meta.permission == crate::commands::CommandPermission::Trusted;
+        let source = descriptor.source.clone();
+        self.commands.count(id, Counter::Invocation);
+        if let Some(state) = state
+            && let crate::commands::Availability::Unavailable(why) =
+                self.commands.availability(id, state)
+        {
+            self.commands.count(id, Counter::Denial);
+            return Err(why);
         }
-        let need = || active.ok_or_else(|| "open a document first".to_owned());
-        match id {
-            ids::SAVE => {
-                let doc = need()?;
-                self.save(doc).map_err(|e| e.to_string())?;
+        {
+            use crate::access::{AccessClass, Request, reason};
+            let class = self.command_class(id).unwrap_or(AccessClass::Command);
+            let path = active
+                .and_then(|d| self.documents.get(&d))
+                .map(|d| d.path.clone())
+                .filter(|p| self.owner_root(p).is_some());
+            let mut request = Request::new(class);
+            if let Some(path) = path.as_deref() {
+                request = request.at(path);
             }
-            ids::SAVE_ALL => {
-                let errors = self.save_all();
-                if !errors.is_empty() {
-                    return Err(errors
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect::<Vec<_>>()
-                        .join("\n"));
+            if needs_trust {
+                request = request.needs(Permission::WorkspaceExecution);
+            }
+            if let Err(err) = self.check(cx, request) {
+                self.commands.count(id, Counter::Denial);
+                return Err(reason(&err));
+            }
+        }
+        let result = match handler {
+            CommandHandler::Native(native) => {
+                (native.run)(self, &crate::commands::NativeCall { id, active, cx })
+                    .map(|()| CommandOutcome::Done)
+            }
+            CommandHandler::Declarative(action) => {
+                // Invoking an extension's command wakes it (PF-013).
+                if let crate::commands::CommandSource::Extension(extension) = &source
+                    && let Some(local) = self
+                        .commands
+                        .get(id)
+                        .and_then(|d| d.id.strip_prefix(&format!("{extension}/")))
+                        .map(str::to_owned)
+                {
+                    self.activate_extensions(
+                        &ide_extensions::ActivationEvent::Command(local),
+                        Some(extension),
+                    );
                 }
+                self.run_declarative(action, &source, active)
             }
-            ids::UNDO => self.undo(need()?),
-            ids::REDO => self.redo(need()?),
-            ids::SELECT_ALL => self.select_all(need()?),
-            ids::TOGGLE_THEME => self.toggle_theme(),
-            ids::TRUST_WORKSPACE => self.set_workspace_trust(true)?,
-            ids::RESTRICT_WORKSPACE => self.set_workspace_trust(false)?,
-            ids::ALLOW_SHARING => self.set_workspace_sharing(true)?,
-            ids::DENY_SHARING => self.set_workspace_sharing(false)?,
-            ids::GOTO_DEFINITION => self.goto_definition(need()?)?,
-            ids::FIND_REFERENCES => self.find_references(need()?)?,
-            ids::FORMAT_DOCUMENT => self.format_document(need()?)?,
-            ids::RENAME_SYMBOL => self.prepare_rename(need()?)?,
-            ids::QUICK_FIX => self.request_code_actions(need()?)?,
-            ids::TRIGGER_SUGGEST => self.request_completion(
-                need()?,
-                ide_languages::lsp::semantic::CompletionTrigger::Invoked,
-            )?,
-            ids::SIGNATURE_HELP => self.request_signature_help(need()?, None, false)?,
-            ids::SHOW_HOVER => {
-                let id = need()?;
-                let head = self.documents.get(&id).map_or(0, |d| d.selection.head);
-                self.request_hover(id, head)?;
+            CommandHandler::Frontend => Ok(CommandOutcome::NotHandledByCore),
+            CommandHandler::Endpoint => Err(format!(
+                "`{id}` needs an extension runtime this build does not have"
+            )),
+        };
+        if result.is_err() {
+            self.commands.count(id, Counter::Failure);
+        }
+        result
+    }
+
+    fn run_declarative(
+        &mut self,
+        action: CommandAction,
+        source: &crate::commands::CommandSource,
+        active: Option<DocumentId>,
+    ) -> Result<CommandOutcome, String> {
+        match action {
+            CommandAction::InsertText(text) => {
+                let doc = active.ok_or("open a document first")?;
+                self.edit(doc, EditCommand::Insert(text));
             }
-            ids::RESTART_SERVERS => self.restart_language_services(),
-            _ => return Ok(CommandOutcome::NotHandledByCore),
+            CommandAction::SetEditorTheme(theme) => {
+                let qualified = if theme.contains('/') || theme.starts_with("builtin.") {
+                    theme
+                } else {
+                    let extension = match source {
+                        crate::commands::CommandSource::Extension(ext) => ext.clone(),
+                        _ => String::new(),
+                    };
+                    format!("{extension}/{theme}")
+                };
+                self.set_theme(&qualified)?;
+            }
         }
         Ok(CommandOutcome::Done)
     }
 
+    /// Register commands through the public path (a frontend's local
+    /// commands, a first-party registrant). Each is refused on its own;
+    /// the keymap is rebuilt once and `Registry{Commands}` marked when any
+    /// registered.
+    pub fn register_commands(
+        &mut self,
+        commands: impl IntoIterator<Item = crate::commands::CommandDescriptor>,
+    ) -> Vec<crate::commands::RegisterError> {
+        let mut refused = Vec::new();
+        let mut added = false;
+        for command in commands {
+            match self.commands.register(command) {
+                Ok(()) => added = true,
+                Err(err) => refused.push(err),
+            }
+        }
+        if added {
+            self.commands_changed();
+        }
+        refused
+    }
+
+    /// Remove a command `origin` registered. Built-ins stay.
+    pub fn unregister_command(
+        &mut self,
+        id: &str,
+        origin: &crate::commands::CommandSource,
+    ) -> bool {
+        let removed = self.commands.unregister(id, origin);
+        if removed {
+            self.commands_changed();
+        }
+        removed
+    }
+
+    fn commands_changed(&mut self) {
+        let base = self
+            .active_keymap()
+            .map(|k| (k.label.as_str(), &k.bindings));
+        let (keymap, _) = crate::keybindings::Keymap::build_layered(
+            &self.settings.keybindings,
+            &self.commands.contributed_defaults(),
+            base,
+            |id| self.commands.get(id).is_some(),
+        );
+        self.commands.apply_keymap(&keymap);
+        self.keymap = keymap;
+        self.mark(crate::invalidations::Invalidation::Registry {
+            registry: crate::invalidations::RegistryKind::Commands,
+        });
+    }
+
     pub fn set_theme(&mut self, id: &str) -> Result<(), String> {
+        let id = id.to_owned();
+        let id = id.as_str();
         let theme = self
             .themes
             .iter()
@@ -2798,9 +3984,108 @@ impl Ide {
             .cloned()
             .ok_or_else(|| format!("theme `{id}` is not available"))?;
         self.theme = theme;
-        self.settings.theme = Some(id.to_owned());
+        self.settings.theme = None;
+        self.settings.appearance.color_theme = Some(id.to_owned());
+        let slots = self
+            .appearance
+            .set_settings(self.settings.appearance.clone(), &self.languages);
         self.persist_settings();
+        for slot in slots {
+            self.mark(crate::invalidations::Invalidation::Appearance { slot });
+        }
         Ok(())
+    }
+
+    /// Icon packs, the colour theme and the icon look (ADR 0065).
+    pub fn appearance(&self) -> &crate::appearance::Appearance {
+        &self.appearance
+    }
+
+    /// Replace the `[appearance]` settings and save them. A colour theme
+    /// that is not available is refused; an icon pack that is not
+    /// installed is kept as the choice and its slot uses the built-in
+    /// pack (see [`crate::appearance::Appearance::diagnostics`]).
+    pub fn set_appearance(
+        &mut self,
+        settings: crate::appearance::AppearanceSettings,
+    ) -> Result<(), String> {
+        settings.overrides.check_colours()?;
+        let theme = match &settings.color_theme {
+            Some(id) => {
+                let id = id.to_owned();
+                Some(
+                    self.themes
+                        .iter()
+                        .find(|t| t.id == id)
+                        .cloned()
+                        .ok_or_else(|| format!("theme `{id}` is not available"))?,
+                )
+            }
+            None => self
+                .themes
+                .iter()
+                .find(|t| t.id == self.profile.theme)
+                .cloned(),
+        };
+        let slots = self
+            .appearance
+            .set_settings(settings.clone(), &self.languages);
+        self.settings.appearance = settings;
+        self.settings.theme = None;
+        if let Some(theme) = theme {
+            self.theme = theme;
+        }
+        self.persist_settings();
+        for slot in slots {
+            self.mark(crate::invalidations::Invalidation::Appearance { slot });
+        }
+        Ok(())
+    }
+
+    /// Clear `[appearance]`: built-in packs and the profile's theme.
+    pub fn restore_appearance_defaults(&mut self) -> Result<(), String> {
+        self.set_appearance(crate::appearance::AppearanceSettings::default())
+    }
+
+    /// What the file or folder at `path` is, from the facts the core
+    /// holds: its language, exclusions, version control attributes and
+    /// the language modules' classification rules. Project, framework and
+    /// symbol facts come from their subsystems ([`crate::appearance::Facts`]).
+    pub fn classify_path(
+        &self,
+        path: &std::path::Path,
+        is_dir: bool,
+    ) -> ide_contracts::appearance::Classification {
+        use ide_contracts::appearance::ItemKind;
+        let root = self
+            .roots
+            .iter()
+            .map(Workspace::root)
+            .filter(|r| path.starts_with(r))
+            .max_by_key(|r| r.components().count());
+        let kind = match (is_dir, root) {
+            (true, Some(r)) if r == path => ItemKind::Root,
+            (true, _) => ItemKind::Folder,
+            (false, _) if path.is_symlink() => ItemKind::Symlink,
+            (false, _) => ItemKind::File,
+        };
+        let relative = root
+            .and_then(|r| path.strip_prefix(r).ok())
+            .filter(|r| !r.as_os_str().is_empty())
+            .unwrap_or(path);
+        let language = (!is_dir).then(|| self.languages.detect(path).id.as_str());
+        let status = self.exclusions.status(path, is_dir);
+        let generated = !is_dir && self.exclusions.generated(path);
+        // Output folders count when excluded from indexing or ignored by
+        // version control.
+        let excluded = status.excluded || status.ignored();
+        let mut facts =
+            crate::appearance::path_facts(kind, relative, language, excluded, generated);
+        if root.is_none() {
+            // Folder rules look only inside a root.
+            facts.path = path.file_name().map(std::path::Path::new);
+        }
+        self.appearance.classify(&facts)
     }
 
     /// Switch between the built-in light and dark themes.
@@ -2812,15 +4097,24 @@ impl Ide {
         let _ = self.set_theme(next);
     }
 
+    /// Enable or disable an extension. Disabling deactivates it and
+    /// removes everything it registered; enabling lists it again, and it
+    /// activates on its events. An extension that asks for permissions
+    /// stays waiting until [`Ide::grant_extension`].
     pub fn set_extension_enabled(&mut self, id: &str, enabled: bool) -> Result<(), String> {
-        if self.extensions.set_enabled(id, enabled)? {
+        let id = id.to_owned();
+        if self.extensions.set_enabled(&id, enabled)? {
             if enabled {
-                self.settings.disabled_extensions.remove(id);
+                self.settings.disabled_extensions.remove(&id);
+                if crate::config::DEFAULT_DISABLED_EXTENSIONS.contains(&id.as_str()) {
+                    self.settings.enabled_extensions.insert(id.clone());
+                }
             } else {
-                self.settings.disabled_extensions.insert(id.to_owned());
+                self.settings.enabled_extensions.remove(&id);
+                self.settings.disabled_extensions.insert(id.clone());
             }
             self.persist_settings();
-            self.rebuild_contributions();
+            self.extensions_changed();
         }
         Ok(())
     }
@@ -2835,7 +4129,13 @@ impl Ide {
     /// the active extensions, then move open documents to their new
     /// languages and stop language work no active language owns.
     fn rebuild_contributions(&mut self) {
+        // The deprecated alias reads as the extension's enablement.
+        self.settings.editor.rainbow_brackets = self
+            .extensions
+            .get(crate::config::RAINBOW_BRACKETS)
+            .is_some_and(ide_extensions::ExtensionRecord::is_enabled);
         let contributions = self.extensions.active_contributions();
+        let declared = self.register_declared_adapters(&contributions);
 
         let mut languages = self.base_languages.clone();
         for contributed in &contributions.languages {
@@ -2868,11 +4168,50 @@ impl Ide {
                 );
                 continue;
             }
-            let references = item
-                .providers
-                .iter()
-                .map(|(role, id)| (role_from_label(role), id.to_owned()))
-                .collect();
+            // Provider references come from the extension's capability
+            // bindings: format 2 `providers` migrated, plus format 3
+            // `sorite.language.*` bindings naming this language.
+            let mut references = std::collections::BTreeMap::new();
+            let mut newer = None;
+            for binding in contributions.capabilities.iter().filter(|b| {
+                b.extension_id == contributed.extension_id && b.item.languages.contains(&item.id)
+            }) {
+                let Some(role) = role_of_contract(&binding.item.contract) else {
+                    continue;
+                };
+                if binding.item.version > PROVIDER_CONTRACT_VERSION {
+                    newer = Some(binding.item.version);
+                }
+                if references
+                    .insert(role, binding.item.provider.clone())
+                    .is_some_and(|old| old != binding.item.provider)
+                {
+                    warn(
+                        &mut self.notices,
+                        format!(
+                            "two {} providers; using `{}`",
+                            role.label(),
+                            binding.item.provider
+                        ),
+                    );
+                }
+            }
+            if let Some(version) = newer {
+                warn(
+                    &mut self.notices,
+                    format!(
+                        "needs provider contract {version}, this build provides {PROVIDER_CONTRACT_VERSION}"
+                    ),
+                );
+                continue;
+            }
+            // Adapters this extension declares for this language (PF-014);
+            // a binding to a compiled-in provider wins.
+            for ((extension, language, role), id) in &declared {
+                if *extension == contributed.extension_id && *language == item.id {
+                    references.entry(*role).or_insert_with(|| id.to_string());
+                }
+            }
             let providers = match self.providers.resolve(&references) {
                 Ok(providers) => providers,
                 Err(err) => {
@@ -2901,6 +4240,8 @@ impl Ide {
                 server,
                 providers,
                 source: DefinitionSource::Extension(contributed.extension_id.clone()),
+                icon: item.icon(),
+                classify: item.classify_rules(),
             };
             if let Err(err) = languages.register(definition) {
                 self.notices.push(Notice::Warning(format!(
@@ -2915,6 +4256,7 @@ impl Ide {
         let providers_changed = provider_set(&self.languages) != provider_set(&languages);
         self.languages = languages;
         self.settings_contributions = contributions.settings.clone();
+        self.capability_states = self.capability_states_of(&contributions);
         if providers_changed {
             self.providers_generation += 1;
             if !matches!(self.projects, ProjectsState::NotRequested) {
@@ -2924,6 +4266,9 @@ impl Ide {
             }
         }
         self.apply_language_changes();
+        // Language badges, ids and classification rules.
+        self.appearance.rebuild(&self.languages);
+        self.mark(crate::invalidations::Invalidation::Appearance { slot: None });
 
         let mut themes = vec![theme::builtin_dark(), theme::builtin_light()];
         for contributed in &contributions.themes {
@@ -2940,8 +4285,8 @@ impl Ide {
         self.themes = themes;
         let wanted = self
             .settings
-            .theme
-            .clone()
+            .color_theme()
+            .map(|t| t.to_owned())
             .unwrap_or_else(|| self.profile.theme.clone());
         self.theme = self
             .themes
@@ -2951,18 +4296,110 @@ impl Ide {
             .cloned()
             .unwrap_or_else(theme::builtin_dark);
 
-        self.decorators.clear();
+        let mut patterns = Vec::new();
         for contributed in &contributions.decorations {
             match PatternDecorationProvider::from_contribution(contributed) {
-                Ok(provider) => self.decorators.push(Box::new(provider)),
+                Ok(provider) => patterns.push(provider),
                 Err(err) => self.notices.push(Notice::Warning(format!(
                     "{}: {err}",
                     contributed.extension_id
                 ))),
             }
         }
+        self.decorations.set_patterns(patterns);
+        let computed: Vec<String> = self
+            .capability_states
+            .iter()
+            .filter(|c| {
+                c.binding.contract == crate::decorations::CONTRACT
+                    && c.status == BindingStatus::Available
+            })
+            .map(|c| c.binding.provider.clone())
+            .collect();
+        if self.decorations.bind(&computed) {
+            self.mark(crate::invalidations::Invalidation::Decorations { doc: None });
+        }
         self.commands.set_extension_commands(&contributions);
         self.rebuild_keymap();
+        self.mark(crate::invalidations::Invalidation::Registry {
+            registry: crate::invalidations::RegistryKind::Commands,
+        });
+    }
+
+    /// Capability bindings of the active extensions: available, or why
+    /// not (a contract this build does not implement yet, a newer version,
+    /// an unknown provider).
+    pub fn capability_states(&self) -> &[CapabilityState] {
+        &self.capability_states
+    }
+
+    fn capability_states_of(&self, contributions: &ActiveContributions) -> Vec<CapabilityState> {
+        contributions
+            .capabilities
+            .iter()
+            .map(|b| {
+                let mut status = b.item.status();
+                if status == BindingStatus::Available {
+                    status = match role_of_contract(&b.item.contract) {
+                        Some(role) => {
+                            let own_language = contributions.languages.iter().any(|l| {
+                                l.extension_id == b.extension_id
+                                    && b.item.languages.contains(&l.item.id)
+                            });
+                            match ProviderId::parse(&b.item.provider)
+                                .ok()
+                                .and_then(|id| self.providers.get(&id).cloned())
+                            {
+                                _ if !own_language => BindingStatus::Unsupported(
+                                    "language roles apply to languages the same extension contributes".into(),
+                                ),
+                                None => BindingStatus::Unsupported(format!(
+                                    "unknown provider `{}`",
+                                    b.item.provider
+                                )),
+                                Some(p) if !p.roles().contains(&role) => {
+                                    BindingStatus::Unsupported(format!(
+                                        "`{}` does not offer {}",
+                                        b.item.provider,
+                                        role.label()
+                                    ))
+                                }
+                                Some(_) => BindingStatus::Available,
+                            }
+                        }
+                        None if b.item.contract == crate::decorations::CONTRACT
+                            && b.item.version >= 2 =>
+                        {
+                            let own = b
+                                .item
+                                .provider
+                                .split_once('/')
+                                .is_some_and(|(e, _)| e == b.extension_id);
+                            if !own {
+                                BindingStatus::Unsupported(
+                                    "a decoration provider is bound by its own extension".into(),
+                                )
+                            } else if self.decorations.is_available(&b.item.provider) {
+                                BindingStatus::Available
+                            } else {
+                                BindingStatus::Unsupported(format!(
+                                    "unknown decoration provider `{}`",
+                                    b.item.provider
+                                ))
+                            }
+                        }
+                        None => BindingStatus::Unsupported(
+                            "contributed declaratively in the manifest, not by a provider".into(),
+                        ),
+                    };
+                }
+                CapabilityState {
+                    extension: b.extension_id.clone(),
+                    binding: b.item.clone(),
+                    status,
+                }
+            })
+            .collect()
     }
 
     /// Effective shortcuts from the defaults and `[keybindings]`.
@@ -2970,11 +4407,105 @@ impl Ide {
         &self.keymap
     }
 
-    fn rebuild_keymap(&mut self) {
-        let (keymap, warnings) =
-            crate::keybindings::Keymap::build(&self.settings.keybindings, |id| {
+    /// Set the person's key for `command` in `[keybindings]` and save the
+    /// settings: `Some(chord)` binds it (taking the chord from any other
+    /// command), `Some("")` removes the command's default key, `None` drops
+    /// the override so the default comes back. The keymap is rebuilt, with
+    /// the usual notices for conflicts.
+    pub fn set_keybinding(&mut self, command: &str, chord: Option<&str>) -> Result<(), String> {
+        if self.commands.get(command).is_none() {
+            return Err(format!("unknown command `{command}`"));
+        }
+        let bindings = &mut self.settings.keybindings;
+        match chord.map(str::trim) {
+            None => {
+                if bindings.remove(command).is_none() {
+                    return Ok(());
+                }
+            }
+            Some(text) => {
+                let text = if text.is_empty() {
+                    String::new()
+                } else {
+                    if text.len() > MAX_CHORD_BYTES {
+                        return Err("the key is too long".into());
+                    }
+                    crate::keybindings::KeyChord::parse(text)?.to_string()
+                };
+                if bindings.len() >= MAX_KEYBINDINGS && !bindings.contains_key(command) {
+                    return Err("too many key bindings".into());
+                }
+                bindings.insert(command.to_owned(), text);
+            }
+        }
+        self.persist_settings();
+        self.rebuild_keymap();
+        self.mark(crate::invalidations::Invalidation::Registry {
+            registry: crate::invalidations::RegistryKind::Commands,
+        });
+        Ok(())
+    }
+
+    /// Base keymaps the enabled extensions contribute.
+    pub fn keymaps(&self) -> &[crate::keybindings::BaseKeymap] {
+        self.commands.keymaps()
+    }
+
+    /// The `keymap` setting, whether or not that keymap is available.
+    pub fn selected_keymap(&self) -> Option<&str> {
+        self.settings.keymap.as_deref()
+    }
+
+    /// The base keymap in use: the selected one if its extension is
+    /// enabled, otherwise none (Sorite's default).
+    pub fn active_keymap(&self) -> Option<&crate::keybindings::BaseKeymap> {
+        let wanted = self.settings.keymap.as_deref()?;
+        self.commands.keymaps().iter().find(|k| k.id == wanted)
+    }
+
+    /// Choose the base keymap (`None` for Sorite's default) and save the
+    /// settings. The user's `[keybindings]` are kept and still win.
+    pub fn set_keymap(&mut self, id: Option<&str>) -> Result<(), String> {
+        if let Some(id) = id
+            && !self.commands.keymaps().iter().any(|k| k.id == id)
+        {
+            return Err(format!("no keymap `{id}` (is its extension enabled?)"));
+        }
+        if self.settings.keymap.as_deref() == id {
+            return Ok(());
+        }
+        self.settings.keymap = id.map(str::to_owned);
+        self.persist_settings();
+        self.rebuild_keymap();
+        self.mark(crate::invalidations::Invalidation::Registry {
+            registry: crate::invalidations::RegistryKind::Commands,
+        });
+        Ok(())
+    }
+
+    /// Report `[keybindings]` entries for commands that do not exist. A
+    /// frontend calls this once after registering its own commands; the
+    /// keymap itself never warns about unknown ids, since a frontend
+    /// command is unknown until it is registered (NF-R7).
+    pub fn check_keybindings(&mut self) {
+        let warnings =
+            crate::keybindings::Keymap::unknown_overrides(&self.settings.keybindings, |id| {
                 self.commands.get(id).is_some()
             });
+        self.notices
+            .extend(warnings.into_iter().map(Notice::Warning));
+    }
+
+    fn rebuild_keymap(&mut self) {
+        let base = self
+            .active_keymap()
+            .map(|k| (k.label.as_str(), &k.bindings));
+        let (keymap, warnings) = crate::keybindings::Keymap::build_layered(
+            &self.settings.keybindings,
+            &self.commands.contributed_defaults(),
+            base,
+            |id| self.commands.get(id).is_some(),
+        );
         self.notices
             .extend(warnings.into_iter().map(Notice::Warning));
         self.commands.apply_keymap(&keymap);
@@ -2991,9 +4522,11 @@ impl Ide {
             .collect();
         let ids: Vec<_> = self.documents.keys().copied().collect();
         let mut orphaned = BTreeSet::new();
+        let mut cleared = false;
         for id in ids {
+            let doc = self.documents.get(&id).expect("listed");
+            let language = self.detect_language(&doc.path, Some(&doc.text)).clone();
             let doc = self.documents.get_mut(&id).expect("listed");
-            let language = self.languages.detect(&doc.path);
             let (new_id, grammar) = (language.id.clone(), language.grammar);
             let server = language.server.as_ref().map(|s| s.id.clone());
             let changed = doc.language != new_id;
@@ -3009,6 +4542,7 @@ impl Ide {
                 doc.diagnostics.clear();
                 doc.diagnostics_freshness = DiagnosticsFreshness::None;
                 orphaned.insert(key);
+                cleared = true;
             }
             if changed {
                 doc.language = new_id;
@@ -3019,6 +4553,9 @@ impl Ide {
             if !wanted.contains(&status.key.server_id) {
                 orphaned.insert(status.key);
             }
+        }
+        if cleared {
+            self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
         }
         for key in orphaned {
             if !wanted.contains(&key.server_id) {
@@ -3040,10 +4577,12 @@ impl Ide {
 
     /// Stop language services, waiting briefly for orderly shutdown.
     pub fn shutdown(&mut self) {
+        if let Some(ai) = self.ai.as_deref_mut() {
+            ai.shutdown();
+        }
         self.debug.shutdown();
         self.prediction.shutdown();
-        self.close_all_terminals();
-        self.shutdown_tasks(Duration::from_secs(2));
+        self.subsystems_shutdown();
         self.services.shutdown_all(Duration::from_secs(2));
     }
 
@@ -3064,8 +4603,301 @@ impl Ide {
     }
 }
 
+/// Disjoint borrows of the session: a subsystem's [`Cx`] beside the
+/// subsystems themselves (ADR 0054).
+pub(crate) struct Parts<'a> {
+    pub(crate) cx: Cx<'a>,
+    pub(crate) tasks: &'a mut tasks::TaskState,
+    pub(crate) terminals: &'a mut terminals::TerminalState,
+    pub(crate) vcs: &'a mut vcs::VcsState,
+    pub(crate) proposals: &'a mut crate::proposals::ProposalStore,
+    pub(crate) capabilities: &'a mut crate::capabilities::CapabilityState,
+    pub(crate) output: &'a mut crate::output::OutputLog,
+    pub(crate) run_configs: &'a mut crate::run_configs::RunConfigState,
+    pub(crate) breakpoints: &'a mut crate::breakpoints::BreakpointStore,
+    pub(crate) appearance: &'a mut crate::appearance::Appearance,
+    pub(crate) artifacts: &'a mut crate::artifacts::ArtifactState,
+    pub(crate) decorations: &'a mut crate::decorations::Decorations,
+    pub(crate) test_explorer: &'a mut crate::test_explorer::TestExplorer,
+    pub(crate) coverage: &'a mut crate::coverage::CoverageState,
+    pub(crate) dependencies: &'a mut crate::dependencies::DependencyState,
+    pub(crate) analysis: &'a mut analysis::AnalysisState,
+    pub(crate) resource_monitor: &'a mut resource_monitor::ResourceMonitor,
+    pub(crate) profiling: &'a mut profiling::ProfilingState,
+    pub(crate) http: &'a mut http_client::HttpClientState,
+    pub(crate) documentation: &'a mut documentation::DocumentationState,
+    pub(crate) hosting: &'a mut hosting::HostingState,
+    pub(crate) recent: &'a mut recent_projects::RecentProjectsState,
+    pub(crate) scaffolds: &'a mut project_templates::ProjectTemplatesState,
+    pub(crate) credentials: &'a mut credentials::CredentialState,
+}
+
+impl Ide {
+    pub(crate) fn parts(&mut self, now: Instant) -> Parts<'_> {
+        Parts {
+            cx: Cx::new(
+                now,
+                crate::access::Access {
+                    roots: &self.roots,
+                    trust: &self.trust,
+                    state: &self.access,
+                    extensions: &self.extensions,
+                },
+                &mut self.invalidations,
+                &mut self.exclusions,
+                &self.waker,
+            ),
+            tasks: &mut self.tasks,
+            terminals: &mut self.terminals,
+            vcs: &mut self.vcs,
+            proposals: &mut self.proposals,
+            capabilities: &mut self.capabilities,
+            output: &mut self.output,
+            run_configs: &mut self.run_configs,
+            breakpoints: &mut self.breakpoints,
+            appearance: &mut self.appearance,
+            artifacts: &mut self.artifacts,
+            decorations: &mut self.decorations,
+            test_explorer: &mut self.test_explorer,
+            coverage: &mut self.coverage,
+            dependencies: &mut self.dependencies,
+            analysis: &mut self.analysis,
+            resource_monitor: &mut self.resource_monitor,
+            profiling: &mut self.profiling,
+            http: &mut self.http,
+            documentation: &mut self.documentation,
+            hosting: &mut self.hosting,
+            recent: &mut self.recent,
+            scaffolds: &mut self.scaffolds,
+            credentials: &mut self.credentials,
+        }
+    }
+
+    /// Every subsystem, in a fixed order. The composition root iterates, so
+    /// a lifecycle step cannot skip one.
+    fn each_subsystem(
+        &mut self,
+        now: Instant,
+        mut step: impl FnMut(&mut dyn Subsystem, &mut Cx<'_>),
+    ) {
+        let Parts {
+            mut cx,
+            tasks,
+            terminals,
+            vcs,
+            proposals,
+            capabilities,
+            output,
+            run_configs,
+            breakpoints,
+            appearance,
+            artifacts,
+            decorations,
+            test_explorer,
+            coverage,
+            dependencies,
+            analysis,
+            resource_monitor,
+            profiling,
+            http,
+            documentation,
+            hosting,
+            recent,
+            scaffolds,
+            credentials,
+        } = self.parts(now);
+        let all: [&mut dyn Subsystem; 23] = [
+            tasks,
+            terminals,
+            vcs,
+            proposals,
+            capabilities,
+            output,
+            run_configs,
+            breakpoints,
+            appearance,
+            artifacts,
+            decorations,
+            test_explorer,
+            coverage,
+            dependencies,
+            analysis,
+            resource_monitor,
+            profiling,
+            http,
+            documentation,
+            hosting,
+            recent,
+            scaffolds,
+            credentials,
+        ];
+        for subsystem in all {
+            step(subsystem, &mut cx);
+        }
+    }
+
+    fn subsystems_poll(&mut self, now: Instant) {
+        self.each_subsystem(now, |s, cx| s.poll(cx));
+    }
+
+    /// Trust or sharing changed: every subsystem re-checks its work.
+    pub(crate) fn subsystems_permission_changed(&mut self) {
+        self.each_subsystem(Instant::now(), |s, cx| s.permission_changed(cx));
+    }
+
+    /// The set of open folders changed (added, removed, closed).
+    pub(crate) fn subsystems_roots_changed(&mut self) {
+        self.each_subsystem(Instant::now(), |s, cx| s.roots_changed(cx));
+    }
+
+    /// A target reconnected: every subsystem resynchronises once.
+    #[cfg_attr(not(any(test, feature = "testing")), allow(dead_code))]
+    /// Supervised services of a disconnected target: language servers are
+    /// suspended, a debug session on it ends (PF-011).
+    pub(crate) fn supervised_target_lost(&mut self, target: &crate::targets::ExecutionTarget) {
+        self.services.target_disconnected(target);
+        let mut lost = false;
+        for active in &mut self.debug.sessions {
+            if active.session.target() == target {
+                active.session.target_lost();
+                lost = true;
+            }
+        }
+        if lost {
+            self.mark(crate::contracts::Invalidation::Debug);
+        }
+    }
+
+    /// The target is back: suspended language servers that documents still
+    /// need start again.
+    pub(crate) fn supervised_target_back(&mut self, target: &crate::targets::ExecutionTarget) {
+        if let Err(err) = self.services.target_reconnected(target) {
+            log::warn!("a language server of a reconnected target did not start: {err}");
+        }
+    }
+
+    pub(crate) fn subsystems_resync(&mut self, target: &crate::targets::ExecutionTarget) {
+        self.each_subsystem(Instant::now(), |s, cx| s.resync(cx, target));
+    }
+
+    /// Jobs in flight whose work belongs to `target`.
+    #[cfg_attr(not(any(test, feature = "testing")), allow(dead_code))]
+    pub(crate) fn pending_jobs_for(&self, target: &crate::targets::ExecutionTarget) -> Vec<JobId> {
+        self.jobs
+            .iter()
+            .filter(|(_, job)| self.job_target(job).as_ref() == Some(target))
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// The target a job's files live on (`None`: not a workspace file
+    /// service, or local).
+    fn job_target(&self, job: &PendingJob) -> Option<crate::targets::ExecutionTarget> {
+        if !self.targets.has_remote() {
+            return None;
+        }
+        let target = match job {
+            PendingJob::Open { path, .. } | PendingJob::Save { path, .. } => self.target_of(path),
+            PendingJob::Reload { doc, .. } | PendingJob::Probe { doc, .. } => {
+                self.target_of(&self.documents.get(doc)?.path)
+            }
+            PendingJob::List { root, .. } => self.targets.target_of_root(*root),
+            PendingJob::FileOp { op, .. } => match op {
+                fileops::FileOp::CreateFile(p)
+                | fileops::FileOp::CreateFolder(p)
+                | fileops::FileOp::Delete(p) => self.target_of(p),
+                fileops::FileOp::Rename { from, .. } => self.target_of(from),
+            },
+            _ => return None,
+        };
+        (target != crate::targets::ExecutionTarget::Local).then_some(target)
+    }
+
+    /// Background replies of non-local targets pass their transport: held
+    /// for its latency, lost or failed by it, or interrupted by a
+    /// disconnection. Local replies pass unchanged.
+    fn through_targets(
+        &mut self,
+        mut done: Vec<(JobId, Outcome)>,
+        events: &mut Vec<IdeEvent>,
+    ) -> Vec<(JobId, Outcome)> {
+        if !self.targets.has_remote() {
+            return done;
+        }
+        let now = Instant::now();
+        let released = self.targets.release(now);
+        let mut out = Vec::with_capacity(done.len() + released.len());
+        let arrivals = done
+            .drain(..)
+            .map(|(id, o)| (id, o, Some(now)))
+            .chain(released.into_iter().map(|(id, o)| (id, o, None)));
+        for (id, outcome, arrived) in arrivals {
+            let Some(target) = self.jobs.get(&id).and_then(|job| self.job_target(job)) else {
+                out.push((id, outcome));
+                continue;
+            };
+            match self.targets.deliver(id, &target, outcome, arrived) {
+                crate::targets::Delivery::Apply(outcome) => out.push((id, outcome)),
+                crate::targets::Delivery::Hold => {}
+                crate::targets::Delivery::Fail(error) => {
+                    if let Some(job) = self.jobs.remove(&id) {
+                        self.job_failed(job, error, events);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// A workspace service reply was lost or failed: say so; nothing is
+    /// replayed and no unsaved text is touched.
+    fn job_failed(
+        &mut self,
+        job: PendingJob,
+        error: crate::targets::ContractError,
+        events: &mut Vec<IdeEvent>,
+    ) {
+        match job {
+            PendingJob::Save { doc, path, .. } => {
+                self.resave.remove(&doc);
+                events.push(IdeEvent::SaveFailed {
+                    id: doc,
+                    error: SaveError::Target { path, error },
+                });
+            }
+            PendingJob::Open { path, .. } => {
+                events.push(IdeEvent::Notice(Notice::Error(format!(
+                    "{}: {error}",
+                    path.display()
+                ))));
+            }
+            PendingJob::List { root, job } => {
+                if let Some(workspace) = self.roots.iter_mut().find(|r| r.id() == root) {
+                    workspace.tree.cancel_expand(&job);
+                }
+                events.push(IdeEvent::Notice(Notice::Error(format!(
+                    "listing a folder failed: {error}"
+                ))));
+            }
+            PendingJob::FileOp { .. } => {
+                events.push(IdeEvent::Notice(Notice::Error(format!(
+                    "the file operation's result is unknown: {error}"
+                ))));
+            }
+            PendingJob::Reload { .. } | PendingJob::Probe { .. } => {}
+            _ => {}
+        }
+        events.push(IdeEvent::Changed);
+    }
+
+    fn subsystems_shutdown(&mut self) {
+        self.each_subsystem(Instant::now(), |s, _| s.shutdown());
+    }
+}
+
 impl Drop for Ide {
     fn drop(&mut self) {
+        self.credentials.settle(Duration::from_secs(1));
         self.debug.shutdown();
         self.prediction.shutdown();
         self.shutdown_tasks(Duration::from_millis(500));
@@ -3073,11 +4905,14 @@ impl Drop for Ide {
     }
 }
 
-fn role_from_label(label: &str) -> ProviderRole {
+/// The language provider role a capability contract stands for.
+fn role_of_contract(contract: &str) -> Option<ProviderRole> {
+    let (label, _) = ide_extensions::contracts::LANGUAGE_ROLE_CONTRACTS
+        .iter()
+        .find(|(_, c)| *c == contract)?;
     ProviderRole::ALL
         .into_iter()
-        .find(|role| role.label() == label)
-        .expect("manifest roles match provider roles")
+        .find(|role| role.label() == *label)
 }
 
 /// Which providers the languages use, to notice when discovery is stale.
@@ -3096,5 +4931,60 @@ fn to_utf16(position: ide_languages::lsp::lsp_types::Position) -> Utf16Position 
     Utf16Position {
         line: position.line,
         character: position.character,
+    }
+}
+
+/// A diagnostic code as text (servers send numbers or strings).
+pub(crate) fn code_text(code: &ide_languages::lsp::lsp_types::NumberOrString) -> String {
+    match code {
+        ide_languages::lsp::lsp_types::NumberOrString::Number(n) => n.to_string(),
+        ide_languages::lsp::lsp_types::NumberOrString::String(s) => s.clone(),
+    }
+}
+
+/// Highlights of a line-oriented supporting format (ignore files, Git
+/// config and attributes, EditorConfig, Yarn and Gradle lockfiles): each
+/// line is classified on its own, so only the asked lines are read.
+fn line_format_spans(
+    doc: &crate::documents::OpenDocument,
+    lines: Range<usize>,
+) -> Vec<(Range<usize>, HighlightClass)> {
+    use ide_languages::structured::{Format, lines::highlight_line};
+    let Some(Format::Lines(format)) = doc.structured.as_ref().map(|s| s.format) else {
+        return Vec::new();
+    };
+    let text = &doc.text;
+    let mut out = Vec::new();
+    for line in lines.start..lines.end.min(text.len_lines()) {
+        let Some(content) = text.line(line) else {
+            continue;
+        };
+        let content = content.to_string();
+        // Very long lines are left plain.
+        if content.len() > 64 * 1024 {
+            continue;
+        }
+        let start = text.line_to_char(line);
+        let chars = ide_languages::structured::CharIndex::new(&content);
+        for (range, class) in highlight_line(format, content.trim_end_matches(['\n', '\r'])) {
+            out.push((
+                start + chars.char(range.start)..start + chars.char(range.end),
+                class,
+            ));
+        }
+    }
+    out
+}
+
+/// The computed decoration providers compiled into this build.
+fn default_decoration_providers()
+-> Vec<std::sync::Arc<dyn ide_contracts::decorations::ScanProvider>> {
+    #[cfg(feature = "editor-decorations")]
+    {
+        ide_editor_decorations::providers()
+    }
+    #[cfg(not(feature = "editor-decorations"))]
+    {
+        Vec::new()
     }
 }

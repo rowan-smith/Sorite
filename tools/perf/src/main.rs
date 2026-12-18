@@ -1,12 +1,12 @@
-//! `axiom-perf`: reproducible, headless measurements of the IDE core.
+//! `sorite-perf`: reproducible, headless measurements of the IDE core.
 //!
 //! It generates a deterministic sample workspace in a temporary directory,
 //! drives `ide_core::Ide` exactly as the desktop app does (minus painting),
 //! and reports timing distributions and process-tree memory. GUI startup
 //! and frame timings are measured by the desktop binary itself
-//! (`axiom --perf-startup`, `axiom --perf-typing`).
+//! (`sorite --perf-startup`, `sorite --perf-typing`).
 //!
-//! Usage: `cargo run --release -p axiom-perf -- [--iterations N] [--json] [--rust-analyzer]`
+//! Usage: `cargo run --release -p sorite-perf -- [--iterations N] [--json] [--rust-analyzer]`
 //!
 //! With `--polyglot fixtures/polyglot` it measures the committed polyglot
 //! fixture with the real language tools instead (see `polyglot.rs`).
@@ -23,6 +23,8 @@ use ide_core::text::{EditCommand, Movement, Selection, TextPosition};
 use ide_core::{Ide, IdeOptions, SemanticStatus};
 use serde_json::{Value, json};
 
+mod decoration_workload;
+mod extension_baseline;
 mod polyglot;
 
 struct Options {
@@ -31,6 +33,13 @@ struct Options {
     rust_analyzer: bool,
     /// Measure the polyglot fixture with real tools instead.
     polyglot: Option<PathBuf>,
+    /// Measure session memory with this many installed, inactive-code
+    /// declarative extensions instead (Phase 3A budget B-4).
+    extensions: Option<usize>,
+    /// The extension management baseline (EM-001) instead.
+    extension_baseline: bool,
+    /// The rainbow decoration workload (EM-005B) instead.
+    decorations: bool,
 }
 
 fn parse_options() -> Result<Options, String> {
@@ -39,6 +48,9 @@ fn parse_options() -> Result<Options, String> {
         json: false,
         rust_analyzer: false,
         polyglot: None,
+        extensions: None,
+        extension_baseline: false,
+        decorations: false,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -51,6 +63,8 @@ fn parse_options() -> Result<Options, String> {
                     .ok_or("--iterations needs a positive number")?;
             }
             "--json" => options.json = true,
+            "--extension-baseline" => options.extension_baseline = true,
+            "--decorations" => options.decorations = true,
             "--rust-analyzer" => options.rust_analyzer = true,
             "--polyglot" => {
                 options.polyglot = Some(
@@ -59,9 +73,16 @@ fn parse_options() -> Result<Options, String> {
                         .ok_or("--polyglot needs the fixture folder (fixtures/polyglot)")?,
                 );
             }
+            "--extensions" => {
+                options.extensions = Some(
+                    args.next()
+                        .and_then(|v| v.parse().ok())
+                        .ok_or("--extensions needs a number")?,
+                );
+            }
             "-h" | "--help" => {
                 println!(
-                    "axiom-perf [--iterations N] [--json] [--rust-analyzer] [--polyglot fixtures/polyglot]"
+                    "sorite-perf [--iterations N] [--json] [--rust-analyzer] [--polyglot fixtures/polyglot] [--extensions N] [--extension-baseline] [--decorations]"
                 );
                 std::process::exit(0);
             }
@@ -286,6 +307,17 @@ fn main() -> Result<(), String> {
         polyglot::run(fixture, n, &mut results, &mut memory, &mut notes)?;
         return report(&options, results, memory, notes);
     }
+    if options.extension_baseline {
+        let (results, memory, notes) = extension_baseline::run(n)?;
+        return report(&options, results, memory, notes);
+    }
+    if options.decorations {
+        let (results, memory, notes) = decoration_workload::run(n)?;
+        return report(&options, results, memory, notes);
+    }
+    if let Some(count) = options.extensions {
+        return extensions_memory(count);
+    }
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let root = dir.path().join("sample");
     fs::create_dir_all(&root).map_err(|e| e.to_string())?;
@@ -457,12 +489,12 @@ fn main() -> Result<(), String> {
     for (name, tool, args) in [
         (
             "agent_list_files_workspace",
-            "axiom__list_files__v1",
+            "sorite__list_files__v1",
             json!({}),
         ),
         (
             "agent_search_text_no_match",
-            "axiom__search_text__v1",
+            "sorite__search_text__v1",
             json!({"query": "no_such_text_anywhere"}),
         ),
     ] {
@@ -479,7 +511,7 @@ fn main() -> Result<(), String> {
         Some(server) => {
             let mut samples = Vec::new();
             for i in 0..n.min(10) {
-                let mut ide = new_ide(&config, Some(ServerConfig { id: "rust-analyzer".into(), command: server.clone(), args: Vec::new(), settings: None }));
+                let mut ide = new_ide(&config, Some(ServerConfig { id: "rust-analyzer".into(), command: server.clone(), args: Vec::new(), settings: None, inherit_env: Vec::new(), runtimes: Vec::new(), env: Vec::new(), initialization_options: None, approved: None, client_commands: Vec::new() }));
                 ide.open_workspace(&root).map_err(|e| e.to_string())?;
                 ide.set_workspace_trust(true).map_err(|e| e.to_string())?;
                 let started = Instant::now();
@@ -499,11 +531,14 @@ fn main() -> Result<(), String> {
             }
             results.push(summarize("lsp_activation_fake_server_to_running", &mut samples));
         }
-        None => notes.push("fake server binary not found next to axiom-perf; build it with `cargo build --release -p ide-languages --bin ide-fake-lsp`".into()),
+        None => notes.push("fake server binary not found next to sorite-perf; build it with `cargo build --release -p ide-languages --bin ide-fake-lsp`".into()),
     }
 
     if options.rust_analyzer {
-        let mut ide = new_ide(&config, Some(ServerConfig::rust_analyzer()));
+        let mut ide = new_ide(
+            &config,
+            Some(ServerConfig::new("rust-analyzer", "rust-analyzer", &[])),
+        );
         ide.open_workspace(&root).map_err(|e| e.to_string())?;
         ide.set_workspace_trust(true).map_err(|e| e.to_string())?;
         let started = Instant::now();
@@ -535,8 +570,8 @@ fn main() -> Result<(), String> {
 
 /// One agent tool call through the core's tool host, waited for.
 fn agent_scan(ide: &mut Ide, tool: &str, args: Value) {
-    use ide_core::ai::tools::{ToolHost, ToolRegistry, ToolStart};
-    let tools = ToolRegistry::builtin();
+    use ide_core::ai::tools::{ToolHost, ToolStart};
+    let tools = ide_core::capabilities::builtin_tool_registry();
     let (def, input) = tools
         .parse(&ide_core::ai::ToolCall {
             id: "perf".into(),
@@ -570,7 +605,7 @@ fn report(
 ) -> Result<(), String> {
     let n = options.iterations;
     let report = json!({
-        "tool": "axiom-perf",
+        "tool": "sorite-perf",
         "version": env!("CARGO_PKG_VERSION"),
         "build": if cfg!(debug_assertions) { "debug" } else { "release" },
         "iterations": n,
@@ -588,7 +623,7 @@ fn report(
         );
     } else {
         println!(
-            "axiom-perf {} ({} build, {} iterations, {} CPUs)",
+            "sorite-perf {} ({} build, {} iterations, {} CPUs)",
             env!("CARGO_PKG_VERSION"),
             report["build"].as_str().unwrap_or("?"),
             n,
@@ -628,5 +663,59 @@ fn report(
             println!("note: {}", note.as_str().unwrap_or(""));
         }
     }
+    Ok(())
+}
+
+/// Phase 3A budget B-4: whole-tree memory of a session with `count`
+/// installed format 4 declarative extensions (one command and one
+/// decoration each, like the bundled TODO example) that stay inactive:
+/// each activates only on its own command, which nothing runs. Run once per
+/// count in a fresh process; the difference between counts is the retained
+/// cost per inactive extension.
+fn extensions_memory(count: usize) -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let config = dir.path().join("config");
+    let root = dir.path().join("empty");
+    fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    for i in 0..count {
+        let ext = config.join("extensions").join(format!("synthetic-{i:03}"));
+        fs::create_dir_all(&ext).map_err(|e| e.to_string())?;
+        fs::write(
+            ext.join("extension.toml"),
+            format!(
+                "manifest_version = 4\nid = \"perf.synthetic-{i:03}\"\nname = \"Synthetic {i}\"\n\
+                 version = \"0.1.0\"\npublisher = \"perf\"\n\
+                 description = \"Synthetic declarative extension for memory measurement.\"\n\
+                 activation = [\"onCommand:insert\"]\n\n[host]\napi = \"^0.1\"\n\n\
+                 [[contributes.decorations]]\nid = \"markers\"\npattern = \"\\\\bMARK{i}\\\\b\"\nstyle = \"warning\"\n\n\
+                 [[contributes.commands]]\nid = \"insert\"\ntitle = \"Insert marker {i}\"\n\
+                 action = {{ insert_text = \"MARK{i}\" }}\n"
+            ),
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let before = memory_json("process baseline (before Ide)");
+    let mut ide = new_ide(&config, None);
+    ide.open_workspace(&root).map_err(|e| e.to_string())?;
+    std::thread::sleep(Duration::from_millis(500));
+    let after = memory_json("session with an empty folder");
+    let synthetic =
+        |e: &&ide_core::extensions::ExtensionRecord| e.id.starts_with("perf.synthetic-");
+    let records = ide.extensions().records();
+    let installed = records
+        .iter()
+        .filter(synthetic)
+        .filter(|e| e.is_enabled())
+        .count();
+    let active = records
+        .iter()
+        .filter(synthetic)
+        .filter(|e| e.is_active())
+        .count();
+    println!(
+        "{}",
+        json!({"extensions": count, "installed": installed, "active": active, "memory": [before, after]})
+    );
+    drop(ide);
     Ok(())
 }

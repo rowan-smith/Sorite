@@ -7,9 +7,13 @@
 //! draw.
 
 use std::ops::{ControlFlow, Range};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use ide_language_api::embedded::{
+    self, EmbeddedLimits, EmbeddedRegion, LiteralCodec, Provenance, RegionSource, SegmentKind,
+    SourceMap, Target,
+};
 use ide_text::{AppliedChange, ByteTextPosition, Rope};
 use tree_sitter::{
     InputEdit, Language, Node, ParseOptions, Parser, Point, Query, QueryCursor, StreamingIterator,
@@ -39,16 +43,33 @@ pub enum GrammarId {
     JavaScript,
     CSharp,
     Python,
+    Java,
+    C,
+    Cpp,
+    /// JSON and JSON with comments (one grammar; comments are flagged by
+    /// the format checks for strict JSON).
+    Json,
+    Yaml,
+    Toml,
+    /// Markdown block structure (headings, lists, fences, quotes).
+    Markdown,
 }
 
 impl GrammarId {
-    pub const ALL: [GrammarId; 6] = [
+    pub const ALL: [GrammarId; 13] = [
         GrammarId::Rust,
         GrammarId::TypeScript,
         GrammarId::Tsx,
         GrammarId::JavaScript,
         GrammarId::CSharp,
         GrammarId::Python,
+        GrammarId::Java,
+        GrammarId::C,
+        GrammarId::Cpp,
+        GrammarId::Json,
+        GrammarId::Yaml,
+        GrammarId::Toml,
+        GrammarId::Markdown,
     ];
 
     /// Parse a grammar reference used in extension manifests.
@@ -60,6 +81,13 @@ impl GrammarId {
             "javascript" => Some(GrammarId::JavaScript),
             "c_sharp" => Some(GrammarId::CSharp),
             "python" => Some(GrammarId::Python),
+            "java" => Some(GrammarId::Java),
+            "c" => Some(GrammarId::C),
+            "cpp" => Some(GrammarId::Cpp),
+            "json" => Some(GrammarId::Json),
+            "yaml" => Some(GrammarId::Yaml),
+            "toml" => Some(GrammarId::Toml),
+            "markdown" => Some(GrammarId::Markdown),
             _ => None,
         }
     }
@@ -72,6 +100,13 @@ impl GrammarId {
             GrammarId::JavaScript => "javascript",
             GrammarId::CSharp => "c_sharp",
             GrammarId::Python => "python",
+            GrammarId::Java => "java",
+            GrammarId::C => "c",
+            GrammarId::Cpp => "cpp",
+            GrammarId::Json => "json",
+            GrammarId::Yaml => "yaml",
+            GrammarId::Toml => "toml",
+            GrammarId::Markdown => "markdown",
         }
     }
 
@@ -93,6 +128,17 @@ impl GrammarId {
                 "mod_item",
             ],
             GrammarId::Python => &["function_definition", "class_definition"],
+            GrammarId::Java => &[
+                "method_declaration",
+                "constructor_declaration",
+                "compact_constructor_declaration",
+                "lambda_expression",
+                "class_declaration",
+                "record_declaration",
+                "interface_declaration",
+                "enum_declaration",
+                "annotation_type_declaration",
+            ],
             GrammarId::CSharp => &[
                 "method_declaration",
                 "constructor_declaration",
@@ -103,6 +149,16 @@ impl GrammarId {
                 "record_declaration",
                 "interface_declaration",
             ],
+            GrammarId::C => &["function_definition", "struct_specifier", "enum_specifier"],
+            GrammarId::Cpp => &[
+                "function_definition",
+                "lambda_expression",
+                "class_specifier",
+                "struct_specifier",
+                "enum_specifier",
+                "namespace_definition",
+                "template_declaration",
+            ],
             GrammarId::TypeScript | GrammarId::Tsx | GrammarId::JavaScript => &[
                 "function_declaration",
                 "generator_function_declaration",
@@ -110,6 +166,8 @@ impl GrammarId {
                 "class_declaration",
                 "interface_declaration",
             ],
+            // Data and documents have no definitions to enclose code.
+            GrammarId::Json | GrammarId::Yaml | GrammarId::Toml | GrammarId::Markdown => &[],
         }
     }
 
@@ -120,31 +178,34 @@ impl GrammarId {
                 tree_sitter_rust::HIGHLIGHTS_QUERY.to_owned(),
             ),
             // TypeScript queries extend the JavaScript ones; TypeScript-specific
-            // patterns come first so they take precedence.
+            // patterns come first so they take precedence. The JavaScript
+            // query opens with a catch-all `(identifier) @variable`, moved
+            // to the end as for the grammars below (else function and
+            // constructor names would show as variables).
             GrammarId::TypeScript => (
                 tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-                format!(
+                catch_all_last(&format!(
                     "{}\n{}",
                     tree_sitter_typescript::HIGHLIGHTS_QUERY,
                     tree_sitter_javascript::HIGHLIGHT_QUERY
-                ),
+                )),
             ),
             GrammarId::Tsx => (
                 tree_sitter_typescript::LANGUAGE_TSX.into(),
-                format!(
+                catch_all_last(&format!(
                     "{}\n{}\n{}",
                     tree_sitter_typescript::HIGHLIGHTS_QUERY,
                     tree_sitter_javascript::JSX_HIGHLIGHT_QUERY,
                     tree_sitter_javascript::HIGHLIGHT_QUERY
-                ),
+                )),
             ),
             GrammarId::JavaScript => (
                 tree_sitter_javascript::LANGUAGE.into(),
-                format!(
+                catch_all_last(&format!(
                     "{}\n{}",
                     tree_sitter_javascript::JSX_HIGHLIGHT_QUERY,
                     tree_sitter_javascript::HIGHLIGHT_QUERY
-                ),
+                )),
             ),
             // These queries open with a catch-all `(identifier) @variable`
             // for editors where later patterns win; here the first match
@@ -156,6 +217,39 @@ impl GrammarId {
             GrammarId::Python => (
                 tree_sitter_python::LANGUAGE.into(),
                 catch_all_last(tree_sitter_python::HIGHLIGHTS_QUERY),
+            ),
+            GrammarId::Java => (
+                tree_sitter_java::LANGUAGE.into(),
+                catch_all_last(tree_sitter_java::HIGHLIGHTS_QUERY),
+            ),
+            GrammarId::C => (
+                tree_sitter_c::LANGUAGE.into(),
+                catch_all_last(tree_sitter_c::HIGHLIGHT_QUERY),
+            ),
+            // The C++ query extends the C one; C++ patterns first.
+            GrammarId::Cpp => (
+                tree_sitter_cpp::LANGUAGE.into(),
+                catch_all_last(&format!(
+                    "{}\n{}",
+                    tree_sitter_cpp::HIGHLIGHT_QUERY,
+                    tree_sitter_c::HIGHLIGHT_QUERY
+                )),
+            ),
+            GrammarId::Json => (
+                tree_sitter_json::LANGUAGE.into(),
+                tree_sitter_json::HIGHLIGHTS_QUERY.to_owned(),
+            ),
+            GrammarId::Yaml => (
+                tree_sitter_yaml::LANGUAGE.into(),
+                tree_sitter_yaml::HIGHLIGHTS_QUERY.to_owned(),
+            ),
+            GrammarId::Toml => (
+                tree_sitter_toml_ng::LANGUAGE.into(),
+                tree_sitter_toml_ng::HIGHLIGHTS_QUERY.to_owned(),
+            ),
+            GrammarId::Markdown => (
+                tree_sitter_md::LANGUAGE.into(),
+                tree_sitter_md::HIGHLIGHT_QUERY_BLOCK.to_owned(),
             ),
         }
     }
@@ -278,6 +372,12 @@ impl HighlightClass {
             n if n.starts_with("operator") => HighlightClass::Operator,
             n if n.starts_with("property") || n.starts_with("field") => HighlightClass::Property,
             n if n.starts_with("punctuation") => HighlightClass::Punctuation,
+            // JSON keys, and Markdown headings, code, links and labels.
+            n if n.starts_with("string.special.key") => HighlightClass::Property,
+            n if n.starts_with("text.title") => HighlightClass::Keyword,
+            n if n.starts_with("text.literal") => HighlightClass::String,
+            n if n.starts_with("text.uri") => HighlightClass::Constant,
+            n if n.starts_with("text.reference") => HighlightClass::Label,
             n if n.starts_with("string.escape") || n.starts_with("escape") => {
                 HighlightClass::Escape
             }
@@ -335,27 +435,31 @@ type GrammarSlot = OnceLock<Result<CompiledGrammar, String>>;
 static GRAMMARS: [GrammarSlot; GrammarId::ALL.len()] =
     [const { OnceLock::new() }; GrammarId::ALL.len()];
 
+fn compile(language: Language, source: &str) -> Result<CompiledGrammar, String> {
+    let mut probe = Parser::new();
+    probe
+        .set_language(&language)
+        .map_err(|err| format!("incompatible: {err}"))?;
+    let query = Query::new(&language, source).map_err(|err| format!("query: {err}"))?;
+    let classes = query
+        .capture_names()
+        .iter()
+        .map(|name| HighlightClass::from_capture_name(name))
+        .collect();
+    Ok(CompiledGrammar {
+        language,
+        query,
+        classes,
+    })
+}
+
 /// Compile a grammar's highlight query on first use and cache it for the
 /// lifetime of the process. Grammars that are never used cost nothing.
 fn compiled(id: GrammarId) -> Result<&'static CompiledGrammar, SyntaxError> {
     let slot = &GRAMMARS[id as usize];
     let result = slot.get_or_init(|| {
         let (language, source) = id.load();
-        let mut probe = Parser::new();
-        probe
-            .set_language(&language)
-            .map_err(|err| format!("incompatible: {err}"))?;
-        let query = Query::new(&language, &source).map_err(|err| format!("query: {err}"))?;
-        let classes = query
-            .capture_names()
-            .iter()
-            .map(|name| HighlightClass::from_capture_name(name))
-            .collect();
-        Ok(CompiledGrammar {
-            language,
-            query,
-            classes,
-        })
+        compile(language, &source)
     });
     result.as_ref().map_err(|message| {
         if let Some(rest) = message.strip_prefix("incompatible: ") {
@@ -419,6 +523,9 @@ pub struct SyntaxTree {
     tree: Option<Tree>,
     last_parse: Option<Duration>,
     stale: bool,
+    /// Highlights of embedded snippets (Markdown fences, inline runs and
+    /// front matter), keyed by grammar and text hash.
+    injections: Mutex<InjectionCache>,
 }
 
 impl std::fmt::Debug for SyntaxTree {
@@ -455,6 +562,7 @@ impl SyntaxTree {
             tree: None,
             last_parse: None,
             stale: false,
+            injections: Mutex::default(),
         })
     }
 
@@ -567,6 +675,23 @@ impl SyntaxTree {
 
     /// Classified, non-overlapping spans intersecting `byte_range`.
     pub fn highlights(&self, rope: &Rope, byte_range: Range<usize>) -> Vec<HighlightSpan> {
+        self.highlights_with_regions(rope, byte_range, &[])
+    }
+
+    /// [`Self::highlights`], with annotated embedded regions (ADR 0096)
+    /// highlighted in their own language where it has a built-in grammar.
+    /// Region spans map to the host through each region's source map;
+    /// spans that overlap an interpolation placeholder are left out, so
+    /// host code inside a literal keeps the literal's colour. Regions for
+    /// languages without a grammar (SQL, regex) add nothing: their
+    /// lexical highlighting is Phase 4 work (P4-035). Bounded like
+    /// Markdown's injections and cached by content.
+    pub fn highlights_with_regions(
+        &self,
+        rope: &Rope,
+        byte_range: Range<usize>,
+        regions: &[EmbeddedRegion],
+    ) -> Vec<HighlightSpan> {
         let Some(tree) = &self.tree else {
             return Vec::new();
         };
@@ -591,8 +716,514 @@ impl SyntaxTree {
                 });
             }
         }
+        if self.grammar_id == GrammarId::Markdown {
+            self.markdown_injections(tree, rope, start..end, &mut raw);
+        }
+        let visible: Vec<&EmbeddedRegion> = regions
+            .iter()
+            .filter(|r| r.host.start < end && start < r.host.end)
+            .take(MAX_INJECTIONS)
+            .collect();
+        for region in visible {
+            self.region_spans(region, start..end, &mut raw);
+        }
         flatten(raw)
     }
+
+    /// Spans of one region in its own grammar, mapped to the host and
+    /// clipped to `visible`. Nothing for a language without a grammar,
+    /// a region over the snippet bound, or a span over a placeholder.
+    fn region_spans(
+        &self,
+        region: &EmbeddedRegion,
+        visible: Range<usize>,
+        raw: &mut Vec<HighlightSpan>,
+    ) {
+        // Language ids and fence tags share their spellings (`csharp`).
+        let Some(grammar) = grammar_for_fence(region.target.language.as_str()) else {
+            return;
+        };
+        if region.text.len() > MAX_INJECTION_BYTES {
+            return;
+        }
+        let placeholders: Vec<Range<usize>> = region
+            .map
+            .segments()
+            .iter()
+            .filter(|s| s.kind == SegmentKind::Placeholder)
+            .map(|s| s.virt.clone())
+            .collect();
+        for span in self
+            .injected_spans(Injected::Grammar(grammar), &region.text)
+            .iter()
+        {
+            if placeholders
+                .iter()
+                .any(|p| span.bytes.start < p.end && p.start < span.bytes.end)
+            {
+                continue;
+            }
+            let Some(bytes) = region.map.range_to_host_display(span.bytes.clone()) else {
+                continue;
+            };
+            let bytes = bytes.start.max(visible.start)..bytes.end.min(visible.end);
+            if bytes.start < bytes.end {
+                raw.push(HighlightSpan {
+                    bytes,
+                    class: span.class,
+                });
+            }
+        }
+    }
+
+    /// What Markdown embeds that intersects `visible`, in document order
+    /// and bounded like highlighting: embedded regions (ADR 0096) and the
+    /// runs of Markdown's own inline grammar.
+    fn markdown_pieces(&self, tree: &Tree, rope: &Rope, visible: Range<usize>) -> Vec<Piece> {
+        let mut pieces = Vec::new();
+        let mut stack = vec![tree.root_node()];
+        while let Some(node) = stack.pop() {
+            if node.end_byte() <= visible.start || node.start_byte() >= visible.end {
+                continue;
+            }
+            if pieces.len() >= MAX_INJECTIONS {
+                break;
+            }
+            let found = match node.kind() {
+                // The fence's info string names the language: an annotation.
+                "fenced_code_block" => fence_injection(node, rope)
+                    .map(|(grammar, range)| (Some((grammar, RegionSource::Annotation)), range)),
+                // Front matter: the core's own syntactic rule.
+                "minus_metadata" => inner_lines(node.byte_range(), rope)
+                    .map(|range| (Some((GrammarId::Yaml, RegionSource::Syntactic)), range)),
+                "plus_metadata" => inner_lines(node.byte_range(), rope)
+                    .map(|range| (Some((GrammarId::Toml, RegionSource::Syntactic)), range)),
+                "inline" => Some((None, node.byte_range())),
+                _ => {
+                    let mut cursor = node.walk();
+                    stack.extend(node.children(&mut cursor));
+                    continue;
+                }
+            };
+            let Some((what, range)) = found else {
+                continue;
+            };
+            if range.is_empty() || range.len() > MAX_INJECTION_BYTES {
+                continue;
+            }
+            pieces.push(match what {
+                None => Piece::Inline(range),
+                Some((grammar, source)) => Piece::Region(EmbeddedRegion {
+                    text: rope.byte_slice(range.clone()).chunks().collect(),
+                    map: SourceMap::identity(range.clone()),
+                    literal: range.clone(),
+                    host: range,
+                    target: Target {
+                        language: crate::LanguageId::new(grammar.name()),
+                        dialect: None,
+                    },
+                    provenance: Provenance {
+                        source,
+                        contributor: MARKDOWN_CONTRIBUTOR.into(),
+                        activation: 0,
+                        host_revision: 0,
+                    },
+                    depth: 0,
+                }),
+            });
+        }
+        pieces
+    }
+
+    /// Markdown's embedded regions intersecting `visible` (ADR 0096):
+    /// fenced code whose info string names a known language (an
+    /// annotation) and YAML or TOML front matter (a built-in syntactic
+    /// rule). The text of a region is the host text unchanged. Empty for
+    /// other grammars or before the first parse.
+    pub fn embedded_regions(
+        &self,
+        rope: &Rope,
+        visible: Range<usize>,
+        host_revision: u64,
+    ) -> Vec<EmbeddedRegion> {
+        let Some(tree) = &self.tree else {
+            return Vec::new();
+        };
+        if self.grammar_id != GrammarId::Markdown {
+            return Vec::new();
+        }
+        let regions = self
+            .markdown_pieces(tree, rope, visible)
+            .into_iter()
+            .filter_map(|p| match p {
+                Piece::Region(mut r) => {
+                    r.provenance.host_revision = host_revision;
+                    Some(r)
+                }
+                Piece::Inline(_) => None,
+            })
+            .collect();
+        embedded::select(regions, &HIGHLIGHT_REGION_LIMITS).0
+    }
+
+    /// Regions named by explicit annotations (ADR 0096): a comment holding
+    /// `language=<id>` (and optionally `dialect=<d>`) on the line before a
+    /// string literal, or before it on the same line. The literal is
+    /// decoded by `codec`; one it cannot decode is not a region, and
+    /// `language=none` leaves its literal alone. Bounded by `limits`.
+    pub fn annotated_regions(
+        &self,
+        rope: &Rope,
+        codec: &dyn LiteralCodec,
+        provenance: &Provenance,
+        limits: &EmbeddedLimits,
+    ) -> (Vec<EmbeddedRegion>, embedded::Dropped) {
+        let Some(tree) = &self.tree else {
+            return Default::default();
+        };
+        let kinds = codec.literal_kinds();
+        let host: String = rope.chunks().collect();
+        let root = tree.root_node();
+        // Annotations are rare: find their text first and look at the tree
+        // only around each one, so a file without any costs one scan of
+        // its text.
+        let mut comments: Vec<(usize, Range<usize>, Option<Target>)> = Vec::new();
+        let mut from = 0;
+        let mut candidates = 0usize;
+        while let Some(found) = host[from..].find(ANNOTATION) {
+            let at = from + found;
+            from = at + ANNOTATION.len();
+            candidates += 1;
+            if candidates > MAX_ANNOTATION_CANDIDATES {
+                break;
+            }
+            let Some(mut node) = root.descendant_for_byte_range(at, from) else {
+                continue;
+            };
+            while !node.kind().contains("comment") {
+                match node.parent() {
+                    Some(parent) => node = parent,
+                    None => break,
+                }
+            }
+            let range = node.byte_range();
+            if !node.kind().contains("comment")
+                || range.len() > 512
+                || comments.last().is_some_and(|(_, r, _)| *r == range)
+            {
+                continue;
+            }
+            if let Some(target) = embedded::parse_annotation(&host[range.clone()]) {
+                comments.push((node.end_position().row, range, target));
+            }
+        }
+        if comments.is_empty() {
+            return Default::default();
+        }
+        let mut regions = Vec::new();
+        let mut dropped = embedded::Dropped::default();
+        let mut visited = 0usize;
+        let total = comments.len();
+        // `language=none` annotations among the rest: never regions.
+        let none_total = comments.iter().filter(|(_, _, t)| t.is_none()).count();
+        let mut skipped_none = 0usize;
+        for (n, (row, comment, target)) in comments.into_iter().enumerate() {
+            // Regions are kept in document order, so once the count is
+            // reached the rest are counted, not decoded.
+            if regions.len() == limits.max_regions {
+                dropped.over_limit += (total - n) - (none_total - skipped_none);
+                break;
+            }
+            if target.is_none() {
+                skipped_none += 1;
+            }
+            // The literal starts after the comment, on its line or the next.
+            let end = comment.end;
+            let limit = host[end..]
+                .match_indices('\n')
+                .nth(1)
+                .map_or(host.len(), |(i, _)| end + i);
+            let Some(literal) = first_node_of(root, kinds, end..limit, &mut visited) else {
+                continue;
+            };
+            if visited > MAX_ANNOTATION_NODES {
+                break;
+            }
+            let literal_row = literal.start_position().row;
+            if literal_row != row && literal_row != row + 1 {
+                continue;
+            }
+            let literal = literal.byte_range();
+            let Some(target) = target else {
+                continue;
+            };
+            // Two annotations naming one literal: the first wins.
+            if regions
+                .last()
+                .is_some_and(|r: &EmbeddedRegion| r.literal == literal)
+            {
+                dropped.overlapping += 1;
+                continue;
+            }
+            if literal.len() > limits.max_region_bytes {
+                dropped.over_limit += 1;
+                continue;
+            }
+            let Ok(decoded) = codec.decode(&host, literal.clone(), &embedded::default_placeholder)
+            else {
+                continue;
+            };
+            regions.push(EmbeddedRegion {
+                host: decoded.map.host(),
+                literal: literal.clone(),
+                target,
+                text: decoded.text,
+                map: decoded.map,
+                provenance: Provenance {
+                    source: RegionSource::Annotation,
+                    ..provenance.clone()
+                },
+                depth: 0,
+            });
+        }
+        let (kept, more) = embedded::select(regions, limits);
+        dropped.overlapping += more.overlapping;
+        dropped.over_limit += more.over_limit;
+        (kept, dropped)
+    }
+
+    /// Highlight what Markdown embeds, for the visible range only: regions
+    /// in their own language through their source maps, and inline runs
+    /// (emphasis, code spans, links). Each snippet is parsed on its own,
+    /// bounded by [`MAX_INJECTION_BYTES`], and cached by content.
+    fn markdown_injections(
+        &self,
+        tree: &Tree,
+        rope: &Rope,
+        visible: Range<usize>,
+        raw: &mut Vec<HighlightSpan>,
+    ) {
+        let push = |raw: &mut Vec<HighlightSpan>, bytes: Range<usize>, class| {
+            let bytes = bytes.start.max(visible.start)..bytes.end.min(visible.end);
+            if bytes.start < bytes.end {
+                raw.push(HighlightSpan { bytes, class });
+            }
+        };
+        let mut regions = Vec::new();
+        for piece in self.markdown_pieces(tree, rope, visible.clone()) {
+            match piece {
+                Piece::Inline(range) => {
+                    let text: String = rope.byte_slice(range.clone()).chunks().collect();
+                    for span in self.injected_spans(Injected::Inline, &text).iter() {
+                        let bytes = span.bytes.start + range.start..span.bytes.end + range.start;
+                        push(raw, bytes, span.class);
+                    }
+                }
+                Piece::Region(region) => regions.push(region),
+            }
+        }
+        let (regions, _) = embedded::select(regions, &HIGHLIGHT_REGION_LIMITS);
+        for region in regions {
+            self.region_spans(&region, visible.clone(), raw);
+        }
+    }
+
+    fn injected_spans(&self, what: Injected, text: &str) -> Arc<Vec<HighlightSpan>> {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        what.hash(&mut hasher);
+        text.hash(&mut hasher);
+        let key = hasher.finish();
+        let mut cache = self.injections.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(found) = cache.get(key) {
+            return found;
+        }
+        let grammar = match what {
+            Injected::Grammar(id) => compiled(id).ok(),
+            Injected::Inline => inline_grammar(),
+        };
+        let spans = Arc::new(grammar.map_or_else(Vec::new, |g| snippet_spans(g, text)));
+        cache.put(key, Arc::clone(&spans));
+        spans
+    }
+}
+
+/// Largest embedded snippet highlighted on its own (bytes).
+pub const MAX_INJECTION_BYTES: usize = 64 * 1024;
+/// Most snippets highlighted for one visible range.
+const MAX_INJECTIONS: usize = 512;
+/// Syntax nodes visited when looking for annotated literals in one
+/// document.
+const MAX_ANNOTATION_NODES: usize = 1_000_000;
+/// The text every annotation holds.
+const ANNOTATION: &str = "language=";
+/// Occurrences of [`ANNOTATION`] looked at in one document.
+const MAX_ANNOTATION_CANDIDATES: usize = 4096;
+
+/// The first node of one of `kinds` starting inside `within`, not
+/// descending into such nodes. Only children overlapping `within` are
+/// visited (found by byte, not by walking every sibling); `visited`
+/// counts them against [`MAX_ANNOTATION_NODES`].
+fn first_node_of<'t>(
+    root: Node<'t>,
+    kinds: &[&str],
+    within: Range<usize>,
+    visited: &mut usize,
+) -> Option<Node<'t>> {
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        *visited += 1;
+        if *visited > MAX_ANNOTATION_NODES {
+            return None;
+        }
+        if kinds.contains(&node.kind()) {
+            if node.start_byte() >= within.start && node.start_byte() < within.end {
+                return Some(node);
+            }
+            continue;
+        }
+        // Children overlapping `within`, pushed last first so the
+        // earliest is looked at first.
+        let mut children = Vec::new();
+        let mut child = node.first_child_for_byte(within.start);
+        while let Some(c) = child {
+            if c.start_byte() >= within.end {
+                break;
+            }
+            *visited += 1;
+            if c.end_byte() > within.start {
+                children.push(c);
+            }
+            child = c.next_sibling();
+        }
+        stack.extend(children.into_iter().rev());
+    }
+    None
+}
+/// The contributor named in the provenance of Markdown's regions.
+pub const MARKDOWN_CONTRIBUTOR: &str = "builtin:markdown";
+/// Region bounds for one visible range (the snippet bounds above).
+const HIGHLIGHT_REGION_LIMITS: EmbeddedLimits = EmbeddedLimits {
+    max_regions: MAX_INJECTIONS,
+    max_region_bytes: MAX_INJECTION_BYTES,
+    max_decoded_bytes: MAX_INJECTIONS * MAX_INJECTION_BYTES,
+    max_depth: 0,
+};
+
+/// One thing Markdown embeds.
+enum Piece {
+    Region(EmbeddedRegion),
+    /// A run of Markdown's inline grammar.
+    Inline(Range<usize>),
+}
+/// Snippet highlights kept per document.
+const INJECTION_CACHE: usize = 256;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Injected {
+    Grammar(GrammarId),
+    Inline,
+}
+
+#[derive(Debug, Default)]
+struct InjectionCache {
+    entries: std::collections::HashMap<u64, (u64, Arc<Vec<HighlightSpan>>)>,
+    tick: u64,
+}
+
+impl InjectionCache {
+    fn get(&mut self, key: u64) -> Option<Arc<Vec<HighlightSpan>>> {
+        self.tick += 1;
+        let tick = self.tick;
+        self.entries.get_mut(&key).map(|(used, spans)| {
+            *used = tick;
+            Arc::clone(spans)
+        })
+    }
+
+    fn put(&mut self, key: u64, spans: Arc<Vec<HighlightSpan>>) {
+        if self.entries.len() >= INJECTION_CACHE {
+            // Drop the least recently used half.
+            let mut ticks: Vec<u64> = self.entries.values().map(|(t, _)| *t).collect();
+            ticks.sort_unstable();
+            let cut = ticks[ticks.len() / 2];
+            self.entries.retain(|_, (t, _)| *t > cut);
+        }
+        self.entries.insert(key, (self.tick, spans));
+    }
+}
+
+/// The language and content range of a fenced code block, when the fence
+/// names a known language other than Markdown.
+fn fence_injection(node: Node, rope: &Rope) -> Option<(GrammarId, Range<usize>)> {
+    let mut cursor = node.walk();
+    let mut grammar = None;
+    let mut content = None;
+    for child in node.children(&mut cursor) {
+        match child.kind() {
+            "info_string" => {
+                let mut inner = child.walk();
+                for part in child.children(&mut inner) {
+                    if part.kind() == "language" {
+                        let tag: String = rope.byte_slice(part.byte_range()).chunks().collect();
+                        grammar = grammar_for_fence(&tag).filter(|g| *g != GrammarId::Markdown);
+                    }
+                }
+            }
+            "code_fence_content" => content = Some(child.byte_range()),
+            _ => {}
+        }
+    }
+    Some((grammar?, content?))
+}
+
+/// The lines between a front-matter block's first and last line.
+fn inner_lines(range: Range<usize>, rope: &Rope) -> Option<Range<usize>> {
+    let text: String = rope.byte_slice(range.clone()).chunks().collect();
+    let first = text.find('\n')? + 1;
+    let body = text[first..].trim_end_matches(['\n', '\r']);
+    let last = body.rfind('\n').map_or(0, |i| i + 1);
+    Some(range.start + first..range.start + first + last)
+}
+
+static INLINE: OnceLock<Result<CompiledGrammar, String>> = OnceLock::new();
+
+/// Markdown's inline grammar (emphasis, code spans, links), which
+/// Tree-sitter keeps separate from the block grammar.
+fn inline_grammar() -> Option<&'static CompiledGrammar> {
+    INLINE
+        .get_or_init(|| {
+            compile(
+                tree_sitter_md::INLINE_LANGUAGE.into(),
+                tree_sitter_md::HIGHLIGHT_QUERY_INLINE,
+            )
+        })
+        .as_ref()
+        .ok()
+}
+
+/// Highlight a whole snippet with a one-off parse.
+fn snippet_spans(grammar: &CompiledGrammar, text: &str) -> Vec<HighlightSpan> {
+    let mut parser = Parser::new();
+    if parser.set_language(&grammar.language).is_err() {
+        return Vec::new();
+    }
+    let Some(tree) = parser.parse(text, None) else {
+        return Vec::new();
+    };
+    let mut cursor = QueryCursor::new();
+    let mut raw = Vec::new();
+    let mut captures = cursor.captures(&grammar.query, tree.root_node(), text.as_bytes());
+    while let Some((query_match, capture_index)) = captures.next() {
+        let capture = query_match.captures()[*capture_index];
+        if let Some(class) = grammar.classes[capture.index as usize] {
+            raw.push(HighlightSpan {
+                bytes: capture.node.byte_range(),
+                class,
+            });
+        }
+    }
+    flatten(raw)
 }
 
 /// Resolve nested and duplicate captures into non-overlapping spans: inner
@@ -761,6 +1392,103 @@ mod tests {
     }
 
     #[test]
+    fn highlights_java() {
+        let doc = Document::from_text(
+            "package shop;\n\n@Deprecated\npublic class Main {\n    // n\n    static int total(String s) { return s.length() + 42; }\n}\n",
+        );
+        let mut tree = SyntaxTree::new(GrammarId::Java).unwrap();
+        tree.parse(doc.rope());
+        assert_eq!(
+            classes_for(&tree, &doc, "class"),
+            vec![HighlightClass::Keyword]
+        );
+        assert_eq!(classes_for(&tree, &doc, "Main"), vec![HighlightClass::Type]);
+        assert_eq!(
+            classes_for(&tree, &doc, "total"),
+            vec![HighlightClass::Function]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "String"),
+            vec![HighlightClass::Type]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "Deprecated"),
+            vec![HighlightClass::Attribute]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "// n"),
+            vec![HighlightClass::Comment]
+        );
+        assert_eq!(classes_for(&tree, &doc, "42"), vec![HighlightClass::Number]);
+    }
+
+    #[test]
+    fn highlights_c_and_cpp() {
+        let doc = Document::from_text(
+            "#include <stdio.h>\n// n\nstatic int total(int n) { return n + 42; }\n",
+        );
+        let mut tree = SyntaxTree::new(GrammarId::C).unwrap();
+        tree.parse(doc.rope());
+        assert_eq!(
+            classes_for(&tree, &doc, "#include"),
+            vec![HighlightClass::Keyword]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "total"),
+            vec![HighlightClass::Function]
+        );
+        assert_eq!(classes_for(&tree, &doc, "int"), vec![HighlightClass::Type]);
+        assert_eq!(classes_for(&tree, &doc, "42"), vec![HighlightClass::Number]);
+        let doc = Document::from_text(
+            "namespace shop {\ntemplate <typename T> class Cart { public: T total() const; };\n}\n",
+        );
+        let mut tree = SyntaxTree::new(GrammarId::Cpp).unwrap();
+        tree.parse(doc.rope());
+        for keyword in ["namespace", "template", "class", "public"] {
+            assert_eq!(
+                classes_for(&tree, &doc, keyword),
+                vec![HighlightClass::Keyword],
+                "{keyword}"
+            );
+        }
+        assert_eq!(classes_for(&tree, &doc, "Cart"), vec![HighlightClass::Type]);
+    }
+
+    #[test]
+    fn highlights_javascript_jsx_and_tsx() {
+        let doc = Document::from_text(
+            "// n\nexport function total(items) {\n  return <List items={items} />;\n}\n",
+        );
+        let mut tree = SyntaxTree::new(GrammarId::JavaScript).unwrap();
+        tree.parse(doc.rope());
+        assert_eq!(
+            classes_for(&tree, &doc, "function"),
+            vec![HighlightClass::Keyword]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "total"),
+            vec![HighlightClass::Function]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "// n"),
+            vec![HighlightClass::Comment]
+        );
+        let doc = Document::from_text(
+            "interface Props { n: number }\nexport const App = (p: Props) => <p>{p.n}</p>;\n",
+        );
+        let mut tree = SyntaxTree::new(GrammarId::Tsx).unwrap();
+        tree.parse(doc.rope());
+        assert_eq!(
+            classes_for(&tree, &doc, "interface"),
+            vec![HighlightClass::Keyword]
+        );
+        assert_eq!(
+            classes_for(&tree, &doc, "Props"),
+            vec![HighlightClass::Type]
+        );
+    }
+
+    #[test]
     fn highlights_typescript() {
         let doc = Document::from_text("interface Point { x: number }\nconst p = 42;\n");
         let mut tree = SyntaxTree::new(GrammarId::TypeScript).unwrap();
@@ -774,6 +1502,74 @@ mod tests {
             classes_for(&tree, &doc, "Point"),
             vec![HighlightClass::Type]
         );
+    }
+
+    #[test]
+    fn highlights_supporting_formats() {
+        let cases: [(GrammarId, &str, &str, HighlightClass); 6] = [
+            (
+                GrammarId::Json,
+                "{\"name\": 42}",
+                "42",
+                HighlightClass::Number,
+            ),
+            (
+                GrammarId::Json,
+                "{\"name\": \"v\"}",
+                "\"v\"",
+                HighlightClass::String,
+            ),
+            (
+                GrammarId::Yaml,
+                "key: 42 # c\n",
+                "# c",
+                HighlightClass::Comment,
+            ),
+            (
+                GrammarId::Toml,
+                "[package]\nname = \"x\"\n",
+                "\"x\"",
+                HighlightClass::String,
+            ),
+            (
+                GrammarId::Toml,
+                "# c\nv = 1\n",
+                "# c",
+                HighlightClass::Comment,
+            ),
+            (
+                GrammarId::Markdown,
+                "# Title\n\ntext\n",
+                "Title",
+                HighlightClass::Keyword,
+            ),
+        ];
+        for (grammar, source, needle, class) in cases {
+            let doc = Document::from_text(source);
+            let mut tree = SyntaxTree::new(grammar).unwrap();
+            tree.parse(doc.rope());
+            let found = classes_for(&tree, &doc, needle);
+            assert!(found.contains(&class), "{grammar:?} {needle}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn markdown_highlights_embedded_code_inline_runs_and_front_matter() {
+        let source = "---\ntitle: x # note\n---\n\n# Head\n\nSee `span` and [link](a.md).\n\n```rust\nfn main() {}\n```\n\n```cobol\nMOVE A\n```\n";
+        let doc = Document::from_text(source);
+        let mut tree = SyntaxTree::new(GrammarId::Markdown).unwrap();
+        tree.parse(doc.rope());
+        assert!(classes_for(&tree, &doc, "fn").contains(&HighlightClass::Keyword));
+        assert!(classes_for(&tree, &doc, "span`").contains(&HighlightClass::String));
+        assert!(classes_for(&tree, &doc, "a.md").contains(&HighlightClass::Constant));
+        assert!(classes_for(&tree, &doc, "# note").contains(&HighlightClass::Comment));
+        assert!(!classes_for(&tree, &doc, "MOVE").contains(&HighlightClass::Keyword));
+        // Only the requested range, and the same answer from the cache.
+        let all = 0..doc.len_bytes();
+        let first = tree.highlights(doc.rope(), all.clone());
+        assert_eq!(first, tree.highlights(doc.rope(), all));
+        let part = tree.highlights(doc.rope(), 0..10);
+        assert!(part.iter().all(|s| s.bytes.end <= 10));
     }
 
     #[test]
@@ -909,10 +1705,17 @@ pub fn grammar_for_fence(tag: &str) -> Option<GrammarId> {
     match tag.trim().to_ascii_lowercase().as_str() {
         "rust" | "rs" => Some(GrammarId::Rust),
         "python" | "py" => Some(GrammarId::Python),
+        "java" => Some(GrammarId::Java),
+        "c" | "h" => Some(GrammarId::C),
+        "cpp" | "c++" | "cxx" | "cc" | "hpp" => Some(GrammarId::Cpp),
         "csharp" | "cs" | "c#" | "c_sharp" => Some(GrammarId::CSharp),
         "typescript" | "ts" => Some(GrammarId::TypeScript),
         "tsx" => Some(GrammarId::Tsx),
         "javascript" | "js" | "jsx" => Some(GrammarId::JavaScript),
+        "json" | "jsonc" => Some(GrammarId::Json),
+        "yaml" | "yml" => Some(GrammarId::Yaml),
+        "toml" => Some(GrammarId::Toml),
+        "markdown" | "md" => Some(GrammarId::Markdown),
         _ => None,
     }
 }

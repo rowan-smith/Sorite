@@ -9,8 +9,9 @@ import selection as ci
 
 WS = ci.load_workspace()
 EVERY = sorted(WS)
-TEXT_DEPENDANTS = ["axiom-desktop", "axiom-perf", "ide-core", "ide-languages", "ide-text"]
-AI_DEPENDANTS = ["axiom-desktop", "axiom-perf", "ide-ai", "ide-core"]
+# Plans also include the packages whose tests scan every crate.
+TEXT_DEPENDANTS = ["ide-core", "ide-languages", "ide-schemas", "ide-text", "ide-toolchains", "ide-workbench", "sorite-desktop", "sorite-perf"]
+AI_DEPENDANTS = ["ide-ai", "ide-core", "ide-toolchains", "ide-workbench", "sorite-desktop", "sorite-perf"]
 
 
 def plan(event, changed, **kw):
@@ -23,6 +24,12 @@ class Events(unittest.TestCase):
         self.assertEqual(p["tier"], "fast")
         self.assertEqual(p["packages"].split(), TEXT_DEPENDANTS)
         self.assertFalse(p["desktop_smoke"] or p["other_os"] or p["dependencies"])
+
+    def test_repository_scans_run_with_any_rust_change(self):
+        p = plan("push", ["crates/ide-contracts/src/lib.rs"], ref="refs/heads/feature")
+        self.assertIn("ide-toolchains", p["packages"].split())
+        p = plan("push", ["docs/docs/index.md"], ref="refs/heads/feature")
+        self.assertEqual(p["packages"], "")
 
     def test_draft_pull_request_relies_on_branch_push(self):
         p = plan("pull_request", ["crates/ide-text/src/lib.rs"], draft=True)
@@ -49,7 +56,7 @@ class Events(unittest.TestCase):
     def test_main_push_is_affected_smoke(self):
         p = plan("push", ["apps/desktop/src/app.rs"], ref="refs/heads/main")
         self.assertEqual(p["tier"], "main")
-        self.assertEqual(p["packages"], "axiom-desktop")
+        self.assertEqual(p["packages"], "ide-toolchains sorite-desktop")
         self.assertTrue(p["desktop_smoke"])
         self.assertFalse(p["other_os"])
         self.assertFalse(plan("push", ["docs/a.md"], ref="refs/heads/main")["docs"], "docs.yml publishes main")
@@ -99,6 +106,11 @@ class Impact(unittest.TestCase):
         self.assertFalse(p["rust"])
         self.assertTrue(p["docs"])
 
+    def test_docs_tooling_builds_docs_and_no_rust(self):
+        p = plan("push", ["tools/docs/language_matrix.py"], ref="refs/heads/x")
+        self.assertFalse(p["rust"])
+        self.assertTrue(p["docs"])
+
     def test_inert_files_select_nothing(self):
         p = plan("push", ["README.md", "next-impl/007-x.md", ".skills/a/SKILL.md"], ref="refs/heads/x")
         self.assertFalse(p["rust"] or p["docs"] or p["dependencies"])
@@ -109,6 +121,23 @@ class Impact(unittest.TestCase):
         self.assertTrue(p["web"])
         self.assertFalse(p["rust"], "the separate workspace does not widen the Rust jobs")
         self.assertFalse(p["dependencies"])
+
+    def test_preview_host_changes_select_its_job(self):
+        p = plan("push", ["apps/preview-host/src/linux.rs"], ref="refs/heads/x")
+        self.assertTrue(p["preview_host"])
+        self.assertFalse(p["rust"], "a separate package does not widen the Rust jobs")
+        self.assertFalse(p["web"])
+        self.assertIn("Preview host (Linux)", p["required_jobs"])
+        p = plan("push", ["crates/ide-preview-channel/src/lib.rs"], ref="refs/heads/x")
+        self.assertTrue(p["preview_host"] and p["rust"])
+        p = plan("push", ["apps/desktop-web/vendor/wry/src/lib.rs"], ref="refs/heads/x")
+        self.assertTrue(p["preview_host"] and p["web"], "the patched Wry is shared")
+        self.assertFalse(plan("push", ["crates/ide-text/src/lib.rs"], ref="refs/heads/x")["preview_host"])
+
+    def test_shared_structure_vectors_select_the_candidate_and_their_crate(self):
+        p = plan("push", ["crates/ide-workbench/tests/data/structure-vectors.json"], ref="refs/heads/x")
+        self.assertTrue(p["web"])
+        self.assertIn("ide-workbench", p["packages"])
 
     def test_core_change_revalidates_web_candidate(self):
         self.assertTrue(plan("push", ["crates/ide-text/src/lib.rs"], ref="refs/heads/x")["web"])
@@ -124,9 +153,44 @@ class Impact(unittest.TestCase):
 
     def test_transitive_dependants(self):
         self.assertEqual(sorted(ci.dependants(WS, {"ide-process"})),
-                         ["axiom-desktop", "axiom-perf", "ide-core", "ide-debug", "ide-languages",
-                          "ide-process", "ide-terminal"])
-        self.assertEqual(sorted(ci.dependants(WS, {"axiom-perf"})), ["axiom-perf"])
+                         ["ide-ai", "ide-core", "ide-debug", "ide-http", "ide-lang-cpp", "ide-lang-dotnet",
+                          "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-rust", "ide-languages", "ide-process",
+                          "ide-schemas", "ide-terminal", "ide-toolchains", "ide-vcs", "ide-vcs-git", "ide-workbench", "sorite-desktop", "sorite-perf"])
+        self.assertEqual(sorted(ci.dependants(WS, {"sorite-perf"})), ["sorite-perf"])
+        # The shared contract crate is a leaf under most of the workspace.
+        self.assertEqual(sorted(ci.dependants(WS, {"ide-contracts"})),
+                         ["ide-ai", "ide-artifacts", "ide-artifacts-native", "ide-contracts", "ide-core", "ide-debug",
+                          "ide-editor-decorations", "ide-extensions", "ide-hosting", "ide-hosting-github", "ide-hosting-gitlab", "ide-http", "ide-lang-cpp", "ide-lang-dotnet", "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-regex", "ide-lang-rust", "ide-lang-sql",
+                          "ide-language-api", "ide-languages", "ide-process", "ide-schemas", "ide-terminal",
+                          "ide-toolchains", "ide-vcs", "ide-vcs-git", "ide-workbench", "sorite-desktop", "sorite-perf"])
+        # The language provider contract sits under the language registry.
+        self.assertEqual(sorted(ci.dependants(WS, {"ide-language-api"})),
+                         ["ide-core", "ide-lang-cpp", "ide-lang-dotnet",
+                          "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-regex", "ide-lang-rust", "ide-lang-sql",
+                          "ide-language-api", "ide-languages", "ide-schemas", "ide-workbench", "sorite-desktop", "sorite-perf"])
+        # The artifact contract sits under the .NET, Java, JavaScript, Python and
+        # SQL modules (their inspectors and listings), the native inspector, the
+        # registry and the core.
+        self.assertEqual(sorted(ci.dependants(WS, {"ide-artifacts"})),
+                         ["ide-artifacts", "ide-artifacts-native", "ide-core",
+                          "ide-lang-dotnet", "ide-lang-java", "ide-lang-javascript", "ide-lang-python",
+                          "ide-lang-sql", "ide-languages", "ide-schemas", "ide-workbench", "sorite-desktop", "sorite-perf"])
+        # The native inspector sits under the core only.
+        self.assertEqual(sorted(ci.dependants(WS, {"ide-artifacts-native"})),
+                         ["ide-artifacts-native", "ide-core", "ide-workbench", "sorite-desktop", "sorite-perf"])
+        # An ecosystem crate affects only the registry and what sits above it.
+        self.assertEqual(sorted(ci.dependants(WS, {"ide-lang-rust"})),
+                         ["ide-core", "ide-lang-rust",
+                          "ide-languages", "ide-schemas", "ide-workbench", "sorite-desktop", "sorite-perf"])
+        # The native editor view depends on no core crate (ADR 0044): a change
+        # to it tests itself, the toolkit-free workbench model and the egui
+        # application that hosts it (NF-003).
+        self.assertEqual(sorted(ci.dependants(WS, {"ide-editor-view"})),
+                         ["ide-editor-view", "ide-workbench", "sorite-desktop"])
+        self.assertFalse(plan("push", ["crates/ide-editor-view/src/view.rs"], ref="refs/heads/x")["web"],
+                         "the WebView build does not use the native editor view")
+        self.assertTrue(plan("push", ["crates/ide-contracts/src/lib.rs"], ref="refs/heads/x")["web"],
+                        "ide-core depends on ide-contracts")
 
     def test_dev_dependencies_count(self):
         with tempfile.TemporaryDirectory() as d:
@@ -142,6 +206,164 @@ class Impact(unittest.TestCase):
                 (root / name / "Cargo.toml").write_text(f'[package]\nname = "{name}"\n{extra}')
             ws = ci.load_workspace(root)
             self.assertEqual(ci.dependants(ws, {"a"}), {"a", "b"})
+
+
+class Required(unittest.TestCase):
+    """The jobs `CI result` insists on (ADR 0064, UP-002)."""
+
+    def test_rust_changes_lint_on_every_platform_in_every_tier(self):
+        p = plan("push", ["crates/ide-text/src/lib.rs"], ref="refs/heads/feature")
+        self.assertEqual(p["tier"], "fast")
+        self.assertTrue(p["platform_lint"])
+        self.assertFalse(p["other_os"])
+        self.assertEqual(
+            p["required_jobs"],
+            ["Unsafe boundary check", "Rust (Linux)", "Rust (macos-latest)", "Rust (windows-latest)",
+             "WebView candidate (Linux)"],
+        )
+
+    def test_register_lint_tables_and_ci_tooling_select_platform_lints(self):
+        for path in ["unsafe-exceptions.toml", "Cargo.toml", "crates/ide-sys/Cargo.toml",
+                     "tools/ci/unsafe_check.py", ".github/workflows/ci.yml", ".github/CODEOWNERS"]:
+            p = plan("push", [path], ref="refs/heads/x")
+            self.assertTrue(p["platform_lint"], path)
+            self.assertIn("Rust (windows-latest)", p["required_jobs"], path)
+
+    def test_the_boundary_check_is_always_required(self):
+        for changed in (["docs/docs/vision.md"], ["README.md"], []):
+            p = plan("push", changed, ref="refs/heads/x")
+            self.assertEqual(p["required_jobs"][0], "Unsafe boundary check", changed)
+        p = plan("pull_request", ["crates/ide-text/src/lib.rs"], draft=True)
+        self.assertEqual(p["required_jobs"], ["Unsafe boundary check"])
+
+    def test_docs_only_requires_no_rust_job(self):
+        p = plan("push", ["docs/docs/vision.md"], ref="refs/heads/x")
+        self.assertEqual(p["required_jobs"], ["Unsafe boundary check", "Documentation build"])
+
+    def test_extended_requires_every_job_and_leg(self):
+        p = plan("workflow_dispatch", None, requested_tier="extended")
+        for job in ["Rust (Linux)", "Rust (macos-latest)", "Rust (windows-latest)",
+                    "Real toolchains (fuzz)", "Real toolchains (webview-acceptance)",
+                    ".NET SDK 10.0 (opt-in tests)",
+                    ".NET SDK 11.0 (opt-in tests)", "Licences and advisories", "Documentation build",
+                    "WebView candidate (Linux)", "WebView candidate (macos-latest)",
+                    "WebView candidate (windows-latest)", "Preview host (Linux)"]:
+            self.assertIn(job, p["required_jobs"])
+
+    def test_required_names_match_the_workflow(self):
+        import re
+        text = (ci.ROOT / ".github/workflows/ci.yml").read_text()
+        names = re.findall(r"^    name: (.+)$", text, re.M)
+        patterns = [
+            re.compile("^" + "(.+)".join(re.escape(part) for part in re.split(r"\$\{\{ matrix\.\w+ \}\}", n)) + "$")
+            for n in names
+        ]
+        every = ci.required_jobs({k: True for k in ("rust", "other_os", "platform_lint", "real_toolchains",
+                                                     "dependencies", "docs", "web", "preview_host")})
+        for job in every:
+            matched = [p for p in patterns if p.match(job)]
+            self.assertTrue(matched, f"{job!r} is not a job name in ci.yml")
+            leg = matched[0].match(job).groups()
+            for value in leg:
+                self.assertIn(value, text, f"{value!r} is not a matrix value in ci.yml")
+
+    def test_required_jobs_reach_the_github_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            ci.write_outputs({"required_jobs": ["A (b)", "C"]}, str(out))
+            self.assertEqual(out.read_text(), 'required_jobs=["A (b)", "C"]\n')
+
+
+LOCK_BASE = """
+version = 4
+
+[[package]]
+name = "ide-text"
+version = "0.1.0"
+dependencies = ["smol"]
+
+[[package]]
+name = "ide-ai"
+version = "0.1.0"
+dependencies = ["serde"]
+
+[[package]]
+name = "smol"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa"
+
+[[package]]
+name = "serde"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bb"
+"""
+
+
+def reader(files):
+    """A read(path, side) over {(path, side): text}."""
+    return lambda path, side: files.get((path, side))
+
+
+class Narrowing(unittest.TestCase):
+    """Cargo.lock and test-tiers.toml select only what changed when both versions are known."""
+
+    def lock_plan(self, head):
+        files = {("Cargo.lock", "base"): LOCK_BASE, ("Cargo.lock", "head"): head}
+        return ci.plan("push", "refs/heads/x", changed=["Cargo.lock"], packages=WS, read=reader(files))
+
+    def test_lock_bump_selects_the_users_and_their_dependants(self):
+        p = self.lock_plan(LOCK_BASE.replace('version = "1.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "aa"',
+                                             'version = "1.0.1"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "ab"'))
+        # smol moved: ide-text uses it, and everything above ide-text follows.
+        self.assertEqual(p["packages"].split(), TEXT_DEPENDANTS)
+        self.assertTrue(p["dependencies"], "a lock change always audits")
+
+    def test_transitive_lock_change_reaches_the_member(self):
+        head = LOCK_BASE.replace('checksum = "bb"', 'checksum = "bb"\ndependencies = ["itoa"]') + (
+            '\n[[package]]\nname = "itoa"\nversion = "1.0.0"\n'
+            'source = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "cc"\n')
+        self.assertEqual(self.lock_plan(head)["packages"].split(), AI_DEPENDANTS)
+
+    def test_unchanged_graph_selects_no_package(self):
+        p = self.lock_plan(LOCK_BASE + "\n")
+        self.assertEqual(p["packages"], "")
+        self.assertTrue(p["dependencies"])
+
+    def test_lock_without_both_versions_tests_everything(self):
+        for files in ({}, {("Cargo.lock", "head"): LOCK_BASE}, {("Cargo.lock", "base"): LOCK_BASE, ("Cargo.lock", "head"): "not toml ["}):
+            p = ci.plan("push", "refs/heads/x", changed=["Cargo.lock"], packages=WS, read=reader(files))
+            self.assertEqual(p["packages"].split(), EVERY, files)
+
+    def tiers_plan(self, base, head):
+        files = {("tools/ci/test-tiers.toml", "base"): base, ("tools/ci/test-tiers.toml", "head"): head}
+        return ci.plan("push", "refs/heads/x", changed=["tools/ci/test-tiers.toml"], packages=WS, read=reader(files))
+
+    def test_tier_entry_change_selects_that_package(self):
+        p = self.tiers_plan('[fast]\nide-ai = ["a"]\nide-text = ["t"]\n', '[fast]\nide-ai = ["a", "b"]\nide-text = ["t"]\n')
+        self.assertEqual(p["packages"].split(), AI_DEPENDANTS)
+
+    def test_moving_a_target_between_tiers_selects_its_package(self):
+        p = self.tiers_plan('[fast]\nide-ai = ["a", "b"]\n[deep]\n', '[fast]\nide-ai = ["a"]\n[deep]\nide-ai = ["b"]\n')
+        self.assertEqual(p["packages"].split(), AI_DEPENDANTS)
+
+    def test_other_tier_tables_or_unknown_packages_test_everything(self):
+        for base, head in [('[fast]\n', '[fast]\n[slow]\nx = 1\n'), ('[fast]\n', '[fast]\nnot-a-package = ["a"]\n')]:
+            self.assertEqual(self.tiers_plan(base, head)["packages"].split(), EVERY, head)
+
+    def test_ci_tooling_unit_tests_select_no_package(self):
+        p = plan("push", ["tools/ci/test_selection.py", "tools/ci/test_unsafe_check.py"], ref="refs/heads/x")
+        self.assertEqual(p["packages"], "")
+        # The tooling they test still selects everything.
+        self.assertEqual(plan("push", ["tools/ci/unsafe_check.py"], ref="refs/heads/x")["packages"].split(), EVERY)
+
+    def test_git_reader_reads_both_sides(self):
+        read = ci.git_reader("HEAD~1", "HEAD")
+        if read is None:
+            self.skipTest("shallow clone without a parent commit")
+        self.assertIsNotNone(read("Cargo.toml", "head"))
+        self.assertIsNone(read("no/such/file", "head"))
 
 
 class Ranges(unittest.TestCase):
@@ -170,7 +392,7 @@ class Tiers(unittest.TestCase):
             ci.load_tiers(ws)
 
     def test_fast_commands_are_unit_plus_fast_targets(self):
-        cmds = ci.test_commands("fast", ["ide-core", "axiom-desktop"], WS)
+        cmds = ci.test_commands("fast", ["ide-core", "sorite-desktop"], WS)
         tiers = ci.load_tiers(WS)["ide-core"]
         core = next(c for c in cmds if "ide-core" in c)
         self.assertEqual(core[:7], ["cargo", "test", "--locked", "-p", "ide-core", "--lib", "--bins"])
@@ -178,7 +400,7 @@ class Tiers(unittest.TestCase):
         self.assertIn("session", tiers["fast"])
         for deep in tiers["deep"]:
             self.assertNotIn(deep, core)
-        desktop = next(c for c in cmds if "axiom-desktop" in c)
+        desktop = next(c for c in cmds if "sorite-desktop" in c)
         self.assertNotIn("--lib", desktop, "binary-only package")
 
     def test_deep_runs_every_target(self):

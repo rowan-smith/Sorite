@@ -5,18 +5,30 @@
 //! whether a workspace is trusted; callers (the core) make that decision
 //! before asking for a language server.
 
-mod capability;
+pub mod formats;
 mod language;
 pub mod lsp;
-pub mod predict;
 pub mod provider;
+pub mod structured;
 pub mod syntax;
 pub mod syntax_service;
 
-pub use capability::{Capability, CapabilitySet, DocumentCapabilities, ProviderKind};
+pub use ide_language_api::analysis;
+pub use ide_language_api::dependencies;
+pub use ide_language_api::embedded;
+pub use ide_language_api::packages;
+/// The provider contract and its models live in `ide-language-api`
+/// (ADR 0042) and are re-exported here.
+pub use ide_language_api::predict;
+pub use ide_language_api::profiling;
+pub use ide_language_api::project_templates;
+pub use ide_language_api::testing;
+pub use ide_language_api::{Capability, CapabilitySet, DocumentCapabilities, ProviderKind};
 pub use language::{
-    DefinitionSource, LanguageDefinition, LanguageId, LanguageRegistry, PLAIN_TEXT,
-    RegistrationError,
+    DefinitionSource, IconTone, LanguageDefinition, LanguageIcon, LanguageId, LanguageRegistry,
+    PLAIN_TEXT, RegistrationError,
 };
 pub use syntax::{GrammarId, HighlightClass, HighlightSpan, SyntaxEdit, SyntaxError, SyntaxTree};
-pub use syntax_service::{Highlights, SyntaxDoc, SyntaxLimits, SyntaxService, SyntaxUpdate};
+pub use syntax_service::{
+    Highlights, LiteralsSpec, RegionSet, SyntaxDoc, SyntaxLimits, SyntaxService, SyntaxUpdate,
+};
