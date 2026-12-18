@@ -697,7 +697,23 @@ impl AiService {
         operation: Operation,
         paths: Vec<PathBuf>,
     ) -> Result<Prepared, AiError> {
-        let route = self.registry.route(purpose)?;
+        self.prepare_request_to(host, purpose, None, title, request, operation, paths)
+    }
+
+    /// [`prepare_request`](Self::prepare_request) to `chosen`, a configured
+    /// model the person picked, instead of the purpose's route.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_request_to(
+        &self,
+        host: &dyn AiHost,
+        purpose: Purpose,
+        chosen: Option<&crate::registry::Route>,
+        title: &str,
+        request: ModelRequest,
+        operation: Operation,
+        paths: Vec<PathBuf>,
+    ) -> Result<Prepared, AiError> {
+        let route = self.registry.route_to(purpose, chosen)?;
         host.sharing_allowed()
             .map_err(|e| AiError::Denied(e.to_string()))?;
         let scope = host

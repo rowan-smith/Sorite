@@ -83,7 +83,7 @@ fn fixture(folders: &[&str]) -> Fixture {
     fs::write(
         config.join("settings.toml"),
         format!(
-            "[ai]\n[[ai.providers]]\nid = \"local\"\nkind = \"local\"\nbase_url = \"{url}\"\nmodels = [\"m\"]\n\n[ai.providers.model_options.\"m\"]\ntools = true\n\n[ai.routes]\nchat = \"local/m\"\nagent = \"local/m\"\n"
+            "[ai]\n[[ai.providers]]\nid = \"local\"\nkind = \"local\"\nbase_url = \"{url}\"\nmodels = [\"m\", \"n\"]\n\n[ai.providers.model_options.\"m\"]\ntools = true\n\n[ai.providers.model_options.\"n\"]\ntools = true\n\n[ai.routes]\nchat = \"local/m\"\nagent = \"local/m\"\n"
         ),
     )
     .unwrap();
@@ -254,10 +254,7 @@ fn a_conversation_run_gets_a_summary_and_resuming_starts_a_new_run_without_autho
     f.ide
         .conversation_append(&conversation, TurnKind::Answer, "Start with the lexer.")
         .unwrap();
-    let first = f
-        .ide
-        .conversation_run(&conversation, "Do it", true, true)
-        .unwrap();
+    let first = run_with_consent(&mut f, &conversation, "Do it");
     wait(&mut f.ide, "the plan", |ide| {
         state(ide, first).contains("plan") || state(ide, first).contains("Plan")
     });
@@ -295,10 +292,7 @@ fn a_conversation_run_gets_a_summary_and_resuming_starts_a_new_run_without_autho
 
     // Resume: a new run, no agent session (no charter) exists, and the
     // ended run stays ended.
-    let second = f
-        .ide
-        .conversation_run(&conversation, "Continue", true, true)
-        .unwrap();
+    let second = run_with_consent(&mut f, &conversation, "Continue");
     assert_ne!(first, second);
     assert!(f.ide.agent_sessions().is_empty(), "nothing is authorised");
     assert!(!f.ide.ai().agent_slot(first).unwrap().live());
@@ -306,14 +300,117 @@ fn a_conversation_run_gets_a_summary_and_resuming_starts_a_new_run_without_autho
     assert!(tools.context().agent_session().is_none());
 }
 
+/// Run in a conversation, agreeing to its history's destination when
+/// asked (the dialog's path).
+fn run_with_consent(
+    f: &mut Fixture,
+    id: &ide_core::conversation_store::ConversationId,
+    prompt: &str,
+) -> ide_ai::run::RunId {
+    match f.ide.conversation_run(id, prompt, true, true) {
+        Ok(run) => run,
+        Err(StartRefusal::History { destination, .. }) => {
+            f.ide.conversation_allow_history(id, &destination).unwrap();
+            f.ide.conversation_run(id, prompt, true, true).unwrap()
+        }
+        Err(other) => panic!("{other}"),
+    }
+}
+
+/// AW-008 (W14): a conversation's history leaves only to a destination
+/// the person agreed to for it; changing the model asks again, and every
+/// request of a run goes to the conversation's model.
+#[test]
+fn history_goes_only_where_the_person_agreed_and_a_new_model_asks_again() {
+    let mut f = fixture(&["a"]);
+    let id = f.ide.conversation_start("Tidy the parser").unwrap();
+    let asked = |f: &mut Fixture| match f.ide.conversation_run(&id, "Go on", false, true) {
+        Err(StartRefusal::History { destination, turns }) => (destination, turns),
+        other => panic!("expected to be asked, got {other:?}"),
+    };
+    let (destination, turns) = asked(&mut f);
+    assert_eq!(turns, 1);
+    assert!(destination.contains("model m"), "{destination}");
+    assert!(f.requests.lock().unwrap().is_empty(), "nothing left before");
+    assert!(
+        f.ide
+            .conversation_allow_history(&id, "somewhere else")
+            .is_err(),
+        "a stale dialog agrees to nothing"
+    );
+    f.ide.conversation_allow_history(&id, &destination).unwrap();
+    let first = f.ide.conversation_run(&id, "Go on", false, true).unwrap();
+    f.ide.with_ai(|ai, ide| ai.agent_end(ide, first, "enough"));
+    wait(&mut f.ide, "the run to end", |ide| live(ide) == 0);
+
+    // Another model: asked again, and the run uses it.
+    f.ide.conversation_set_model(&id, Some("local/n")).unwrap();
+    let (again, _) = asked(&mut f);
+    assert!(again.contains("model n"), "{again}");
+    let before = f.requests.lock().unwrap().len();
+    f.ide.conversation_allow_history(&id, &again).unwrap();
+    let second = f.ide.conversation_run(&id, "Go on", false, true).unwrap();
+    assert!(
+        f.ide
+            .ai()
+            .agent_slot(second)
+            .unwrap()
+            .agent
+            .run
+            .as_ref()
+            .unwrap()
+            .destination()
+            .contains("model n")
+    );
+    wait(&mut f.ide, "the request", |_| {
+        f.requests.lock().unwrap().len() > before
+    });
+    let body = f.requests.lock().unwrap().last().unwrap().clone();
+    assert!(body.contains("\"model\":\"n\""), "{body}");
+    // A model nobody configured is refused, nothing falls back.
+    assert!(f.ide.conversation_set_model(&id, Some("local/x")).is_err());
+    // Turning AI off forgets every agreement.
+    f.ide.set_ai_enabled(false);
+    f.ide.set_ai_enabled(true);
+    f.ide
+        .activate_ai_workbench(ActivationCause::ConversationTab)
+        .unwrap();
+    let (after, _) = asked(&mut f);
+    assert_eq!(after, again, "asked again after AI was off");
+}
+
+/// AW-008: a new conversation exists from its first send, with that
+/// prompt; when the run cannot start, nothing is kept.
+#[test]
+fn a_new_conversation_starts_with_its_first_run_or_not_at_all() {
+    let mut f = fixture(&["a"]);
+    let (id, run) = f
+        .ide
+        .conversation_new_run("Explain the parser", false, true)
+        .unwrap();
+    let turns = f.ide.conversation_turns(&id, 0, 10).unwrap().turns;
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].text, "Explain the parser");
+    assert_eq!(
+        f.ide.ai().agent_slot(run).unwrap().conversation.as_ref(),
+        Some(&id)
+    );
+    // At the limit of live runs (2 per workspace): refused, not kept.
+    start(&mut f, "another", false).unwrap();
+    let count = f.ide.conversation_list(false, true).len();
+    let refused = f.ide.conversation_new_run("A third", false, true);
+    assert!(
+        matches!(refused, Err(StartRefusal::Limit(_))),
+        "{refused:?}"
+    );
+    assert_eq!(f.ide.conversation_list(false, true).len(), count);
+}
+
 #[test]
 fn live_runs_are_recorded_as_interrupted_at_shutdown_and_when_ai_is_turned_off() {
     let mut f = fixture(&["a"]);
     let conversation = f.ide.conversation_start("Shutdown").unwrap();
-    let run = f
-        .ide
-        .conversation_run(&conversation, "Keep going", false, true)
-        .unwrap();
+    let run = run_with_consent(&mut f, &conversation, "Keep going");
     f.ide.shutdown();
     let turns = f
         .ide
@@ -334,9 +431,7 @@ fn live_runs_are_recorded_as_interrupted_at_shutdown_and_when_ai_is_turned_off()
 
     let mut f = fixture(&["a"]);
     let conversation = f.ide.conversation_start("AI off").unwrap();
-    f.ide
-        .conversation_run(&conversation, "Keep going", false, true)
-        .unwrap();
+    run_with_consent(&mut f, &conversation, "Keep going");
     f.ide.set_ai_enabled(false);
     assert_eq!(live(&f.ide), 0, "AI off ends every run");
     f.ide.set_ai_enabled(true);

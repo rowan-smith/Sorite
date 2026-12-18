@@ -47,7 +47,7 @@ A proposal opens in a review dialog: each file and each edit has its own checkbo
 
 ## Sessions and Agents
 
-While AI is on, the workbench also has a **Sessions** tool window (left) and an **Agents** tool window (right), with the commands **AI: Show Sessions**, **AI: Show Agents** and **AI: New Conversation** in the command palette. They are parts of the [agentic workbench](../architecture/platform/agentic-workbench.md). The Agents window and the full conversation tab are still in progress; for now **New Conversation** opens the AI window above.
+While AI is on, the workbench also has a **Sessions** tool window (left) and an **Agents** tool window (right), with the commands **AI: Show Sessions**, **AI: Show Agents** and **AI: New Conversation** in the command palette. They are parts of the [agentic workbench](../architecture/platform/agentic-workbench.md). The Agents window is still in progress.
 
 - With AI off, none of these exist: no window, command, status item or settings page is registered, so the workbench is the one a build without AI has.
 - Nothing AI-related starts with the workbench. Sessions and Agents start working the first time you open one of them or run one of the commands; a layout that only remembers them does not start anything until they are drawn.
@@ -69,6 +69,27 @@ Sessions lists the conversations of the open workspace, newest first. Each row s
 | Delete | **Delete…** in the menu, or Delete on a focused row; you are asked first |
 
 Export writes Markdown, JSON or redacted Markdown (no folder, repository or model details) to a new file you choose; an existing file is never replaced. The window only reads the store while it is shown, and draws only the rows on screen, so long lists stay fast. Search reads at most a bounded amount of text and says when results are partial.
+
+### Conversation tabs
+
+![A conversation tab: the question, the answers, a link to src/lib.rs, and the message box with Send](/img/docs/guides/ai/conversation-dark.png)
+
+A conversation opens in an editor tab, which splits, moves and closes like any other. **AI: New Conversation** (or **New Conversation** in Sessions) opens an empty one; the conversation is saved when you send its first message.
+
+1. Type what the agent should do in **Message**. To point it at a file, type its path in the field above and press **Reference File**: the file is inserted as `@path` only if it is a file of the open folders that the AI may see (not ignored or secret).
+2. Tick **May propose changes** if the run may propose edits; without it the run only looks.
+3. Press **Send** (or Ctrl+Enter, ⌘+Enter on macOS). Without prices configured, first tick that you accept an unknown cost.
+4. The run's state shows above the transcript. When it waits for you, it says **Waiting for your approval** with **Review Plan…**, **Review Task…** or **Review Proposal**. These open the same dialogs as the AI window; nothing in the transcript can approve anything.
+
+| What | How it works |
+|---|---|
+| Model | **Model** picks one of your configured models for this conversation, or the agent route. Only configured models are offered |
+| History | A message in an existing conversation starts a new run with the last 8 messages (at most 8 KiB) as context. The first time, and again whenever the model or provider changes, Sorite asks before that history is sent (**Send History**). The answer is forgotten when AI is turned off |
+| Links | Files the answers name appear under **Files:**; Ctrl+click on a path in the transcript works for those files only |
+| Long conversations | The newest 64 messages show; **Show earlier messages** reads 64 more, up to 512 |
+| Closing | Closing the tab stops nothing; the run goes on and its outcome is written to the conversation |
+
+Opening or reopening a conversation sends nothing and starts no run. Limits: [conversation tabs](../roadmap/limitations.md#extensions-profiles-ai).
 
 ### Conversation history and privacy
 

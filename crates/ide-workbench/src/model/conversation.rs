@@ -1,0 +1,355 @@
+//! Conversation tabs (AW-008, spec 5.2): what an open conversation shows,
+//! read from the core's conversation store and the AI host's runs.
+//!
+//! A tab reads only when it is drawn and something changed (the
+//! `conversations` or `ai` invalidation). Turns are paged from the store:
+//! the newest [`PAGE`] first, older pages on request, at most
+//! [`MAX_LOADED`] in memory. The transcript is read-only text laid out by
+//! the editor view; nothing in it is a control. Links come from the core,
+//! which only names non-secret files of the open folders (W3). The
+//! newest run linked to the conversation is shown with its state; what it
+//! waits for is approved in first-party dialogs, never in the transcript
+//! (W2). Closing a tab drops this state and nothing else: runs belong to
+//! the AI host.
+
+use std::collections::BTreeMap;
+
+use ide_core::Ide;
+use ide_core::ai::run::RunId;
+use ide_core::conversation_store::{ConversationId, StoredTurn, TurnKind};
+
+use super::ai::{self, AgentView, AnswerLink, Look, MAX_LINKS, MAX_TURN_BYTES, Transcript, cut};
+
+/// Turns read at a time.
+pub const PAGE: usize = 64;
+/// Most turns a tab keeps in memory; older ones are read again on request.
+pub const MAX_LOADED: usize = 512;
+/// Most tabs with state (the tab type allows at most 32 a window).
+pub const MAX_TABS: usize = ide_core::ai_workbench::MAX_CONVERSATION_TABS as usize;
+/// Longest prompt, as the agent's objective allows.
+pub const MAX_PROMPT_CHARS: usize = ide_core::ai::agent::MAX_OBJECTIVE_CHARS;
+
+/// What the person is writing in a conversation (or a new one).
+#[derive(Debug, Clone, Default)]
+pub struct Composer {
+    pub input: String,
+    /// The run may propose changes to files (else it may only look).
+    pub writes: bool,
+    pub accept_unknown_cost: bool,
+    /// A path to reference, resolved by the core before it is inserted.
+    pub reference: String,
+}
+
+impl Composer {
+    /// The prompt to send, if there is one within bounds.
+    pub fn prompt(&self) -> Option<String> {
+        let text = self.input.trim();
+        (!text.is_empty() && text.chars().count() <= MAX_PROMPT_CHARS).then(|| text.to_owned())
+    }
+
+    /// Insert `@path` for a file the core names as a link (a non-secret
+    /// file of an open folder); refuse anything else.
+    pub fn insert_reference(&mut self, ide: &Ide) -> Result<(), String> {
+        let wanted = self.reference.trim();
+        if wanted.is_empty() {
+            return Err("type a path in the folder first".into());
+        }
+        let link = ide
+            .ai_answer_links(wanted)
+            .into_iter()
+            .find_map(|l| match l {
+                ide_core::ai_links::AnswerLink::File { text, .. } if text == wanted => Some(text),
+                _ => None,
+            })
+            .ok_or_else(|| format!("`{wanted}` is not a file the AI may see in this folder"))?;
+        if !self.input.is_empty() && !self.input.ends_with(char::is_whitespace) {
+            self.input.push(' ');
+        }
+        self.input.push('@');
+        self.input.push_str(&link);
+        self.input.push(' ');
+        self.reference.clear();
+        Ok(())
+    }
+}
+
+/// One open conversation.
+#[derive(Debug, Default)]
+pub struct ConversationTab {
+    pub title: String,
+    /// The conversation's model (`provider/model`), or the agent route.
+    pub model: Option<String>,
+    /// Turns in the conversation.
+    pub total: u32,
+    /// Index of the first loaded turn.
+    pub loaded_from: u32,
+    turns: Vec<StoredTurn>,
+    pub transcript: Transcript,
+    pub links: Vec<AnswerLink>,
+    /// The newest run linked to the conversation, and what it shows.
+    pub run: Option<RunId>,
+    pub agent: Option<AgentView>,
+    pub live: bool,
+    pub problem: Option<String>,
+    /// The conversation no longer exists.
+    pub gone: bool,
+    pub composer: Composer,
+    /// Store reads, for tests (nothing is read while nothing changed).
+    pub reads: u64,
+    stale: bool,
+    built: bool,
+}
+
+impl ConversationTab {
+    /// The strip title: the conversation's, marked while a run works.
+    pub fn strip_title(&self) -> String {
+        if self.live {
+            format!("{} (working)", self.title)
+        } else {
+            self.title.clone()
+        }
+    }
+
+    /// Read again if something changed since the last read.
+    pub fn refresh(&mut self, ide: &mut Ide, id: &ConversationId) {
+        if self.built && !self.stale {
+            return;
+        }
+        self.stale = false;
+        self.built = true;
+        self.problem = None;
+        let Some(summary) = ide.conversation(id) else {
+            self.gone = true;
+            self.live = false;
+            return;
+        };
+        self.gone = false;
+        self.title = summary.title;
+        self.model = summary.model;
+        let total = summary.turns;
+        if total < self.total || self.turns.is_empty() {
+            // First read, or turns went away: the newest page.
+            self.turns.clear();
+            self.loaded_from = total.saturating_sub(PAGE as u32);
+            self.read(ide, id, self.loaded_from, total);
+        } else if total > self.total {
+            let end = self.loaded_from + self.turns.len() as u32;
+            self.read(ide, id, end, total);
+        }
+        self.total = total;
+        self.trim();
+        self.follow_run(ide, id);
+        self.build(ide);
+    }
+
+    /// Read the page before the loaded turns.
+    pub fn earlier(&mut self, ide: &mut Ide, id: &ConversationId) {
+        if self.loaded_from == 0 {
+            return;
+        }
+        if self.turns.len() + PAGE > MAX_LOADED {
+            self.problem = Some(format!(
+                "A tab shows at most {MAX_LOADED} messages; export the conversation to read all of it"
+            ));
+            return;
+        }
+        let from = self.loaded_from.saturating_sub(PAGE as u32);
+        let mut older = Vec::new();
+        self.reads += 1;
+        match ide.conversation_turns(id, from, (self.loaded_from - from) as usize) {
+            Ok(page) => older = page.turns,
+            Err(err) => self.problem = Some(err),
+        }
+        older.append(&mut self.turns);
+        self.turns = older;
+        self.loaded_from = from;
+        self.build(ide);
+    }
+
+    fn read(&mut self, ide: &mut Ide, id: &ConversationId, mut from: u32, to: u32) {
+        while from < to {
+            self.reads += 1;
+            let count = ((to - from) as usize).min(256);
+            match ide.conversation_turns(id, from, count) {
+                Ok(page) if !page.turns.is_empty() => {
+                    from += page.turns.len() as u32;
+                    self.turns.extend(page.turns);
+                }
+                Ok(_) => break,
+                Err(err) => {
+                    self.problem = Some(err);
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Keep at most [`MAX_LOADED`] turns, the newest.
+    fn trim(&mut self) {
+        let extra = self.turns.len().saturating_sub(MAX_LOADED);
+        if extra > 0 {
+            self.turns.drain(..extra);
+            self.loaded_from += extra as u32;
+        }
+    }
+
+    fn follow_run(&mut self, ide: &Ide, id: &ConversationId) {
+        let newest = ide
+            .ai()
+            .agent_runs()
+            .filter(|(_, s)| s.conversation.as_ref() == Some(id))
+            .max_by_key(|(run, _)| *run);
+        self.run = newest.map(|(run, _)| run);
+        self.live = newest.is_some_and(|(_, s)| s.live());
+        self.agent = newest.and_then(|(_, s)| s.agent.run.as_ref().map(ai::agent_view));
+    }
+
+    fn build(&mut self, ide: &Ide) {
+        let mut text = Transcript::default();
+        let mut links = Vec::new();
+        if self.loaded_from > 0 {
+            text.push(
+                &format!("{} earlier messages not shown", self.loaded_from),
+                Look::Muted,
+            );
+            text.push("", Look::Plain);
+        }
+        for (i, turn) in self.turns.iter().enumerate() {
+            if i > 0 {
+                text.push("", Look::Plain);
+            }
+            let (who, model) = match turn.kind {
+                TurnKind::Prompt => ("You", false),
+                TurnKind::Answer => ("AI", true),
+                TurnKind::Plan => ("Plan (the model's words)", true),
+                TurnKind::RunSummary => ("Agent run", true),
+                TurnKind::Note => ("Note", false),
+            };
+            text.push(who, Look::Heading);
+            let body = cut(&turn.text, MAX_TURN_BYTES);
+            match turn.kind {
+                TurnKind::Note => text.push(&body, Look::Muted),
+                TurnKind::Prompt => text.push(&body, Look::Plain),
+                _ => text.push_answer(&body),
+            }
+            if model {
+                collect_links(ide, &body, &mut links);
+            }
+        }
+        if let Some(agent) = self.agent.as_ref().filter(|_| self.live) {
+            text.push("", Look::Plain);
+            text.push("Agent run (working)", Look::Heading);
+            for line in 0..agent.log.lines() {
+                text.push(agent.log.line(line), agent.log.look(line));
+            }
+            collect_links(ide, agent.log.text(), &mut links);
+        }
+        let version = u64::from(self.loaded_from)
+            ^ ((self.turns.len() as u64) << 20)
+            ^ (u64::from(self.total) << 40)
+            ^ self
+                .agent
+                .as_ref()
+                .map_or(0, |a| a.log.version().rotate_left(7))
+            ^ u64::from(self.live);
+        self.transcript = text.stamped(self.transcript.version().wrapping_add(1) ^ version);
+        self.links = links;
+    }
+
+    pub fn loaded(&self) -> usize {
+        self.turns.len()
+    }
+}
+
+/// Links the core finds in model text: files of the open folders (not
+/// ignored or secret) and symbols of the current outline. Model text is
+/// never trusted to name anything else.
+fn collect_links(ide: &Ide, text: &str, links: &mut Vec<AnswerLink>) {
+    for link in ide.ai_answer_links(text) {
+        let (label, path, line) = match link {
+            ide_core::ai_links::AnswerLink::File { text, path, line } => {
+                (text, path, line.map(|l| l as usize))
+            }
+            ide_core::ai_links::AnswerLink::Symbol { text, path, line } => {
+                (text, path, Some(line as usize))
+            }
+        };
+        if links.len() >= MAX_LINKS * 4 {
+            return;
+        }
+        if !links.iter().any(|l: &AnswerLink| l.label == label) {
+            links.push(AnswerLink { label, path, line });
+        }
+    }
+}
+
+/// The open tabs' state, by conversation, and the new-conversation draft.
+#[derive(Debug, Default)]
+pub struct ConversationTabs {
+    tabs: BTreeMap<ConversationId, ConversationTab>,
+    pub draft: Composer,
+}
+
+impl ConversationTabs {
+    /// Something the tabs show changed.
+    pub fn stale(&mut self) {
+        for tab in self.tabs.values_mut() {
+            tab.stale = true;
+        }
+    }
+
+    /// The state of `id`'s tab, made when first drawn. Past [`MAX_TABS`]
+    /// the state of another tab is dropped (it is read again when drawn).
+    pub fn tab(&mut self, id: &ConversationId) -> &mut ConversationTab {
+        if !self.tabs.contains_key(id) && self.tabs.len() >= MAX_TABS {
+            let other = self.tabs.keys().next().cloned();
+            if let Some(other) = other {
+                self.tabs.remove(&other);
+            }
+        }
+        self.tabs.entry(id.clone()).or_default()
+    }
+
+    pub fn get(&self, id: &ConversationId) -> Option<&ConversationTab> {
+        self.tabs.get(id)
+    }
+
+    /// The tab closed: forget its state (and only that).
+    pub fn close(&mut self, id: &ConversationId) {
+        self.tabs.remove(id);
+    }
+
+    pub fn len(&self) -> usize {
+        self.tabs.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tabs.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_prompt_is_trimmed_and_bounded() {
+        let mut c = Composer::default();
+        assert_eq!(c.prompt(), None);
+        c.input = "  look at the parser \n".into();
+        assert_eq!(c.prompt().as_deref(), Some("look at the parser"));
+        c.input = "x".repeat(MAX_PROMPT_CHARS + 1);
+        assert_eq!(c.prompt(), None);
+    }
+
+    #[test]
+    fn a_working_run_marks_the_title() {
+        let mut tab = ConversationTab {
+            title: "Parser crash".into(),
+            ..ConversationTab::default()
+        };
+        assert_eq!(tab.strip_title(), "Parser crash");
+        tab.live = true;
+        assert_eq!(tab.strip_title(), "Parser crash (working)");
+    }
+}

@@ -673,6 +673,46 @@ fn ai_sessions(theme: &str) {
     shoot(&mut h, "guides/ai/sessions", theme);
 }
 
+/// A conversation tab with an answer that names a file of the example
+/// (AW-008). Nothing is sent: the turns come from the store.
+fn ai_conversation(theme: &str) {
+    use ide_core::conversation_store::TurnKind;
+    let ws = example(theme, "rust").settings(&format!(
+        "theme = \"builtin.{theme}\"\n[ai]\n[[ai.providers]]\nid = \"local\"\nkind = \"local\"\nbase_url = \"http://127.0.0.1:9\"\nmodels = [\"m\"]\n\n[ai.providers.model_options.\"m\"]\ntools = true\n\n[ai.routes]\nchat = \"local/m\"\nagent = \"local/m\"\n"
+    ));
+    let mut h = launch_trusted(&ws);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("sorite.ai.showSessions", &ctx);
+    frames(&mut h, 2);
+    let id = {
+        let ide = &mut h.state_mut().ide;
+        let id = ide
+            .conversation_start("Why does the VAT test fail?")
+            .unwrap();
+        ide.conversation_append(
+            &id,
+            TurnKind::Answer,
+            "`with_vat` in src/lib.rs multiplies by 12 / 10, so prices get 20% VAT. The test `adds_vat` expects 1200 for 1000, which matches; check that nothing else changed the rate.",
+        )
+        .unwrap();
+        ide.conversation_append(&id, TurnKind::Prompt, "Which tests cover the basket total?")
+            .unwrap();
+        ide.conversation_append(
+            &id,
+            TurnKind::Answer,
+            "`totals_a_basket` in src/lib.rs: two prices, 500 and 250, expecting 900 with VAT.",
+        )
+        .unwrap();
+        id
+    };
+    h.state_mut()
+        .open_contributed_tab(ide_core::ai_workbench::CONVERSATION_TAB, id.as_str())
+        .unwrap();
+    frames(&mut h, 4);
+    h.state_mut().toasts.clear();
+    shoot(&mut h, "guides/ai/conversation", theme);
+}
+
 fn notifications_view(theme: &str) {
     tool_window(theme, "notifications", "guides/notifications/notifications");
 }
@@ -1292,6 +1332,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ),
     ("guides/ai/no-provider", ai_no_provider, DARK),
     ("guides/ai/sessions", ai_sessions, BOTH),
+    ("guides/ai/conversation", ai_conversation, BOTH),
     (
         "guides/notifications/notifications",
         notifications_view,

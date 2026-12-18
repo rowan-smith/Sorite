@@ -242,7 +242,7 @@ impl Transcript {
         self.version
     }
 
-    fn stamped(mut self, version: u64) -> Self {
+    pub fn stamped(mut self, version: u64) -> Self {
         self.version = version;
         self
     }
@@ -653,7 +653,8 @@ impl AiView {
     }
 }
 
-fn agent_view(run: &AgentRun) -> AgentView {
+/// What a run shows: the assistant's Agent tab and a conversation tab.
+pub fn agent_view(run: &AgentRun) -> AgentView {
     let state = run.state();
     let mut log = Transcript::default();
     let waiting = match state {

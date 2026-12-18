@@ -504,14 +504,26 @@ impl Ide {
         writes: bool,
         accept_unknown_cost: bool,
     ) -> Result<ide_ai::run::RunId, StartRefusal> {
-        let history = self
+        let (history, turns) = self
             .conversation_history_excerpt(id)
             .map_err(StartRefusal::Other)?;
+        let model = self.conversation(id).and_then(|c| c.model);
+        if !history.is_empty() {
+            // W14: history leaves only to a destination the person agreed
+            // to for this conversation; a new model or endpoint asks again.
+            let destination = self
+                .with_ai(|ai, ide| ai.agent_destination(ide, model.as_deref()))
+                .map_err(StartRefusal::Other)?;
+            if self.ai().history_consent(id) != Some(destination.as_str()) {
+                return Err(StartRefusal::History { destination, turns });
+            }
+        }
         let start = AgentStart {
             accept_unknown_cost,
             conversation: Some(id.clone()),
             history: (!history.is_empty()).then_some(history),
             writes,
+            model,
             ..AgentStart::new(objective)
         };
         let run = self.with_ai(|ai, ide| ai.agent_start_run(ide, start))?;
@@ -520,8 +532,64 @@ impl Ide {
         Ok(run)
     }
 
-    /// The newest turns of a conversation that fit the resume bounds.
-    fn conversation_history_excerpt(&mut self, id: &ConversationId) -> Result<String, String> {
+    /// Start a new conversation with `prompt` and its first agent run (a
+    /// conversation exists from its first send). Nothing earlier is sent,
+    /// so no history consent is asked. When the run cannot start, the
+    /// conversation is not kept.
+    pub fn conversation_new_run(
+        &mut self,
+        prompt: &str,
+        writes: bool,
+        accept_unknown_cost: bool,
+    ) -> Result<(ConversationId, ide_ai::run::RunId), StartRefusal> {
+        let id = self
+            .conversation_start(prompt)
+            .map_err(StartRefusal::Other)?;
+        let start = AgentStart {
+            accept_unknown_cost,
+            conversation: Some(id.clone()),
+            writes,
+            ..AgentStart::new(prompt)
+        };
+        match self.with_ai(|ai, ide| ai.agent_start_run(ide, start)) {
+            Ok(run) => {
+                let _ = self.conversation_note_run_start(&id);
+                Ok((id, run))
+            }
+            Err(refusal) => {
+                let _ = self.conversation_delete(&id);
+                Err(refusal)
+            }
+        }
+    }
+
+    /// The person agreed, in first-party chrome, that conversation `id`'s
+    /// history may go to `destination` (as [`StartRefusal::History`] named
+    /// it). Refused when the destination changed meanwhile. Kept in memory
+    /// until AI is turned off; it grants no workspace access.
+    pub fn conversation_allow_history(
+        &mut self,
+        id: &ConversationId,
+        destination: &str,
+    ) -> Result<(), String> {
+        let model = self
+            .conversation(id)
+            .ok_or("the conversation does not exist")?
+            .model;
+        let now = self.with_ai(|ai, ide| ai.agent_destination(ide, model.as_deref()))?;
+        if now != destination {
+            return Err("the model or provider changed; look at it again".into());
+        }
+        self.ai_mut().set_history_consent(id, now);
+        Ok(())
+    }
+
+    /// The newest turns of a conversation that fit the resume bounds, and
+    /// how many there are.
+    fn conversation_history_excerpt(
+        &mut self,
+        id: &ConversationId,
+    ) -> Result<(String, usize), String> {
         let total = self
             .conversation(id)
             .ok_or("the conversation does not exist")?
@@ -537,6 +605,6 @@ impl Ide {
             };
             text.push_str(&format!("{who}: {}\n", turn.text.trim()));
         }
-        Ok(text)
+        Ok((text, page.turns.len()))
     }
 }

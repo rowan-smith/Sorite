@@ -74,6 +74,13 @@ enum Dialog {
         id: ide_core::conversation_store::ConversationId,
         title: String,
     },
+    /// Send a conversation's recent messages to a destination the person
+    /// has not agreed to for it yet (AW-008, W14).
+    ConfirmConversationHistory {
+        id: ide_core::conversation_store::ConversationId,
+        destination: String,
+        turns: usize,
+    },
     ConfirmCloseTab {
         group: usize,
         tab: ide_workbench::model::contributed_tabs::ContributedTab,
@@ -272,6 +279,9 @@ pub struct SoriteApp {
     /// The Sessions window's list (AW-007) and the row being renamed.
     sessions: ide_workbench::model::sessions::Sessions,
     session_rename: Option<(ide_core::conversation_store::ConversationId, String)>,
+    /// Open conversation tabs (AW-008) and their transcripts' views.
+    conversations: ide_workbench::model::conversation::ConversationTabs,
+    conversation_texts: std::collections::BTreeMap<String, (ide_editor_view::View, bool)>,
     /// New windows asked for (tests do not start processes).
     #[cfg(test)]
     windows_started: Vec<Option<PathBuf>>,
@@ -433,6 +443,8 @@ impl SoriteApp {
             welcome: Default::default(),
             sessions: Default::default(),
             session_rename: None,
+            conversations: Default::default(),
+            conversation_texts: Default::default(),
             #[cfg(test)]
             windows_started: Vec::new(),
             waiting: Default::default(),
@@ -1641,6 +1653,7 @@ impl SoriteApp {
         // Conversations, and the runs their indicators come from.
         if fx.kinds.contains("conversations") || fx.kinds.contains("ai") {
             self.sessions.stale();
+            self.conversations.stale();
         }
         self.follow_sessions();
         self.follow_welcome();
@@ -2418,7 +2431,7 @@ impl SoriteApp {
                     continue;
                 }
                 TabKey::Contributed(tab) => {
-                    self.contributed_pane(&mut pane_ui, tab);
+                    self.contributed_pane(&mut pane_ui, tab, pane);
                     continue;
                 }
             };
@@ -2704,6 +2717,38 @@ impl SoriteApp {
                     self.delete_conversation(&id);
                 } else if keep_open {
                     next = Some(Dialog::ConfirmDeleteConversation { id, title });
+                }
+            }
+            Dialog::ConfirmConversationHistory {
+                id,
+                destination,
+                turns,
+            } => {
+                let mut send = false;
+                modal.show(ctx, |ui| {
+                    ui.heading("Send this conversation's history?");
+                    ui.label(format!(
+                        "The agent run gets the last {turns} messages of this conversation as context. They will be sent to {destination}."
+                    ));
+                    ui.label("You are asked again when the conversation's model or provider changes. Nothing else is shared until you approve the run's plan.");
+                    ui.horizontal(|ui| {
+                        if ui.button("Send History").clicked() {
+                            keep_open = false;
+                            send = true;
+                        }
+                        if crate::components::safe_button(ui, "Cancel").clicked() {
+                            keep_open = false;
+                        }
+                    });
+                });
+                if send {
+                    self.allow_conversation_history(&id, &destination);
+                } else if keep_open {
+                    next = Some(Dialog::ConfirmConversationHistory {
+                        id,
+                        destination,
+                        turns,
+                    });
                 }
             }
             Dialog::ConfirmCloseTab { group, tab, reason } => {

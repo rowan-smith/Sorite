@@ -53,6 +53,12 @@ AW-005 and AW-006: store tests (bounds, corruption, retention, owner-only permis
 - A run linked to a conversation writes a summary turn when it ends; at shutdown and when AI is turned off, live runs are written as interrupted before the store closes. Views have no API that ends a run.
 - Not done here: delegated child runs (no delegation exists yet; the D6 bound of one child per run applies when it does), the Agents window (AW-009), and owner-thread timing with two runs (AW-013).
 
+## Implementation notes (AW-008)
+
+- A conversation's model (`conversation_set_model`) is used for every request of its runs: `ide_ai` resolves a chosen configured model (`AiRegistry::route_to`, `AiService::prepare_request_to`, `AgentRun::start_to`); an unknown model is refused, nothing falls back.
+- History consent (W14): a run that carries a conversation's history is refused with `StartRefusal::History { destination, turns }` until the person agrees in a first-party dialog (`Ide::conversation_allow_history`, checked against the current destination). The agreement is kept in memory per conversation (at most 64), never stored with the conversation, and cleared when AI is turned off; a new model or endpoint asks again.
+- A new conversation exists from its first send (`Ide::conversation_new_run`); if its run cannot start, the conversation is not kept.
+
 ## Owner decision (2026-12-12)
 
 Accepted in principle with the [agentic workbench plan](../roadmap/agentic-workbench.md#owner-decision-2026-12-12), approved as recommended (decisions D1 to D11). Formal acceptance at the AW-010 checkpoint.

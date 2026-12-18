@@ -69,7 +69,7 @@ pub(crate) enum Approval {
     Debugger(Option<AiCommand>),
 }
 
-enum Act {
+pub(crate) enum Act {
     Send,
     Cancel,
     Retry,
@@ -122,7 +122,7 @@ fn tab(ui: &mut egui::Ui, title: &str, on: bool) -> bool {
 
 /// A transcript in the rest of `ui`, laid out by the editor view.
 #[allow(clippy::too_many_arguments)]
-fn transcript(
+pub(crate) fn transcript(
     ui: &mut egui::Ui,
     host: &mut crate::editor_host::Host,
     view: &mut Option<View>,
@@ -598,7 +598,7 @@ impl SoriteApp {
         }
     }
 
-    fn ai_act(&mut self, act: Act) {
+    pub(crate) fn ai_act(&mut self, act: Act) {
         let result = match act {
             Act::Send => {
                 let Some(text) = self.ai.inputs.message() else {

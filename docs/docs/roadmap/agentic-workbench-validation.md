@@ -414,3 +414,61 @@ Not measured here. Hidden: no reads. Shown: one store read per `conversations` o
 - **New Conversation** opens the AI window until AW-008 creates the conversation tab flow; the conversation tab is read-only until then.
 - F2 is the editor's Rename Symbol everywhere, so rename is in the menu (Shift+F10) rather than on F2.
 - Export goes through the platform save dialog, which the tests bypass (they call the export path directly).
+
+## AW-008: Conversation tab {#aw-008}
+
+Date 2026-12-18. Spec 5.2; ADR 0080 (tab type), ADR 0081 ([implementation notes](../adr/0081-conversations-agent-runs-and-execution-authority.md#implementation-notes-aw-008)); assessment W2, W3, W14.
+
+### What changed
+
+| Part | Change |
+|---|---|
+| AI library | `AiRegistry::route_to`, `AiService::prepare_request_to`, `AgentRun::start_to`/`cost_known_to`: a run may use a chosen configured model for all its requests, checked again at plan approval |
+| Core | `AgentStart.model`; `StartRefusal::History`; `agent_destination`, `agent_cost_known_to`; `Ide::conversation_run` uses the conversation's model and asks before history leaves; `Ide::conversation_allow_history`; `Ide::conversation_new_run` |
+| Read model | `ide-workbench` `model::conversation`: per-tab state (at most 32), turns paged from the store (64 at a time, at most 512 kept), transcript of stored turns plus the working run's plan and activity, links from the core only, newest linked run, composer with `@path` references checked by the core |
+| Native | Conversation tab renderer (`ai_workbench_ui.rs`): header with model picker, run state with **Waiting for your approval** and buttons that focus the run and open the existing first-party dialogs, transcript laid out by the editor view in the pane's surface (wrapped, selectable, Ctrl+click on core links), **Show earlier messages**, composer (reference, message, may propose changes, unknown-cost consent, Send or Ctrl+Enter); new-conversation draft tab (`new`); strip title marks a working run; closing drops only view state; history consent dialog (**Send History**) |
+| Docs | [AI guide, conversation tabs](../guides/ai.md#conversation-tabs) with screenshots in both themes (`guides/ai/conversation`); [limitations](./limitations.md#extensions-profiles-ai) |
+
+### Tests
+
+| Requirement | Test |
+|---|---|
+| W14: history leaves only to an agreed destination; stale agreement refused; a new model asks again and its requests go to it; unknown model refused; AI off forgets agreements | `ide-core/tests/agent_runs.rs` `history_goes_only_where_the_person_agreed_and_a_new_model_asks_again` |
+| New conversation from its first send; refused start keeps nothing | `…::a_new_conversation_starts_with_its_first_run_or_not_at_all` |
+| Draft tab, cost consent, first send creates conversation and run, typing while the provider is slow, plan as text with status and button opening the first-party dialog, closing the tab leaves the run live | `apps/desktop ui_tests::a_conversation_tab_starts_a_run_and_closing_it_stops_nothing` |
+| W2 and W3: imitated controls render as text, no control with those names; `..`, absolute, secret and unknown paths are not links; a known file is and opens | `…::model_text_in_a_conversation_is_never_a_control_or_an_unchecked_link` |
+| 20 open tabs send nothing; paging 150 messages (64, then 128); W14 dialog from the keyboard (Ctrl+Enter), Cancel sends nothing, Send History sends the excerpt | `…::conversation_tabs_page_history_and_ask_before_it_leaves` |
+| Sessions open into the tab (text in the transcript) | `…::the_sessions_window_lists_and_manages_conversations` |
+| Composer bounds, strip title | `ide-workbench` `model::conversation` unit tests |
+| Existing resume and interruption tests, now through the consent | `agent_runs` (all 9 pass) |
+
+### Checks
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo clippy -p ide-core --features testing --all-targets -- -D warnings` | Clean |
+| `cargo test -p ide-core --features testing --no-fail-fast` | All passed |
+| `xvfb-run -a cargo test -p sorite-desktop --bin sorite` | 248 passed, 8 ignored |
+| `cargo test -p ide-workbench -p ide-ai` | Passed |
+| `apps/desktop-web/session-host`: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` | Clean, passed |
+| `DOC_SHOTS=guides/ai/conversation … docs_screenshots -- --ignored` | 2 pictures |
+| check-tiers, legacy branding, docs build | Success |
+
+### Platforms
+
+| Platform | Evidence |
+|---|---|
+| Linux x86_64 | Local VM (X11 under Xvfb), tests and screenshots above |
+| Windows x64, macOS arm64 | CI push run (fast tier) |
+| Physical machines, screen readers | Not exercised; deferred to FINAL-000 (ADR 0098) |
+
+### Performance
+
+Not measured here. A tab reads the store only when drawn after a `conversations` or `ai` invalidation, and only the turns added since; the transcript is rebuilt then, at most once a frame, and laid out lazily by the editor view (only visible lines). While a run works, each poll that changes it marks `ai`, so a shown tab rebuilds its transcript (bounded by 512 turns and the run's 300 activity entries). Owner-thread cost is measured with AW-013.
+
+### Limits and carried items
+
+- Restoring conversation tabs with the layout, and its acceptance ("20 restored tabs make no network calls"), are carried to P4-010 (noted in its task file), which restores editor tabs; the drawing side is tested here with 20 open tabs.
+- Streaming is per agent step, not per token: agent runs report plan and activity when a step completes. Plain chat in a conversation tab, and references to symbols, diagnostics, tests, changes and the selection, are not done (limitations page).
+- The prompt is a multiline text field as in NF-020's chat, not the editor view in single-document mode.
+- Structured progress records (ADR 0080) are shown as the run's progress line; the generic record renderer comes with the Agents window (AW-009).

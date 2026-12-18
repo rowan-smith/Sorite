@@ -255,6 +255,9 @@ pub struct AgentRun {
     state: AgentState,
     tools: ToolRegistry,
     route: ResolvedRoute,
+    /// The configured model the person chose for this run (a
+    /// conversation's model); `None` follows the agent route.
+    chosen: Option<crate::registry::Route>,
     scope: WorkspaceScope,
     cost_known: bool,
     plan: Option<String>,
@@ -292,7 +295,15 @@ impl AgentRun {
     /// Whether the agent route's cost can be calculated (prices configured
     /// and usage reported by the provider).
     pub fn cost_known(service: &AiService) -> Result<bool, AiError> {
-        let route = service.registry().route(Purpose::Agent)?;
+        Self::cost_known_to(service, None)
+    }
+
+    /// [`cost_known`](Self::cost_known) for `chosen`, a configured model.
+    pub fn cost_known_to(
+        service: &AiService,
+        chosen: Option<&crate::registry::Route>,
+    ) -> Result<bool, AiError> {
+        let route = service.registry().route_to(Purpose::Agent, chosen)?;
         Ok(route.pricing.is_some() && route.capabilities.usage)
     }
 
@@ -307,6 +318,29 @@ impl AgentRun {
         accept_unknown_cost: bool,
         now: Instant,
     ) -> Result<Self, AiError> {
+        Self::start_to(
+            service,
+            host,
+            objective,
+            limits,
+            accept_unknown_cost,
+            None,
+            now,
+        )
+    }
+
+    /// [`start`](Self::start) with `chosen`, a configured model the person
+    /// picked, instead of the agent route; every request of the run goes
+    /// to it.
+    pub fn start_to(
+        service: &mut AiService,
+        host: &dyn crate::host::AiHost,
+        objective: &str,
+        limits: AgentLimits,
+        accept_unknown_cost: bool,
+        chosen: Option<crate::registry::Route>,
+        now: Instant,
+    ) -> Result<Self, AiError> {
         let objective = objective.trim();
         if objective.is_empty() {
             return Err(AiError::NotConfigured(
@@ -318,7 +352,9 @@ impl AgentRun {
                 "the objective is longer than {MAX_OBJECTIVE_CHARS} characters"
             )));
         }
-        let route = service.registry().route(Purpose::Agent)?;
+        let route = service
+            .registry()
+            .route_to(Purpose::Agent, chosen.as_ref())?;
         if !route.capabilities.tools {
             return Err(AiError::NotConfigured(format!(
                 "{} is not marked as supporting tool calls; the agent needs a model that does",
@@ -369,9 +405,10 @@ impl AgentRun {
             ),
             exchanges: Vec::new(),
         };
-        let prepared = service.prepare_request(
+        let prepared = service.prepare_request_to(
             host,
             Purpose::Agent,
+            chosen.as_ref(),
             "Agent plan",
             request,
             Operation::ShareSelection,
@@ -385,6 +422,7 @@ impl AgentRun {
             state: AgentState::Planning,
             tools,
             route,
+            chosen,
             scope,
             cost_known,
             plan: None,
@@ -548,7 +586,9 @@ impl AgentRun {
                 "there is no plan waiting for approval".into(),
             ));
         }
-        let route = service.registry().route(Purpose::Agent)?;
+        let route = service
+            .registry()
+            .route_to(Purpose::Agent, self.chosen.as_ref())?;
         if route.generation != self.route.generation || route.route != self.route.route {
             self.halt(
                 service,
@@ -994,9 +1034,10 @@ impl AgentRun {
         };
         let paths: Vec<PathBuf> = self.files.iter().map(|f| self.scope.root.join(f)).collect();
         let step = self.iterations + 1;
-        let prepared = match service.prepare_request(
+        let prepared = match service.prepare_request_to(
             host,
             Purpose::Agent,
+            self.chosen.as_ref(),
             &format!("Agent step {step}"),
             request,
             Operation::AgentRun,

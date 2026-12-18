@@ -350,13 +350,29 @@ impl AiRegistry {
 
     /// The route for `purpose`, without contacting anything.
     pub fn route(&self, purpose: Purpose) -> Result<ResolvedRoute, AiError> {
+        self.route_to(purpose, None)
+    }
+
+    /// The route for `purpose` to `chosen`, a configured model the person
+    /// picked (a conversation's model), or the purpose's route when `None`.
+    /// Only configured models resolve; nothing falls back to another one.
+    pub fn route_to(
+        &self,
+        purpose: Purpose,
+        chosen: Option<&Route>,
+    ) -> Result<ResolvedRoute, AiError> {
         if !self.config.enabled {
             return Err(AiError::Disabled);
         }
-        let route = self.config.routes.get(&purpose).ok_or_else(|| {
-            AiError::NotConfigured(format!("no model is configured for {}", purpose.label()))
-        })?;
-        let (provider, model) = self.lookup(route).expect("validated");
+        let route = match chosen {
+            Some(route) => route,
+            None => self.config.routes.get(&purpose).ok_or_else(|| {
+                AiError::NotConfigured(format!("no model is configured for {}", purpose.label()))
+            })?,
+        };
+        let (provider, model) = self
+            .lookup(route)
+            .ok_or_else(|| AiError::NotConfigured(format!("{route} is not a configured model")))?;
         if purpose == Purpose::Agent && !model.capabilities.tools {
             return Err(AiError::NotConfigured(format!(
                 "{route} is routed to agent but is not configured for tool calls"

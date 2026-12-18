@@ -18,11 +18,12 @@ use ide_workbench::model::shell::TabKey;
 use super::{Dialog, SoriteApp};
 use crate::style;
 
-/// A first-party renderer of a built-in tab type: draws instance `token`.
-type Renderer = fn(&mut SoriteApp, &mut egui::Ui, &str);
+/// A first-party renderer of a built-in tab type: draws instance `token`
+/// in editor pane `pane` (whose text surface it may use).
+type Renderer = fn(&mut SoriteApp, &mut egui::Ui, &str, usize);
 
 /// Built-in tab types and their renderers, by type id: the AI
-/// conversation tab (AW-007; its full form is AW-008).
+/// conversation tab (AW-008).
 const BUILT_IN: &[(&str, Renderer)] = &[(
     ide_core::ai_workbench::CONVERSATION_TAB,
     SoriteApp::conversation_tab,
@@ -62,7 +63,10 @@ impl SoriteApp {
         bool,
         String,
     )> {
-        let label = self.contributed_tabs.label(&self.ide, tab)?;
+        let mut label = self.contributed_tabs.label(&self.ide, tab)?;
+        if let Some(title) = self.conversation_strip_title(tab) {
+            label.title = title;
+        }
         let hover = if label.kind == label.title {
             label.title.clone()
         } else {
@@ -102,6 +106,7 @@ impl SoriteApp {
         let record = if last {
             self.contributed
                 .release_hidden(&mut self.ide, &|k| k != panel_key(tab));
+            self.conversation_tab_closed(tab);
             self.contributed_tabs.close(&mut self.ide, tab)
         } else {
             None
@@ -130,7 +135,7 @@ impl SoriteApp {
     }
 
     /// Draw `tab`'s content in an editor pane.
-    pub(super) fn contributed_pane(&mut self, ui: &mut egui::Ui, tab: ContributedTab) {
+    pub(super) fn contributed_pane(&mut self, ui: &mut egui::Ui, tab: ContributedTab, pane: usize) {
         let c = style::colors(ui.ctx());
         let t = style::tokens(ui.ctx());
         if let Some(place) = self.contributed_tabs.placeholder(&self.ide, tab) {
@@ -156,7 +161,7 @@ impl SoriteApp {
         };
         match &descriptor.content {
             ViewContent::BuiltIn => match BUILT_IN.iter().find(|(id, _)| *id == tab_type) {
-                Some((_, draw)) => draw(self, ui, &token),
+                Some((_, draw)) => draw(self, ui, &token, pane),
                 None => {
                     ui.weak(format!("This build cannot show {}.", descriptor.title));
                 }

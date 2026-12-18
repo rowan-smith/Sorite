@@ -20,6 +20,7 @@ pub mod changes;
 pub mod commands;
 pub mod components;
 pub mod contributed_tabs;
+pub mod conversation;
 pub mod debug;
 pub mod declarative;
 pub mod dependencies_view;

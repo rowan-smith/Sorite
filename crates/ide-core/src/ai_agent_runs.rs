@@ -127,6 +127,11 @@ pub enum StartRefusal {
     /// Another live run already writes in one of these folders: end it,
     /// wait for it, or take over.
     Writer { run: RunId, roots: Vec<PathBuf> },
+    /// The run would send the conversation's history to `destination`,
+    /// which the person has not agreed to for this conversation since AI
+    /// was turned on (W14): ask, then
+    /// [`Ide::conversation_allow_history`](crate::Ide::conversation_allow_history).
+    History { destination: String, turns: usize },
     /// Anything else (no route, cost, agent unknown).
     Other(String),
 }
@@ -139,6 +144,10 @@ impl std::fmt::Display for StartRefusal {
                 f,
                 "agent run {} already changes files in this folder: end it, wait for it, or take over",
                 run.0
+            ),
+            StartRefusal::History { destination, turns } => write!(
+                f,
+                "the last {turns} messages of this conversation would go to {destination}; agree first"
             ),
         }
     }
@@ -155,6 +164,9 @@ pub struct AgentStart {
     /// objective the person approves.
     pub history: Option<String>,
     pub writes: bool,
+    /// A configured model (`provider/model`) for every request of the run,
+    /// instead of the agent route (a conversation's model).
+    pub model: Option<String>,
 }
 
 impl AgentStart {
@@ -166,6 +178,7 @@ impl AgentStart {
             conversation: None,
             history: None,
             writes: true,
+            model: None,
         }
     }
 }
@@ -185,6 +198,24 @@ pub struct AgentRuns {
     focused: Option<RunId>,
     limits: AgentRunLimits,
     endings: Vec<RunEnding>,
+    /// Destinations the person agreed to send each conversation's history
+    /// to, in memory only (never stored with the conversation); at most
+    /// [`MAX_HISTORY_CONSENTS`], cleared when AI is turned off.
+    history_consent: BTreeMap<ConversationId, String>,
+}
+
+/// Conversations with a remembered history destination.
+pub const MAX_HISTORY_CONSENTS: usize = 64;
+
+/// `provider/model` as a route, if well formed.
+pub fn parse_model(model: &str) -> Result<ide_ai::registry::Route, String> {
+    let (provider, name) = model
+        .split_once('/')
+        .ok_or("choose a model as provider/model")?;
+    Ok(ide_ai::registry::Route {
+        provider: ide_ai::registry::AiProviderId::new(provider).map_err(|e| e.to_string())?,
+        model: ide_ai::registry::ModelId::new(name).map_err(|e| e.to_string())?,
+    })
 }
 
 impl AgentRuns {
@@ -329,7 +360,42 @@ impl AiSession {
         for id in ids {
             self.drop_run(id, reason);
         }
+        self.agent_runs.history_consent.clear();
         self.changed();
+    }
+
+    /// Where a run of the agent with `model` (or the agent route) sends
+    /// its requests, as a preview says it; nothing is contacted.
+    pub fn agent_destination(&mut self, ide: &Ide, model: Option<&str>) -> Result<String, String> {
+        let chosen = model.map(parse_model).transpose()?;
+        self.ensure_service(ide)?;
+        let service = self.service.as_ref().ok_or("AI is not set up")?;
+        let route = service
+            .registry()
+            .route_to(Purpose::Agent, chosen.as_ref())
+            .map_err(|e| e.to_string())?;
+        Ok(format!(
+            "{} at {}, model {}",
+            route.kind.label(),
+            route.endpoint,
+            route.route.model
+        ))
+    }
+
+    /// The destination the person agreed for conversation `id`'s history.
+    pub(crate) fn history_consent(&self, id: &ConversationId) -> Option<&str> {
+        self.agent_runs.history_consent.get(id).map(String::as_str)
+    }
+
+    pub(crate) fn set_history_consent(&mut self, id: &ConversationId, destination: String) {
+        if self.agent_runs.history_consent.len() >= MAX_HISTORY_CONSENTS
+            && !self.agent_runs.history_consent.contains_key(id)
+        {
+            self.agent_runs.history_consent.clear();
+        }
+        self.agent_runs
+            .history_consent
+            .insert(id.clone(), destination);
     }
 
     /// Outcomes of runs linked to conversations, for the core to write.
@@ -352,8 +418,15 @@ impl AiSession {
     /// Whether the agent route's cost can be calculated (None: no agent
     /// route).
     pub fn agent_cost_known(&mut self, ide: &Ide) -> Option<bool> {
+        self.agent_cost_known_to(ide, None)
+    }
+
+    /// [`agent_cost_known`](Self::agent_cost_known) for a configured
+    /// `provider/model`.
+    pub fn agent_cost_known_to(&mut self, ide: &Ide, model: Option<&str>) -> Option<bool> {
+        let chosen = model.map(parse_model).transpose().ok()?;
         self.ensure_service(ide).ok()?;
-        AgentRun::cost_known(self.service.as_ref()?).ok()
+        AgentRun::cost_known_to(self.service.as_ref()?, chosen.as_ref()).ok()
     }
 
     /// The assistant's agent: start a run of the built-in agent, replacing
@@ -447,18 +520,25 @@ impl AiSession {
         let Some(service) = self.service.as_mut() else {
             return Err(StartRefusal::Other("AI is not set up".into()));
         };
+        let chosen = start
+            .model
+            .as_deref()
+            .map(parse_model)
+            .transpose()
+            .map_err(StartRefusal::Other)?;
         let model = service
             .registry()
-            .route(Purpose::Agent)
+            .route_to(Purpose::Agent, chosen.as_ref())
             .map(|r| r.route.to_string())
             .unwrap_or_default();
         let objective = objective_with_history(&start.objective, start.history.as_deref());
-        let run = AgentRun::start(
+        let run = AgentRun::start_to(
             service,
             ide,
             &objective,
             Self::budgets(ide).cap_agent(descriptor.limits),
             start.accept_unknown_cost,
+            chosen,
             Instant::now(),
         )
         .map_err(|err| StartRefusal::Other(format!("The agent cannot start: {err}")))?;
