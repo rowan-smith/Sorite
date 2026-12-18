@@ -5,13 +5,56 @@ sidebar_label: Independent acceptance review
 
 # Independent acceptance review: Phase 3, Phase 3A, Unified UI and the native frontend
 
-:::danger[Recommendation: do not grant final acceptance yet (see the follow-up below)]
+:::info[Latest: focused review of the acceptance revision (2026-12-18)]
+
+No blocker found in [the focused review of `6890acc9`](#final-sequence): the rename, the history rewrite, MV-3 and the archives hold up. One small required correction (FS-1) and one test-only fix (FS-2) remain. Phase 3 is then ready for the owner's final acceptance decision; this review does not grant it.
+
+:::
+
+The first review (2026-12-16) recommended:
+
+:::danger[First review: do not grant final acceptance yet (superseded by the reviews below)]
 
 No critical defect was found in product code. But two things block a final acceptance decision. First, the Phase 3 039 mixed-workspace acceptance test has **never passed in CI**. Second, **no single revision** carries both the Phase 3 and the native frontend work with green extended CI. Mandatory physical verification is also still open. Phase 3A and the Unified UI queue can stay accepted as already decided by the owner, with the corrections below. 039, NF-027, NF-028 and NF-029 stay open.
 
 :::
 
 This review was asked for by the owner on 2026-12-16 (decision 3 on the 039 report, then the full brief). It was done in a separate thread from the implementation queues. The workers' acceptance pages were treated as claims to check, not as conclusions. The review changed no product code. It merged, tagged and published nothing, and it switched no frontend.
+
+## Focused review of the acceptance revision (2026-12-18) {#final-sequence}
+
+This is step 9 of the owner's final Phase 3 sequence of 2026-12-17 (18:08Z). It reviews acceptance revision `6890acc9` on `claude/project-thread-yyz7ay`, its evidence commit `a394143f` (documentation only), and CI run [50169233574](https://github.com/rowan-smith/Sorite/actions/runs/50169233574). Each claim was checked against the repository, the CI job logs and the downloaded archives, not against the worker's summaries. Hardware stays deferred to FINAL-000 (ADR 0098) and Java debugging stays in P4-026 (D2); neither was re-reviewed.
+
+**Recommendation: no blocker found.** The rename, the history rewrite, MV-3 and the archives hold up. One required correction (FS-1, the missing Documentation row in the acceptance trace) and one test-only patch (FS-2) are small and need no new CI cycle beyond the normal push run. After them, Phase 3 is ready for the owner's final acceptance decision. This review does not grant it.
+
+Commit ids earlier on this page (for example `fdc47ac1`, `460bad61`, `18d34f33`) are from before the history rewrite. [The rewrite map](pathname:///evidence/history-rewrite-2026-12-17.txt) gives their new ids.
+
+### What was checked {#final-sequence-checked}
+
+| Item | How it was checked | Result |
+|---|---|---|
+| CI run 50169233574 | Job list of both attempts through the API | Attempt 1: every job passed except `Rust (windows-latest)` (one test, FS-2) and `Rust (macos-latest)` (cancelled, no runner); dev builds skipped because the result job failed. Attempt 2 reran those: all 47 jobs green on `6890acc9`, all eight dev builds included. |
+| MV-3 matrix | Logs of the ten `Real tools (os, slice)` jobs and both `Native workflows` jobs, test by test | Every slice ran on `6890acc9` on both systems with no failures and no ignored tests: macOS/Windows `langs` 21/18, `tests-debug` 14/16, `cpp` 10/10, `java` 11/11, `javascript` 9/9, native workflows 8/8 (Rust, C#, Python, mixed workspace, Java, TypeScript, C++, SQL). Windows ran `csharp_ls_serves_the_solution` on its own as the owner approved, both `netcoredbg_*` tests, the lldb-dap tests with the pinned LLVM 22.1.8, and `predictions_match_the_compiled_program` (C/C++ ground truth). macOS named netcoredbg as unsupported (`TESTS_REAL_UNSUPPORTED=netcoredbg`, a notice, `--skip netcoredbg`), not a silent skip. The Windows differences are three Unix-only tests (A-2). Nothing was narrowed: unsupported (netcoredbg on arm64 macOS, UBSan with MSVC), deferred (Java debugging) and not implemented (SQL connections) cells are named. |
+| Hard rename | `tools/ci/legacy_branding.py` and its tests; case-insensitive search of every tracked path and file; `git log -S` on the credential service; ADR 0097 #hard-rename, naming.md, backlog P2-6 | The check passes (and runs in CI's Plan job); its 3 tests pass; no tracked path has the old name. The remaining uses are in allowed historical records or in three tests that prove old ids are **not** aliases. The alias table (`aliases.rs`) and the one-time config copy are removed; no code deletes or rewrites the old settings folder. The credential service has been `dev.sorite` since it was introduced (036), so no stored secret is orphaned. naming.md gives the manual transition per OS. See A-3 for allow-list breadth. |
+| History rewrite | Old head `25db74b9` fetched from the backup bundle; every pair in the map compared object by object | 1026 of 1026 old commits are mapped, none missing or extra. For every pair: same tree, parents mapped to the mapped parents, same author date, **byte-identical message**. The old head maps to `c079b37e`, an ancestor of `a394143f`. All 1029 commits in `main..a394143f` have author and committer Rono (36 commits authored "Claude" before the rewrite, including the FU-2 merges, are now Rono). `main` is unchanged at `77b2f939`. The pre-rewrite messages held no AI trailers, so none needed removing; merge subjects still name the historical `claude/project-thread-*` branches, which are branch names, not attribution. |
+| Attempt-1 failure | Windows job log; the patch `/mnt/project-files/nf/vcs-stage-test-settle.patch`; local run | See FS-2. |
+| Archives | All eight artifacts downloaded from the run | `sha256sum -c` passes, `devarchive.py verify-dir` reports ok, and `BUILD-INFO.json` names commit `6890acc9d211…`, `signed: false`, "unsigned and not a release", smoke test passed, for all eight. No file name and no file content (binaries included) contains the old name. Locally: `sorite-native --version` printed `Sorite 0.1.0 · Development build · 6890acc9d`; the native build ran under Xvfb for 15 s until stopped (after installing `libxkbcommon-x11-0`, A-6). `sorite-preview-host` is beside it. The WebView build was not launched here (no WebKitGTK on this VM); the CI smoke test covers it. |
+| Product documentation | `npm run build` (`onBrokenLinks: 'throw'`); screenshot references; `tools/docs/reference.py --check`; pages against the MV-3 matrix | The site builds. 45 native screenshots under `docs/static/img/docs/`, all referenced, no reference missing. The reference pages match the data the app writes (check passes, also in CI). Language pages state the platform limits the matrix records (netcoredbg on macOS, UBSan with MSVC, LLDB 22 for Rust on Windows, Java debugging in P4-026). AGENTS.md, the documentation skill and the Phase 4, 4H and 5 plans point at the standing requirement. Findings FS-1, A-5. |
+
+### Findings {#final-sequence-findings}
+
+**FS-1, required correction: the acceptance trace has no Documentation row.** `development/product-documentation.md` (Checks before acceptance) requires the phase's acceptance trace to have a Documentation row listing the pages written or updated and how they were verified. `phase-3-acceptance.md` has none; it mentions "the documentation pass" only in the reconciled-revision row. Add the row: the guides, language, getting-started and reference pages; the screenshot harness and its 45 pictures; the site build, `reference.py --check` and `legacy_branding.py` in CI; and the gaps in A-5.
+
+**FS-2, test-only fix to fold in: the Windows Version Control test race.** Attempt 1 failed in `app::ui_tests::shell::the_version_control_tool_window_stages_and_commits` (`shell_tests.rs:1723`, "No nodes found matching … label: Stage") on Windows only; the rerun of the same job passed without a change, so the failure is intermittent. The root cause in the patch is consistent with the code: the "Refreshing the status…" note moves the rows between finding the row and the secondary click, so no menu opens. The patch waits for `!refreshing` (a real field, `ide-core/src/vcs.rs`) and then for the menu, and keeps every assertion, including that the file ends up staged. It applies cleanly to `6890acc9`. With the patch applied, the test passed 11 of 11 runs here (Linux; the race was seen only on Windows, so this shows the patch does not break the test, not that it cures the race). The product behaviour behind it (the list moving under the pointer) is recorded in `limitations.md`, which is the right place.
+
+**Advisory.**
+
+- **A-1, matrix links.** Most cells link runs on earlier, pre-rename revisions (R4 to R10, with pre-rewrite hashes). The outcome line says R11 re-ran everything on `6890acc9`, and the logs confirm it. Adding "re-run in full on `6890acc9` ([R11])" to the matrix key would make each cell point at the acceptance revision.
+- **A-2, Unix-only tests on Windows.** `nested_global_json_is_resolved_by_the_dotnet_that_runs` and `builds_use_the_dotnet_that_runs_in_a_terminal` are `#[cfg(unix)]`, and `real_installs_from_the_bundled_catalogue` runs only on macOS in that job (Linux runs it in `core`). None is a matrix cell, but #mv-3-limits could name them so the Windows count difference is explained.
+- **A-3, allow-list breadth.** `legacy_branding.py` allows whole folders (`docs/docs/adr/`, `docs/audits/`, `experiments/`) and whole files. A new ADR or a live instruction in an allowed file can use the old name unseen: backlog **P1-7** (open) still says `cargo test -p axiom-desktop acceptance`, and its status predates MV-3. Correct P1-7, and consider allowing ADRs by number up to 0098 instead of the folder.
+- **A-4, stale sentence.** The older #archives text still says "The internal binary name stays `axiom` until the branding cleanup (backlog P2-6)". Mark it as superseded by the rename.
+- **A-5, screenshot coverage.** 31 of the 38 pictured states are dark only (light and dark exist for 7). Five guide pages have no picture (Artifacts, Project tool window, Setup and capabilities, Toolbar, Welcome and projects), and coverage, pull requests and a profiling run are not pictured because their tools were not available to the harness. The requirement asks for light and dark "where useful", so this is not a gap against it; list these for the Phase 4 documentation pass.
+- **A-6, missing system library.** On a Linux host without `libxkbcommon-x11`, the native build prints a raw Rust panic before its own clear message ("a system graphics library is missing…"). Suppress the panic text or catch the failure earlier (Phase 4H, packaging).
 
 ## Owner decision (2026-12-16) {#owner-decision}
 
