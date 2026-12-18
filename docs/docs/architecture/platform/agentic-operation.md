@@ -246,6 +246,8 @@ Execution control (6.4) and inspection (6.5) are implemented in AG-008 for test 
 - `prediction.compare` returns, for a stop: Sorite's deterministic prediction for the frame (Phase 3 020, ADR 0023), the observed values at that stop, and a **core-computed comparison** per variable: `agrees`, `differs (predicted, observed)`, `predicted_unknown`, `not_observed`.
 - The model does not compute agreement; it receives the core's result. A divergence is a fact about the run, not a diagnosis.
 
+Implemented in AG-009 for test builds only (`sorite.debug_predict`, `sorite.debug_compare`); how the comparison decides each variable: [AG-009 ledger](../../roadmap/agentic-operation-validation.md#ag-009).
+
 ### 6.7 Termination and cleanup of agent-owned sessions
 
 - `debug.terminate` stops an agent-owned session: `disconnect` with `terminateDebuggee: true` only when the agent launched the debuggee, then supervisor termination of the process tree it owns after a grace period.
@@ -265,6 +267,8 @@ Evidence is a typed record in the core, not prose:
 - The interface renders the three kinds differently (shared tokens: observed, predicted, hypothesis roles; never colour alone), and never upgrades a hypothesis because it agrees with a prediction.
 - A proposed fix is an ordinary reviewed proposal (Existing transaction engine) with the diagnosis attached. The agent cannot apply it.
 - **Verification:** after the person applies a proposal (there is no scratch copy or shadow workspace in this proposal), the agent may run approved verification tests (`tests.run`) and re-run the approved debug configuration; results are observed evidence linked to the proposal.
+
+Evidence records, diagnosis and fix proposals are implemented in AG-009 for test builds only ([ledger](../../roadmap/agentic-operation-validation.md#ag-009)); verification runs (`tests.run`) come with AG-013.
 
 ## 7. Ownership and cleanup
 

@@ -627,6 +627,14 @@ impl AgentSessions {
             .map(|s| &s.observe)
     }
 
+    /// When session `id` began (evidence times are measured from it).
+    pub(crate) fn started_of(&self, id: AgentSessionId) -> Option<Instant> {
+        self.sessions
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.expires - s.charter.budgets.expiry())
+    }
+
     pub(crate) fn observe_state_mut(
         &mut self,
         id: AgentSessionId,

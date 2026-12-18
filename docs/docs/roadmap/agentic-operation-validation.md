@@ -23,7 +23,8 @@ Evidence for the [agentic operation queue](./agentic-operation.md) (`/next-impl/
 | AG-006 | Checkpoint A: owner review and access policy (STOP) | Accepted 2026-12-18 ([below](#ag-006)) |
 | AG-007 | Launch approved configurations and agent breakpoints | Done ([below](#ag-007)) |
 | AG-008 | Execution control, negotiated inspection and read-only observation | Done ([below](#ag-008)) |
-| AG-009 to AG-019 | Stage B, Stage C and the final checkpoint | Not started; placement in [the plan](./agentic-operation.md#placement-in-the-programme) |
+| AG-009 | Evidence model, prediction comparison, diagnosis and verification | Done ([below](#ag-009)); verification runs carried to AG-013 |
+| AG-010 to AG-019 | Stage B, Stage C and the final checkpoint | Not started; placement in [the plan](./agentic-operation.md#placement-in-the-programme) |
 
 ## AG-001: Reconcile the baseline {#ag-001}
 
@@ -661,3 +662,54 @@ Also: `ide-debug` `agent::tests` (2: every request literal classified once; proh
 - `debug.observe.user` returns only what the person's view has loaded; it never asks the adapter for more.
 - Native rendering (stop reports, shared sessions, the grant control) is AG-010's; no user documentation page until agentic debugging reaches product builds (AG-012).
 - Platforms: Linux x86_64 locally; the other platforms through the fast tier on CI.
+
+## AG-009: Evidence, prediction comparison and diagnosis {#ag-009}
+
+What an agent sees, what Sorite predicts and what the model concludes are now separate typed records, **in test builds only**. The core compares a prediction with what actually ran; the model gets the result and does not compute it. A diagnosis is a list of claims, each citing evidence ids. Each time it is read, the core says which claims current observations support. A fix proposed with a diagnosis carries it into the person's review as hypotheses, never as fact, and only the person can apply it. Verification test runs are not in this package: test runs are tasks, which stay out of agent sessions until AG-013 (owner decision at AG-006).
+
+### What changed
+
+| Area | Change |
+|---|---|
+| Evidence contract | `ide_contracts::wire` (`evidence.rs`), shared with P4-027 and P4-034: `EvidenceRecord` of kind `Observed` (subsystem, resource, stop or run generation, time, value hash, summary; never the value), `Predicted` (method, provider, source revision, resource and stop, why undecided) or `Hypothesis` (run, turn, claim, cited ids). `Citation` (current, predicted, stale, hypothesis, unknown), `Support` (supported, prediction only, unsupported with a reason) and `Comparison` (agrees, differs, predicted unknown, not observed). A record never changes kind |
+| Observed records | `ide_core::agent_evidence` (agent session subsystem): every completed agent read of a debug session (except capabilities) is recorded at the session's stop generation, and the answer carries its `evidence` id. At most 256 records per session; the oldest are dropped and counted |
+| Prediction for an agent's stop | `Ide::agent_predict(cx, session, stop)` (`prediction.compare` class, the agent's own session only, adapter verified for `scopes` and `variables`): the selected frame's locals are loaded through the agent's session if needed, then the language provider predicts on a worker thread. This is a separate slot from the person's prediction view, so neither cancels the other and the person's view never shows the agent's prediction. The person's prediction settings apply. The result is a predicted record; asking again at the same stop returns the same record |
+| Comparison | `Ide::agent_compare(cx, session, predicted, stop)`: the core takes the statements on the predicted path that ran before the current line. For each predicted variable it takes the last predicted value and compares it with the local now. It is `predictedUnknown` when nothing has run yet, when the program left the predicted path, when a line ran more than once, or after a statement the prediction could not decide. It is `notObserved` when the variable is not a local, needs code to read, or its text is not an exact value for that language. Values are compared in a canonical form (integers in decimal with type suffixes dropped, `true`, `false`, `null`). The comparison is an observed record |
+| Diagnosis | `Ide::agent_diagnose(cx, claims)`: 1 to 16 claims of 1 to 1,024 characters, each citing up to 16 ids. Each claim becomes a hypothesis record. `agent_diagnosis(session, id)` resolves the citations again on every read, so a resume makes the stop's observations stale. A claim is supported only by a current observation; one citing only predictions is "prediction only"; one citing nothing, or anything stale, unknown or another hypothesis, is unsupported. 8 diagnoses are kept per session |
+| Proposals | `Ide::agent_propose(cx, proposal, diagnosis)` and the tool `sorite.propose_fix` (the `sorite.propose_edit` plan plus `diagnosis`) put each claim first in the proposal's evidence as "Agent hypothesis (support): claim". The proposal goes through the person's existing review; `approve_proposal` refuses any approver but the person |
+| Tools | `sorite.debug_predict` and `sorite.debug_compare` (debugger reads: they also need the person's "share debugger state" grant), `sorite.diagnose` and `sorite.propose_fix` (charter). Like the AG-008 tools, they are registered only while an agent session is active |
+| Access policy | Test builds add `prediction.compare` (eight classes). `tests.run` stays denied in every build. Product builds: none |
+
+### Tests
+
+New, `crates/ide-core/tests/agent_evidence.rs` (8, fast tier, fake adapter and a fake prediction provider):
+
+| Test | What it proves |
+|---|---|
+| `the_core_compares_a_prediction_with_what_ran` | The person's prediction view stays hidden. At the same stop: undecided. After one step: `agrees`, and `notObserved` for a name that is not a local. After a mispredicted line: `differs` (99 predicted, 4 observed). Past the predicted path: undecided. The comparison is an observed record and the prediction a predicted one |
+| `an_undecided_statement_leaves_what_follows_undecided` | After an undecided statement, later assignments are undecided, naming the line |
+| `a_hypothesis_is_never_stored_or_reported_as_observed` | Support for prediction-only, observed, uncited and unknown citations. Every claim is a hypothesis record. A claim citing a hypothesis is unsupported. Text, claim-count and empty bounds are enforced |
+| `stale_evidence_after_resume_is_marked_stale` | Supported at the stop; after a step the same diagnosis cites stale evidence and is unsupported |
+| `a_proposal_carries_the_diagnosis_and_the_agent_cannot_apply_it` | The proposal's evidence lists the hypotheses with their support before the agent's own notes. The diagnosis links to the proposal. The agent's approval is refused and nothing changes on disk |
+| `the_fix_tool_carries_the_diagnosis_into_the_review` | Through the tools: `sorite.diagnose` reports support; `sorite.propose_fix` hands the person a proposal with the hypotheses; nothing is written |
+| `prediction_is_refused_outside_the_charter_and_test_runs_stay_out` | Without `prediction.compare` in the charter, refused. `tests.run` is refused by the policy even when chartered |
+| `the_persons_session_is_never_predicted_for_an_agent` | A person's session shared with the agent is readable, but not predicted for the agent |
+
+Also: `ide-contracts` evidence unit tests (2: support rules, wire shape), `agent_evidence` unit test (value normalisation). Changed: `agent_access` (eight classes in test builds; the new tools in the every-tool test), `agent_observe` (the new tools' access kinds).
+
+### Checks
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check` | Clean |
+| `cargo clippy --workspace --all-targets -- -D warnings`; `cargo clippy -p ide-core --all-targets --features testing -- -D warnings` | Clean |
+| `cargo test -p ide-core --features testing --no-fail-fast` (line tables only, as CI) | 879 passed, 0 failed |
+| `cargo test -p ide-contracts -p ide-ai` | 139 passed |
+
+### Limits
+
+- **Verification runs (`tests.run`) are AG-013's.** That package carries them: running the charter's tests after the person applies a fix, with results as observed evidence linked to the proposal. Re-running the approved debug configuration works today through `sorite.debug_launch`.
+- Comparison is for the top frame's locals in the same file, by name, for values the language provider reads exactly (integers, booleans, null). Strings, floats, objects and anything else are `notObserved`.
+- A line that runs more than once between the two stops (a loop) leaves its assignments undecided rather than guessed.
+- Evidence and diagnoses live only as long as the agent session (bounded, never written to disk). Rendering the three kinds apart in the workbench is AG-010's.
+- No real adapter is verified (AG-008), so all of this works only with the test adapter until AG-011.

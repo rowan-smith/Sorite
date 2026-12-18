@@ -256,7 +256,12 @@ fn ide_gains_no_field_outside_the_allow_list() {
 const SUBSYSTEMS: &[(&str, &[&str])] = &[
     (
         "agent_sessions",
-        &["agent_sessions.rs", "agent_debug.rs", "agent_observe.rs"],
+        &[
+            "agent_sessions.rs",
+            "agent_debug.rs",
+            "agent_evidence.rs",
+            "agent_observe.rs",
+        ],
     ),
     ("analysis", &["analysis.rs", "analysis/embedded.rs"]),
     ("appearance", &["appearance.rs"]),

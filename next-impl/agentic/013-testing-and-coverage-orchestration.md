@@ -23,6 +23,7 @@ Plan: /docs/docs/roadmap/agentic-operation.md. Specification: /docs/docs/archite
 
 - tests.run and coverage runs for approved configurations or discovered tests within them; cancel own runs; results and coverage as observed evidence.
 - No free-form arguments; test configuration edits only as proposals.
+- Carried from AG-009: verification runs. After the person applies a proposal carrying a diagnosis (`sorite.propose_fix`), `tests.run` of the charter's tests is the verification step; its results are observed evidence (`EvidenceKind::Observed`, subsystem `tests`) linked to that proposal and citable in a later diagnosis. Test runs are tasks, so they stayed out of agent sessions in AG-009 (owner decision at AG-006: tasks out until AG-013).
 
 ## Architectural and integration requirements
 

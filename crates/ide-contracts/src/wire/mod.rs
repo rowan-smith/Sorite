@@ -7,6 +7,7 @@ mod agent;
 mod analysis_host;
 mod capability;
 mod error;
+mod evidence;
 mod facts;
 mod icon;
 mod id;
@@ -31,6 +32,10 @@ pub use capability::{
     CapabilityDescriptor, ContextRole, CostHints, MAX_CAPABILITY_ID, valid_capability_id,
 };
 pub use error::ContractError;
+pub use evidence::{
+    Citation, Comparison, EvidenceId, EvidenceKind, EvidenceRecord, Hypothesis, MAX_CITATIONS,
+    MAX_CLAIMS, MAX_EVIDENCE_TEXT, Observed, Predicted, Support,
+};
 pub use facts::{
     Confidence, Fact, FactLocation, FactSource, FactTarget, Freshness, Generations, IdentityScope,
     IntelligenceState, MAX_PROVIDER_ID, MAX_SYMBOL_ID, Provenance, ProviderTiers, Relation,

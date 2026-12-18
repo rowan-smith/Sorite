@@ -160,7 +160,7 @@ const ALL: &[&str] = &[
 
 /// The AG-006 decision: a product build allows agents no operation class;
 /// a controlled test build allows only the classes of the packages that
-/// have landed (AG-007: launch and breakpoints).
+/// have landed (AG-007 to AG-009); `tests.run` waits for AG-013.
 #[test]
 fn product_builds_allow_agents_no_operation_class() {
     for class in OperationClass::ALL {
@@ -180,7 +180,8 @@ fn product_builds_allow_agents_no_operation_class() {
             "debug.breakpoints",
             "debug.execution",
             "debug.disassembly",
-            "debug.terminate"
+            "debug.terminate",
+            "prediction.compare"
         ]
     );
     const {
@@ -581,6 +582,12 @@ fn every_agent_tool_in_a_session_goes_through_the_charter() {
             }
             "sorite.debug_read" => serde_json::json!({ "session": 999, "what": "threads" }),
             "sorite.debug_terminate" => serde_json::json!({ "session": 999 }),
+            "sorite.debug_predict" => serde_json::json!({ "session": 999, "stop": 1 }),
+            "sorite.debug_compare" => {
+                serde_json::json!({ "session": 999, "predicted": 1, "stop": 1 })
+            }
+            "sorite.diagnose" => serde_json::json!({ "claims": [{ "claim": "x" }] }),
+            "sorite.propose_fix" => serde_json::json!({ "diagnosis": 999, "explanation": "x" }),
             _ => serde_json::json!({}),
         };
         let input = ide_ai::tools::ToolInput::new(&def.id, args, String::new(), Vec::new());

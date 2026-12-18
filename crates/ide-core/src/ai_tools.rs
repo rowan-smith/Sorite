@@ -709,12 +709,28 @@ impl ToolSession<'_> {
         call: u64,
         plan: &ide_ai::edit::EditPlan,
     ) -> Result<ToolStart, ToolError> {
+        self.propose_with(call, plan, Vec::new())
+    }
+
+    /// [`Self::propose`] with `first` put before the plan's evidence (an
+    /// agent session's diagnosis, AG-009).
+    pub(crate) fn propose_with(
+        &mut self,
+        call: u64,
+        plan: &ide_ai::edit::EditPlan,
+        first: Vec<String>,
+    ) -> Result<ToolStart, ToolError> {
         let root = self.root()?;
         let shared = self.tools.shared(&root);
-        let proposal = self
+        let mut proposal = self
             .ide
             .proposal_from_plan("Agent proposal", &self.tools.model, plan, &shared)
             .map_err(|problems| ToolError::new(ToolErrorKind::InvalidInput, problems.join("; ")))?;
+        if !first.is_empty() {
+            let mut evidence = first;
+            evidence.append(&mut proposal.evidence);
+            proposal.evidence = evidence;
+        }
         self.tools
             .pending
             .insert(call, Pending::Proposal(Box::new(proposal)));

@@ -25,6 +25,10 @@ pub const AGENT_TOOLS: &[&str] = &[
     "sorite.debug_control",
     "sorite.debug_read",
     "sorite.debug_terminate",
+    "sorite.debug_predict",
+    "sorite.debug_compare",
+    "sorite.diagnose",
+    "sorite.propose_fix",
 ];
 
 /// Whether `id` is one of [`AGENT_TOOLS`] (their handlers check access).
@@ -35,6 +39,8 @@ pub fn is_agent_tool(id: &str) -> bool {
 mod tools {
     use super::*;
     use crate::agent_debug::{AgentBreakpointRequest, BreakpointAt};
+    use crate::agent_evidence::ClaimRequest;
+    use crate::agent_observe::Observation;
     use crate::agent_observe::*;
     use crate::ai_tools::ToolSession;
     use crate::capabilities::{Capability, CapabilityHandler, NativeCapability, StartFn, budget};
@@ -42,6 +48,7 @@ mod tools {
         ExecutionPlan, ToolDef, ToolError, ToolErrorKind, ToolInput, ToolLimits, ToolOutput,
         ToolStart,
     };
+    use ide_contracts::wire::EvidenceId;
     use ide_contracts::{CapabilityDescriptor, ContractId, CostHints, Origin, Sensitivity};
     use serde::Deserialize;
 
@@ -96,6 +103,35 @@ mod tools {
     #[serde(deny_unknown_fields)]
     struct Session {
         session: u64,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Predict {
+        session: u64,
+        stop: u64,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Compare {
+        session: u64,
+        predicted: u64,
+        stop: u64,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Claim {
+        claim: String,
+        #[serde(default)]
+        cites: Vec<u64>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Diagnose {
+        claims: Vec<Claim>,
     }
 
     fn typed<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, ToolError> {
@@ -389,6 +425,162 @@ mod tools {
         output(json!({ "ended": t.session }), 1, false)
     }
 
+    fn validate_predict(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let p: Predict = typed(args)?;
+        Ok(input(
+            def,
+            args,
+            format!("prediction at stop {} of session {}", p.stop, p.session),
+            Vec::new(),
+        ))
+    }
+
+    fn validate_compare(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let c: Compare = typed(args)?;
+        Ok(input(
+            def,
+            args,
+            format!(
+                "compare prediction {} with stop {} of session {}",
+                c.predicted, c.stop, c.session
+            ),
+            Vec::new(),
+        ))
+    }
+
+    fn validate_diagnose(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let d: Diagnose = typed(args)?;
+        Ok(input(
+            def,
+            args,
+            format!("diagnosis of {} claims", d.claims.len()),
+            Vec::new(),
+        ))
+    }
+
+    fn validate_fix(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let (diagnosis, plan) = split_fix(args)?;
+        Ok(input(
+            def,
+            args,
+            format!(
+                "proposal of {} files with diagnosis {diagnosis}",
+                plan.changes.len() + plan.new_files.len()
+            ),
+            Vec::new(),
+        ))
+    }
+
+    /// `diagnosis` and the rest, which is a `sorite.propose_edit` plan.
+    fn split_fix(args: &Value) -> Result<(u64, ide_ai::edit::EditPlan), ToolError> {
+        let invalid = |m: String| ToolError::new(ToolErrorKind::InvalidInput, m);
+        let mut rest = args.clone();
+        let diagnosis = rest
+            .as_object_mut()
+            .and_then(|o| o.remove("diagnosis"))
+            .and_then(|d| d.as_u64())
+            .ok_or_else(|| invalid("give `diagnosis`".into()))?;
+        let plan =
+            ide_ai::edit::parse_edit_plan(&rest.to_string()).map_err(|e| invalid(e.to_string()))?;
+        Ok((diagnosis, plan))
+    }
+
+    fn observation(observed: Observation) -> Result<ToolStart, ToolError> {
+        let mut value = observed.value;
+        if !observed.complete {
+            value["ask_again"] = Value::Bool(true);
+        }
+        output(value, 1, observed.truncated)
+    }
+
+    fn start_predict(
+        s: &mut ToolSession<'_>,
+        _: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let p: Predict = input.typed()?;
+        let cx = s.tools.context();
+        let observed = s
+            .ide
+            .agent_predict(&cx, p.session, p.stop)
+            .map_err(denied)?;
+        observation(observed)
+    }
+
+    fn start_compare(
+        s: &mut ToolSession<'_>,
+        _: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let c: Compare = input.typed()?;
+        let cx = s.tools.context();
+        let observed = s
+            .ide
+            .agent_compare(&cx, c.session, EvidenceId(c.predicted), c.stop)
+            .map_err(denied)?;
+        observation(observed)
+    }
+
+    fn start_diagnose(
+        s: &mut ToolSession<'_>,
+        _: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let d: Diagnose = input.typed()?;
+        let claims = d
+            .claims
+            .into_iter()
+            .map(|c| ClaimRequest {
+                claim: c.claim,
+                cites: c.cites.into_iter().map(EvidenceId).collect(),
+            })
+            .collect();
+        let cx = s.tools.context();
+        let report = s.ide.agent_diagnose(&cx, claims).map_err(denied)?;
+        let value = serde_json::to_value(&report).unwrap_or(Value::Null);
+        output(value, report.claims.len(), false)
+    }
+
+    fn start_fix(
+        s: &mut ToolSession<'_>,
+        call: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let cx = s.tools.context();
+        let session = cx.agent_session().map(|b| b.session).ok_or_else(|| {
+            ToolError::new(
+                ToolErrorKind::Denied,
+                "this is made only in an agent session",
+            )
+        })?;
+        s.ide
+            .agent_call(
+                &cx,
+                crate::access::Request::new(AccessClass::Proposal),
+                "propose_fix",
+            )
+            .map_err(denied)?;
+        let (diagnosis, plan) = split_fix(&input.args)?;
+        let lines = s
+            .ide
+            .diagnosis_evidence(session, diagnosis)
+            .ok_or_else(|| {
+                ToolError::new(
+                    ToolErrorKind::InvalidInput,
+                    format!("no diagnosis {diagnosis}"),
+                )
+            })?;
+        s.propose_with(call, &plan, lines)
+    }
+
     type Validator = fn(&ToolDef, &Value) -> Result<ToolInput, ToolError>;
 
     fn entry(
@@ -493,6 +685,49 @@ mod tools {
                 control,
                 validate_session,
                 start_terminate,
+            ),
+            entry(
+                "sorite.debug_predict",
+                "Sorite's own prediction (no program code runs) of what the next statements do from the agent session's current stop: assignments, conditions, the path of lines and how it ends. Returns an evidence id to compare against a later stop.",
+                json!({"type": "object", "additionalProperties": false, "required": ["session", "stop"],
+                       "properties": {"session": {"type": "integer"}, "stop": {"type": "integer"}}}),
+                read,
+                validate_predict,
+                start_predict,
+            ),
+            entry(
+                "sorite.debug_compare",
+                "Compare a prediction (its evidence id) with the locals at a later stop of the same session. Sorite decides each variable: agrees, differs, predictedUnknown or notObserved.",
+                json!({"type": "object", "additionalProperties": false, "required": ["session", "predicted", "stop"],
+                       "properties": {"session": {"type": "integer"}, "predicted": {"type": "integer"}, "stop": {"type": "integer"}}}),
+                read,
+                validate_compare,
+                start_compare,
+            ),
+            entry(
+                "sorite.diagnose",
+                "Record a diagnosis: claims, each citing the evidence ids it rests on. Sorite says which claims are supported by current observations; a claim citing nothing, stale or unknown evidence, or another claim, is unsupported.",
+                json!({"type": "object", "additionalProperties": false, "required": ["claims"],
+                       "properties": {"claims": {"type": "array", "maxItems": 16, "items": {
+                           "type": "object", "additionalProperties": false, "required": ["claim"],
+                           "properties": {"claim": {"type": "string", "maxLength": 1024},
+                                          "cites": {"type": "array", "maxItems": 16, "items": {"type": "integer"}}}}}}}),
+                control,
+                validate_diagnose,
+                start_diagnose,
+            ),
+            entry(
+                "sorite.propose_fix",
+                "Propose a fix for the user to review, with a recorded diagnosis attached: the same changes as `sorite.propose_edit`, plus `diagnosis`. Nothing changes unless the user applies it.",
+                json!({"type": "object", "required": ["diagnosis", "explanation"],
+                       "properties": {"diagnosis": {"type": "integer"},
+                                      "explanation": {"type": "string"},
+                                      "evidence": {"type": "array", "items": {"type": "string"}},
+                                      "changes": {"type": "array"},
+                                      "new_files": {"type": "array"}}}),
+                control,
+                validate_fix,
+                start_fix,
             ),
         ]
     }

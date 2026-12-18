@@ -286,7 +286,11 @@ impl DebugState {
         self.sessions.iter_mut().find(|a| a.id == id)
     }
 
-    fn get_mut(&mut self, id: u64) -> Option<&mut Active> {
+    pub(crate) fn get(&self, id: u64) -> Option<&Active> {
+        self.sessions.iter().find(|a| a.id == id)
+    }
+
+    pub(crate) fn get_mut(&mut self, id: u64) -> Option<&mut Active> {
         self.sessions.iter_mut().find(|a| a.id == id)
     }
 

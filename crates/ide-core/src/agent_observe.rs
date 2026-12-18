@@ -201,6 +201,8 @@ pub(crate) struct ObserveState {
     grants: Vec<u64>,
     /// Debug sessions whose loaded sources were asked for at a stop.
     sources_asked: BTreeSet<(u64, u64)>,
+    /// Evidence records (AG-009).
+    pub(crate) evidence: crate::agent_evidence::EvidenceState,
 }
 
 /// What an execution operation led to, as the agent is told.
@@ -357,7 +359,7 @@ fn pending() -> Observation {
 
 /// How the agent session relates to a debug session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Relation {
+pub(crate) enum Relation {
     /// The agent session holds it.
     Own,
     /// The person's, and the person granted reading it.
@@ -373,7 +375,7 @@ impl Ide {
 
     /// The access check for an operation on debug session `debug`:
     /// owned, or (reads only) the person's and granted.
-    fn agent_debug_access(
+    pub(crate) fn agent_debug_access(
         &mut self,
         cx: &CallContext,
         session: AgentSessionId,
@@ -417,7 +419,10 @@ impl Ide {
     }
 
     /// The verified policy for debug session `debug`'s adapter.
-    fn session_policy(&self, debug: u64) -> Result<&'static AdapterPolicy, ContractError> {
+    pub(crate) fn session_policy(
+        &self,
+        debug: u64,
+    ) -> Result<&'static AdapterPolicy, ContractError> {
         let (id, version) = self
             .debug_adapter_of(debug)
             .ok_or_else(|| refused("no such debug session"))?;
@@ -758,12 +763,24 @@ impl Ide {
         if !observed.complete {
             return Ok(observed);
         }
-        self.agent_fit(session, observed)
+        let mut fitted = self.agent_fit(session, observed)?;
+        // A read of what the program is doing at this stop is observed
+        // evidence (AG-009); capabilities are not about the program.
+        if !matches!(asked, ObserveRequest::Capabilities { .. })
+            && let Some(stop) = self
+                .debug_session_by_id(debug)
+                .map(|s| s.suspend_generation())
+            && let Some(id) =
+                self.record_debugger_observation(session, debug, stop, asked.name(), &fitted.value)
+        {
+            fitted.value["evidence"] = json!(id.0);
+        }
+        Ok(fitted)
     }
 
     /// Fit a read into the per-call budget (cutting the longest list) and
     /// count it against the session's output budget.
-    fn agent_fit(
+    pub(crate) fn agent_fit(
         &mut self,
         session: AgentSessionId,
         mut observed: Observation,

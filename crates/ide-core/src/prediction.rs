@@ -140,6 +140,34 @@ pub(crate) struct PredictionState {
     cache: VecDeque<(Key, Arc<PredictResult>)>,
     /// Worker threads started (for tests).
     started: u64,
+    /// The one prediction an agent session asked for (AG-009), apart from
+    /// the person's view so that neither cancels the other.
+    agent: Option<Job>,
+    agent_cache: VecDeque<(Key, Result<Arc<PredictResult>, String>)>,
+}
+
+/// Results kept for agent sessions' stops.
+const AGENT_CACHE_ENTRIES: usize = 4;
+
+/// A prediction for an agent session's stop.
+#[derive(Debug, Clone)]
+pub(crate) enum AgentPrediction {
+    /// Being computed (or waiting for the frame's locals): ask again.
+    Pending,
+    Ready(PredictionFor),
+    Unavailable(String),
+}
+
+/// A finished prediction and what it was computed from.
+#[derive(Debug, Clone)]
+pub(crate) struct PredictionFor {
+    pub(crate) stop: u64,
+    pub(crate) frame: i64,
+    pub(crate) path: PathBuf,
+    pub(crate) line: u32,
+    pub(crate) revision: u64,
+    pub(crate) provider: ProviderId,
+    pub(crate) result: Arc<PredictResult>,
 }
 
 impl std::fmt::Debug for PredictionState {
@@ -161,6 +189,8 @@ impl PredictionState {
             queued: None,
             cache: VecDeque::new(),
             started: 0,
+            agent: None,
+            agent_cache: VecDeque::new(),
         }
     }
 
@@ -177,6 +207,10 @@ impl PredictionState {
     pub(crate) fn shutdown(&mut self) {
         self.invalidate(PredictionView::Hidden);
         self.cache.clear();
+        if let Some(job) = self.agent.take() {
+            job.cancel.cancel();
+        }
+        self.agent_cache.clear();
     }
 }
 
@@ -308,6 +342,83 @@ impl Ide {
         self.prediction.view != before
     }
 
+    /// The prediction for agent-held debug session `id`'s selected frame
+    /// at its current stop: one worker at a time, off the owner thread,
+    /// never touching the person's view. Settings that turn prediction
+    /// off for the person turn it off here too.
+    pub(crate) fn agent_prediction(&mut self, id: u64) -> AgentPrediction {
+        if let Some(job) = &self.prediction.agent {
+            let outcome = match job.results.try_recv() {
+                Ok(outcome) => Some(outcome),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => Some(Err("the prediction stopped".into())),
+            };
+            if let Some(outcome) = outcome {
+                let job = self.prediction.agent.take().expect("checked");
+                self.prediction
+                    .agent_cache
+                    .push_back((job.key, outcome.map(Arc::new)));
+                while self.prediction.agent_cache.len() > AGENT_CACHE_ENTRIES {
+                    self.prediction.agent_cache.pop_front();
+                }
+            }
+        }
+        let (key, provider, input, check) = match self.prediction_context_for(id) {
+            Ok(Some(context)) => context,
+            Ok(None) | Err(PredictionView::Waiting) => return AgentPrediction::Pending,
+            Err(PredictionView::Unavailable(why)) => return AgentPrediction::Unavailable(why),
+            Err(PredictionView::Off) => {
+                return AgentPrediction::Unavailable("prediction is turned off".into());
+            }
+            Err(_) => return AgentPrediction::Unavailable("the session is not paused".into()),
+        };
+        if let Some((_, outcome)) = self.prediction.agent_cache.iter().find(|(k, _)| *k == key) {
+            return match outcome {
+                Ok(result) => AgentPrediction::Ready(PredictionFor {
+                    stop: key.suspend,
+                    frame: key.frame,
+                    path: key.path.clone(),
+                    line: key.line,
+                    revision: key.revision,
+                    provider: key.provider.clone(),
+                    result: Arc::clone(result),
+                }),
+                Err(why) => AgentPrediction::Unavailable(why.clone()),
+            };
+        }
+        if let Some(job) = &self.prediction.agent {
+            if job.key == key {
+                return AgentPrediction::Pending;
+            }
+            // Another stop's: that one is no longer asked for.
+            job.cancel.cancel();
+            self.prediction.agent = None;
+        }
+        let cancel = CancelToken::new();
+        let (sender, results) = mpsc::sync_channel(1);
+        let waker = Arc::clone(&self.waker);
+        let worker_cancel = cancel.clone();
+        let spawned = std::thread::Builder::new()
+            .name("prediction".into())
+            .spawn(move || {
+                let outcome = work(provider.as_ref(), input, &check, &worker_cancel);
+                let _ = sender.send(outcome);
+                waker();
+            });
+        match spawned {
+            Ok(_) => {
+                self.prediction.started += 1;
+                self.prediction.agent = Some(Job {
+                    key,
+                    cancel,
+                    results,
+                });
+                AgentPrediction::Pending
+            }
+            Err(err) => AgentPrediction::Unavailable(format!("could not start: {err}")),
+        }
+    }
+
     /// Take a finished result; keep it only if its context is current.
     fn collect_prediction(&mut self) {
         let Some(job) = &self.prediction.running else {
@@ -388,7 +499,21 @@ impl Ide {
         &mut self,
     ) -> Result<Option<(Key, Arc<dyn LanguageProvider>, PredictInput, SourceCheck)>, PredictionView>
     {
-        let Some(active) = self.debug.focused() else {
+        let Some(id) = self.debug.focused().map(|a| a.id) else {
+            return Err(PredictionView::Hidden);
+        };
+        self.prediction_context_for(id)
+    }
+
+    /// The context of debug session `id`'s selected frame (focused or
+    /// not).
+    #[allow(clippy::type_complexity)]
+    fn prediction_context_for(
+        &mut self,
+        id: u64,
+    ) -> Result<Option<(Key, Arc<dyn LanguageProvider>, PredictInput, SourceCheck)>, PredictionView>
+    {
+        let Some(active) = self.debug.get(id) else {
             return Err(PredictionView::Hidden);
         };
         if *active.session.state() != SessionState::Stopped {
@@ -444,7 +569,7 @@ impl Ide {
             None if auto_locals && !scope.expensive => {
                 // Listing locals runs no program code with this adapter.
                 let reference = scope.reference;
-                if let Some(active) = self.debug.focused_mut() {
+                if let Some(active) = self.debug.get_mut(id) {
                     let _ = active.session.expand(reference);
                 }
                 return Err(PredictionView::Waiting);
@@ -466,7 +591,7 @@ impl Ide {
             None => (None, 0),
         };
         {
-            let evidence = active_evidence(self);
+            let evidence = Arc::clone(&self.debug.get(id).expect("checked").evidence);
             if !evidence.lock().unwrap_or_else(|p| p.into_inner()).done {
                 // The hashing thread wakes the UI when it finishes.
                 return Err(PredictionView::Waiting);
@@ -474,7 +599,7 @@ impl Ide {
         }
         let snapshot = self
             .debug
-            .focused()
+            .get(id)
             .and_then(|a| a.session.snapshot())
             .ok_or(PredictionView::Hidden)?;
         let mut locals = Vec::new();
@@ -538,15 +663,11 @@ impl Ide {
             build,
             limits: self.prediction.limits,
         };
-        let active = self.debug.focused().expect("checked");
+        let active = self.debug.get(id).expect("checked");
         let check = SourceCheck {
             hashes: Arc::clone(&active.evidence),
             built: active.built,
         };
         Ok(Some((key, provider, input, check)))
     }
-}
-
-fn active_evidence(ide: &Ide) -> Arc<Mutex<super::debug::Evidence>> {
-    Arc::clone(&ide.debug.focused().expect("checked").evidence)
 }

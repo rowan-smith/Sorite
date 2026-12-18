@@ -1145,7 +1145,13 @@ fn the_agent_tools_exist_only_while_a_session_is_active_and_answer_through_the_c
     let registry = f.ide.tool_registry();
     for id in AGENT_TOOLS {
         let def = registry.tools().iter().find(|d| d.id == *id).unwrap();
-        let expected = if *id == "sorite.debug_read" {
+        // Reads of program values need the person's debugger grant too.
+        let reads = [
+            "sorite.debug_read",
+            "sorite.debug_predict",
+            "sorite.debug_compare",
+        ];
+        let expected = if reads.contains(id) {
             ide_ai::tools::ToolAccess::Debugger
         } else {
             ide_ai::tools::ToolAccess::Charter
