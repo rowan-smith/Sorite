@@ -59,13 +59,21 @@ fn the_focused_view_shows_the_project_and_the_toolbar_its_state() {
     let ws = workspace();
     let mut h = opened(&ws);
     assert_every_control_named(h.root().accesskit_node());
+    // The files are listed before project discovery names the project:
+    // wait for the project row (it raced on a loaded CI runner).
+    let is_project = |l: &str| l.starts_with("project, rust · ");
+    let deadline = std::time::Instant::now() + super::kit::WAIT;
+    while !h
+        .query_all_by_role(Role::TreeItem)
+        .any(|n| n.accesskit_node().label().is_some_and(|l| is_project(&l)))
+    {
+        assert!(std::time::Instant::now() < deadline, "the project row");
+        h.step();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     let project = h
         .query_all_by_role(Role::TreeItem)
-        .find(|n| {
-            n.accesskit_node()
-                .label()
-                .is_some_and(|l| l.starts_with("project, rust · "))
-        })
+        .find(|n| n.accesskit_node().label().is_some_and(|l| is_project(&l)))
         .expect("the project row");
     assert_eq!(project.accesskit_node().data().is_expanded(), Some(true));
     assert!(pressed(&h, "Project View"));
