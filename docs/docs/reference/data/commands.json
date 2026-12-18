@@ -226,6 +226,16 @@
     "when": []
   },
   {
+    "category": "File",
+    "id": "app.invalidateCaches",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Invalidate Caches…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
     "category": "Preferences",
     "id": "app.keyboardShortcuts",
     "shortcut": {},

@@ -320,3 +320,113 @@ All on the development VM (Linux x86_64), 2026-12-18. Windows and macOS: CI runn
 - Closed files have revision 0 until the index gives them a content generation, so their facts go stale only when a generation moves.
 - Most language servers give no stable symbol identity; session ids cannot be joined across sessions.
 - Nothing consumes facts yet: the first consumers are the index (P4-003 to P4-006) and later inspections, impact analysis and agents.
+
+## P4-003: Persistent index store {#p4-003}
+
+**Result:** done; [ADR 0100](../adr/0100-index-store-engine-and-layout.md) proposed for acceptance at the P4-006 checkpoint. The engine is redb, chosen on the measurements below. The user-facing part is **Invalidate Caches** in the application menu, documented in [Common problems](../getting-started/troubleshooting.md#indexes-look-wrong-or-out-of-date-invalidate-caches) with light and dark screenshots of the native app. The architecture is on the new [Indexing](../architecture/indexing.md) page.
+
+**Changed files:** `crates/ide-index-store/` (new crate: store, `FamilyStore` and `FamilySnapshot` traits, `tests/store.rs` with 16 tests); `crates/ide-core/src/index_store.rs` (new subsystem), `config.rs` (`ConfigPaths::cache_base`), `session.rs` (field, parts, tick), `lib.rs`, `Cargo.toml`, `tests/index_store.rs` (6 tests), `tests/subsystems.rs`, `tests/fixtures/ide-fields.txt`; `crates/ide-workbench/src/model/shell.rs` (command), `app_menu.rs` (entry, `hidden`, 1 test); `apps/desktop/src/app.rs` (confirmation), `dialogs_tests.rs` (1 test), `docs_screenshots.rs` (scene); root `Cargo.toml` and `Cargo.lock` (redb 5.0.1); `tools/ci/test-tiers.toml`; `experiments/index-store-eval/` (evaluation harness, its own workspace); docs: ADR 0100, ADR index, [indexing](../architecture/indexing.md), [dependencies](../development/dependencies.md), [troubleshooting](../getting-started/troubleshooting.md), reference data, UI inventory, [Phase 4](./phase-4.md), raw data `docs/docs/roadmap/data/phase-4-003-store-eval.jsonl`.
+
+**Decisions:**
+- redb over SQLite and purpose-built segment files: lowest memory, fastest lookups, a built-in single-writer mode, no C. Cost: larger files until compacted.
+- One store per workspace, keyed by a hash of the sorted root paths, under the user cache folder; never in the workspace.
+- The integrity check runs on every open, not only after an unclean close: in testing, a garbage-filled file made the engine panic on a plain open. Engine calls are also wrapped so that a panic becomes `Damaged`.
+- Families are tables with their own schema version; a mismatch or damage resets that family alone.
+- A second process opens read-only; delete and clear are refused while another process holds the store (`StoreError::InUse`).
+- Opening is off the startup path: one `stat` when the folders change, and the open itself on a worker thread on request.
+- The default engine cache is 16 MiB per open store.
+
+### Evaluation {#p4-003-evaluation}
+
+Harness: `experiments/index-store-eval` (`build`, `query`, `crash`, `compact`, `check`), release build, on the P4-001 corpus (`tools/perf/corpus.py`). Workload: one record per file (path to size, modification time and hash) and identifier postings (identifier and file number to up to 64 offsets), 500 files per batch. Queries are random point lookups of file records and prefix scans of identifiers. Store size is before compaction. Memory is the change in resident size after opening and querying.
+
+| Corpus entry | Engine | Build | Store | Open | Get p50 / p95 | Prefix p50 / p95 | Memory |
+|---|---|---|---|---|---|---|---|
+| rust-small (26 files, 6,080 keys) | redb | 9 ms | 0.54 MiB | 0.44 ms | 0.9 / 0.9 µs | 1.3 / 2.4 µs | +1.4 MiB |
+| rust-small (26 files, 6,080 keys) | sqlite | 13 ms | 0.25 MiB | 0.31 ms | 1.7 / 2.4 µs | 2.2 / 4.5 µs | +2.2 MiB |
+| rust-small (26 files, 6,080 keys) | segments | 4 ms | 0.26 MiB | 2.24 ms | 0.3 / 0.4 µs | 1.0 / 3.6 µs | +0.4 MiB |
+| dotnet-medium (1,166 files, 191,539 keys) | redb | 291 ms | 17.0 MiB | 1.12 ms | 1.0 / 1.2 µs | 2.0 / 5.5 µs | +0.8 MiB |
+| dotnet-medium (1,166 files, 191,539 keys) | sqlite | 242 ms | 6.73 MiB | 0.8 ms | 1.8 / 2.2 µs | 2.5 / 5.7 µs | +1.8 MiB |
+| dotnet-medium (1,166 files, 191,539 keys) | segments | 104 ms | 7.04 MiB | 81.55 ms | 0.5 / 1.0 µs | 1.4 / 10.0 µs | +9.2 MiB |
+| cpp-medium (1,669 files, 241,912 keys) | redb | 380 ms | 32.94 MiB | 1.54 ms | 1.0 / 1.2 µs | 3.3 / 8.6 µs | +2.9 MiB |
+| cpp-medium (1,669 files, 241,912 keys) | sqlite | 334 ms | 9.47 MiB | 1.36 ms | 1.9 / 3.3 µs | 4.0 / 10.4 µs | +3.5 MiB |
+| cpp-medium (1,669 files, 241,912 keys) | segments | 155 ms | 9.82 MiB | 123.58 ms | 0.5 / 0.9 µs | 1.5 / 17.1 µs | +10.7 MiB |
+| sorite (2,254 files, 688,794 keys) | redb | 1,563 ms | 68.0 MiB | 3.18 ms | 1.3 / 1.9 µs | 4.6 / 17.4 µs | +1.0 MiB |
+| sorite (2,254 files, 688,794 keys) | sqlite | 1,165 ms | 25.96 MiB | 2.07 ms | 1.9 / 2.5 µs | 4.2 / 12.6 µs | +2.0 MiB |
+| sorite (2,254 files, 688,794 keys) | segments | 555 ms | 27.04 MiB | 423.91 ms | 0.5 / 1.0 µs | 1.9 / 25.2 µs | +28.0 MiB |
+| polyglot-monorepo (5,291 files, 1,177,898 keys) | redb | 2,785 ms | 136.0 MiB | 11.44 ms | 1.3 / 2.4 µs | 4.3 / 8.3 µs | +0.8 MiB |
+| polyglot-monorepo (5,291 files, 1,177,898 keys) | sqlite | 2,396 ms | 44.77 MiB | 4.38 ms | 2.0 / 3.0 µs | 4.4 / 8.3 µs | +2.0 MiB |
+| polyglot-monorepo (5,291 files, 1,177,898 keys) | segments | 899 ms | 46.85 MiB | 774.71 ms | 0.7 / 1.3 µs | 1.9 / 9.4 µs | +38.4 MiB |
+
+**Crash safety:** a child process writing batches was killed at a random moment 30 times per engine, then the store was reopened and checked. redb 30/30, SQLite 30/30 and segments 30/30 were consistent (whole batches only).
+
+**Compaction** (redb, `CompactionMode::Maximum`): dotnet-medium 17.0 to 6.3 MiB in 81 ms; sorite 68 to 24.5 MiB in 274 ms; polyglot 136 to 42.5 MiB in 490 ms. **Open with the integrity check:** a 17 MiB store in 11.2 ms (6.1 ms compacted); a 136 MiB store in 67.5 ms (40.7 ms compacted); warm page cache.
+
+**Licence and maintenance:** redb is MIT OR Apache-2.0, pure Rust, with one dependency (`libc`) and an active upstream with its own fuzzing. SQLite is public domain but C; the bundled build needs a C compiler on every platform. Segment files would be our own format to fuzz and maintain (the harness version is about 300 lines without compaction or recovery).
+
+### Memory on close {#p4-003-memory}
+
+`experiments/index-store-eval/src/bin/close.rs` uses the product crate, in safe Rust. It builds five stores, then in a fresh process (1) opens, queries (every third key and 2,000 prefix scans) and closes them one after another, and (2) opens and queries them again but keeps every one open. If closing releases a store's memory, the resident size in (1) stays flat because the next store reuses it; in (2) it grows by about one cache budget per store. Raw lines `close` are in the data file.
+
+| Keys per store (file size) | Resident after each store closed, MiB | Resident with 1 to 5 stores held open, MiB |
+|---|---|---|
+| 200,000 (64 MiB) | 15.6, 18.7, 12.5, 14.5, 14.5 | 19.8, 36.3, 52.9, 69.4, 85.9 |
+| 1,000,000 (272 MiB) | 20.1, 20.1, 20.1, 20.1, 20.1 | 20.2, 37.0, 53.8, 70.5, 87.3 |
+
+Each open store costs about 16.8 MiB (its 16 MiB cache), and closing gives it back for reuse: closed stores never accumulate. The allocator keeps the freed pages for the process, so the resident size after the last close does not fall to the starting 2.3 MiB; giving pages back to the system would need the `malloc_trim` exception under ADR 0064, which is not proposed. In the core, `closing_the_workspace_releases_the_store` checks that the store is dropped when the folders change.
+
+### Requirement trace {#p4-003-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Three approaches evaluated on the corpus (throughput, latency, memory, size, crash safety, licence, maintenance); losers and numbers recorded | [Evaluation](#p4-003-evaluation); raw data file |
+| Store API: named families, independent schema versions, batched writes, snapshot reads, lazy per-family opening, size accounting | `FamilySpec`, `Batch`, `Snapshot`, `IndexStore::size`; families checked on first use; `batches_snapshots_and_prefixes`, `a_family_of_another_schema_is_rebuilt_alone`, `reset_clear_and_size` |
+| A small trait so the engine can be replaced; one engine shipped | `FamilyStore`, `FamilySnapshot`; `owners_need_only_the_engine_neutral_traits` |
+| Under the user cache folder, keyed by workspace identity, never inside the workspace | `store_dir`, `ConfigPaths::cache_base`; `stores_are_keyed_listed_and_deleted`, `nothing_is_opened_until_an_index_asks` |
+| Open-time validation; a corrupt or mismatched family discarded alone with a visible notice | `damaged_and_truncated_stores_are_replaced_or_reset`, `a_store_of_another_layout_is_replaced`, `a_damaged_store_is_replaced_with_a_notice` (a notification) |
+| Manual actions: size, invalidate, rebuild, delete per workspace | `size`, `list_stores`, `delete_store`, `reset`, `clear`; Invalidate Caches (`invalidate_caches_clears_the_store_with_progress`); a rebuild is the next request |
+| Multi-window policy: one writer, others read or wait | `a_second_process_reads_the_writers_store`, `invalidate_caches_is_refused_while_another_window_holds_the_store` |
+| Never holds the text of unsaved buffers | The store has no access to documents, and nothing writes to it yet (P4-004 indexes files on disk) |
+| Opening is not on the startup path | One `stat` when the folders change; the open on a worker on request (`nothing_is_opened_until_an_index_asks`) |
+| Cache memory is a configured budget with a measured default | `Options::cache_bytes`, 16 MiB; [memory on close](#p4-003-memory) |
+| Cold open, batched write, point and prefix times on small, medium and large entries | [Evaluation](#p4-003-evaluation) |
+| No work on the UI or owner thread beyond bookkeeping | Open and clear run on an `index-store` worker; `index_store_tick` takes one result and drains notices |
+| Every bound stated, with its overload behaviour | [Indexing: bounds](../architecture/indexing.md#bounds); `batches_and_names_are_bounded` |
+| Nothing runs while unused | No thread, timer or poll until requested |
+| Owner-only permissions, excluded from AI context, removed by the clear action | `the_store_is_private` (0700 and 0600); outside the workspace, so no AI context source reaches it; Invalidate Caches deletes the folder |
+| Crash injection during batched writes, then reopen | `a_writer_killed_at_any_moment_leaves_whole_batches` (12 rounds) and the harness (30 rounds per engine) |
+| Corrupt and truncated files; wrong schema; full disk; read-only cache folder | `damaged_and_truncated_stores_are_replaced_or_reset`, `a_family_of_another_schema_is_rebuilt_alone`, `a_full_disk_refuses_the_batch_and_keeps_earlier_commits`, `a_read_only_cache_folder_runs_in_memory`, `an_unusable_folder_runs_in_memory` |
+| Two processes on one store | `a_second_process_reads_the_writers_store` |
+| Fuzz the on-disk reader if a custom format is chosen | Not applicable: no custom format |
+| Network home folders: detect and fall back | Lock-unsupported and permission errors run the store in memory with a notice; not exercised on a real network file system |
+| Invalidate Caches in the application menu (U5): confirmed, progress through notifications, shown only when the store exists | `invalidate_caches_shows_only_with_an_index_store`, `invalidate_caches_asks_then_clears_the_index_store`; screenshots |
+
+### Unified UI {#p4-003-unified-ui}
+
+Invalidate Caches is a shell command (`app.invalidateCaches`) in the application menu (U5) and the palette, on the one command path. `app_menu::hidden` leaves it out of the in-window menu and the macOS menu bar while the workspace has no store. The confirmation uses the shared modal and safe-button components, with Cancel as the default; progress and the outcome go through the notification service. It is listed in the UI inventory. Until P4-004 indexes something, the entry is rarely visible.
+
+### Validation {#p4-003-validation}
+
+| Check | Command | Result |
+|---|---|---|
+| Format | `cargo fmt --all -- --check` | Pass |
+| Lints | `cargo clippy --workspace --all-targets --features ide-core/testing -- -D warnings` | Pass |
+| Store | `cargo test -p ide-index-store` | Pass: 16 tests (crash, damage, full disk, read-only, two processes) |
+| Core | `cargo test -p ide-core --features testing --no-fail-fast` | Pass: 849 tests, including `index_store` (6 new) and `subsystems` |
+| Workbench | `cargo test -p ide-workbench` | Pass, including `invalidate_caches_shows_only_with_an_index_store` and `ui_inventory` |
+| Native app | `xvfb-run -a cargo test -p sorite-desktop --bin sorite menu` and `invalidate_caches` | Pass: 16 menu tests and the new dialog test |
+| Reference data and screenshots | `DOC_SHOTS=reference` and `DOC_SHOTS=getting-started/troubleshooting/invalidate-caches` runs of `docs_screenshots`, then `python3 tools/docs/reference.py --write` | Pass; 2 new screenshots (not optimised: `oxipng` is not installed on this VM) |
+| Test tiers | `python3 tools/ci/selection.py check-tiers` | Pass |
+| Docs | `cd docs && npm run build` | Pass: no broken links or anchors |
+| `cargo deny` | not run | `cargo-deny` is not installed here; CI runs it |
+
+All on the development VM (Linux x86_64, kernel 6.18, 4 cores, Rust 1.97.0), 2026-12-18. Windows and macOS: CI runners on push only.
+
+### Limits {#p4-003-limits}
+
+- Nothing in the product opens the store until P4-004, so Invalidate Caches is rarely visible.
+- No compaction in the product yet; P4-004 decides when to compact after a rebuild.
+- On Windows the store folder relies on the user profile's default permissions (no owner-only ACL); on Unix it is 0700 and 0600.
+- The in-memory fallback for network folders is tested with an unusable and a read-only folder, not on a real network file system.
+- On Linux the resident size does not fall on close (the allocator keeps the pages for reuse); closed stores do not accumulate.
+- A second window on the same workspace only reads; indexing in it waits for the first window to close.

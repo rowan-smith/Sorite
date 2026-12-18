@@ -158,3 +158,46 @@ fn closing_an_unsaved_tab_asks_and_cancel_keeps_it() {
     frames(&mut h, 3);
     assert!(h.state().active().is_none(), "discarded and closed");
 }
+
+/// Invalidate Caches (P4-003): asks first; Cancel keeps the index store,
+/// the confirming button deletes it and reports in a notification.
+#[test]
+fn invalidate_caches_asks_then_clears_the_index_store() {
+    let ws = Workspace::new().file("src/main.rs", "fn main() {}\n");
+    let mut h = ws.open();
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut().ide.request_index_store();
+    wait_until(&mut h, "the store to open", |app| {
+        app.ide.index_store().is_some()
+    });
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("app.invalidateCaches", &ctx);
+    frames(&mut h, 3);
+    assert!(matches!(
+        h.state().dialog,
+        Some(Dialog::ConfirmInvalidateCaches)
+    ));
+    assert_every_control_named(h.root().accesskit_node());
+    h.get_by_label("Cancel").click();
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none());
+    assert!(h.state().ide.index_store_exists(), "Cancel keeps it");
+
+    h.state_mut().run_command("app.invalidateCaches", &ctx);
+    frames(&mut h, 3);
+    h.get_by_label("Invalidate and Rebuild").click();
+    frames(&mut h, 2);
+    wait_until(&mut h, "the store to be cleared", |app| {
+        !app.ide.index_store_status().busy && !app.ide.index_store_exists()
+    });
+    let page = h.state().ide.notifications_since(0);
+    assert!(
+        page.changed
+            .iter()
+            .any(|n| n.title == "Invalidate caches" && n.text.starts_with("Cleared ")),
+        "{:?}",
+        page.changed
+    );
+}

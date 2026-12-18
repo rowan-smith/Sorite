@@ -34,6 +34,7 @@ members = [
     "crates/ide-artifacts",
     "crates/ide-artifacts-native",
     "crates/ide-coverage",
+    "crates/ide-index-store",
     "crates/ide-profiling",
     "crates/ide-http",
     "extensions/editor/rainbow",
@@ -74,6 +75,7 @@ default-members = [
     "crates/ide-artifacts",
     "crates/ide-artifacts-native",
     "crates/ide-coverage",
+    "crates/ide-index-store",
     "crates/ide-profiling",
     "crates/ide-http",
     "extensions/editor/rainbow",
@@ -127,6 +129,7 @@ ide-hosting-gitlab = { path = "extensions/version-control/gitlab" }
 ide-artifacts = { path = "crates/ide-artifacts" }
 ide-artifacts-native = { path = "crates/ide-artifacts-native" }
 ide-coverage = { path = "crates/ide-coverage" }
+ide-index-store = { path = "crates/ide-index-store" }
 ide-profiling = { path = "crates/ide-profiling" }
 ide-http = { path = "crates/ide-http" }
 ide-editor-decorations = { path = "extensions/editor/rainbow" }
@@ -202,6 +205,8 @@ msvc-demangler = "0.11"
 tar = { version = "0.4.46", default-features = false }
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
 tempfile = "3.27"
+# Index store engine (P4-003, ADR 0100). Pure Rust, default features only.
+redb = "5.0"
 rustix = { version = "1.1", features = ["fs", "std"] }
 win32job = "2.1"
 portable-pty = "0.9"

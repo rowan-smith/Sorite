@@ -126,6 +126,9 @@ enum Dialog {
         path: PathBuf,
         unsaved: bool,
     },
+    /// Invalidate Caches: delete the workspace's index store after the
+    /// person agrees (P4-003).
+    ConfirmInvalidateCaches,
     Recovery,
     Review(Box<Review>),
     /// New name for the symbol the language server prepared.
@@ -1294,6 +1297,7 @@ impl SoriteApp {
                     filter: String::new(),
                 })
             }
+            "app.invalidateCaches" => self.dialog = Some(Dialog::ConfirmInvalidateCaches),
             "app.exit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             "app.restart" => {
                 self.restart = true;
@@ -3555,6 +3559,34 @@ impl SoriteApp {
                     }
                 } else if keep_open && !escape {
                     next = Some(Dialog::ConfirmDelete { path, unsaved });
+                }
+            }
+            Dialog::ConfirmInvalidateCaches => {
+                let mut clear = false;
+                modal.show(ctx, |ui| {
+                    ui.heading("Invalidate caches?");
+                    ui.label(
+                        "Sorite will delete this workspace's index caches. Your files are not \
+                         touched. Indexes are rebuilt when next needed, which takes a moment.",
+                    );
+                    ui.horizontal(|ui| {
+                        // Cancel first: the default (focused) choice.
+                        let cancel = crate::components::safe_button(ui, "Cancel");
+                        if ui.memory(|m| m.focused().is_none()) {
+                            cancel.request_focus();
+                        }
+                        if cancel.clicked() {
+                            keep_open = false;
+                        }
+                        clear = ui.button("Invalidate and Rebuild").clicked();
+                    });
+                });
+                if clear {
+                    if let Err(err) = self.ide.invalidate_caches() {
+                        self.notify(Notice::Info(format!("Invalidate Caches: {err}")));
+                    }
+                } else if keep_open && !escape {
+                    next = Some(Dialog::ConfirmInvalidateCaches);
                 }
             }
             Dialog::Recovery => {

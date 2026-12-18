@@ -32,6 +32,18 @@ Syntax highlighting is limited to files up to 1 MiB to bound memory and typing l
 
 Another program modified the file while you had unsaved edits. Choose **Reload from disk** (discard yours) or **Keep mine** (the next save overwrites the disk version). Clean files reload automatically when the window regains focus.
 
+## Indexes look wrong or out of date: Invalidate Caches
+
+Sorite keeps a workspace's indexes in a store in your cache folder (never in the project): on Linux `~/.cache/sorite/index/`, on macOS `~/Library/Caches/sorite/index/`, on Windows `%LOCALAPPDATA%\sorite\index\` (inside `cache/` of `SORITE_CONFIG_DIR` when you set that). A damaged store, or one written by another Sorite version, is detected when it opens and rebuilt on its own with a notification, so you rarely need to do anything.
+
+To start over anyway, open the application menu and choose **Invalidate Caches…**. Sorite asks first; **Invalidate and Rebuild** deletes this workspace's store, shows progress and the space freed in a notification, and indexes are rebuilt when next needed. Your files are not touched.
+
+![Invalidate Caches asks before deleting the workspace's index store.](/img/docs/getting-started/troubleshooting/invalidate-caches-dark.png)
+
+- The entry appears only when the workspace has an index store. Indexing arrives in Phase 4 (P4-004 onward), so until then you will rarely see it.
+- It is refused while another Sorite window has the same workspace open: close that window and try again.
+- Deleting the `index` folder by hand while Sorite is closed is also safe.
+
 ## The window repaints when nothing changes
 
 Set `SORITE_DEBUG_REPAINT=1` to print each frame's repaint causes to stderr. An idle window should draw no frames after the first ~0.5 s.

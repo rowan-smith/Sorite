@@ -599,6 +599,8 @@ pub struct Ide {
     pub(crate) hosting: hosting::HostingState,
     pub(crate) recent: recent_projects::RecentProjectsState,
     pub(crate) scaffolds: project_templates::ProjectTemplatesState,
+    /// The workspace's persistent index store (P4-003).
+    pub(crate) index_stores: crate::index_store::IndexStores,
     /// The shared credential service (036).
     pub(crate) credentials: credentials::CredentialState,
     /// Agent sessions (AG-003): created on the first approved charter,
@@ -853,6 +855,10 @@ impl Ide {
             analysis: analysis::AnalysisState::new(),
             recent: recent_projects::RecentProjectsState::new(&paths),
             scaffolds: project_templates::ProjectTemplatesState::new(),
+            index_stores: crate::index_store::IndexStores::new(
+                paths.cache_base(),
+                Arc::clone(&waker),
+            ),
             credentials: credentials::CredentialState::new(
                 &paths,
                 options.credentials.clone(),
@@ -2896,6 +2902,7 @@ impl Ide {
         self.tests_tick(now);
         self.coverage_tick();
         self.profiling_tick();
+        self.index_store_tick();
         self.ai_tick(now);
         self.start_queued_tasks_if_any();
         self.debug_tick(now, &mut events);
@@ -4710,6 +4717,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) hosting: &'a mut hosting::HostingState,
     pub(crate) recent: &'a mut recent_projects::RecentProjectsState,
     pub(crate) scaffolds: &'a mut project_templates::ProjectTemplatesState,
+    pub(crate) index_stores: &'a mut crate::index_store::IndexStores,
     pub(crate) credentials: &'a mut credentials::CredentialState,
     pub(crate) agent_sessions: Option<&'a mut crate::agent_sessions::AgentSessions>,
 }
@@ -4755,6 +4763,7 @@ impl Ide {
             hosting: &mut self.hosting,
             recent: &mut self.recent,
             scaffolds: &mut self.scaffolds,
+            index_stores: &mut self.index_stores,
             credentials: &mut self.credentials,
             agent_sessions: self.agent_sessions.as_mut(),
         }
@@ -4791,10 +4800,11 @@ impl Ide {
             hosting,
             recent,
             scaffolds,
+            index_stores,
             credentials,
             agent_sessions,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 23] = [
+        let all: [&mut dyn Subsystem; 24] = [
             tasks,
             terminals,
             vcs,
@@ -4817,6 +4827,7 @@ impl Ide {
             hosting,
             recent,
             scaffolds,
+            index_stores,
             credentials,
         ];
         for subsystem in all {

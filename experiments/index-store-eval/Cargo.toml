@@ -1,0 +1,36 @@
+# Index store evaluation (P4-003). Its own workspace: not part of the
+# product, its lockfile or required CI. Compares an embedded transactional
+# key-value store (redb), SQLite (rusqlite, bundled) and purpose-built
+# append-only segment files on the P4-001 corpus. The losing engines never
+# enter the product's dependency graph.
+[workspace]
+resolver = "3"
+
+[package]
+name = "index-store-eval"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[dependencies]
+redb = "5"
+rusqlite = { version = "0.44", features = ["bundled"] }
+crc32fast = "1"
+# The product crate itself, for the memory-on-close measurement.
+ide-index-store = { path = "../../crates/ide-index-store" }
+
+[lints.rust]
+# The unsafe policy lints (ADR 0064); keep in step with the root Cargo.toml.
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+multiple_unsafe_ops_per_block = "deny"
+unnecessary_safety_comment = "deny"
+unnecessary_safety_doc = "deny"
+
+[profile.release]
+debug = "line-tables-only"

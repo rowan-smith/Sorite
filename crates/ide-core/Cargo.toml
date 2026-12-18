@@ -44,6 +44,8 @@ ide-artifacts-native.workspace = true
 # Coverage reports in the standard formats (Phase 3 027).
 ide-coverage.workspace = true
 ide-profiling.workspace = true
+# The persistent index store (P4-003, ADR 0100).
+ide-index-store.workspace = true
 # The HTTP development client (Phase 3 034).
 ide-http.workspace = true
 # First-party computed editor decorations (ADR 0073), compiled in by the

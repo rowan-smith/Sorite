@@ -1,0 +1,21 @@
+[package]
+name = "ide-index-store"
+description = "Persistent per-workspace index store (P4-003, ADR 0100): named index families with schema versions, batched writes, snapshot reads, recovery and one writer per workspace. Holds no indexing logic."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The engine (ADR 0100): a pure-Rust embedded transactional key-value store,
+# chosen on measurements (docs/docs/roadmap/phase-4-validation.md#p4-003).
+redb.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

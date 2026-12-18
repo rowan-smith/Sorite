@@ -183,6 +183,13 @@
    "package": "UI-005",
    "note": "Closes the window through the unsaved-changes check"
   },
+  "app.invalidateCaches": {
+   "native": "working",
+   "native_entry": "application menu, palette",
+   "place": "Application menu (U5)",
+   "package": "P4-003",
+   "note": "Shown only when the workspace has an index store; asks first, then deletes the store with progress in a notification"
+  },
   "app.keyboardShortcuts": {
    "native": "working",
    "native_entry": "toolbar",

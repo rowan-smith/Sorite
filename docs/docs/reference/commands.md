@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-252 commands.
+253 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -112,6 +112,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Exit |  |  | always | `app.exit` |
 | Export Settings… |  |  | always | `settings.export` |
 | Import Settings… |  |  | always | `settings.import` |
+| Invalidate Caches… |  |  | a folder is open | `app.invalidateCaches` |
 | Locate… |  |  | always | `recent.relocate` |
 | New File | Ctrl+N | ⌘N | a folder is open | `file.new` |
 | New Folder… |  |  | a folder is open | `file.newFolder` |

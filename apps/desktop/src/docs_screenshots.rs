@@ -835,6 +835,25 @@ fn problems_badge(theme: &str) {
     shoot(&mut h, "guides/search-and-problems/problems-badge", theme);
 }
 
+/// Invalidate Caches asking first (P4-003): the workspace has an index
+/// store, so the application menu offers the action.
+fn invalidate_caches(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    h.state_mut().ide.request_index_store();
+    wait_until(&mut h, "the index store", |app| {
+        app.ide.index_store().is_some()
+    });
+    command(&mut h, "app.invalidateCaches");
+    settle(&mut h);
+    shoot(
+        &mut h,
+        "getting-started/troubleshooting/invalidate-caches",
+        theme,
+    );
+}
+
 /// Local History after two saves.
 fn local_history(theme: &str) {
     let ws = example(theme, "rust");
@@ -1231,6 +1250,11 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     (
         "guides/search-and-problems/problems-badge",
         problems_badge,
+        BOTH,
+    ),
+    (
+        "getting-started/troubleshooting/invalidate-caches",
+        invalidate_caches,
         BOTH,
     ),
     ("guides/ai/no-provider", ai_no_provider, DARK),

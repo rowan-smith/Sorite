@@ -273,6 +273,12 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
             &[],
         ),
         ("app.openSettings", "Open Settings File", "Preferences", &[]),
+        (
+            "app.invalidateCaches",
+            "Invalidate Caches…",
+            "File",
+            &[Workspace],
+        ),
         ("app.restart", "Restart Sorite", "File", &[]),
         ("app.exit", "Exit", "File", &[]),
     ]

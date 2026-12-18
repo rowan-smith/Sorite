@@ -93,6 +93,8 @@ http
 documentation
 # Subsystem: recent projects shared by every window (035)
 recent
+# Subsystem: the workspace's persistent index store (P4-003)
+index_stores
 # Subsystem: project template providers for new projects (035)
 scaffolds
 # Subsystem: appearance selection, built-in icon packs, overrides, the key

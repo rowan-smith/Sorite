@@ -56,6 +56,18 @@ impl ConfigPaths {
         Self { dir: dir.into() }
     }
 
+    /// Where caches that can be rebuilt (the index store, P4-003) go: the
+    /// platform cache folder + `sorite` for the default configuration
+    /// folder, else `cache` inside the configuration folder (a chosen
+    /// `SORITE_CONFIG_DIR` or a test's folder keeps everything together).
+    pub fn cache_base(&self) -> PathBuf {
+        let default = dirs::config_dir().map(|base| base.join(CONFIG_DIR_NAME));
+        match dirs::cache_dir() {
+            Some(cache) if default.as_ref() == Some(&self.dir) => cache.join(CONFIG_DIR_NAME),
+            _ => self.dir.join("cache"),
+        }
+    }
+
     pub fn settings(&self) -> PathBuf {
         self.dir.join("settings.toml")
     }

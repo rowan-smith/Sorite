@@ -2176,6 +2176,7 @@ dependencies = [
  "ide-hosting-github",
  "ide-hosting-gitlab",
  "ide-http",
+ "ide-index-store",
  "ide-languages",
  "ide-process",
  "ide-profiling",
@@ -2303,6 +2304,15 @@ dependencies = [
  "ide-contracts",
  "ide-process",
  "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "ide-index-store"
+version = "0.1.0"
+dependencies = [
+ "redb",
+ "sha2 0.10.9",
  "tempfile",
 ]
 
@@ -4176,6 +4186,15 @@ dependencies = [
  "once_cell",
  "smallvec",
  "yoke",
+]
+
+[[package]]
+name = "redb"
+version = "5.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef6032b210f6fbd634cb44e40f960d25b7b48f93f7e6a7d4b4e30692f5c7717c"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

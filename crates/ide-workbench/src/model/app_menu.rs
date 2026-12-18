@@ -215,6 +215,7 @@ pub fn structure() -> Vec<Node> {
         C("app.keyboardShortcuts"),
         C("app.openSettings"),
         S,
+        C("app.invalidateCaches"),
         C("app.restart"),
         C("app.exit"),
     ]
@@ -262,6 +263,12 @@ pub struct Shown {
 
 /// How `id` is shown, or `None` when no such command is registered (the
 /// entry is left out).
+/// Entries left out of both menus while they could do nothing: only a
+/// workspace with an index store has caches to invalidate (P4-003).
+pub fn hidden(ide: &Ide, id: &str) -> bool {
+    id == "app.invalidateCaches" && !ide.index_store_exists()
+}
+
 pub fn shown(
     ide: &Ide,
     keymap: &Keymap,
@@ -270,6 +277,9 @@ pub fn shown(
     id: &str,
 ) -> Option<Shown> {
     let command = ide.commands().get(id)?;
+    if hidden(ide, id) {
+        return None;
+    }
     Some(Shown {
         title: command.title.clone(),
         shortcut: shortcut_label(keymap, id, platform),
@@ -413,6 +423,9 @@ fn resolve_all(
                 let Some(command) = ide.commands().get(id) else {
                     continue;
                 };
+                if hidden(ide, id) {
+                    continue;
+                }
                 let key = keymap
                     .chord_for(id)
                     .filter(|chord| crate::keys::allowed(id, chord, focus))
@@ -585,7 +598,7 @@ mod tests {
         let mut in_bar = Vec::new();
         commands(&main, &mut in_bar);
         for id in command_ids() {
-            if ide.commands().get(id).is_some() {
+            if ide.commands().get(id).is_some() && !hidden(&ide, id) {
                 assert!(in_bar.iter().any(|c| c == id), "{id} missing from the bar");
             }
         }
@@ -631,5 +644,59 @@ mod tests {
         inputs: &BarInputs,
     ) -> Vec<BarItem> {
         bar(ide, keymap, scene, focus, inputs)
+    }
+
+    #[test]
+    fn invalidate_caches_shows_only_with_an_index_store() {
+        use crate::keys::Focus;
+        let dir = std::env::temp_dir().join(format!("nf-app-caches-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("shop");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut ide = Ide::new(ide_core::IdeOptions::new(
+            ide_core::config::ConfigPaths::at(dir.join("config")),
+        ));
+        crate::model::shell::register_commands(&mut ide);
+        ide.open_workspace(&root).unwrap();
+        let keymap = ide.keymap().clone();
+        let scene = Scene {
+            workspace: true,
+            ..Scene::default()
+        };
+        let platform = Platform::Other;
+        let in_bar = |ide: &Ide| {
+            fn has(items: &[BarItem]) -> bool {
+                items.iter().any(|i| match i {
+                    BarItem::Item {
+                        action: Action::Command(id),
+                        ..
+                    } => id == "app.invalidateCaches",
+                    BarItem::Submenu(_, items) => has(items),
+                    _ => false,
+                })
+            }
+            has(&bar(
+                ide,
+                &keymap,
+                &scene,
+                Focus::Editor,
+                &BarInputs::default(),
+            ))
+        };
+        assert!(shown(&ide, &keymap, platform, &scene, "app.invalidateCaches").is_none());
+        assert!(!in_bar(&ide));
+        ide.request_index_store();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while ide.index_store().is_none() {
+            assert!(std::time::Instant::now() < deadline);
+            ide.poll(std::time::Instant::now());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let entry = shown(&ide, &keymap, platform, &scene, "app.invalidateCaches").unwrap();
+        assert_eq!(entry.title, "Invalidate Caches…");
+        assert!(entry.enabled);
+        assert!(in_bar(&ide));
+        drop(ide);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

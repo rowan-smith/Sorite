@@ -267,6 +267,7 @@ const SUBSYSTEMS: &[(&str, &[&str])] = &[
     ("documentation", &["documentation.rs"]),
     ("hosting", &["hosting.rs"]),
     ("http", &["http_client.rs"]),
+    ("index_stores", &["index_store.rs"]),
     ("output", &["output.rs"]),
     ("profiling", &["profiling.rs"]),
     ("project_templates", &["project_templates.rs"]),
