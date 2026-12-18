@@ -408,6 +408,13 @@ impl Connection {
         self.process.as_ref().map_or(0, ProcessHandle::pid)
     }
 
+    /// Hand the adapter's process tree to `holder` (takeover).
+    pub fn set_holder(&self, holder: ide_process::Holder) {
+        if let Some(process) = &self.process {
+            process.set_holder(holder);
+        }
+    }
+
     pub fn terminate(&self, grace: Duration) {
         self.close_socket();
         if let Some(process) = &self.process {

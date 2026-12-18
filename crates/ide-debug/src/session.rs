@@ -1816,6 +1816,12 @@ impl Session {
 
     /// Connect a session started with [`Transport::Deferred`] to the
     /// adapter's loopback port, or fail it with the reason there is none.
+    /// Hand the adapter's process tree to `holder` (the person taking
+    /// over an agent session's debug session).
+    pub fn set_holder(&self, holder: ide_process::Holder) {
+        self.connection.set_holder(holder);
+    }
+
     pub fn connect(&mut self, port: Result<crate::connection::Endpoint, String>) {
         if !self.waiting_for_port {
             return;

@@ -22,6 +22,7 @@ use ide_contracts::wire::{
 use serde::Serialize;
 
 use crate::Ide;
+use crate::debug::Holder;
 use crate::invalidations::Invalidation;
 use crate::subsystem::{Cx, Subsystem};
 use crate::workspace::RootId;
@@ -54,6 +55,18 @@ pub const AUDIT_AGGREGATE_BYTES: usize = 8 * 1024 * 1024;
 pub const AUDIT_RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 pub const AUDIT_MAX_FILES: usize = 256;
 pub const AUDIT_DISK_BYTES: u64 = 64 * 1024 * 1024;
+/// How long one cleanup step waits (a debug session's orderly stop, an
+/// operation in flight) before the next measure: forced termination of
+/// the session's process trees, or settling the operation as unknown.
+pub const CLEANUP_STEP_DEADLINE: Duration = Duration::from_secs(5);
+/// After forced termination, how long before cleanup reports a debug
+/// session that still has not ended as a failure and finishes.
+pub const CLEANUP_FORCE_GRACE: Duration = Duration::from_secs(2);
+/// Late results kept per session for the person (effects that may have
+/// happened after an interrupt, a takeover or an end); the oldest go first.
+pub const MAX_LATE_RESULTS: usize = 32;
+/// Lines one cleanup report holds; past it, one line says how many more.
+pub const MAX_CLEANUP_REPORT: usize = MAX_LEDGER + 32;
 
 /// The model route an agent run talks to; a change revokes the session.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
@@ -402,6 +415,33 @@ pub struct InFlight {
     pub dispatched: Instant,
 }
 
+/// The result of an operation that arrived when the agent could no longer
+/// receive it (an older generation, or the session interrupted, taken over
+/// or ending): never delivered to the agent, shown to the person. A
+/// state-changing one may have had its effect (amendment 5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LateResult {
+    pub operation: String,
+    pub class: OperationClass,
+    pub generation: u64,
+    /// `true` when the outcome is not known (settled by cleanup's
+    /// deadline, not by an answer).
+    pub unknown: bool,
+    /// Whether its effect may have happened (state-changing classes).
+    pub effect_possible: bool,
+}
+
+/// Cleanup of a Draining session (specification section 7.2).
+#[derive(Debug, Clone)]
+struct Cleanup {
+    started: Instant,
+    /// Debug sessions asked to stop.
+    stopping: Vec<u64>,
+    /// When the session's process trees were killed.
+    forced: Option<Instant>,
+    report: Vec<String>,
+}
+
 /// Metadata about an operation, or (opted in) runtime evidence. The two are
 /// labelled apart: a record that a variable was read is not the value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -466,6 +506,10 @@ struct AgentSession {
     audit: Vec<AuditRecord>,
     audit_bytes: usize,
     started_ms: u64,
+    late: Vec<LateResult>,
+    cleanup: Option<Cleanup>,
+    /// The sealed cleanup report, once Closed.
+    report: Vec<String>,
 }
 
 /// A session as frontends and tests read it.
@@ -480,6 +524,10 @@ pub struct AgentSessionView {
     pub ledger: Vec<OwnedResource>,
     pub in_flight: Vec<InFlight>,
     pub audit: Vec<AuditRecord>,
+    /// Results the agent did not receive, for the person.
+    pub late: Vec<LateResult>,
+    /// The cleanup report so far (Draining) or as sealed (Closed).
+    pub cleanup_report: Vec<String>,
 }
 
 /// The agent session subsystem.
@@ -492,6 +540,9 @@ pub(crate) struct AgentSessions {
     next_id: u64,
     next_in_flight: u64,
     audit_dir: PathBuf,
+    /// Where each session's temporary folder lives
+    /// (`<config>/agent-temp/<id>`); cleanup deletes only inside it.
+    temp_base: PathBuf,
     audit_session_limit: usize,
     audit_aggregate_limit: usize,
     /// Problems writing audit files, for the person.
@@ -515,6 +566,7 @@ impl AgentSessions {
             sessions: Vec::new(),
             next_id: 1,
             next_in_flight: 1,
+            temp_base: audit_dir.with_file_name(TEMP_DIR),
             audit_dir,
             audit_session_limit: AUDIT_SESSION_BYTES,
             audit_aggregate_limit: AUDIT_AGGREGATE_BYTES,
@@ -549,6 +601,11 @@ impl AgentSessions {
             ledger: s.ledger.clone(),
             in_flight: s.in_flight.clone(),
             audit: s.audit.clone(),
+            late: s.late.clone(),
+            cleanup_report: s
+                .cleanup
+                .as_ref()
+                .map_or_else(|| s.report.clone(), |c| c.report.clone()),
         })
     }
 
@@ -581,6 +638,9 @@ impl AgentSessions {
             audit: Vec::new(),
             audit_bytes: 0,
             started_ms: unix_ms(),
+            late: Vec::new(),
+            cleanup: None,
+            report: Vec::new(),
         };
         let fingerprint = session.charter.fingerprint;
         session.transition(&Transition::Approve);
@@ -623,15 +683,23 @@ impl AgentSessions {
         Ok(())
     }
 
-    /// End a session (Draining); cleanup (AG-005) closes it. Until then,
-    /// with nothing owned and nothing in flight, it closes at once.
+    /// End a session (Draining); cleanup closes it ([`Ide::agent_cleanup_tick`]).
+    /// With nothing owned and nothing in flight, it closes at once.
     pub(crate) fn end(&mut self, cx: &mut Cx<'_>, id: AgentSessionId, reason: EndReason) {
-        if self.transition(cx, id, Transition::End(reason)).is_ok()
-            && let Some(s) = self.get(id)
-            && s.ledger.is_empty()
-            && s.in_flight.is_empty()
-        {
-            let _ = self.transition(cx, id, Transition::CleanupDone);
+        if self.transition(cx, id, Transition::End(reason)).is_err() {
+            return;
+        }
+        let now = cx.now;
+        let Some(s) = self.get(id) else { return };
+        // A takeover's report so far carries on into the cleanup report.
+        s.cleanup = Some(Cleanup {
+            started: now,
+            stopping: Vec::new(),
+            forced: None,
+            report: std::mem::take(&mut s.report),
+        });
+        if s.ledger.is_empty() && s.in_flight.is_empty() {
+            self.finish_cleanup(cx, id);
         }
     }
 
@@ -902,6 +970,168 @@ impl AgentSessions {
         }
     }
 
+    /// The answer to dispatched operation `token` arrived. It goes to the
+    /// agent only when the session can still receive it at the generation
+    /// it was dispatched under; otherwise it is dropped, recorded in the
+    /// audit, and listed for the person (a state-changing one may have had
+    /// its effect). Returns whether to deliver it.
+    pub(crate) fn result_arrived(
+        &mut self,
+        cx: &mut Cx<'_>,
+        id: AgentSessionId,
+        token: u64,
+    ) -> bool {
+        let Some(session) = self.get(id) else {
+            return false;
+        };
+        let Some(i) = session.in_flight.iter().position(|f| f.id == token) else {
+            return false;
+        };
+        let op = session.in_flight.remove(i);
+        let receiving = match &session.state {
+            AgentSessionState::Active => true,
+            AgentSessionState::Paused {
+                keep_reading: true, ..
+            } => !op.class.changes_state(),
+            _ => false,
+        };
+        if receiving && op.generation == session.generation {
+            return true;
+        }
+        session.note_late(&op, false);
+        self.record(
+            id,
+            &op.operation,
+            Some(op.class),
+            vec![format!(
+                "late result of generation {}: not delivered",
+                op.generation
+            )],
+            AuditOutcome::Stale,
+        );
+        cx.mark(Invalidation::AgentSessions);
+        false
+    }
+
+    // ---- cleanup (specification section 7.2) -------------------------------
+
+    /// The session's own temporary folder; cleanup deletes nothing else.
+    pub(crate) fn temp_folder(&self, id: AgentSessionId) -> PathBuf {
+        self.temp_base.join(id.0.to_string())
+    }
+
+    /// Sessions being cleaned up.
+    pub(crate) fn draining(&self) -> Vec<AgentSessionId> {
+        self.sessions
+            .iter()
+            .filter(|s| matches!(s.state, AgentSessionState::Draining(_)))
+            .map(|s| s.id)
+            .collect()
+    }
+
+    /// Debug sessions in the ledgers of sessions not being cleaned up (to
+    /// notice ones that ended on their own).
+    pub(crate) fn live_debug_entries(&self) -> Vec<(AgentSessionId, u64)> {
+        self.live()
+            .filter(|s| !matches!(s.state, AgentSessionState::Draining(_)))
+            .flat_map(|s| {
+                s.ledger.iter().filter_map(move |r| match r {
+                    OwnedResource::DebugSession(d) => Some((s.id, *d)),
+                    _ => None,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn ledger_of(&self, id: AgentSessionId) -> Vec<OwnedResource> {
+        self.sessions
+            .iter()
+            .find(|s| s.id == id)
+            .map_or_else(Vec::new, |s| s.ledger.clone())
+    }
+
+    /// Cleanup's progress: (started, debug sessions asked to stop, forced
+    /// at, operations still in flight).
+    pub(crate) fn cleanup_state(
+        &self,
+        id: AgentSessionId,
+    ) -> Option<(Instant, Vec<u64>, Option<Instant>, usize)> {
+        let s = self.sessions.iter().find(|s| s.id == id)?;
+        let c = s.cleanup.as_ref()?;
+        Some((c.started, c.stopping.clone(), c.forced, s.in_flight.len()))
+    }
+
+    pub(crate) fn cleanup_stopping(&mut self, id: AgentSessionId, debug: u64) {
+        if let Some(c) = self.get(id).and_then(|s| s.cleanup.as_mut())
+            && !c.stopping.contains(&debug)
+        {
+            c.stopping.push(debug);
+        }
+    }
+
+    pub(crate) fn cleanup_forced(&mut self, id: AgentSessionId, now: Instant) {
+        if let Some(c) = self.get(id).and_then(|s| s.cleanup.as_mut()) {
+            c.forced = Some(now);
+        }
+    }
+
+    /// Add a line to the session's cleanup (or takeover) report (bounded).
+    pub(crate) fn report(&mut self, id: AgentSessionId, line: String) {
+        let Some(s) = self.get(id) else { return };
+        let report = match s.cleanup.as_mut() {
+            Some(c) => &mut c.report,
+            None => &mut s.report,
+        };
+        match report.len().cmp(&MAX_CLEANUP_REPORT) {
+            std::cmp::Ordering::Less => report.push(line),
+            std::cmp::Ordering::Equal => report.push("(more lines left out)".into()),
+            std::cmp::Ordering::Greater => {}
+        }
+    }
+
+    /// Settle what is still in flight as "outcome unknown" (cleanup's
+    /// deadline passed): listed for the person, never delivered.
+    pub(crate) fn settle_unknown(&mut self, id: AgentSessionId) {
+        let Some(s) = self.get(id) else { return };
+        let ops = std::mem::take(&mut s.in_flight);
+        for op in &ops {
+            s.note_late(op, true);
+        }
+        for op in ops {
+            let effect = if op.class.changes_state() {
+                "; its effect may have happened"
+            } else {
+                ""
+            };
+            self.report(
+                id,
+                format!("{} (in flight): outcome unknown{effect}", op.operation),
+            );
+        }
+    }
+
+    /// Seal the cleanup report into the audit and close the session.
+    pub(crate) fn finish_cleanup(&mut self, cx: &mut Cx<'_>, id: AgentSessionId) {
+        let Some(s) = self.get(id) else { return };
+        let Some(cleanup) = s.cleanup.take() else {
+            return;
+        };
+        let mut report = cleanup.report;
+        if report.is_empty() {
+            report.push("nothing to clean up".into());
+        }
+        s.report = report.clone();
+        self.record(
+            id,
+            "cleanup report",
+            None,
+            report,
+            AuditOutcome::Transition("cleanup done".into()),
+        );
+        let _ = self.transition(cx, id, Transition::CleanupDone);
+        self.trim_closed();
+    }
+
     // ---- revocation -------------------------------------------------------
 
     /// Sessions whose charter names a root whose epoch moved, or that is no
@@ -1153,6 +1383,19 @@ impl AgentSession {
             ));
         }
         Ok(())
+    }
+
+    fn note_late(&mut self, op: &InFlight, unknown: bool) {
+        if self.late.len() >= MAX_LATE_RESULTS {
+            self.late.remove(0);
+        }
+        self.late.push(LateResult {
+            operation: op.operation.clone(),
+            class: op.class,
+            generation: op.generation,
+            unknown,
+            effect_possible: op.class.changes_state(),
+        });
     }
 
     /// Count a refusal; `true` when refusals flood (end the session).
@@ -1462,16 +1705,374 @@ impl Ide {
         self.agent_transition(id, Transition::Resume)
     }
 
-    /// The person takes over: the agent can do nothing more; what it
-    /// created is cleaned up when the session ends.
+    /// The person takes over (specification section 7.3). First the agent
+    /// is frozen (generation bump: nothing is admitted from here on), then
+    /// each resource is reconciled with its subsystem and handed to the
+    /// person: live debug sessions (children included) with their adapter
+    /// process trees become the person's, so no cleanup step, stop by
+    /// holder or stale operation can reach them; ended ones are dropped
+    /// from the ledger. Only then does the session end, and cleanup
+    /// handles what was not handed over (its temporary folder, operations
+    /// still in flight, which are never delivered to the agent).
     pub fn take_over_agent_session(&mut self, id: AgentSessionId) -> Result<(), String> {
         self.agent_transition(id, Transition::TakeOver)?;
-        self.with_agent_sessions(|a, cx| a.end(cx, id, EndReason::TakenOver));
+        let holder = Holder::AgentSession(id.0);
+        let ledger = self
+            .agent_sessions
+            .as_ref()
+            .map_or_else(Vec::new, |a| a.ledger_of(id));
+        let mut lines = Vec::new();
+        let mut handed = Vec::new();
+        for resource in ledger {
+            let line = match &resource {
+                OwnedResource::DebugSession(d) => {
+                    let moved = self.debug_transfer_to_person(*d, holder);
+                    let line = if moved.is_empty() {
+                        format!("debug session {d}: had already ended")
+                    } else {
+                        format!("debug session {d}: handed to you")
+                    };
+                    handed.extend(moved);
+                    if let Some(a) = self.agent_sessions.as_mut() {
+                        a.release(id, Acquire::DebugSession);
+                    }
+                    line
+                }
+                OwnedResource::Breakpoint(b) => {
+                    if let Some(a) = self.agent_sessions.as_mut() {
+                        a.release(id, Acquire::Breakpoint);
+                    }
+                    format!(
+                        "breakpoint {b}: kept for you, labelled from agent session {}",
+                        id.0
+                    )
+                }
+                OwnedResource::TestRun(t) => format!("test run {t}: handed to you"),
+                OwnedResource::Capture(c) => format!("capture {c}: handed to you"),
+                OwnedResource::LanguageServerHold(k) => {
+                    format!("language server hold {k}: stays with its debug session")
+                }
+                // The session's own scratch space: cleanup deletes it.
+                OwnedResource::TempFolder(_) => continue,
+            };
+            if let Some(a) = self.agent_sessions.as_mut() {
+                a.disown(id, &resource);
+            }
+            lines.push(line);
+        }
+        // Sessions the agent holds that its ledger does not name (children
+        // an adapter started): the person gets those too.
+        for d in self.debug_live_held(holder) {
+            for moved in self.debug_transfer_to_person(d, holder) {
+                lines.push(format!("debug session {moved}: handed to you"));
+                handed.push(moved);
+            }
+        }
+        self.with_agent_sessions(|a, cx| {
+            for line in lines {
+                a.report(id, line);
+            }
+            a.record(
+                id,
+                "takeover",
+                None,
+                handed
+                    .iter()
+                    .map(|d| format!("debug session {d}"))
+                    .collect(),
+                AuditOutcome::Transition("handed to the person".into()),
+            );
+            a.end(cx, id, EndReason::TakenOver);
+        });
+        self.agent_cleanup_tick(Instant::now());
         Ok(())
+    }
+
+    /// The agent's run finished its work: the session ends and is cleaned
+    /// up like any other end.
+    pub fn complete_agent_session(&mut self, id: AgentSessionId) {
+        self.with_agent_sessions(|a, cx| a.end(cx, id, EndReason::Completed));
+        self.agent_cleanup_tick(Instant::now());
     }
 
     pub fn end_agent_session(&mut self, id: AgentSessionId) {
         self.with_agent_sessions(|a, cx| a.end(cx, id, EndReason::EndedByPerson));
+        self.agent_cleanup_tick(Instant::now());
+    }
+
+    /// The temporary folder of agent session `id` (created by whatever
+    /// needs it; deleted by its cleanup).
+    pub fn agent_temp_folder(&self, id: AgentSessionId) -> Option<PathBuf> {
+        self.agent_sessions.as_ref().map(|a| a.temp_folder(id))
+    }
+
+    /// When the owner loop next needs to run for agent sessions: an expiry,
+    /// or soon while one is being cleaned up. `None` without sessions.
+    pub(crate) fn agent_sessions_deadline(&self) -> Option<Instant> {
+        let a = self.agent_sessions.as_ref()?;
+        let mut due = a
+            .live()
+            .filter(|s| !matches!(s.state, AgentSessionState::Draining(_)))
+            .map(|s| s.expires)
+            .min();
+        if a.live()
+            .any(|s| matches!(s.state, AgentSessionState::Draining(_)))
+        {
+            let soon = Instant::now() + CLEANUP_POLL;
+            due = Some(due.map_or(soon, |d| d.min(soon)));
+        }
+        due
+    }
+
+    /// After the debugger's poll: notice debug sessions agents own that
+    /// ended on their own (adapter or program gone), and move every
+    /// Draining session's cleanup on (specification section 7.2). Cleanup
+    /// is bookkeeping and non-blocking requests here (a protocol stop, a
+    /// signal to a process tree); deletion runs on its own thread. Nothing
+    /// runs without agent sessions.
+    pub(crate) fn agent_cleanup_tick(&mut self, now: Instant) {
+        let Some(agents) = self.agent_sessions.as_ref() else {
+            return;
+        };
+        let ended: Vec<(AgentSessionId, u64)> = agents
+            .live_debug_entries()
+            .into_iter()
+            .filter(|(id, d)| {
+                !self.debug_session_live(*d)
+                    || self.debug_holder(*d) != Some(Holder::AgentSession(id.0))
+            })
+            .collect();
+        let draining = agents.draining();
+        if !ended.is_empty() {
+            self.with_agent_sessions(|a, cx| {
+                for (id, d) in ended {
+                    let resource = OwnedResource::DebugSession(d);
+                    a.disown(id, &resource);
+                    a.release(id, Acquire::DebugSession);
+                    a.record(
+                        id,
+                        "debug session ended",
+                        None,
+                        vec![format!("debug session {d}")],
+                        AuditOutcome::Transition("ended on its own".into()),
+                    );
+                    cx.mark(Invalidation::AgentSessions);
+                }
+            });
+        }
+        for id in draining {
+            self.agent_cleanup_step(id, now, false);
+        }
+    }
+
+    /// One pass of one session's cleanup, in the specification's order.
+    /// Idempotent: each step acts on what the ledger still holds, and
+    /// nothing outside the ledger or the session's holder is touched.
+    fn agent_cleanup_step(&mut self, id: AgentSessionId, now: Instant, shutting_down: bool) {
+        let Some(agents) = self.agent_sessions.as_ref() else {
+            return;
+        };
+        let Some((started, stopping, forced, in_flight)) = agents.cleanup_state(id) else {
+            return;
+        };
+        let ledger = agents.ledger_of(id);
+        let temp = agents.temp_folder(id);
+        let holder = Holder::AgentSession(id.0);
+        let past_deadline = now.saturating_duration_since(started) >= CLEANUP_STEP_DEADLINE;
+        let mut lines: Vec<String> = Vec::new();
+        let mut gone: Vec<OwnedResource> = Vec::new();
+        let mut stop_asked: Vec<u64> = Vec::new();
+
+        // 2. Agent breakpoints (never a person's: those are not in the
+        // ledger, and agent breakpoints live apart from the person's).
+        for r in &ledger {
+            if let OwnedResource::Breakpoint(b) = r {
+                lines.push(format!("breakpoint {b}: removed"));
+                gone.push(r.clone());
+            }
+        }
+        // 3. Debug sessions, children with their parents, only while the
+        // agent session still holds them.
+        let mut held_live = false;
+        for r in &ledger {
+            let OwnedResource::DebugSession(d) = r else {
+                continue;
+            };
+            let live = self.debug_session_live(*d);
+            match self.debug_holder(*d) {
+                Some(h) if h == holder && live => {
+                    held_live = true;
+                    if !stopping.contains(d) {
+                        self.debug_stop_session(*d);
+                        stop_asked.push(*d);
+                    } else if forced
+                        .is_some_and(|f| now.saturating_duration_since(f) >= CLEANUP_FORCE_GRACE)
+                    {
+                        lines.push(if shutting_down {
+                            format!("debug session {d}: ends with Sorite (shutdown)")
+                        } else {
+                            format!(
+                                "debug session {d}: failed: still running after forced termination"
+                            )
+                        });
+                        gone.push(r.clone());
+                    }
+                }
+                Some(h) if h == holder => {
+                    lines.push(format!("debug session {d}: stopped"));
+                    gone.push(r.clone());
+                }
+                Some(_) => {
+                    lines.push(format!(
+                        "debug session {d}: belongs to you now; left running"
+                    ));
+                    gone.push(r.clone());
+                }
+                None => {
+                    lines.push(format!("debug session {d}: had ended"));
+                    gone.push(r.clone());
+                }
+            }
+        }
+        // Children an adapter started, which the ledger does not name.
+        let strays: Vec<u64> = self
+            .debug_live_held(holder)
+            .into_iter()
+            .filter(|d| !stopping.contains(d) && !stop_asked.contains(d))
+            .collect();
+        for d in strays {
+            held_live = true;
+            self.debug_stop_session(d);
+            stop_asked.push(d);
+        }
+        if held_live && forced.is_none() && past_deadline {
+            let killed = self.debug_kill_held(holder);
+            lines.push(format!(
+                "forced termination of {killed} process tree(s) after {} s",
+                CLEANUP_STEP_DEADLINE.as_secs()
+            ));
+            if let Some(a) = self.agent_sessions.as_mut() {
+                a.cleanup_forced(id, now);
+            }
+        }
+        // 4.-5. Test runs, captures and language-server holds.
+        for r in &ledger {
+            let line = match r {
+                OwnedResource::TestRun(t) => format!("test run {t}: stopped"),
+                OwnedResource::Capture(c) => format!("capture {c}: stopped"),
+                OwnedResource::LanguageServerHold(k) => {
+                    format!("language server hold {k}: released with its debug session")
+                }
+                _ => continue,
+            };
+            lines.push(line);
+            gone.push(r.clone());
+        }
+        // 6. The session's temporary folder, and nothing outside it.
+        for r in &ledger {
+            let OwnedResource::TempFolder(path) = r else {
+                continue;
+            };
+            let inside = path.starts_with(&temp)
+                && !path
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir));
+            if inside {
+                let target = path.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("agent-cleanup".into())
+                    .spawn(move || {
+                        let _ = std::fs::remove_dir_all(&target);
+                    });
+                lines.push(match spawned {
+                    Ok(_) => format!("temporary folder {}: deleted", path.display()),
+                    Err(err) => format!("temporary folder {}: failed: {err}", path.display()),
+                });
+            } else {
+                lines.push(format!(
+                    "{}: left in place: not in the session's temporary folder",
+                    path.display()
+                ));
+            }
+            gone.push(r.clone());
+        }
+        let Some(a) = self.agent_sessions.as_mut() else {
+            return;
+        };
+        for d in stop_asked {
+            a.cleanup_stopping(id, d);
+            a.report(id, format!("debug session {d}: stop asked"));
+        }
+        for r in &gone {
+            a.disown(id, r);
+            match r {
+                OwnedResource::DebugSession(_) => a.release(id, Acquire::DebugSession),
+                OwnedResource::Breakpoint(_) => a.release(id, Acquire::Breakpoint),
+                _ => {}
+            }
+        }
+        for line in lines {
+            a.report(id, line);
+        }
+        // Operations in flight: wait for their answers until the deadline,
+        // then settle them as unknown.
+        if in_flight > 0 && past_deadline {
+            a.settle_unknown(id);
+        }
+        let done =
+            a.ledger_of(id).is_empty() && a.cleanup_state(id).is_some_and(|(_, _, _, n)| n == 0);
+        self.mark(Invalidation::AgentSessions);
+        if !done {
+            return;
+        }
+        // 7. Anything the supervisor still records for this holder ends
+        // too (by ownership, never by process id or name); then seal.
+        let leftover = self.debug_held_processes(holder).len();
+        if leftover > 0 {
+            self.debug_kill_held(holder);
+        }
+        self.with_agent_sessions(|a, cx| {
+            if leftover > 0 {
+                a.report(
+                    id,
+                    format!("{leftover} leftover process tree(s): terminated"),
+                );
+            }
+            a.finish_cleanup(cx, id);
+        });
+    }
+
+    /// Shutdown: end every agent session and finish its cleanup now (stop,
+    /// then kill what the agents hold; operations in flight are unknown).
+    /// The debugger's own shutdown then ends every remaining tree.
+    pub(crate) fn agent_sessions_shutdown(&mut self) {
+        if self.agent_sessions.is_none() {
+            return;
+        }
+        self.end_agent_sessions(EndReason::Shutdown);
+        let draining = self
+            .agent_sessions
+            .as_ref()
+            .map_or_else(Vec::new, AgentSessions::draining);
+        let now = Instant::now();
+        for id in draining {
+            // Ask, force, then settle what is left; nothing waits here.
+            for at in [
+                now,
+                now + CLEANUP_STEP_DEADLINE,
+                now + CLEANUP_STEP_DEADLINE + CLEANUP_FORCE_GRACE,
+            ] {
+                self.agent_cleanup_step(id, at, true);
+            }
+        }
+    }
+
+    /// The answer to a dispatched agent operation arrived: whether to
+    /// deliver it to the agent (see [`AgentSessions::result_arrived`]).
+    #[cfg_attr(not(any(test, feature = "testing")), allow(dead_code))]
+    pub(crate) fn agent_result_arrived(&mut self, id: AgentSessionId, token: u64) -> bool {
+        self.with_agent_sessions(|a, cx| a.result_arrived(cx, id, token))
+            .unwrap_or(false)
     }
 
     /// A folder's permissions changed: sessions bound to its old epoch end.
@@ -1663,6 +2264,16 @@ impl Ide {
         self.with_agent_sessions(|a, _| a.settled(id, token));
     }
 
+    /// An answer to `token` arrived: whether the agent would receive it.
+    pub fn agent_result_for_test(&mut self, id: AgentSessionId, token: u64) -> bool {
+        self.agent_result_arrived(id, token)
+    }
+
+    /// Run cleanup as if at `now` (deadlines without waiting for them).
+    pub fn agent_cleanup_at(&mut self, now: Instant) {
+        self.agent_cleanup_tick(now);
+    }
+
     /// Shrink the audit limits to reach them in a test.
     pub fn set_agent_audit_limits_for_test(&mut self, session: usize, aggregate: usize) {
         self.with_agent_sessions(|a, _| a.set_audit_limits(session, aggregate));
@@ -1686,8 +2297,14 @@ impl Ide {
     }
 }
 
+/// How often the owner loop wakes while a session is being cleaned up.
+const CLEANUP_POLL: Duration = Duration::from_millis(50);
+
 /// The folder under the configuration directory holding sealed audits.
 pub const AUDIT_DIR: &str = "agent-audit";
+/// The folder under the configuration directory holding agent sessions'
+/// temporary folders.
+pub const TEMP_DIR: &str = "agent-temp";
 
 #[cfg(unix)]
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -1827,6 +2444,9 @@ mod tests {
             audit: Vec::new(),
             audit_bytes: 0,
             started_ms: 0,
+            late: Vec::new(),
+            cleanup: None,
+            report: Vec::new(),
         };
         // Ten in a minute are tolerated; the eleventh floods.
         for i in 0..MAX_REFUSALS_PER_MINUTE {

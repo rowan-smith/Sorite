@@ -1520,6 +1520,60 @@ impl Ide {
         held.len()
     }
 
+    /// Hand session `id` and its child sessions, with their adapter
+    /// process trees, from `from` to the person (takeover). Returns the
+    /// sessions handed over; a session `from` does not hold is untouched.
+    pub(crate) fn debug_transfer_to_person(&mut self, id: u64, from: Holder) -> Vec<u64> {
+        let mut moved = Vec::new();
+        let mut queue = vec![id];
+        while let Some(next) = queue.pop() {
+            let Some(active) = self.debug.get_mut(next) else {
+                continue;
+            };
+            if active.holder != from {
+                continue;
+            }
+            active.holder = Holder::Person;
+            active.session.set_holder(Holder::Person);
+            moved.push(next);
+            queue.extend(
+                self.debug
+                    .sessions
+                    .iter()
+                    .filter(|a| a.parent == Some(next))
+                    .map(|a| a.id),
+            );
+        }
+        if !moved.is_empty() {
+            self.mark(Invalidation::Debug);
+        }
+        moved
+    }
+
+    /// Live sessions `holder` answers for (children included).
+    pub(crate) fn debug_live_held(&self, holder: Holder) -> Vec<u64> {
+        self.debug
+            .sessions
+            .iter()
+            .filter(|a| a.holder == holder && a.session.state().is_live())
+            .map(|a| a.id)
+            .collect()
+    }
+
+    /// Whether session `id` is kept and still live.
+    pub(crate) fn debug_session_live(&self, id: u64) -> bool {
+        self.debug
+            .sessions
+            .iter()
+            .any(|a| a.id == id && a.session.state().is_live())
+    }
+
+    /// Kill, at once, every adapter process tree `holder` answers for
+    /// (forced cleanup after the grace period).
+    pub(crate) fn debug_kill_held(&mut self, holder: Holder) -> usize {
+        self.debug.supervisor.terminate_held(holder, Duration::ZERO)
+    }
+
     /// Live adapter process trees `holder` answers for (supervisor
     /// records).
     pub fn debug_held_processes(&self, holder: Holder) -> Vec<u32> {

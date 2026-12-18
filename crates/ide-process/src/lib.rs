@@ -279,7 +279,9 @@ struct Shared {
     /// a later one whose root got the same pid.
     serial: u64,
     owner: Owner,
-    holder: Holder,
+    /// Who answers for the tree; changes only when the person takes over
+    /// an agent session's tree.
+    holder: Mutex<Holder>,
     state: Mutex<State>,
     changed: Condvar,
     tree: platform::Tree,
@@ -515,7 +517,7 @@ impl Supervisor {
             pid: child.id(),
             serial: TREE_SERIAL.fetch_add(1, Ordering::Relaxed),
             owner: spec.owner.clone(),
-            holder: spec.holder,
+            holder: Mutex::new(spec.holder),
             state: Mutex::new(State {
                 reaped: false,
                 kill_reason: None,
@@ -644,7 +646,7 @@ impl Supervisor {
         lock(&self.registry)
             .live
             .values()
-            .filter(|s| s.holder == holder)
+            .filter(|s| *lock(&s.holder) == holder)
             .map(|s| (s.pid, s.owner.clone()))
             .collect()
     }
@@ -657,7 +659,7 @@ impl Supervisor {
         let held: Vec<Arc<Shared>> = lock(&self.registry)
             .live
             .values()
-            .filter(|s| s.holder == holder)
+            .filter(|s| *lock(&s.holder) == holder)
             .cloned()
             .collect();
         for shared in &held {
@@ -809,7 +811,13 @@ impl ProcessHandle {
     }
 
     pub fn holder(&self) -> Holder {
-        self.shared.holder
+        *lock(&self.shared.holder)
+    }
+
+    /// Hand the tree to `holder` (the person taking over an agent
+    /// session's tree). Termination by the old holder no longer reaches it.
+    pub fn set_holder(&self, holder: Holder) {
+        *lock(&self.shared.holder) = holder;
     }
 
     pub fn take_stdin(&mut self) -> Option<ChildStdin> {

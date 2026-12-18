@@ -16,7 +16,6 @@ Plan: /docs/docs/roadmap/agentic-operation.md. Specification: /docs/docs/archite
 ## Order
 
 Stage A — sessions and safety infrastructure (no agent debugger access)
-- 005 Interruption, takeover, revocation and cleanup engine
 - 006 Checkpoint A: owner review and policy decision (STOP)
 
 Stage B — agentic debugging

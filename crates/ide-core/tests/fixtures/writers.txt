@@ -18,8 +18,10 @@
 # document as one undoable "Format Document" change (ADR 0095), for a
 # format the person asked for; it is not an agent or extension operation.
 # agent_sessions.rs seals a closed agent session's audit into
-# <config>/agent-audit/ (owner-only on Unix) and prunes it there (AG-003);
-# never the workspace, and not an agent operation.
+# <config>/agent-audit/ (owner-only on Unix) and prunes it there (AG-003),
+# and cleanup deletes an ended session's own <config>/agent-temp/<id>
+# folder (AG-005, nothing outside it); never the workspace, and not an
+# agent operation.
 agent_sessions.rs disk
 analysis.rs text
 artifacts.rs disk

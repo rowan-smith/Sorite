@@ -290,6 +290,10 @@ Invariants, each with a test:
 
 Takeover first freezes the agent (generation bump, no admission), then **reconciles** each transferred resource's actual state with its subsystem (threads and stop state, breakpoints the adapter verified, process liveness, in-flight operations), and only then changes the owner. From the start of takeover, no late cleanup step or stale operation may touch a resource being transferred. The person then receives the agent's debug sessions, runs and captures as their own (owner becomes the person; the agent's rights end at once). Agent breakpoints in those sessions are kept and relabelled "from agent session N", so the program's behaviour does not change under the person's hands; the person keeps or removes them. They are still never persisted unless the person converts one to an ordinary breakpoint.
 
+### 7.4 As built (AG-005)
+
+Cleanup runs in the owner loop's poll after the debugger, only while agent sessions exist, as bookkeeping plus non-blocking requests (a protocol stop, a signal to a process tree); the temporary folder is deleted on its own thread. Per-step deadline 5 s, then forced termination by holder; 2 s later a session still running is reported as a failure. Operations in flight at the deadline are settled as "outcome unknown" and shown to the person; an answer that arrives for an older generation, or after an interrupt, takeover or end, is never delivered to the agent. Takeover moves the holder of each live session and its adapter process tree to the person before the session ends. Evidence and platform limits: [AG-005 ledger](../../roadmap/agentic-operation-validation.md#ag-005).
+
 ## 8. Broader IDE orchestration
 
 The same session model applies to other subsystems. Each row reuses that subsystem's existing commands, plans and providers; each action class is a separate charter opt-in.

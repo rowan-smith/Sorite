@@ -501,14 +501,17 @@ fn in_flight_work_is_bounded_and_keeps_an_ended_session_draining() {
         state(&f.ide, id),
         AgentSessionState::Draining(EndReason::EndedByPerson)
     );
+    // Cleanup removed what it owned at once; the session drains until
+    // what is in flight settles (AG-005 settles the rest at its deadline).
     let view = f.ide.agent_session(id).unwrap();
     assert_eq!(view.in_flight.len(), 8);
-    assert_eq!(view.ledger, [OwnedResource::Breakpoint(3)]);
+    assert!(view.ledger.is_empty());
     f.ide.agent_settled_for_test(id, step);
     assert_eq!(f.ide.agent_session(id).unwrap().in_flight.len(), 7);
-    f.ide
-        .agent_disown_for_test(id, &OwnedResource::Breakpoint(3));
-    assert!(f.ide.agent_session(id).unwrap().ledger.is_empty());
+    assert_eq!(
+        state(&f.ide, id),
+        AgentSessionState::Draining(EndReason::EndedByPerson)
+    );
 }
 
 #[test]
@@ -592,7 +595,11 @@ fn a_closed_session_is_sealed_into_private_storage() {
     let text = fs::read_to_string(&files[0]).unwrap();
     let json: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(json["format"], 1);
-    assert_eq!(json["records"].as_array().unwrap().len(), 4);
+    // Approval, the admitted call, the end, the sealed cleanup report and
+    // the close.
+    let records = json["records"].as_array().unwrap();
+    assert_eq!(records.len(), 5, "{records:?}");
+    assert!(records.iter().any(|r| r["operation"] == "cleanup report"));
     assert!(text.contains("find why the total is wrong"));
     #[cfg(unix)]
     {

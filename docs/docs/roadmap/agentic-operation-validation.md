@@ -426,3 +426,63 @@ Threads and idle CPU are unchanged. The lower AG-004 memory is not claimed as a 
 - Only five built-in commands carry descriptors; launch, breakpoints, observation and the rest arrive as typed agent operations in AG-007 and AG-008, not as commands.
 - The resolved toolchain is part of the fingerprint only for configurations with a `toolchain` requirement; a program found on `PATH` at launch is covered by revalidation in AG-007.
 - Evidence is from this Linux virtual machine; macOS and Windows run the tests in CI.
+
+## AG-005: Interruption, takeover, revocation and cleanup engine {#ag-005}
+
+Every way an agent session ends now runs one cleanup, in the order of [specification section 7.2](../architecture/platform/agentic-operation.md#72-cleanup), and takeover hands live resources to the person before cleanup can reach them. Agents still have no operation class allowed (AG-006 decides); the agent-held launch used here is test-only (amendment 2).
+
+### What changed
+
+| Area | Change |
+|---|---|
+| Cleanup | `Ide::agent_cleanup_tick` runs after the debugger's poll, only when agent sessions exist. Per Draining session: agent breakpoints, then debug sessions the session still holds (a protocol stop, children with their parents, plus children the ledger does not name), test runs, captures, language-server holds, then the session's own temporary folder (`<config>/agent-temp/<id>`, deleted on its own thread; any other path is left and reported). Past `CLEANUP_STEP_DEADLINE` (5 s) the session's process trees are killed by holder; `CLEANUP_FORCE_GRACE` (2 s) later a session still running is reported as a failure. Operations still in flight at the deadline are settled as "outcome unknown". Finally any tree the supervisor still records for the holder is killed, the report is sealed into the audit and the session closes. Each pass acts only on what the ledger still holds, so a second pass is a no-op |
+| Reconciliation | A debug session an active session owns that ended on its own (adapter crash, program exit) or that is no longer held by it leaves the ledger and its budget, with an audit record |
+| Late results | `result_arrived`: an answer is delivered only at the generation it was dispatched under and while the session can receive it. Otherwise it is dropped, recorded (`Stale`, "late result") and listed for the person in `AgentSessionView::late`, marked "effect possible" for state-changing classes and "unknown" when cleanup settled it |
+| Takeover | `take_over_agent_session` freezes the agent (generation bump), reconciles each ledger entry with the debugger, then hands live sessions (children included) and their adapter process trees to the person (`Holder::Person` on the session and on the supervisor's tree record, `ProcessHandle::set_holder`). Breakpoints are kept and reported as "from agent session N"; ended sessions leave the ledger. Only then does the session end, so cleanup, a stop by holder or a stale operation cannot reach anything transferred |
+| Shutdown | `agent_sessions_shutdown` ends every session and runs the ask, force and settle passes at once without waiting; the debugger's shutdown then ends what is left |
+| Wakeups | `agent_sessions_deadline` in `next_wakeup`: the nearest expiry, or every 50 ms while a session drains. `None` without sessions |
+| Bounds | Late results 32 per session (oldest dropped), cleanup report `MAX_LEDGER + 32` lines, closed sessions trimmed on close as well as on approval |
+
+### Tests
+
+New, `crates/ide-core/tests/agent_cleanup.rs` (15, fast tier, fake debug adapter):
+
+| Test | What it proves |
+|---|---|
+| `completion_…`, `ending_by_the_person_…`, `an_interrupted_then_ended_…`, `expiry_…`, `revocation_cleans_up` | Each end: the agent's session and trees are gone; the person's paused session, its breakpoint and a folder outside the temporary folder are untouched; the temporary folder is deleted; one sealed report; cleanup again changes nothing |
+| `an_adapter_crash_leaves_nothing_owned` | `--crash-on-continue`: the ledger drops the session, no tree left, the session stays active |
+| `a_program_that_ends_on_its_own_leaves_nothing_owned` | The program runs to its end: same |
+| `an_adapter_that_ignores_the_stop_is_forced_after_the_deadline` | `--ignore-disconnect --no-terminate`: forced termination, the person's session untouched |
+| `interrupt_with_requests_in_flight_delivers_nothing_late` | Nothing admitted after the interrupt at either generation; both answers dropped and listed; an answer from before an interrupt is not delivered after a resume; a current one is |
+| `a_step_dispatched_before_an_interrupt_is_reported_to_the_person_not_the_agent` | The step still moves the program; the agent does not get it; the person sees it as an effect |
+| `operations_still_in_flight_at_the_deadline_are_settled_as_unknown` | Draining waits, then settles and closes |
+| `takeover_hands_the_session_to_the_person_and_cleanup_cannot_touch_it` | Rights end at once; the session and its tree are the person's; a stop by the agent's holder and a pass 10 minutes later change nothing; the person steps it |
+| `a_hundred_session_cycles_leak_nothing` | 100 sessions (10 with debug sessions), each with a temporary folder and an operation in flight: no tree, live session or folder left, closed sessions bounded |
+| `typing_stays_responsive_while_an_agent_adapter_stalls` | A step stalled 3 s in the adapter and the session ended meanwhile: the worst keystroke plus poll stays under 1 s (measured a few milliseconds here; advisory) |
+| `shutdown_ends_and_cleans_up_every_agent_session` | Every session closed as `Shutdown`, no tree outlives it |
+
+### Platforms
+
+| Platform | Ending trees on cleanup | If Sorite itself crashes |
+|---|---|---|
+| Linux, macOS | Process group signal, by the supervisor's holder record | Agent breakpoints and sessions are not persisted. Nothing ties adapter process groups to Sorite's life: an adapter whose standard input closes usually exits, but one that does not keeps running; a process that starts its own session (`setsid`) leaves the group |
+| Windows | Job object per tree | Kill-on-close jobs end with Sorite. Without E-02 (suspended start before job assignment, approved in principle, not implemented) a child started in the moment before assignment can escape; no new exception is requested |
+
+Evidence is from this Linux virtual machine; macOS and Windows run the tests in CI.
+
+### Checks
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check` | Clean |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings` | Clean |
+| `cargo test -p ide-core --features testing --test agent_cleanup` | 15 passed |
+| `cargo test -p ide-core --features testing --no-fail-fast` (line tables only, as CI) | All passed, after updating two AG-003 tests for the new behaviour: the sealed audit gains its cleanup report record, and an ended session's breakpoint leaves the ledger at once while operations in flight keep it draining |
+| `cargo test -p ide-process -p ide-debug` | Passed |
+| `python3 -m unittest discover -p 'test_*.py'` in `tools/ci`, `legacy_branding.py` | Passed |
+
+### Limits
+
+- Agent breakpoints, test runs and captures do not exist yet (AG-007, AG-013, AG-014): cleanup removes them from the ledger and reports them; their subsystems' stop calls arrive with those packages.
+- Nothing in a product build dispatches agent operations yet, so `result_arrived` is reached from tests; AG-008 routes execution control through it.
+- The "interrupted" summary turn in the run's conversation on shutdown belongs to the AI host's conversation (AW queue); the session's sealed report records the shutdown.

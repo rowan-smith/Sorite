@@ -2896,6 +2896,7 @@ impl Ide {
         self.ai_tick(now);
         self.start_queued_tasks_if_any();
         self.debug_tick(now, &mut events);
+        self.agent_cleanup_tick(now);
         self.flush_structured();
         self.analysis_tick(now);
         self.schema_download_tick(&mut events);
@@ -3663,6 +3664,7 @@ impl Ide {
             self.ai
                 .as_ref()
                 .and_then(|ai| ai.next_deadline(Instant::now())),
+            self.agent_sessions_deadline(),
         ]
         .into_iter()
         .flatten()
@@ -3725,6 +3727,7 @@ impl Ide {
             ("debug", self.debug.next_deadline()),
             ("recovery", self.recovery_deadline()),
             ("vcs", self.vcs.next_deadline()),
+            ("agent sessions", self.agent_sessions_deadline()),
         ] {
             if let Some(due) = due {
                 reasons.push(format!(
@@ -4622,7 +4625,7 @@ impl Ide {
 
     /// Stop language services, waiting briefly for orderly shutdown.
     pub fn shutdown(&mut self) {
-        self.end_agent_sessions(crate::agent_sessions::EndReason::Shutdown);
+        self.agent_sessions_shutdown();
         if let Some(ai) = self.ai.as_deref_mut() {
             ai.shutdown();
         }
