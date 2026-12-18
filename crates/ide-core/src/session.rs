@@ -607,6 +607,9 @@ pub struct Ide {
     /// never while AI is off.
     pub(crate) agent_sessions: Option<crate::agent_sessions::AgentSessions>,
     pub(crate) ai_workbench: crate::ai_workbench::AiWorkbench,
+    /// The conversation store (AW-005): opened when the AI workbench is
+    /// first used, closed (files kept) when AI is turned off.
+    pub(crate) conversations: Option<crate::conversation_store::ConversationStore>,
     /// Subject ids handed out for context actions (AW-003): a bounded table.
     pub(crate) subjects: crate::subjects::Subjects,
     pub(crate) breakpoints: crate::breakpoints::BreakpointStore,
@@ -867,6 +870,7 @@ impl Ide {
             ),
             agent_sessions: None,
             ai_workbench: crate::ai_workbench::AiWorkbench::default(),
+            conversations: None,
             subjects: crate::subjects::Subjects::default(),
             breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
             appearance: crate::appearance::Appearance::new(
@@ -4735,6 +4739,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) index_stores: &'a mut crate::index_store::IndexStores,
     pub(crate) credentials: &'a mut credentials::CredentialState,
     pub(crate) agent_sessions: Option<&'a mut crate::agent_sessions::AgentSessions>,
+    pub(crate) conversations: Option<&'a mut crate::conversation_store::ConversationStore>,
 }
 
 impl Ide {
@@ -4781,6 +4786,7 @@ impl Ide {
             index_stores: &mut self.index_stores,
             credentials: &mut self.credentials,
             agent_sessions: self.agent_sessions.as_mut(),
+            conversations: self.conversations.as_mut(),
         }
     }
 
@@ -4818,6 +4824,7 @@ impl Ide {
             index_stores,
             credentials,
             agent_sessions,
+            conversations,
         } = self.parts(now);
         let all: [&mut dyn Subsystem; 24] = [
             tasks,
@@ -4851,6 +4858,10 @@ impl Ide {
         // Created on the first approved charter (AG-003).
         if let Some(agent_sessions) = agent_sessions {
             step(agent_sessions, &mut cx);
+        }
+        // Opened when the AI workbench is first used (AW-005).
+        if let Some(conversations) = conversations {
+            step(conversations, &mut cx);
         }
     }
 

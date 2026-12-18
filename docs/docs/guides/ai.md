@@ -53,6 +53,10 @@ While AI is on, the workbench also has a **Sessions** tool window (left) and an 
 - Nothing AI-related starts with the workbench. Sessions and Agents start working the first time you open one of them or run one of the commands; a layout that only remembers them does not start anything until they are drawn.
 - Turning AI off removes them again and closes the windows.
 
+### Conversation history and privacy
+
+Conversations are kept by default, in a private folder of your configuration (`conversations`), never in a project. Secret-looking values are removed before anything is stored. Archived conversations are deleted 90 days after you last used them; you can delete any conversation at once, or export it as Markdown, JSON or a redacted copy without folder, repository or model details. To keep nothing on disk, set `keep_history = false` under `[ai]` in your settings: conversations then last until Sorite closes. Details: [conversation store](../architecture/ai.md#conversation-store).
+
 ## The agent
 
 The agent works towards an objective you type, in steps you can see:

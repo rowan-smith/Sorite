@@ -137,6 +137,9 @@ agent_sessions
 # Not a subsystem: whether the AI workbench's contributions are registered
 # (AI on) and its first use (AW-004); two fields, no work, no lifecycle
 ai_workbench
+# Subsystem: the conversation store (AW-005, ADR 0081), opened on the AI
+# workbench's first use, never while AI is off.
+conversations
 # Not a subsystem: the bounded table of subject ids handed out for context
 # actions (AW-003, ADR 0080 decision 4); no work, no lifecycle
 subjects

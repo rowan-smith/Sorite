@@ -236,3 +236,67 @@ Activation is bookkeeping only until AW-005: 96 ns in the core test on the local
 - The views and the conversation tab have placeholder content until AW-007, AW-008 and AW-009.
 - No screenshots yet: the views have no content worth a picture; AW-007 and AW-009 add them.
 - The status item has no count yet (AW-006 supplies the bounded run set).
+
+## AW-005: Conversation store {#aw-005}
+
+Date 2026-12-18. ADR 0081 decisions 1 to 3 and 8; [implementation notes](../adr/0081-conversations-agent-runs-and-execution-authority.md#implementation-notes-aw-005); [conversation store](../architecture/ai.md#conversation-store).
+
+### What changed
+
+| Part | Change |
+|---|---|
+| Subsystem | `ide_core::conversation_store::ConversationStore` (ADR 0054; `Option` on `Ide`, in the subsystem list and the lifecycle loop): per-conversation `meta.json` and append-only turn chunks in `<config>/conversations/<id>/`, owner-only on Unix; paged reads through a bounded LRU chunk cache; create, append, rename, archive, reopen, delete, search (titles; text on request, budgeted), export (Markdown, JSON, redacted); per-conversation model; association metadata; archive retention (90 days); idempotent move of `ai-history.json` |
+| AI host API | `Ide::conversation_*` in `ai_workbench.rs`: refused until the workbench is active; the store opens on activation, reopens when `keep_history` changes and closes (files kept) when AI is off. Models are checked against the AI settings; sharing grants stay bound to the destination and are asked again by the next request |
+| Contracts | `Invalidation::Conversations`, vocabulary 1.20 |
+| Settings | `[ai] keep_history` defaults to on (owner decision D5); off keeps conversations in memory |
+| Reviewed writers | `conversation_store.rs disk` added to `tests/fixtures/writers.txt` with the reason |
+| Docs | [AI guide](../guides/ai.md#conversation-history-and-privacy), [AI architecture](../architecture/ai.md#conversation-store), ADR 0081 notes |
+
+### Tests (assessment W4 to W7)
+
+| Requirement | Test (`ide-core/tests/conversations.rs` unless named) |
+|---|---|
+| No store, folder or API while AI is off or unused; closed with files kept when AI goes off (W4) | `nothing_exists_while_ai_is_off_or_unused` |
+| Create on first send, append, paged reads, restart, rename, archive, reopen, delete | `conversations_are_created_appended_paged_renamed_archived_and_deleted` |
+| Redaction (turns and titles) on disk, turn bound, model choice checked, three exports, no authority fields (W5) | `turns_are_redacted_bounded_and_secrets_never_reach_disk_or_exports` |
+| Owner-only folders and files on Unix (W5) | `the_store_is_owner_only_on_unix` |
+| Title and text search, workspace filter | `search_finds_titles_and_text_of_this_workspace` |
+| Another workspace's conversation is history only; association recorded (W7) | `a_conversation_of_another_workspace_is_history_only` |
+| Legacy history moved once, old file kept | `the_legacy_history_moves_in_once` |
+| Retention: archived after 90 days only | `archived_conversations_go_after_ninety_days_and_others_stay` |
+| Damaged, oversized and planted entries isolated (W6) | `damaged_files_affect_only_their_conversation` |
+| A failed write (read-only folder, standing in for a full disk) changes nothing (W6) | `a_failed_write_leaves_the_conversation_as_it_was` |
+| `keep_history = false`: memory only | `keep_history_off_keeps_conversations_in_memory_only` |
+| 10,000-turn conversation: memory set by the visible window | `a_ten_thousand_turn_conversation_opens_with_bounded_memory` |
+| Ids, cache bounds, title and turn cleaning, chunk parsing | `conversation_store::tests` (4 unit tests) |
+
+### Checks
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo clippy -p ide-core --features testing --all-targets -- -D warnings` | Clean (after two lint fixes) |
+| `cargo test -p ide-core --features testing --no-fail-fast` | All passed after one fix: the first run failed `proposals::writers_are_enumerated_and_agents_only_propose` (the new writer was not yet reviewed and listed) |
+| `cargo test -p ide-contracts`; `cargo test -p ide-workbench -p ide-ai` | Passed (311 workbench) |
+| `xvfb-run -a cargo test -p sorite-desktop --bin sorite` | 241 passed, 8 ignored |
+| `cargo check --locked` in `apps/desktop-web/session-host` | Clean |
+| `python3 tools/ci/selection.py check-tiers`; legacy branding; docs build | Success |
+
+### Platforms
+
+| Platform | Evidence |
+|---|---|
+| Linux x86_64 | Local VM, tests above (Unix permission tests included) |
+| Windows x64, macOS arm64 | CI push run (fast tier); Windows uses the profile folder's access list, no owner-only test there |
+| Physical machines | Not exercised; deferred to FINAL-000 (ADR 0098) |
+
+### Performance
+
+Local VM, debug build, advisory: opening the store and reading the last 50 turns of a 10,000-turn conversation took 0.58 ms with 62 KB cached, against 0.63 ms and 74 KB for a 300-turn one (spec target: under 200 ms, memory independent of length). Each append rewrites the open chunk (at most 512 KiB) and the record; 10,300 appends took about 13 s in the debug test. Nothing runs while the store is closed or idle.
+
+### Limits
+
+- Writes and text search run on the owner thread, bounded as above; AW-013 measures them and moves them to a worker if needed.
+- Windows relies on the inherited access list of the per-user configuration folder (as `ai-history.json` did); no Windows ACL is set.
+- The assistant's existing chat still uses `ai-history.json` until the conversation tab replaces it (AW-008); its history is moved in only once.
+- Switching `keep_history` off while the store is open hides stored conversations until it is switched on again (their files stay).
+- Shown in no view yet: the Sessions window (AW-007) and conversation tab (AW-008) use this API.

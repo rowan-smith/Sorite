@@ -27,6 +27,11 @@ analysis.rs text
 artifacts.rs disk
 breakpoints.rs disk
 config.rs disk
+# conversation_store.rs keeps the person's conversations in
+# <config>/conversations/ (owner-only on Unix; AW-005) and deletes one
+# there when asked or after its archive retention; never the workspace,
+# and not an agent operation (conversations hold no authority).
+conversation_store.rs disk
 coverage.rs disk
 # credentials.rs keeps the credential names file (<config>/credentials.toml,
 # no values), on Unix without a store the private 0600 file, and deletes the

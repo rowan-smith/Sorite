@@ -37,6 +37,13 @@ Today the core's AI session holds one chat and at most one agent run per window,
 
 AW-005 and AW-006: store tests (bounds, corruption, retention, owner-only permissions, migration), concurrency tests (limits, one state-changing run per root), authority tests (resumed and restored conversations hold no rights; charter required again), lifecycle tests (closing views never stops runs; shutdown marks interrupted), and AI-disabled tests (no store, no thread, no file opened).
 
+## Implementation notes (AW-005)
+
+- The store is the `ConversationStore` subsystem (`ide_core::conversation_store`), an `Option` on `Ide` opened by the AI workbench's activation (AW-004) and dropped when AI is turned off; `Invalidation::Conversations` (vocabulary 1.20) says it changed. The AI host's API is on `Ide` (`conversation_start`, `conversation_append`, `conversation_turns`, rename, archive, delete, search, export, `conversation_set_model`, `conversation_note_run_start`).
+- `[ai] keep_history` now defaults to on (decision D5) and is the off switch: off keeps conversations in memory.
+- A conversation's record has no field for authority; a test checks that no grant, charter or token is stored and that a conversation from another workspace is history only.
+- Writes are synchronous and bounded (one chunk of at most 512 KiB and one small record per turn) on the owner thread; AW-013 measures them.
+
 ## Owner decision (2026-12-12)
 
 Accepted in principle with the [agentic workbench plan](../roadmap/agentic-workbench.md#owner-decision-2026-12-12), approved as recommended (decisions D1 to D11). Formal acceptance at the AW-010 checkpoint.

@@ -33,7 +33,7 @@ Everything below goes through one path: the request is **prepared** from the con
 - Answers stream in with **Cancel**. **Retry** prepares the request again with fresh context and shows a new preview. Usage and cost are shown as reported, or as unknown.
 - Code blocks are highlighted (Rust, C#, Python, TypeScript, JavaScript) and have **Copy**. Nothing in an answer is applied.
 - **Links** are decided by the core (`Ide::ai_answer_links`) for every frontend: `path` or `path:line` names of files that exist inside an open root (after the root's label when several are open) and that the outbound path policy would share, and names in backticks that match a symbol of the current outline at its revision (no language server is asked). URLs, absolute paths, anything outside and anything not shareable stay plain text; at most 32 links per answer. A link only opens a place.
-- History is bounded and kept in memory unless `keep_history` is on; **Clear** empties it and deletes the stored file.
+- History is bounded and stored while `keep_history` is on (the default since AW-005); **Clear** empties it and deletes the stored file.
 - With no provider configured the panel says how to set one up; with AI turned off it offers **Turn AI On**. The rest of the editor works either way.
 
 ### Contextual commands
@@ -338,7 +338,19 @@ include_ignored = ["generated/", "*.log"]
 
 ### Conversation history
 
-Earlier turns can be sent with a follow-up question. History is bounded (turns and bytes) and redacted before it is stored. It is kept in memory unless `[ai] keep_history = true`, which writes it to `ai-history.json` in the configuration folder, readable only by you. Clearing history deletes the file. Context items are never stored.
+Earlier turns can be sent with a follow-up question. History is bounded (turns and bytes) and redacted before it is stored. While `[ai] keep_history` is on (the default since AW-005, owner decision D5) the assistant writes it to `ai-history.json` in the configuration folder, readable only by you; `keep_history = false` keeps it in memory. Clearing history deletes the file. Context items are never stored.
+
+### Conversation store
+
+The AI workbench keeps many conversations in a store of the core (`ide_core::conversation_store`, ADR 0081), opened on the workbench's first use and closed, with its files kept, when AI is turned off. A conversation is history only: turns, its model choice and what a run started in. It never holds a charter, grant, credential or token, and opening one starts nothing.
+
+- **Where:** `<config>/conversations/<id>/`, outside every workspace: `meta.json` and turn chunks `0.jsonl`, `1.jsonl`, … of at most 128 turns or 512 KiB. A full chunk is never written again; the open one is replaced atomically, so a crash loses at most the turn being written. Owner-only on Unix (`0700`, `0600`); on Windows the files inherit the per-user profile folder's access list.
+- **Bounds:** 2,000 conversations, 20,000 turns and 64 MiB per conversation, 1 GiB in all (further writes are refused with a reason); 256 KiB per turn (longer text is cut with a note). Reads are paged (256 turns at most) through a chunk cache of 4 MiB per conversation and 16 MiB in all.
+- **Untrusted files:** everything read back is bounded and checked (ids, unknown fields, counts). A damaged conversation is reported and skipped, or its damaged chunk refused; the others are unaffected. Links are never followed.
+- **Privacy:** turns and titles are redacted before storing. Search reads titles, and turn text only when asked (at most 32 MiB, then reported as partial). Export as Markdown, JSON or a redacted Markdown without workspace, folder, repository or model details.
+- **Retention:** archived conversations are deleted 90 days after their last activity. `keep_history = false` keeps conversations in memory only.
+- **Earlier history:** `ai-history.json` is moved into one conversation once (the old file is kept).
+- **Association:** when a run starts, the workspace, folders and repositories (branch or revision, linked worktree) are recorded for the person and for filtering; never used to authorise anything.
 
 ## Runs and the AI session
 

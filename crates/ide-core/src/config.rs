@@ -99,9 +99,15 @@ impl ConfigPaths {
         self.dir.join("toolchains.toml")
     }
 
-    /// Conversation history, only when `[ai] keep_history` is on.
+    /// Conversation history of earlier versions, only when `[ai]
+    /// keep_history` is on (moved into the conversation store once).
     pub fn ai_history(&self) -> PathBuf {
         self.dir.join("ai-history.json")
+    }
+
+    /// The conversation store (AW-005): private, outside every workspace.
+    pub fn conversations(&self) -> PathBuf {
+        self.dir.join("conversations")
     }
 
     /// Inline suggestion opt-ins, by folder and destination (036).
@@ -426,9 +432,11 @@ pub struct AiSettings {
     pub providers: Vec<AiProviderSettings>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub routes: BTreeMap<String, String>,
-    /// Keep conversation history in a private file in the configuration
-    /// folder. Off by default; history is in memory only.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// Keep conversations in private files in the configuration folder
+    /// (the conversation store, AW-005, and the assistant's history). On
+    /// by default (owner decision D5, 2026-12-12); off keeps them in
+    /// memory only.
+    #[serde(default = "enabled_by_default", skip_serializing_if = "is_true")]
     pub keep_history: bool,
     /// Inline (ghost text) suggestions.
     #[serde(default, skip_serializing_if = "AiInlineSettings::is_default")]
@@ -573,6 +581,10 @@ impl AiInlineSettings {
     }
 }
 
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
 fn enabled_by_default() -> bool {
     true
 }
@@ -650,7 +662,7 @@ impl AiSettings {
             api_key_store: false,
             providers: Vec::new(),
             routes: BTreeMap::new(),
-            keep_history: false,
+            keep_history: true,
             inline: AiInlineSettings::default(),
             exclude: Vec::new(),
             include_ignored: Vec::new(),

@@ -31,6 +31,7 @@ mod capability_handlers;
 mod command_handlers;
 pub mod commands;
 pub mod config;
+pub mod conversation_store;
 pub mod decorations;
 pub mod documents;
 pub mod editorconfig;

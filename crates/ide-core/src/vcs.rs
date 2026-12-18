@@ -661,6 +661,18 @@ impl Ide {
         self.mark(crate::invalidations::Invalidation::Vcs);
     }
 
+    /// Roots of repositories that are linked working trees (Git
+    /// worktrees), whose metadata is shared with another tree.
+    pub(crate) fn vcs_linked_worktrees(&self) -> Vec<PathBuf> {
+        self.vcs
+            .registry
+            .repositories()
+            .iter()
+            .filter(|r| r.working_tree && r.storage != r.common_storage)
+            .map(|r| r.root.clone())
+            .collect()
+    }
+
     /// Processes the subsystem still owns (tests: clean-up).
     pub fn vcs_live_processes(&self) -> usize {
         self.vcs.supervisor.live().len()

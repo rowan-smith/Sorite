@@ -21,6 +21,11 @@ use ide_contracts::Origin;
 
 use crate::Ide;
 use crate::commands::{CommandDescriptor, CommandSource};
+use crate::conversation_store::{
+    self, AssociatedRepo, Association, ConversationId, ConversationStore, ConversationSummary,
+    ExportFormat, SearchResult, StoreError, TurnKind, TurnPage,
+};
+use crate::invalidations::Invalidation;
 use crate::presentation::{
     Dock, Presentation, SettingsSectionDescriptor, Side, StatusItemDescriptor, StatusText,
     TabInstances, TabTypeDescriptor, ViewContent, ViewDescriptor,
@@ -157,8 +162,40 @@ impl Ide {
                 self.unregister_command(id, &owner);
             }
             self.ai_workbench.activation = None;
+            // Closed; its files are kept.
+            if self.conversations.take().is_some() {
+                self.mark(Invalidation::Conversations);
+            }
         }
         self.ai_workbench.registered = want;
+    }
+
+    /// Whether conversations are written to the store's files.
+    fn keep_history(&self) -> bool {
+        self.settings().ai.as_ref().is_some_and(|a| a.keep_history)
+    }
+
+    /// Open the conversation store (on activation), or reopen it when
+    /// `[ai] keep_history` changed while it was open.
+    fn open_conversations(&mut self) {
+        let persist = self.keep_history();
+        if self
+            .conversations
+            .as_ref()
+            .is_some_and(|s| s.persistent() == persist)
+        {
+            return;
+        }
+        let dir = persist.then(|| self.config_paths().conversations());
+        let legacy = persist.then(|| crate::config::load_ai_history(self.config_paths()));
+        let workspace = self.extension_workspace_key();
+        self.conversations = Some(ConversationStore::open(
+            dir,
+            legacy,
+            &workspace,
+            conversation_store::now(),
+        ));
+        self.mark(Invalidation::Conversations);
     }
 
     /// Activate the AI workbench on its first use (the window calls this
@@ -173,13 +210,13 @@ impl Ide {
             return Ok(done.clone());
         }
         let started = Instant::now();
-        // AW-005 opens the conversation store here.
+        self.open_conversations();
         let activation = Activation {
             cause,
             took: started.elapsed(),
         };
         self.ai_workbench.activation = Some(activation.clone());
-        self.mark(crate::invalidations::Invalidation::Ai);
+        self.mark(Invalidation::Ai);
         Ok(activation)
     }
 
@@ -187,5 +224,225 @@ impl Ide {
     /// last switched on.
     pub fn ai_workbench_activation(&self) -> Option<&Activation> {
         self.ai_workbench.activation.as_ref()
+    }
+}
+
+/// Conversations (AW-005): the AI host's API over the store. Every call
+/// is refused until the AI workbench is active (AI on and first used).
+/// Nothing here grants, starts or resumes anything.
+impl Ide {
+    fn store(&mut self) -> Result<&mut ConversationStore, String> {
+        if self.keep_history() != self.conversations.as_ref().is_some_and(|s| s.persistent())
+            && self.conversations.is_some()
+        {
+            self.open_conversations();
+        }
+        self.conversations
+            .as_mut()
+            .ok_or_else(|| "Sorite AI is not active".to_owned())
+    }
+
+    fn stored<T>(&mut self, result: Result<T, StoreError>) -> Result<T, String> {
+        if result.is_ok() {
+            self.mark(Invalidation::Conversations);
+        }
+        result.map_err(|e| e.to_string())
+    }
+
+    /// Whether the store is open, and whether it writes files.
+    pub fn conversations_open(&self) -> Option<bool> {
+        self.conversations
+            .as_ref()
+            .map(ConversationStore::persistent)
+    }
+
+    /// Conversations of this workspace (or of all, `all_workspaces`),
+    /// newest activity first; archived ones only when `archived`.
+    pub fn conversation_list(
+        &self,
+        archived: bool,
+        all_workspaces: bool,
+    ) -> Vec<ConversationSummary> {
+        let Some(store) = &self.conversations else {
+            return Vec::new();
+        };
+        let workspace = (!all_workspaces).then(|| self.extension_workspace_key());
+        store.list(archived, workspace.as_deref())
+    }
+
+    pub fn conversation(&self, id: &ConversationId) -> Option<ConversationSummary> {
+        self.conversations.as_ref()?.summary(id)
+    }
+
+    /// Create a conversation with its first message (conversations exist
+    /// from their first send). The title is the message's first line.
+    pub fn conversation_start(&mut self, prompt: &str) -> Result<ConversationId, String> {
+        let workspace = self.extension_workspace_key();
+        let now = conversation_store::now();
+        let store = self.store()?;
+        let created = store.create(prompt, &workspace, now).and_then(|id| {
+            match store.append(&id, TurnKind::Prompt, prompt, now) {
+                Ok(()) => Ok(id),
+                Err(err) => {
+                    let _ = store.delete(&id);
+                    Err(err)
+                }
+            }
+        });
+        self.stored(created)
+    }
+
+    pub fn conversation_append(
+        &mut self,
+        id: &ConversationId,
+        kind: TurnKind,
+        text: &str,
+    ) -> Result<(), String> {
+        let now = conversation_store::now();
+        let result = self.store()?.append(id, kind, text, now);
+        self.stored(result)
+    }
+
+    /// Turns `start..start + count` (at most 256), read from the chunks
+    /// they are in.
+    pub fn conversation_turns(
+        &mut self,
+        id: &ConversationId,
+        start: u32,
+        count: usize,
+    ) -> Result<TurnPage, String> {
+        self.store()?
+            .turns(id, start, count)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn conversation_rename(&mut self, id: &ConversationId, title: &str) -> Result<(), String> {
+        let result = self.store()?.rename(id, title);
+        self.stored(result)
+    }
+
+    /// Archive a conversation, or reopen an archived one.
+    pub fn conversation_archive(
+        &mut self,
+        id: &ConversationId,
+        archived: bool,
+    ) -> Result<(), String> {
+        let now = conversation_store::now();
+        let result = self.store()?.set_archived(id, archived, now);
+        self.stored(result)
+    }
+
+    /// Delete a conversation and its files.
+    pub fn conversation_delete(&mut self, id: &ConversationId) -> Result<(), String> {
+        let result = self.store()?.delete(id);
+        self.stored(result)
+    }
+
+    /// Search titles, and turn text when `text` (bounded; `partial` says
+    /// when the budget ran out).
+    pub fn conversation_search(
+        &mut self,
+        query: &str,
+        text: bool,
+        all_workspaces: bool,
+    ) -> Result<SearchResult, String> {
+        let workspace = (!all_workspaces).then(|| self.extension_workspace_key());
+        Ok(self.store()?.search(query, text, workspace.as_deref()))
+    }
+
+    pub fn conversation_export(
+        &mut self,
+        id: &ConversationId,
+        format: ExportFormat,
+    ) -> Result<String, String> {
+        self.store()?.export(id, format).map_err(|e| e.to_string())
+    }
+
+    /// Choose the model of a conversation (`provider/model`, one the AI
+    /// settings configure), or `None` for the chat route. Sharing grants
+    /// stay bound to provider, model and endpoint (ADR 0056): the next
+    /// request to a new destination asks again; nothing is carried over.
+    pub fn conversation_set_model(
+        &mut self,
+        id: &ConversationId,
+        model: Option<&str>,
+    ) -> Result<(), String> {
+        if let Some(model) = model {
+            let config = self
+                .settings()
+                .ai
+                .as_ref()
+                .ok_or("AI is not configured")?
+                .to_config()
+                .map_err(|e| e.to_string())?;
+            let (provider, name) = model
+                .split_once('/')
+                .ok_or("choose a model as provider/model")?;
+            let known = config.providers.iter().any(|p| {
+                p.id.as_str() == provider && p.models.iter().any(|m| m.id.as_str() == name)
+            });
+            if !known {
+                return Err(format!("`{model}` is not a configured model"));
+            }
+        }
+        let result = self.store()?.set_model(id, model.map(str::to_owned));
+        self.stored(result)
+    }
+
+    /// Record what a run of the conversation started in: the workspace,
+    /// its folders and their repositories. Metadata for the person and for
+    /// filtering; it never authorises anything.
+    pub fn conversation_note_run_start(&mut self, id: &ConversationId) -> Result<(), String> {
+        let linked = self.vcs_linked_worktrees();
+        let association = Association {
+            at: conversation_store::now(),
+            workspace: self.extension_workspace_key(),
+            roots: self
+                .roots()
+                .iter()
+                .map(|r| r.root().to_path_buf())
+                .collect(),
+            repositories: self
+                .vcs_repositories()
+                .into_iter()
+                .take(conversation_store::MAX_ASSOCIATED_REPOS)
+                .map(|r| AssociatedRepo {
+                    linked_worktree: linked.contains(&r.root),
+                    provider: r.provider,
+                    root: r.root,
+                    revision: r.revision.map(|v| v.chars().take(256).collect()),
+                })
+                .collect(),
+        };
+        let result = self.store()?.associate(id, association);
+        self.stored(result)
+    }
+
+    /// Damaged conversations the store skipped when it opened.
+    pub fn conversation_problems(&self) -> Vec<String> {
+        self.conversations
+            .as_ref()
+            .map(|s| s.problems().to_vec())
+            .unwrap_or_default()
+    }
+
+    /// Bytes of turns held in the chunk cache, and in the whole store.
+    pub fn conversation_memory(&self) -> (usize, u64) {
+        self.conversations
+            .as_ref()
+            .map_or((0, 0), |s| (s.cache_bytes(), s.total_bytes()))
+    }
+
+    /// Apply the archive retention as if it were `now` (tests).
+    #[cfg(any(test, feature = "testing"))]
+    pub fn conversation_retention_at(&mut self, now: u64) -> usize {
+        let removed = self
+            .conversations
+            .as_mut()
+            .map_or(0, |s| s.apply_retention(now));
+        if removed > 0 {
+            self.mark(Invalidation::Conversations);
+        }
+        removed
     }
 }
