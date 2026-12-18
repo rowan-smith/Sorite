@@ -739,7 +739,13 @@ fn language_acceptance(lang: &'static Lang) {
                 .unwrap_or_default()
         );
         h.key_press_modifiers(Modifiers::COMMAND, Key::Home);
-        h.get_by_label_contains("Problems (").click();
+        // The Run window's button, not the Problems tab with its badge.
+        h.get(
+            egui_kittest::kittest::by()
+                .label_contains("Problems (")
+                .role(egui::accesskit::Role::Button),
+        )
+        .click();
         frames(&mut h, 2);
         h.get_by_label(&row).click();
         frames(&mut h, 3);
@@ -1600,7 +1606,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
         save(&mut h);
     }
     frames(&mut h, 2);
-    h.get_by_label("Run Task…").click();
+    h.get_by_label("Review Task…").click();
     frames(&mut h, 4);
     // The confirmation's button, not the bottom panel's Run tab.
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Run")
