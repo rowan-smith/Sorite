@@ -1606,6 +1606,11 @@ fn the_mixed_workspace_through_the_desktop_app() {
         save(&mut h);
     }
     frames(&mut h, 2);
+    // The run's card in the Agents window (its conversation tab is behind
+    // the files just saved).
+    h.state_mut()
+        .run_ai_workbench_command("sorite.ai.showAgents");
+    frames(&mut h, 3);
     h.get_by_label("Review Task…").click();
     frames(&mut h, 4);
     // The confirmation's button, not the bottom panel's Run tab.

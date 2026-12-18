@@ -2745,6 +2745,8 @@ fn the_agents_scene_in_both_themes() {
             .filter(|l| !l.trim_start().starts_with("TextRun "))
             // Token estimates follow the request's size (paths differ).
             .filter(|l| !l.starts_with("Label \"Steps "))
+            // The folder's path differs per system (macOS temp folders).
+            .filter(|l| !l.ends_with("; looks only\""))
             .map(|l| format!("{l}\n"))
             .collect();
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))

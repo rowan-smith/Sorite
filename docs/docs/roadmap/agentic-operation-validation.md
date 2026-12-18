@@ -713,3 +713,7 @@ Also: `ide-contracts` evidence unit tests (2: support rules, wire shape), `agent
 - A line that runs more than once between the two stops (a loop) leaves its assignments undecided rather than guessed.
 - Evidence and diagnoses live only as long as the agent session (bounded, never written to disk). Rendering the three kinds apart in the workbench is AG-010's.
 - No real adapter is verified (AG-008), so all of this works only with the test adapter until AG-011.
+
+### Windows correction after AG-009 (2026-12-18)
+
+The first extended run on Windows after AG-007 to AG-009 (run 50404338361) failed every agent debug test that waits for an agent breakpoint (`agent_debug`, `agent_observe`, `agent_evidence`): the agent breakpoint layer resolved source paths with `std::fs::canonicalize`, which on Windows returns the `\\?\C:\…` form, so an agent breakpoint never matched the program's path and the run never stopped. The layer now uses `ide_core::workspace::canonicalize` like the rest of the core. Push runs do not run the Windows Rust job, which is why it was found only by the extended run.

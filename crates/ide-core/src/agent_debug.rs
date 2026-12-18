@@ -141,7 +141,7 @@ fn plain_hit_count(text: &str) -> Result<u32, String> {
 fn normalised(at: &BreakpointAt) -> BreakpointAt {
     match at {
         BreakpointAt::Source { path, line } => BreakpointAt::Source {
-            path: std::fs::canonicalize(path).unwrap_or_else(|_| path.clone()),
+            path: crate::workspace::canonicalize(path).unwrap_or_else(|_| path.clone()),
             line: *line,
         },
         BreakpointAt::Function { name } => BreakpointAt::Function {
