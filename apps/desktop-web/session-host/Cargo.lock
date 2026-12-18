@@ -986,6 +986,7 @@ dependencies = [
  "ide-hosting-github",
  "ide-hosting-gitlab",
  "ide-http",
+ "ide-index-store",
  "ide-languages",
  "ide-process",
  "ide-profiling",
@@ -1095,6 +1096,14 @@ dependencies = [
  "ide-contracts",
  "ide-process",
  "serde_json",
+]
+
+[[package]]
+name = "ide-index-store"
+version = "0.1.0"
+dependencies = [
+ "redb",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -1879,6 +1888,15 @@ name = "radium"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dc33ff2d4973d518d823d61aa239014831e521c75da58e3df4840d3f47749d09"
+
+[[package]]
+name = "redb"
+version = "5.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef6032b210f6fbd634cb44e40f960d25b7b48f93f7e6a7d4b4e30692f5c7717c"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "redox_users"
