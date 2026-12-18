@@ -143,6 +143,7 @@ const PROGRAM: &str = "a = 1\nb = 2\nc = 3\nd = 4\nfn work\nprint(d)\n";
 
 struct Fixture {
     _dir: tempfile::TempDir,
+    #[cfg_attr(not(unix), allow(dead_code))]
     root: PathBuf,
     program: PathBuf,
     config: PathBuf,
