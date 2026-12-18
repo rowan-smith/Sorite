@@ -179,3 +179,7 @@ Rules that stay in force:
 - Do not add optimisation complexity to region discovery without measured evidence. The measurements in the ledger are the advisory baseline.
 
 The record is in [the ledger](../../docs/docs/roadmap/language-extensions-inspectors.md#adr-0096-acceptance).
+
+## Amendment 2026-12-18: P4-001 reconciliation
+
+Defects carried from Phase 3 to triage here: the status bar shows "Spaces: 4" on a two-space TypeScript file (indentation detection), and the merge editor's marker count needs checking ([limitations](/docs/docs/roadmap/limitations.md#found-while-documenting-2026-12-17)).

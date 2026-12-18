@@ -99,3 +99,7 @@ Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap
 Source: [Language extensions and engineering inspectors, section 6a](../../docs/docs/roadmap/language-extensions-inspectors.md#6a-owner-decisions-2026-12-16).
 
 - **D-7:** static deadlock prediction is research only. Prefer narrow concurrency inspections with demonstrable correctness (for example a blocking call inside an async method that the analyser confirms).
+
+## Amendment 2026-12-18: P4-001 reconciliation
+
+Delivered in Phase 3: inspection profiles, severities, project rules and path suppressions over language-server diagnostics (`ide-core` `inspections.rs`), and the engineering inspectors of the language-extensions work (SQL plan, embedded SQL and regular expressions). Remaining here: explanations, previewed and batch fixes, and incremental workspace-wide runs.

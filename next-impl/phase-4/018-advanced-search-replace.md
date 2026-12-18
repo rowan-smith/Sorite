@@ -83,3 +83,7 @@ Search service and panel; DiffView; refactoring engine.
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. **Place: the Search tool window (U9).** Scopes, history, previews and previewed multi-file replace complete the window delivered by NF-015.
+
+## Amendment 2026-12-18: P4-001 reconciliation
+
+Delivered in Phase 3 003 and 004: streaming workspace search with include and exclude scopes (ADR 0031) and replace as a reviewed multi-file proposal (`proposal_from_search`). The P4-001 corpus shows search results capped at 5,000 matches on the two largest entries; remaining here are the other scopes, dependency search, history, per-match inclusion and case preservation.

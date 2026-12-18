@@ -18,6 +18,8 @@ target/release/sorite-perf --extension-baseline       # extension management bas
 
 It generates a deterministic sample workspace (500 small Rust/TypeScript files in 20 directories, 100 KB, 900 KB and 2 MB files, a 1 MB text file, excluded build directories) in a temporary directory and measures: session + workspace open, file open by size and language, typing/backspace/undo per keystroke (including the share spent re-parsing), typing that produces invalid code, the per-frame work of drawing 60 lines of another document, caret movement, language-service activation, and process-tree memory at several points.
 
+Real repositories: `target/release/sorite-perf --corpus DIR …` runs the dogfooding workflows on one checked-out repository; `tools/perf/corpus.py` fetches the pinned corpus and runs every entry ([dogfooding corpus](./dogfooding.md)).
+
 ## Desktop measurements
 
 ```sh

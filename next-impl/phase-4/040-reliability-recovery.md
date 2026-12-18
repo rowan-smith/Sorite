@@ -114,3 +114,7 @@ Source: [Independent acceptance review](../../docs/docs/roadmap/phase-3-independ
 | SI-7 | test_explorer | tasks | `FinishedTests`, `RunId`, `RunState` | A test run is a task run; results come back as values | SI-4's module |
 
   **Acceptance:** `ALLOWED` is empty or each remaining entry has an owner-reviewed reason; the check still covers every subsystem; no behaviour change.
+
+## Amendment 2026-12-18: P4-001 reconciliation
+
+Carried from Phase 3: the subsystem-isolation allowances SI-1 to SI-7 move to neutral modules, and JS/TS tests join the mixed workspace (review D1, RC-4). The P4-001 corpus shows session memory is not returned after documents close (glibc keeps freed arenas; allocator work is P4H-006).

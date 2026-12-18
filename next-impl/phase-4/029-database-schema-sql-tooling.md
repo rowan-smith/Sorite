@@ -116,3 +116,7 @@ The offline plan inspector's SQL Server fixtures are now genuine SQL Server 2022
 ## Amendment (2026-12-16): embedded SQL (ADR 0096)
 
 Database-aware intelligence (table and column names, schema diagnostics) applies to SQL in annotated strings as well as `.sql` files. It goes through the same analyser and region path, and stays gated with this package. Diagnostics stay explicitly lexical until full syntax analysis exists.
+
+## Amendment 2026-12-18: P4-001 reconciliation
+
+Delivered in Phase 3 (language-extensions work): the `sorite.sql` language extension, embedded SQL regions and the SQL plan inspector, all without connections. Connections, introspection, execution, cancellation and results stay gated by the owner's database approval.

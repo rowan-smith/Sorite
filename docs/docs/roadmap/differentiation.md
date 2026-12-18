@@ -6,9 +6,9 @@ title: Differentiation assessment
 
 The owner asked which capabilities could usefully distinguish Sorite, beyond predictive debugging. This page assesses each candidate and says where it sits in the plan.
 
-:::warning[Comparisons are not yet verified]
+:::info[Comparisons checked on 2026-12-18 (P4-001)]
 
-The "comparable features elsewhere" column comes from general knowledge of these products at planning time, not from a check of their current documentation. Phase 4 package P4-001 must verify each entry, with dates, before any package below starts. No candidate is claimed to be unique.
+The "comparable features elsewhere" column was written from general knowledge at planning time. P4-001 checked the entries against current public documentation on 2026-12-18; the results are in [verification](#verification) below. No candidate is claimed to be unique. Whether packages P4-030 to P4-032 stay, change scope or move to the backlog is the owner's decision at the first Phase 4 checkpoint.
 
 :::
 
@@ -44,3 +44,19 @@ The strongest position is not one feature. It is a combination that the architec
 ## Not pursued
 
 Natural-language code search over embeddings, team analytics, and automatic architectural refactoring are left to the [backlog](./backlog.md#after-phase-5): each needs new infrastructure, and none is required for a dependable daily driver.
+
+## Verification (2026-12-18) {#verification}
+
+Checked against vendor documentation on 2026-12-18. "Page read" means the page was opened and read; "listing" means only that the vendor's documentation index lists such a page, so the detail is unconfirmed. Products change often; recheck before relying on any row.
+
+| Candidate | What current documentation shows | Source | Effect on the plan |
+|---|---|---|---|
+| Resource use and service control | IntelliJ IDEA 2026.3 has an experimental Activity Monitor showing CPU per subsystem and plugin; it does not mention memory or external processes such as language servers. VS Code documents a Process Explorer for its own processes. | [Activity Monitor](https://jetbrains.com/help/idea/activity-monitor.html) (page read); [VS Code performance issues wiki](https://www.github.com/microsoft/vscode/wiki/Performance-Issues) (listing) | Confirmed: per-service budgets with the whole process tree, including language servers, are less common. Phase 3 030 stands; P4H-010 unchanged |
+| Impacted tests | Visual Studio Live Unit Testing "automatically executes all impacted tests as you edit"; Enterprise edition only, .NET only (page updated 2025-10-30). | [Live Unit Testing](https://learn.microsoft.com/visualstudio/test/live-unit-testing-intro) (page read) | Confirmed as "exists for one ecosystem in a commercial edition". P4-024 stays, cross-ecosystem and labelled by basis |
+| Predictive debugging | Rider 2026.3 and ReSharper have a predictive debugger: C# only, Unity not supported, 3,000 ms analysis limit by default. Time-travel debuggers exist for particular runtimes. | [Rider predictive debugger](https://jetbrains.com/help/rider/Predictive_Debugger.html) (page read); [ReSharper](https://jetbrains.com/help/resharper/Predictive_Debugger.html) (listing) | Confirmed. Sorite's six-ecosystem prediction (Phase 3 020) is broader, not unique. P4-027 stays |
+| Architecture views and boundary rules | Visual Studio dependency diagrams validate code against layers, for C# and Visual Basic (page updated 2026-04-16; edition support on a separate page). IntelliJ IDEA documents module dependency diagrams, UML class diagrams and a Dependency Structure Matrix (2026.3). | [VS dependency diagrams](https://learn.microsoft.com/en-us/visualstudio/modeling/create-layer-diagrams-from-your-code) (page read); IntelliJ [module diagrams](https://www.jetbrains.com/help/idea/2026.3/project-module-dependencies-diagram.html), [DSM](https://www.jetbrains.com/help/idea/2026.3/dsm-analysis.html) (listing) | Confirmed: comparable features exist per ecosystem. P4-031 stays P2; recommend keeping it to project and package level unless the owner wants more |
+| Cross-language relationships | IntelliJ IDEA 2026.2 documents language and reference injections (code in string literals, navigation into injected fragments). | [Language injections](https://www.jetbrains.com/help/idea/2026.2/using-language-injections.html) (listing) | Confirmed as strong for injected languages. P4-015 stays limited to relation kinds with measured precision |
+| Code evolution and history | CodeScene offers IDE extensions for code health with hotspots and change coupling from version-control history; GitLens-style annotations are common. | [CodeScene IDE extension](https://codescene.com/product/integrations/ide-extension) (listing) | Confirmed as available through extensions and separate services. P4-032 stays P2 |
+| Dependency upgrade and vulnerability impact | IntelliJ IDEA 2026.3 documents finding vulnerable and malicious dependencies (Package Checker). | [Package analysis](https://www.jetbrains.com/help/idea/2026.3/package-analysis.html) (listing) | Advisory views exist; usage-aware upgrade previews remain uncommon. P4-030 upgrade impact stays experimental |
+| API and contract change analysis | Ecosystem checkers exist, for example cargo-semver-checks for Rust. | [cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks) (listing) | Confirmed: host existing tools (P4-030) |
+| Evidence labels; evidence-driven AI; combined pre-commit impact summary | No vendor documentation was found that offers these as described; absence of evidence is not evidence of absence. | Search, 2026-12-18 | Kept as design stances, not claims of uniqueness |

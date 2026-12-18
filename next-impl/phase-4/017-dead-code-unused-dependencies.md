@@ -81,3 +81,7 @@ Dependency graph from 028; reference queries from P4-011; ecosystem tools (for e
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. **Place: results in the Problems dock (U14),** labelled with what the analysis can and cannot know.
+
+## Amendment 2026-12-18: P4-001 reconciliation
+
+Delivered in Phase 3 012: unused imports and *Remove Unused Imports* through the servers' code actions. Everything else here remains.

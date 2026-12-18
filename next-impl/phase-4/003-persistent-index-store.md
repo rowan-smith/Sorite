@@ -95,3 +95,7 @@ ide-core history.rs and recovery storage (private per-user stores, locks); exclu
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. **Place: "Invalidate caches" in the application menu (U5).** The entry becomes real here: it clears and rebuilds the index store after a confirmation, reports progress through the notification service, and appears only when the store exists.
+
+## Amendment 2026-12-18: P4-001 reconciliation
+
+Nothing is persisted today: the quick-open file list and search walk are in memory per session (Phase 3 003, ADR 0031). Compare candidate stores on the P4-001 corpus and baseline (`tools/perf/corpus.py`, ledger section P4-001) before choosing.

@@ -1,0 +1,287 @@
+# Dogfooding corpus (P4-001): pinned public repositories that Phase 4
+# packages and checkpoints validate against. Never vendored: fetched on
+# demand by `tools/perf/corpus.py fetch --allow-network`, at the commit
+# below, into a cache folder outside the repository.
+#
+# Fields:
+#   url, commit   source and pinned commit (full SHA)
+#   licence       SPDX expression of the repository's licence
+#   size          small | medium | large (files and bytes are recorded by
+#                 `corpus.py measure` in the ledger, not here)
+#   ecosystems    what the workflows exercise
+#   tier          ci: the extended-tier corpus job runs it;
+#                 manual: too big for hosted runners, run on demand
+#   alternate     a replacement if the repository moves or disappears
+#   open          files opened in the workflow (relative paths)
+#   search        literal searched in every file
+#   file_query    quick-open query
+#   symbol        workspace symbol that proves semantic readiness
+#
+# Sets combine entries as roots of one multi-root workspace.
+#
+# Dates: commits resolved from each repository's default branch on 2026-12-18.
+
+[entries.sorite]
+url = "https://github.com/rowan-smith/sorite"
+commit = "b2cf944c2a8f9222fab51e27af05fb42ac0dc802"
+licence = "AGPL-3.0-or-later"
+size = "large"
+ecosystems = ["rust", "typescript", "python"]
+tier = "ci"
+alternate = "the local checkout"
+open = ["crates/ide-core/src/session.rs", "crates/ide-text/src/lib.rs", "apps/desktop-web/src/main.tsx"]
+search = "fn open_workspace"
+file_query = "session.rs"
+symbol = "open_workspace"
+
+[entries.rust-small]
+url = "https://github.com/rust-lang/log"
+commit = "38d4dd42bac93ebca745e1d5e935205275ae8861"
+licence = "MIT OR Apache-2.0"
+size = "small"
+ecosystems = ["rust"]
+tier = "ci"
+alternate = "https://github.com/dtolnay/anyhow"
+open = ["src/lib.rs", "src/macros.rs"]
+search = "macro_rules!"
+file_query = "macros"
+symbol = "set_logger"
+
+[entries.rust-medium]
+url = "https://github.com/BurntSushi/ripgrep"
+commit = "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f"
+licence = "MIT OR Unlicense"
+size = "medium"
+ecosystems = ["rust"]
+tier = "ci"
+alternate = "https://github.com/sharkdp/fd"
+open = ["crates/core/main.rs", "crates/searcher/src/searcher/mod.rs"]
+search = "fn search"
+file_query = "searcher"
+symbol = "SearcherBuilder"
+
+[entries.rust-large]
+url = "https://github.com/rust-lang/rust-analyzer"
+commit = "5964147a21552c9ac2d67144e90ec8af8c068829"
+licence = "MIT OR Apache-2.0"
+size = "large"
+ecosystems = ["rust"]
+tier = "manual"
+alternate = "https://github.com/bevyengine/bevy"
+open = ["crates/hir/src/lib.rs", "crates/ide/src/lib.rs"]
+search = "fn goto_definition"
+file_query = "goto_definition"
+symbol = "goto_definition"
+
+[entries.dotnet-small]
+url = "https://github.com/jbogard/MediatR"
+commit = "1fad4c7a35c8dd4e733a0f8d43e28eddc1aa5f5b"
+licence = "Apache-2.0"
+size = "small"
+ecosystems = ["dotnet"]
+tier = "ci"
+alternate = "https://github.com/FluentValidation/FluentValidation"
+open = ["src/MediatR/Mediator.cs"]
+search = "IRequestHandler"
+file_query = "Mediator"
+symbol = "Mediator"
+
+[entries.dotnet-medium]
+url = "https://github.com/JamesNK/Newtonsoft.Json"
+commit = "52fa3aef1f2cadcd3a3f874251eddc98d3efbbaa"
+licence = "MIT"
+size = "medium"
+ecosystems = ["dotnet"]
+tier = "ci"
+alternate = "https://github.com/serilog/serilog"
+open = ["Src/Newtonsoft.Json/JsonConvert.cs", "Src/Newtonsoft.Json/Linq/JObject.cs"]
+search = "SerializeObject"
+file_query = "JsonConvert"
+symbol = "JsonConvert"
+
+[entries.dotnet-large]
+url = "https://github.com/dotnet/runtime"
+commit = "7e1cd714bbc3d1abd3aaabe78d55cb0e417b852a"
+licence = "MIT"
+size = "large"
+ecosystems = ["dotnet", "cpp"]
+tier = "manual"
+alternate = "https://github.com/dotnet/roslyn"
+open = ["src/libraries/System.Private.CoreLib/src/System/String.cs"]
+search = "public static string Concat"
+file_query = "String.cs"
+symbol = "StringBuilder"
+
+[entries.java-small]
+url = "https://github.com/google/gson"
+commit = "e44a74aa314719656369f5f6773fe0d358f8a8cd"
+licence = "Apache-2.0"
+size = "small"
+ecosystems = ["java"]
+tier = "ci"
+alternate = "https://github.com/square/javapoet"
+open = ["gson/src/main/java/com/google/gson/Gson.java"]
+search = "public <T> T fromJson"
+file_query = "Gson.java"
+symbol = "GsonBuilder"
+
+[entries.java-medium]
+url = "https://github.com/apache/commons-lang"
+commit = "9845195a6e0ad7e343a1d7ac313eea876750343b"
+licence = "Apache-2.0"
+size = "medium"
+ecosystems = ["java"]
+tier = "ci"
+alternate = "https://github.com/apache/commons-collections"
+open = ["src/main/java/org/apache/commons/lang3/StringUtils.java"]
+search = "public static boolean isBlank"
+file_query = "StringUtils"
+symbol = "StringUtils"
+
+[entries.java-large]
+url = "https://github.com/google/guava"
+commit = "2a9e835fa9e1f2c8ab5a5f0ec2411967dbce43a5"
+licence = "Apache-2.0"
+size = "large"
+ecosystems = ["java"]
+tier = "manual"
+alternate = "https://github.com/spring-projects/spring-framework"
+open = ["guava/src/com/google/common/collect/ImmutableList.java"]
+search = "public static <E> ImmutableList<E> of"
+file_query = "ImmutableList"
+symbol = "ImmutableList"
+
+[entries.js-small]
+url = "https://github.com/sindresorhus/ky"
+commit = "1feef4d0774c3704a5bf1e36f3c9f4e10367b72a"
+licence = "MIT"
+size = "small"
+ecosystems = ["typescript"]
+tier = "ci"
+alternate = "https://github.com/sindresorhus/got"
+open = ["source/core/Ky.ts", "source/index.ts"]
+search = "export"
+file_query = "Ky.ts"
+symbol = "Ky"
+
+[entries.js-medium]
+url = "https://github.com/expressjs/express"
+commit = "43fca52d28a422c8be48fd489cbd4f2d6152bab6"
+licence = "MIT"
+size = "medium"
+ecosystems = ["javascript"]
+tier = "ci"
+alternate = "https://github.com/koajs/koa"
+open = ["lib/application.js", "lib/response.js"]
+search = "res.send"
+file_query = "response"
+symbol = "createApplication"
+
+[entries.js-large]
+url = "https://github.com/microsoft/TypeScript"
+commit = "936387e23bdb49cda89ab1bd81b8e04b2a7eb077"
+licence = "Apache-2.0"
+size = "large"
+ecosystems = ["typescript"]
+tier = "manual"
+alternate = "https://github.com/microsoft/vscode"
+open = ["src/compiler/checker.ts"]
+search = "function getTypeOfSymbol"
+file_query = "checker.ts"
+symbol = "createTypeChecker"
+
+[entries.python-small]
+url = "https://github.com/psf/requests"
+commit = "76dfda3dbbe33933fa68700320ad889a3b97aa6a"
+licence = "Apache-2.0"
+size = "small"
+ecosystems = ["python"]
+tier = "ci"
+alternate = "https://github.com/encode/httpx"
+open = ["src/requests/sessions.py", "src/requests/models.py"]
+search = "def request"
+file_query = "sessions"
+symbol = "Session"
+
+[entries.python-medium]
+url = "https://github.com/pallets/flask"
+commit = "49943b5a94413a530761350f04e896f76e8d620e"
+licence = "BSD-3-Clause"
+size = "medium"
+ecosystems = ["python"]
+tier = "ci"
+alternate = "https://github.com/encode/starlette"
+open = ["src/flask/app.py", "src/flask/blueprints.py"]
+search = "def route"
+file_query = "blueprints"
+symbol = "Blueprint"
+
+[entries.python-large]
+url = "https://github.com/django/django"
+commit = "75c356457b9c742933124e6dc2eb7422135c5c30"
+licence = "BSD-3-Clause"
+size = "large"
+ecosystems = ["python"]
+tier = "manual"
+alternate = "https://github.com/home-assistant/core"
+open = ["django/db/models/query.py"]
+search = "class QuerySet"
+file_query = "query.py"
+symbol = "QuerySet"
+
+[entries.cpp-small]
+url = "https://github.com/fmtlib/fmt"
+commit = "2fc1b791713ef2f933afae35870577581f3e008d"
+licence = "MIT"
+size = "small"
+ecosystems = ["cpp"]
+tier = "ci"
+alternate = "https://github.com/gabime/spdlog"
+open = ["include/fmt/format.h", "src/format.cc"]
+search = "FMT_BEGIN_NAMESPACE"
+file_query = "format.h"
+symbol = "vformat"
+
+[entries.cpp-medium]
+url = "https://github.com/nlohmann/json"
+commit = "a3e89e57fe312c05589d617e1b03a3c7b1ba7a54"
+licence = "MIT"
+size = "medium"
+ecosystems = ["cpp"]
+tier = "ci"
+alternate = "https://github.com/catchorg/Catch2"
+open = ["include/nlohmann/json.hpp"]
+search = "basic_json"
+file_query = "json.hpp"
+symbol = "basic_json"
+
+[entries.cpp-large]
+url = "https://github.com/opencv/opencv"
+commit = "7c255ac05dcf30a2ede420326bf67a0710614802"
+licence = "Apache-2.0"
+size = "large"
+ecosystems = ["cpp", "python", "java"]
+tier = "manual"
+alternate = "https://github.com/llvm/llvm-project"
+open = ["modules/core/src/matrix.cpp"]
+search = "Mat::Mat"
+file_query = "matrix.cpp"
+symbol = "Mat"
+
+[entries.polyglot-monorepo]
+url = "https://github.com/apache/arrow"
+commit = "06a6ad82caaaeb7a260c544e229485962f6d2f6c"
+licence = "Apache-2.0"
+size = "large"
+ecosystems = ["cpp", "python", "java", "javascript", "dotnet", "rust"]
+tier = "ci"
+alternate = "https://github.com/grpc/grpc"
+open = ["cpp/src/arrow/array/array_base.h", "python/pyarrow/__init__.py"]
+search = "RecordBatch"
+file_query = "array_base"
+symbol = "RecordBatch"
+
+[sets.multi-root]
+roots = ["rust-medium", "python-medium", "java-small"]
+tier = "ci"
+search = "TODO"

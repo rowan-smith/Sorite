@@ -106,3 +106,7 @@ Approved by the owner at the Phase 3 037 final approval. These Phase 3 P2 requir
 **Dependencies:** Phase 3 031 to 033 and 037; the native Profiler view (native frontend); P4-001. Item 1 precedes 2, 3 and 5.
 
 **Acceptance:** a real capture with known allocations per supported runtime (Node, JVM, .NET, Python, native on Linux), mapped to source; malformed and oversized captures refused with reasons; heap snapshots bounded in memory and time; CPU, byte and count profiles never compared with each other; unavailable tools and platforms reported, never guessed; nothing runs or polls while the Profiler is hidden; captures stay local and are deleted with the profile.
+
+## Amendment 2026-12-18: P4-001 reconciliation
+
+Phase 3 032 deferred memory, GC and thread views for .NET and the JVM to this package (owner-approved).

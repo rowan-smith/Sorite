@@ -58,8 +58,194 @@ The rest of the [limitations](./limitations.md) page is still organised around t
 
 ## Post-merge CI {#post-merge-ci}
 
-Pending; recorded before the first Phase 4 push.
+`main` at `b2cf944c`: CI run [50291461981](https://github.com/rowan-smith/sorite/actions/runs/50291461981) passed (Plan, Rust on Linux, macOS and Windows, WebView candidate, preview hosts on three systems, unsafe boundary check, licences and advisories, CI result). The Documentation workflow on the same commit passed. Manual jobs (real tools on macOS and Windows, native workflows, dev builds) were not part of the push run; their last results are the Phase 3 acceptance runs.
 
 ## P4-001: Phase 3 reconciliation, architecture review and dogfooding corpus {#p4-001}
 
-In progress.
+**Result:** done (see [limits](#p4-001-limits)). P4-001 delivers no product features. It adds the corpus, the runner, the Phase 3 performance baseline, the requirement trace, the review and the competitor checks. The [reconciliation](#reconciliation) above is part of it.
+
+**Changed files:** `tools/perf/src/corpus.rs` (new: the runner and its self-test), `tools/perf/src/main.rs` (`--corpus` options), `tools/perf/corpus.toml` and `tools/perf/corpus.py` (new: manifest, fetch, measure, run), `tools/ci/test_corpus.py` (new), `.github/workflows/ci.yml` (manual `corpus` job), docs: [dogfooding](../development/dogfooding.md) (new), [benchmarking](../development/benchmarking.md), [CI strategy](../testing/ci-strategy.md), [differentiation](./differentiation.md#verification), this ledger; queue amendments in `next-impl/phase-4/` (002 to 004, 012, 016 to 018, 023, 025, 026, 029, 036, 037, 040), `phase-4h/015`, `phase-5/013`, `014` and `016`.
+
+**Decisions:**
+- The runner is a mode of `sorite-perf`, which already drives `ide_core::Ide` headlessly, rather than a second automation stack. The session-host protocol was not needed: the runner calls the same core the session host wraps.
+- Corpus repositories are opened restricted unless `--trust` is given; fetching needs `--allow-network`; the cache must be outside the repository.
+- The corpus runs on demand and in a manual CI job on three systems, never on pushes.
+
+### Corpus {#p4-001-corpus}
+
+Twenty pinned repositories and one multi-root set ([dogfooding corpus](../development/dogfooding.md)): small, medium and large for each of the six ecosystems, Apache Arrow as the polyglot monorepo, and Sorite at `b2cf944c`. The 14 CI-tier entries were fetched and measured on 2026-12-18; the six large manual entries were resolved and pinned but not fetched.
+
+### Phase 3 performance baseline {#p4-001-baseline}
+
+The reference that Phase 4 changes are measured against. Advisory, never a gate.
+
+**Conditions.** Development VM: Linux 6.18 x86_64 (Ubuntu 24.04 userland), 4 vCPU Intel Xeon at 2.3 GHz, 15.7 GiB, no GPU, Xvfb at 1280×800, software rendering (glow on Mesa). Product code is that of `b2cf944c`; the binaries were built from the P4-001 working tree, whose only code changes are in `tools/perf`. Release profile (thin LTO, one codegen unit, line tables), Rust 1.97.0. **Virtual machine figures, never hardware results** (hardware runs are FINAL-000).
+
+**Native workbench** (`tools/native-frontend/kit.py run --native target/release/sorite --tools experiments/native-frontend/target/release --runs 5 --machine virtual`; raw: [`phase-4-001-native-kit.json`](./data/phase-4-001-native-kit.json)). Timings inside the app unless marked external.
+
+| Measure | Median of runs | Range | Runs |
+|---|---|---|---|
+| Warm start, first frame presented (`small.rs`) | 123 ms | 118–219 ms | 5 |
+| Warm start, editable document | 122 ms | 117–217 ms | 5 |
+| Process tree PSS at first usable frame | 129 MiB | 127–129 MiB | 5 |
+| Typing in a 100 KB Rust file: UI pass per frame, p95 | 1.33 ms | 1.29–1.34 ms | 5 × 200 keys |
+| Typing: frame CPU, p95 | 2.75 ms | 2.62–2.86 ms | 5 × 200 keys |
+| Typing: syntax re-parse, p95 | 2.37 ms | 2.04–2.71 ms | 5 × 200 keys |
+| Idle process tree PSS after 12 s (`small.rs`) | 129 MiB | — | 1 |
+| Open 50 files, per file p95 | 19.8 ms | 17.9–20.7 ms | 5 (peak PSS 154 MiB) |
+| Tab switch p95 | 10.2 ms | 10.0–10.9 ms | 5 (peak PSS 156 MiB) |
+| Page scroll p95 | 10.3 ms | 10.2–11.1 ms | 5 (peak PSS 173 MiB) |
+| Typing in a large file p95 | 9.9 ms | 9.5–10.6 ms | 5 (peak PSS 153 MiB) |
+| Typing in a long line p95 | 15.4 ms | 15.3–16.0 ms | 5 (peak PSS 141 MiB) |
+| Typing into a split, p95 | 12.1 ms | 11.2–12.6 ms | 5 (peak PSS 174 MiB) |
+| Typing with several carets p95 | 10.8 ms | 9.4–11.0 ms | 5 (peak PSS 172 MiB) |
+| Idle CPU over 10 s (workload `idle`) | 170 ms | 160–180 ms | 5 |
+| Terminal flood, frame interval p95 | 14.0 ms | — | 5 |
+| External: spawn to first pixels / text shown (xready) | 108 / 318 ms | — | 1 |
+
+**Cold and warm start with a restored session** (`slow_start.py make` then `slow_start.py perf --runs 5`, with `--cold` dropping the page cache first; 24 reopened files of 8 MiB; raw: [`phase-4-001-slow-start.json`](./data/phase-4-001-slow-start.json)):
+
+| Measure | Cold, median (range) | Warm, median (range) |
+|---|---|---|
+| First visible frame | 204 ms (194–238) | 112 ms (106–119) |
+| Usable: every reopened tab read | 458 ms (456–535) | 350 ms (337–360) |
+| Process tree PSS then | 415 MiB | 400 MiB |
+| Splash shown | yes, every run | yes, every run |
+
+**Headless core on the corpus, restricted** (`corpus.py run --machine virtual`, two runs; raw: [run 1](./data/phase-4-001-corpus-restricted-run1.json), [run 2](./data/phase-4-001-corpus-restricted-run2.json)). Run 2 is shown; between the runs, step times differed by under 10% except where they are under 5 ms or on the multi-root set (search 31 and 54 ms). Idle CPU is the whole process tree over 10 s, with 10 ms resolution. No language server or workspace program ran.
+
+| Entry | Files | MiB | Open | File list | Projects | Search (files, matches) | Open first file | Idle CPU per 10 s | PSS files open | PSS after close |
+|---|---|---|---|---|---|---|---|---|---|---|
+| sorite | 2318 | 36.5 | 9 ms | 40 ms | 16 ms (23) | 256 ms (2318, 5) | 45 ms | 10 ms | 45.5 MiB | 46.0 MiB |
+| rust-small | 25 | 0.3 | 7 ms | 3 ms | 2 ms (2) | 4 ms (25, 30) | 26 ms | 0 ms | 30.8 MiB | 31.3 MiB |
+| rust-medium | 231 | 3.2 | 9 ms | 5 ms | 2 ms (2) | 20 ms (230, 24) | 21 ms | 20 ms | 30.4 MiB | 31.5 MiB |
+| dotnet-small | 224 | 0.6 | 9 ms | 5 ms | 2 ms (2) | 13 ms (224, 171) | 49 ms | 10 ms | 33.0 MiB | 33.1 MiB |
+| dotnet-medium | 1176 | 16.0 | 8 ms | 9 ms | 2 ms (1) | 84 ms (1176, 2081) | 59 ms | 10 ms | 36.7 MiB | 38.0 MiB |
+| java-small | 320 | 2.4 | 8 ms | 11 ms | 15 ms (1) | 25 ms (320, 11) | 10 ms | 10 ms | 28.2 MiB | 28.3 MiB |
+| java-medium | 755 | 10.7 | 8 ms | 9 ms | 29 ms (1) | 63 ms (755, 3) | 22 ms | 10 ms | 32.5 MiB | 35.3 MiB |
+| js-small | 116 | 1.3 | 8 ms | 3 ms | 2 ms (1) | 21 ms (116, 149) | 32 ms | 20 ms | 26.2 MiB | 26.3 MiB |
+| js-medium | 216 | 0.7 | 9 ms | 7 ms | 2 ms (1) | 17 ms (216, 415) | 11 ms | 20 ms | 25.5 MiB | 25.5 MiB |
+| python-small | 130 | 4.2 | 10 ms | 3 ms | 2 ms (1) | 17 ms (128, 3) | 11 ms | 20 ms | 26.6 MiB | 26.9 MiB |
+| python-medium | 236 | 1.7 | 8 ms | 5 ms | 3 ms (4) | 19 ms (236, 2) | 11 ms | 10 ms | 25.9 MiB | 26.1 MiB |
+| cpp-small | 148 | 3.1 | 8 ms | 3 ms | 5 ms (8) | 20 ms (148, 52) | 85 ms | 10 ms | 89.1 MiB | 36.4 MiB |
+| cpp-medium | 1685 | 22.4 | 9 ms | 15 ms | 5 ms (13) | 102 ms (1402, 5000 (capped)) | 75 ms | 0 ms | 39.2 MiB | 39.2 MiB |
+| polyglot-monorepo | 5389 | 63.8 | 9 ms | 57 ms | 18 ms (20) | 241 ms (2650, 5000 (capped)) | 42 ms | 170 ms | 46.9 MiB | 56.7 MiB |
+| set:multi-root | 786 searched | — | 13 ms | 13 ms | 11 ms (7) | 54 ms (786, 37) | — | 0 ms | 29.9 MiB | 31.1 MiB |
+
+**Semantic readiness** (`corpus.py run --trust --only …`, isolated VM; two runs, see below). "Service running" is measured after the files are open and their syntax is ready; readiness is the first workspace-symbol answer that names the entry's symbol, a lower bound for full indexing. Memory includes the language servers and the processes they start (rust-analyzer runs `cargo check`).
+
+| Entry | Server | Service running, since workspace open | Readiness: first symbol answer naming the symbol, since open | Process tree PSS at readiness | Tree CPU in the next 10 s |
+|---|---|---|---|---|---|
+| rust-small | rust-analyzer | 0.06 s | 2.8 s | 802 MiB | 0.8 s |
+| rust-medium | rust-analyzer | 0.07 s | 2.9 s | 956 MiB | 0.5 s |
+| python-small | Pyright | 0.28 s | 1.5 s | 228 MiB | 0.0 s |
+| python-medium | Pyright | 0.20 s | 1.6 s | 268 MiB | 0.0 s |
+| js-small | typescript-language-server | failed: no TypeScript in the workspace | — | — (a server was exiting) | 0.0 s |
+| js-medium | typescript-language-server | failed: no TypeScript in the workspace | — | — (a server was exiting) | 0.0 s |
+| cpp-small | clangd 18 | 0.13 s | 1.1 s | 309 MiB | 1.1 s |
+| cpp-medium | clangd 18 | 0.21 s | no answer naming it within 5 min | 291 MiB | 0.0 s |
+| sorite | rust-analyzer | 0.38 s | 11.0 s | 4006 MiB | 2.0 s |
+
+Run 2 is shown ([raw](./data/phase-4-001-corpus-trusted-run2.json)). Run 1 ([raw](./data/phase-4-001-corpus-trusted-run1.json)) timed readiness from the service start rather than from workspace open, without C/C++, and left `cargo check` output in the Rust checkouts, so rust-analyzer started warm in run 2 (ripgrep: 7.4 s and 1.5 GiB in run 1, 2.9 s and 0.96 GiB in run 2; treat the Rust rows as warm). clangd answered no workspace-symbol query naming `basic_json` in nlohmann/json, a header-only library opened without a compilation database. The TypeScript rows are finding R-16.
+
+**Not measured here, with the reason:** Java and .NET semantic readiness (jdtls and csharp-ls are not installed on this VM; their start-up is covered by the Phase 3 real-tool suites on CI); WebView workbench (its Phase 3 figures stand: [advisory comparison](./phase-3-acceptance.md#ab)); external key-to-pixel latency (`xlatency` timed out on all 5 samples under Xvfb, so no value); the six large corpus entries; macOS and Windows (the manual `corpus` CI job exists; no run was dispatched for this baseline, so they are recorded as not run).
+
+**What the baseline shows** (each item is carried to its package in the review below): idle CPU is not zero in either the native app (170 ms per 10 s) or a restricted core session on a large repository (170 ms on Arrow); memory does not drop after documents close; search is capped at 5,000 matches on the largest entries; language servers dominate memory (rust-analyzer 0.96 to 1.5 GiB on ripgrep, 4.0 to 4.3 GiB on Sorite); the slow-start fixture reports usable only after every reopened tab is read.
+
+### Requirement trace {#p4-001-trace}
+
+Status of every Phase 4 package against what Phase 3 delivered, read from the [Phase 3 ledger](./phase-3-validation.md), the [acceptance trace](./phase-3-acceptance.md#trace) and the code at `b2cf944c`. "Partial" means Phase 3 delivered a part that the package builds on; the package file carries an "Amendment 2026-12-18: P4-001 reconciliation" where that changes its scope. No package is complete before Phase 4.
+
+| Package | Status | What exists (evidence) | Remaining or gap |
+|---|---|---|---|
+| P4-002 Semantic fact model | Partial | Revision-tied server results, stale ones dropped (Phase 3 012, ADR 0041, `ide-core` `semantics.rs`) | Authority, provenance, confidence and freshness contract; ready, partial, stale, unavailable states |
+| P4-003 Persistent index store | Missing | Nothing persisted; file list and search are in memory (003, ADR 0031) | Store chosen on the corpus |
+| P4-004 Indexing coordinator | Partial | Bounded background pool and scan limits (`background.rs`), watcher with overflow (003), idle unloading (030) | Coordinator, prioritisation, incremental invalidation, status; idle CPU finding below |
+| P4-005 File, path and text indexes | Partial | Unindexed streaming search with scopes (003, 004); quick-open list | Indexes, with the scan kept as fallback |
+| P4-006 Symbol and reference indexes | Partial | Workspace symbols and references from servers only (`symbols.rs`, 012) | Server-independent symbol index; labelled approximate references |
+| P4-007 Logical project model | Partial | Provider discovery of projects and tasks; dependency graph (028); targets | One logical model shared by consumers |
+| P4-008, P4-009 Project model providers | Partial | Static discovery for all six ecosystems (013D, 014 to 017) | Evaluated models with consent; groups, targets, source sets |
+| P4-010 Workspace lifecycle | Partial | Tab restore and conditional splash (038), unsaved-change recovery, idle service unloading (030) | Progressive restore, metadata reload, contributed tabs (AW-002) |
+| P4-011 Solution-wide navigation | Partial | Definition, references, implementations and workspace symbols per server (012) | Cross-project and cross-root results with exact and approximate separated |
+| P4-012 Hierarchies | Partial | Call and type hierarchies, implementations (012); decompiled and generated documents (021 to 025) | Inheritance trees, source and test, dependency sources, generated markers |
+| P4-013 Refactoring transactions | Partial | Reviewed proposals, resource transactions, undo (004, ADR 0016) | Workspace journal, revision validation across files, rollback |
+| P4-014 Refactoring operations | Partial | Server code actions for extract, rename, safe delete, imports, all reviewed (012) | Catalogue by provider capability on the P4-013 engine |
+| P4-015 Cross-language relationships | Partial | Embedded SQL and regular-expression regions; AI cross-language context | Relationship discovery and navigation |
+| P4-016 Inspection framework | Partial | Profiles, severities, rules and suppressions (`inspections.rs`); engineering inspectors (SQL plan) | Explanations, batch fixes, workspace-wide incremental runs |
+| P4-017 Dead code and unused dependencies | Partial | Unused imports through servers (012) | Everything else |
+| P4-018 Advanced search and replace | Partial | Include and exclude scopes; replace as reviewed proposal (003, 004) | Other scopes, dependency search, history, per-match inclusion |
+| P4-019 Structural and semantic search | Missing | — | All |
+| P4-020 to P4-022 Framework intelligence | Missing | Only what language servers provide | Framework contract and modules |
+| P4-023 Advanced editor | Partial | Phase 3 011 and 012, the native editor (NF-001 to NF-029): carets, folding, templates, sticky scroll | Structural selection, postfix, large documents; two carried defects |
+| P4-024 Testing maturity | Partial | Test explorer, coverage, opt-in continuous testing (026, 027) | Persistent index, history, flaky evidence, impacted tests |
+| P4-025 Profiling maturity | Partial | Profilers in six ecosystems (031 to 033) | Memory, GC and threads (approved deferral from 032), comparison, persistence |
+| P4-026 Debugging maturity | Partial | Logpoints, conditional, function and data breakpoints, attach, concurrent sessions (019) | Tracepoints, multi-process, remote attach, visualisers; real Java debugging (carried) |
+| P4-027 Predictive debugging | Partial | Prediction in six ecosystems (020) | Exception and nullability forecasts, explanations, suggestions |
+| P4-028, P4-029 Database | Gated | `sorite.sql` language, embedded SQL, plan inspector (no connections) | Owner approval needed |
+| P4-030 Change impact | Missing | Inputs exist: VCS diffs (007), dependency graph (028), tests (026) | All |
+| P4-031 Architecture views | Missing | Dependency graph view (028) as input | All |
+| P4-032 Code evolution | Partial | History, annotations, graph (009) | Symbol-level history, change frequency, co-change |
+| P4-033 Repository-aware AI | Partial | Context sources and typed tools (036) | Index-backed retrieval, new Phase 4 sources |
+| P4-034 AI workflows | Missing | — | All (needs P4-033, P4-030) |
+| P4-035 Extension API maturity | Partial | Declarative extensions, contracts (Phase 3A), EM Stage A | Versioned APIs, dependencies, contribution points; EM-007 to EM-016 first |
+| P4-036 Executable runtime | Partial | Evaluation page ([extension runtime evaluation](./extension-runtime-evaluation.md)) | Prototype; PV-13 containment (carried) |
+| P4-037 Toolchain maturity | Partial | Discovery, resolution, managed installs, settings (013A to 013E) | Health checks, environment config, build-system discovery; two carried defects |
+| P4-038 Containers | Missing | — | Development containers, container targets (Docker work is the DS queue) |
+| P4-039 Remote development | Partial | Workspace service boundary and local assumptions documented (NF) | Contract and assessment; gated beyond that |
+| P4-040 Reliability | Partial | Recovery of unsaved work, supervised restarts | SI-1 to SI-7, JS/TS mixed workspace tests, long sessions |
+| P4-041 to P4-043 | Not started | Process packages | — |
+| DS, EM, AG, AW queues | Not started (EM Stage A done in Phase 3) | Plans and ADRs accepted | At their positions in the queue |
+
+The owner's numbered specification lives in the planning thread; the repository holds the condensed map in [Phase 4](./phase-4.md), which this trace follows section by section through its packages.
+
+### Architecture and debt review {#p4-001-review}
+
+Since the 2.5H baseline, at `b2cf944c`. Each finding has a disposition; none is a confirmed P0 defect, so P4-001 makes no product fix.
+
+| # | Finding | Evidence | Disposition |
+|---|---|---|---|
+| R-1 | No persistent intelligence: every session rediscovers files, projects and symbols, and semantic answers exist only while a language server runs | Trace above; corpus runs re-list every repository | P4-003 to P4-006 (the core of Phase 4) |
+| R-2 | Idle CPU in a restricted session grows with repository size (polyglot entry far above the others) | [Baseline](#p4-001-baseline), idle row | P4-004 investigates before adding a coordinator; P4H-009 |
+| R-3 | Memory is not returned after documents close | Baseline, "closed" memory equals "idle" | P4H-006 (allocator), P4-040 (long sessions) |
+| R-4 | Search stops at 5,000 matches on large repositories, by design, with a truncation notice | Corpus: cpp-medium, polyglot | P4-005, P4-018 (indexed search and result paging) |
+| R-5 | Phase 3 regressions against 2.5H in the WebView build: startup +16–30%, idle memory +20 MiB, binary nearly doubled, not attributed per subsystem | [Phase 3 advisory performance](./phase-3-acceptance.md#ab) | P4H-001, P4H-004, P4H-007, P4H-012; Phase 4 packages measure against the new baseline |
+| R-6 | Seven cross-subsystem type uses allowed in the isolation check (SI-1 to SI-7) | [RC-4](./phase-3-acceptance.md#review-decisions) | P4-040 |
+| R-7 | Large composition files: `ide-core` `session.rs` (4,990 lines), native `app.rs` (4,039), WebView host `app.rs` (3,819), `semantics.rs` (3,571) | `wc -l` | New Phase 4 features go into subsystems (ADR 0054), never into these files; split `semantics.rs` when P4-002 migrates it |
+| R-8 | Background work competes with language-server start on busy machines (csharp-ls on Windows) | [MV-3 limits](./phase-3-acceptance.md#mv-3-limits) | P4H-009, P4H-010; P4-004 gives interactive work priority from the start |
+| R-9 | Language-server results are trusted as authoritative without a recorded basis | 012 design | P4-002 |
+| R-10 | Unsafe-policy packages UP-004 to UP-007 still open | `next-impl/unsafe-policy/` | Shared-crate owner, when prerequisites are met (ADR 0064) |
+| R-11 | Dependabot updates for the frozen experimental hosts (`apps/desktop-web/hosts/tauri2-servo`) and the docs site fail to build | Dependabot runs on 2026-12-18 | Recorded; the experimental hosts are not part of mandatory CI. Review at P4-041 |
+| R-12 | The [limitations](./limitations.md) page is still organised around the WebView editor | Reconciliation above | Phase 4 documentation pass (P4-043 Documentation row) |
+| R-14 | The experiment workspace's lockfile (`experiments/native-frontend/Cargo.lock`) is out of date after the rename: `cargo build --locked` there fails, so `xready` and `xlatency` were built without `--locked` and the lockfile change discarded | This baseline | Refresh the lockfile with the next native measurement package (P4H-001); experiments stay outside mandatory CI |
+| R-15 | The slow-start fixture reports usable only after every reopened tab is read (350 ms warm, 458 ms cold, against a first frame at 112 and 204 ms); whether the active document accepts input earlier was not checked | [Baseline](#p4-001-baseline) | P4-010 (progressive restore, under the owner's instant-interaction requirement) |
+| R-16 | TypeScript semantic readiness needs the workspace's own `typescript` package: typescript-language-server refuses to start in a fresh checkout without `node_modules` | Trusted corpus run | P4-037 ("open unfamiliar repository" flow: say why, offer the consented install or a bundled `tsserver`) |
+| R-13 | Known defects from Phase 3 (seven items in the handoff) | [Handoff](./phase-4-handoff.md#known-defects-and-findings-not-yet-fixed) | Triaged: Build and Test task choice and jdtls on JDK 21 → P4-037; "Spaces" on TypeScript and merge marker count → P4-023; VCS refresh note → P5-016; ⌘⇥ → P5-014; narrow HTTP panel → P5-013; `libxkbcommon-x11` panic → P4H-015 |
+
+Security: no new data flow or permission is introduced by P4-001. Corpus repositories are untrusted and opened restricted; `--trust` is documented for isolated runners only; fetching needs explicit consent and disables hooks and LFS smudging.
+
+### Unified UI {#p4-001-unified-ui}
+
+P4-001 adds no view. The [unified-UI inventory](./unified-ui-inventory.md) and [validation](./unified-ui-validation.md) were current at Phase 3 acceptance; views not yet on the shell are listed there and in the trace above where Phase 4 packages touch them.
+
+### Validation {#p4-001-validation}
+
+| Check | Command | Result |
+|---|---|---|
+| Format | `cargo fmt --all -- --check` | Pass |
+| Lints | `cargo clippy --locked -p sorite-perf --all-targets -- -D warnings` | Pass |
+| Runner self-test | `cargo test --locked -p sorite-perf` | Pass: `corpus_runner_self_test` (0.36 s) |
+| CI tooling tests | `python3 -m unittest discover -s tools/ci` | Pass: 87 tests, including the 6 new `test_corpus.py` tests |
+| Manifest | `python3 tools/perf/corpus.py check` | Pass: 20 entries, 1 set |
+| Test tiers | `python3 tools/ci/selection.py check-tiers` | Pass |
+| Branding | `python3 tools/ci/legacy_branding.py` | Pass |
+| Workflow syntax | `yaml.safe_load` of `ci.yml` | Pass; the new manual job has not run yet |
+| Docs | `cd docs && npm ci && npm run build` | Pass: no broken links or anchors |
+
+Corpus and baseline runs: the commands in the [baseline](#p4-001-baseline) section, all on the development VM, 2026-12-18 12:35 to 13:55 UTC.
+
+### Limits {#p4-001-limits}
+
+- One full corpus run on Linux (restricted, twice) and one trusted run on six entries plus Sorite; macOS and Windows not run (manual job available).
+- The traceability works from the condensed requirement map in [Phase 4](./phase-4.md); the owner's original numbered specification is in the planning thread, not the repository.
+- Competitor checks cover public documentation on one date; rows marked "listing" were not read in full.
+- Owner decision needed at the first checkpoint: keep, re-scope or move P4-030 to P4-032 ([differentiation](./differentiation.md#verification)).

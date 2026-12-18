@@ -82,3 +82,7 @@ Phase 3 012 hierarchy code; artifact virtual documents; test explorer model.
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. **Place: hierarchies as a registered right tool window with contextual visibility (U11).**
+
+## Amendment 2026-12-18: P4-001 reconciliation
+
+Delivered in Phase 3 012: call and type hierarchies and implementations as location lists, per server capability. Delivered in 021 to 025: read-only virtual documents for decompiled and generated artifacts. Remaining here: inheritance and override navigation as trees, source and test navigation, dependency and attached sources, generated-source markers, related symbols.

@@ -153,6 +153,7 @@ module.exports = {
         'development/coding-standards',
         'development/testing',
         'development/benchmarking',
+        'development/dogfooding',
         'development/native-benchmarks',
         'development/design-tokens',
         'development/web-dev-builds',

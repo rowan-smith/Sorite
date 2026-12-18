@@ -1,0 +1,1810 @@
+{
+ "format": 2,
+ "tool": "tools/native-frontend/kit.py",
+ "advisory": "measurements are advisory and never a CI gate",
+ "conditions": {
+  "os": {
+   "value": "Linux"
+  },
+  "os_version": {
+   "value": "Linux-6.18.44-fc-v2836-x86_64-with-glibc2.39"
+  },
+  "cpu": {
+   "value": "Intel(R) Xeon(R) Processor @ 2.30GHz"
+  },
+  "logical_cpus": {
+   "value": 4
+  },
+  "memory_gib": {
+   "value": 15.7
+  },
+  "machine": {
+   "value": "virtual",
+   "source": "stated by the person running the kit"
+  },
+  "renderer": {
+   "value": {
+    "native": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]"
+   }
+  },
+  "commit": {
+   "value": "cd1315cc6e9dc5ce9d6accf2631e1e587b38091e"
+  },
+  "binaries": {
+   "value": {
+    "native": {
+     "path": "target/release/sorite",
+     "sha256": "cca26c13d9c631dfbdc898d079dd526f5b14d1c7278fbce56693ca284a4bae5f"
+    }
+   }
+  },
+  "display_server": {
+   "value": "x11"
+  },
+  "display_resolution": {
+   "unavailable": "xrandr unavailable or no current mode"
+  },
+  "refresh_rate_hz": {
+   "unavailable": "xrandr reported no rate (a virtual X server such as Xvfb has none)"
+  },
+  "display_scale": {
+   "unavailable": "no scale setting and no X server to ask"
+  },
+  "gpu": {
+   "unavailable": "no glxinfo or lspci output"
+  },
+  "gpu_driver": {
+   "unavailable": "glxinfo unavailable (install mesa-utils)"
+  }
+ },
+ "results": [
+  {
+   "metric": "startup",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "first_ui_built_ms": 169.9,
+   "first_frame_presented_ms": 218.6,
+   "first_visible_frame_ms": 217.0,
+   "usable_ms": 217.0,
+   "splash_shown": false,
+   "stages_ms": {
+    "Session": 117.5,
+    "Project": 119.9,
+    "FirstFrame": 217.0,
+    "Interactive": 217.0
+   },
+   "rss_kib": 154948,
+   "pss_kib": 130352,
+   "app": "native",
+   "run": 0,
+   "timing": "internal",
+   "boundary": "inside the app"
+  },
+  {
+   "metric": "typing",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "presenter": "Mesh",
+   "surface_bytes": 0,
+   "document_lines": 1391,
+   "ui_pass": {
+    "median_ms": 1.244,
+    "p95_ms": 1.34,
+    "max_ms": 1.444,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 2.546,
+    "p95_ms": 2.852,
+    "max_ms": 6.161,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 1.448,
+    "p95_ms": 2.708,
+    "max_ms": 6.305,
+    "samples": 200
+   },
+   "app": "native",
+   "run": 0,
+   "timing": "internal",
+   "boundary": "inside the app"
+  },
+  {
+   "metric": "startup",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "first_ui_built_ms": 95.1,
+   "first_frame_presented_ms": 126.1,
+   "first_visible_frame_ms": 124.9,
+   "usable_ms": 124.9,
+   "splash_shown": false,
+   "stages_ms": {
+    "Session": 63.4,
+    "Project": 64.6,
+    "FirstFrame": 124.9,
+    "Interactive": 124.9
+   },
+   "rss_kib": 156856,
+   "pss_kib": 132280,
+   "app": "native",
+   "run": 1,
+   "timing": "internal",
+   "boundary": "inside the app"
+  },
+  {
+   "metric": "typing",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "presenter": "Mesh",
+   "surface_bytes": 0,
+   "document_lines": 1391,
+   "ui_pass": {
+    "median_ms": 1.216,
+    "p95_ms": 1.326,
+    "max_ms": 3.644,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 2.501,
+    "p95_ms": 2.755,
+    "max_ms": 4.996,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 1.433,
+    "p95_ms": 2.283,
+    "max_ms": 6.401,
+    "samples": 200
+   },
+   "app": "native",
+   "run": 1,
+   "timing": "internal",
+   "boundary": "inside the app"
+  },
+  {
+   "metric": "startup",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "first_ui_built_ms": 91.4,
+   "first_frame_presented_ms": 122.3,
+   "first_visible_frame_ms": 121.0,
+   "usable_ms": 121.0,
+   "splash_shown": false,
+   "stages_ms": {
+    "Session": 61.0,
+    "Project": 62.2,
+    "FirstFrame": 121.0,
+    "Interactive": 121.0
+   },
+   "rss_kib": 156976,
+   "pss_kib": 132346,
+   "app": "native",
+   "run": 2,
+   "timing": "internal",
+   "boundary": "inside the app"
+  },
+  {
+   "metric": "typing",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "presenter": "Mesh",
+   "surface_bytes": 0,
+   "document_lines": 1391,
+   "ui_pass": {
+    "median_ms": 1.107,
+    "p95_ms": 1.286,
+    "max_ms": 1.597,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 2.326,
+    "p95_ms": 2.615,
+    "max_ms": 3.161,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 1.361,
+    "p95_ms": 2.039,
+    "max_ms": 6.804,
+    "samples": 200
+   },
+   "app": "native",
+   "run": 2,
+   "timing": "internal",
+   "boundary": "inside the app"
+  },
+  {
+   "metric": "startup",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "first_ui_built_ms": 88.8,
+   "first_frame_presented_ms": 117.7,
+   "first_visible_frame_ms": 116.7,
+   "usable_ms": 116.7,
+   "splash_shown": false,
+   "stages_ms": {
+    "Session": 59.1,
+    "Project": 60.4,
+    "FirstFrame": 116.7,
+    "Interactive": 116.7
+   },
+   "rss_kib": 156684,
+   "pss_kib": 132110,
+   "app": "native",
+   "run": 3,
+   "timing": "internal",
+   "boundary": "inside the app"
+  },
+  {
+   "metric": "typing",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "presenter": "Mesh",
+   "surface_bytes": 0,
+   "document_lines": 1391,
+   "ui_pass": {
+    "median_ms": 1.171,
+    "p95_ms": 1.307,
+    "max_ms": 1.982,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 2.374,
+    "p95_ms": 2.72,
+    "max_ms": 3.194,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 1.416,
+    "p95_ms": 2.553,
+    "max_ms": 5.878,
+    "samples": 200
+   },
+   "app": "native",
+   "run": 3,
+   "timing": "internal",
+   "boundary": "inside the app"
+  },
+  {
+   "metric": "startup",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "first_ui_built_ms": 94.0,
+   "first_frame_presented_ms": 123.3,
+   "first_visible_frame_ms": 122.2,
+   "usable_ms": 122.2,
+   "splash_shown": false,
+   "stages_ms": {
+    "Session": 64.1,
+    "Project": 65.4,
+    "FirstFrame": 122.2,
+    "Interactive": 122.2
+   },
+   "rss_kib": 156536,
+   "pss_kib": 131962,
+   "app": "native",
+   "run": 4,
+   "timing": "internal",
+   "boundary": "inside the app"
+  },
+  {
+   "metric": "typing",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "presenter": "Mesh",
+   "surface_bytes": 0,
+   "document_lines": 1391,
+   "ui_pass": {
+    "median_ms": 1.165,
+    "p95_ms": 1.343,
+    "max_ms": 3.824,
+    "samples": 200
+   },
+   "frame_cpu": {
+    "median_ms": 2.465,
+    "p95_ms": 2.864,
+    "max_ms": 5.959,
+    "samples": 200
+   },
+   "syntax_reparse": {
+    "median_ms": 1.413,
+    "p95_ms": 2.368,
+    "max_ms": 5.477,
+    "samples": 200
+   },
+   "app": "native",
+   "run": 4,
+   "timing": "internal",
+   "boundary": "inside the app"
+  },
+  {
+   "metric": "idle_memory_process",
+   "pid": 1603,
+   "name": "sorite",
+   "rss_kib": 156848,
+   "pss_kib": 132306,
+   "app": "native",
+   "run": 0,
+   "boundary": "process tree (/proc)"
+  },
+  {
+   "metric": "memory_scopes",
+   "measure": "pss",
+   "whole_tree_kib": 132306,
+   "application_kib": 132306,
+   "frontend_overhead_kib": 132305,
+   "document_text_kib": 1,
+   "language_services": [],
+   "other_processes_kib": 0,
+   "app": "native",
+   "run": 0,
+   "boundary": "process tree (/proc)"
+  },
+  {
+   "metric": "idle_memory",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "after_s": 12,
+   "frames": 13,
+   "processes": 1,
+   "rss_kib": 156848,
+   "pss_kib": 132306,
+   "app": "native",
+   "run": 0,
+   "boundary": "process tree (/proc)"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "open50",
+   "ok": true,
+   "error": null,
+   "total_ms": 1975,
+   "steps": {
+    "open": {
+     "median_ms": 16.948,
+     "p95_ms": 19.831,
+     "p99_ms": null,
+     "max_ms": 36.519,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 154.2,
+   "cpu_s": 2.17,
+   "pss_mib_end": 154.1,
+   "pss_mib_start": 125.2,
+   "app": "native",
+   "run": 0,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "open50",
+   "ok": true,
+   "error": null,
+   "total_ms": 2006,
+   "steps": {
+    "open": {
+     "median_ms": 17.816,
+     "p95_ms": 20.679,
+     "p99_ms": null,
+     "max_ms": 34.068,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 153.7,
+   "cpu_s": 2.16,
+   "pss_mib_end": 153.6,
+   "pss_mib_start": 124.6,
+   "app": "native",
+   "run": 1,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "open50",
+   "ok": true,
+   "error": null,
+   "total_ms": 1912,
+   "steps": {
+    "open": {
+     "median_ms": 15.653,
+     "p95_ms": 17.918,
+     "p99_ms": null,
+     "max_ms": 35.763,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 153.8,
+   "cpu_s": 2.04,
+   "pss_mib_end": 153.7,
+   "pss_mib_start": 124.5,
+   "app": "native",
+   "run": 2,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "open50",
+   "ok": true,
+   "error": null,
+   "total_ms": 1959,
+   "steps": {
+    "open": {
+     "median_ms": 17.152,
+     "p95_ms": 19.622,
+     "p99_ms": null,
+     "max_ms": 34.999,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 153.6,
+   "cpu_s": 2.14,
+   "pss_mib_end": 153.5,
+   "pss_mib_start": 124.6,
+   "app": "native",
+   "run": 3,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "open50",
+   "ok": true,
+   "error": null,
+   "total_ms": 1972,
+   "steps": {
+    "open": {
+     "median_ms": 17.282,
+     "p95_ms": 20.041,
+     "p99_ms": null,
+     "max_ms": 34.645,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 153.9,
+   "cpu_s": 2.07,
+   "pss_mib_end": 153.6,
+   "pss_mib_start": 124.5,
+   "app": "native",
+   "run": 4,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "tabs",
+   "ok": true,
+   "error": null,
+   "total_ms": 2835,
+   "steps": {
+    "switch": {
+     "median_ms": 8.667,
+     "p95_ms": 10.268,
+     "p99_ms": 11.286,
+     "max_ms": 12.3,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 155.0,
+   "cpu_s": 1.98,
+   "pss_mib_end": 154.9,
+   "pss_mib_start": 153.2,
+   "app": "native",
+   "run": 0,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "tabs",
+   "ok": true,
+   "error": null,
+   "total_ms": 2851,
+   "steps": {
+    "switch": {
+     "median_ms": 8.804,
+     "p95_ms": 10.164,
+     "p99_ms": 11.09,
+     "max_ms": 11.651,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 155.1,
+   "cpu_s": 2.06,
+   "pss_mib_end": 155.1,
+   "pss_mib_start": 153.3,
+   "app": "native",
+   "run": 1,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "tabs",
+   "ok": true,
+   "error": null,
+   "total_ms": 2898,
+   "steps": {
+    "switch": {
+     "median_ms": 8.832,
+     "p95_ms": 10.905,
+     "p99_ms": 11.706,
+     "max_ms": 11.757,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 155.5,
+   "cpu_s": 2.06,
+   "pss_mib_end": 155.5,
+   "pss_mib_start": 153.6,
+   "app": "native",
+   "run": 2,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "tabs",
+   "ok": true,
+   "error": null,
+   "total_ms": 2876,
+   "steps": {
+    "switch": {
+     "median_ms": 8.803,
+     "p95_ms": 10.191,
+     "p99_ms": 10.386,
+     "max_ms": 10.409,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 155.6,
+   "cpu_s": 2.04,
+   "pss_mib_end": 155.6,
+   "pss_mib_start": 153.8,
+   "app": "native",
+   "run": 3,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "tabs",
+   "ok": true,
+   "error": null,
+   "total_ms": 2879,
+   "steps": {
+    "switch": {
+     "median_ms": 8.657,
+     "p95_ms": 9.953,
+     "p99_ms": 11.956,
+     "max_ms": 12.117,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 155.5,
+   "cpu_s": 2.05,
+   "pss_mib_end": 155.5,
+   "pss_mib_start": 153.7,
+   "app": "native",
+   "run": 4,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "scroll",
+   "ok": true,
+   "error": null,
+   "total_ms": 2053,
+   "steps": {
+    "open": {
+     "median_ms": 44.444,
+     "p95_ms": 44.444,
+     "p99_ms": null,
+     "max_ms": 44.444,
+     "samples": 1
+    },
+    "page": {
+     "median_ms": 8.796,
+     "p95_ms": 10.246,
+     "p99_ms": 10.777,
+     "max_ms": 12.807,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 172.9,
+   "cpu_s": 2.3,
+   "pss_mib_end": 172.9,
+   "pss_mib_start": 135.3,
+   "app": "native",
+   "run": 0,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "scroll",
+   "ok": true,
+   "error": null,
+   "total_ms": 2020,
+   "steps": {
+    "open": {
+     "median_ms": 45.866,
+     "p95_ms": 45.866,
+     "p99_ms": null,
+     "max_ms": 45.866,
+     "samples": 1
+    },
+    "page": {
+     "median_ms": 8.577,
+     "p95_ms": 10.32,
+     "p99_ms": 10.649,
+     "max_ms": 11.689,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 173.0,
+   "cpu_s": 2.22,
+   "pss_mib_end": 173.0,
+   "pss_mib_start": 136.7,
+   "app": "native",
+   "run": 1,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "scroll",
+   "ok": true,
+   "error": null,
+   "total_ms": 2047,
+   "steps": {
+    "open": {
+     "median_ms": 45.121,
+     "p95_ms": 45.121,
+     "p99_ms": null,
+     "max_ms": 45.121,
+     "samples": 1
+    },
+    "page": {
+     "median_ms": 8.845,
+     "p95_ms": 10.202,
+     "p99_ms": 10.992,
+     "max_ms": 12.567,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 173.2,
+   "cpu_s": 2.26,
+   "pss_mib_end": 173.2,
+   "pss_mib_start": 137.1,
+   "app": "native",
+   "run": 2,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "scroll",
+   "ok": true,
+   "error": null,
+   "total_ms": 2069,
+   "steps": {
+    "open": {
+     "median_ms": 52.969,
+     "p95_ms": 52.969,
+     "p99_ms": null,
+     "max_ms": 52.969,
+     "samples": 1
+    },
+    "page": {
+     "median_ms": 9.048,
+     "p95_ms": 10.495,
+     "p99_ms": 11.411,
+     "max_ms": 12.308,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 173.1,
+   "cpu_s": 2.28,
+   "pss_mib_end": 173.1,
+   "pss_mib_start": 137.0,
+   "app": "native",
+   "run": 3,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "scroll",
+   "ok": true,
+   "error": null,
+   "total_ms": 2118,
+   "steps": {
+    "open": {
+     "median_ms": 50.471,
+     "p95_ms": 50.471,
+     "p99_ms": null,
+     "max_ms": 50.471,
+     "samples": 1
+    },
+    "page": {
+     "median_ms": 9.487,
+     "p95_ms": 11.129,
+     "p99_ms": 12.416,
+     "max_ms": 12.666,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 172.6,
+   "cpu_s": 2.37,
+   "pss_mib_end": 172.6,
+   "pss_mib_start": 135.1,
+   "app": "native",
+   "run": 4,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "large",
+   "ok": true,
+   "error": null,
+   "total_ms": 1605,
+   "steps": {
+    "open": {
+     "median_ms": 59.47,
+     "p95_ms": 59.47,
+     "p99_ms": null,
+     "max_ms": 59.47,
+     "samples": 1
+    },
+    "to_end": {
+     "median_ms": 9.295,
+     "p95_ms": 9.295,
+     "p99_ms": null,
+     "max_ms": 9.295,
+     "samples": 1
+    },
+    "type": {
+     "median_ms": 8.48,
+     "p95_ms": 10.564,
+     "p99_ms": null,
+     "max_ms": 11.533,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 153.2,
+   "cpu_s": 1.28,
+   "pss_mib_end": 153.2,
+   "pss_mib_start": 124.7,
+   "app": "native",
+   "run": 0,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "large",
+   "ok": true,
+   "error": null,
+   "total_ms": 1585,
+   "steps": {
+    "open": {
+     "median_ms": 56.447,
+     "p95_ms": 56.447,
+     "p99_ms": null,
+     "max_ms": 56.447,
+     "samples": 1
+    },
+    "to_end": {
+     "median_ms": 8.836,
+     "p95_ms": 8.836,
+     "p99_ms": null,
+     "max_ms": 8.836,
+     "samples": 1
+    },
+    "type": {
+     "median_ms": 8.187,
+     "p95_ms": 9.519,
+     "p99_ms": null,
+     "max_ms": 11.605,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 153.1,
+   "cpu_s": 1.22,
+   "pss_mib_end": 153.1,
+   "pss_mib_start": 124.4,
+   "app": "native",
+   "run": 1,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "large",
+   "ok": true,
+   "error": null,
+   "total_ms": 1549,
+   "steps": {
+    "open": {
+     "median_ms": 50.384,
+     "p95_ms": 50.384,
+     "p99_ms": null,
+     "max_ms": 50.384,
+     "samples": 1
+    },
+    "to_end": {
+     "median_ms": 8.468,
+     "p95_ms": 8.468,
+     "p99_ms": null,
+     "max_ms": 8.468,
+     "samples": 1
+    },
+    "type": {
+     "median_ms": 7.767,
+     "p95_ms": 9.613,
+     "p99_ms": null,
+     "max_ms": 10.707,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 153.7,
+   "cpu_s": 1.16,
+   "pss_mib_end": 153.7,
+   "pss_mib_start": 125.0,
+   "app": "native",
+   "run": 2,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "large",
+   "ok": true,
+   "error": null,
+   "total_ms": 1606,
+   "steps": {
+    "open": {
+     "median_ms": 57.31,
+     "p95_ms": 57.31,
+     "p99_ms": null,
+     "max_ms": 57.31,
+     "samples": 1
+    },
+    "to_end": {
+     "median_ms": 9.291,
+     "p95_ms": 9.291,
+     "p99_ms": null,
+     "max_ms": 9.291,
+     "samples": 1
+    },
+    "type": {
+     "median_ms": 8.654,
+     "p95_ms": 9.975,
+     "p99_ms": null,
+     "max_ms": 10.151,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 153.8,
+   "cpu_s": 1.27,
+   "pss_mib_end": 153.8,
+   "pss_mib_start": 125.3,
+   "app": "native",
+   "run": 3,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "large",
+   "ok": true,
+   "error": null,
+   "total_ms": 1614,
+   "steps": {
+    "open": {
+     "median_ms": 57.257,
+     "p95_ms": 57.257,
+     "p99_ms": null,
+     "max_ms": 57.257,
+     "samples": 1
+    },
+    "to_end": {
+     "median_ms": 8.826,
+     "p95_ms": 8.826,
+     "p99_ms": null,
+     "max_ms": 8.826,
+     "samples": 1
+    },
+    "type": {
+     "median_ms": 8.571,
+     "p95_ms": 9.914,
+     "p99_ms": null,
+     "max_ms": 13.703,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 153.2,
+   "cpu_s": 1.26,
+   "pss_mib_end": 153.2,
+   "pss_mib_start": 124.2,
+   "app": "native",
+   "run": 4,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "longline",
+   "ok": true,
+   "error": null,
+   "total_ms": 1857,
+   "steps": {
+    "open": {
+     "median_ms": 24.968,
+     "p95_ms": 24.968,
+     "p99_ms": null,
+     "max_ms": 24.968,
+     "samples": 1
+    },
+    "to_end": {
+     "median_ms": 15.534,
+     "p95_ms": 15.534,
+     "p99_ms": null,
+     "max_ms": 15.534,
+     "samples": 1
+    },
+    "type": {
+     "median_ms": 14.318,
+     "p95_ms": 15.387,
+     "p99_ms": null,
+     "max_ms": 15.824,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 141.2,
+   "cpu_s": 1.36,
+   "pss_mib_end": 141.2,
+   "pss_mib_start": 125.3,
+   "app": "native",
+   "run": 0,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "longline",
+   "ok": true,
+   "error": null,
+   "total_ms": 1860,
+   "steps": {
+    "open": {
+     "median_ms": 24.511,
+     "p95_ms": 24.511,
+     "p99_ms": null,
+     "max_ms": 24.511,
+     "samples": 1
+    },
+    "to_end": {
+     "median_ms": 14.978,
+     "p95_ms": 14.978,
+     "p99_ms": null,
+     "max_ms": 14.978,
+     "samples": 1
+    },
+    "type": {
+     "median_ms": 14.26,
+     "p95_ms": 15.607,
+     "p99_ms": null,
+     "max_ms": 17.459,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 140.3,
+   "cpu_s": 1.36,
+   "pss_mib_end": 140.3,
+   "pss_mib_start": 124.1,
+   "app": "native",
+   "run": 1,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "longline",
+   "ok": true,
+   "error": null,
+   "total_ms": 1841,
+   "steps": {
+    "open": {
+     "median_ms": 23.94,
+     "p95_ms": 23.94,
+     "p99_ms": null,
+     "max_ms": 23.94,
+     "samples": 1
+    },
+    "to_end": {
+     "median_ms": 14.363,
+     "p95_ms": 14.363,
+     "p99_ms": null,
+     "max_ms": 14.363,
+     "samples": 1
+    },
+    "type": {
+     "median_ms": 14.117,
+     "p95_ms": 15.367,
+     "p99_ms": null,
+     "max_ms": 17.176,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 140.9,
+   "cpu_s": 1.32,
+   "pss_mib_end": 140.8,
+   "pss_mib_start": 124.8,
+   "app": "native",
+   "run": 2,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "longline",
+   "ok": true,
+   "error": null,
+   "total_ms": 1851,
+   "steps": {
+    "open": {
+     "median_ms": 24.262,
+     "p95_ms": 24.262,
+     "p99_ms": null,
+     "max_ms": 24.262,
+     "samples": 1
+    },
+    "to_end": {
+     "median_ms": 14.647,
+     "p95_ms": 14.647,
+     "p99_ms": null,
+     "max_ms": 14.647,
+     "samples": 1
+    },
+    "type": {
+     "median_ms": 14.222,
+     "p95_ms": 15.345,
+     "p99_ms": null,
+     "max_ms": 16.386,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 140.4,
+   "cpu_s": 1.35,
+   "pss_mib_end": 140.4,
+   "pss_mib_start": 124.2,
+   "app": "native",
+   "run": 3,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "longline",
+   "ok": true,
+   "error": null,
+   "total_ms": 1866,
+   "steps": {
+    "open": {
+     "median_ms": 24.676,
+     "p95_ms": 24.676,
+     "p99_ms": null,
+     "max_ms": 24.676,
+     "samples": 1
+    },
+    "to_end": {
+     "median_ms": 15.441,
+     "p95_ms": 15.441,
+     "p99_ms": null,
+     "max_ms": 15.441,
+     "samples": 1
+    },
+    "type": {
+     "median_ms": 14.384,
+     "p95_ms": 16.041,
+     "p99_ms": null,
+     "max_ms": 16.432,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 140.6,
+   "cpu_s": 1.34,
+   "pss_mib_end": 140.6,
+   "pss_mib_start": 124.2,
+   "app": "native",
+   "run": 4,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "split",
+   "ok": true,
+   "error": null,
+   "total_ms": 2335,
+   "steps": {
+    "split": {
+     "median_ms": 9.341,
+     "p95_ms": 9.341,
+     "p99_ms": null,
+     "max_ms": 9.341,
+     "samples": 1
+    },
+    "type_both": {
+     "median_ms": 11.51,
+     "p95_ms": 12.578,
+     "p99_ms": 14.141,
+     "max_ms": 14.732,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 173.9,
+   "cpu_s": 2.99,
+   "pss_mib_end": 170.5,
+   "pss_mib_start": 135.6,
+   "app": "native",
+   "run": 0,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "split",
+   "ok": true,
+   "error": null,
+   "total_ms": 2245,
+   "steps": {
+    "split": {
+     "median_ms": 8.789,
+     "p95_ms": 8.789,
+     "p99_ms": null,
+     "max_ms": 8.789,
+     "samples": 1
+    },
+    "type_both": {
+     "median_ms": 10.677,
+     "p95_ms": 12.102,
+     "p99_ms": 14.228,
+     "max_ms": 14.442,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 174.2,
+   "cpu_s": 2.81,
+   "pss_mib_end": 174.1,
+   "pss_mib_start": 138.3,
+   "app": "native",
+   "run": 1,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "split",
+   "ok": true,
+   "error": null,
+   "total_ms": 2223,
+   "steps": {
+    "split": {
+     "median_ms": 8.431,
+     "p95_ms": 8.431,
+     "p99_ms": null,
+     "max_ms": 8.431,
+     "samples": 1
+    },
+    "type_both": {
+     "median_ms": 10.61,
+     "p95_ms": 11.985,
+     "p99_ms": 12.239,
+     "max_ms": 12.511,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 174.0,
+   "cpu_s": 2.81,
+   "pss_mib_end": 173.9,
+   "pss_mib_start": 135.6,
+   "app": "native",
+   "run": 2,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "split",
+   "ok": true,
+   "error": null,
+   "total_ms": 2187,
+   "steps": {
+    "split": {
+     "median_ms": 9.805,
+     "p95_ms": 9.805,
+     "p99_ms": null,
+     "max_ms": 9.805,
+     "samples": 1
+    },
+    "type_both": {
+     "median_ms": 9.991,
+     "p95_ms": 11.235,
+     "p99_ms": 12.732,
+     "max_ms": 12.877,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 174.3,
+   "cpu_s": 2.73,
+   "pss_mib_end": 174.2,
+   "pss_mib_start": 136.3,
+   "app": "native",
+   "run": 3,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "split",
+   "ok": true,
+   "error": null,
+   "total_ms": 2253,
+   "steps": {
+    "split": {
+     "median_ms": 8.364,
+     "p95_ms": 8.364,
+     "p99_ms": null,
+     "max_ms": 8.364,
+     "samples": 1
+    },
+    "type_both": {
+     "median_ms": 10.776,
+     "p95_ms": 12.107,
+     "p99_ms": 12.958,
+     "max_ms": 13.891,
+     "samples": 100
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 173.9,
+   "cpu_s": 2.84,
+   "pss_mib_end": 170.5,
+   "pss_mib_start": 136.0,
+   "app": "native",
+   "run": 4,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "multiselect",
+   "ok": true,
+   "error": null,
+   "total_ms": 1600,
+   "steps": {
+    "type": {
+     "median_ms": 8.945,
+     "p95_ms": 10.825,
+     "p99_ms": null,
+     "max_ms": 11.633,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 171.9,
+   "cpu_s": 1.35,
+   "pss_mib_end": 171.9,
+   "pss_mib_start": 137.2,
+   "app": "native",
+   "run": 0,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "multiselect",
+   "ok": true,
+   "error": null,
+   "total_ms": 1546,
+   "steps": {
+    "type": {
+     "median_ms": 7.778,
+     "p95_ms": 9.92,
+     "p99_ms": null,
+     "max_ms": 10.765,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 172.0,
+   "cpu_s": 1.28,
+   "pss_mib_end": 172.0,
+   "pss_mib_start": 139.0,
+   "app": "native",
+   "run": 1,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "multiselect",
+   "ok": true,
+   "error": null,
+   "total_ms": 1542,
+   "steps": {
+    "type": {
+     "median_ms": 7.792,
+     "p95_ms": 9.426,
+     "p99_ms": null,
+     "max_ms": 10.559,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 172.1,
+   "cpu_s": 1.25,
+   "pss_mib_end": 172.1,
+   "pss_mib_start": 139.7,
+   "app": "native",
+   "run": 2,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "multiselect",
+   "ok": true,
+   "error": null,
+   "total_ms": 1605,
+   "steps": {
+    "type": {
+     "median_ms": 8.912,
+     "p95_ms": 11.013,
+     "p99_ms": null,
+     "max_ms": 12.749,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 172.5,
+   "cpu_s": 1.39,
+   "pss_mib_end": 172.5,
+   "pss_mib_start": 140.8,
+   "app": "native",
+   "run": 3,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "multiselect",
+   "ok": true,
+   "error": null,
+   "total_ms": 1594,
+   "steps": {
+    "type": {
+     "median_ms": 8.666,
+     "p95_ms": 10.903,
+     "p99_ms": null,
+     "max_ms": 11.13,
+     "samples": 50
+    }
+   },
+   "frame_interval": null,
+   "pss_mib_peak": 172.4,
+   "cpu_s": 1.37,
+   "pss_mib_end": 172.4,
+   "pss_mib_start": 138.8,
+   "app": "native",
+   "run": 4,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "idle",
+   "ok": true,
+   "error": null,
+   "total_ms": 16161,
+   "steps": {
+    "idle_window": {
+     "median_ms": 10008.379,
+     "p95_ms": 10008.379,
+     "p99_ms": null,
+     "max_ms": 10008.379,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 462.856,
+    "p95_ms": 4991.644,
+    "p99_ms": null,
+    "max_ms": 4991.644,
+    "samples": 7
+   },
+   "pss_mib_peak": 132.7,
+   "cpu_s": 0.16,
+   "pss_mib_end": 132.7,
+   "pss_mib_start": 132.7,
+   "app": "native",
+   "run": 0,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "idle",
+   "ok": true,
+   "error": null,
+   "total_ms": 16158,
+   "steps": {
+    "idle_window": {
+     "median_ms": 10008.378,
+     "p95_ms": 10008.378,
+     "p99_ms": null,
+     "max_ms": 10008.378,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 464.735,
+    "p95_ms": 4993.888,
+    "p99_ms": null,
+    "max_ms": 4993.888,
+    "samples": 7
+   },
+   "pss_mib_peak": 132.8,
+   "cpu_s": 0.17,
+   "pss_mib_end": 132.8,
+   "pss_mib_start": 132.7,
+   "app": "native",
+   "run": 1,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "idle",
+   "ok": true,
+   "error": null,
+   "total_ms": 16164,
+   "steps": {
+    "idle_window": {
+     "median_ms": 10008.364,
+     "p95_ms": 10008.364,
+     "p99_ms": null,
+     "max_ms": 10008.364,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 462.234,
+    "p95_ms": 4992.654,
+    "p99_ms": null,
+    "max_ms": 4992.654,
+    "samples": 7
+   },
+   "pss_mib_peak": 133.2,
+   "cpu_s": 0.18,
+   "pss_mib_end": 133.2,
+   "pss_mib_start": 133.1,
+   "app": "native",
+   "run": 2,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "idle",
+   "ok": true,
+   "error": null,
+   "total_ms": 16160,
+   "steps": {
+    "idle_window": {
+     "median_ms": 10008.331,
+     "p95_ms": 10008.331,
+     "p99_ms": null,
+     "max_ms": 10008.331,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 463.982,
+    "p95_ms": 4991.927,
+    "p99_ms": null,
+    "max_ms": 4991.927,
+    "samples": 7
+   },
+   "pss_mib_peak": 132.8,
+   "cpu_s": 0.17,
+   "pss_mib_end": 132.8,
+   "pss_mib_start": 132.8,
+   "app": "native",
+   "run": 3,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "idle",
+   "ok": true,
+   "error": null,
+   "total_ms": 16166,
+   "steps": {
+    "idle_window": {
+     "median_ms": 10009.766,
+     "p95_ms": 10009.766,
+     "p99_ms": null,
+     "max_ms": 10009.766,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 462.487,
+    "p95_ms": 4990.193,
+    "p99_ms": null,
+    "max_ms": 4990.193,
+    "samples": 7
+   },
+   "pss_mib_peak": 132.5,
+   "cpu_s": 0.18,
+   "pss_mib_end": 132.5,
+   "pss_mib_start": 132.5,
+   "app": "native",
+   "run": 4,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "terminal",
+   "ok": true,
+   "error": null,
+   "total_ms": 1327,
+   "steps": {
+    "flood": {
+     "median_ms": 186.309,
+     "p95_ms": 186.309,
+     "p99_ms": null,
+     "max_ms": 186.309,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 9.219,
+    "p95_ms": 15.936,
+    "p99_ms": null,
+    "max_ms": 17.11,
+    "samples": 20
+   },
+   "pss_mib_peak": 146.7,
+   "cpu_s": 0.42,
+   "pss_mib_end": 146.7,
+   "pss_mib_start": 129.1,
+   "app": "native",
+   "run": 0,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "terminal",
+   "ok": true,
+   "error": null,
+   "total_ms": 1333,
+   "steps": {
+    "flood": {
+     "median_ms": 197.523,
+     "p95_ms": 197.523,
+     "p99_ms": null,
+     "max_ms": 197.523,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 9.553,
+    "p95_ms": 15.0,
+    "p99_ms": null,
+    "max_ms": 18.55,
+    "samples": 22
+   },
+   "pss_mib_peak": 146.7,
+   "cpu_s": 0.46,
+   "pss_mib_end": 146.7,
+   "pss_mib_start": 129.1,
+   "app": "native",
+   "run": 1,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "terminal",
+   "ok": true,
+   "error": null,
+   "total_ms": 1365,
+   "steps": {
+    "flood": {
+     "median_ms": 229.274,
+     "p95_ms": 229.274,
+     "p99_ms": null,
+     "max_ms": 229.274,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 9.126,
+    "p95_ms": 13.987,
+    "p99_ms": null,
+    "max_ms": 14.893,
+    "samples": 25
+   },
+   "pss_mib_peak": 146.8,
+   "cpu_s": 0.51,
+   "pss_mib_end": 146.8,
+   "pss_mib_start": 129.2,
+   "app": "native",
+   "run": 2,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "terminal",
+   "ok": true,
+   "error": null,
+   "total_ms": 1311,
+   "steps": {
+    "flood": {
+     "median_ms": 177.733,
+     "p95_ms": 177.733,
+     "p99_ms": null,
+     "max_ms": 177.733,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 7.484,
+    "p95_ms": 11.923,
+    "p99_ms": null,
+    "max_ms": 17.262,
+    "samples": 22
+   },
+   "pss_mib_peak": 147.2,
+   "cpu_s": 0.48,
+   "pss_mib_end": 147.2,
+   "pss_mib_start": 129.6,
+   "app": "native",
+   "run": 3,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "terminal",
+   "ok": true,
+   "error": null,
+   "total_ms": 1316,
+   "steps": {
+    "flood": {
+     "median_ms": 177.356,
+     "p95_ms": 177.356,
+     "p99_ms": null,
+     "max_ms": 177.356,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 8.233,
+    "p95_ms": 12.518,
+    "p99_ms": null,
+    "max_ms": 14.45,
+    "samples": 22
+   },
+   "pss_mib_peak": 146.3,
+   "cpu_s": 0.47,
+   "pss_mib_end": 146.3,
+   "pss_mib_start": 129.0,
+   "app": "native",
+   "run": 4,
+   "timing": "internal",
+   "boundary": "steps inside the app; memory and CPU from /proc"
+  },
+  {
+   "metric": "xready",
+   "first_pixels_ms": 108.5,
+   "text_shown_ms": 317.8,
+   "capture_period_ms": 0.597,
+   "app": "native",
+   "timing": "external",
+   "boundary": "outside the process (X11)"
+  },
+  {
+   "metric": "xlatency",
+   "samples": 0,
+   "timeouts": 5,
+   "capture_period_ms": 0.131,
+   "median_ms": null,
+   "p95_ms": null,
+   "p99_ms": null,
+   "max_ms": null,
+   "raw_ms": [],
+   "app": "native",
+   "timing": "external",
+   "boundary": "outside the process (X11)"
+  }
+ ]
+}

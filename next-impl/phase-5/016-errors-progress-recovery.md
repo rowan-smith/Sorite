@@ -84,3 +84,7 @@ Requested by the owner on 2026-12-11. The rules for every package (unified-ui.md
 ## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
 
 Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12, queue /next-impl/agentic-workbench/). Conversation and agent progress, failure and recovery messages follow the shared feedback patterns (step progress, notification centre).
+
+## Amendment 2026-12-18: defects carried from Phase 3 (P4-001 triage)
+
+The Version Control window's "Refreshing the status…" note moves the change list under the pointer; progress must not shift content.

@@ -23,6 +23,7 @@ use ide_core::text::{EditCommand, Movement, Selection, TextPosition};
 use ide_core::{Ide, IdeOptions, SemanticStatus};
 use serde_json::{Value, json};
 
+mod corpus;
 mod decoration_workload;
 mod extension_baseline;
 mod polyglot;
@@ -40,6 +41,9 @@ struct Options {
     extension_baseline: bool,
     /// The rainbow decoration workload (EM-005B) instead.
     decorations: bool,
+    /// Run the dogfooding corpus workflows on this repository instead
+    /// (P4-001, `corpus.rs`).
+    corpus: Option<corpus::Plan>,
 }
 
 fn parse_options() -> Result<Options, String> {
@@ -51,6 +55,7 @@ fn parse_options() -> Result<Options, String> {
         extensions: None,
         extension_baseline: false,
         decorations: false,
+        corpus: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -80,9 +85,47 @@ fn parse_options() -> Result<Options, String> {
                         .ok_or("--extensions needs a number")?,
                 );
             }
+            "--corpus" => {
+                let root = args.next().ok_or("--corpus needs a repository folder")?;
+                options.corpus = Some(corpus::Plan::new(PathBuf::from(root)));
+            }
+            "--corpus-root" | "--open" | "--search" | "--file-query" | "--symbol"
+            | "--idle-seconds" | "--semantic-limit" => {
+                let value = args.next().ok_or(format!("{arg} needs a value"))?;
+                let plan = options
+                    .corpus
+                    .as_mut()
+                    .ok_or(format!("{arg} comes after --corpus"))?;
+                match arg.as_str() {
+                    "--corpus-root" => plan.extra_roots.push(PathBuf::from(value)),
+                    "--open" => plan.open.push(PathBuf::from(value)),
+                    "--search" => plan.search = Some(value),
+                    "--file-query" => plan.file_query = Some(value),
+                    "--symbol" => plan.symbol = Some(value),
+                    "--idle-seconds" => {
+                        plan.idle = Duration::from_secs(
+                            value.parse().map_err(|_| "--idle-seconds needs a number")?,
+                        );
+                    }
+                    _ => {
+                        plan.semantic_limit = Duration::from_secs(
+                            value
+                                .parse()
+                                .map_err(|_| "--semantic-limit needs a number")?,
+                        );
+                    }
+                }
+            }
+            "--trust" => {
+                options
+                    .corpus
+                    .as_mut()
+                    .ok_or("--trust comes after --corpus")?
+                    .trust = true;
+            }
             "-h" | "--help" => {
                 println!(
-                    "sorite-perf [--iterations N] [--json] [--rust-analyzer] [--polyglot fixtures/polyglot] [--extensions N] [--extension-baseline] [--decorations]"
+                    "sorite-perf [--iterations N] [--json] [--rust-analyzer] [--polyglot fixtures/polyglot] [--extensions N] [--extension-baseline] [--decorations] [--corpus DIR [--corpus-root DIR]... [--open FILE]... [--search TEXT] [--file-query Q] [--symbol NAME] [--idle-seconds N] [--semantic-limit S] [--trust]]"
                 );
                 std::process::exit(0);
             }
@@ -310,6 +353,11 @@ fn main() -> Result<(), String> {
     if options.extension_baseline {
         let (results, memory, notes) = extension_baseline::run(n)?;
         return report(&options, results, memory, notes);
+    }
+    if let Some(plan) = &options.corpus {
+        let config = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let out = corpus::run(plan, config.path())?;
+        return report(&options, out.results, out.memory, out.notes);
     }
     if options.decorations {
         let (results, memory, notes) = decoration_workload::run(n)?;

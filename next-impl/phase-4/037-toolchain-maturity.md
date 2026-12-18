@@ -83,3 +83,7 @@ The proposed `ide-toolchains` crate as delivered; the Development Environment vi
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. **Place: settings pages under Languages and frameworks and Build, execution and deployment (U16).** Health-check findings are notifications with actions.
+
+## Amendment 2026-12-18: P4-001 reconciliation
+
+Defects carried from Phase 3 to triage here: Build and Test pick the first task of a kind (for example CMake's ASan configuration or the npm `test` script) instead of asking or remembering a choice; jdtls 1.64 on JDK 21 writes an incubator warning to stdout, which breaks the LSP header (JDK 25 works), so IDE-service JDK selection or output filtering belongs to the health checks.

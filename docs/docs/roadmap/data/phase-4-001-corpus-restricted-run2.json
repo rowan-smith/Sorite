@@ -1,0 +1,2182 @@
+{
+  "tool": "corpus.py",
+  "trusted": false,
+  "environment": {
+    "machine": "virtual",
+    "os": "Linux-6.18.44-fc-v2836-x86_64-with-glibc2.39",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "cpus": 4,
+    "memory_gib": 15.7,
+    "sorite_commit": "cd1315cc6e9dc5ce9d6accf2631e1e587b38091e",
+    "python": "3.13.18"
+  },
+  "runs": {
+    "sorite": {
+      "entry": {
+        "url": "https://github.com/rowan-smith/sorite",
+        "commit": "b2cf944c2a8f9222fab51e27af05fb42ac0dc802",
+        "size": "large",
+        "ecosystems": [
+          "rust",
+          "typescript",
+          "python"
+        ]
+      },
+      "measure": {
+        "name": "sorite",
+        "commit": "b2cf944c2a8f9222fab51e27af05fb42ac0dc802",
+        "files": 2318,
+        "mib": 36.5,
+        "missing_open_files": []
+      },
+      "report": {
+        "arch": "x86_64",
+        "build": "release",
+        "cpus": 4,
+        "iterations": 20,
+        "memory": [
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 5.21484375
+              }
+            ],
+            "name": "before open",
+            "processes": 1,
+            "pss_mib": 4.1875,
+            "rss_mib": 5.21484375
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 47.15234375
+              }
+            ],
+            "name": "files open",
+            "processes": 1,
+            "pss_mib": 45.505859375,
+            "rss_mib": 47.15234375
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 47.5703125
+              }
+            ],
+            "name": "idle",
+            "processes": 1,
+            "pss_mib": 45.923828125,
+            "rss_mib": 47.5703125
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 47.62109375
+              }
+            ],
+            "name": "closed, 5 s later",
+            "processes": 1,
+            "pss_mib": 45.974609375,
+            "rss_mib": 47.62109375
+          }
+        ],
+        "notes": [
+          "restricted workspace: no language service, build tool or workspace program was started"
+        ],
+        "os": "linux",
+        "results": [
+          {
+            "median_ms": 8.891,
+            "name": "open workspace",
+            "roots": 1,
+            "samples": 1,
+            "trusted": false
+          },
+          {
+            "median_ms": 40.072,
+            "name": "file list",
+            "samples": 1
+          },
+          {
+            "failures": 0,
+            "median_ms": 15.761,
+            "name": "discover projects",
+            "projects": 23,
+            "samples": 1,
+            "tasks": 404,
+            "truncated": true
+          },
+          {
+            "hits": 50,
+            "median_ms": 2.287,
+            "name": "quick open",
+            "query": "session.rs",
+            "samples": 1
+          },
+          {
+            "files_searched": 2318,
+            "hits": 5,
+            "median_ms": 255.513,
+            "name": "text search",
+            "pattern": "fn open_workspace",
+            "samples": 1,
+            "truncated": null
+          },
+          {
+            "file": "crates/ide-core/src/session.rs",
+            "median_ms": 44.899,
+            "name": "open file",
+            "read_ms": 0.815,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "file": "crates/ide-text/src/lib.rs",
+            "median_ms": 0.432,
+            "name": "open file",
+            "read_ms": 0.238,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "file": "apps/desktop-web/src/main.tsx",
+            "median_ms": 20.761,
+            "name": "open file",
+            "read_ms": 0.159,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "cpu_ms": 10.0,
+            "median_ms": 10018.356,
+            "name": "idle",
+            "note": "whole process tree, polled every 100 ms",
+            "samples": 1
+          },
+          {
+            "documents": 3,
+            "median_ms": 0.075,
+            "name": "close documents",
+            "samples": 1
+          }
+        ],
+        "tool": "sorite-perf",
+        "version": "0.1.0"
+      }
+    },
+    "rust-small": {
+      "entry": {
+        "url": "https://github.com/rust-lang/log",
+        "commit": "38d4dd42bac93ebca745e1d5e935205275ae8861",
+        "size": "small",
+        "ecosystems": [
+          "rust"
+        ]
+      },
+      "measure": {
+        "name": "rust-small",
+        "commit": "38d4dd42bac93ebca745e1d5e935205275ae8861",
+        "files": 25,
+        "mib": 0.3,
+        "missing_open_files": []
+      },
+      "report": {
+        "arch": "x86_64",
+        "build": "release",
+        "cpus": 4,
+        "iterations": 20,
+        "memory": [
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 5.32421875
+              }
+            ],
+            "name": "before open",
+            "processes": 1,
+            "pss_mib": 4.3203125,
+            "rss_mib": 5.32421875
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 31.69140625
+              },
+              {
+                "name": "rustc",
+                "rss_mib": 1.5234375
+              }
+            ],
+            "name": "files open",
+            "processes": 2,
+            "pss_mib": 30.8408203125,
+            "rss_mib": 33.21484375
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 32.87890625
+              }
+            ],
+            "name": "idle",
+            "processes": 1,
+            "pss_mib": 31.232421875,
+            "rss_mib": 32.87890625
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 32.9375
+              }
+            ],
+            "name": "closed, 5 s later",
+            "processes": 1,
+            "pss_mib": 31.291015625,
+            "rss_mib": 32.9375
+          }
+        ],
+        "notes": [
+          "restricted workspace: no language service, build tool or workspace program was started"
+        ],
+        "os": "linux",
+        "results": [
+          {
+            "median_ms": 7.225,
+            "name": "open workspace",
+            "roots": 1,
+            "samples": 1,
+            "trusted": false
+          },
+          {
+            "median_ms": 2.547,
+            "name": "file list",
+            "samples": 1
+          },
+          {
+            "failures": 0,
+            "median_ms": 2.274,
+            "name": "discover projects",
+            "projects": 2,
+            "samples": 1,
+            "tasks": 40,
+            "truncated": false
+          },
+          {
+            "hits": 2,
+            "median_ms": 0.023,
+            "name": "quick open",
+            "query": "macros",
+            "samples": 1
+          },
+          {
+            "files_searched": 25,
+            "hits": 30,
+            "median_ms": 4.491,
+            "name": "text search",
+            "pattern": "macro_rules!",
+            "samples": 1,
+            "truncated": null
+          },
+          {
+            "file": "src/lib.rs",
+            "median_ms": 26.401,
+            "name": "open file",
+            "read_ms": 0.312,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "file": "src/macros.rs",
+            "median_ms": 2.87,
+            "name": "open file",
+            "read_ms": 0.118,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "cpu_ms": 0.0,
+            "median_ms": 10019.096,
+            "name": "idle",
+            "note": "whole process tree, polled every 100 ms",
+            "samples": 1
+          },
+          {
+            "documents": 2,
+            "median_ms": 0.049,
+            "name": "close documents",
+            "samples": 1
+          }
+        ],
+        "tool": "sorite-perf",
+        "version": "0.1.0"
+      }
+    },
+    "rust-medium": {
+      "entry": {
+        "url": "https://github.com/BurntSushi/ripgrep",
+        "commit": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+        "size": "medium",
+        "ecosystems": [
+          "rust"
+        ]
+      },
+      "measure": {
+        "name": "rust-medium",
+        "commit": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+        "files": 231,
+        "mib": 3.2,
+        "missing_open_files": []
+      },
+      "report": {
+        "arch": "x86_64",
+        "build": "release",
+        "cpus": 4,
+        "iterations": 20,
+        "memory": [
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 5.34765625
+              }
+            ],
+            "name": "before open",
+            "processes": 1,
+            "pss_mib": 4.34375,
+            "rss_mib": 5.34765625
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 32.0078125
+              }
+            ],
+            "name": "files open",
+            "processes": 1,
+            "pss_mib": 30.361328125,
+            "rss_mib": 32.0078125
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 33.12890625
+              }
+            ],
+            "name": "idle",
+            "processes": 1,
+            "pss_mib": 31.482421875,
+            "rss_mib": 33.12890625
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 33.18359375
+              }
+            ],
+            "name": "closed, 5 s later",
+            "processes": 1,
+            "pss_mib": 31.48046875,
+            "rss_mib": 33.18359375
+          }
+        ],
+        "notes": [
+          "restricted workspace: no language service, build tool or workspace program was started"
+        ],
+        "os": "linux",
+        "results": [
+          {
+            "median_ms": 8.736,
+            "name": "open workspace",
+            "roots": 1,
+            "samples": 1,
+            "trusted": false
+          },
+          {
+            "median_ms": 4.893,
+            "name": "file list",
+            "samples": 1
+          },
+          {
+            "failures": 0,
+            "median_ms": 2.362,
+            "name": "discover projects",
+            "projects": 2,
+            "samples": 1,
+            "tasks": 53,
+            "truncated": false
+          },
+          {
+            "hits": 32,
+            "median_ms": 0.237,
+            "name": "quick open",
+            "query": "searcher",
+            "samples": 1
+          },
+          {
+            "files_searched": 230,
+            "hits": 24,
+            "median_ms": 20.278,
+            "name": "text search",
+            "pattern": "fn search",
+            "samples": 1,
+            "truncated": null
+          },
+          {
+            "file": "crates/core/main.rs",
+            "median_ms": 20.502,
+            "name": "open file",
+            "read_ms": 0.233,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "file": "crates/searcher/src/searcher/mod.rs",
+            "median_ms": 5.162,
+            "name": "open file",
+            "read_ms": 0.241,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "cpu_ms": 20.0,
+            "median_ms": 10022.894,
+            "name": "idle",
+            "note": "whole process tree, polled every 100 ms",
+            "samples": 1
+          },
+          {
+            "documents": 2,
+            "median_ms": 0.047,
+            "name": "close documents",
+            "samples": 1
+          }
+        ],
+        "tool": "sorite-perf",
+        "version": "0.1.0"
+      }
+    },
+    "dotnet-small": {
+      "entry": {
+        "url": "https://github.com/jbogard/MediatR",
+        "commit": "1fad4c7a35c8dd4e733a0f8d43e28eddc1aa5f5b",
+        "size": "small",
+        "ecosystems": [
+          "dotnet"
+        ]
+      },
+      "measure": {
+        "name": "dotnet-small",
+        "commit": "1fad4c7a35c8dd4e733a0f8d43e28eddc1aa5f5b",
+        "files": 224,
+        "mib": 0.6,
+        "missing_open_files": []
+      },
+      "report": {
+        "arch": "x86_64",
+        "build": "release",
+        "cpus": 4,
+        "iterations": 20,
+        "memory": [
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 5.4140625
+              }
+            ],
+            "name": "before open",
+            "processes": 1,
+            "pss_mib": 4.376953125,
+            "rss_mib": 5.4140625
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 34.64453125
+              }
+            ],
+            "name": "files open",
+            "processes": 1,
+            "pss_mib": 32.951171875,
+            "rss_mib": 34.64453125
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 34.64453125
+              }
+            ],
+            "name": "idle",
+            "processes": 1,
+            "pss_mib": 32.998046875,
+            "rss_mib": 34.64453125
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 34.73828125
+              }
+            ],
+            "name": "closed, 5 s later",
+            "processes": 1,
+            "pss_mib": 33.091796875,
+            "rss_mib": 34.73828125
+          }
+        ],
+        "notes": [
+          "restricted workspace: no language service, build tool or workspace program was started"
+        ],
+        "os": "linux",
+        "results": [
+          {
+            "median_ms": 8.874,
+            "name": "open workspace",
+            "roots": 1,
+            "samples": 1,
+            "trusted": false
+          },
+          {
+            "median_ms": 4.684,
+            "name": "file list",
+            "samples": 1
+          },
+          {
+            "failures": 0,
+            "median_ms": 2.323,
+            "name": "discover projects",
+            "projects": 2,
+            "samples": 1,
+            "tasks": 50,
+            "truncated": false
+          },
+          {
+            "hits": 50,
+            "median_ms": 0.211,
+            "name": "quick open",
+            "query": "Mediator",
+            "samples": 1
+          },
+          {
+            "files_searched": 224,
+            "hits": 171,
+            "median_ms": 13.133,
+            "name": "text search",
+            "pattern": "IRequestHandler",
+            "samples": 1,
+            "truncated": null
+          },
+          {
+            "file": "src/MediatR/Mediator.cs",
+            "median_ms": 49.071,
+            "name": "open file",
+            "read_ms": 0.146,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "cpu_ms": 10.0,
+            "median_ms": 10025.706,
+            "name": "idle",
+            "note": "whole process tree, polled every 100 ms",
+            "samples": 1
+          },
+          {
+            "documents": 1,
+            "median_ms": 0.47,
+            "name": "close documents",
+            "samples": 1
+          }
+        ],
+        "tool": "sorite-perf",
+        "version": "0.1.0"
+      }
+    },
+    "dotnet-medium": {
+      "entry": {
+        "url": "https://github.com/JamesNK/Newtonsoft.Json",
+        "commit": "52fa3aef1f2cadcd3a3f874251eddc98d3efbbaa",
+        "size": "medium",
+        "ecosystems": [
+          "dotnet"
+        ]
+      },
+      "measure": {
+        "name": "dotnet-medium",
+        "commit": "52fa3aef1f2cadcd3a3f874251eddc98d3efbbaa",
+        "files": 1176,
+        "mib": 16.0,
+        "missing_open_files": []
+      },
+      "report": {
+        "arch": "x86_64",
+        "build": "release",
+        "cpus": 4,
+        "iterations": 20,
+        "memory": [
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 5.26953125
+              }
+            ],
+            "name": "before open",
+            "processes": 1,
+            "pss_mib": 4.26171875,
+            "rss_mib": 5.26953125
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 38.37109375
+              }
+            ],
+            "name": "files open",
+            "processes": 1,
+            "pss_mib": 36.728515625,
+            "rss_mib": 38.37109375
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 39.5625
+              }
+            ],
+            "name": "idle",
+            "processes": 1,
+            "pss_mib": 37.919921875,
+            "rss_mib": 39.5625
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 39.609375
+              }
+            ],
+            "name": "closed, 5 s later",
+            "processes": 1,
+            "pss_mib": 37.966796875,
+            "rss_mib": 39.609375
+          }
+        ],
+        "notes": [
+          "restricted workspace: no language service, build tool or workspace program was started"
+        ],
+        "os": "linux",
+        "results": [
+          {
+            "median_ms": 8.388,
+            "name": "open workspace",
+            "roots": 1,
+            "samples": 1,
+            "trusted": false
+          },
+          {
+            "median_ms": 8.906,
+            "name": "file list",
+            "samples": 1
+          },
+          {
+            "failures": 0,
+            "median_ms": 2.318,
+            "name": "discover projects",
+            "projects": 1,
+            "samples": 1,
+            "tasks": 14,
+            "truncated": true
+          },
+          {
+            "hits": 50,
+            "median_ms": 1.017,
+            "name": "quick open",
+            "query": "JsonConvert",
+            "samples": 1
+          },
+          {
+            "files_searched": 1176,
+            "hits": 2081,
+            "median_ms": 83.579,
+            "name": "text search",
+            "pattern": "SerializeObject",
+            "samples": 1,
+            "truncated": null
+          },
+          {
+            "file": "Src/Newtonsoft.Json/JsonConvert.cs",
+            "median_ms": 59.35,
+            "name": "open file",
+            "read_ms": 0.436,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "file": "Src/Newtonsoft.Json/Linq/JObject.cs",
+            "median_ms": 5.441,
+            "name": "open file",
+            "read_ms": 0.282,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "cpu_ms": 10.0,
+            "median_ms": 10025.734,
+            "name": "idle",
+            "note": "whole process tree, polled every 100 ms",
+            "samples": 1
+          },
+          {
+            "documents": 2,
+            "median_ms": 0.042,
+            "name": "close documents",
+            "samples": 1
+          }
+        ],
+        "tool": "sorite-perf",
+        "version": "0.1.0"
+      }
+    },
+    "java-small": {
+      "entry": {
+        "url": "https://github.com/google/gson",
+        "commit": "e44a74aa314719656369f5f6773fe0d358f8a8cd",
+        "size": "small",
+        "ecosystems": [
+          "java"
+        ]
+      },
+      "measure": {
+        "name": "java-small",
+        "commit": "e44a74aa314719656369f5f6773fe0d358f8a8cd",
+        "files": 320,
+        "mib": 2.4,
+        "missing_open_files": []
+      },
+      "report": {
+        "arch": "x86_64",
+        "build": "release",
+        "cpus": 4,
+        "iterations": 20,
+        "memory": [
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 5.28125
+              }
+            ],
+            "name": "before open",
+            "processes": 1,
+            "pss_mib": 4.2421875,
+            "rss_mib": 5.28125
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 29.86328125
+              }
+            ],
+            "name": "files open",
+            "processes": 1,
+            "pss_mib": 28.216796875,
+            "rss_mib": 29.86328125
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 29.86328125
+              }
+            ],
+            "name": "idle",
+            "processes": 1,
+            "pss_mib": 28.216796875,
+            "rss_mib": 29.86328125
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 29.91015625
+              }
+            ],
+            "name": "closed, 5 s later",
+            "processes": 1,
+            "pss_mib": 28.263671875,
+            "rss_mib": 29.91015625
+          }
+        ],
+        "notes": [
+          "restricted workspace: no language service, build tool or workspace program was started"
+        ],
+        "os": "linux",
+        "results": [
+          {
+            "median_ms": 7.995,
+            "name": "open workspace",
+            "roots": 1,
+            "samples": 1,
+            "trusted": false
+          },
+          {
+            "median_ms": 10.997,
+            "name": "file list",
+            "samples": 1
+          },
+          {
+            "failures": 0,
+            "median_ms": 14.724,
+            "name": "discover projects",
+            "projects": 1,
+            "samples": 1,
+            "tasks": 14,
+            "truncated": true
+          },
+          {
+            "hits": 50,
+            "median_ms": 0.386,
+            "name": "quick open",
+            "query": "Gson.java",
+            "samples": 1
+          },
+          {
+            "files_searched": 320,
+            "hits": 11,
+            "median_ms": 24.885,
+            "name": "text search",
+            "pattern": "public <T> T fromJson",
+            "samples": 1,
+            "truncated": null
+          },
+          {
+            "file": "gson/src/main/java/com/google/gson/Gson.java",
+            "median_ms": 10.153,
+            "name": "open file",
+            "read_ms": 0.406,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "cpu_ms": 10.0,
+            "median_ms": 10020.837,
+            "name": "idle",
+            "note": "whole process tree, polled every 100 ms",
+            "samples": 1
+          },
+          {
+            "documents": 1,
+            "median_ms": 0.027,
+            "name": "close documents",
+            "samples": 1
+          }
+        ],
+        "tool": "sorite-perf",
+        "version": "0.1.0"
+      }
+    },
+    "java-medium": {
+      "entry": {
+        "url": "https://github.com/apache/commons-lang",
+        "commit": "9845195a6e0ad7e343a1d7ac313eea876750343b",
+        "size": "medium",
+        "ecosystems": [
+          "java"
+        ]
+      },
+      "measure": {
+        "name": "java-medium",
+        "commit": "9845195a6e0ad7e343a1d7ac313eea876750343b",
+        "files": 755,
+        "mib": 10.7,
+        "missing_open_files": []
+      },
+      "report": {
+        "arch": "x86_64",
+        "build": "release",
+        "cpus": 4,
+        "iterations": 20,
+        "memory": [
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 5.42578125
+              }
+            ],
+            "name": "before open",
+            "processes": 1,
+            "pss_mib": 4.40234375,
+            "rss_mib": 5.42578125
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 34.1015625
+              }
+            ],
+            "name": "files open",
+            "processes": 1,
+            "pss_mib": 32.455078125,
+            "rss_mib": 34.1015625
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 36.97265625
+              }
+            ],
+            "name": "idle",
+            "processes": 1,
+            "pss_mib": 35.26953125,
+            "rss_mib": 36.97265625
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 37.01953125
+              }
+            ],
+            "name": "closed, 5 s later",
+            "processes": 1,
+            "pss_mib": 35.31640625,
+            "rss_mib": 37.01953125
+          }
+        ],
+        "notes": [
+          "restricted workspace: no language service, build tool or workspace program was started"
+        ],
+        "os": "linux",
+        "results": [
+          {
+            "median_ms": 8.173,
+            "name": "open workspace",
+            "roots": 1,
+            "samples": 1,
+            "trusted": false
+          },
+          {
+            "median_ms": 9.071,
+            "name": "file list",
+            "samples": 1
+          },
+          {
+            "failures": 0,
+            "median_ms": 29.293,
+            "name": "discover projects",
+            "projects": 1,
+            "samples": 1,
+            "tasks": 3,
+            "truncated": true
+          },
+          {
+            "hits": 28,
+            "median_ms": 0.727,
+            "name": "quick open",
+            "query": "StringUtils",
+            "samples": 1
+          },
+          {
+            "files_searched": 755,
+            "hits": 3,
+            "median_ms": 62.917,
+            "name": "text search",
+            "pattern": "public static boolean isBlank",
+            "samples": 1,
+            "truncated": null
+          },
+          {
+            "file": "src/main/java/org/apache/commons/lang3/StringUtils.java",
+            "median_ms": 21.857,
+            "name": "open file",
+            "read_ms": 1.347,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "cpu_ms": 10.0,
+            "median_ms": 10024.672,
+            "name": "idle",
+            "note": "whole process tree, polled every 100 ms",
+            "samples": 1
+          },
+          {
+            "documents": 1,
+            "median_ms": 0.035,
+            "name": "close documents",
+            "samples": 1
+          }
+        ],
+        "tool": "sorite-perf",
+        "version": "0.1.0"
+      }
+    },
+    "js-small": {
+      "entry": {
+        "url": "https://github.com/sindresorhus/ky",
+        "commit": "1feef4d0774c3704a5bf1e36f3c9f4e10367b72a",
+        "size": "small",
+        "ecosystems": [
+          "typescript"
+        ]
+      },
+      "measure": {
+        "name": "js-small",
+        "commit": "1feef4d0774c3704a5bf1e36f3c9f4e10367b72a",
+        "files": 116,
+        "mib": 1.3,
+        "missing_open_files": []
+      },
+      "report": {
+        "arch": "x86_64",
+        "build": "release",
+        "cpus": 4,
+        "iterations": 20,
+        "memory": [
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 5.2265625
+              }
+            ],
+            "name": "before open",
+            "processes": 1,
+            "pss_mib": 4.134765625,
+            "rss_mib": 5.2265625
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 27.9375
+              }
+            ],
+            "name": "files open",
+            "processes": 1,
+            "pss_mib": 26.234375,
+            "rss_mib": 27.9375
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 27.9375
+              }
+            ],
+            "name": "idle",
+            "processes": 1,
+            "pss_mib": 26.234375,
+            "rss_mib": 27.9375
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 27.984375
+              }
+            ],
+            "name": "closed, 5 s later",
+            "processes": 1,
+            "pss_mib": 26.28125,
+            "rss_mib": 27.984375
+          }
+        ],
+        "notes": [
+          "restricted workspace: no language service, build tool or workspace program was started"
+        ],
+        "os": "linux",
+        "results": [
+          {
+            "median_ms": 7.861,
+            "name": "open workspace",
+            "roots": 1,
+            "samples": 1,
+            "trusted": false
+          },
+          {
+            "median_ms": 2.585,
+            "name": "file list",
+            "samples": 1
+          },
+          {
+            "failures": 0,
+            "median_ms": 2.283,
+            "name": "discover projects",
+            "projects": 1,
+            "samples": 1,
+            "tasks": 7,
+            "truncated": false
+          },
+          {
+            "hits": 3,
+            "median_ms": 0.09,
+            "name": "quick open",
+            "query": "Ky.ts",
+            "samples": 1
+          },
+          {
+            "files_searched": 116,
+            "hits": 149,
+            "median_ms": 21.049,
+            "name": "text search",
+            "pattern": "export",
+            "samples": 1,
+            "truncated": null
+          },
+          {
+            "file": "source/core/Ky.ts",
+            "median_ms": 31.578,
+            "name": "open file",
+            "read_ms": 0.489,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "file": "source/index.ts",
+            "median_ms": 0.849,
+            "name": "open file",
+            "read_ms": 0.157,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "cpu_ms": 20.0,
+            "median_ms": 10022.801,
+            "name": "idle",
+            "note": "whole process tree, polled every 100 ms",
+            "samples": 1
+          },
+          {
+            "documents": 2,
+            "median_ms": 0.042,
+            "name": "close documents",
+            "samples": 1
+          }
+        ],
+        "tool": "sorite-perf",
+        "version": "0.1.0"
+      }
+    },
+    "js-medium": {
+      "entry": {
+        "url": "https://github.com/expressjs/express",
+        "commit": "43fca52d28a422c8be48fd489cbd4f2d6152bab6",
+        "size": "medium",
+        "ecosystems": [
+          "javascript"
+        ]
+      },
+      "measure": {
+        "name": "js-medium",
+        "commit": "43fca52d28a422c8be48fd489cbd4f2d6152bab6",
+        "files": 216,
+        "mib": 0.7,
+        "missing_open_files": []
+      },
+      "report": {
+        "arch": "x86_64",
+        "build": "release",
+        "cpus": 4,
+        "iterations": 20,
+        "memory": [
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 5.27734375
+              }
+            ],
+            "name": "before open",
+            "processes": 1,
+            "pss_mib": 4.123046875,
+            "rss_mib": 5.27734375
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 27.16796875
+              }
+            ],
+            "name": "files open",
+            "processes": 1,
+            "pss_mib": 25.46484375,
+            "rss_mib": 27.16796875
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 27.16796875
+              }
+            ],
+            "name": "idle",
+            "processes": 1,
+            "pss_mib": 25.46484375,
+            "rss_mib": 27.16796875
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 27.21484375
+              }
+            ],
+            "name": "closed, 5 s later",
+            "processes": 1,
+            "pss_mib": 25.51171875,
+            "rss_mib": 27.21484375
+          }
+        ],
+        "notes": [
+          "restricted workspace: no language service, build tool or workspace program was started"
+        ],
+        "os": "linux",
+        "results": [
+          {
+            "median_ms": 9.165,
+            "name": "open workspace",
+            "roots": 1,
+            "samples": 1,
+            "trusted": false
+          },
+          {
+            "median_ms": 6.781,
+            "name": "file list",
+            "samples": 1
+          },
+          {
+            "failures": 0,
+            "median_ms": 2.306,
+            "name": "discover projects",
+            "projects": 1,
+            "samples": 1,
+            "tasks": 7,
+            "truncated": true
+          },
+          {
+            "hits": 12,
+            "median_ms": 0.173,
+            "name": "quick open",
+            "query": "response",
+            "samples": 1
+          },
+          {
+            "files_searched": 216,
+            "hits": 415,
+            "median_ms": 17.012,
+            "name": "text search",
+            "pattern": "res.send",
+            "samples": 1,
+            "truncated": null
+          },
+          {
+            "file": "lib/application.js",
+            "median_ms": 10.751,
+            "name": "open file",
+            "read_ms": 0.222,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "file": "lib/response.js",
+            "median_ms": 3.926,
+            "name": "open file",
+            "read_ms": 0.219,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "cpu_ms": 20.0,
+            "median_ms": 10022.298,
+            "name": "idle",
+            "note": "whole process tree, polled every 100 ms",
+            "samples": 1
+          },
+          {
+            "documents": 2,
+            "median_ms": 0.054,
+            "name": "close documents",
+            "samples": 1
+          }
+        ],
+        "tool": "sorite-perf",
+        "version": "0.1.0"
+      }
+    },
+    "python-small": {
+      "entry": {
+        "url": "https://github.com/psf/requests",
+        "commit": "76dfda3dbbe33933fa68700320ad889a3b97aa6a",
+        "size": "small",
+        "ecosystems": [
+          "python"
+        ]
+      },
+      "measure": {
+        "name": "python-small",
+        "commit": "76dfda3dbbe33933fa68700320ad889a3b97aa6a",
+        "files": 130,
+        "mib": 4.2,
+        "missing_open_files": []
+      },
+      "report": {
+        "arch": "x86_64",
+        "build": "release",
+        "cpus": 4,
+        "iterations": 20,
+        "memory": [
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 5.23046875
+              }
+            ],
+            "name": "before open",
+            "processes": 1,
+            "pss_mib": 4.134765625,
+            "rss_mib": 5.23046875
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 28.33984375
+              }
+            ],
+            "name": "files open",
+            "processes": 1,
+            "pss_mib": 26.63671875,
+            "rss_mib": 28.33984375
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 28.58203125
+              }
+            ],
+            "name": "idle",
+            "processes": 1,
+            "pss_mib": 26.87890625,
+            "rss_mib": 28.58203125
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 28.62890625
+              }
+            ],
+            "name": "closed, 5 s later",
+            "processes": 1,
+            "pss_mib": 26.92578125,
+            "rss_mib": 28.62890625
+          }
+        ],
+        "notes": [
+          "restricted workspace: no language service, build tool or workspace program was started"
+        ],
+        "os": "linux",
+        "results": [
+          {
+            "median_ms": 9.564,
+            "name": "open workspace",
+            "roots": 1,
+            "samples": 1,
+            "trusted": false
+          },
+          {
+            "median_ms": 2.857,
+            "name": "file list",
+            "samples": 1
+          },
+          {
+            "failures": 0,
+            "median_ms": 2.252,
+            "name": "discover projects",
+            "projects": 1,
+            "samples": 1,
+            "tasks": 2,
+            "truncated": false
+          },
+          {
+            "hits": 2,
+            "median_ms": 0.104,
+            "name": "quick open",
+            "query": "sessions",
+            "samples": 1
+          },
+          {
+            "files_searched": 128,
+            "hits": 3,
+            "median_ms": 17.316,
+            "name": "text search",
+            "pattern": "def request",
+            "samples": 1,
+            "truncated": null
+          },
+          {
+            "file": "src/requests/sessions.py",
+            "median_ms": 10.976,
+            "name": "open file",
+            "read_ms": 0.247,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "file": "src/requests/models.py",
+            "median_ms": 6.457,
+            "name": "open file",
+            "read_ms": 0.188,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "cpu_ms": 20.0,
+            "median_ms": 10023.108,
+            "name": "idle",
+            "note": "whole process tree, polled every 100 ms",
+            "samples": 1
+          },
+          {
+            "documents": 2,
+            "median_ms": 0.073,
+            "name": "close documents",
+            "samples": 1
+          }
+        ],
+        "tool": "sorite-perf",
+        "version": "0.1.0"
+      }
+    },
+    "python-medium": {
+      "entry": {
+        "url": "https://github.com/pallets/flask",
+        "commit": "49943b5a94413a530761350f04e896f76e8d620e",
+        "size": "medium",
+        "ecosystems": [
+          "python"
+        ]
+      },
+      "measure": {
+        "name": "python-medium",
+        "commit": "49943b5a94413a530761350f04e896f76e8d620e",
+        "files": 236,
+        "mib": 1.7,
+        "missing_open_files": []
+      },
+      "report": {
+        "arch": "x86_64",
+        "build": "release",
+        "cpus": 4,
+        "iterations": 20,
+        "memory": [
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 5.359375
+              }
+            ],
+            "name": "before open",
+            "processes": 1,
+            "pss_mib": 4.212890625,
+            "rss_mib": 5.359375
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 27.5859375
+              }
+            ],
+            "name": "files open",
+            "processes": 1,
+            "pss_mib": 25.8828125,
+            "rss_mib": 27.5859375
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 27.8203125
+              }
+            ],
+            "name": "idle",
+            "processes": 1,
+            "pss_mib": 26.1171875,
+            "rss_mib": 27.8203125
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 27.8203125
+              }
+            ],
+            "name": "closed, 5 s later",
+            "processes": 1,
+            "pss_mib": 26.1171875,
+            "rss_mib": 27.8203125
+          }
+        ],
+        "notes": [
+          "restricted workspace: no language service, build tool or workspace program was started"
+        ],
+        "os": "linux",
+        "results": [
+          {
+            "median_ms": 8.464,
+            "name": "open workspace",
+            "roots": 1,
+            "samples": 1,
+            "trusted": false
+          },
+          {
+            "median_ms": 4.677,
+            "name": "file list",
+            "samples": 1
+          },
+          {
+            "failures": 0,
+            "median_ms": 2.899,
+            "name": "discover projects",
+            "projects": 4,
+            "samples": 1,
+            "tasks": 7,
+            "truncated": true
+          },
+          {
+            "hits": 11,
+            "median_ms": 0.195,
+            "name": "quick open",
+            "query": "blueprints",
+            "samples": 1
+          },
+          {
+            "files_searched": 236,
+            "hits": 2,
+            "median_ms": 19.203,
+            "name": "text search",
+            "pattern": "def route",
+            "samples": 1,
+            "truncated": null
+          },
+          {
+            "file": "src/flask/app.py",
+            "median_ms": 11.071,
+            "name": "open file",
+            "read_ms": 0.38,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "file": "src/flask/blueprints.py",
+            "median_ms": 0.68,
+            "name": "open file",
+            "read_ms": 0.087,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "cpu_ms": 10.0,
+            "median_ms": 10020.353,
+            "name": "idle",
+            "note": "whole process tree, polled every 100 ms",
+            "samples": 1
+          },
+          {
+            "documents": 2,
+            "median_ms": 0.028,
+            "name": "close documents",
+            "samples": 1
+          }
+        ],
+        "tool": "sorite-perf",
+        "version": "0.1.0"
+      }
+    },
+    "cpp-small": {
+      "entry": {
+        "url": "https://github.com/fmtlib/fmt",
+        "commit": "2fc1b791713ef2f933afae35870577581f3e008d",
+        "size": "small",
+        "ecosystems": [
+          "cpp"
+        ]
+      },
+      "measure": {
+        "name": "cpp-small",
+        "commit": "2fc1b791713ef2f933afae35870577581f3e008d",
+        "files": 148,
+        "mib": 3.1,
+        "missing_open_files": []
+      },
+      "report": {
+        "arch": "x86_64",
+        "build": "release",
+        "cpus": 4,
+        "iterations": 20,
+        "memory": [
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 5.21875
+              }
+            ],
+            "name": "before open",
+            "processes": 1,
+            "pss_mib": 4.072265625,
+            "rss_mib": 5.21875
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 38.0625
+              },
+              {
+                "name": "clang",
+                "rss_mib": 54.3046875
+              }
+            ],
+            "name": "files open",
+            "processes": 2,
+            "pss_mib": 89.1171875,
+            "rss_mib": 92.3671875
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 38.08203125
+              }
+            ],
+            "name": "idle",
+            "processes": 1,
+            "pss_mib": 36.37890625,
+            "rss_mib": 38.08203125
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 38.0859375
+              }
+            ],
+            "name": "closed, 5 s later",
+            "processes": 1,
+            "pss_mib": 36.3828125,
+            "rss_mib": 38.0859375
+          }
+        ],
+        "notes": [
+          "restricted workspace: no language service, build tool or workspace program was started"
+        ],
+        "os": "linux",
+        "results": [
+          {
+            "median_ms": 7.671,
+            "name": "open workspace",
+            "roots": 1,
+            "samples": 1,
+            "trusted": false
+          },
+          {
+            "median_ms": 2.507,
+            "name": "file list",
+            "samples": 1
+          },
+          {
+            "failures": 0,
+            "median_ms": 4.655,
+            "name": "discover projects",
+            "projects": 8,
+            "samples": 1,
+            "tasks": 87,
+            "truncated": true
+          },
+          {
+            "hits": 2,
+            "median_ms": 0.11,
+            "name": "quick open",
+            "query": "format.h",
+            "samples": 1
+          },
+          {
+            "files_searched": 148,
+            "hits": 52,
+            "median_ms": 19.665,
+            "name": "text search",
+            "pattern": "FMT_BEGIN_NAMESPACE",
+            "samples": 1,
+            "truncated": null
+          },
+          {
+            "file": "include/fmt/format.h",
+            "median_ms": 84.73,
+            "name": "open file",
+            "read_ms": 0.744,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "file": "src/format.cc",
+            "median_ms": 0.833,
+            "name": "open file",
+            "read_ms": 0.212,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "cpu_ms": 10.0,
+            "median_ms": 10021.312,
+            "name": "idle",
+            "note": "whole process tree, polled every 100 ms",
+            "samples": 1
+          },
+          {
+            "documents": 2,
+            "median_ms": 0.031,
+            "name": "close documents",
+            "samples": 1
+          }
+        ],
+        "tool": "sorite-perf",
+        "version": "0.1.0"
+      }
+    },
+    "cpp-medium": {
+      "entry": {
+        "url": "https://github.com/nlohmann/json",
+        "commit": "a3e89e57fe312c05589d617e1b03a3c7b1ba7a54",
+        "size": "medium",
+        "ecosystems": [
+          "cpp"
+        ]
+      },
+      "measure": {
+        "name": "cpp-medium",
+        "commit": "a3e89e57fe312c05589d617e1b03a3c7b1ba7a54",
+        "files": 1685,
+        "mib": 22.4,
+        "missing_open_files": []
+      },
+      "report": {
+        "arch": "x86_64",
+        "build": "release",
+        "cpus": 4,
+        "iterations": 20,
+        "memory": [
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 5.09375
+              }
+            ],
+            "name": "before open",
+            "processes": 1,
+            "pss_mib": 3.998046875,
+            "rss_mib": 5.09375
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 40.8671875
+              }
+            ],
+            "name": "files open",
+            "processes": 1,
+            "pss_mib": 39.1640625,
+            "rss_mib": 40.8671875
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 40.8671875
+              }
+            ],
+            "name": "idle",
+            "processes": 1,
+            "pss_mib": 39.1640625,
+            "rss_mib": 40.8671875
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 40.8671875
+              }
+            ],
+            "name": "closed, 5 s later",
+            "processes": 1,
+            "pss_mib": 39.1640625,
+            "rss_mib": 40.8671875
+          }
+        ],
+        "notes": [
+          "restricted workspace: no language service, build tool or workspace program was started"
+        ],
+        "os": "linux",
+        "results": [
+          {
+            "median_ms": 8.978,
+            "name": "open workspace",
+            "roots": 1,
+            "samples": 1,
+            "trusted": false
+          },
+          {
+            "median_ms": 14.914,
+            "name": "file list",
+            "samples": 1
+          },
+          {
+            "failures": 0,
+            "median_ms": 4.785,
+            "name": "discover projects",
+            "projects": 13,
+            "samples": 1,
+            "tasks": 160,
+            "truncated": true
+          },
+          {
+            "hits": 18,
+            "median_ms": 1.453,
+            "name": "quick open",
+            "query": "json.hpp",
+            "samples": 1
+          },
+          {
+            "files_searched": 1402,
+            "hits": 5000,
+            "median_ms": 102.404,
+            "name": "text search",
+            "pattern": "basic_json",
+            "samples": 1,
+            "truncated": "stopped after 5000 matches"
+          },
+          {
+            "file": "include/nlohmann/json.hpp",
+            "median_ms": 75.434,
+            "name": "open file",
+            "read_ms": 1.185,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "cpu_ms": 0.0,
+            "median_ms": 10019.702,
+            "name": "idle",
+            "note": "whole process tree, polled every 100 ms",
+            "samples": 1
+          },
+          {
+            "documents": 1,
+            "median_ms": 0.042,
+            "name": "close documents",
+            "samples": 1
+          }
+        ],
+        "tool": "sorite-perf",
+        "version": "0.1.0"
+      }
+    },
+    "polyglot-monorepo": {
+      "entry": {
+        "url": "https://github.com/apache/arrow",
+        "commit": "06a6ad82caaaeb7a260c544e229485962f6d2f6c",
+        "size": "large",
+        "ecosystems": [
+          "cpp",
+          "python",
+          "java",
+          "javascript",
+          "dotnet",
+          "rust"
+        ]
+      },
+      "measure": {
+        "name": "polyglot-monorepo",
+        "commit": "06a6ad82caaaeb7a260c544e229485962f6d2f6c",
+        "files": 5389,
+        "mib": 63.8,
+        "missing_open_files": []
+      },
+      "report": {
+        "arch": "x86_64",
+        "build": "release",
+        "cpus": 4,
+        "iterations": 20,
+        "memory": [
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 5.20703125
+              }
+            ],
+            "name": "before open",
+            "processes": 1,
+            "pss_mib": 4.154296875,
+            "rss_mib": 5.20703125
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 48.6015625
+              }
+            ],
+            "name": "files open",
+            "processes": 1,
+            "pss_mib": 46.8984375,
+            "rss_mib": 48.6015625
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 58.390625
+              }
+            ],
+            "name": "idle",
+            "processes": 1,
+            "pss_mib": 56.6875,
+            "rss_mib": 58.390625
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 58.4375
+              }
+            ],
+            "name": "closed, 5 s later",
+            "processes": 1,
+            "pss_mib": 56.734375,
+            "rss_mib": 58.4375
+          }
+        ],
+        "notes": [
+          "restricted workspace: no language service, build tool or workspace program was started"
+        ],
+        "os": "linux",
+        "results": [
+          {
+            "median_ms": 9.171,
+            "name": "open workspace",
+            "roots": 1,
+            "samples": 1,
+            "trusted": false
+          },
+          {
+            "median_ms": 57.056,
+            "name": "file list",
+            "samples": 1
+          },
+          {
+            "failures": 0,
+            "median_ms": 17.77,
+            "name": "discover projects",
+            "projects": 20,
+            "samples": 1,
+            "tasks": 254,
+            "truncated": true
+          },
+          {
+            "hits": 8,
+            "median_ms": 5.445,
+            "name": "quick open",
+            "query": "array_base",
+            "samples": 1
+          },
+          {
+            "files_searched": 2650,
+            "hits": 5000,
+            "median_ms": 241.133,
+            "name": "text search",
+            "pattern": "RecordBatch",
+            "samples": 1,
+            "truncated": "stopped after 5000 matches"
+          },
+          {
+            "file": "cpp/src/arrow/array/array_base.h",
+            "median_ms": 41.885,
+            "name": "open file",
+            "read_ms": 0.368,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "file": "python/pyarrow/__init__.py",
+            "median_ms": 11.87,
+            "name": "open file",
+            "read_ms": 0.52,
+            "samples": 1,
+            "syntax_ready": true
+          },
+          {
+            "cpu_ms": 170.0,
+            "median_ms": 10034.614,
+            "name": "idle",
+            "note": "whole process tree, polled every 100 ms",
+            "samples": 1
+          },
+          {
+            "documents": 2,
+            "median_ms": 0.06,
+            "name": "close documents",
+            "samples": 1
+          }
+        ],
+        "tool": "sorite-perf",
+        "version": "0.1.0"
+      }
+    },
+    "set:multi-root": {
+      "roots": [
+        "rust-medium",
+        "python-medium",
+        "java-small"
+      ],
+      "report": {
+        "arch": "x86_64",
+        "build": "release",
+        "cpus": 4,
+        "iterations": 20,
+        "memory": [
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 5.39453125
+              }
+            ],
+            "name": "before open",
+            "processes": 1,
+            "pss_mib": 4.373046875,
+            "rss_mib": 5.39453125
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 30.5859375
+              },
+              {
+                "name": "rustc",
+                "rss_mib": 1.67578125
+              }
+            ],
+            "name": "files open",
+            "processes": 2,
+            "pss_mib": 29.8720703125,
+            "rss_mib": 32.26171875
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 32.82421875
+              }
+            ],
+            "name": "idle",
+            "processes": 1,
+            "pss_mib": 31.12109375,
+            "rss_mib": 32.82421875
+          },
+          {
+            "by_process": [
+              {
+                "name": "sorite-perf",
+                "rss_mib": 32.82421875
+              }
+            ],
+            "name": "closed, 5 s later",
+            "processes": 1,
+            "pss_mib": 31.12109375,
+            "rss_mib": 32.82421875
+          }
+        ],
+        "notes": [
+          "restricted workspace: no language service, build tool or workspace program was started"
+        ],
+        "os": "linux",
+        "results": [
+          {
+            "median_ms": 12.764,
+            "name": "open workspace",
+            "roots": 3,
+            "samples": 1,
+            "trusted": false
+          },
+          {
+            "median_ms": 12.609,
+            "name": "file list",
+            "samples": 1
+          },
+          {
+            "failures": 0,
+            "median_ms": 11.318,
+            "name": "discover projects",
+            "projects": 7,
+            "samples": 1,
+            "tasks": 74,
+            "truncated": true
+          },
+          {
+            "files_searched": 786,
+            "hits": 37,
+            "median_ms": 53.717,
+            "name": "text search",
+            "pattern": "TODO",
+            "samples": 1,
+            "truncated": null
+          },
+          {
+            "cpu_ms": 0.0,
+            "median_ms": 10023.775,
+            "name": "idle",
+            "note": "whole process tree, polled every 100 ms",
+            "samples": 1
+          },
+          {
+            "documents": 0,
+            "median_ms": 0.0,
+            "name": "close documents",
+            "samples": 1
+          }
+        ],
+        "tool": "sorite-perf",
+        "version": "0.1.0"
+      }
+    }
+  }
+}

@@ -108,3 +108,7 @@ The native workbench refuses third-party extension web panels on Windows and mac
 ## Amendment 2026-12-11: extension management
 
 Approved by the owner on 2026-12-11 (/docs/docs/roadmap/extension-management.md; ADR 0072). The evaluation adds these criteria for each candidate: real unload of an extension's code and memory on disable; per-extension memory and CPU accounting the manager can show without estimation; cancellation of in-flight host calls with activation generations, so late results are dropped; bounded, idempotent deactivation under rapid enable and disable cycles. The decision this package prepares is what unblocks EM Stage D (EM-017, EM-018). Approval of the extension management plan does not select or require any runtime.
+
+## Amendment 2026-12-18: P4-001 reconciliation
+
+Carried: extension web-panel containment on Windows and macOS (PV-13); third-party panels stay refused there until a reviewed containment exists (ADR 0084 amendment).

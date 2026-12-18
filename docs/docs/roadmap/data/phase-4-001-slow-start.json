@@ -1,0 +1,189 @@
+{
+ "tool": "tools/native-frontend/slow_start.py perf",
+ "fixture": "slow_start.py make: 24 files of 8 MiB reopened by restoreSession",
+ "machine": "virtual",
+ "cold": [
+  {
+   "metric": "startup",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "first_ui_built_ms": 171.9,
+   "first_frame_presented_ms": 536.2,
+   "first_visible_frame_ms": 237.5,
+   "usable_ms": 535.2,
+   "splash_shown": true,
+   "stages_ms": {
+    "Session": 120.3,
+    "Project": 122.6,
+    "Tabs": 535.2,
+    "FirstFrame": 237.5,
+    "Interactive": 535.2
+   },
+   "rss_kib": 455456,
+   "pss_kib": 427095
+  },
+  {
+   "metric": "startup",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "first_ui_built_ms": 141.2,
+   "first_frame_presented_ms": 459.0,
+   "first_visible_frame_ms": 205.1,
+   "usable_ms": 458.1,
+   "splash_shown": true,
+   "stages_ms": {
+    "Session": 107.7,
+    "Project": 109.4,
+    "Tabs": 458.1,
+    "FirstFrame": 205.1,
+    "Interactive": 458.1
+   },
+   "rss_kib": 452820,
+   "pss_kib": 424457
+  },
+  {
+   "metric": "startup",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "first_ui_built_ms": 141.9,
+   "first_frame_presented_ms": 457.2,
+   "first_visible_frame_ms": 201.6,
+   "usable_ms": 456.3,
+   "splash_shown": true,
+   "stages_ms": {
+    "Session": 106.9,
+    "Project": 108.7,
+    "Tabs": 456.3,
+    "FirstFrame": 201.6,
+    "Interactive": 456.3
+   },
+   "rss_kib": 458980,
+   "pss_kib": 430566
+  },
+  {
+   "metric": "startup",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "first_ui_built_ms": 144.5,
+   "first_frame_presented_ms": 458.9,
+   "first_visible_frame_ms": 193.6,
+   "usable_ms": 458.1,
+   "splash_shown": true,
+   "stages_ms": {
+    "Session": 105.2,
+    "Project": 107.1,
+    "Tabs": 458.1,
+    "FirstFrame": 193.6,
+    "Interactive": 458.1
+   },
+   "rss_kib": 451348,
+   "pss_kib": 422914
+  },
+  {
+   "metric": "startup",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "first_ui_built_ms": 152.0,
+   "first_frame_presented_ms": 466.7,
+   "first_visible_frame_ms": 204.2,
+   "usable_ms": 465.7,
+   "splash_shown": true,
+   "stages_ms": {
+    "Session": 113.9,
+    "Project": 115.6,
+    "Tabs": 465.7,
+    "FirstFrame": 204.2,
+    "Interactive": 465.7
+   },
+   "rss_kib": 437352,
+   "pss_kib": 411769
+  }
+ ],
+ "warm": [
+  {
+   "metric": "startup",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "first_ui_built_ms": 64.5,
+   "first_frame_presented_ms": 350.9,
+   "first_visible_frame_ms": 105.7,
+   "usable_ms": 350.0,
+   "splash_shown": true,
+   "stages_ms": {
+    "Session": 49.2,
+    "Project": 50.1,
+    "Tabs": 350.0,
+    "FirstFrame": 105.7,
+    "Interactive": 350.0
+   },
+   "rss_kib": 434104,
+   "pss_kib": 409425
+  },
+  {
+   "metric": "startup",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "first_ui_built_ms": 79.0,
+   "first_frame_presented_ms": 360.6,
+   "first_visible_frame_ms": 118.6,
+   "usable_ms": 359.7,
+   "splash_shown": true,
+   "stages_ms": {
+    "Session": 63.4,
+    "Project": 65.4,
+    "Tabs": 359.7,
+    "FirstFrame": 118.6,
+    "Interactive": 359.7
+   },
+   "rss_kib": 433972,
+   "pss_kib": 409346
+  },
+  {
+   "metric": "startup",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "first_ui_built_ms": 75.1,
+   "first_frame_presented_ms": 340.8,
+   "first_visible_frame_ms": 117.6,
+   "usable_ms": 339.9,
+   "splash_shown": true,
+   "stages_ms": {
+    "Session": 60.2,
+    "Project": 62.5,
+    "Tabs": 339.9,
+    "FirstFrame": 117.6,
+    "Interactive": 339.9
+   },
+   "rss_kib": 463148,
+   "pss_kib": 434683
+  },
+  {
+   "metric": "startup",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "first_ui_built_ms": 76.0,
+   "first_frame_presented_ms": 337.9,
+   "first_visible_frame_ms": 111.6,
+   "usable_ms": 337.1,
+   "splash_shown": true,
+   "stages_ms": {
+    "Session": 61.7,
+    "Project": 62.7,
+    "Tabs": 337.1,
+    "FirstFrame": 111.6,
+    "Interactive": 337.1
+   },
+   "rss_kib": 433940,
+   "pss_kib": 409292
+  },
+  {
+   "metric": "startup",
+   "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+   "first_ui_built_ms": 72.8,
+   "first_frame_presented_ms": 353.0,
+   "first_visible_frame_ms": 110.6,
+   "usable_ms": 352.2,
+   "splash_shown": true,
+   "stages_ms": {
+    "Session": 59.0,
+    "Project": 59.9,
+    "Tabs": 352.2,
+    "FirstFrame": 110.6,
+    "Interactive": 352.2
+   },
+   "rss_kib": 433868,
+   "pss_kib": 409227
+  }
+ ]
+}

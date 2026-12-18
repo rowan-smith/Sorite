@@ -79,3 +79,7 @@ dev-build workflow; third-party notices; Phase 3 038 packaging plan.
 ## Amendment 2026-12-10: platform foundations
 
 Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). Extension identity, signing, updates, revocation and any registry are deferred by the owner and need separate approval; this package may assess them and must not build or commit to them.
+
+## Amendment 2026-12-18: defects carried from Phase 3 (P4-001 triage)
+
+On Linux without `libxkbcommon-x11`, the native build prints a raw panic before its own message; packaging declares the dependency and the app reports it cleanly.

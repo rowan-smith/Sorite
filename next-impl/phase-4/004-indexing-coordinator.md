@@ -95,3 +95,7 @@ ide-core background.rs, watch.rs, exclusions.rs, roots.rs; revision and generati
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. **Place: indexing and analysis state in the status bar (U17); Power Save Mode in the application menu (U5).** The status item shows what the coordinator is actually doing and nothing when idle. Power Save Mode becomes real here: it pauses background indexing and analysis through the coordinator, is a registered toggle, and the status bar shows it while active. Long indexing reports progress through the notification service without transient interruptions.
+
+## Amendment 2026-12-18: P4-001 reconciliation
+
+Phase 3 provides the bounded background pool and scan limits (`ide-core` `background.rs`), the watcher with overflow handling (003) and per-service idle unloading (030). The P4-001 baseline found 160 ms of idle CPU per 10 s on the polyglot corpus entry (Apache Arrow) in a restricted session; find its cause here, since the coordinator must add no idle cost.

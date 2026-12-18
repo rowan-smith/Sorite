@@ -83,3 +83,7 @@ Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; s
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11. The rules for every package (unified-ui.md#rules) apply. Phase 5 is now the **polish phase** of the unified UI. The reference is /docs/docs/roadmap/unified-ui.md and the prototype, which replace the Architect values in this file (colours, sizes, rail contents, settings grouping); the frontend is the native workbench (ADR 0044), so WebView-specific wording here (React, CSS, Vitest, bundle size) reads as its native equivalent. Start from the inventory in unified-ui-validation.md: verify what earlier packages delivered, finish what is missing, polish, and never rebuild a complete area; if nothing remains, record the evidence and close. Delivered earlier: shared context menus, the command registry path and configurable shortcuts (UI-003, UI-005, NF-023). Remaining here: completeness review of menus and shortcuts across all views and the keymap page.
+
+## Amendment 2026-12-18: defects carried from Phase 3 (P4-001 triage)
+
+On macOS, ⌘⇥ for Next Editor collides with the system app switcher ([limitations](/docs/docs/roadmap/limitations.md#found-while-documenting-2026-12-17)).

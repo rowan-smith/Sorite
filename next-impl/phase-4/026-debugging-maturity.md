@@ -128,3 +128,7 @@ Source: [Independent acceptance review](../../docs/docs/roadmap/phase-3-independ
 - **Investigate:** a newer upstream java-debug release with the token handshake; a reviewed, pinned source build (recorded provenance, loopback binding, the token handshake); or an alternative adapter whose containment is verified.
 - **Do not weaken:** network isolation (loopback only), adapter authentication, or any other debugger security requirement of ADR 0066 and its amendments. An adapter that cannot meet them stays refused.
 - **Acceptance:** a real Java session (Maven and Gradle projects) stops at a breakpoint, inspects locals, steps and ends, with no process left; stepped Java prediction is compared with the real steps, as Phase 3 020 does for the other ecosystems; both run in the real-toolchains CI with the adapter required.
+
+## Amendment 2026-12-18: P4-001 reconciliation
+
+Carried from Phase 3: real Java debugging and stepped Java prediction. java-debug listens on every interface and Sorite refuses it (loopback-only binding, ADR 0066); a loopback-bound launch is required before it can be enabled. Phase 3 019 already delivers logpoints, conditional, function and data breakpoints, attach and concurrent sessions.

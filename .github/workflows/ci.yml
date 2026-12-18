@@ -26,6 +26,10 @@ on:
         description: Also build experimental, unsigned WebView and native archives for Linux, Windows and macOS
         type: boolean
         default: false
+      corpus:
+        description: Also run the dogfooding corpus (restricted) on Linux, macOS and Windows (advisory)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -830,6 +834,46 @@ jobs:
           save-if: false
       - name: .NET vertical slice against the pinned SDK and csharp-ls
         run: cargo test --locked -p ide-core --test dotnet_real -- --ignored
+
+  corpus:
+    # Manual only (input corpus), never part of CI result: the dogfooding
+    # corpus (P4-001, docs/docs/development/dogfooding.md). Restricted:
+    # corpus repositories are untrusted, so no language server, build tool
+    # or workspace program starts. Figures are advisory evidence.
+    name: Dogfooding corpus (${{ matrix.os }}, manual)
+    if: github.event_name == 'workflow_dispatch' && inputs.corpus
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: corpus
+          cache-on-failure: true
+      - name: Build sorite-perf
+        run: cargo build --locked --release -p sorite-perf
+      - name: Fetch the CI tier of the corpus
+        shell: bash
+        run: python tools/perf/corpus.py fetch --allow-network --cache "$RUNNER_TEMP/corpus"
+      - name: Run the corpus (restricted)
+        shell: bash
+        run: |
+          perf=target/release/sorite-perf
+          [ "$RUNNER_OS" = Windows ] && perf=target/release/sorite-perf.exe
+          python tools/perf/corpus.py run --perf "$perf" --machine ci-runner --cache "$RUNNER_TEMP/corpus" --out corpus-${{ matrix.os }}.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: corpus-${{ matrix.os }}
+          path: corpus-${{ matrix.os }}.json
+          retention-days: 30
 
   real-tools-other-os:
     # Manual only (input real_tools_other_os), never part of CI result: a

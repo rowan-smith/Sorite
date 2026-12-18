@@ -86,3 +86,7 @@ ide-languages provider contracts (provider/mod.rs), lsp client and capabilities,
 ## Amendment 2026-12-11: appearance and icon packs
 
 Requested by the owner on 2026-12-11; ADR 0065 accepted with conditions the same day (/docs/docs/adr/0065-appearance-packs-and-semantic-icons.md). Specification /docs/docs/architecture/appearance-packs.md; order of work /docs/docs/roadmap/appearance-packs.md#4-order-of-work-in-the-queues. Symbol facts publish `symbol.*` and modifier keys through the appearance classification contract (NF-R11), as registry minor versions where new kinds are needed.
+
+## Amendment 2026-12-18: P4-001 reconciliation
+
+Phase 3 012 already ties every language-server result to a document revision and drops stale ones (ADR 0041); this package adds the authority, provenance, confidence and freshness contract on top and migrates those results to it. The owner's 2026-12-18 brief makes the contract mandatory for every consumer (predictive debugging, change impact, architecture intelligence, refactoring, inspections, agentic AI) and requires the intelligence states ready, partial, stale and unavailable.
