@@ -965,6 +965,7 @@ impl Ide {
         next.save(&self.config_paths().settings())
             .map_err(|e| SettingsError::Persist(e.to_string()))?;
         self.settings = next;
+        self.ai_workbench_sync();
         Ok(())
     }
 }

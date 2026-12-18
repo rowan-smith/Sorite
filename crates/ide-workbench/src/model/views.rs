@@ -110,8 +110,13 @@ pub fn contributed_views(registry: &PresentationRegistry) -> Vec<ViewDef> {
         .iter()
         .filter(|v| VIEWS.iter().all(|b| b.id != v.id))
         .filter_map(|v| {
-            let ViewContent::Declarative { model, .. } = &v.content else {
-                return None;
+            // A built-in view outside [`VIEWS`] is a first-party
+            // contribution (the AI workbench's, AW-004): the window draws
+            // it with a renderer chosen by its id, or says it cannot.
+            let declarative = match &v.content {
+                ViewContent::Declarative { model, .. } => Some(*model),
+                ViewContent::BuiltIn if v.origin == ide_core::contracts::Origin::BuiltIn => None,
+                _ => return None,
             };
             Some(ViewDef {
                 id: intern(&v.id)?,
@@ -122,7 +127,7 @@ pub fn contributed_views(registry: &PresentationRegistry) -> Vec<ViewDef> {
                     ide_core::presentation::Dock::Bottom => Dock::Bottom,
                 },
                 bar: false,
-                declarative: Some(*model),
+                declarative,
             })
         })
         .collect()

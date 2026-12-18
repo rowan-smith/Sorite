@@ -183,3 +183,56 @@ Nothing new runs while unused: badges are asked only for views on a bar and only
 - The WebView workbench does not show subject menus (frozen).
 - A finished session's card keeps its outcome and first failure, not the step list.
 - Inventory listing for `test.run` and `test.debug` shares titles with `run.run` and `run.debug` in the command reference; the menus differ.
+
+## AW-004: Sorite AI contributions and lazy activation {#aw-004}
+
+Date 2026-12-18. ADR 0082; [agentic workbench spec](../architecture/platform/agentic-workbench.md) sections 7.1 and lazy activation.
+
+### What changed
+
+| Part | Change |
+|---|---|
+| Core | `ide_core::ai_workbench`: the Sessions view (`sorite.ai.sessions`, left), Agents view (`sorite.ai.agents`, right), conversation tab type (`sorite.ai.conversation`, built-in content, at most 32 a window, restored lazily), activity status item (`sorite.ai.activity`, opens Agents), settings section `sorite.ai` and the commands `sorite.ai.newConversation`, `sorite.ai.showSessions`, `sorite.ai.showAgents`. Registered with the ids `sorite.ai` keeps at EM-011, by `Ide::ai_workbench_sync` from every path that changes the AI switch (start, `set_ai_enabled`, the AI settings writer, the settings catalogue's generic writer); removed again when AI is turned off (`unregister_first_party_presentation`, new `PresentationRegistry::remove_first_party`). The safety indicator stays reserved core chrome |
+| Lazy activation | `Ide::activate_ai_workbench(cause)`: refused while AI is off, once only, records its cause (command, view or conversation tab) and duration, marks the AI invalidation; forgotten when AI is turned off. AW-005 opens the conversation store here |
+| Window | `model::views::contributed_views` admits first-party built-in views; the native window draws the two views with renderers chosen by id (`ai_workbench_ui.rs`) and carries out the three commands. Drawing a view or running a command activates; a layout that only remembers a view does not, because a hidden view is never drawn. Until AW-007 and AW-009 the views say what they will list and point to the AI window; **New Conversation** opens the AI window until the conversation tab (AW-008) |
+| Docs | [AI guide](../guides/ai.md#sessions-and-agents-in-progress). No new settings, so the generated settings reference is unchanged |
+
+The legacy `ai.*` built-in commands (chat, agent, inline) stay core commands until EM-011 packages `sorite.ai`; they are unchanged here.
+
+### Tests
+
+| Requirement | Test |
+|---|---|
+| AI off: presentation registry and command list identical to a build without AI configured | `ide-core/tests/ai_workbench.rs::with_ai_off_nothing_is_registered_and_the_registries_match_a_build_without_ai` |
+| AI on registers every entry and only those; AI off restores the baseline; repeated syncs change nothing | `…::turning_ai_on_registers_the_contributions_and_turning_it_off_removes_them` |
+| Start does not activate; first use activates once; refused and forgotten while off | `…::the_workbench_activates_on_first_use_only_and_never_with_ai_off` |
+| Window: views offered only with AI on; registering does not activate; a command shows Sessions and activates; AI off closes it; nothing contacted | `apps/desktop ui_tests::the_ai_workbench_is_offered_only_with_ai_on_and_activates_on_first_use` (kittest) |
+
+### Checks
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo clippy -p ide-core --features testing --all-targets -- -D warnings` | Clean |
+| `cargo test -p ide-core --features testing --no-fail-fast` | All passed, no failures |
+| `cargo test -p ide-workbench` | 311 passed |
+| `xvfb-run -a cargo test -p sorite-desktop --bin sorite` | 241 passed, 8 ignored |
+| `python3 tools/ci/selection.py check-tiers`; `python3 tools/ci/legacy_branding.py`; docs build | Success |
+
+### Platforms
+
+| Platform | Evidence |
+|---|---|
+| Linux x86_64 (X11 via Xvfb) | Local VM, tests above |
+| Windows x64, macOS arm64 | CI push run (fast tier); no manual run |
+| Wayland, physical machines | Not exercised; deferred to FINAL-000 (ADR 0098) |
+
+### Performance
+
+Activation is bookkeeping only until AW-005: 96 ns in the core test on the local VM (debug build, advisory, no gate). With AI off nothing is registered, and no thread, timer or file is created by this package; with AI on, registration is metadata only and nothing runs until first use.
+
+### Limits
+
+- A restored layout in which Sessions or Agents is visible activates the workbench when that view is first drawn, because it is then shown; only hidden restored views stay inert. Restoration tokens for conversation tabs come with P4-010 and AW-008.
+- The views and the conversation tab have placeholder content until AW-007, AW-008 and AW-009.
+- No screenshots yet: the views have no content worth a picture; AW-007 and AW-009 add them.
+- The status item has no count yet (AW-006 supplies the bounded run set).

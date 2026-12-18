@@ -18,7 +18,6 @@ Plan: /docs/docs/roadmap/agentic-workbench.md. Specification: /docs/docs/archite
 Stage A — generic workbench mechanisms (no AI)
 
 Stage B — conversations, runs and views
-- 004 Sorite AI contributions and lazy activation (before EM-011)
 - 005 Conversation store subsystem
 - 006 Bounded run set and lifecycle ownership
 - 007 Sessions tool window

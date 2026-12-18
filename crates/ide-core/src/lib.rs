@@ -19,6 +19,7 @@ mod ai_host;
 pub mod ai_links;
 pub mod ai_session;
 pub mod ai_tools;
+pub mod ai_workbench;
 pub mod appearance;
 mod artifact_listings;
 pub mod artifacts;

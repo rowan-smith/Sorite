@@ -38,6 +38,10 @@ use ide_workbench::model::icons::Icon;
 /// NF-023, Markdown preview NF-021) and are not offered until then.
 pub(super) const NATIVE_VIEWS: &[&str] = &[
     "explorer",
+    // The AI workbench's (AW-004): registered by the core only while AI
+    // is on, so offered only then.
+    ide_core::ai_workbench::SESSIONS_VIEW,
+    ide_core::ai_workbench::AGENTS_VIEW,
     "history",
     "search",
     "vcs",
@@ -615,6 +619,9 @@ impl SoriteApp {
             "outline" => self.structure_view(ui),
             "extensions" => self.extensions_view(ui),
             "vcs" => self.vcs_view(ui),
+            ide_core::ai_workbench::SESSIONS_VIEW | ide_core::ai_workbench::AGENTS_VIEW => {
+                self.ai_workbench_view(ui, id);
+            }
             _ if views::view_def(id).is_some_and(|v| v.declarative.is_some()) => {
                 self.contributed_view(ui, id);
             }

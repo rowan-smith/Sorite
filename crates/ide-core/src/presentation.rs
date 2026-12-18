@@ -426,7 +426,7 @@ pub enum Presentation {
 }
 
 impl Presentation {
-    fn id(&self) -> &str {
+    pub fn id(&self) -> &str {
         match self {
             Presentation::View(v) => &v.id,
             Presentation::TabType(t) => &t.id,
@@ -781,6 +781,23 @@ impl PresentationRegistry {
         if let Some(owner) = self.owners.remove(id) {
             self.retired.insert(id.to_owned(), owner);
         }
+        self.drop_entry(id);
+        Ok(())
+    }
+
+    /// Remove a first-party entry a core feature registers only while it
+    /// is on (the AI workbench, AW-004). Built-in entries of the table
+    /// are never passed here.
+    pub(crate) fn remove_first_party(&mut self, id: &str) -> bool {
+        if self.owners.get(id) != Some(&Origin::BuiltIn) {
+            return false;
+        }
+        self.owners.remove(id);
+        self.drop_entry(id);
+        true
+    }
+
+    fn drop_entry(&mut self, id: &str) {
         self.views.retain(|v| v.id != id);
         self.tab_types.retain(|t| t.id != id);
         self.status.retain(|s| s.id != id);
@@ -789,7 +806,6 @@ impl PresentationRegistry {
         for activity in &mut self.activities {
             activity.views.retain(|v| v != id);
         }
-        Ok(())
     }
 }
 
@@ -1259,6 +1275,17 @@ impl Ide {
         });
         self.mark(crate::invalidations::Invalidation::Presentation);
         Ok(())
+    }
+
+    /// Remove a first-party entry a core feature registered while it was
+    /// on. Marks as [`Ide::unregister_presentation`] does.
+    pub(crate) fn unregister_first_party_presentation(&mut self, id: &str) {
+        if self.presentation.remove_first_party(id) {
+            self.mark(crate::invalidations::Invalidation::Registry {
+                registry: crate::invalidations::RegistryKind::Presentation,
+            });
+            self.mark(crate::invalidations::Invalidation::Presentation);
+        }
     }
 
     /// Remove everything `origin` registered (its extension was disabled,

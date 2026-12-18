@@ -1000,6 +1000,7 @@ impl SoriteApp {
             || self.run_hosting_command(id)
             || self.run_documentation_command(id, ctx)
             || self.run_frontend_command(id, ctx)
+            || self.run_ai_workbench_command(id)
         {
             return;
         }
@@ -4018,6 +4019,8 @@ mod tests {
 
 #[path = "ai_ui.rs"]
 mod ai_ui;
+#[path = "ai_workbench_ui.rs"]
+mod ai_workbench_ui;
 
 #[path = "shell_ui.rs"]
 mod shell_ui;

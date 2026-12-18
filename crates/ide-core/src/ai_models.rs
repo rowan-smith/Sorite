@@ -111,6 +111,7 @@ impl Ide {
         self.mark(Invalidation::Settings {
             keys: vec!["ai".into()],
         });
+        self.ai_workbench_sync();
         Ok(())
     }
 }

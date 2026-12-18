@@ -45,6 +45,14 @@ Every approval is a fixed dialog of Sorite's own, never text from the provider: 
 
 A proposal opens in a review dialog: each file and each edit has its own checkbox on the left, and the proposed text is on the right, with added and removed lines marked. **Apply selected** applies only what is checked, as one step you can undo.
 
+## Sessions and Agents (in progress)
+
+While AI is on, the workbench also has a **Sessions** tool window (left) and an **Agents** tool window (right), with the commands **AI: Show Sessions**, **AI: Show Agents** and **AI: New Conversation** in the command palette. They are the first parts of the [agentic workbench](../architecture/platform/agentic-workbench.md): conversations are listed in Sessions and agent runs in Agents as those packages land; for now both windows point to the AI window above, and **New Conversation** opens it.
+
+- With AI off, none of these exist: no window, command, status item or settings page is registered, so the workbench is the one a build without AI has.
+- Nothing AI-related starts with the workbench. Sessions and Agents start working the first time you open one of them or run one of the commands; a layout that only remembers them does not start anything until they are drawn.
+- Turning AI off removes them again and closes the windows.
+
 ## The agent
 
 The agent works towards an objective you type, in steps you can see:

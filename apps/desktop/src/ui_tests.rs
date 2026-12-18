@@ -4171,3 +4171,59 @@ fn a_core_ai_workflow_previews_before_sending() {
     });
     assert_eq!(ai.requests.lock().unwrap().len(), 1);
 }
+
+/// AW-004: the AI workbench's views and commands exist only while AI is
+/// on; starting does not activate it, showing a view or running one of its
+/// commands does.
+#[test]
+fn the_ai_workbench_is_offered_only_with_ai_on_and_activates_on_first_use() {
+    use ide_core::ai_workbench::{self, ActivationCause};
+    let ai = fake_ai(vec![]);
+    let f = fixture();
+    ai_settings(&f, &ai.url, "enabled = false");
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    let available = h.state().available_views();
+    assert!(!available.contains(ai_workbench::SESSIONS_VIEW));
+    assert!(!available.contains(ai_workbench::AGENTS_VIEW));
+    assert!(
+        h.state()
+            .ide
+            .commands()
+            .get("sorite.ai.showSessions")
+            .is_none()
+    );
+
+    h.state_mut().ide.set_ai_enabled(true);
+    frames(&mut h, 2);
+    assert!(
+        h.state().ide.ai_workbench_activation().is_none(),
+        "registering does not activate"
+    );
+    let available = h.state().available_views();
+    assert!(available.contains(ai_workbench::SESSIONS_VIEW));
+    assert!(available.contains(ai_workbench::AGENTS_VIEW));
+
+    command(&mut h, "sorite.ai.showSessions");
+    frames(&mut h, 2);
+    assert!(h.state().shell_view_shown(ai_workbench::SESSIONS_VIEW));
+    assert_eq!(
+        h.state()
+            .ide
+            .ai_workbench_activation()
+            .map(|a| a.cause.clone()),
+        Some(ActivationCause::Command("sorite.ai.showSessions".into()))
+    );
+    h.get_by_label("Conversations of this workspace will be listed here.");
+
+    h.state_mut().ide.set_ai_enabled(false);
+    frames(&mut h, 2);
+    assert!(!h.state().shell_view_shown(ai_workbench::SESSIONS_VIEW));
+    assert!(h.state().ide.ai_workbench_activation().is_none());
+    assert!(
+        ai.requests.lock().unwrap().is_empty(),
+        "nothing was contacted"
+    );
+}

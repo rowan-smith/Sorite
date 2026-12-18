@@ -606,6 +606,7 @@ pub struct Ide {
     /// Agent sessions (AG-003): created on the first approved charter,
     /// never while AI is off.
     pub(crate) agent_sessions: Option<crate::agent_sessions::AgentSessions>,
+    pub(crate) ai_workbench: crate::ai_workbench::AiWorkbench,
     /// Subject ids handed out for context actions (AW-003): a bounded table.
     pub(crate) subjects: crate::subjects::Subjects,
     pub(crate) breakpoints: crate::breakpoints::BreakpointStore,
@@ -865,6 +866,7 @@ impl Ide {
                 Arc::clone(&waker),
             ),
             agent_sessions: None,
+            ai_workbench: crate::ai_workbench::AiWorkbench::default(),
             subjects: crate::subjects::Subjects::default(),
             breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
             appearance: crate::appearance::Appearance::new(
@@ -943,6 +945,7 @@ impl Ide {
             agent_scans: AgentScans::default(),
         };
         ide.rebuild_contributions();
+        ide.ai_workbench_sync();
         ide.scan_interrupted_changes();
         ide
     }
@@ -1009,6 +1012,7 @@ impl Ide {
             ));
             self.agent_tools_sync();
         }
+        self.ai_workbench_sync();
     }
 
     pub fn providers(&self) -> &ProviderRegistry {
