@@ -472,3 +472,74 @@ Not measured here. A tab reads the store only when drawn after a `conversations`
 - Streaming is per agent step, not per token: agent runs report plan and activity when a step completes. Plain chat in a conversation tab, and references to symbols, diagnostics, tests, changes and the selection, are not done (limitations page).
 - The prompt is a multiline text field as in NF-020's chat, not the editor view in single-document mode.
 - Structured progress records (ADR 0080) are shown as the run's progress line; the generic record renderer comes with the Agents window (AW-009).
+
+## AW-009: Agents window and NF-020 disposition {#aw-009}
+
+Date 2026-12-18. Spec 5.3, 5.4 (decision D3); ADR 0080, ADR 0081 ([implementation notes](../adr/0081-conversations-agent-runs-and-execution-authority.md#implementation-notes-aw-009)).
+
+### What changed
+
+| Part | Change |
+|---|---|
+| Core | `Chat.conversation`; `Ide::chat_bind`, `chat_conversation`, `chat_send`: the chat answers in a conversation (questions, answers and review notes are turns; its history is the conversation's latest pairs) |
+| Read models | `ide-workbench` `model::agents` (runs and, in test builds, agent sessions; filter all in workspace or this conversation; at most 50 rows; waiting count for the badge); `model::conversation` Chat mode and the chat's streaming answer in the transcript; `views::migrate_retired_views` and `RETIRED_AI_VIEW` |
+| Native | Agents window (run cards: objective, state, conversation link, current step, progress against limits, roots and write mode, files, "CPU and memory: unavailable", the approval buttons, **Stop run N**, **Revoke permission**; session controls Interrupt, Resume, Take Over, End Session where sessions exist); Agents and Sessions badges count runs waiting for approval; conversation tabs gain **Mode: Agent / Chat**, Chat mode reusing NF-020's chat controls; **AI > Chat** opens the chat's conversation or a new one, or a setup dialog while AI is off or not set up; **AI > Toggle Agent** shows the Agents window; contextual AI commands start a new conversation and open it (edit proposals stay in the editor); attachments come from the editor last used |
+| Retired | The native `ai` view (window, header tabs, agent start and agent pane, its two presenter slots). Stored layouts naming `ai` (shown view, dock, order, bar choice) now name `sorite.ai.agents`; the native default right view is Notifications. The WebView keeps its AI view |
+| Docs | [AI guide](../guides/ai.md#chat) (Chat, Agents window, setup dialog) with screenshots `guides/ai/{chat,agents}` (both themes) and `guides/ai/no-provider` (dark); [limitations](./limitations.md#extensions-profiles-ai); [native frontend ledger](./native-frontend-validation.md#nf-020-ai-views); specification 5.4 implementation note; UI inventory |
+
+### NF-020 parity
+
+| NF-020 line | Now |
+|---|---|
+| Chat with attachments, exact preview, Send, Cancel, Retry, links to real files only | Conversation tab, Chat mode (`chat_previews_exactly_streams_cancels_retries_and_links_only_real_files`) |
+| Clear | **New Chat** (the old conversation is kept) |
+| Ask or propose edits; review dialog | Unchanged (`ai_edit_proposals_are_reviewed_partially_or_fully_and_undone_together`) |
+| Setup and AI off messages, Turn AI On | Setup dialog (`without_a_provider_the_chat_explains_setup_and_editing_still_works`) |
+| Slow or lost provider, status, typing unaffected | `the_ai_window_shows_a_slow_or_lost_provider_and_never_blocks_typing` |
+| Keyboard, names, idle while unused | `the_ai_window_is_named_works_from_the_keyboard_and_idles_while_hidden` (modes are tabs) |
+| Inline allow/stop, debugger sharing stop, Turn AI Off | Chat controls in the tab; debugger test unchanged |
+| Agent: plan approval, task, proposal review, stop, revoke | Conversation tab (Agent mode) and Agents window (`the_agent_plans_reads_proposes_for_review_and_stops_on_request`, `the_agents_window_lists_runs_and_controls_them`) |
+| Scenes | `ai-{dark,light}-{chat,preview}.scene` now the conversation tab; new `agents-{dark,light}.scene` |
+
+### Tests
+
+| Requirement | Test |
+|---|---|
+| Chat answers in a conversation; first question makes it; history sent from it; new chat has none; binding back loads it; refused while an answer is written | `ide-core/tests/agent_runs.rs` `a_chat_in_a_conversation_keeps_its_turns_there_and_resumes_from_them` |
+| Layout migration (shown view, dock, bar, order; existing Agents placement wins; view gone) | `ide-workbench` `views::tests::a_stored_ai_view_becomes_the_agents_window` |
+| Agents window lists, filters, controls runs; badge; keyboard | `apps/desktop ui_tests::the_agents_window_lists_runs_and_controls_them` |
+| W9: hiding the windows never stops a run | `…::hiding_the_ai_views_never_stops_an_agent_run` |
+| Scenes in both themes | `shell::the_agents_scene_in_both_themes`, `shell::the_ai_scenes_in_both_themes`; other shell scenes regenerated (the AI tab left the right bar) |
+
+### Checks
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo clippy -p ide-core --features testing --all-targets -- -D warnings` | Clean |
+| `cargo test -p ide-core --features testing --no-fail-fast` | 908 passed |
+| `xvfb-run -a cargo test -p sorite-desktop --bin sorite` | 250 passed, 8 ignored |
+| `cargo test -p ide-workbench -p ide-ai` | Passed (UI inventory regenerated) |
+| `apps/desktop-web/session-host`: fmt, clippy, tests | Clean, passed |
+| `DOC_SHOTS=guides/ai/{no-provider,agents,chat} … docs_screenshots -- --ignored` | 5 pictures |
+| check-tiers, legacy branding, docs build | Success |
+
+The real-toolchain acceptance test (`acceptance_tests.rs`) was updated for the new containers but not run here; it runs in the extended CI tier.
+
+### Platforms
+
+| Platform | Evidence |
+|---|---|
+| Linux x86_64 | Local VM (X11 under Xvfb), tests and screenshots above |
+| Windows x64, macOS arm64 | CI push run (fast tier) |
+| Physical machines, screen readers | Not exercised; deferred to FINAL-000 (ADR 0098) |
+
+### Performance
+
+Not measured. The Agents window reads run state only when drawn after an `ai`, `agentSessions` or `conversations` invalidation, at most 50 rows; it samples no processes. The chat's streaming answer rebuilds a shown conversation tab's transcript on each `ai` invalidation, as the NF-020 window did.
+
+### Limits and carried items
+
+- Per-run CPU and memory are shown as unavailable: runs make requests and tool calls in the AI host, not processes of their own, and tasks are out of agent runs until AG-013.
+- The audit and history view opens from a run in AG-010.
+- The run set keeps 8 live and 16 ended runs (AW-006), below the specification's 50; the window bound is 50.
+- One chat at a time: its attachments and options are shared by all conversation tabs.

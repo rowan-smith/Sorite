@@ -636,8 +636,127 @@ fn tasks_view(theme: &str) {
     tool_window(theme, "tasks", "guides/tasks/tasks");
 }
 
+/// AI > Chat without an `[ai]` section: the setup dialog (AW-009).
 fn ai_no_provider(theme: &str) {
-    tool_window(theme, "ai", "guides/ai/no-provider");
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    h.state_mut().open_chat();
+    settle(&mut h);
+    h.state_mut().toasts.clear();
+    shoot(&mut h, "guides/ai/no-provider", theme);
+}
+
+/// A loopback model that answers every request with `reply`, streamed
+/// as one chunk (no network leaves the machine).
+fn stub_model(reply: &'static str) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut got = Vec::new();
+            let mut buf = [0u8; 8192];
+            loop {
+                if let Some(end) = got.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&got[..end]).to_ascii_lowercase();
+                    let length: usize = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:"))
+                        .and_then(|v| v.trim().parse().ok())
+                        .unwrap_or(0);
+                    if got.len() >= end + 4 + length {
+                        break;
+                    }
+                }
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => got.extend_from_slice(&buf[..n]),
+                }
+            }
+            let chunk = serde_json::json!({"choices": [{"index": 0, "delta": {"content": reply}}]});
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {chunk}\n\ndata: {{\"choices\":[{{\"index\":0,\"delta\":{{}},\"finish_reason\":\"stop\"}}]}}\n\ndata: [DONE]\n\n"
+            );
+        }
+    });
+    url
+}
+
+fn ai_settings_for(theme: &str, url: &str) -> String {
+    format!(
+        "theme = \"builtin.{theme}\"\n[ai]\n[[ai.providers]]\nid = \"local\"\nkind = \"local\"\nbase_url = \"{url}\"\nmodels = [\"m\"]\n\n[ai.providers.model_options.\"m\"]\ntools = true\n\n[ai.routes]\nchat = \"local/m\"\nagent = \"local/m\"\n"
+    )
+}
+
+/// The Agents window (AW-009): a run waiting for its plan's approval and
+/// an ended one, each in its own conversation.
+fn ai_agents(theme: &str) {
+    let url =
+        stub_model("1. Read `with_vat` in src/lib.rs\n2. Explain where the 20% rate comes from");
+    let ws = example(theme, "rust").settings(&ai_settings_for(theme, &url));
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    h.state_mut().ide.set_workspace_sharing(true).unwrap();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("sorite.ai.showAgents", &ctx);
+    frames(&mut h, 2);
+    let (_, ended) = h
+        .state_mut()
+        .ide
+        .conversation_new_run("List the public functions", false, true)
+        .unwrap();
+    h.state_mut()
+        .ide
+        .with_ai(|ai, ide| ai.agent_end(ide, ended, "stopped by you"));
+    h.state_mut()
+        .ide
+        .conversation_new_run("Explain the VAT rate", false, true)
+        .unwrap();
+    wait_until(&mut h, "the plan", |app| {
+        app.ide.ai().agent_runs().any(|(_, s)| {
+            s.agent
+                .run
+                .as_ref()
+                .is_some_and(|r| r.state().label() == "waiting for plan approval")
+        })
+    });
+    settle(&mut h);
+    h.state_mut().toasts.clear();
+    shoot(&mut h, "guides/ai/agents", theme);
+}
+
+/// Chat mode in a conversation tab (AW-009): a question about the open
+/// file, previewed and sent, and the answer with its file link.
+fn ai_chat(theme: &str) {
+    let url = stub_model(
+        "`with_vat` multiplies the net price by 12 / 10, a 20% rate. `adds_vat` in src/lib.rs checks it: 1000 becomes 1200.",
+    );
+    let ws = example(theme, "rust").settings(&ai_settings_for(theme, &url));
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    h.state_mut().ide.set_workspace_sharing(true).unwrap();
+    h.state_mut().open_chat();
+    frames(&mut h, 2);
+    h.get_by_label("Message to AI").click();
+    h.step();
+    h.get_by_label("Message to AI")
+        .type_text("Where does the VAT rate come from?");
+    h.step();
+    h.get_by_label("Preview and Send…").click();
+    wait_until(&mut h, "the preview", |app| {
+        app.ide.ai().preview().is_some()
+    });
+    frames(&mut h, 4);
+    h.get_by_label("Send").click();
+    wait_until(&mut h, "the answer", |app| {
+        app.ide.ai().chat.status == "Done"
+    });
+    settle(&mut h);
+    h.state_mut().toasts.clear();
+    shoot(&mut h, "guides/ai/chat", theme);
 }
 
 /// The Sessions window with a few saved conversations (AW-007). The
@@ -1331,6 +1450,8 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         BOTH,
     ),
     ("guides/ai/no-provider", ai_no_provider, DARK),
+    ("guides/ai/agents", ai_agents, BOTH),
+    ("guides/ai/chat", ai_chat, BOTH),
     ("guides/ai/sessions", ai_sessions, BOTH),
     ("guides/ai/conversation", ai_conversation, BOTH),
     (

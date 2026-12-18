@@ -563,6 +563,85 @@ impl Ide {
         }
     }
 
+    /// The conversation the chat answers in, if any.
+    pub fn chat_conversation(&self) -> Option<&ConversationId> {
+        self.ai().chat.conversation.as_ref()
+    }
+
+    /// Point the chat at conversation `id` (or at a new one with `None`):
+    /// the chat starts afresh with that conversation's latest questions
+    /// and answers as its history. Refused while an answer is written.
+    pub fn chat_bind(&mut self, id: Option<ConversationId>) -> Result<(), String> {
+        if self.ai().chat.conversation == id {
+            return Ok(());
+        }
+        if self.ai().chat.job.is_some() {
+            return Err("an answer is still being written; wait for it or cancel it".into());
+        }
+        let mut pairs = Vec::new();
+        if let Some(id) = &id {
+            let total = self
+                .conversation(id)
+                .ok_or("the conversation does not exist")?
+                .turns;
+            let take = crate::config::AI_HISTORY_TURNS as u32 * 2;
+            let page = self.conversation_turns(id, total.saturating_sub(take), take as usize)?;
+            let mut question: Option<String> = None;
+            for turn in page.turns {
+                match turn.kind {
+                    TurnKind::Prompt => question = Some(turn.text),
+                    TurnKind::Answer => {
+                        if let Some(q) = question.take() {
+                            pairs.push((q, turn.text));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let ai = self.ai_mut();
+        ai.chat.turns.clear();
+        ai.chat.history.clear();
+        for (q, a) in &pairs {
+            ai.chat.history.push(q, a);
+        }
+        ai.chat.history_loaded = true;
+        ai.chat.pending = None;
+        ai.chat.can_retry = false;
+        ai.chat.status.clear();
+        ai.chat.usage = None;
+        ai.chat.conversation = id;
+        self.mark(Invalidation::Ai);
+        Ok(())
+    }
+
+    /// Send the previewed chat request `preview` (the person approved it)
+    /// in the chat's conversation, made now from the request's text when
+    /// the chat has none. The question is written to the conversation.
+    pub fn chat_send(&mut self, preview: u64) -> Result<ConversationId, String> {
+        let shown = self
+            .ai()
+            .preview()
+            .filter(|p| p.id == preview)
+            .map(|p| p.pending.shown.clone())
+            .ok_or("Not sent: the preview was closed or replaced")?;
+        self.activate_ai_workbench(ActivationCause::ConversationTab)?;
+        let id = match self.ai().chat.conversation.clone() {
+            Some(id) if self.conversation(&id).is_some() => id,
+            _ => {
+                let workspace = self.extension_workspace_key();
+                let now = conversation_store::now();
+                let created = self.store()?.create(&shown, &workspace, now);
+                let id = self.stored(created)?;
+                self.ai_mut().chat.conversation = Some(id.clone());
+                id
+            }
+        };
+        self.with_ai(|ai, ide| ai.send(ide, preview))?;
+        self.conversation_append(&id, TurnKind::Prompt, &shown)?;
+        Ok(id)
+    }
+
     /// The person agreed, in first-party chrome, that conversation `id`'s
     /// history may go to `destination` (as [`StartRefusal::History`] named
     /// it). Refused when the destination changed meanwhile. Kept in memory

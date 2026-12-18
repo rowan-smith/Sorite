@@ -17,7 +17,6 @@ Tab "Problems"
 Tab "Debug"
 Tab "Run"
 Tab "Terminal"
-Tab "AI Assistant"
 Tab "Notifications"
 Tab "Structure"
 Label "Project"
@@ -29,14 +28,19 @@ Button "Project View"
 TreeItem "No <root> provider describes this folder. Showing its files."
 TreeItem "notes.txt"
 Splitter "Resize Project"
-Label "AI Assistant"
-Button "Close side bar"
-Button "AI Assistant view actions"
-Tab "Chat"
+Alert "Restricted mode: files are editable, but language servers and other tools that can run code from this folder are off."
+Button "Trust this folder"
+Tab "New Conversation"
+Button "Close New Conversation"
+Button "Open editors"
+Heading "New Conversation"
+Label "Mode:"
 Tab "Agent"
+Tab "Chat"
 RadioButton "Ask"
 RadioButton "Propose edits"
-Button "Clear"
+Button "New Chat"
+Label "Ask about your code, or attach context first. Nothing is sent until you approve the exact request."
 Label "Attach:"
 Button "Selection"
 Button "Symbol"
@@ -48,13 +52,6 @@ MultilineTextInput "Message to AI"
 Button "Preview and Send…"
 Button "Allow inline suggestions…"
 Button "Turn AI Off"
-Label "Ask about your code, or attach context first."
-Splitter "Resize AI Assistant"
-Alert "Restricted mode: files are editable, but language servers and other tools that can run code from this folder are off."
-Button "Trust this folder"
-Label "Sorite"
-Label "Intelligence by design"
-Label "Open a file from the Project tool window. Press Ctrl+Shift+A to search files, symbols and actions."
 Heading "Preview: Ask AI"
 MultilineTextInput "Request as sent"
 Button "Send"
@@ -66,12 +63,12 @@ Button "Cancel"
 0 44 48 736 #e8edf3ff
 4 48 tab 36 #0000000a
 1232 44 48 736 #e8edf3ff
-1240 48 tab 36 #0000000a
 40 44 260 736 #eef1f5ff
-936 44 304 736 #eef1f5ff
-944 100 tab 24 #dce7faff
-944 676 288 48 #ffffffff
-300 44 640 736 #f8f9fbff
-308 52 596 60 #dfdad0ff
+300 44 944 736 #f8f9fbff
+308 52 792 40 #dfdad0ff
+308 96 928 36 #eef1f5ff
+308 100 tab 36 #f8f9fbff
+412 156 tab 24 #dce7faff
+308 316 928 48 #ffffffff
 0 0 1280 800 #00000064
 276 156 732 488 #eef1f5ff

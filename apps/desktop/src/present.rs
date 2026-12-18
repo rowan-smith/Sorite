@@ -122,10 +122,8 @@ pub const DIFF_SLOT: usize = MAX_SURFACES - 4;
 /// The first of the three sides of a merge (ours, base, theirs), shown
 /// above the result in one editor group at a time.
 pub const MERGE_SLOT: usize = MAX_SURFACES - 7;
-/// The AI window's conversation, its agent log and the open AI dialog's
-/// text (NF-020).
-pub const AI_CHAT_SLOT: usize = MAX_SURFACES - 8;
-pub const AI_LOG_SLOT: usize = MAX_SURFACES - 9;
+/// The open AI dialog's text (NF-020). Slots 8 and 9 from the end were
+/// the retired AI window's (AW-009); conversation tabs use their pane's.
 pub const AI_DIALOG_SLOT: usize = MAX_SURFACES - 10;
 /// Band height of a retained surface, in pixels.
 pub const BAND: u32 = 16;

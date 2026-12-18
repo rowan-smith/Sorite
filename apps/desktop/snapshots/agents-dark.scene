@@ -1,0 +1,65 @@
+# tree
+Button "Application Menu"
+Button "Application Menu"
+ComboBox "Switch Project…"
+Button "Search Everywhere"
+ComboBox "Select Run Configuration…"
+Button "Run"
+Button "Start or Continue Debugging"
+Button "Settings…"
+Button "Restricted"
+Button "Sharing <state>"
+Button "AI"
+Tab "Project"
+Tab "Search"
+Tab "Version Control"
+Tab "Problems"
+Tab "Debug"
+Tab "Run"
+Tab "Terminal"
+Tab "Notifications"
+Tab "Structure"
+Tab "Agents"
+Label "Project"
+Button "Project view actions"
+Button "Follow Active File"
+Button "Open Files View"
+Button "All Files View"
+Button "Project View"
+TreeItem "No <root> provider describes this folder. Showing its files."
+TreeItem "notes.txt"
+Splitter "Resize Project"
+Label "Agents"
+Button "Close side bar"
+Button "Agents view actions"
+RadioButton "All in workspace"
+RadioButton "This conversation"
+Label "Needs approval"
+Label "Run 1: Summarise the notes"
+Status "Run 1 state"
+Link "Conversation: Summarise the notes"
+Label "Now: 1. Read notes.txt"
+Label "/tmp/.<temp>/<root>; looks only"
+Label "CPU and memory: unavailable"
+Label "Waiting for your approval"
+Button "Review Plan…"
+Button "Stop run 1"
+Button "Revoke permission"
+Splitter "Resize Agents"
+Alert "Restricted mode: files are editable, but language servers and other tools that can run code from this folder are off."
+Button "Trust this folder"
+Label "Sorite"
+Label "Intelligence by design"
+Label "Open a file from the Project tool window. Press Ctrl+Shift+A to search files, symbols and actions."
+# fills
+0 0 1280 44 #20242cff
+528 8 180 28 #161920ff
+0 776 1280 24 #1b1f26ff
+0 44 48 736 #1b1f26ff
+4 48 tab 36 #0a0a0a0a
+1232 44 48 736 #1b1f26ff
+1240 124 tab 36 #0a0a0a0a
+40 44 260 736 #1c2027ff
+936 44 304 736 #1c2027ff
+300 44 640 736 #171a20ff
+308 52 596 60 #3a3732ff

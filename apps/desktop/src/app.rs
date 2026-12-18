@@ -81,6 +81,9 @@ enum Dialog {
         destination: String,
         turns: usize,
     },
+    /// AI > Chat while AI is off or not set up (AW-009: the chat lives in
+    /// conversation tabs, which exist only while AI is on).
+    AiSetup,
     ConfirmCloseTab {
         group: usize,
         tab: ide_workbench::model::contributed_tabs::ContributedTab,
@@ -279,9 +282,17 @@ pub struct SoriteApp {
     /// The Sessions window's list (AW-007) and the row being renamed.
     sessions: ide_workbench::model::sessions::Sessions,
     session_rename: Option<(ide_core::conversation_store::ConversationId, String)>,
+    /// The Agents window's runs (AW-009).
+    agents: ide_workbench::model::agents::Agents,
     /// Open conversation tabs (AW-008) and their transcripts' views.
     conversations: ide_workbench::model::conversation::ConversationTabs,
     conversation_texts: std::collections::BTreeMap<String, (ide_editor_view::View, bool)>,
+    /// The open chat request was asked in a conversation tab (AW-009); an
+    /// edit asked from the editor is reviewed without leaving it.
+    chat_in_tab: bool,
+    /// The document last active in an editor group: what the chat in a
+    /// conversation tab attaches from.
+    last_document: Option<DocumentId>,
     /// New windows asked for (tests do not start processes).
     #[cfg(test)]
     windows_started: Vec<Option<PathBuf>>,
@@ -443,8 +454,11 @@ impl SoriteApp {
             welcome: Default::default(),
             sessions: Default::default(),
             session_rename: None,
+            agents: Default::default(),
             conversations: Default::default(),
             conversation_texts: Default::default(),
+            chat_in_tab: false,
+            last_document: None,
             #[cfg(test)]
             windows_started: Vec::new(),
             waiting: Default::default(),
@@ -663,6 +677,14 @@ impl SoriteApp {
     /// The document of the active editor group's active tab.
     pub(crate) fn active(&self) -> Option<DocumentId> {
         self.shell.active().or_else(|| self.comparison_document())
+    }
+
+    /// The document the chat works on: the active one, else the one last
+    /// active (a conversation tab may be in front of it).
+    pub(crate) fn chat_document(&self) -> Option<DocumentId> {
+        self.active().or(self
+            .last_document
+            .filter(|d| self.ide.document(*d).is_some()))
     }
 
     fn show_document(&mut self, id: DocumentId) {
@@ -1363,6 +1385,7 @@ impl SoriteApp {
             ids::AI_ALLOW_DEBUGGER => self.offer_debugger_sharing(None),
             ids::AI_STOP_DEBUGGER => self.stop_debugger_sharing(),
             ids::AI_AGENT => self.toggle_agent(),
+            ids::AI_CHAT => self.open_chat(),
             ids::AI_EDIT_SELECTION => {
                 self.dialog = Some(Dialog::AiInstruction {
                     input: String::new(),
@@ -1655,7 +1678,17 @@ impl SoriteApp {
             self.sessions.stale();
             self.conversations.stale();
         }
+        if fx.kinds.contains("ai")
+            || fx.kinds.contains("agentSessions")
+            || fx.kinds.contains("conversations")
+        {
+            self.agents.stale();
+        }
         self.follow_sessions();
+        self.follow_agents();
+        if let Some(doc) = self.active() {
+            self.last_document = Some(doc);
+        }
         self.follow_welcome();
         if fx.projects {
             self.explorer.projects_changed();
@@ -2717,6 +2750,29 @@ impl SoriteApp {
                     self.delete_conversation(&id);
                 } else if keep_open {
                     next = Some(Dialog::ConfirmDeleteConversation { id, title });
+                }
+            }
+            Dialog::AiSetup => {
+                self.ai.refresh(&mut self.ide);
+                let mut acts = Vec::new();
+                let mut ready = false;
+                if let Some(view) = self.ai.view() {
+                    modal.show(ctx, |ui| {
+                        ready = !ai_ui::setup(ui, view, &mut acts);
+                        if crate::components::safe_button(ui, "Close").clicked() {
+                            keep_open = false;
+                        }
+                    });
+                }
+                let enable = !acts.is_empty();
+                for act in acts {
+                    self.ai_act(act);
+                }
+                if enable || ready {
+                    // Turned on (or set up meanwhile): open the chat.
+                    self.open_chat();
+                } else if keep_open {
+                    next = Some(Dialog::AiSetup);
                 }
             }
             Dialog::ConfirmConversationHistory {

@@ -18,27 +18,35 @@ model = "qwen2.5-coder"
 
 For hosted providers, several models and a route per purpose (chat, inline, edit, agent), see [providers and routing](../architecture/ai.md#providers-and-routing). API keys are read from an environment variable you name (`api_key_env`), or kept in your operating system's credential store (`api_key_store = true`), never in a file. A folder you open cannot configure or enable AI.
 
-![The AI Assistant panel before a provider is set up: "AI is not set up", where to add the ai section, and that the rest of the editor works without it.](/img/docs/guides/ai/no-provider-dark.png)
+Until then, **AI > Chat** (**Ctrl+Shift+I**) opens a small dialog that says AI is not set up or is turned off (with **Turn AI On**), and the rest of the editor works as before.
+
+![The dialog AI > Chat shows before a provider is set up: "AI is not set up", where to add the ai section, and that the rest of the editor works without it.](/img/docs/guides/ai/no-provider-dark.png)
 
 ## What you can do
 
 | Feature | How | What is sent |
 |---|---|---|
-| Chat | **Ctrl+Shift+I** | Your message and the context you attach (selection, file, problems) |
+| Chat | **Ctrl+Shift+I** (a conversation tab in **Chat** mode) | Your message, the context you attach (selection, file, problems) and the conversation's recent questions and answers |
 | Explain, fix, generate tests, review changes | **AI** menu or palette, with the caret or a selection | The definition around the caret, or the selection, plus what the command needs |
 | Edit proposals | **AI: Edit Selection…** | The selection and its file; the answer becomes a [review](../architecture/ai.md#edit-proposals) you accept file by file |
 | Inline suggestions | **Alt+\\** after **AI: Allow Inline Suggestions in This Folder…** | A few lines around the caret |
-| Agent | The **Agent** tab of the AI window, or **AI: Toggle Agent** | Nothing until you approve its plan; then only what its tools read |
+| Agent | A conversation tab in **Agent** mode (**AI: New Conversation**); watch runs in the **Agents** window (**AI: Toggle Agent**) | Nothing until you approve its plan; then only what its tools read |
 
 Before anything is sent, a preview shows the destination, model, every piece of context and the exact request. **Send** sends it; **Cancel** sends nothing.
 
-## The AI window
+## Chat
 
-In the native workbench, AI lives in a tool window on the right bar (the sparkle icon, or **Ctrl+Shift+I**). It has two tabs, **Chat** and **Agent**, and every control in it can be reached with **Tab** and has a name a screen reader can say.
+The chat lives in conversation tabs (it had its own tool window before). **AI > Chat** (**Ctrl+Shift+I**) opens the conversation the chat last answered in, or a new one, in **Chat** mode; the **Mode** row at the top of any conversation tab switches between **Agent** and **Chat**. Every control can be reached with **Tab** and has a name a screen reader can say.
 
-- **Chat** shows the conversation, then the context you attach (Selection, Current File, Problems, or a file you name), then your message. **Ctrl+Enter** in the message opens the preview; **Preview and Send…** does the same. While an answer streams, **Cancel** stops it; after a failure, **Retry** sends the same request again.
-- Files an answer names are listed under it as links only when the file exists in the folder and is not ignored or secret. **Ctrl+click** or **Enter** opens one at its line.
-- **Ask** answers in the chat; **Propose edits** turns the answer into a proposal for review.
+![A conversation tab in Chat mode: the question, the answer with a link to src/lib.rs, and the attach buttons and message box below](/img/docs/guides/ai/chat-dark.png)
+
+- Attach context with **Selection**, **Symbol**, **Diagnostics**, **Search results** or a file you name. They come from the editor you last used, even with the conversation tab in front of it.
+- **Ctrl+Enter** in the message opens the preview; **Preview and Send…** does the same. The question and the answer are saved in the conversation, and the next question carries its recent questions and answers.
+- While an answer streams it shows in the transcript; **Cancel** stops it; after a failure, **Retry** prepares the same request again.
+- **Ask** answers in the conversation; **Propose edits** turns the answer into a proposal for review.
+- **New Chat** starts a new conversation; the old one stays in Sessions.
+- Explain, fix and the other AI commands from the editor each start a new conversation and open it. **AI: Edit Selection…** keeps you in the editor: its proposal opens in the review dialog, and the request is kept in a conversation too.
+- Files an answer names are listed under **Files:** as links only when the file exists in the folder and is not ignored or secret. **Ctrl+click** or **Enter** opens one at its line.
 - The status line says what is happening (waiting for the provider, streaming, failed and why), so a slow or lost provider never leaves you guessing, and typing in the editor carries on.
 
 Every approval is a fixed dialog of Sorite's own, never text from the provider: the request preview, the agent's plan, a task the agent wants to run, inline suggestions for a folder and sharing the debugger's state. **Escape** or **Cancel** always declines, and focus starts on **Cancel**. If what was asked changes while the dialog is open (for example the agent replaces its plan), approving is refused and you are asked to look again.
@@ -47,7 +55,7 @@ A proposal opens in a review dialog: each file and each edit has its own checkbo
 
 ## Sessions and Agents
 
-While AI is on, the workbench also has a **Sessions** tool window (left) and an **Agents** tool window (right), with the commands **AI: Show Sessions**, **AI: Show Agents** and **AI: New Conversation** in the command palette. They are parts of the [agentic workbench](../architecture/platform/agentic-workbench.md). The Agents window is still in progress.
+While AI is on, the workbench also has a **Sessions** tool window (left) and an **Agents** tool window (right), with the commands **AI: Show Sessions**, **AI: Show Agents** and **AI: New Conversation** in the command palette. They are parts of the [agentic workbench](../architecture/platform/agentic-workbench.md).
 
 - With AI off, none of these exist: no window, command, status item or settings page is registered, so the workbench is the one a build without AI has.
 - Nothing AI-related starts with the workbench. Sessions and Agents start working the first time you open one of them or run one of the commands; a layout that only remembers them does not start anything until they are drawn.
@@ -79,7 +87,7 @@ A conversation opens in an editor tab, which splits, moves and closes like any o
 1. Type what the agent should do in **Message**. To point it at a file, type its path in the field above and press **Reference File**: the file is inserted as `@path` only if it is a file of the open folders that the AI may see (not ignored or secret).
 2. Tick **May propose changes** if the run may propose edits; without it the run only looks.
 3. Press **Send** (or Ctrl+Enter, ⌘+Enter on macOS). Without prices configured, first tick that you accept an unknown cost.
-4. The run's state shows above the transcript. When it waits for you, it says **Waiting for your approval** with **Review Plan…**, **Review Task…** or **Review Proposal**. These open the same dialogs as the AI window; nothing in the transcript can approve anything.
+4. The run's state shows above the transcript. When it waits for you, it says **Waiting for your approval** with **Review Plan…**, **Review Task…** or **Review Proposal**. These open Sorite's own approval dialogs; nothing in the transcript can approve anything.
 
 | What | How it works |
 |---|---|
@@ -90,6 +98,21 @@ A conversation opens in an editor tab, which splits, moves and closes like any o
 | Closing | Closing the tab stops nothing; the run goes on and its outcome is written to the conversation |
 
 Opening or reopening a conversation sends nothing and starts no run. Limits: [conversation tabs](../roadmap/limitations.md#extensions-profiles-ai).
+
+### The Agents window
+
+![The Agents window: a run waiting for its plan's approval, with Review Plan, Stop and Revoke permission, and a stopped run below](/img/docs/guides/ai/agents-dark.png)
+
+**Agents** (right bar, or **AI: Toggle Agent**) lists the agent runs of the open workspace, newest first, or only those of the conversation tab in front (**This conversation**). Each card shows:
+
+- the objective, its state and a dot for it, and a link to its conversation;
+- what it is doing now, and its progress against its limits (steps, tool calls, files, tokens, cost);
+- the folders it works in, and whether it **may propose changes** or **looks only**, and the files it has read or changed;
+- **CPU and memory: unavailable**: Sorite does not measure a run's own usage yet.
+
+The buttons are the same as in the run's conversation tab: **Review Plan…**, **Review Task…** or **Decline**, **Review Proposal**, **Stop** and **Revoke permission**. **Stop** ends only that run. When a run waits for you, the Agents and Sessions icons show how many are waiting. Hiding the window or closing a tab never stops a run.
+
+The window keeps up to 8 working and 16 ended runs. Builds made for testing also list agent debugging sessions here, with **Interrupt**, **Resume**, **Take Over** and **End Session**; normal builds have none.
 
 ### Conversation history and privacy
 
@@ -105,7 +128,7 @@ The agent works towards an objective you type, in steps you can see:
 4. Running a build, check or test task needs a second approval that shows the exact command.
 5. It stops at its limits (steps, tool calls, tokens, time, files, cost) or when you press **Stop**.
 
-In the AI window, the Agent tab shows the objective, where requests go, the agent's state and each step. When it waits for you it offers **Approve Plan…**, **Run Task…** (or **Decline**) or **Review Proposal**; **Stop** is there whenever it is working, and **Revoke agent permission** takes back the folder's grant.
+Start it from a conversation tab in **Agent** mode. The tab and its card in the Agents window show the objective, the state and each step. When it waits for you they offer **Review Plan…**, **Review Task…** (or **Decline**) or **Review Proposal**; **Stop** is there whenever it is working, and **Revoke permission** takes back the folder's grant.
 
 ## Permissions and turning it off
 

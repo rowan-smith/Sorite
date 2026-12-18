@@ -1,5 +1,6 @@
-//! The AI tool window (NF-020): the chat and the agent on one window,
-//! drawn from `ide_workbench::model::ai`, and the AI dialogs.
+//! The chat's controls (NF-020; drawn in conversation tabs since AW-009,
+//! when the AI tool window was retired), the agent's approvals and the AI
+//! dialogs, drawn from `ide_workbench::model::ai`.
 //!
 //! The orchestration lives in the core (`ide_core::ai_session`), shared
 //! with the WebView workbench: requests are prepared and previewed exactly,
@@ -21,8 +22,8 @@ use ide_core::ai_session::{AttachKind, InlineRefused, Setup};
 use ide_core::keybindings::KeyChord;
 use ide_editor_view::View;
 use ide_workbench::model::ai::{
-    self as model, AgentView, AiView, AnswerLink, Confirmation, Inputs, Look, PreviewView, Tab,
-    Transcript, TranscriptSource, Waiting,
+    self as model, AiView, AnswerLink, Confirmation, Inputs, Look, PreviewView, Transcript,
+    TranscriptSource,
 };
 use ide_workbench::model::terminal::LinkTarget;
 
@@ -30,32 +31,15 @@ use super::{Dialog, SoriteApp, to_shortcut};
 use crate::components;
 use crate::editor_host::GhostText;
 use crate::labels::Labels;
-use crate::present::{AI_CHAT_SLOT, AI_DIALOG_SLOT, AI_LOG_SLOT};
+use crate::present::AI_DIALOG_SLOT;
 use crate::style;
 use crate::text_view;
 use crate::workflows;
 
-/// The window's text views (the conversation, the agent's log, the open
-/// dialog's text), made when first shown. The conversation and the log
-/// keep their end in view until the person scrolls up.
+/// The open AI dialog's text view, made when first shown.
+#[derive(Default)]
 pub(crate) struct AiTexts {
-    conversation: Option<View>,
-    log: Option<View>,
     dialog: Option<(u64, View)>,
-    follow_conversation: bool,
-    follow_log: bool,
-}
-
-impl Default for AiTexts {
-    fn default() -> Self {
-        Self {
-            conversation: None,
-            log: None,
-            dialog: None,
-            follow_conversation: true,
-            follow_log: true,
-        }
-    }
 }
 
 /// What an approval dialog approves. Each is checked again when confirmed:
@@ -83,13 +67,11 @@ pub(crate) enum Act {
     AllowInline,
     StopInline,
     StopDebugger,
-    AgentStart,
     AgentApprove,
     AgentDecline,
     AgentReview,
     AgentStop,
     AgentRevoke,
-    AgentNew,
 }
 
 /// One accessible line of user or model text, laid out by the editor view.
@@ -111,13 +93,6 @@ fn status(ui: &mut egui::Ui, text: &str, color: egui::Color32, name: &str) {
         info.current_text_value = Some(text.clone());
         info
     });
-}
-
-fn tab(ui: &mut egui::Ui, title: &str, on: bool) -> bool {
-    let r = ui.add(egui::Button::selectable(on, title));
-    r.widget_info(|| WidgetInfo::labeled(Role::Tab, true, title));
-    components::mark_selected(ui, &r, on);
-    r.clicked()
 }
 
 /// A transcript in the rest of `ui`, laid out by the editor view.
@@ -157,22 +132,10 @@ pub(crate) fn transcript(
     text_view::show(ui, host, view, &src, &line_text, name, slot, follow)
 }
 
-// ---- the window -------------------------------------------------------------
+// ---- the chat ----------------------------------------------------------------
 
-/// The tabs (the shell draws the window's title and Close).
-fn header(ui: &mut egui::Ui, inputs: &mut Inputs) {
-    ui.horizontal(|ui| {
-        if tab(ui, "Chat", inputs.tab == Tab::Chat) {
-            inputs.tab = Tab::Chat;
-        }
-        if tab(ui, "Agent", inputs.tab == Tab::Agent) {
-            inputs.tab = Tab::Agent;
-        }
-    });
-}
-
-/// Setup problems instead of the tabs' content; true when shown.
-fn setup(ui: &mut egui::Ui, view: &AiView, acts: &mut Vec<Act>) -> bool {
+/// Setup problems instead of the chat; true when shown.
+pub(crate) fn setup(ui: &mut egui::Ui, view: &AiView, acts: &mut Vec<Act>) -> bool {
     let c = style::colors(ui.ctx());
     match &view.setup {
         Setup::Ready => false,
@@ -194,25 +157,14 @@ fn setup(ui: &mut egui::Ui, view: &AiView, acts: &mut Vec<Act>) -> bool {
     }
 }
 
-/// The chat's controls under the conversation.
-fn chat_controls(
+/// The chat's controls under the conversation (its links are the tab's).
+pub(crate) fn chat_controls(
     ui: &mut egui::Ui,
     labels: &mut Labels,
     view: &AiView,
     inputs: &mut Inputs,
     acts: &mut Vec<Act>,
 ) {
-    let c = style::colors(ui.ctx());
-    if !view.links.is_empty() {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new("Files:").color(c.muted));
-            for link in &view.links {
-                if ui.link(&link.label).clicked() {
-                    acts.push(Act::Open(link.clone()));
-                }
-            }
-        });
-    }
     if !view.attachments.is_empty() {
         ui.horizontal_wrapped(|ui| {
             for (i, a) in view.attachments.iter().enumerate() {
@@ -305,12 +257,14 @@ fn chat_controls(
     let _ = labels;
 }
 
-/// The chat's lines above the conversation.
-fn chat_top(
+/// The chat's lines above the conversation; its status only where the
+/// chat answers (`here`).
+pub(crate) fn chat_top(
     ui: &mut egui::Ui,
     labels: &mut Labels,
     view: &AiView,
     inputs: &mut Inputs,
+    here: bool,
     acts: &mut Vec<Act>,
 ) {
     let c = style::colors(ui.ctx());
@@ -320,16 +274,19 @@ fn chat_top(
         let r = ui.radio_value(&mut inputs.purpose, Purpose::Edit, "Propose edits");
         workflows::named(r, "Propose edits");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let can = !view.busy && view.turns > 0;
+            let can = here && !view.busy && view.turns > 0;
             if ui
-                .add_enabled(can, egui::Button::new("Clear"))
-                .on_hover_text("Clear the conversation")
+                .add_enabled(can, egui::Button::new("New Chat"))
+                .on_hover_text("Ask in a new conversation; this one is kept in Sessions")
                 .clicked()
             {
                 acts.push(Act::Clear);
             }
         });
     });
+    if !here {
+        return;
+    }
     if !view.sent_to.is_empty() {
         text_line(ui, labels, &view.sent_to, c.muted);
     }
@@ -341,119 +298,6 @@ fn chat_top(
     }
     if let Some(usage) = &view.usage {
         text_line(ui, labels, usage, c.muted);
-    }
-}
-
-fn agent_start(ui: &mut egui::Ui, view: &AiView, inputs: &mut Inputs, acts: &mut Vec<Act>) {
-    let c = style::colors(ui.ctx());
-    ui.label("Describe what the agent should do. It first proposes a plan; nothing from your workspace is sent until you approve it. Changes are proposals you review, and build or test tasks run only when you approve each one.");
-    let r = ui.add(
-        egui::TextEdit::multiline(&mut inputs.objective)
-            .desired_rows(3)
-            .desired_width(f32::INFINITY),
-    );
-    workflows::named(r, "Agent objective");
-    ui.label(egui::RichText::new(&view.agent_limits).color(c.muted));
-    match view.agent_cost_known {
-        Some(false) => {
-            ui.checkbox(
-                &mut inputs.accept_unknown_cost,
-                "I accept that the cost of this run cannot be calculated (no prices configured, or usage not reported)",
-            );
-        }
-        Some(true) => {}
-        None => {
-            ui.label(egui::RichText::new("The agent needs an `agent` route in the [ai] settings, with a model marked as supporting tools.").color(c.warning));
-        }
-    }
-    let can = inputs.agent_objective(view.agent_cost_known).is_some();
-    if ui.add_enabled(can, egui::Button::new("Start")).clicked() {
-        acts.push(Act::AgentStart);
-    }
-}
-
-fn agent_top(ui: &mut egui::Ui, labels: &mut Labels, agent: &AgentView, acts: &mut Vec<Act>) {
-    let c = style::colors(ui.ctx());
-    text_line(ui, labels, &agent.objective, c.strong);
-    text_line(
-        ui,
-        labels,
-        &format!("Sent to {}", agent.destination),
-        c.muted,
-    );
-    status(ui, &format!("State: {}", agent.step), c.text, "Agent state");
-    text_line(ui, labels, &agent.progress, c.muted);
-    match &agent.waiting {
-        Waiting::Plan => {
-            ui.label("Approving lets the agent read files in this folder (not ignored or secret files) and send what it reads to the provider above.");
-            ui.horizontal(|ui| {
-                if ui.button("Approve Plan…").clicked() {
-                    acts.push(Act::AgentApprove);
-                }
-                if ui.button("Stop").clicked() {
-                    acts.push(Act::AgentStop);
-                }
-            });
-        }
-        Waiting::Task { label, details } => {
-            text_line(ui, labels, &format!("Run “{label}”?"), c.strong);
-            for d in details {
-                text_line(ui, labels, &format!("• {d}"), c.text);
-            }
-            ui.label("It runs with your workspace trust. Its actual exit status and test results are reported back.");
-            ui.horizontal(|ui| {
-                if ui.button("Run Task…").clicked() {
-                    acts.push(Act::AgentApprove);
-                }
-                if ui.button("Decline").clicked() {
-                    acts.push(Act::AgentDecline);
-                }
-                if ui.button("Stop").clicked() {
-                    acts.push(Act::AgentStop);
-                }
-            });
-        }
-        Waiting::Review => {
-            ui.label("The agent proposed changes. Nothing changes until you apply them.");
-            ui.horizontal(|ui| {
-                if ui.button("Review Proposal").clicked() {
-                    acts.push(Act::AgentReview);
-                }
-                if ui.button("Stop").clicked() {
-                    acts.push(Act::AgentStop);
-                }
-            });
-        }
-        Waiting::Working => {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                if ui.button("Stop").clicked() {
-                    acts.push(Act::AgentStop);
-                }
-            });
-        }
-        Waiting::Nothing => {}
-    }
-    ui.horizontal(|ui| {
-        if !agent.terminal
-            && ui
-                .small_button("Revoke agent permission")
-                .on_hover_text("Withdraw the permission you gave this run; it stops at once")
-                .clicked()
-        {
-            acts.push(Act::AgentRevoke);
-        }
-        if agent.terminal && ui.button("New Run").clicked() {
-            acts.push(Act::AgentNew);
-        }
-    });
-    if !agent.files.is_empty() {
-        text_line(
-            ui,
-            labels,
-            &format!("Files: {}", agent.files.join(", ")),
-            c.muted,
-        );
     }
 }
 
@@ -484,6 +328,9 @@ impl SoriteApp {
         if model::needs_debugger(command) {
             return self.debugger_command(command);
         }
+        // A contextual question starts a new conversation.
+        let _ = self.ide.chat_bind(None);
+        self.chat_in_tab = false;
         let active = self.active();
         let prepared = self.ide.with_ai(|ai, ide| ai.command(ide, active, command));
         self.show_preview(prepared);
@@ -491,6 +338,8 @@ impl SoriteApp {
 
     /// Inline edit of the selection, from an instruction.
     pub(super) fn ai_edit_selection(&mut self, instruction: String) {
+        let _ = self.ide.chat_bind(None);
+        self.chat_in_tab = false;
         let active = self.active();
         let prepared = self
             .ide
@@ -498,103 +347,30 @@ impl SoriteApp {
         self.show_preview(prepared);
     }
 
-    /// The person approved the preview.
+    /// The person approved the preview: it is sent in the chat's
+    /// conversation (made now if the chat has none), shown in its tab.
     pub(super) fn send_prepared(&mut self, id: u64) {
-        match self.ide.with_ai(|ai, ide| ai.send(ide, id)) {
-            Ok(()) => {
-                self.ai.inputs.tab = Tab::Chat;
-                self.show_view("ai");
-            }
+        let edit = self
+            .ide
+            .ai()
+            .preview()
+            .is_some_and(|p| p.id == id && p.pending.purpose == Purpose::Edit);
+        let show = self.chat_in_tab || !edit;
+        match self.ide.chat_send(id) {
+            Ok(conversation) if show => self.show_chat(conversation),
+            Ok(_) => {}
             Err(message) => self.notify(Notice::Info(message)),
         }
     }
 
+    /// AI > Agent: the Agents window (AW-009; the agent's own tool
+    /// window was retired).
     pub(super) fn toggle_agent(&mut self) {
-        if self.shell_view_shown("ai") && self.ai.inputs.tab == Tab::Agent {
-            self.hide_view("ai");
+        let agents = ide_core::ai_workbench::AGENTS_VIEW;
+        if self.shell_view_shown(agents) {
+            self.hide_view(agents);
         } else {
-            self.ai.inputs.tab = Tab::Agent;
-            self.show_view("ai");
-        }
-    }
-
-    /// The AI tool window.
-    pub(super) fn ai_panel(&mut self, ui: &mut egui::Ui) {
-        self.ai.refresh(&mut self.ide);
-        let theme = self.ide.theme().clone();
-        let font_size = self.ide.settings().font_size;
-        let mut acts = Vec::new();
-        let mut opened = None;
-        let Some((view, inputs)) = self.ai.parts() else {
-            return;
-        };
-        let labels = &mut self.labels;
-        let texts = &mut self.ai_texts;
-        let host = &mut self.editor;
-        header(ui, inputs);
-        ui.separator();
-        if !setup(ui, view, &mut acts) {
-            match inputs.tab {
-                Tab::Chat => {
-                    chat_top(ui, labels, view, inputs, &mut acts);
-                    egui::Panel::bottom("ai-chat-controls")
-                        .resizable(false)
-                        .frame(egui::Frame::NONE)
-                        .show(ui, |ui| {
-                            ui.separator();
-                            chat_controls(ui, labels, view, inputs, &mut acts);
-                        });
-                    if view.conversation.is_empty() {
-                        ui.label(
-                            egui::RichText::new("Ask about your code, or attach context first.")
-                                .color(style::colors(ui.ctx()).muted),
-                        );
-                    } else {
-                        opened = transcript(
-                            ui,
-                            host,
-                            &mut texts.conversation,
-                            &view.conversation,
-                            "Conversation",
-                            AI_CHAT_SLOT,
-                            &mut texts.follow_conversation,
-                            &theme,
-                            font_size,
-                        );
-                    }
-                }
-                Tab::Agent => match &view.agent {
-                    None => agent_start(ui, view, inputs, &mut acts),
-                    Some(agent) => {
-                        agent_top(ui, labels, agent, &mut acts);
-                        ui.separator();
-                        let _ = transcript(
-                            ui,
-                            host,
-                            &mut texts.log,
-                            &agent.log,
-                            "Agent activity",
-                            AI_LOG_SLOT,
-                            &mut texts.follow_log,
-                            &theme,
-                            font_size,
-                        );
-                    }
-                },
-            }
-        }
-        // Ctrl+click on a path: only a link the answer offers opens.
-        if let Some(LinkTarget::File { path, line, .. }) = opened {
-            let wanted = path.trim_start_matches("./");
-            if let Some(link) = view.links.iter().find(|l| {
-                l.label.split(':').next() == Some(wanted)
-                    && (line.is_none() || l.line == line.map(|n| n as usize))
-            }) {
-                acts.push(Act::Open(link.clone()));
-            }
-        }
-        for act in acts {
-            self.ai_act(act);
+            self.run_ai_workbench_command("sorite.ai.showAgents");
         }
     }
 
@@ -604,7 +380,7 @@ impl SoriteApp {
                 let Some(text) = self.ai.inputs.message() else {
                     return;
                 };
-                let active = self.active();
+                let active = self.chat_document();
                 let purpose = self.ai.inputs.purpose;
                 let prepared = self
                     .ide
@@ -625,9 +401,12 @@ impl SoriteApp {
                 }
                 Ok(())
             }
-            Act::Clear => self.ide.with_ai(|ai, ide| ai.clear(ide)),
+            Act::Clear => {
+                self.new_chat();
+                Ok(())
+            }
             Act::Attach(kind) => {
-                let active = self.active();
+                let active = self.chat_document();
                 self.ide.with_ai(|ai, ide| ai.attach(ide, active, kind))
             }
             Act::AttachFile => {
@@ -675,20 +454,6 @@ impl SoriteApp {
                 self.stop_debugger_sharing();
                 Ok(())
             }
-            Act::AgentStart => {
-                let cost = self.ai.view().and_then(|v| v.agent_cost_known);
-                let Some(objective) = self.ai.inputs.agent_objective(cost) else {
-                    return;
-                };
-                let accept = self.ai.inputs.accept_unknown_cost;
-                let started = self
-                    .ide
-                    .with_ai(|ai, ide| ai.agent_start(ide, &objective, accept));
-                if started.is_ok() {
-                    self.ai.inputs.objective.clear();
-                }
-                started
-            }
             Act::AgentApprove => {
                 self.ask_approval(Approval::Agent);
                 Ok(())
@@ -709,10 +474,6 @@ impl SoriteApp {
             }
             Act::AgentRevoke => {
                 self.ide.with_ai(|ai, ide| ai.agent_revoke(ide));
-                Ok(())
-            }
-            Act::AgentNew => {
-                self.ide.ai_mut().agent_new();
                 Ok(())
             }
         };

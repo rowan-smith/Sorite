@@ -2042,7 +2042,7 @@ The native workbench's version control: the Version Control tool window, compari
 
 ## NF-020: AI views {#nf-020-ai-views}
 
-The native workbench's AI: a registered tool window on the right bar with Chat and Agent tabs, the request preview, edit proposals through a review dialog, inline ghost text, and the approvals for the agent's plan and tasks, inline suggestions and debugger sharing. Everything comes from the core's AI session (`ide_core::ai_session`); the model in `ide-workbench` is toolkit-free and reads no files. The old `ai_ui.rs` chat panel and `agent_ui.rs` were replaced at parity and `agent_ui.rs` deleted. User guide: [use AI](../guides/ai.md#the-ai-window).
+The native workbench's AI: a registered tool window on the right bar with Chat and Agent tabs, the request preview, edit proposals through a review dialog, inline ghost text, and the approvals for the agent's plan and tasks, inline suggestions and debugger sharing. Everything comes from the core's AI session (`ide_core::ai_session`); the model in `ide-workbench` is toolkit-free and reads no files. The old `ai_ui.rs` chat panel and `agent_ui.rs` were replaced at parity and `agent_ui.rs` deleted. User guide: [use AI](../guides/ai.md#chat).
 
 **Commits** (`nf(020)`): b136880 tool window, model and approvals; 2c970ba window tests and scenes; 8c2ffd4 review dialog and short approvals; and 89dcad7 close-out.
 
@@ -2097,6 +2097,8 @@ The native workbench's AI: a registered tool window on the right bar with Chat a
 - The review dialog lists edits beside one document of the proposed text.
 - An unchecked checkbox is faint on some backgrounds.
 - Checked in a real window on Linux under Xvfb only, with a fake local provider, up to the agent's plan approval (screenshots `unified-ui/nf020-ai-0[1-5]-*`); nothing was verified with a screen reader.
+
+**Later (AW-009).** The AI tool window was retired: the chat is the **Chat** mode of conversation tabs and the agent is the Agents window; stored layouts move from `ai` to `sorite.ai.agents`. Parity is tracked in the [agentic workbench ledger](./agentic-workbench-validation.md#aw-009).
 
 ## NF-021: Preview host and Markdown preview {#nf-021-preview-host}
 

@@ -38,6 +38,8 @@ pub struct Composer {
     pub accept_unknown_cost: bool,
     /// A path to reference, resolved by the core before it is inserted.
     pub reference: String,
+    /// Ask the model (the chat, AW-009) instead of starting an agent run.
+    pub ask: bool,
 }
 
 impl Composer {
@@ -90,6 +92,8 @@ pub struct ConversationTab {
     pub run: Option<RunId>,
     pub agent: Option<AgentView>,
     pub live: bool,
+    /// The chat's answer being written in this conversation, if any.
+    pub chat_live: Option<String>,
     pub problem: Option<String>,
     /// The conversation no longer exists.
     pub gone: bool,
@@ -202,6 +206,15 @@ impl ConversationTab {
         self.run = newest.map(|(run, _)| run);
         self.live = newest.is_some_and(|(_, s)| s.live());
         self.agent = newest.and_then(|(_, s)| s.agent.run.as_ref().map(ai::agent_view));
+        let chat = &ide.ai().chat;
+        self.chat_live =
+            (chat.job.is_some() && chat.conversation.as_ref() == Some(id)).then(|| {
+                chat.turns
+                    .last()
+                    .filter(|t| t.role == ide_core::ai_session::Role::Assistant)
+                    .map(|t| t.text.clone())
+                    .unwrap_or_default()
+            });
     }
 
     fn build(&mut self, ide: &Ide) {
@@ -244,6 +257,11 @@ impl ConversationTab {
             }
             collect_links(ide, agent.log.text(), &mut links);
         }
+        if let Some(answer) = &self.chat_live {
+            text.push("", Look::Plain);
+            text.push("AI (writing)", Look::Heading);
+            text.push_answer(&cut(answer, MAX_TURN_BYTES));
+        }
         let version = u64::from(self.loaded_from)
             ^ ((self.turns.len() as u64) << 20)
             ^ (u64::from(self.total) << 40)
@@ -251,7 +269,11 @@ impl ConversationTab {
                 .agent
                 .as_ref()
                 .map_or(0, |a| a.log.version().rotate_left(7))
-            ^ u64::from(self.live);
+            ^ u64::from(self.live)
+            ^ self
+                .chat_live
+                .as_ref()
+                .map_or(0, |a| (a.len() as u64).rotate_left(13) | 1);
         self.transcript = text.stamped(self.transcript.version().wrapping_add(1) ^ version);
         self.links = links;
     }

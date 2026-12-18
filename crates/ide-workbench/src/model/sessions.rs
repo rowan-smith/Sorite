@@ -165,7 +165,6 @@ impl Sessions {
 /// The indicator of conversation `id`, from the runs the AI host holds:
 /// the newest run linked to it decides.
 pub fn indicator(ide: &Ide, id: &ConversationId) -> Indicator {
-    use ide_core::ai::agent::AgentState;
     let Some((_, slot)) = ide
         .ai()
         .agent_runs()
@@ -174,19 +173,25 @@ pub fn indicator(ide: &Ide, id: &ConversationId) -> Indicator {
     else {
         return Indicator::Idle;
     };
-    match slot.agent.run.as_ref().map(|r| r.state()) {
-        None => Indicator::Idle,
-        Some(
-            AgentState::PlanReady { .. }
-            | AgentState::NeedsApproval { .. }
-            | AgentState::ReviewingProposal { .. },
-        ) => Indicator::NeedsApproval,
-        Some(AgentState::Planning | AgentState::Working | AgentState::RunningTool { .. }) => {
+    slot.agent
+        .run
+        .as_ref()
+        .map_or(Indicator::Idle, |r| indicator_of(r.state()))
+}
+
+/// The indicator of a run in `state`.
+pub fn indicator_of(state: &ide_core::ai::agent::AgentState) -> Indicator {
+    use ide_core::ai::agent::AgentState;
+    match state {
+        AgentState::PlanReady { .. }
+        | AgentState::NeedsApproval { .. }
+        | AgentState::ReviewingProposal { .. } => Indicator::NeedsApproval,
+        AgentState::Planning | AgentState::Working | AgentState::RunningTool { .. } => {
             Indicator::Active
         }
-        Some(AgentState::Stopped { .. }) => Indicator::Interrupted,
-        Some(AgentState::Failed { .. }) => Indicator::Failed,
-        Some(AgentState::Finished { .. }) => Indicator::Completed,
+        AgentState::Stopped { .. } => Indicator::Interrupted,
+        AgentState::Failed { .. } => Indicator::Failed,
+        AgentState::Finished { .. } => Indicator::Completed,
     }
 }
 

@@ -658,7 +658,6 @@ impl Shell {
             ids::TOGGLE_PROBLEMS => return view(self, "problems"),
             ids::TOGGLE_TASKS => return view(self, "tasks"),
             ids::TOGGLE_DEBUG => return view(self, "debug"),
-            ids::AI_CHAT => return view(self, "ai"),
             "view.toggleProject" => return view(self, "explorer"),
             "view.toggleSearch" => return view(self, "search"),
             "view.toggleTerminal" => return view(self, "terminal"),
@@ -736,8 +735,8 @@ mod tests {
         assert!(is_shown(s.layout(), "problems", &all));
         s.run(ids::TOGGLE_PROBLEMS, &all, &none);
         assert!(!is_shown(s.layout(), "problems", &all));
-        let no_ai = |id: &str| id != "ai";
-        assert_eq!(s.run(ids::AI_CHAT, &no_ai, &none), ShellRun::Nothing);
+        // The chat opens a conversation tab: the host's command.
+        assert_eq!(s.run(ids::AI_CHAT, &all, &none), ShellRun::NotShell);
         assert!(!s.dock_visible(Dock::Right));
         assert_eq!(
             s.run(ids::FIND_IN_FILES, &all, &none),

@@ -46,7 +46,6 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
     "search",
     "vcs",
     "debug",
-    "ai",
     "problems",
     "locations",
     "tasks",
@@ -395,11 +394,29 @@ impl SoriteApp {
         if !layout.zen {
             let bars = self.shell.activity_bars(&avail);
             let unread = self.notifications.unread();
+            // Runs waiting for the person: on Sessions and Agents (AW-009).
+            let waiting = if self.ide.ai_workbench_activation().is_some() {
+                ide_workbench::model::agents::Agents::waiting(&self.ide)
+            } else {
+                0
+            };
             let badges = &self.badges;
             let badge = move |id: &str| {
                 if id == "notifications" {
                     return (unread > 0)
                         .then(|| (unread.to_string(), components::BadgeTone::Accent));
+                }
+                if id == ide_core::ai_workbench::AGENTS_VIEW
+                    || id == ide_core::ai_workbench::SESSIONS_VIEW
+                {
+                    return (waiting > 0).then(|| {
+                        (
+                            ide_workbench::model::badges::count_text(waiting),
+                            components::BadgeTone::from(
+                                ide_core::presentation::BadgeLevel::Warning,
+                            ),
+                        )
+                    });
                 }
                 badges.get(id).map(|b| {
                     (
@@ -425,9 +442,6 @@ impl SoriteApp {
         let shown = self.shell.views.frame(&layout, &avail);
         self.contributed_shown(&shown);
         for s in &shown {
-            if s.build && s.id == "ai" {
-                self.ide.with_ai(|ai, ide| ai.load_history(ide));
-            }
             if s.build && matches!(s.id, "tasks" | "debug") {
                 self.discover_tasks();
             }
@@ -602,7 +616,6 @@ impl SoriteApp {
             "explorer" => self.explorer_view(ui),
             "search" => self.search_panel(ui),
             "debug" => self.debug_panel(ui),
-            "ai" => self.ai_panel(ui),
             "problems" => self.problems_panel(ui),
             "locations" => self.references_panel(ui),
             "tasks" => self.tasks_panel(ui),

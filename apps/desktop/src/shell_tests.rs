@@ -67,15 +67,7 @@ fn the_shell_is_named_for_assistive_technology() {
     frames(&mut h, 3);
     assert_every_control_named(h.root().accesskit_node());
     // The activity bars (U6, U7), the bottom group opening dock tabs.
-    for title in [
-        "Project",
-        "Search",
-        "Problems",
-        "Debug",
-        "Run",
-        "Terminal",
-        "AI Assistant",
-    ] {
+    for title in ["Project", "Search", "Problems", "Debug", "Run", "Terminal"] {
         h.get_by_role_and_label(Role::Tab, title);
     }
     // The status bar, in the core's order; nothing constant (U17).
@@ -2650,8 +2642,8 @@ fn the_explorer_says_why_a_file_is_ignored_and_results_lead_on() {
     ));
 }
 
-/// NF-020: the AI window after an answer, and the request preview, in
-/// both themes. The provider's address is the only line that changes per
+/// NF-020: the chat (in a conversation tab since AW-009) after an
+/// answer, and the request preview, in both themes. The provider's address is the only line that changes per
 /// run; it is replaced.
 #[test]
 fn the_ai_scenes_in_both_themes() {
@@ -2667,7 +2659,7 @@ fn the_ai_scenes_in_both_themes() {
                 ai.url
             ));
             let mut h = opened(&ws);
-            h.state_mut().show_view("ai");
+            h.state_mut().open_chat();
             frames(&mut h, 3);
             h.get_by_label("Message to AI").click();
             h.step();
@@ -2683,7 +2675,6 @@ fn the_ai_scenes_in_both_themes() {
                 h.get_by_label("Send").click();
                 wait_until(&mut h, "the answer", |app| {
                     app.ide.ai().chat.status == "Done"
-                        && app.ai.view().is_some_and(|v| !v.links.is_empty())
                 });
                 frames(&mut h, 6);
             }
@@ -2709,6 +2700,68 @@ fn the_ai_scenes_in_both_themes() {
                     path.display()
                 );
             }
+        }
+    }
+}
+
+/// AW-009: the Agents window with a run waiting for its plan's approval,
+/// in both themes. The workspace path is the only per-run line; it is
+/// replaced.
+#[test]
+fn the_agents_scene_in_both_themes() {
+    use super::Reply;
+    for theme in ["dark", "light"] {
+        let ai = super::fake_ai(vec![Reply::Stream(
+            vec!["1. Read notes.txt".into()],
+            Duration::ZERO,
+        )]);
+        let ws = Workspace::new().file("notes.txt", "plan\n").settings(&format!(
+            "theme = \"builtin.{theme}\"\n[ai]\n[[ai.providers]]\nid = \"local\"\nkind = \"local\"\nbase_url = \"{}\"\nmodels = [\"m\"]\n\n[ai.providers.model_options.\"m\"]\ntools = true\n\n[ai.routes]\nagent = \"local/m\"\n",
+            ai.url
+        ));
+        let mut h = opened(&ws);
+        h.state_mut().ide.set_workspace_sharing(true).unwrap();
+        h.state_mut()
+            .run_ai_workbench_command("sorite.ai.showAgents");
+        frames(&mut h, 2);
+        h.state_mut()
+            .ide
+            .conversation_new_run("Summarise the notes", false, true)
+            .unwrap();
+        wait_until(&mut h, "the plan", |app| {
+            app.ide.ai().agent_runs().any(|(_, s)| {
+                s.agent
+                    .run
+                    .as_ref()
+                    .is_some_and(|r| r.state().label() == "waiting for plan approval")
+            })
+        });
+        frames(&mut h, 6);
+        let root = ws.root.display().to_string();
+        let scene: String = scene_summary(&h, &ws)
+            .replace(&ai.url, "<provider>")
+            .replace(&root, "<root>")
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("TextRun "))
+            // Token estimates follow the request's size (paths differ).
+            .filter(|l| !l.starts_with("Label \"Steps "))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("snapshots")
+            .join(format!("agents-{theme}.scene"));
+        if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+            std::fs::write(&path, &scene).unwrap();
+            continue;
+        }
+        let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+            panic!("{}: {e}; write it with UPDATE_SNAPSHOTS=1", path.display())
+        });
+        if let Err(diff) = super::kit::compare_scenes(&expected, &scene) {
+            panic!(
+                "the {theme} Agents window differs from {}:\n{diff}",
+                path.display()
+            );
         }
     }
 }

@@ -810,9 +810,7 @@ impl SoriteApp {
                 }
             }
             Action::NewTerminal => self.new_terminal(),
-            Action::ShowChat => {
-                self.show_view("ai");
-            }
+            Action::ShowChat => self.open_chat(),
             Action::TerminalWrite(text) => {
                 match self
                     .terminal

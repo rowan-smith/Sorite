@@ -1825,10 +1825,10 @@
   },
   "ai": {
    "native": "working",
-   "native_entry": "right bar (AI Assistant): Chat and Agent tabs",
-   "place": "Right bar: AI assistance",
-   "package": "NF-020",
-   "note": "model::ai, ai_ui.rs (NF-020)"
+   "native_entry": "retired by AW-009: the chat is a conversation tab's Chat mode (AI > Chat), the agent is the Agents window; stored layouts move to sorite.ai.agents",
+   "place": "Editor workspace: conversation tabs; right bar: Agents",
+   "package": "NF-020, AW-009",
+   "note": "model::ai, model::conversation, model::agents, ai_ui.rs, ai_workbench_ui.rs"
   },
   "preview": {
    "native": "working",

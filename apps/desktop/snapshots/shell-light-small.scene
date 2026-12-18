@@ -22,7 +22,6 @@ Tab "Problems"
 Tab "Debug"
 Tab "Run"
 Tab "Terminal"
-Tab "AI Assistant"
 Tab "Notifications"
 Tab "Structure"
 Label "Project"
@@ -34,20 +33,16 @@ TreeItem "helper.rs"
 TreeItem "main.rs"
 TreeItem "notes.md"
 Splitter "Resize Project"
-Label "AI Assistant"
-  TextRun "AI Assistant"
+Label "Notifications"
+  TextRun "Notifications"
 Button "Close side bar"
-Button "AI Assistant view actions"
-Tab "Chat"
-Tab "Agent"
-Label "AI is not set up"
-  TextRun "AI is not set up"
-Label "Add an [ai] section to <settings> (see the AI documentation)."
-Label "The rest of the editor works without it."
-  TextRun "The rest of the "
-  TextRun "editor works "
-  TextRun "without it."
-Splitter "Resize AI Assistant"
+Button "Notifications view actions"
+Label "Workspace activity"
+  TextRun "Workspace activity"
+Button "Dismiss All Notifications"
+Label "You’re all caught up."
+  TextRun "You’re all caught up."
+Splitter "Resize Notifications"
 Tab "Problems"
 Tab "Debug"
 Tab "Run"
@@ -67,8 +62,8 @@ Status "No problems. Language servers run only in a trusted folder."
 Splitter "Resize Problems"
 Alert "Restricted mode: files are editable, but language servers and other tools that can run code from this folder are off."
   TextRun "Restricted mode: files are editable, but language "
-  TextRun "servers and other tools that can run code from "
-  TextRun "this folder are off."
+  TextRun "servers and other tools that can run code from this "
+  TextRun "folder are off."
 Button "Trust this folder"
 Tab "main.rs"
 Button "Close main.rs"
@@ -91,11 +86,10 @@ MultilineTextInput "Editor: main.rs"
 592 44 48 416 #e8edf3ff
 600 48 tab 36 #0000000a
 40 44 124 416 #eef1f5ff
-484 44 120 416 #eef1f5ff
-492 100 tab 24 #dce7faff
+484 44 132 416 #eef1f5ff
 160 232 480 228 #eef1f5ff
 168 240 tab 20 #dce7faff
-160 44 320 184 #f8f9fbff
-168 52 300 76 #dfdad0ff
-168 132 304 36 #eef1f5ff
+160 44 332 184 #f8f9fbff
+168 52 312 76 #dfdad0ff
+168 132 316 36 #eef1f5ff
 172 140 tab 36 #f8f9fbff

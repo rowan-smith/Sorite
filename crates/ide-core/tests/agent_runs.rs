@@ -467,3 +467,56 @@ fn a_run_records_its_folders_and_goes_stale_when_one_changes() {
         "trust change: new epoch"
     );
 }
+
+fn chat(f: &mut Fixture, text: &str) -> ide_core::conversation_store::ConversationId {
+    use ide_core::ai::registry::Purpose;
+    let preview = f
+        .ide
+        .with_ai(|ai, ide| ai.ask(ide, None, Purpose::Chat, text))
+        .unwrap();
+    let id = f.ide.chat_send(preview).unwrap();
+    wait(&mut f.ide, "the answer", |ide| ide.ai().idle());
+    id
+}
+
+#[test]
+fn a_chat_in_a_conversation_keeps_its_turns_there_and_resumes_from_them() {
+    let mut f = fixture(&["a"]);
+    // Unbound: the first question makes the conversation.
+    assert!(f.ide.chat_conversation().is_none());
+    let id = chat(&mut f, "what does one do");
+    assert_eq!(f.ide.chat_conversation(), Some(&id));
+    let page = f.ide.conversation_turns(&id, 0, 16).unwrap();
+    let kinds: Vec<TurnKind> = page.turns.iter().map(|t| t.kind).collect();
+    assert_eq!(kinds, [TurnKind::Prompt, TurnKind::Answer]);
+    assert_eq!(page.turns[0].text, "what does one do");
+    assert!(page.turns[1].text.contains("Look at the code"));
+    // A second question in the same conversation sends the first pair.
+    chat(&mut f, "and then");
+    assert_eq!(f.ide.conversation(&id).unwrap().turns, 4);
+    let last = f.requests.lock().unwrap().last().cloned().unwrap();
+    assert!(last.contains("what does one do"), "history sent: {last}");
+
+    // A new chat starts without history; binding back loads it.
+    f.ide.chat_bind(None).unwrap();
+    assert!(f.ide.ai().chat.history.messages().is_empty());
+    let other = chat(&mut f, "something else");
+    assert_ne!(other, id);
+    let last = f.requests.lock().unwrap().last().cloned().unwrap();
+    assert!(!last.contains("what does one do"), "no history: {last}");
+    f.ide.chat_bind(Some(id.clone())).unwrap();
+    assert_eq!(f.ide.ai().chat.history.messages().len(), 4);
+    assert!(f.ide.ai().chat.turns.is_empty(), "the chat starts afresh");
+
+    // Moving while an answer is written is refused.
+    use ide_core::ai::registry::Purpose;
+    let preview = f
+        .ide
+        .with_ai(|ai, ide| ai.ask(ide, None, Purpose::Chat, "slow"))
+        .unwrap();
+    f.ide.chat_send(preview).unwrap();
+    assert!(f.ide.chat_bind(Some(other.clone())).is_err());
+    assert_eq!(f.ide.chat_conversation(), Some(&id));
+    wait(&mut f.ide, "the answer", |ide| ide.ai().idle());
+    f.ide.chat_bind(Some(other)).unwrap();
+}

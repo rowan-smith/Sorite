@@ -145,6 +145,8 @@ NF-020 (in progress on the native frontend branch) builds the native AI Assistan
 - the Agent tab becomes the Agents tool window, which takes over the right-bar slot and the `ai` view id is retired with a layout migration;
 - inline suggestions, previews and every first-party confirmation built in NF-020 are reused unchanged.
 
+Implemented at AW-009: **AI > Chat** opens the chat's conversation (or a new one) in the tab's **Chat** mode, and a conversation tab switches between Agent and Chat modes. A chat question and its answer are turns of the conversation, and the conversation's recent questions and answers are the chat's history. Contextual AI commands start a new conversation each. With AI off or not set up, **AI > Chat** shows a setup dialog instead (the tabs exist only while AI is on). The `ai` view id is retired: a stored layout naming it names `sorite.ai.agents`, and the native default right view is Notifications. The WebView workbench keeps its own AI view.
+
 ### 5.5 Workflows as arrangements
 
 | Workflow | Arrangement of the same workbench |

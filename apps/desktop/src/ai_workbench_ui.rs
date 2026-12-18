@@ -7,7 +7,9 @@
 //!
 //! The Sessions window (AW-007) lists conversations from the core's
 //! store; opening one opens or focuses its conversation tab and never
-//! starts a run. The Agents window's contents arrive with AW-009.
+//! starts a run. The Agents window (AW-009) lists agent runs and agent
+//! sessions with their controls; the chat of the retired AI tool window
+//! answers in conversation tabs (their Chat mode).
 
 use std::path::Path;
 
@@ -15,9 +17,10 @@ use eframe::egui::{self, Role, WidgetInfo};
 use ide_core::Notice;
 use ide_core::ai_workbench::{self, ActivationCause};
 use ide_core::conversation_store::{ConversationId, ExportFormat};
+use ide_workbench::model::agents::{Filter, RunRow};
 use ide_workbench::model::sessions::{self, Indicator, SessionRow};
 
-use super::{Dialog, SoriteApp};
+use super::{Dialog, SoriteApp, ai_ui};
 use crate::style;
 
 /// The instance token of the new-conversation tab.
@@ -34,12 +37,23 @@ enum TabAct {
 }
 
 /// A run button: each opens or answers first-party chrome.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum RunAct {
     Approve,
     Decline,
     Review,
     Stop,
+}
+
+/// What the person asked for in the Agents window this frame.
+enum AgentAct {
+    Run(ide_core::ai::run::RunId, RunAct),
+    Revoke(ide_core::ai::run::RunId),
+    OpenConversation(ConversationId),
+    Interrupt(ide_core::contracts::wire::AgentSessionId),
+    Resume(ide_core::contracts::wire::AgentSessionId),
+    TakeOver(ide_core::contracts::wire::AgentSessionId),
+    EndSession(ide_core::contracts::wire::AgentSessionId),
 }
 
 /// What the person asked for in the Sessions list this frame.
@@ -79,10 +93,124 @@ impl SoriteApp {
             self.sessions_view(ui);
             return;
         }
-        ui.weak("Agent runs and their controls will be listed here.");
-        if ui.button("Open AI Assistant").clicked() {
-            self.show_view("ai");
+        self.agents_view(ui);
+    }
+
+    /// The conversation of the focused tab, for the Agents filter.
+    fn focused_conversation(&self) -> Option<ConversationId> {
+        let group = self.shell.groups.groups.get(self.shell.groups.active)?;
+        let ide_workbench::model::shell::TabKey::Contributed(tab) = group.active? else {
+            return None;
+        };
+        if self.contributed_tabs.type_of(tab) != Some(ai_workbench::CONVERSATION_TAB) {
+            return None;
         }
+        ConversationId::parse(self.contributed_tabs.token_of(tab)?)
+    }
+
+    /// Once per frame: read the runs only while the window is shown.
+    pub(super) fn follow_agents(&mut self) {
+        let shown = self.ide.ai_workbench_activation().is_some()
+            && self.shell_view_shown(ai_workbench::AGENTS_VIEW);
+        if shown
+            && let Filter::Conversation(current) = &self.agents.filter
+            && *current != self.focused_conversation()
+        {
+            let focused = self.focused_conversation();
+            self.agents
+                .set_filter(&self.ide, Filter::Conversation(focused));
+        }
+        self.agents.follow(&self.ide, shown);
+    }
+
+    fn agents_view(&mut self, ui: &mut egui::Ui) {
+        self.follow_agents();
+        let mut acts = Vec::new();
+        let mut this_conversation = matches!(self.agents.filter, Filter::Conversation(_));
+        ui.horizontal(|ui| {
+            let all = ui.radio(!this_conversation, "All in workspace");
+            if all.clicked() {
+                this_conversation = false;
+            }
+            let one = ui.radio(this_conversation, "This conversation");
+            if one.clicked() {
+                this_conversation = true;
+            }
+        });
+        let wanted = if this_conversation {
+            Filter::Conversation(self.focused_conversation())
+        } else {
+            Filter::Workspace
+        };
+        self.agents.set_filter(&self.ide, wanted);
+        ui.separator();
+        if self.agents.rows.is_empty() {
+            ui.add_space(style::spacing(ui.ctx()).l);
+            ui.vertical_centered(|ui| {
+                ui.weak(if this_conversation {
+                    "No agent runs in this conversation."
+                } else {
+                    "No agent runs in this workspace."
+                });
+            });
+        }
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for row in &self.agents.rows {
+                    agent_row(ui, row, &mut acts);
+                }
+            });
+        for act in acts {
+            self.agent_act(act);
+        }
+    }
+
+    fn agent_act(&mut self, act: AgentAct) {
+        use super::ai_ui::Act;
+        let result = match act {
+            AgentAct::Run(run, what) => {
+                self.tab_act_run(run, what);
+                Ok(())
+            }
+            AgentAct::Revoke(run) => self.ide.ai_mut().agent_focus(run).map(|()| {
+                self.ai_act(Act::AgentRevoke);
+            }),
+            AgentAct::OpenConversation(id) => self
+                .open_contributed_tab(ai_workbench::CONVERSATION_TAB, id.as_str())
+                .map(|_| ()),
+            AgentAct::Interrupt(id) => self.ide.interrupt_agent_session(id, false),
+            AgentAct::Resume(id) => self.ide.resume_agent_session(id),
+            AgentAct::TakeOver(id) => self.ide.take_over_agent_session(id),
+            AgentAct::EndSession(id) => {
+                self.ide.end_agent_session(id);
+                Ok(())
+            }
+        };
+        if let Err(err) = result {
+            self.notify(Notice::Info(err));
+        }
+    }
+
+    /// A run button: focus the run, then the assistant's own act, whose
+    /// dialogs check again that what they show is current.
+    fn tab_act_run(&mut self, run: ide_core::ai::run::RunId, what: RunAct) {
+        use super::ai_ui::Act;
+        if what == RunAct::Stop {
+            self.ide
+                .with_ai(|ai, ide| ai.agent_end(ide, run, "stopped by you"));
+            return;
+        }
+        if let Err(err) = self.ide.ai_mut().agent_focus(run) {
+            self.notify(Notice::Info(err));
+            return;
+        }
+        self.ai_act(match what {
+            RunAct::Approve => Act::AgentApprove,
+            RunAct::Decline => Act::AgentDecline,
+            RunAct::Review => Act::AgentReview,
+            RunAct::Stop => Act::AgentStop,
+        });
     }
 
     /// Once per frame: read the list only while it is shown.
@@ -221,9 +349,12 @@ impl SoriteApp {
             let heading = ui.heading(&tab.title);
             let title = tab.title.clone();
             heading.widget_info(|| WidgetInfo::labeled(Role::Heading, true, &title));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                model_picker(ui, &self.ide, tab.model.as_deref(), &mut acts);
-            });
+            // The chat asks through the `chat` route; runs use this model.
+            if !tab.composer.ask {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    model_picker(ui, &self.ide, tab.model.as_deref(), &mut acts);
+                });
+            }
         });
         if let Some(problem) = &tab.problem {
             ui.colored_label(c.warning, problem);
@@ -232,14 +363,34 @@ impl SoriteApp {
         if let (Some(run), Some(agent)) = (tab.run, tab.agent.as_ref()) {
             run_panel(ui, run, agent, tab.live, &mut acts);
         }
-        // The composer at the bottom.
-        egui::Panel::bottom(egui::IdSalt::new(("conversation-composer", token)))
-            .resizable(false)
-            .frame(egui::Frame::NONE)
-            .show(ui, |ui| {
-                ui.separator();
-                composer(ui, &mut tab.composer, cost, tab.live, &mut acts);
-            });
+        mode_row(ui, &mut tab.composer.ask);
+        let mut chat_acts = Vec::new();
+        if tab.composer.ask {
+            // The chat, answering in this conversation once it is sent.
+            let here = self.ide.chat_conversation() == Some(&id);
+            self.ai.refresh(&mut self.ide);
+            if let Some((view, inputs)) = self.ai.parts()
+                && !ai_ui::setup(ui, view, &mut chat_acts)
+            {
+                ai_ui::chat_top(ui, &mut self.labels, view, inputs, here, &mut chat_acts);
+                egui::Panel::bottom(egui::IdSalt::new(("conversation-chat", token)))
+                    .resizable(false)
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        ui.separator();
+                        ai_ui::chat_controls(ui, &mut self.labels, view, inputs, &mut chat_acts);
+                    });
+            }
+        } else {
+            // The composer at the bottom.
+            egui::Panel::bottom(egui::IdSalt::new(("conversation-composer", token)))
+                .resizable(false)
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    ui.separator();
+                    composer(ui, &mut tab.composer, cost, tab.live, &mut acts);
+                });
+        }
         if tab.loaded_from > 0 && ui.small_button("Show earlier messages").clicked() {
             acts.push(TabAct::Earlier);
         }
@@ -291,12 +442,116 @@ impl SoriteApp {
         for act in acts {
             self.tab_act(&id, act);
         }
+        self.chat_acts(Some(id), chat_acts);
+    }
+
+    /// The chat's acts in a conversation tab (`None`: the new one). Send
+    /// first points the chat at the conversation, so the request carries
+    /// that conversation's history.
+    fn chat_acts(&mut self, id: Option<ConversationId>, acts: Vec<ai_ui::Act>) {
+        for act in acts {
+            if matches!(act, ai_ui::Act::Send | ai_ui::Act::Retry)
+                && let Err(err) = self.ide.chat_bind(id.clone())
+            {
+                self.notify(Notice::Info(err));
+                continue;
+            }
+            self.chat_in_tab = true;
+            self.ai_act(act);
+        }
+    }
+
+    /// AI > Chat: the chat's conversation tab (or a new one) in Chat
+    /// mode; the setup dialog while AI is off or not set up.
+    pub(super) fn open_chat(&mut self) {
+        self.ai.refresh(&mut self.ide);
+        let ready = self.ide.ai_enabled()
+            && self
+                .ai
+                .view()
+                .is_some_and(|v| matches!(v.setup, ide_core::ai_session::Setup::Ready));
+        if !ready {
+            self.dialog = Some(Dialog::AiSetup);
+            return;
+        }
+        if let Err(err) = self.ide.activate_ai_workbench(ActivationCause::Command(
+            ide_core::commands::ids::AI_CHAT.to_owned(),
+        )) {
+            self.notify(Notice::Info(err));
+            return;
+        }
+        let bound = self
+            .ide
+            .chat_conversation()
+            .cloned()
+            .filter(|id| self.ide.conversation(id).is_some());
+        let token = match bound {
+            Some(id) => {
+                self.conversations.tab(&id).composer.ask = true;
+                id.as_str().to_owned()
+            }
+            None => {
+                self.conversations.draft.ask = true;
+                DRAFT.to_owned()
+            }
+        };
+        if let Err(err) = self.open_contributed_tab(ai_workbench::CONVERSATION_TAB, &token) {
+            self.notify(Notice::Info(err));
+        }
+    }
+
+    /// The chat was sent in conversation `id`: show its tab (replacing
+    /// the new-conversation tab the question was asked in).
+    pub(super) fn show_chat(&mut self, id: ConversationId) {
+        if self.conversations.draft.ask {
+            self.conversations.draft = Default::default();
+            self.close_draft_tabs();
+        }
+        self.conversations.tab(&id).composer.ask = true;
+        if let Some((_, follow)) = self.conversation_texts.get_mut(id.as_str()) {
+            *follow = true;
+        }
+        if let Err(err) = self.open_contributed_tab(ai_workbench::CONVERSATION_TAB, id.as_str()) {
+            self.notify(Notice::Info(err));
+        }
+    }
+
+    /// New Chat: the chat starts afresh in a new conversation; the old
+    /// one stays in Sessions.
+    pub(super) fn new_chat(&mut self) {
+        if let Err(err) = self.ide.chat_bind(None) {
+            self.notify(Notice::Info(err));
+            return;
+        }
+        self.conversations.draft.ask = true;
+        if let Err(err) = self.open_contributed_tab(ai_workbench::CONVERSATION_TAB, DRAFT) {
+            self.notify(Notice::Info(err));
+        }
     }
 
     /// A new conversation: it exists once its first prompt is sent.
     fn draft_tab(&mut self, ui: &mut egui::Ui) {
         let heading = ui.heading("New Conversation");
         heading.widget_info(|| WidgetInfo::labeled(Role::Heading, true, "New Conversation"));
+        mode_row(ui, &mut self.conversations.draft.ask);
+        if self.conversations.draft.ask {
+            let here = self.ide.chat_conversation().is_none();
+            let mut chat_acts = Vec::new();
+            self.ai.refresh(&mut self.ide);
+            if let Some((view, inputs)) = self.ai.parts()
+                && !ai_ui::setup(ui, view, &mut chat_acts)
+            {
+                ai_ui::chat_top(ui, &mut self.labels, view, inputs, here, &mut chat_acts);
+                ui.label(
+                    egui::RichText::new("Ask about your code, or attach context first. Nothing is sent until you approve the exact request.")
+                        .color(style::colors(ui.ctx()).muted),
+                );
+                ui.separator();
+                ai_ui::chat_controls(ui, &mut self.labels, view, inputs, &mut chat_acts);
+            }
+            self.chat_acts(None, chat_acts);
+            return;
+        }
         ui.label("Describe what the agent should do. It first proposes a plan; nothing from your workspace is sent until you approve it. Changes are proposals you review.");
         let cost = tab_cost(&mut self.ide, None);
         let mut acts = Vec::new();
@@ -336,7 +591,7 @@ impl SoriteApp {
     }
 
     /// Close the new-conversation tab wherever it is open.
-    fn close_draft_tabs(&mut self) {
+    pub(super) fn close_draft_tabs(&mut self) {
         let drafts: Vec<_> = self
             .contributed_tabs
             .open_tabs()
@@ -379,20 +634,7 @@ impl SoriteApp {
                     self.notify(Notice::Info(err));
                 }
             }
-            TabAct::Run(run, what) => {
-                // The run's dialogs act on the focused run: focus it first.
-                // Each dialog checks again that what it shows is current.
-                if let Err(err) = self.ide.ai_mut().agent_focus(run) {
-                    self.notify(Notice::Info(err));
-                    return;
-                }
-                self.ai_act(match what {
-                    RunAct::Approve => Act::AgentApprove,
-                    RunAct::Decline => Act::AgentDecline,
-                    RunAct::Review => Act::AgentReview,
-                    RunAct::Stop => Act::AgentStop,
-                });
-            }
+            TabAct::Run(run, what) => self.tab_act_run(run, what),
         }
     }
 
@@ -746,6 +988,19 @@ fn run_panel(
     ui.separator();
 }
 
+/// Agent (a run that plans and may propose changes) or Chat (ask the
+/// model; each request is previewed before it is sent).
+fn mode_row(ui: &mut egui::Ui, ask: &mut bool) {
+    ui.horizontal(|ui| {
+        ui.label("Mode:");
+        for (value, label) in [(false, "Agent"), (true, "Chat")] {
+            let r = ui.selectable_value(ask, value, label);
+            r.widget_info(|| WidgetInfo::labeled(Role::Tab, true, label));
+            crate::components::mark_selected(ui, &r, *ask == value);
+        }
+    });
+}
+
 /// The prompt, its options and Send (Ctrl+Enter).
 fn composer(
     ui: &mut egui::Ui,
@@ -804,4 +1059,137 @@ fn composer(
             ui.weak("A run of this conversation is working.");
         }
     });
+}
+
+/// A painted state dot, named for assistive technology.
+fn state_dot(ui: &mut egui::Ui, indicator: Indicator) {
+    let color = indicator_color(ui, indicator);
+    let size = ui.text_style_height(&egui::TextStyle::Body);
+    let (rect, dot) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), size / 4.0, color);
+    dot.widget_info(|| WidgetInfo::labeled(Role::Label, true, indicator.label()));
+}
+
+/// One run of the Agents window: its state and figures, then buttons
+/// that act through the AI host or open first-party dialogs.
+fn agent_row(ui: &mut egui::Ui, row: &RunRow, acts: &mut Vec<AgentAct>) {
+    use ide_workbench::model::ai::Waiting;
+    let c = style::colors(ui.ctx());
+    let t = style::tokens(ui.ctx());
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            state_dot(ui, row.indicator);
+            let name = format!("Run {}: {}", row.run.0, row.agent.objective);
+            let r = ui.add(
+                egui::Label::new(egui::RichText::new(&row.agent.objective).strong()).truncate(),
+            );
+            r.widget_info(|| WidgetInfo::labeled(Role::Label, true, &name));
+        });
+        let state = format!("State: {}", row.agent.step);
+        let r = ui.label(&state);
+        r.widget_info(|| {
+            let mut info =
+                WidgetInfo::labeled(Role::Status, true, format!("Run {} state", row.run.0));
+            info.current_text_value = Some(state.clone());
+            info
+        });
+        if let Some((id, title)) = &row.conversation
+            && ui.link(format!("Conversation: {title}")).clicked()
+        {
+            acts.push(AgentAct::OpenConversation(id.clone()));
+        }
+        if let Some(current) = &row.current {
+            ui.add(
+                egui::Label::new(egui::RichText::new(format!("Now: {current}")).color(c.muted))
+                    .truncate(),
+            );
+        }
+        ui.label(egui::RichText::new(&row.agent.progress).color(c.muted));
+        let access = if row.writes {
+            "may propose changes"
+        } else {
+            "looks only"
+        };
+        ui.label(egui::RichText::new(format!("{}; {access}", row.roots.join(", "))).color(c.muted));
+        if !row.agent.files.is_empty() {
+            ui.label(
+                egui::RichText::new(format!("Files read: {}", row.agent.files.join(", ")))
+                    .color(c.muted),
+            );
+        }
+        // The supervisor measures no process of an agent run: say so.
+        ui.label(egui::RichText::new("CPU and memory: unavailable").color(c.muted));
+        ui.horizontal_wrapped(|ui| {
+            match &row.agent.waiting {
+                Waiting::Plan => {
+                    ui.colored_label(c.warning, "Waiting for your approval");
+                    if ui.button("Review Plan…").clicked() {
+                        acts.push(AgentAct::Run(row.run, RunAct::Approve));
+                    }
+                }
+                Waiting::Task { .. } => {
+                    ui.colored_label(c.warning, "Waiting for your approval");
+                    if ui.button("Review Task…").clicked() {
+                        acts.push(AgentAct::Run(row.run, RunAct::Approve));
+                    }
+                    if ui.button("Decline").clicked() {
+                        acts.push(AgentAct::Run(row.run, RunAct::Decline));
+                    }
+                }
+                Waiting::Review => {
+                    if ui.button("Review Proposal").clicked() {
+                        acts.push(AgentAct::Run(row.run, RunAct::Review));
+                    }
+                }
+                Waiting::Working | Waiting::Nothing => {}
+            }
+            if row.live {
+                let stop = ui.button("Stop");
+                stop.widget_info(|| {
+                    WidgetInfo::labeled(Role::Button, true, format!("Stop run {}", row.run.0))
+                });
+                if stop.clicked() {
+                    acts.push(AgentAct::Run(row.run, RunAct::Stop));
+                }
+                if ui
+                    .small_button("Revoke permission")
+                    .on_hover_text("Withdraw the permission you gave this run; it stops at once")
+                    .clicked()
+                {
+                    acts.push(AgentAct::Revoke(row.run));
+                }
+            }
+        });
+        if let Some(session) = &row.session {
+            ui.add_space(t.spacing.s);
+            ui.strong(format!("Agent session {}", session.id.0));
+            ui.label(format!(
+                "{} · {} min left · {} in flight",
+                session.state, session.minutes_left, session.in_flight
+            ));
+            ui.label(egui::RichText::new(&session.budget).color(c.muted));
+            for resource in &session.resources {
+                ui.label(egui::RichText::new(format!("Owns {resource}")).color(c.muted));
+            }
+            if session.live {
+                ui.horizontal_wrapped(|ui| {
+                    if session.paused {
+                        if ui.button("Resume").clicked() {
+                            acts.push(AgentAct::Resume(session.id));
+                        }
+                    } else if ui.button("Interrupt").clicked() {
+                        acts.push(AgentAct::Interrupt(session.id));
+                    }
+                    if ui.button("Take Over").clicked() {
+                        acts.push(AgentAct::TakeOver(session.id));
+                    }
+                    if ui.button("End Session").clicked() {
+                        acts.push(AgentAct::EndSession(session.id));
+                    }
+                });
+            }
+        }
+    });
+    ui.add_space(t.spacing.s);
 }

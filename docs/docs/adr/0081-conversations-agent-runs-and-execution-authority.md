@@ -59,6 +59,11 @@ AW-005 and AW-006: store tests (bounds, corruption, retention, owner-only permis
 - History consent (W14): a run that carries a conversation's history is refused with `StartRefusal::History { destination, turns }` until the person agrees in a first-party dialog (`Ide::conversation_allow_history`, checked against the current destination). The agreement is kept in memory per conversation (at most 64), never stored with the conversation, and cleared when AI is turned off; a new model or endpoint asks again.
 - A new conversation exists from its first send (`Ide::conversation_new_run`); if its run cannot start, the conversation is not kept.
 
+## Implementation notes (AW-009)
+
+- The chat (NF-020's single chat) answers in a conversation: `Ide::chat_bind` points it at one (refused while an answer is written) and loads that conversation's latest question and answer pairs as its history; `Ide::chat_send` sends an approved preview in it, creating the conversation from the first question. Questions, answers and the chat's review notes are conversation turns; the single legacy history file is no longer written while the chat is bound (it is still read for an unbound chat, as the WebView uses it).
+- Binding grants nothing: the chat's requests still go only through the exact preview the person approves.
+
 ## Owner decision (2026-12-12)
 
 Accepted in principle with the [agentic workbench plan](../roadmap/agentic-workbench.md#owner-decision-2026-12-12), approved as recommended (decisions D1 to D11). Formal acceptance at the AW-010 checkpoint.

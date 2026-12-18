@@ -1549,18 +1549,22 @@ fn the_mixed_workspace_through_the_desktop_app() {
     if h.state().shell_view_shown("tasks") {
         command(&mut h, ids::TOGGLE_TASKS);
     }
-    command(&mut h, ids::AI_AGENT);
+    // AW-009: the run starts in a new conversation tab (Agent mode).
+    h.state_mut()
+        .run_ai_workbench_command("sorite.ai.newConversation");
     frames(&mut h, 2);
-    h.state_mut().ai.inputs.objective =
+    h.state_mut().conversations.draft.input =
         "Compute VAT without multiplying, in Rust and Python, and run the Rust tests".into();
-    h.get_by_label("I accept that the cost of this run cannot be calculated (no prices configured, or usage not reported)").click();
+    h.state_mut().conversations.draft.writes = true;
+    h.get_by_label("I accept that the cost of this run cannot be calculated")
+        .click();
     frames(&mut h, 2);
-    h.get_by_label("Start").click();
+    h.get_by_label("Send").click();
     wait_for(&mut h, "the plan", STEP, |app| {
         agent_state(app) == "waiting for plan approval"
     });
     assert!(!ai.requests.lock().unwrap()[0].contains("net * 12"));
-    h.get_by_label("Approve Plan…").click();
+    h.get_by_label("Review Plan…").click();
     frames(&mut h, 4);
     h.get_by_label("Approve").click();
     wait_for(&mut h, "the proposal", STEP, |app| {
@@ -1629,10 +1633,6 @@ fn the_mixed_workspace_through_the_desktop_app() {
     frames(&mut h, 2);
     assert!(doc_text(h.state(), &rust_lib).contains("net * 12 / 10"));
     assert!(doc_text(h.state(), &py_lib).contains("net * 1.2"));
-    // The agent's run is over: put the AI tool window away (the egui
-    // panel's Close button before NF-020).
-    h.state_mut().hide_view("ai");
-    frames(&mut h, 2);
 
     // ---- An AI outage leaves editing and language features alone --------
     open(&mut h, &py_lib);
@@ -1643,6 +1643,8 @@ fn the_mixed_workspace_through_the_desktop_app() {
     wait_for(&mut h, "the failure", STEP, |app| {
         chat_status(app).starts_with("Failed")
     });
+    // The question's conversation tab is in front: back to the file.
+    open(&mut h, &py_lib);
     type_after(&mut h, 1, "# offline");
     assert!(h.state().ide.document(doc).unwrap().is_dirty());
     assert!(running(h.state(), "pyright"));

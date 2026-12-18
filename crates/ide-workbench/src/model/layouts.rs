@@ -89,10 +89,11 @@ impl Layouts {
 
 /// A layout nobody has changed yet (still the core's default) starts as
 /// the native shell's default; any other is kept as stored.
-fn native_first(layout: WorkbenchLayout) -> WorkbenchLayout {
+fn native_first(mut layout: WorkbenchLayout) -> WorkbenchLayout {
     if layout == WorkbenchLayout::default() {
         crate::model::views::native_default()
     } else {
+        crate::model::views::migrate_retired_views(&mut layout);
         layout
     }
 }

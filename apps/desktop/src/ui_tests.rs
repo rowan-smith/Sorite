@@ -2552,6 +2552,9 @@ fn without_a_provider_the_chat_explains_setup_and_editing_still_works() {
     command(&mut h, ids::AI_CHAT);
     frames(&mut h, 2);
     h.get_by_label("AI is not set up");
+    h.get_by_label("Close").click();
+    frames(&mut h, 2);
+    assert!(h.state().dialog.is_none());
     command(&mut h, ids::EXPLAIN_SELECTION);
     assert!(h.state().dialog.is_none(), "nothing to preview");
     let before = active_text(h.state());
@@ -2662,6 +2665,9 @@ fn chat_previews_exactly_streams_cancels_retries_and_links_only_real_files() {
     wait_until(&mut h, "the failure", |app| {
         chat_status(app).starts_with("Failed")
     });
+    // The conversation tab is in front of the editor: go back to it.
+    h.state_mut().show_document(doc);
+    frames(&mut h, 2);
     h.get_by_label("Editor: main.rs").click();
     h.step();
     h.key_press(Key::End);
@@ -2669,7 +2675,10 @@ fn chat_previews_exactly_streams_cancels_retries_and_links_only_real_files() {
     frames(&mut h, 2);
     assert!(h.state().ide.document(doc).unwrap().is_dirty());
 
-    // Retry prepares again with fresh context and previews again.
+    // Retry prepares again with fresh context and previews again. AI >
+    // Chat brings back the chat's conversation.
+    command(&mut h, ids::AI_CHAT);
+    frames(&mut h, 2);
     h.get_by_label("Retry").click();
     frames(&mut h, 2);
     assert!(matches!(h.state().dialog, Some(Dialog::AiPreview { .. })));
@@ -2690,11 +2699,21 @@ fn chat_previews_exactly_streams_cancels_retries_and_links_only_real_files() {
     wait_until(&mut h, "the linked file", |app| {
         active_path(app).as_deref() == Some(&f.root.join("src/util.rs"))
     });
-    // The answer joins the bounded history; Clear empties it.
+    // The answer joins the bounded history and the conversation; New
+    // Chat starts afresh and keeps the conversation.
     assert_eq!(h.state().ide.ai().chat.history.len(), 1);
-    h.get_by_label("Clear").click();
+    let kept = h.state().ide.chat_conversation().cloned().unwrap();
+    // Two failed sends and the answered retry, each a question.
+    let turns = h.state().ide.conversation(&kept).unwrap().turns;
+    assert!(turns >= 2, "questions and the answer are kept: {turns}");
+    command(&mut h, ids::AI_CHAT);
+    frames(&mut h, 2);
+    h.get_by_label("New Chat").click();
     frames(&mut h, 2);
     assert!(h.state().ide.ai().chat.turns.is_empty() && h.state().ide.ai().chat.history.is_empty());
+    assert!(h.state().ide.chat_conversation().is_none());
+    assert!(h.state().ide.conversation(&kept).is_some());
+    h.get_by_role_and_label(eframe::egui::accesskit::Role::Heading, "New Conversation");
 }
 
 /// An edit plan for `src/main.rs`, echoing the revision the request shared.
@@ -3068,7 +3087,6 @@ fn agent_state(app: &SoriteApp) -> String {
 
 #[test]
 fn the_agent_plans_reads_proposes_for_review_and_stops_on_request() {
-    use ide_core::commands::ids;
     let f = fixture();
     let ai = fake_ai(vec![
         Reply::Stream(
@@ -3105,12 +3123,16 @@ fn the_agent_plans_reads_proposes_for_review_and_stops_on_request() {
     wait_until(&mut h, "the folder to open", |app| {
         app.ide.workspace().is_some()
     });
-    command(&mut h, ids::AI_AGENT);
+    // AW-009: runs start in a conversation tab (Agent mode).
+    h.state_mut()
+        .run_ai_workbench_command("sorite.ai.newConversation");
     frames(&mut h, 2);
-    h.state_mut().ai.inputs.objective = "Rename old to renamed".into();
-    h.get_by_label("I accept that the cost of this run cannot be calculated (no prices configured, or usage not reported)").click();
+    h.state_mut().conversations.draft.input = "Rename old to renamed".into();
+    h.state_mut().conversations.draft.writes = true;
+    h.get_by_label("I accept that the cost of this run cannot be calculated")
+        .click();
     frames(&mut h, 2);
-    h.get_by_label("Start").click();
+    h.get_by_label("Send").click();
     wait_until(&mut h, "the plan", |app| {
         agent_state(app) == "waiting for plan approval"
     });
@@ -3124,7 +3146,7 @@ fn the_agent_plans_reads_proposes_for_review_and_stops_on_request() {
         "no tools offered for the plan"
     );
 
-    h.get_by_label("Approve Plan…").click();
+    h.get_by_label("Review Plan…").click();
     frames(&mut h, 4);
     h.get_by_label("Approve").click();
     wait_until(&mut h, "the proposal", |app| {
@@ -3164,15 +3186,30 @@ fn the_agent_plans_reads_proposes_for_review_and_stops_on_request() {
         .collect();
     assert_eq!(audit, vec!["sorite.read_range@1", "sorite.propose_edit@1"]);
 
-    // A second run, stopped while the model is answering.
-    h.get_by_label("New Run").click();
+    // A second run in the same conversation, stopped while the model is
+    // answering.
+    let id = h
+        .state()
+        .ide
+        .ai()
+        .agent_runs()
+        .find_map(|(_, s)| s.conversation.clone())
+        .unwrap();
+    h.state_mut().conversations.tab(&id).composer.input = "Something".into();
+    h.state_mut()
+        .conversations
+        .tab(&id)
+        .composer
+        .accept_unknown_cost = true;
     frames(&mut h, 3);
-    h.state_mut().ai.inputs.objective = "Something".into();
-    h.get_by_label("Start").click();
+    h.get_by_label("Send").click();
+    // The conversation's history goes with it only once agreed.
+    frames(&mut h, 2);
+    h.get_by_label("Send History").click();
     wait_until(&mut h, "the plan", |app| {
         agent_state(app) == "waiting for plan approval"
     });
-    h.get_by_label("Approve Plan…").click();
+    h.get_by_label("Review Plan…").click();
     frames(&mut h, 4);
     h.get_by_label("Approve").click();
     wait_until(&mut h, "the request", |_| {
@@ -3216,9 +3253,9 @@ fn debugger_state_is_shared_only_after_its_own_permission() {
     assert!(ai.requests.lock().unwrap().is_empty(), "nothing was sent");
 }
 
-/// NF-020: the AI window builds nothing while hidden; shown, every control
-/// is named, its tabs are tabs, and a request is previewed, dismissed and
-/// sent from the keyboard.
+/// NF-020 (the chat in a conversation tab since AW-009): it builds nothing
+/// until opened; shown, every control is named, its modes are tabs, and a
+/// request is previewed, dismissed and sent from the keyboard.
 #[test]
 fn the_ai_window_is_named_works_from_the_keyboard_and_idles_while_hidden() {
     use eframe::egui::accesskit::Role;
@@ -3292,19 +3329,19 @@ fn the_ai_window_is_named_works_from_the_keyboard_and_idles_while_hidden() {
     assert!(h.state().dialog.is_none(), "Cancel is the default");
     assert!(ai.requests.lock().unwrap().is_empty(), "nothing was sent");
 
-    // The Agent tab from the keyboard.
+    // The Agent mode from the keyboard.
     h.get_by_role_and_label(Role::Tab, "Agent").focus();
     h.step();
     h.key_press(Key::Enter);
     frames(&mut h, 2);
-    h.get_by_label("Agent objective");
+    h.get_by_label("May propose changes");
     {
         use egui_kittest::kittest::NodeT;
         kit::assert_every_control_named(h.root().accesskit_node());
     }
 
-    // Hidden again: the core's AI state moves, the window builds nothing.
-    command(&mut h, ids::AI_CHAT);
+    // Closed: the core's AI state moves, the chat builds nothing.
+    h.state_mut().close_draft_tabs();
     frames(&mut h, 2);
     let built = h.state().ai.builds;
     h.state_mut().ide.ai_mut().remove_attachment(usize::MAX);
@@ -3342,7 +3379,10 @@ fn the_ai_window_shows_a_slow_or_lost_provider_and_never_blocks_typing() {
     wait_until(&mut h, "the first words", |app| last_answer(app) == "Slow");
     assert_eq!(chat_status(h.state()), "Receiving…");
     h.get_by_role_and_label(eframe::egui::accesskit::Role::Status, "AI status");
-    // Typing goes on while the answer is pending.
+    // Typing goes on while the answer is pending (the conversation tab is
+    // in front of the editor: go back to it).
+    h.state_mut().show_document(doc);
+    frames(&mut h, 2);
     let before = active_text(h.state());
     h.get_by_label("Editor: main.rs").click();
     h.step();
@@ -3350,6 +3390,8 @@ fn the_ai_window_shows_a_slow_or_lost_provider_and_never_blocks_typing() {
     frames(&mut h, 2);
     assert_eq!(active_text(h.state()).len(), before.len() + 1);
     assert!(h.state().ide.document(doc).unwrap().is_dirty());
+    command(&mut h, ids::AI_CHAT);
+    frames(&mut h, 2);
     h.get_by_label("Cancel").click();
     wait_until(&mut h, "the cancel", |app| chat_status(app) == "Cancelled");
 
@@ -4253,7 +4295,7 @@ fn hiding_the_ai_views_never_stops_an_agent_run() {
         .ide
         .with_ai(|ai, ide| ai.agent_start_run(ide, start))
         .unwrap();
-    for view in ["ai", ai_workbench::SESSIONS_VIEW, ai_workbench::AGENTS_VIEW] {
+    for view in [ai_workbench::SESSIONS_VIEW, ai_workbench::AGENTS_VIEW] {
         h.state_mut().show_view(view);
         frames(&mut h, 2);
         h.state_mut().hide_view(view);
@@ -4705,4 +4747,85 @@ fn conversation_tabs_page_history_and_ask_before_it_leaves() {
         !ai.requests.lock().unwrap().is_empty()
     });
     assert!(ai.requests.lock().unwrap()[0].contains("answer 148"));
+}
+
+/// AW-009: the Agents window lists the workspace's runs with their state
+/// and figures, filters to the focused conversation, opens the
+/// first-party dialogs from its buttons, stops a run, and reads nothing
+/// while hidden; the badge counts runs waiting for the person.
+#[test]
+fn the_agents_window_lists_runs_and_controls_them() {
+    use ide_core::ai_workbench;
+    let ai = fake_ai(vec![
+        Reply::Stream(vec!["1. Look at src/main.rs".into()], Duration::ZERO),
+        Reply::Stream(vec!["1. Read notes.md".into()], Duration::ZERO),
+    ]);
+    let f = fixture();
+    agent_settings(&f, &ai.url);
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut().ide.set_workspace_sharing(true).unwrap();
+    command(&mut h, "sorite.ai.showAgents");
+    frames(&mut h, 2);
+    h.get_by_label("No agent runs in this workspace.");
+    let (first, run) = h
+        .state_mut()
+        .ide
+        .conversation_new_run("Explain main", false, true)
+        .unwrap();
+    let (_, other) = h
+        .state_mut()
+        .ide
+        .conversation_new_run("Summarise notes", false, true)
+        .unwrap();
+    wait_until(&mut h, "both plans", |app| {
+        app.agents.rows.len() == 2 && app.agents.rows.iter().all(|r| r.waiting())
+    });
+    frames(&mut h, 2);
+    h.get_by_label(&format!("Run {}: Explain main", run.0));
+    h.get_by_label(&format!("Run {}: Summarise notes", other.0));
+    assert_eq!(h.get_all_by_label("CPU and memory: unavailable").count(), 2);
+    // The badge counts both runs waiting.
+    h.get_by_label("Agents (2, warnings)");
+    command(&mut h, "sorite.ai.showSessions");
+    frames(&mut h, 2);
+    h.get_by_label("Sessions (2, warnings)");
+
+    // This conversation: follows the focused conversation tab.
+    h.state_mut()
+        .open_contributed_tab(ai_workbench::CONVERSATION_TAB, first.as_str())
+        .unwrap();
+    frames(&mut h, 2);
+    h.get_by_label("This conversation").click();
+    frames(&mut h, 2);
+    assert_eq!(h.state().agents.rows.len(), 1);
+    assert_eq!(h.state().agents.rows[0].run, run);
+
+    // Review opens the first-party dialog for that run.
+    // The conversation tab shows the same button; use the window's.
+    h.get_all_by_label("Review Plan…")
+        .max_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+        .unwrap()
+        .click();
+    frames(&mut h, 2);
+    assert!(matches!(h.state().dialog, Some(Dialog::AiApproval { .. })));
+    assert_eq!(h.state().ide.ai().focused_agent_run(), Some(run));
+    h.get_by_label("Cancel").click();
+    frames(&mut h, 2);
+    h.get_by_label(&format!("Stop run {}", run.0)).click();
+    frames(&mut h, 2);
+    assert!(!h.state().ide.ai().agent_slot(run).unwrap().live());
+    assert!(h.state().ide.ai().agent_slot(other).unwrap().live());
+
+    // Hidden: nothing is read, and the other run goes on.
+    h.state_mut().hide_view(ai_workbench::AGENTS_VIEW);
+    frames(&mut h, 2);
+    let reads = h.state().agents.reads;
+    h.state_mut()
+        .ide
+        .with_ai(|ai, ide| ai.agent_end(ide, other, "test"));
+    frames(&mut h, 3);
+    assert_eq!(h.state().agents.reads, reads, "no reads while hidden");
 }

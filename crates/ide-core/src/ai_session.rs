@@ -119,6 +119,9 @@ pub struct Chat {
     pub debugger_revision: Option<u64>,
     /// Shown when that state is no longer current.
     pub debugger_note: Option<String>,
+    /// The conversation the chat answers in (AW-009): its turns go to the
+    /// conversation store instead of the single history file.
+    pub conversation: Option<crate::conversation_store::ConversationId>,
 }
 
 impl Default for Chat {
@@ -140,6 +143,7 @@ impl Default for Chat {
             can_retry: false,
             debugger_revision: None,
             debugger_note: None,
+            conversation: None,
         }
     }
 }
@@ -446,7 +450,7 @@ impl AiSession {
     // ---- conversation -----------------------------------------------------
 
     pub fn load_history(&mut self, ide: &Ide) {
-        if self.chat.history_loaded {
+        if self.chat.history_loaded || self.chat.conversation.is_some() {
             return;
         }
         self.chat.history_loaded = true;
@@ -1099,6 +1103,17 @@ impl AiSession {
         }
     }
 
+    /// Copy the chat's newest note into its conversation, if it has one.
+    fn note_in_conversation(&self, ide: &mut Ide) {
+        if let (Some(id), Some(note)) = (
+            self.chat.conversation.as_ref(),
+            self.chat.turns.last().filter(|t| t.role == Role::Note),
+        ) {
+            let _ =
+                ide.conversation_append(id, crate::conversation_store::TurnKind::Note, &note.text);
+        }
+    }
+
     /// A complete answer: remembered (prose) or reviewed (edit proposal).
     fn finish_answer(&mut self, ide: &mut Ide, out: &mut Vec<AiOutput>) {
         let answer_text = self
@@ -1114,7 +1129,21 @@ impl AiSession {
         };
         match self.chat.answer {
             Answer::Prose | Answer::Inline => {
-                if pending.with_history {
+                if let Some(id) = self.chat.conversation.clone() {
+                    // A chat in a conversation: the store keeps the answer.
+                    if pending.with_history {
+                        self.chat.history.push(&pending.shown, &answer_text);
+                    }
+                    if let Err(err) = ide.conversation_append(
+                        &id,
+                        crate::conversation_store::TurnKind::Answer,
+                        &answer_text,
+                    ) {
+                        out.push(AiOutput::Notice(Notice::Warning(format!(
+                            "Answer not saved in the conversation: {err}"
+                        ))));
+                    }
+                } else if pending.with_history {
                     self.chat.history.push(&pending.shown, &answer_text);
                     if ide.settings().ai.as_ref().is_some_and(|a| a.keep_history)
                         && let Err(err) =
@@ -1134,6 +1163,7 @@ impl AiSession {
                             role: Role::Note,
                             text: format!("Nothing to review: {err}. Nothing was changed."),
                         });
+                        self.note_in_conversation(ide);
                         return;
                     }
                 };
@@ -1154,6 +1184,7 @@ impl AiSession {
                         ),
                     }),
                 }
+                self.note_in_conversation(ide);
             }
         }
     }

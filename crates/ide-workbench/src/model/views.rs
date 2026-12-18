@@ -162,7 +162,6 @@ pub const VIEWS: &[ViewDef] = &[
     view("toolchains", "Development Environment", Dock::Left, false),
     view("tests", "Tests", Dock::Left, false),
     view("extensions", "Extensions", Dock::Left, false),
-    view("ai", "AI Assistant", Dock::Right, true),
     view("notifications", "Notifications", Dock::Right, true),
     view("outline", "Structure", Dock::Right, true),
     view("preview", "Markdown Preview", Dock::Right, false),
@@ -199,8 +198,49 @@ pub fn native_default() -> WorkbenchLayout {
         right_width: 305,
         panel_height: 230,
         panel_activity: "problems".into(),
+        right_activity: "notifications".into(),
         ..WorkbenchLayout::default()
     }
+}
+
+/// The AI tool window of NF-020 (`ai`), retired by AW-009: its chat moved
+/// into conversation tabs and its agent into the Agents window, so a
+/// stored layout that names it names the Agents window instead.
+pub const RETIRED_AI_VIEW: &str = "ai";
+
+/// Rename the retired `ai` view to the Agents window wherever a stored
+/// layout names it (its dock, order, bar choice and the shown view).
+/// Returns whether anything changed.
+pub fn migrate_retired_views(layout: &mut WorkbenchLayout) -> bool {
+    let to = ide_core::ai_workbench::AGENTS_VIEW;
+    let mut changed = false;
+    for active in [
+        &mut layout.activity,
+        &mut layout.right_activity,
+        &mut layout.panel_activity,
+    ] {
+        if active == RETIRED_AI_VIEW {
+            *active = to.to_owned();
+            changed = true;
+        }
+    }
+    if let Some(dock) = layout.docks.remove(RETIRED_AI_VIEW) {
+        layout.docks.entry(to.to_owned()).or_insert(dock);
+        changed = true;
+    }
+    if let Some(on) = layout.bar.remove(RETIRED_AI_VIEW) {
+        layout.bar.entry(to.to_owned()).or_insert(on);
+        changed = true;
+    }
+    if let Some(i) = layout.order.iter().position(|id| id == RETIRED_AI_VIEW) {
+        if layout.order.iter().any(|id| id == to) {
+            layout.order.remove(i);
+        } else {
+            layout.order[i] = to.to_owned();
+        }
+        changed = true;
+    }
+    changed
 }
 
 /// Whether `id` sits on its activity bar: the user's choice stored in
@@ -587,7 +627,6 @@ mod tests {
         assert_eq!(
             ids(views_in(&l, Dock::Right, &all)),
             [
-                "ai",
                 "notifications",
                 "outline",
                 "preview",
@@ -613,11 +652,11 @@ mod tests {
     #[test]
     fn rails_collapse_independently() {
         let mut l = base();
-        toggle_view(&mut l, "ai", &all);
+        toggle_view(&mut l, "outline", &all);
         assert!(l.right_visible && l.sidebar_visible);
         toggle_view(&mut l, "explorer", &all);
         assert!(!l.sidebar_visible);
-        assert!(is_shown(&l, "ai", &all));
+        assert!(is_shown(&l, "outline", &all));
         toggle_view(&mut l, "search", &all);
         assert!(is_shown(&l, "search", &all) && l.sidebar_visible);
     }
@@ -698,11 +737,11 @@ mod tests {
         toggle_dock(&mut l, Dock::Right);
         assert!(!l.zen);
         assert!(l.right_visible);
-        l.docks.insert("ai".into(), "left".into());
-        l.order = vec!["ai".into()];
+        l.docks.insert("outline".into(), "left".into());
+        l.order = vec!["outline".into()];
         l.sidebar_width = 300;
         reset_layout(&mut l);
-        assert_eq!(dock_of(&l, "ai"), Dock::Right);
+        assert_eq!(dock_of(&l, "outline"), Dock::Right);
         assert_eq!(l.sidebar_width, 300, "sizes are kept");
         hide_view(&mut l, "explorer");
         assert!(!l.sidebar_visible);
@@ -760,11 +799,11 @@ mod tests {
         let b = activity_bars(&l, &all);
         assert_eq!(ids(b.left), ["explorer", "search", "vcs"]);
         assert_eq!(ids(b.bottom), ["problems", "debug", "tasks", "terminal"]);
-        assert_eq!(ids(b.right), ["ai", "notifications", "outline"]);
-        // Views not built natively yet are absent, not disabled.
-        let b = activity_bars(&l, &|id| id != "debug" && id != "ai");
-        assert_eq!(ids(b.bottom), ["problems", "tasks", "terminal"]);
         assert_eq!(ids(b.right), ["notifications", "outline"]);
+        // Views not built natively yet are absent, not disabled.
+        let b = activity_bars(&l, &|id| id != "debug" && id != "notifications");
+        assert_eq!(ids(b.bottom), ["problems", "tasks", "terminal"]);
+        assert_eq!(ids(b.right), ["outline"]);
     }
 
     #[test]
@@ -821,5 +860,31 @@ mod tests {
         reset_layout(&mut m);
         assert_eq!(m.panel_activity, "problems");
         assert_eq!(m.sidebar_width, 400);
+    }
+
+    #[test]
+    fn a_stored_ai_view_becomes_the_agents_window() {
+        let to = ide_core::ai_workbench::AGENTS_VIEW;
+        let mut l = native_default();
+        assert!(!migrate_retired_views(&mut l), "nothing to change");
+        l.right_activity = "ai".into();
+        l.docks.insert("ai".into(), "left".into());
+        l.bar.insert("ai".into(), false);
+        l.order = vec!["explorer".into(), "ai".into()];
+        assert!(migrate_retired_views(&mut l));
+        assert_eq!(l.right_activity, to);
+        assert_eq!(l.docks.get(to).map(String::as_str), Some("left"));
+        assert_eq!(l.bar.get(to), Some(&false));
+        assert_eq!(l.order, ["explorer", to]);
+        assert!(!l.docks.contains_key("ai") && !l.bar.contains_key("ai"));
+        // A layout that already places the Agents window keeps that.
+        let mut l = native_default();
+        l.order = vec!["ai".into(), to.into()];
+        l.docks.insert(to.into(), "bottom".into());
+        l.docks.insert("ai".into(), "left".into());
+        migrate_retired_views(&mut l);
+        assert_eq!(l.order, [to]);
+        assert_eq!(l.docks.get(to).map(String::as_str), Some("bottom"));
+        assert!(view_def("ai").is_none(), "the view is gone");
     }
 }
