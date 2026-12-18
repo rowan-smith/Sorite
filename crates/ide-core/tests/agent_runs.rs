@@ -256,7 +256,7 @@ fn a_conversation_run_gets_a_summary_and_resuming_starts_a_new_run_without_autho
         .unwrap();
     let first = run_with_consent(&mut f, &conversation, "Do it");
     wait(&mut f.ide, "the plan", |ide| {
-        state(ide, first).contains("plan") || state(ide, first).contains("Plan")
+        state(ide, first) == "waiting for plan approval"
     });
     // The person sees the conversation excerpt in what was asked.
     let asked = f.requests.lock().unwrap().join("\n");

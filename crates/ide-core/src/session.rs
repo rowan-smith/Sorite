@@ -3748,6 +3748,9 @@ impl Ide {
 
     fn ai_tick(&mut self, now: Instant) {
         if self.ai.as_ref().is_some_and(|ai| ai.idle()) {
+            // A run stopped while it waited for the person leaves the
+            // session idle; its summary is still written.
+            self.write_run_endings();
             return;
         }
         self.with_ai(|ai, ide| ai.poll_owned(ide, now));

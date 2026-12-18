@@ -543,3 +543,4 @@ Not measured. The Agents window reads run state only when drawn after an `ai`, `
 - The audit and history view opens from a run in AG-010.
 - The run set keeps 8 live and 16 ended runs (AW-006), below the specification's 50; the window bound is 50.
 - One chat at a time: its attachments and options are shared by all conversation tabs.
+- Fixed after the AW-009 commit: a run stopped while it waited for the person (plan, task or review) left the AI session idle, and its summary was not written to the conversation until something else happened. The core now writes pending summaries on every poll (an empty queue costs nothing). `agent_runs::a_conversation_run_gets_a_summary_and_resuming_starts_a_new_run_without_authority` now waits for the plan approval state; it had passed only when the run was stopped mid-request, and failed on CI (Linux) when timing differed.
