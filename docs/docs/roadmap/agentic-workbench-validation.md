@@ -158,7 +158,7 @@ Date 2026-12-18. ADR 0080 decisions 4 to 6; [implementation notes](../adr/0080-w
 | Command | Result |
 |---|---|
 | `cargo fmt --all --check`; `cargo clippy --locked --workspace --all-targets -- -D warnings` | Clean |
-| `cargo test -p ide-core --features testing --no-fail-fast` | All passed |
+| `cargo test -p ide-core --features testing --no-fail-fast` | Recorded as all passed, but the push run (50340379335) failed `access` (3 tests) and `commands` (1 test). Correction in the P4-002 commit: the subject check now runs after the access check, so agents and extensions are refused for the same reason as before, and the access and command tables list the three test commands and the `sorite.problem_counts` query. Both targets pass locally after the fix |
 | `xvfb-run -a cargo test -p sorite-desktop --bin sorite` | 239 passed after the token fix (first run: `views_use_tokens_only` caught a colour literal, fixed) |
 | `cargo test -p ide-workbench -p ide-ai -p ide-extensions` | All passed after updating the UI inventory (`ui_inventory` caught the three new commands) |
 | `cargo clippy --locked --all-targets -- -D warnings` in `apps/desktop-web/session-host` | Clean (compile fix only; the WebView is frozen) |

@@ -3865,14 +3865,7 @@ impl Ide {
         let Some(descriptor) = self.commands.get(id) else {
             return Err(format!("unknown command `{id}`"));
         };
-        // A command that runs on a subject runs only on one the core
-        // resolved (ADR 0080 decision 4), never without one.
-        if let Some(kind) = descriptor.meta.subject
-            && subject.is_none_or(|s| s.kind() != kind)
-        {
-            self.commands.count(id, Counter::Denial);
-            return Err(format!("run it from the menu of {}", kind.label()));
-        }
+        let subject_kind = descriptor.meta.subject;
         let handler = descriptor.handler.clone();
         let needs_trust = descriptor.meta.permission == crate::commands::CommandPermission::Trusted;
         let source = descriptor.source.clone();
@@ -3934,6 +3927,15 @@ impl Ide {
                 self.commands.count(id, Counter::Denial);
                 return Err(reason(&err));
             }
+        }
+        // A command that runs on a subject runs only on one the core
+        // resolved (ADR 0080 decision 4), never without one. Checked after
+        // access, so a caller that may not run it learns nothing more.
+        if let Some(kind) = subject_kind
+            && subject.is_none_or(|s| s.kind() != kind)
+        {
+            self.commands.count(id, Counter::Denial);
+            return Err(format!("run it from the menu of {}", kind.label()));
         }
         let result = match handler {
             CommandHandler::Native(native) => (native.run)(
