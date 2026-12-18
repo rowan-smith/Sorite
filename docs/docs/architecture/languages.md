@@ -203,6 +203,23 @@ enum ProviderKind { Syntax, Semantic }
 | Go to definition | Implemented (LSP) |
 | Completion, hover, references, rename, formatting, code actions | Reported when a server advertises them; **no UI yet** |
 
+## Semantic facts
+
+What Sorite knows about code is one contract, whoever answers ([ADR 0099](../adr/0099-semantic-fact-model-and-provider-tiers.md), proposed). Language servers are one source among several.
+
+| Confidence | Comes from | Example |
+|---|---|---|
+| Authoritative | the compiler's own model | a compiler-backed analysis host |
+| Derived | a semantic analysis that may be incomplete | a language server's references |
+| Approximate | syntax only | a Tree-sitter outline, a manifest parse |
+| Textual | text matching | a search hit that may be a comment |
+
+- **Provider tiers.** Each provider declares, per relation, how far it goes: none, live query, indexable export or compiler model. The tier caps the confidence it may claim.
+- **Identity.** A symbol keeps a provider's stable id where there is one. Otherwise its id is made from where it was found and holds for one provider generation only; most language servers give no stable id.
+- **Freshness.** A fact holds for one file revision and one pair of generations (project model, provider). When either moves, the fact is stale and consumers show the stale state until a new answer arrives.
+- **Existing features.** Definitions, references, implementations, call and type hierarchies, outlines, occurrences and workspace symbols map onto facts (`ide_core::facts`) without changing what they show. Results outside every root (dependencies, the standard library) are counted, not expressed.
+- **Analysis hosts.** A language whose tools know more than LSP can later export facts through an out-of-process analysis host (`sorite.language.analysisHost` 1.0). This build has the contract and a fake host only.
+
 ## Syntax analysis
 
 - Grammars are compiled into the binary. A grammar's highlight query is compiled the first time a file of that language opens, then cached.

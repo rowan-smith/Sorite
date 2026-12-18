@@ -37,6 +37,11 @@ flowchart LR
 | `sorite.docs` | 1 | `ide-languages` | documentation viewer | Unsupported until 034 |
 | `sorite.project.templates` | 1 | `ide-languages` | Welcome page | Unsupported until 035 |
 | `sorite.ai.context`, `sorite.ai.tools` | 1 | `ide-languages`, core AI tools | AI context, agent | Unsupported until 036 (the built-in tools and sources are registered capabilities since PF-009; contributing them is not) |
+| `sorite.language.analysisHost` | 1 | `ide-language-api` analysis host client | semantic facts, index (P4-003) | Unsupported: contract and fake host only ([ADR 0099](../adr/0099-semantic-fact-model-and-provider-tiers.md)) |
+
+## Semantic facts
+
+Every semantic answer can be expressed as a **fact**: a symbol, a relation (declares, defines, references, implements, overrides, calls, imports, tests, generates) and a target symbol or location, with its source, its confidence (authoritative, derived, approximate, textual) and the revision and generations it holds for. The types are in `ide_contracts::wire::facts`; consumers check `Fact::is_current` before using a fact and show an `IntelligenceState` (ready, partial, stale, unavailable) beside the answer. See [language capabilities](./languages.md#semantic-facts) and [ADR 0099](../adr/0099-semantic-fact-model-and-provider-tiers.md).
 
 ## Rules
 

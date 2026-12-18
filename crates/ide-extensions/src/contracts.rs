@@ -164,6 +164,14 @@ pub const CONTRACTS: &[ContractSpec] = &[
         status: ContractStatus::Implemented,
     },
     ContractSpec {
+        id: ide_contracts::ANALYSIS_HOST_CONTRACT,
+        version: ide_contracts::ANALYSIS_HOST_VERSION.major as u32,
+        title: "Out-of-process analysis hosts that export semantic facts",
+        owner: "ide-language-api analysis_host (HostClient; ADR 0099)",
+        consumers: &["semantic fact model", "index (P4-003)"],
+        status: planned("contract and fake host only (P4-002); no real host yet"),
+    },
+    ContractSpec {
         id: "sorite.ai.context",
         version: LANGUAGE_CONTRACT_VERSION,
         title: "Language-specific AI context",

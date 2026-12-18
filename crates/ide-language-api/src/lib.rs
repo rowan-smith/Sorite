@@ -12,6 +12,7 @@
 //! any ecosystem crate (checked by `tests/dependencies.rs`).
 
 pub mod analysis;
+pub mod analysis_host;
 mod capability;
 pub mod dependencies;
 pub mod embedded;

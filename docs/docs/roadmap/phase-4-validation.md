@@ -265,3 +265,58 @@ Corpus and baseline runs: the commands in the [baseline](#p4-001-baseline) secti
 - The traceability works from the condensed requirement map in [Phase 4](./phase-4.md); the owner's original numbered specification is in the planning thread, not the repository.
 - Competitor checks cover public documentation on one date; rows marked "listing" were not read in full.
 - Owner decision needed at the first checkpoint: keep, re-scope or move P4-030 to P4-032 ([differentiation](./differentiation.md#verification)).
+
+## P4-002: Semantic fact model {#p4-002}
+
+**Result:** done; [ADR 0099](../adr/0099-semantic-fact-model-and-provider-tiers.md) proposed for acceptance at the next owner checkpoint. P4-002 is a contract: it changes no feature a person sees, so it adds no user guide or screenshot. The [language capabilities](../architecture/languages.md#semantic-facts) and [contracts](../architecture/contracts.md#semantic-facts) pages describe it.
+
+**Changed files:** `crates/ide-contracts/src/wire/facts.rs` and `analysis_host.rs` (new), `wire/mod.rs`; `crates/ide-contracts/tests/contracts.rs` (4 tests); `crates/ide-language-api/src/analysis_host.rs` and `analysis_host/tests.rs` (new: client, fake host, 9 tests); `crates/ide-core/src/facts.rs` (new: mappings, `Ide::fact_place`, `Ide::fact_position`), `tests/facts.rs` (new, 3 tests), `tools/ci/test-tiers.toml`; `crates/ide-extensions/src/contracts.rs` (contract row); docs: ADR 0099, ADR index, [contracts](../architecture/contracts.md), [languages](../architecture/languages.md), [Phase 4](./phase-4.md).
+
+**Decisions:**
+- The types live in `ide-contracts` (`wire::facts`, `wire::analysis_host`), because `ide-language-api` has no serde and both the core and providers need them; no new crate.
+- Symbol ids are `Stable` only when the provider gives one; otherwise `Session`, made from where the symbol was found and valid for one provider generation. The outline and a workspace symbol search therefore name the same symbol with the same id.
+- A tier caps the confidence a provider may claim; the client refuses facts above it.
+- In-flight requests beyond 16 are refused, not queued; replies over 5,000 facts or 4 MiB are refused.
+- Results outside every root are counted (`Mapped::outside`), not expressed: facts describe workspace code.
+
+### Requirement trace {#p4-002-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Symbol identity, stable or scoped and marked | `SymbolId` with `IdentityScope`; `symbol_identities_validate_and_scope` (2,000 generated cases) |
+| Location with document revision | `FactLocation` (validated range, also on deserialisation); `files_map_to_workspace_paths_and_document_revisions` |
+| Nine relation kinds | `Relation::ALL`; `every_relation_round_trips_at_every_tier` |
+| Provenance: source, confidence, revision, generations | `Provenance`, `FactSource`, `Generations`; `fact_wire_shape_is_stable` |
+| Tier per provider and relation | `ProviderTiers`, `Tier::confidence`; `confidence_and_tiers_are_ordered`, `a_relation_without_a_tier_is_unsupported` |
+| Analysis host protocol, versioned and negotiated; fake host only | `HostRequest`, `HostReply`, `HostClient`, `FakeHost`; `a_host_outside_the_accepted_versions_is_refused`; contract listed as Unsupported |
+| Staleness rules; consumers can ask | `Fact::is_current`, `IntelligenceState::of`; `facts_are_current_only_for_their_revision_and_generations` (2,000 cases), `answers_from_other_generations_are_stale` |
+| Intelligence states ready, partial, stale, unavailable (owner brief) | `IntelligenceState`; wire test; partial answers in `a_limited_answer_is_partial_and_requests_are_bounded` |
+| Every navigation result type expressible, with a confidence class | `location_facts` (definitions, references, implementations, four hierarchies), `outline_facts`, `occurrence_facts`, `symbol_facts`; `every_navigation_list_maps_with_its_direction`, `outlines_occurrences_and_symbol_search_map_and_go_stale` |
+| Fake host round-trips each relation under cancellation and stale generations | `cancelled_requests_are_dropped_and_the_rest_answered`, `answers_from_other_generations_are_stale`, `random_interleavings_keep_the_invariants` (50 × 200 random steps; every outcome reached) |
+| Bounded queues and input | 16 in flight, 5,000 facts, 4 MiB, 512-byte ids; `replies_that_were_never_asked_for_are_dropped` |
+| No behaviour change for LSP features | mapping functions only read results; the semantic and navigation suites still pass (below) |
+| No work on the UI or owner thread beyond bookkeeping | the client and mappings are pure functions; nothing runs or polls |
+
+Security: no new data flow, process or network access. Host replies are untrusted: size, count, relation, source, generation and confidence are checked before use.
+
+### Validation {#p4-002-validation}
+
+| Check | Command | Result |
+|---|---|---|
+| Format | `cargo fmt --all -- --check` | Pass |
+| Lints | `cargo clippy --workspace --all-targets --features ide-core/testing -- -D warnings` | Pass |
+| Contracts | `cargo test -p ide-contracts` | Pass: 38 tests (4 new) and 4 doc tests |
+| Analysis host | `cargo test -p ide-language-api` | Pass: 30 tests (9 new) |
+| Contract table | `cargo test -p ide-extensions --lib` | Pass: 34 tests |
+| Core | `cargo test -p ide-core --features testing --no-fail-fast` | Pass after one fix: every target passed except `access` and `commands`, broken by the earlier AW-003 commit (see [AW-003](./agentic-workbench-validation.md#aw-003)); both pass after the fix, with `facts` (3 new tests) and `test_explorer` |
+| Test tiers | `python3 tools/ci/selection.py check-tiers` | Pass |
+| Docs | `cd docs && npm run build` | Pass: no broken links or anchors |
+
+All on the development VM (Linux x86_64), 2026-12-18. Windows and macOS: CI runners on push only.
+
+### Limits {#p4-002-limits}
+
+- No real analysis host, transport or process supervision; no index (P4-003).
+- Closed files have revision 0 until the index gives them a content generation, so their facts go stale only when a generation moves.
+- Most language servers give no stable symbol identity; session ids cannot be joined across sessions.
+- Nothing consumes facts yet: the first consumers are the index (P4-003 to P4-006) and later inspections, impact analysis and agents.

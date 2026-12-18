@@ -363,3 +363,223 @@ fn caller_records_carry_identity_only() {
         }
     );
 }
+
+// Semantic fact model (P4-002).
+
+fn fact_at(path: &str, revision: u64, generations: Generations, subject: SymbolId) -> Fact {
+    Fact {
+        subject: Some(subject),
+        relation: Relation::References,
+        target: FactTarget::Location(
+            FactLocation::new(
+                wp(1, path),
+                Position {
+                    line: 1,
+                    character: 2,
+                },
+                Position {
+                    line: 1,
+                    character: 6,
+                },
+                revision,
+            )
+            .unwrap(),
+        ),
+        provenance: Provenance {
+            source: FactSource::new("sorite.lsp/rust-analyzer", "0.3").unwrap(),
+            confidence: Confidence::Derived,
+            generations,
+        },
+    }
+}
+
+struct Now {
+    generations: Generations,
+    revision: Option<u64>,
+}
+
+impl Freshness for Now {
+    fn generations(&self) -> Generations {
+        self.generations
+    }
+    fn revision(&self, _path: &WorkspacePath) -> Option<u64> {
+        self.revision
+    }
+}
+
+/// Symbol ids validate their parts, compare by value, and a session id
+/// holds only for its own provider generation.
+#[test]
+fn symbol_identities_validate_and_scope() {
+    let mut g = Gen(0x5eed_f00d);
+    for _ in 0..2000 {
+        let provider = g.text(12);
+        let value = g.text(20);
+        let generation = g.below(4);
+        if let Ok(id) = SymbolId::session(&provider, &value, generation) {
+            assert!(id.value().len() <= MAX_SYMBOL_ID && !id.value().is_empty());
+            assert!(!id.value().chars().any(char::is_control));
+            let json = serde_json::to_string(&id).unwrap();
+            assert_eq!(serde_json::from_str::<SymbolId>(&json).unwrap(), id);
+            for p in 0..4 {
+                let now = Generations {
+                    project: 0,
+                    provider: p,
+                };
+                assert_eq!(id.holds(&now), p == generation);
+            }
+            let stable = SymbolId::stable(&provider, &value).unwrap();
+            assert_eq!(stable.generation(), 0);
+            assert!(stable.holds(&Generations {
+                project: 7,
+                provider: 9
+            }));
+            assert_ne!(stable, id);
+        }
+    }
+    assert!(SymbolId::stable("p", "").is_err());
+    assert!(SymbolId::stable("p", &"x".repeat(MAX_SYMBOL_ID + 1)).is_err());
+    assert!(SymbolId::stable("bad provider", "x").is_err());
+    assert!(SymbolId::stable(&"p".repeat(MAX_PROVIDER_ID + 1), "x").is_err());
+    // Validation also runs on the way in.
+    assert!(
+        serde_json::from_str::<SymbolId>(r#"{"scope":"stable","provider":"p","value":""}"#)
+            .is_err()
+    );
+}
+
+/// Confidence and tiers are ordered; a tier caps the confidence of what it
+/// can say, and relations default to the provider's tier.
+#[test]
+fn confidence_and_tiers_are_ordered() {
+    use Confidence::*;
+    let all = [Authoritative, Derived, Approximate, Textual];
+    for (i, a) in all.iter().enumerate() {
+        for (j, b) in all.iter().enumerate() {
+            assert_eq!(a.at_least(*b), i <= j, "{a:?} {b:?}");
+        }
+    }
+    assert!(Tier::None < Tier::LiveQuery && Tier::IndexableExport < Tier::CompilerModel);
+    assert_eq!(Tier::None.confidence(), None);
+    assert_eq!(Tier::LiveQuery.confidence(), Some(Derived));
+    assert_eq!(Tier::CompilerModel.confidence(), Some(Authoritative));
+    let tiers = ProviderTiers::uniform(Tier::LiveQuery).with(Relation::Tests, Tier::None);
+    assert_eq!(tiers.tier(Relation::Tests), Tier::None);
+    assert_eq!(tiers.tier(Relation::Calls), Tier::LiveQuery);
+    assert_eq!(
+        ProviderTiers::default().tier(Relation::Declares),
+        Tier::None
+    );
+}
+
+/// A fact is current only at its file revision and generations, and a
+/// session subject only in its provider generation.
+#[test]
+fn facts_are_current_only_for_their_revision_and_generations() {
+    let mut g = Gen(0xfac7);
+    for _ in 0..2000 {
+        let made = Generations {
+            project: g.below(3),
+            provider: g.below(3),
+        };
+        let revision = g.below(3);
+        let session = g.below(2) == 0;
+        let subject = if session {
+            SymbolId::session("sorite.lsp/x", "s", made.provider).unwrap()
+        } else {
+            SymbolId::stable("sorite.lsp/x", "s").unwrap()
+        };
+        let fact = fact_at("src/a.rs", revision, made, subject);
+        let now = Now {
+            generations: Generations {
+                project: g.below(3),
+                provider: g.below(3),
+            },
+            revision: if g.below(5) == 0 {
+                None
+            } else {
+                Some(g.below(3))
+            },
+        };
+        let expected = now.generations == made && now.revision == Some(revision);
+        assert_eq!(fact.is_current(&now), expected, "{fact:?}");
+        let state = IntelligenceState::of(std::slice::from_ref(&fact), &now, true, "");
+        assert_eq!(state == IntelligenceState::Stale, !expected);
+    }
+    let now = Now {
+        generations: Generations::default(),
+        revision: Some(1),
+    };
+    let fact = fact_at(
+        "src/a.rs",
+        1,
+        Generations::default(),
+        SymbolId::stable("p", "s").unwrap(),
+    );
+    assert_eq!(
+        IntelligenceState::of(&[fact], &now, false, "indexing"),
+        IntelligenceState::Partial("indexing".into())
+    );
+    assert!(
+        FactLocation::new(
+            wp(1, "a"),
+            Position {
+                line: 2,
+                character: 0
+            },
+            Position {
+                line: 1,
+                character: 0
+            },
+            0
+        )
+        .is_err()
+    );
+}
+
+/// The serialised shape of the fact model is a compatibility promise:
+/// a change here is a contract version change (ADR 0099).
+#[test]
+fn fact_wire_shape_is_stable() {
+    let fact = fact_at(
+        "src/a.rs",
+        3,
+        Generations {
+            project: 1,
+            provider: 2,
+        },
+        SymbolId::session("sorite.lsp/rust-analyzer", "cart.rs#total", 2).unwrap(),
+    );
+    let json = serde_json::to_string(&fact).unwrap();
+    assert_eq!(
+        json,
+        r#"{"subject":{"scope":"session","provider":"sorite.lsp/rust-analyzer","value":"cart.rs#total","generation":2},"relation":"references","target":{"kind":"location","value":{"path":{"root":1,"path":"src/a.rs"},"start":{"line":1,"character":2},"end":{"line":1,"character":6},"revision":3}},"provenance":{"source":{"provider":"sorite.lsp/rust-analyzer","version":"0.3"},"confidence":"derived","generations":{"project":1,"provider":2}}}"#
+    );
+    assert_eq!(serde_json::from_str::<Fact>(&json).unwrap(), fact);
+    let tiers = ProviderTiers::uniform(Tier::LiveQuery).with(Relation::Calls, Tier::CompilerModel);
+    assert_eq!(
+        serde_json::to_string(&tiers).unwrap(),
+        r#"{"default":"liveQuery","relations":{"calls":"compilerModel"}}"#
+    );
+    let hello = HostRequest::Hello {
+        accepts: VersionRange::compatible_with(ANALYSIS_HOST_VERSION),
+    };
+    assert_eq!(
+        serde_json::to_string(&hello).unwrap(),
+        r#"{"kind":"hello","accepts":{"min":{"major":1,"minor":0},"belowMajor":2}}"#
+    );
+    let states = [
+        IntelligenceState::Ready,
+        IntelligenceState::Partial("indexing".into()),
+        IntelligenceState::Stale,
+        IntelligenceState::Unavailable("no provider".into()),
+    ];
+    assert_eq!(
+        serde_json::to_string(&states).unwrap(),
+        r#"[{"state":"ready"},{"state":"partial","reason":"indexing"},{"state":"stale"},{"state":"unavailable","reason":"no provider"}]"#
+    );
+    for relation in Relation::ALL {
+        let json = serde_json::to_string(&relation).unwrap();
+        assert_eq!(serde_json::from_str::<Relation>(&json).unwrap(), relation);
+    }
+}

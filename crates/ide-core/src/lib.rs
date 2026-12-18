@@ -30,6 +30,7 @@ pub mod decorations;
 pub mod documents;
 pub mod editorconfig;
 pub mod exclusions;
+pub mod facts;
 mod fsio;
 pub mod inspections;
 pub mod invalidations;

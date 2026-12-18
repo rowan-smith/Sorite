@@ -4,8 +4,10 @@
 
 mod access;
 mod agent;
+mod analysis_host;
 mod capability;
 mod error;
+mod facts;
 mod icon;
 mod id;
 mod invalidation;
@@ -20,10 +22,20 @@ pub use agent::{
     AgentSessionId, CharterBudgets, CharterRequest, MAX_CHARTER_EXPIRY, MAX_CHARTER_ID,
     MAX_CHARTER_ITEMS, MAX_CHARTER_PURPOSE, OperationClass,
 };
+pub use analysis_host::{
+    ANALYSIS_HOST_CONTRACT, ANALYSIS_HOST_VERSION, FactQuery, HostReply, HostRequest,
+    MAX_HOST_FACTS, MAX_HOST_IN_FLIGHT, MAX_HOST_MESSAGE_BYTES, decode_host_message,
+    encode_host_message,
+};
 pub use capability::{
     CapabilityDescriptor, ContextRole, CostHints, MAX_CAPABILITY_ID, valid_capability_id,
 };
 pub use error::ContractError;
+pub use facts::{
+    Confidence, Fact, FactLocation, FactSource, FactTarget, Freshness, Generations, IdentityScope,
+    IntelligenceState, MAX_PROVIDER_ID, MAX_SYMBOL_ID, Provenance, ProviderTiers, Relation,
+    SymbolId, Tier,
+};
 pub(crate) use icon::check_badge;
 pub use icon::{IconTone, LanguageIcon, MAX_ICON_BADGE_BYTES, MAX_ICON_BADGE_CHARS};
 pub use id::{ContractId, ExtensionId, QualifiedId, TargetId};
