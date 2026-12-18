@@ -68,6 +68,12 @@ enum Dialog {
     /// A choice an artifact command asks for.
     ArtifactChoice(artifacts_ui::ArtifactChoice, Picker),
     ConfirmClose(DocumentId),
+    /// Close a contributed tab whose service gave a reason to ask.
+    ConfirmCloseTab {
+        group: usize,
+        tab: ide_workbench::model::contributed_tabs::ContributedTab,
+        reason: String,
+    },
     ConfirmExit,
     SaveConflict {
         id: DocumentId,
@@ -300,6 +306,8 @@ pub struct SoriteApp {
     pub(crate) previews: markdown_preview_ui::Previews,
     /// Contributed declarative views on screen (NF-022).
     pub(crate) contributed: ide_workbench::model::declarative::Panels,
+    /// Contributed editor-area tabs (AW-002).
+    pub(crate) contributed_tabs: ide_workbench::model::contributed_tabs::ContributedTabs,
     /// Text of contributed status items (NF-022, NF-R20).
     pub(crate) status_texts: ide_workbench::model::status::Texts,
     merge_panes: merge_ui::MergePanes,
@@ -434,6 +442,7 @@ impl SoriteApp {
             history_tabs: Default::default(),
             previews: Default::default(),
             contributed: Default::default(),
+            contributed_tabs: Default::default(),
             status_texts: Default::default(),
             merge_panes: Default::default(),
             restart: false,
@@ -1037,6 +1046,9 @@ impl SoriteApp {
             ids::CLOSE => {
                 if let Some(doc) = self.active() {
                     self.close_document(doc, false);
+                } else if let Some(TabKey::Contributed(tab)) = self.shell.active_tab() {
+                    let group = self.shell.groups.active;
+                    self.close_contributed_tab(group, tab, false);
                 }
             }
             ids::COMMAND_PALETTE => self.open_palette(Palette::commands()),
@@ -1636,6 +1648,7 @@ impl SoriteApp {
             self.extensions.stale();
         }
         self.follow_contributed(ctx, fx.presentation, &fx.kinds);
+        self.follow_contributed_tabs(ctx, fx.presentation);
         for (doc, view) in &mut self.views {
             if fx
                 .semantics
@@ -2381,6 +2394,10 @@ impl SoriteApp {
                     self.preview_pane(&mut pane_ui, key, pane);
                     continue;
                 }
+                TabKey::Contributed(tab) => {
+                    self.contributed_pane(&mut pane_ui, tab);
+                    continue;
+                }
             };
             let focused_before = self.editor.focused_widget;
             // A merge (NF-019) puts its sides above the result, and line
@@ -2641,6 +2658,33 @@ impl SoriteApp {
                 });
                 if keep_open {
                     next = Some(Dialog::ConfirmClose(id));
+                }
+            }
+            Dialog::ConfirmCloseTab { group, tab, reason } => {
+                let name = self
+                    .contributed_tabs
+                    .label(&self.ide, tab)
+                    .map(|l| l.title)
+                    .unwrap_or_default();
+                let mut close = false;
+                modal.show(ctx, |ui| {
+                    ui.heading(format!("Close {name}?"));
+                    ui.label(&reason);
+                    ui.label("Closing the tab does not stop its work.");
+                    ui.horizontal(|ui| {
+                        if ui.button("Close").clicked() {
+                            keep_open = false;
+                            close = true;
+                        }
+                        if crate::components::safe_button(ui, "Cancel").clicked() {
+                            keep_open = false;
+                        }
+                    });
+                });
+                if close {
+                    self.close_contributed_tab(group, tab, true);
+                } else if keep_open {
+                    next = Some(Dialog::ConfirmCloseTab { group, tab, reason });
                 }
             }
             Dialog::ConfirmExit => {
@@ -3954,6 +3998,8 @@ mod extensions_ui;
 
 #[path = "artifacts_ui.rs"]
 mod artifacts_ui;
+#[path = "contributed_tabs_ui.rs"]
+mod contributed_tabs_ui;
 #[path = "contributed_ui.rs"]
 mod contributed_ui;
 #[path = "diff_ui.rs"]

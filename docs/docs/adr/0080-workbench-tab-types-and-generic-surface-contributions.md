@@ -1,6 +1,6 @@
 # 0080: Workspace tab types and generic workbench surface contributions
 
-- Status: **Accepted in principle** by the owner on 2026-12-12 (plan approved as recommended, decisions D1 to D11); formal acceptance at AW-010. Before: Proposed (2026-12-12). Nothing is implemented.
+- Status: **Accepted in principle** by the owner on 2026-12-12 (plan approved as recommended, decisions D1 to D11); formal acceptance at AW-010. Before: Proposed (2026-12-12). Decisions 1 to 3 implemented in AW-002 (2026-12-18, [notes](#implementation-notes-aw-002)); 4 to 6 wait for AW-003.
 - Date: 2026-12-12
 - Builds on [0044](./0044-native-workbench-and-editor.md) (native workbench), [0051](./0051-contribution-registries.md) (contribution registries), [0052](./0052-core-invalidation-events.md) (invalidations), [0055](./0055-extension-platform.md) (extension platform), [0071](./0071-first-party-functionality-as-bundled-extensions.md) and [0072](./0072-extension-deactivation-enablement-and-resource-attribution.md); specification: [Unified agentic workbench, section 6](../architecture/platform/agentic-workbench.md#6-shared-contribution-mechanisms-adr-0080); plan: [Agentic workbench plan](../roadmap/agentic-workbench.md)
 
@@ -45,3 +45,14 @@ AW-002 and AW-003: registry tests (bounds, duplicates, reserved ids, origin attr
 ## Owner decision (2026-12-12)
 
 Accepted in principle with the [agentic workbench plan](../roadmap/agentic-workbench.md#owner-decision-2026-12-12), approved as recommended (decisions D1 to D11). Formal acceptance at the AW-010 checkpoint.
+
+## Implementation notes (AW-002) {#implementation-notes-aw-002}
+
+Built 2026-12-18; evidence in the [agentic workbench validation ledger](../roadmap/agentic-workbench-validation.md#aw-002).
+
+- **Descriptor.** `ide_core::presentation::TabTypeDescriptor` (`id`, `title`, `icon`, `content`, `instances`, `describe`, `restore`, `confirm_close`, `origin`) is a fourth presentation entry kind. It shares the views' id namespace, reserved prefixes, origin rules and size bounds, and is counted in the registry's heap bytes. `singleton` became `instances: Single | Many { max }` (at most 32 open instances a type); `restore` is a boolean (`Lazy` when true, `Never` when false).
+- **Instance key.** Opaque plain text of at most 128 bytes with no control characters (`MAX_TAB_TOKEN`), checked by the core, by the workbench model and by the AI tool schema. There is no separate restore token: the restore record is `(type, instance key)`, so the instance key is the only thing P4-010 stores. A service that needs more state keeps it itself, keyed by the instance.
+- **Describe query.** `describe` names a registered capability called **as the contributor** with `{ instance }`; it answers title, icon, dirty and an optional close reason (at most 4 KiB). An extension without a grant gets the core's "holds no grant" reason, drawn in the tab's placeholder. Content comes from the same capability with `{ instance, page }` and the declarative view rules.
+- **Content.** `BuiltIn` renderers are chosen by type id in `apps/desktop` (`contributed_tabs_ui::BUILT_IN`, empty until a first-party type arrives). `Declarative` is accepted through the registry API, as for views; manifests expose neither until P4-035. `Isolated` stays refused.
+- **Workbench.** `TabKey::Contributed(ContributedTab)` is the seventh tab kind; every generic operation (split, move, drag, pin, maximise, cycle, close, reopen closed) goes through `Groups<TabKey>` with no per-type shell code. Closing never cancels work: the dialog for `confirm_close` says so. Reopen closed remembers files and contributed tabs in one list.
+- **Unregistering.** Disabling an extension removes its tab types and views (`extension_host`); open tabs of the type turn into placeholders saying the type is gone and stay inert.

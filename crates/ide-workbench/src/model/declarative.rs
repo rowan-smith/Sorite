@@ -191,6 +191,9 @@ pub struct Panel {
     appending: bool,
     pub expanded: BTreeSet<String>,
     pub focused: Option<String>,
+    /// A contributed tab's instance (type id, token) when the panel is a
+    /// declarative tab's content (AW-002) rather than a view's.
+    tab: Option<(String, String)>,
 }
 
 impl Default for Panel {
@@ -202,6 +205,7 @@ impl Default for Panel {
             appending: false,
             expanded: BTreeSet::new(),
             focused: None,
+            tab: None,
         }
     }
 }
@@ -254,6 +258,21 @@ impl Panels {
         }
     }
 
+    /// The declarative tab instance `token` of `tab_type` is on screen
+    /// under panel `key`: ask for its first page if it has nothing.
+    pub fn shown_tab(&mut self, ide: &mut Ide, key: &str, tab_type: &str, token: &str) {
+        if !self.panels.contains_key(key) {
+            self.panels.insert(
+                key.to_owned(),
+                Panel {
+                    tab: Some((tab_type.to_owned(), token.to_owned())),
+                    ..Panel::default()
+                },
+            );
+            self.request(ide, key, None);
+        }
+    }
+
     /// Ask again from the first page (the data changed). Earlier pages,
     /// expansion and focus are kept until the answer replaces the rows.
     pub fn refresh(&mut self, ide: &mut Ide, view: &str) {
@@ -282,7 +301,11 @@ impl Panels {
             ide.cancel_capability(old);
         }
         self.requests += 1;
-        match ide.request_view_data(view, page) {
+        let asked = match &panel.tab {
+            Some((tab_type, token)) => ide.request_tab_data(tab_type, token, page),
+            None => ide.request_view_data(view, page),
+        };
+        match asked {
             Ok(ticket) => {
                 panel.appending = page.is_some();
                 panel.ticket = Some(ticket);
@@ -323,7 +346,11 @@ impl Panels {
         let Some(ticket) = panel.ticket else {
             return false;
         };
-        match ide.view_data(view, ticket) {
+        let answer = match &panel.tab {
+            Some((tab_type, _)) => ide.tab_data(tab_type, ticket),
+            None => ide.view_data(view, ticket),
+        };
+        match answer {
             ViewData::Pending => false,
             ViewData::Ready(page) => {
                 panel.ticket = None;

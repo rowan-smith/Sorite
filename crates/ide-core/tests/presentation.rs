@@ -23,8 +23,8 @@ use ide_core::config::ConfigPaths;
 use ide_core::invalidations::{Invalidation, RegistryKind};
 use ide_core::presentation::{
     Cell, Dock, MAX_DEPTH, MAX_PER_ORIGIN, MAX_ROWS, MAX_TEXT, Presentation, PresentationError,
-    Side, StatusData, StatusItemDescriptor, StatusText, TreePage, TreeRow, ViewContent, ViewData,
-    ViewDescriptor, ViewModelKind,
+    Side, StatusData, StatusItemDescriptor, StatusText, TabInfoData, TabInstances,
+    TabTypeDescriptor, TreePage, TreeRow, ViewContent, ViewData, ViewDescriptor, ViewModelKind,
 };
 use ide_core::{Ide, IdeOptions};
 use serde_json::{Value, json};
@@ -667,4 +667,292 @@ fn a_contributed_status_item_gets_only_its_contributors_grants() {
     let refused = f.ide.request_status_text("acme.views/s").unwrap_err();
     assert!(refused.contains("holds no grant"), "{refused}");
     assert_eq!(CALLS.with(std::cell::Cell::get), before);
+}
+
+// ---- contributed tab types (AW-002, ADR 0080) -----------------------------------
+
+fn start_describe(
+    _: &mut ToolSession<'_>,
+    _: u64,
+    input: &ToolInput,
+    _: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    CALLS.with(|c| c.set(c.get() + 1));
+    let args: Value = input.typed().unwrap_or(Value::Null);
+    let instance = args["instance"].as_str().unwrap_or_default().to_owned();
+    let content = match instance.as_str() {
+        "broken" => "not json".to_owned(),
+        _ => json!({
+            "title": format!("Report {instance}\u{7}"),
+            "icon": "list-tree",
+            "dirty": instance == "edited",
+            "closeReason": "the report is still being written",
+        })
+        .to_string(),
+    };
+    Ok(ToolStart::Done(ToolOutput {
+        content,
+        items: 1,
+        ..ToolOutput::default()
+    }))
+}
+
+fn tab_query(id: &str, start: ide_core::capabilities::StartFn) -> Capability {
+    let mut c = tree_query(id);
+    c.descriptor.input_schema = json!({"type": "object", "properties": {"instance": {"type": "string"}, "page": {"type": "string"}}, "required": ["instance"], "additionalProperties": false});
+    c.handler = CapabilityHandler::Native(NativeCapability::Query {
+        owner: "tests",
+        validate: validate::tab,
+        start,
+    });
+    c
+}
+
+fn report_tab(id: &str, confirm_close: bool) -> TabTypeDescriptor {
+    TabTypeDescriptor {
+        id: id.into(),
+        title: "Report".into(),
+        icon: Some("list-tree".into()),
+        content: ViewContent::Declarative {
+            model: ViewModelKind::Tree,
+            source: "acme.report".into(),
+        },
+        instances: TabInstances::Many { max: 4 },
+        describe: Some("acme.describe".into()),
+        restore: true,
+        confirm_close,
+        origin: acme(),
+    }
+}
+
+fn with_tab_queries(f: &mut Fixture) {
+    f.ide
+        .register_capability(tab_query("acme.describe", start_describe))
+        .unwrap();
+    f.ide
+        .register_capability(tab_query("acme.report", start_tree))
+        .unwrap();
+}
+
+fn wait_info(ide: &mut Ide, tab: &str, ticket: CallTicket) -> TabInfoData {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match ide.tab_info(tab, ticket) {
+            TabInfoData::Pending => {}
+            done => return done,
+        }
+        ide.poll(Instant::now());
+        ide.wait_for_background(Duration::from_millis(5));
+        assert!(Instant::now() < deadline, "timed out");
+    }
+}
+
+#[test]
+fn tab_types_are_validated_like_views_and_share_their_namespace() {
+    let mut f = fixture();
+    with_tab_queries(&mut f);
+    let mut refused = |t: TabTypeDescriptor| {
+        f.ide
+            .register_presentation(Presentation::TabType(t))
+            .unwrap_err()
+    };
+    let base = report_tab("acme.views/report", false);
+    for bad in [
+        TabTypeDescriptor {
+            content: ViewContent::Isolated,
+            ..base.clone()
+        },
+        TabTypeDescriptor {
+            content: ViewContent::BuiltIn,
+            ..base.clone()
+        },
+        TabTypeDescriptor {
+            instances: TabInstances::Many { max: 0 },
+            ..base.clone()
+        },
+        TabTypeDescriptor {
+            instances: TabInstances::Many { max: 33 },
+            ..base.clone()
+        },
+        TabTypeDescriptor {
+            describe: Some("acme.missing".into()),
+            ..base.clone()
+        },
+        TabTypeDescriptor {
+            content: ViewContent::Declarative {
+                model: ViewModelKind::Tree,
+                source: "acme.missing".into(),
+            },
+            ..base.clone()
+        },
+        TabTypeDescriptor {
+            icon: Some("../x.svg".into()),
+            ..base.clone()
+        },
+        TabTypeDescriptor {
+            title: "Bell\u{7}".into(),
+            ..base.clone()
+        },
+        // Not namespaced by its extension.
+        TabTypeDescriptor {
+            id: "report".into(),
+            ..base.clone()
+        },
+    ] {
+        assert!(matches!(refused(bad), PresentationError::Invalid { .. }));
+    }
+    f.ide
+        .register_presentation(Presentation::TabType(base.clone()))
+        .unwrap();
+    assert_eq!(f.ide.presentation().tab_types().len(), 1);
+    // One namespace with views.
+    assert!(matches!(
+        f.ide
+            .register_presentation(tree_view("acme.views/report", "acme.report", acme())),
+        Err(PresentationError::Duplicate { .. })
+    ));
+    // Only its origin removes it.
+    assert!(
+        f.ide
+            .unregister_presentation("acme.views/report", &other())
+            .is_err()
+    );
+    f.ide
+        .unregister_presentation("acme.views/report", &acme())
+        .unwrap();
+    assert!(f.ide.presentation().tab_type("acme.views/report").is_none());
+    // Bounded per origin, with views.
+    for i in 0..MAX_PER_ORIGIN {
+        f.ide
+            .register_presentation(Presentation::TabType(report_tab(
+                &format!("acme.views/t{i}"),
+                false,
+            )))
+            .unwrap();
+    }
+    assert!(matches!(
+        f.ide
+            .register_presentation(Presentation::TabType(report_tab("acme.views/more", false))),
+        Err(PresentationError::TooMany { .. })
+    ));
+}
+
+#[test]
+fn a_tab_instance_is_described_by_its_service_as_its_contributor() {
+    let mut f = fixture();
+    with_tab_queries(&mut f);
+    // As its contributor: an extension holds no grants yet, so its tab
+    // is refused before the handler runs; a first-party type is answered.
+    f.ide
+        .register_presentation(Presentation::TabType(report_tab("acme.views/report", true)))
+        .unwrap();
+    CALLS.with(|c| c.set(0));
+    let refused = f
+        .ide
+        .request_tab_info("acme.views/report", "a")
+        .unwrap_err();
+    assert!(refused.contains("holds no grant"), "{refused}");
+    assert_eq!(CALLS.with(std::cell::Cell::get), 0);
+    let builtin = |id: &str, confirm: bool| TabTypeDescriptor {
+        origin: Origin::BuiltIn,
+        ..report_tab(id, confirm)
+    };
+    f.ide
+        .register_presentation(Presentation::TabType(builtin("test.report", true)))
+        .unwrap();
+    let ticket = f.ide.request_tab_info("test.report", "edited").unwrap();
+    let TabInfoData::Ready(info) = wait_info(&mut f.ide, "test.report", ticket) else {
+        panic!("no description");
+    };
+    assert_eq!(info.title, "Report edited", "plain text");
+    assert!(info.dirty);
+    assert_eq!(info.icon.as_deref(), Some("list-tree"));
+    assert_eq!(
+        info.close_reason.as_deref(),
+        Some("the report is still being written")
+    );
+    assert_eq!(CALLS.with(std::cell::Cell::get), 1);
+
+    // A malformed answer fails with a reason; a bad token is refused
+    // before anything is called.
+    let ticket = f.ide.request_tab_info("test.report", "broken").unwrap();
+    assert!(matches!(
+        wait_info(&mut f.ide, "test.report", ticket),
+        TabInfoData::Failed(_)
+    ));
+    assert!(
+        f.ide
+            .request_tab_info("test.report", &"x".repeat(129))
+            .is_err()
+    );
+    assert!(f.ide.request_tab_info("test.report", "a\nb").is_err());
+    assert!(f.ide.request_tab_info("acme.views/none", "a").is_err());
+
+    // Without confirm_close the service's reason is dropped.
+    f.ide
+        .register_presentation(Presentation::TabType(builtin("test.quiet", false)))
+        .unwrap();
+    let ticket = f.ide.request_tab_info("test.quiet", "a").unwrap();
+    let TabInfoData::Ready(info) = wait_info(&mut f.ide, "test.quiet", ticket) else {
+        panic!("no description");
+    };
+    assert_eq!(info.close_reason, None);
+
+    // A declarative tab's data arrives attributed, as a view's does.
+    let ticket = f.ide.request_tab_data("test.report", "a", None).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let page = loop {
+        match f.ide.tab_data("test.report", ticket) {
+            ViewData::Ready(page) => break page,
+            ViewData::Failed(why) => panic!("{why}"),
+            ViewData::Pending => {}
+        }
+        f.ide.poll(Instant::now());
+        f.ide.wait_for_background(Duration::from_millis(5));
+        assert!(Instant::now() < deadline);
+    };
+    assert_eq!(page.rows[0].label, "First");
+    assert_eq!(page.attribution, "built-in");
+}
+
+#[test]
+fn disabling_an_extension_removes_its_tab_types_and_views() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let ext = base.join("config/extensions/acme");
+    fs::create_dir_all(&ext).unwrap();
+    fs::write(
+        ext.join("extension.toml"),
+        "manifest_version = 4\nid = \"acme.views\"\nname = \"Acme\"\nversion = \"1.0.0\"\n\n[host]\napi = \"^0.1\"\n",
+    )
+    .unwrap();
+    let mut f = Fixture {
+        ide: Ide::new(IdeOptions::new(ConfigPaths::at(base.join("config")))),
+        _dir: dir,
+    };
+    assert!(f.ide.extensions().get("acme.views").is_some());
+    with_tab_queries(&mut f);
+    f.ide
+        .register_presentation(Presentation::TabType(report_tab(
+            "acme.views/report",
+            false,
+        )))
+        .unwrap();
+    f.ide
+        .register_presentation(tree_view("acme.views/items", "acme.report", acme()))
+        .unwrap();
+    f.ide.take_invalidations();
+    f.ide.set_extension_enabled("acme.views", false).unwrap();
+    assert!(f.ide.presentation().tab_type("acme.views/report").is_none());
+    assert!(f.ide.presentation().view("acme.views/items").is_none());
+    assert!(
+        f.ide
+            .take_invalidations()
+            .contains(&Invalidation::Registry {
+                registry: RegistryKind::Presentation
+            })
+    );
+    // Built-ins are untouched.
+    assert!(f.ide.presentation().view("explorer").is_some());
 }

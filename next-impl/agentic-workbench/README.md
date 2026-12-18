@@ -16,7 +16,6 @@ Plan: /docs/docs/roadmap/agentic-workbench.md. Specification: /docs/docs/archite
 ## Order
 
 Stage A — generic workbench mechanisms (no AI)
-- 002 Workspace tab type contract and contributed tabs
 - 003 Subject contexts, view badges and structured progress
 
 Stage B — conversations, runs and views

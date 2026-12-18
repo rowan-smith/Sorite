@@ -302,6 +302,11 @@ impl SoriteApp {
             ShellRun::NotShell => return false,
             ShellRun::Done | ShellRun::Nothing => {}
             ShellRun::Reopen(path) => self.open_file(&path),
+            ShellRun::ReopenTab { tab_type, token } => {
+                if let Err(why) = self.open_contributed_tab(&tab_type, &token) {
+                    self.notify(super::Notice::Warning(why));
+                }
+            }
             ShellRun::FocusView(view) => {
                 if view == "search" {
                     self.search.focus = true;
@@ -1454,6 +1459,7 @@ impl SoriteApp {
                     format!("Documentation: {title}"),
                 ))
             }
+            TabKey::Contributed(tab) => self.contributed_tab_info(tab),
         }
     }
 
@@ -1488,6 +1494,9 @@ impl SoriteApp {
             TabAction::Close(group, TabKey::Preview(doc)) => self.close_preview_tab(group, doc),
             TabAction::Close(group, TabKey::Documentation(n)) => {
                 self.close_documentation_tab(group, n);
+            }
+            TabAction::Close(group, TabKey::Contributed(tab)) => {
+                self.close_contributed_tab(group, tab, false);
             }
             TabAction::Pin(group, doc, pinned) => self.shell.groups.pin(group, &doc, pinned),
             TabAction::CompareWithSaved(doc) => self.open_compare(doc),

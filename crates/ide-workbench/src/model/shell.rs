@@ -19,6 +19,7 @@ use ide_core::documents::DocumentId;
 use ide_core::presentation::ViewCondition;
 
 use super::commands::FRONTEND;
+use super::contributed_tabs::ContributedTab;
 use super::focus::{Focus, Region};
 use super::layouts::Layouts;
 use super::palette::Palette;
@@ -348,6 +349,9 @@ pub enum ShellRun {
     FocusView(&'static str),
     /// Open the workspace symbol picker.
     SymbolPicker,
+    /// Reopen a closed contributed tab (the host opens it again by type
+    /// and token).
+    ReopenTab { tab_type: String, token: String },
     /// Nothing to do (no editor, nothing closed, ...).
     Nothing,
     /// Not a shell command: the host carries it out.
@@ -368,6 +372,8 @@ pub enum TabKey {
     Preview(DocumentId),
     /// A documentation page (Phase 3 034; the window's tab key).
     Documentation(u64),
+    /// A tab of a type the presentation registry lists (AW-002, ADR 0080).
+    Contributed(ContributedTab),
 }
 
 impl TabKey {
@@ -378,7 +384,8 @@ impl TabKey {
             | Self::Comparison(_)
             | Self::History(_)
             | Self::Preview(_)
-            | Self::Documentation(_) => None,
+            | Self::Documentation(_)
+            | Self::Contributed(_) => None,
         }
     }
 
@@ -389,7 +396,8 @@ impl TabKey {
             | Self::Comparison(_)
             | Self::History(_)
             | Self::Preview(_)
-            | Self::Documentation(_) => None,
+            | Self::Documentation(_)
+            | Self::Contributed(_) => None,
         }
     }
 
@@ -400,9 +408,30 @@ impl TabKey {
             | Self::Artifact(_)
             | Self::History(_)
             | Self::Preview(_)
-            | Self::Documentation(_) => None,
+            | Self::Documentation(_)
+            | Self::Contributed(_) => None,
         }
     }
+}
+
+impl TabKey {
+    pub fn contributed(self) -> Option<ContributedTab> {
+        match self {
+            Self::Contributed(tab) => Some(tab),
+            _ => None,
+        }
+    }
+}
+
+/// A closed editor that Reopen Closed Editor can bring back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Closed {
+    File(PathBuf),
+    /// A contributed tab: its type id and instance token.
+    Tab {
+        tab_type: String,
+        token: String,
+    },
 }
 
 impl From<DocumentId> for TabKey {
@@ -416,9 +445,9 @@ impl From<DocumentId> for TabKey {
 pub struct Shell {
     pub layouts: Layouts,
     pub groups: Groups<TabKey>,
-    /// Recently closed files, most recent last (bounded by
-    /// [`super::tabs::MAX_CLOSED`]).
-    pub closed: Vec<PathBuf>,
+    /// Recently closed files and contributed tabs, most recent last
+    /// (bounded by [`super::tabs::MAX_CLOSED`]).
+    pub closed: Vec<Closed>,
     pub focus: Focus,
     pub views: ViewSet,
     /// The open picker (palette, quick open, a chooser), one at a time.
@@ -494,7 +523,26 @@ impl Shell {
     ) -> bool {
         let still_open = self.groups.close(group, &doc.into());
         if !still_open && let Some(path) = path {
-            remember_closed(&mut self.closed, path);
+            remember_closed(&mut self.closed, Closed::File(path));
+        }
+        self.focus
+            .reconcile(&self.layouts.layout, self.groups.groups.len());
+        still_open
+    }
+
+    /// Close contributed `tab` in `group`. When no other group shows it,
+    /// `closed` (its type id and token, from
+    /// [`super::contributed_tabs::ContributedTabs::close`]) is remembered
+    /// for Reopen Closed Editor. Returns whether it is still open.
+    pub fn close_contributed(
+        &mut self,
+        group: usize,
+        tab: ContributedTab,
+        closed: Option<(String, String)>,
+    ) -> bool {
+        let still_open = self.groups.close(group, &TabKey::Contributed(tab));
+        if !still_open && let Some((tab_type, token)) = closed {
+            remember_closed(&mut self.closed, Closed::Tab { tab_type, token });
         }
         self.focus
             .reconcile(&self.layouts.layout, self.groups.groups.len());
@@ -587,8 +635,15 @@ impl Shell {
                 self.groups.pin(group, &doc, !pinned);
             }
             "view.reopenClosedEditor" => {
-                return match take_closed(&mut self.closed, is_open) {
-                    Some(path) => ShellRun::Reopen(path),
+                let open = |c: &Closed| match c {
+                    Closed::File(path) => is_open(path),
+                    Closed::Tab { .. } => false,
+                };
+                return match take_closed(&mut self.closed, &open) {
+                    Some(Closed::File(path)) => ShellRun::Reopen(path),
+                    Some(Closed::Tab { tab_type, token }) => {
+                        ShellRun::ReopenTab { tab_type, token }
+                    }
                     None => ShellRun::Nothing,
                 };
             }

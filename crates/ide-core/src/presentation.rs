@@ -184,6 +184,116 @@ pub struct SettingsSectionDescriptor {
     pub origin: Origin,
 }
 
+/// How many instances of a tab type may be open at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TabInstances {
+    /// One instance per window; opening it again shows the open one.
+    Single,
+    /// Up to `max` instances (at most [`MAX_TAB_INSTANCES`]).
+    Many { max: u32 },
+}
+
+/// A kind of editor-area tab that is not a file (ADR 0080): a conversation,
+/// an inspector, a report. It splits, moves, pins, closes and restores like
+/// a file tab; what it shows is drawn by first-party code chosen by id
+/// (built in) or rendered from a registered query (declarative). Each open
+/// tab is an *instance*, named by a token the owning service gives (plain
+/// text, at most [`MAX_TAB_TOKEN`] bytes); the service says the instance's
+/// title, icon and unsaved state through the `describe` query.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabTypeDescriptor {
+    pub id: String,
+    /// The type's name, for menus and placeholders.
+    pub title: String,
+    /// An icon name from the host's icon set.
+    pub icon: Option<String>,
+    pub content: ViewContent,
+    pub instances: TabInstances,
+    /// A registered query answering `{"instance": token}` with
+    /// `{"title", "icon"?, "dirty"?, "closeReason"?}`. Without one, the
+    /// tab shows the type's title.
+    #[serde(default)]
+    pub describe: Option<String>,
+    /// Whether open instances are restored with the layout (P4-010 stores
+    /// the type id and token; nothing else).
+    #[serde(default)]
+    pub restore: bool,
+    /// Whether closing asks first. It asks only when the service gives a
+    /// reason (`closeReason`); closing never cancels the service's work.
+    #[serde(default)]
+    pub confirm_close: bool,
+    pub origin: Origin,
+}
+
+/// Most instances of one tab type open at once.
+pub const MAX_TAB_INSTANCES: u32 = 32;
+/// Longest instance token, in bytes.
+pub const MAX_TAB_TOKEN: usize = 128;
+/// Largest `describe` answer accepted, in bytes.
+pub const MAX_TAB_INFO_BYTES: usize = 4 * 1024;
+
+/// What the owning service says about one open instance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabInfo {
+    pub title: String,
+    pub icon: Option<String>,
+    pub dirty: bool,
+    /// Why closing should be confirmed (only for types with
+    /// `confirm_close`).
+    pub close_reason: Option<String>,
+}
+
+/// The state of a requested [`TabInfo`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TabInfoData {
+    Pending,
+    Ready(TabInfo),
+    Failed(String),
+}
+
+/// Whether `token` can name a tab instance: plain text, bounded.
+pub fn valid_tab_token(token: &str) -> bool {
+    token.len() <= MAX_TAB_TOKEN && !token.chars().any(char::is_control)
+}
+
+/// Parse a `describe` answer.
+pub fn tab_info_from_result(content: &str, confirm_close: bool) -> Result<TabInfo, String> {
+    if content.len() > MAX_TAB_INFO_BYTES {
+        return Err(format!(
+            "the tab's description is larger than {} KiB",
+            MAX_TAB_INFO_BYTES / 1024
+        ));
+    }
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(content) else {
+        return Err("the tab's description is not an object".into());
+    };
+    let text = |key: &str| -> Result<Option<String>, String> {
+        match map.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(t)) => Ok(Some(plain_text(t))),
+            Some(_) => Err(format!("the tab's `{key}` is not text")),
+        }
+    };
+    let title = text("title")?
+        .filter(|t| !t.trim().is_empty())
+        .ok_or("the tab's description has no `title`")?;
+    let icon = text("icon")?.filter(|i| valid_icon(i));
+    let dirty = match map.get("dirty") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err("the tab's `dirty` is not true or false".into()),
+    };
+    let close_reason = text("closeReason")?.filter(|r| confirm_close && !r.trim().is_empty());
+    Ok(TabInfo {
+        title,
+        icon,
+        dirty,
+        close_reason,
+    })
+}
+
 /// Why a registration was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PresentationError {
@@ -207,6 +317,7 @@ pub enum PresentationError {
 #[derive(Debug, Default)]
 pub struct PresentationRegistry {
     views: Vec<ViewDescriptor>,
+    tab_types: Vec<TabTypeDescriptor>,
     activities: Vec<ActivityDescriptor>,
     status: Vec<StatusItemDescriptor>,
     settings: Vec<SettingsSectionDescriptor>,
@@ -243,6 +354,7 @@ pub enum StatusData {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Presentation {
     View(ViewDescriptor),
+    TabType(TabTypeDescriptor),
     Activity(ActivityDescriptor),
     StatusItem(StatusItemDescriptor),
     SettingsSection(SettingsSectionDescriptor),
@@ -252,6 +364,7 @@ impl Presentation {
     fn id(&self) -> &str {
         match self {
             Presentation::View(v) => &v.id,
+            Presentation::TabType(t) => &t.id,
             Presentation::Activity(a) => &a.id,
             Presentation::StatusItem(s) => &s.id,
             Presentation::SettingsSection(s) => &s.id,
@@ -261,6 +374,7 @@ impl Presentation {
     fn origin(&self) -> &Origin {
         match self {
             Presentation::View(v) => &v.origin,
+            Presentation::TabType(t) => &t.origin,
             Presentation::Activity(a) => &a.origin,
             Presentation::StatusItem(s) => &s.origin,
             Presentation::SettingsSection(s) => &s.origin,
@@ -320,6 +434,27 @@ impl PresentationRegistry {
         &self.views
     }
 
+    /// Contributed editor-area tab types (ADR 0080).
+    pub fn tab_types(&self) -> &[TabTypeDescriptor] {
+        &self.tab_types
+    }
+
+    pub fn tab_type(&self, id: &str) -> Option<&TabTypeDescriptor> {
+        self.tab_types.iter().find(|t| t.id == id)
+    }
+
+    /// Every id `origin` registered, of any kind.
+    pub fn ids_of(&self, origin: &Origin) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .owners
+            .iter()
+            .filter(|(_, o)| *o == origin)
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.sort();
+        ids
+    }
+
     pub fn activities(&self) -> &[ActivityDescriptor] {
         &self.activities
     }
@@ -363,6 +498,21 @@ impl PresentationRegistry {
                     + origin(&v.origin)
             })
             .sum();
+        let tabs: usize = self
+            .tab_types
+            .iter()
+            .map(|t| {
+                s(&t.id)
+                    + s(&t.title)
+                    + t.icon.as_ref().map_or(0, s)
+                    + t.describe.as_ref().map_or(0, s)
+                    + match &t.content {
+                        ViewContent::Declarative { source, .. } => s(source),
+                        _ => 0,
+                    }
+                    + origin(&t.origin)
+            })
+            .sum();
         let activities: usize = self
             .activities
             .iter()
@@ -375,10 +525,12 @@ impl PresentationRegistry {
             .sum();
         let keys: usize = self.owners.keys().chain(self.retired.keys()).map(s).sum();
         views
+            + tabs
             + activities
             + status
             + keys
             + self.views.capacity() * size_of::<ViewDescriptor>()
+            + self.tab_types.capacity() * size_of::<TabTypeDescriptor>()
             + self.activities.capacity() * size_of::<ActivityDescriptor>()
             + self.status.capacity() * size_of::<StatusItemDescriptor>()
             + self.settings.capacity() * size_of::<SettingsSectionDescriptor>()
@@ -466,6 +618,36 @@ impl PresentationRegistry {
                     _ => {}
                 }
             }
+            Presentation::TabType(t) => {
+                if !title_ok(&t.title) {
+                    return Err(invalid("a title is plain text of at most 256 characters"));
+                }
+                if t.icon.as_deref().is_some_and(|i| !valid_icon(i)) {
+                    return Err(invalid("an icon is a name from the host's icon set"));
+                }
+                if let TabInstances::Many { max } = t.instances
+                    && !(1..=MAX_TAB_INSTANCES).contains(&max)
+                {
+                    return Err(invalid("a tab type allows 1 to 32 open instances"));
+                }
+                if t.describe.as_deref().is_some_and(|d| !capability(d)) {
+                    return Err(invalid("its describe source is not a registered query"));
+                }
+                match &t.content {
+                    ViewContent::BuiltIn if origin != Origin::BuiltIn => {
+                        return Err(invalid("only Sorite draws built-in tabs"));
+                    }
+                    ViewContent::Isolated => {
+                        return Err(invalid(
+                            "isolated tabs need an enforceable boundary, which this build does not have",
+                        ));
+                    }
+                    ViewContent::Declarative { source, .. } if !capability(source) => {
+                        return Err(invalid("its data source is not a registered query"));
+                    }
+                    _ => {}
+                }
+            }
             Presentation::Activity(a) => {
                 if !title_ok(&a.title) {
                     return Err(invalid("a title is plain text of at most 256 characters"));
@@ -501,6 +683,7 @@ impl PresentationRegistry {
         self.owners.insert(id, origin);
         match entry {
             Presentation::View(v) => self.views.push(v),
+            Presentation::TabType(t) => self.tab_types.push(t),
             Presentation::Activity(a) => self.activities.push(a),
             Presentation::StatusItem(s) => {
                 // Stable order for every frontend: side, then ascending
@@ -530,6 +713,7 @@ impl PresentationRegistry {
             self.retired.insert(id.to_owned(), owner);
         }
         self.views.retain(|v| v.id != id);
+        self.tab_types.retain(|t| t.id != id);
         self.status.retain(|s| s.id != id);
         self.settings.retain(|s| s.id != id);
         self.activities.retain(|a| a.id != id);
@@ -999,6 +1183,118 @@ impl Ide {
         Ok(())
     }
 
+    /// Remove everything `origin` registered (its extension was disabled,
+    /// uninstalled or lost its grants). Marks as
+    /// [`Ide::unregister_presentation`] does when anything went.
+    pub(crate) fn unregister_presentation_of(&mut self, origin: &Origin) {
+        let ids = self.presentation.ids_of(origin);
+        if ids.is_empty() {
+            return;
+        }
+        for id in ids {
+            let _ = self.presentation.remove(&id, origin);
+        }
+        self.mark(crate::invalidations::Invalidation::Registry {
+            registry: crate::invalidations::RegistryKind::Presentation,
+        });
+        self.mark(crate::invalidations::Invalidation::Presentation);
+    }
+
+    /// Ask the owning service of tab type `tab_type` what instance `token`
+    /// is called (its `describe` query, as its contributor). Opening a
+    /// contributed tab wakes only the extensions waiting for that type.
+    pub fn request_tab_info(
+        &mut self,
+        tab_type: &str,
+        token: &str,
+    ) -> Result<crate::capabilities::CallTicket, String> {
+        let descriptor = self
+            .presentation
+            .tab_type(tab_type)
+            .ok_or_else(|| format!("no tab type `{tab_type}` is registered"))?;
+        if !valid_tab_token(token) {
+            return Err("the tab's instance is not plain text of at most 128 bytes".into());
+        }
+        let source = descriptor
+            .describe
+            .clone()
+            .ok_or_else(|| format!("`{tab_type}` describes no instances"))?;
+        let origin = descriptor.origin.clone();
+        self.ask_as_contributor(
+            tab_type,
+            &origin,
+            &source,
+            serde_json::json!({ "instance": token }),
+        )
+    }
+
+    /// The answer asked for by [`Ide::request_tab_info`].
+    pub fn tab_info(
+        &mut self,
+        tab_type: &str,
+        ticket: crate::capabilities::CallTicket,
+    ) -> TabInfoData {
+        let Some(result) = self.poll_capability(ticket) else {
+            return if self.capability_call_pending(ticket) {
+                TabInfoData::Pending
+            } else {
+                TabInfoData::Failed("the request is unknown or has already been answered".into())
+            };
+        };
+        let confirm = self
+            .presentation
+            .tab_type(tab_type)
+            .is_some_and(|t| t.confirm_close);
+        match result
+            .map_err(|e| e.message)
+            .and_then(|output| tab_info_from_result(&output.content, confirm))
+        {
+            Ok(info) => TabInfoData::Ready(info),
+            Err(why) => TabInfoData::Failed(why),
+        }
+    }
+
+    /// Ask for a page of a declarative tab instance's data (its type's
+    /// source, with `{"instance": token, "page"?}`), as its contributor.
+    pub fn request_tab_data(
+        &mut self,
+        tab_type: &str,
+        token: &str,
+        page: Option<&str>,
+    ) -> Result<crate::capabilities::CallTicket, String> {
+        let descriptor = self
+            .presentation
+            .tab_type(tab_type)
+            .ok_or_else(|| format!("no tab type `{tab_type}` is registered"))?;
+        let ViewContent::Declarative { source, .. } = &descriptor.content else {
+            return Err(format!("`{tab_type}` is not a declarative tab"));
+        };
+        if !valid_tab_token(token) {
+            return Err("the tab's instance is not plain text of at most 128 bytes".into());
+        }
+        let source = source.clone();
+        let origin = descriptor.origin.clone();
+        let mut args = serde_json::json!({ "instance": token });
+        if let Some(cursor) = page {
+            args["page"] = Value::String(cursor.to_owned());
+        }
+        self.ask_as_contributor(tab_type, &origin, &source, args)
+    }
+
+    /// The page asked for by [`Ide::request_tab_data`], as
+    /// [`Ide::view_data`] gives a view's.
+    pub fn tab_data(
+        &mut self,
+        tab_type: &str,
+        ticket: crate::capabilities::CallTicket,
+    ) -> ViewData {
+        let origin = self
+            .presentation
+            .tab_type(tab_type)
+            .map_or_else(|| "unknown".to_owned(), |t| origin_label(&t.origin));
+        self.page_of(origin, ticket)
+    }
+
     /// Ask for a page of a declarative view's data, as its contributor
     /// ([`contributor_caller`]). Nothing
     /// is queried for a view no frontend asks about.
@@ -1062,6 +1358,14 @@ impl Ide {
     /// origin), or failed. A view draws its pending state from this and
     /// redraws when the next poll reports a change.
     pub fn view_data(&mut self, view: &str, ticket: crate::capabilities::CallTicket) -> ViewData {
+        let origin = self
+            .presentation
+            .view(view)
+            .map_or_else(|| "unknown".to_owned(), |v| origin_label(&v.origin));
+        self.page_of(origin, ticket)
+    }
+
+    fn page_of(&mut self, origin: String, ticket: crate::capabilities::CallTicket) -> ViewData {
         let Some(result) = self.poll_capability(ticket) else {
             return if self.capability_call_pending(ticket) {
                 ViewData::Pending
@@ -1069,10 +1373,6 @@ impl Ide {
                 ViewData::Failed("the request is unknown or has already been answered".into())
             };
         };
-        let origin = self
-            .presentation
-            .view(view)
-            .map_or_else(|| "unknown".to_owned(), |v| origin_label(&v.origin));
         let commands = self.commands();
         let command = |id: &str| commands.get(id).is_some();
         match result

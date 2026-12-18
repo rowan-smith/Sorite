@@ -626,3 +626,153 @@ fn the_contributed_view_scene_in_both_themes() {
         }
     }
 }
+
+// ---- contributed editor-area tabs (AW-002) -----------------------------------
+
+fn describe_report(
+    _: &mut ToolSession<'_>,
+    _: u64,
+    input: &ToolInput,
+    _: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    let args: Value = input.typed().unwrap_or(Value::Null);
+    let instance = args["instance"].as_str().unwrap_or_default().to_owned();
+    let content = json!({
+        "title": format!("Report {instance}"),
+        "closeReason": "it is still being written",
+    });
+    Ok(ToolStart::Done(ToolOutput {
+        content: content.to_string(),
+        items: 1,
+        ..ToolOutput::default()
+    }))
+}
+
+fn tab_query(id: &str, start: Start) -> Capability {
+    let mut c = query(id, start);
+    c.descriptor.input_schema = json!({"type": "object", "properties": {"instance": {"type": "string"}, "page": {"type": "string"}}, "required": ["instance"], "additionalProperties": false});
+    c.handler = CapabilityHandler::Native(NativeCapability::Query {
+        owner: "tests",
+        validate: validate::tab,
+        start,
+    });
+    c
+}
+
+/// A synthetic, non-AI tab type: a declarative report with a description
+/// and a reason to confirm closing.
+fn with_report_tabs(h: &mut Harness<'static, SoriteApp>) {
+    let ide = &mut h.state_mut().ide;
+    ide.register_capability(tab_query("test.report.rows", start_tree))
+        .unwrap();
+    ide.register_capability(tab_query("test.report.describe", describe_report))
+        .unwrap();
+    ide.register_presentation(Presentation::TabType(
+        ide_core::presentation::TabTypeDescriptor {
+            id: "test.report".into(),
+            title: "Report".into(),
+            icon: None,
+            content: ViewContent::Declarative {
+                model: ViewModelKind::Tree,
+                source: "test.report.rows".into(),
+            },
+            instances: ide_core::presentation::TabInstances::Many { max: 4 },
+            describe: Some("test.report.describe".into()),
+            restore: true,
+            confirm_close: true,
+            origin: Origin::BuiltIn,
+        },
+    ))
+    .unwrap();
+    frames(h, 2);
+}
+
+#[test]
+fn a_contributed_tab_is_named_driven_by_keys_and_closes_like_a_file_tab() {
+    use ide_workbench::model::shell::{Closed, TabKey};
+    let (mut h, _ws) = launch();
+    with_report_tabs(&mut h);
+    let tab = h
+        .state_mut()
+        .open_contributed_tab("test.report", "weekly")
+        .unwrap();
+    let key = format!("tab:{}:{}", tab.kind.0, tab.instance);
+    wait_until(&mut h, "the tab's rows", |app| ready(app, &key));
+    frames(&mut h, 3);
+    // Named by the service's title, its content a named tree with the
+    // contributor shown.
+    h.get_by_role_and_label(Role::Tab, "Report weekly");
+    let tree = h.get_by_role(Role::Tree);
+    assert_eq!(tree.accesskit_node().label().as_deref(), Some("Report"));
+    assert!(shows_text(&h, "From built-in"));
+    assert_every_control_named(h.root().accesskit_node());
+
+    // Keyboard in the content: expand the first row, as in a view.
+    h.get_by_label("First, 3").focus();
+    frames(&mut h, 2);
+    press(&mut h, Modifiers::NONE, Key::ArrowRight);
+    frames(&mut h, 3);
+    h.get_by_label("<b>Child</b>");
+
+    // Ctrl+W on it asks first, with the service's reason; Cancel keeps it.
+    press(&mut h, Modifiers::COMMAND, Key::W);
+    frames(&mut h, 2);
+    assert!(matches!(
+        h.state().dialog,
+        Some(super::super::Dialog::ConfirmCloseTab { .. })
+    ));
+    assert!(shows_text(&h, "it is still being written"));
+    h.get_by_label("Cancel").click();
+    frames(&mut h, 2);
+    assert!(h.state().shell.groups.is_open(&TabKey::Contributed(tab)));
+    press(&mut h, Modifiers::COMMAND, Key::W);
+    frames(&mut h, 2);
+    h.get_by_role_and_label(Role::Button, "Close").click();
+    frames(&mut h, 2);
+    assert!(!h.state().shell.groups.is_open(&TabKey::Contributed(tab)));
+    assert!(
+        h.state().contributed.get(&key).is_none(),
+        "its data is released"
+    );
+    assert_eq!(
+        h.state().shell.closed.last(),
+        Some(&Closed::Tab {
+            tab_type: "test.report".into(),
+            token: "weekly".into()
+        })
+    );
+    // Reopen Closed Editor brings it back.
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("view.reopenClosedEditor", &ctx);
+    wait_until(&mut h, "the tab to reopen", |app| {
+        app.shell
+            .groups
+            .groups
+            .iter()
+            .flat_map(|g| g.tabs.iter())
+            .any(|t| t.contributed().is_some())
+    });
+    frames(&mut h, 3);
+    h.get_by_role_and_label(Role::Tab, "Report weekly");
+}
+
+#[test]
+fn a_contributed_tab_whose_type_is_gone_draws_a_placeholder_with_the_reason() {
+    let (mut h, _ws) = launch();
+    with_report_tabs(&mut h);
+    // A tab of a type nothing registers (its extension is off).
+    h.state_mut()
+        .open_contributed_tab("acme.views/report", "x")
+        .unwrap();
+    frames(&mut h, 3);
+    h.get_by_role_and_label(Role::Tab, "acme.views/report");
+    assert!(
+        h.query_all_by_role(Role::Status).any(|n| n
+            .accesskit_node()
+            .label()
+            .is_some_and(|l| l.contains("off or not installed"))),
+        "the reason is shown"
+    );
+    assert_every_control_named(h.root().accesskit_node());
+}

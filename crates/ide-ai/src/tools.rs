@@ -185,6 +185,16 @@ pub struct PageInput {
     pub page: Option<String>,
 }
 
+/// A contributed tab's query (ADR 0080): the instance token, and for a
+/// declarative tab's data an optional cursor.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TabInput {
+    pub instance: String,
+    #[serde(default)]
+    pub page: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunTask {
@@ -313,6 +323,23 @@ pub mod validate {
         let summary = p
             .page
             .map_or_else(|| "first page".into(), |c| format!("page {c}"));
+        Ok(input(def, args, summary, Vec::new()))
+    }
+
+    /// A contributed tab's query: an instance token of at most 128 bytes
+    /// and an optional cursor of at most 256 characters.
+    pub fn tab(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let t: TabInput = typed(args)?;
+        if t.instance.len() > 128 || t.instance.chars().any(char::is_control) {
+            return Err(invalid("instance must be plain text of at most 128 bytes"));
+        }
+        if t.page
+            .as_ref()
+            .is_some_and(|c| c.is_empty() || c.chars().count() > 256)
+        {
+            return Err(invalid("page must be a cursor of 1 to 256 characters"));
+        }
+        let summary = format!("tab {}", t.instance.chars().take(40).collect::<String>());
         Ok(input(def, args, summary, Vec::new()))
     }
 

@@ -80,13 +80,14 @@ impl SoriteApp {
                 self.contributed.shown(&mut self.ide, s.id);
             }
         }
-        self.contributed
-            .release_hidden(&mut self.ide, &|v| shown.iter().any(|s| s.id == v));
+        // Declarative tabs' panels ("tab:…") live until their tab closes.
+        self.contributed.release_hidden(&mut self.ide, &|v| {
+            v.starts_with("tab:") || shown.iter().any(|s| s.id == v)
+        });
     }
 
     /// Draw contributed view `id`.
     pub(super) fn contributed_view(&mut self, ui: &mut egui::Ui, id: &str) {
-        let t = style::tokens(ui.ctx());
         let c = style::colors(ui.ctx());
         let Some(def) = views::view_def(id) else {
             return;
@@ -102,6 +103,14 @@ impl SoriteApp {
             ui.weak(declarative::NOT_AVAILABLE);
             return;
         }
+        self.declarative_rows(ui, id, def.title);
+    }
+
+    /// Draw the rows of declarative panel `id` (a contributed view, or a
+    /// declarative tab's content), titled `title` for assistive tools.
+    pub(super) fn declarative_rows(&mut self, ui: &mut egui::Ui, id: &str, title: &str) {
+        let t = style::tokens(ui.ctx());
+        let c = style::colors(ui.ctx());
         let Some(panel) = self.contributed.get(id) else {
             return;
         };
@@ -142,7 +151,7 @@ impl SoriteApp {
         let tree = ui.make_persistent_id(("contributed", id));
         ui.ctx().accesskit_node_builder(tree, |b| {
             b.set_role(Role::Tree);
-            b.set_label(def.title);
+            b.set_label(title);
         });
         // Room below the rows for Load More.
         let reserve = if more {

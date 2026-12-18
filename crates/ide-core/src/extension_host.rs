@@ -64,6 +64,20 @@ impl Ide {
     /// tell frontends.
     pub(crate) fn extensions_changed(&mut self) {
         self.rebuild_contributions();
+        // What a disabled, invalid or ungranted extension registered on
+        // screen goes with it (its views, tab types and status items).
+        let gone: Vec<String> = self
+            .extensions
+            .records()
+            .iter()
+            .filter(|r| !r.is_enabled())
+            .map(|r| r.id.clone())
+            .collect();
+        for id in gone {
+            if let Ok(id) = ide_contracts::ExtensionId::parse(&id) {
+                self.unregister_presentation_of(&ide_contracts::Origin::Extension { id });
+            }
+        }
         // A language that just became available may be one an open
         // document already uses: wake its extension as opening it would.
         let open: std::collections::BTreeSet<String> = self

@@ -194,6 +194,7 @@ impl SoriteApp {
                 };
                 let at = g.tabs.iter().position(|k| *k == key).unwrap_or(0);
                 let ide = &self.ide;
+                let contributed = &self.contributed_tabs;
                 let (close, kept) = fc::tabs_to_close(
                     id,
                     &g.tabs,
@@ -201,6 +202,9 @@ impl SoriteApp {
                     |k| g.pinned.contains(k),
                     |k| match k {
                         TabKey::Document(d) => ide.document(*d).is_some_and(|d| d.is_dirty()),
+                        TabKey::Contributed(t) => {
+                            contributed.label(ide, *t).is_some_and(|l| l.dirty)
+                        }
                         _ => false,
                     },
                 );
