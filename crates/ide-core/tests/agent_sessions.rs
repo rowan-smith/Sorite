@@ -445,7 +445,11 @@ fn aggregate_limits_hold_across_sessions() {
     let chunk = 256 * 1024;
     let mut total = 0u64;
     while total + chunk <= 16 * 1024 * 1024 {
-        let id = if (total / chunk).is_multiple_of(2) { a } else { b };
+        let id = if (total / chunk).is_multiple_of(2) {
+            a
+        } else {
+            b
+        };
         f.ide
             .agent_acquire_for_test(id, Acquire::Output(chunk))
             .unwrap();
