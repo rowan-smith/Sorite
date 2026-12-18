@@ -12,7 +12,7 @@ Phase 4 spec workstream 4.1. Phase 3 already covers parts of the Phase 4 spec (s
 
 ## Dependencies and prerequisites
 
-Phase 3 package 039 accepted by the owner.
+Phase 3 package 039 accepted by the owner (done 2026-12-18, revision `29b47db9`). Start from the carried requirements, deferrals, defects and findings in docs/docs/roadmap/phase-4-handoff.md. Phase 4 itself still needs the owner's separate authorisation.
 
 ## Existing implementation to inspect or reuse
 

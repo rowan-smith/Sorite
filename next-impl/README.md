@@ -52,9 +52,9 @@ One sequential order covers all remaining work. Finish each queue before the nex
 
 | Order | Queue | Packages | Starts after |
 |---|---|---|---|
-| 1 | `phase-3/` | remaining 012–039, with 013A–013E inserted after 013 | in progress |
+| 1 | `phase-3/` (removed) | 001–039 with 013A–013E | **accepted 2026-12-18** (revision `29b47db9`); queue directory removed at final approval |
 | 1A | `platform-foundations/` | PF-001 to PF-016 with PF-006A (Phase 3A) | interleaved with Phase 3: see below |
-| 2 | `phase-4/` | P4-001 to P4-043 | owner accepts Phase 3 (039) |
+| 2 | `phase-4/` | P4-001 to P4-043 | Phase 3 accepted; **waits for the owner's separate authorisation**. Start from /docs/docs/roadmap/phase-4-handoff.md |
 | 3 | `phase-4h/` | P4H-001 to P4H-017 | owner accepts Phase 4 (P4-043) |
 | 4 | `phase-5/` | P5-001 to P5-020 | owner accepts Phase 4H (P4H-017) |
 | 5 | `phase-5-final/` | FINAL-001 | owner accepts Phase 5 (P5-020) |

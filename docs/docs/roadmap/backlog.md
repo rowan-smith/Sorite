@@ -4,6 +4,12 @@ title: Proposed backlog
 
 # Proposed backlog
 
+:::tip[Phase 3 accepted (2026-12-18)]
+
+The owner accepted Phase 3 at `29b47db9`. Items carried into Phase 4, 4H and FINAL-000 are listed in the [Phase 4 handoff](./phase-4-handoff.md); nothing below was closed by that acceptance unless it says so.
+
+:::
+
 :::info[Standing owner decisions (2026-12-17)]
 
 Recorded in [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md).

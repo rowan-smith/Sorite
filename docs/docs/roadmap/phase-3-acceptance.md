@@ -6,6 +6,18 @@ title: Phase 3 acceptance trace
 
 The requirements-to-evidence trace of Phase 3 package 039. It maps each package's acceptance requirement in the [Phase 3 requirements](./phase-3.md) to its evidence in the [Phase 3 validation ledger](./phase-3-validation.md), and lists everything that is still unverified.
 
+## Owner final acceptance (2026-12-18) {#owner-final-acceptance}
+
+:::tip[Phase 3 is accepted]
+
+**Phase 3 accepted by the owner on 2026-12-18.** Final engineering acceptance revision `29b47db9`, supported by the extended verification of `6890acc9` (run [50169233574](https://github.com/rowan-smith/Sorite/actions/runs/50169233574)), the [independent review](./phase-3-independent-review.md#final-sequence) and the corrective run [50190652552](https://github.com/rowan-smith/Sorite/actions/runs/50190652552). 039 is closed. Phase 3 is complete under the approved engineering verification policy ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)).
+
+Accepted: the Phase 3 features, Phase 3A platform foundations, the unified UI, the native frontend migration, cross-platform real-tool verification, architectural isolation enforcement, the Sorite rename and identifier cleanup, product documentation with real application screenshots, the history rewrite, and the independent review with its corrective work.
+
+Every outstanding requirement and approved deferral below stays in force, including FINAL-000 at the end of Phase 5, P4-026 (Java debugging and stepped prediction), P4H-012 (binary reproducibility), performance attribution and hardening, web-panel containment on Windows and macOS, the platform-specific unsupported combinations, and the documentation and screenshot improvements. The native workbench is the default desktop IDE; the WebView is the foundation for the browser and cloud IDE. Carried items: [Phase 4 handoff](./phase-4-handoff.md). Phase 4, a merge into `main`, tags, signing and releases each still need separate authorisation.
+
+:::
+
 :::info[Owner decision (2026-12-16, 13:06Z)]
 
 The owner accepted the 039 report as the implementation queue's completed acceptance submission, **not** as final Phase 3 acceptance. 039 stays open until the independent reconciliation and the outstanding mandatory verification are complete. The individual decisions are in [Owner decisions](#decision).
@@ -22,7 +34,7 @@ The owner reopened 039 and MV-3: the macOS and Windows results for Rust, .NET an
 
 :::warning[Phase 3 final acceptance is the owner's]
 
-This trace was prepared by the queue's own worker; the independent review and its follow-up are in the [independent review](./phase-3-independent-review.md). Deferred items remain required ([outstanding verification](#outstanding)). Phase 3 is not accepted until the owner says so after an independent review. Nothing in this page starts Phase 4, switches the production frontend, merges into `main` or publishes a release.
+Granted on 2026-12-18 ([above](#owner-final-acceptance)). This trace was prepared by the queue's own worker; the independent review and its follow-up are in the [independent review](./phase-3-independent-review.md). Deferred items remain required ([outstanding verification](#outstanding)). Phase 3 is not accepted until the owner says so after an independent review. Nothing in this page starts Phase 4, switches the production frontend, merges into `main` or publishes a release.
 
 :::
 

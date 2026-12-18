@@ -37,6 +37,8 @@ flowchart LR
 | 4 | Phase 5 | Architect design system and UI and UX maturity | `phase-5/` | [Phase 5](./phase-5.md) |
 | 5 | Final | Integrated acceptance and daily-driver readiness | `phase-5-final/` | this page |
 
+**Phase 3 (with 3A, the unified UI and the native frontend migration) was accepted by the owner on 2026-12-18** at revision `29b47db9` ([acceptance](./phase-3-acceptance.md#owner-final-acceptance), [Phase 4 handoff](./phase-4-handoff.md)). Phase 4 waits for separate authorisation.
+
 Each phase starts only after the owner accepts the one before it. Phase 3A is the exception: it runs inside Phase 3, executed by the Phase 3 queue owner (Stage A before 013D, Stage B directly after 013E, Stage C before 018).
 
 ## State of the repository at planning time
@@ -51,7 +53,7 @@ Each phase starts only after the owner accepts the one before it. Phase 3A is th
 | Outline, breadcrumbs, occurrences; rest of semantic features | In progress (012) | same |
 | Java, JavaScript and TypeScript, C and C++ | Not started (014 to 016); TypeScript has highlighting only | limitations |
 | Toolchain management | Not started. Every provider searches `PATH` itself | code review; see below |
-| Run configurations, advanced debugger, artifacts, tests, packages, profiling, HTTP client, welcome, AI expansion, hosted Git, distribution preview | Not started (018 to 039) | queue |
+| Run configurations, advanced debugger, artifacts, tests, packages, profiling, HTTP client, welcome, AI expansion, hosted Git, distribution preview | Implemented (018 to 039); Phase 3 accepted 2026-12-18 | [Phase 3 ledger](./phase-3-validation.md) |
 | Persistent indexes, logical project model, solution-wide refactoring, framework intelligence, databases, executable extensions | Not started; Phase 4 | none |
 | Physical-hardware results on any platform | None | limitations |
 

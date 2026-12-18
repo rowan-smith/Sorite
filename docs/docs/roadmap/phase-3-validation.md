@@ -57,7 +57,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 036 | AI context, tools and workflow expansion | Accepted 2026-12-16 |
 | 037 | Hosted Git integration and outstanding advanced features | Accepted 2026-12-16 ([037](#037-decision)) |
 | 038 | Distribution, branded splash and first launch | Accepted 2026-12-16 with an intermediate verification exception ([038](#038-decision)) |
-| 039 | Independent final acceptance and advisory performance assessment | Open: MV-3 partially verified, reopened 2026-12-17 ([acceptance trace](./phase-3-acceptance.md)) |
+| 039 | Independent final acceptance and advisory performance assessment | Done: accepted by the owner 2026-12-18, revision `29b47db9` ([acceptance trace](./phase-3-acceptance.md#owner-final-acceptance)) |
 
 ## Evidence log
 
@@ -3157,7 +3157,7 @@ The owner accepted the 038 implementation checkpoint and ADR 0097 with the decis
 
 ## 039: Independent final acceptance {#039}
 
-**State: open (reopened by the owner 2026-12-17, 11:16Z):** MV-3 is partially verified; all six ecosystems must pass their real-tool workflows on macOS and Windows, including through the native workbench. The trace, matrices, archive checks, advisory comparison and release-readiness recommendation are in the [Phase 3 acceptance trace](./phase-3-acceptance.md).
+**State: done. **Phase 3 accepted by the owner on 2026-12-18.** Final engineering acceptance revision `29b47db9`, supported by the extended verification of `6890acc9` (run [50169233574](https://github.com/rowan-smith/Sorite/actions/runs/50169233574)), the [independent review](./phase-3-independent-review.md#final-sequence) and the corrective run [50190652552](https://github.com/rowan-smith/Sorite/actions/runs/50190652552). 039 closed; Phase 3 complete.**
 
 - **CI:** extended run [49787961323](https://github.com/rowan-smith/Sorite/actions/runs/49787961323) on `2bbe6e47` passed completely. This includes the java leg that hit HTTP 429 at 038, run with the same pinned dependencies and assertions, and all eight dev builds. The 038 intermediate exception is resolved by this run.
 - **New test:** `acceptance_real.rs`, one mixed multi-root workspace with the real tools (`tests-coverage` slice).
@@ -3174,3 +3174,5 @@ The owner accepted the 038 implementation checkpoint and ADR 0097 with the decis
 - **Owner decision 2026-12-17:** mandatory owner-run and hardware checks deferred (not waived) to the end of Phase 5; native workbench becomes the default frontend, WebView as the browser and cloud version (switch recorded by the native queue). Outstanding table updated: [acceptance trace](./phase-3-acceptance.md#hardware-deferral).
 - **Core follow-ups reported by the native thread (not changed before the final run):** `run_task_action_for` takes the first task of a kind, so Build picks the CMake ASan preset (refused until configured) and Test picks npm's plain `test` script instead of a structured test task. Eclipse JDT LS 1.64.0 on JDK 21 prints the JVM's incubator-module warning to stdout before the first LSP header, so the server is read as malformed (JDK 25, as in CI, works). Both go to the P4 toolchain and task packages for a fix.
 - **Real tools on macOS and Windows (review MV-3):** run 50016253779 on `f01edb13` failed on test and job setup only; fixed in `56aa82d5` (tests and CI only). Run 50027591970 on `56aa82d5` passed on both systems on attempt 2 (attempt 1: no macOS runner; one Windows csharp-ls start timeout, recorded as intermittent). [Details](./phase-3-acceptance.md#mv-3). Closed, then reopened by the owner the same day: partial verification only.
+- **Final sequence (owner decision 2026-12-17, 18:08Z):** MV-3 verified on CI (Windows C/C++ environment and predictions, LLVM 22.1.8 for Rust debugging); hard rename to Sorite; product documentation with 45 real screenshots and generated reference pages; history rewrite to the owner's identity; acceptance revision `6890acc9`, run 50169233574 green with all eight archives verified; independent review without blocker, corrections in `29b47db9` (run 50190652552 green).
+- **Owner final acceptance (2026-12-18):** Phase 3 accepted with `29b47db9` as the final engineering acceptance revision; 039 closed; every carried requirement and deferral preserved ([Phase 4 handoff](./phase-4-handoff.md)).

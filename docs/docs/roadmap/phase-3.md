@@ -16,7 +16,7 @@ Recorded in [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md).
 
 :::
 
-Status: scope requested by the owner on 2026-12-09; implementation not yet verified. Baseline: `77b2f9398066446c4978b8052d33bad625fdb9dc` (main after Phase 2.5H). This specification consolidates the original Phase 3 scope, supporting-file amendment and application-shell addendum; all prior requirements remain represented. Numbering is normalised to 001–039. Requirements are not claims of implemented functionality.
+Status: **accepted by the owner on 2026-12-18** (final engineering acceptance revision `29b47db9`; [acceptance trace](./phase-3-acceptance.md#owner-final-acceptance), [Phase 4 handoff](./phase-4-handoff.md)). Scope requested by the owner on 2026-12-09. Baseline: `77b2f9398066446c4978b8052d33bad625fdb9dc` (main after Phase 2.5H). This specification consolidates the original Phase 3 scope, supporting-file amendment and application-shell addendum; all prior requirements remain represented. Numbering is normalised to 001–039. Requirements are not claims of implemented functionality.
 
 ## Objectives and invariants
 
