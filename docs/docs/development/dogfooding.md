@@ -59,7 +59,7 @@ flowchart LR
 ```
 
 - **Network.** Only `fetch` uses the network, only with `--allow-network`, and only for the hosts in the manifest. Git hooks are disabled and LFS smudging is off.
-- **Untrusted code.** Corpus repositories are opened restricted: no language server, build tool or workspace program starts. `--trust` lets language services start (some, such as rust-analyzer, run build scripts), so use it only on an isolated machine: the extended CI tier or a throwaway VM.
+- **Untrusted code.** Corpus repositories are opened restricted: no language server, build or workspace program starts. Toolchain discovery still runs the machine's tools with `--version` (rustc, cmake, node and so on) from the temporary folder, never from the workspace, as it does for any restricted folder; the CI process lists show them (P4-001 R-17). `--trust` lets language services start (some, such as rust-analyzer, run build scripts), so use it only on an isolated machine: the extended CI tier or a throwaway VM.
 - **Bounds.** Every wait has a limit (two minutes for a core step, five for a language service), a search keeps the core's limits (50,000 files, 5,000 matches), and the runner gives each entry 30 minutes.
 
 ## When it runs

@@ -35,7 +35,7 @@ Requested by the owner on 2026-12-11; **approved on 2026-12-12** with placement 
 
 ## 2. Findings from the code (2026-12-11, 9bf766b)
 
-- The exclusion is enforced in one place, `caller_rule` in `ide-core/src/access.rs`, with a test that asserts agents are denied every privileged class except `Process`. Changing policy is a small, testable change; the work is in everything that must exist first.
+- The exclusion is enforced in one place, `caller_rule` in `ide-core/src/access.rs`, with a test that asserts agents are denied every privileged class except `Process`. Changing policy is a small, testable change; the work is in everything that must exist first. *(AG-001, 2026-12-18: only half true. No subsystem requests `DebuggerControl` and the debugger's methods skip the access check; agents are kept out because nothing exposes those methods to them. AG-004 adds the check; see the [validation ledger](./agentic-operation-validation.md#ag-001-section-3).)*
 - `ide_core::debug` operations act on the **focused** session. Agent operations need session-addressed forms that never move focus (AG-002). This refactor is also useful for the person's multi-session work.
 - `BreakpointStore` has no owner and persists everything; agent breakpoints need a separate, never-persisted layer in the debugger subsystem (AG-002, AG-008).
 - `ide-process` already attributes processes to an `Owner`; an agent-session owner fits it.

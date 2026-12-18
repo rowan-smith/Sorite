@@ -339,7 +339,11 @@ pub fn run(plan: &Plan, config: &Path) -> Result<Outcome, String> {
         }
         memory.push(memory_json("semantic ready"));
     } else {
-        notes.push("restricted workspace: no language service, build tool or workspace program was started".into());
+        notes.push(
+            "restricted workspace: no language service, build or workspace program was started; \
+             machine toolchain version probes ran outside the workspace"
+                .into(),
+        );
     }
 
     // 8. Idle CPU.

@@ -1,0 +1,1929 @@
+{
+ "package": "AG-001",
+ "commit": "d0379f4c",
+ "machine": "virtual",
+ "environment": "cloud VM, 4 vCPU Intel Xeon 2.3 GHz, 15.7 GiB, Linux, Xvfb :99 1280x800x24, glow software rendering, rustc 1.97.0, release builds",
+ "native_ai_configurations": {
+  "unconfigured": "no [ai] section",
+  "configured-off": "[ai] enabled = false, one loopback local provider, four routes",
+  "enabled": "[ai] enabled = true, same provider (nothing listening)",
+  "enabled-inline-auto": "as enabled, [ai.inline] auto = true"
+ },
+ "native": {
+  "unconfigured": {
+   "idle_memory": [
+    {
+     "metric": "idle_memory",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "after_s": 12,
+     "frames": 13,
+     "processes": 1,
+     "rss_kib": 156664,
+     "pss_kib": 132075
+    },
+    {
+     "metric": "idle_memory",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "after_s": 12,
+     "frames": 13,
+     "processes": 1,
+     "rss_kib": 156816,
+     "pss_kib": 132208
+    },
+    {
+     "metric": "idle_memory",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "after_s": 12,
+     "frames": 13,
+     "processes": 1,
+     "rss_kib": 157240,
+     "pss_kib": 132583
+    }
+   ],
+   "threads_at_11_5s": [
+    19,
+    19,
+    19
+   ],
+   "cpu_ms_over_10s": [
+    50,
+    40,
+    50
+   ],
+   "typing": [
+    {
+     "metric": "typing",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "presenter": "Mesh",
+     "surface_bytes": 0,
+     "document_lines": 1391,
+     "ui_pass": {
+      "median_ms": 1.157,
+      "p95_ms": 1.329,
+      "max_ms": 1.619,
+      "samples": 200
+     },
+     "frame_cpu": {
+      "median_ms": 2.404,
+      "p95_ms": 2.845,
+      "max_ms": 3.898,
+      "samples": 200
+     },
+     "syntax_reparse": {
+      "median_ms": 1.312,
+      "p95_ms": 1.979,
+      "max_ms": 5.916,
+      "samples": 200
+     }
+    },
+    {
+     "metric": "typing",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "presenter": "Mesh",
+     "surface_bytes": 0,
+     "document_lines": 1391,
+     "ui_pass": {
+      "median_ms": 1.109,
+      "p95_ms": 1.214,
+      "max_ms": 2.234,
+      "samples": 200
+     },
+     "frame_cpu": {
+      "median_ms": 2.257,
+      "p95_ms": 2.477,
+      "max_ms": 3.356,
+      "samples": 200
+     },
+     "syntax_reparse": {
+      "median_ms": 1.291,
+      "p95_ms": 2.076,
+      "max_ms": 5.803,
+      "samples": 200
+     }
+    },
+    {
+     "metric": "typing",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "presenter": "Mesh",
+     "surface_bytes": 0,
+     "document_lines": 1391,
+     "ui_pass": {
+      "median_ms": 1.105,
+      "p95_ms": 1.242,
+      "max_ms": 1.808,
+      "samples": 200
+     },
+     "frame_cpu": {
+      "median_ms": 2.275,
+      "p95_ms": 2.48,
+      "max_ms": 3.093,
+      "samples": 200
+     },
+     "syntax_reparse": {
+      "median_ms": 1.386,
+      "p95_ms": 2.432,
+      "max_ms": 6.154,
+      "samples": 200
+     }
+    }
+   ]
+  },
+  "configured-off": {
+   "idle_memory": [
+    {
+     "metric": "idle_memory",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "after_s": 12,
+     "frames": 13,
+     "processes": 1,
+     "rss_kib": 156964,
+     "pss_kib": 132328
+    },
+    {
+     "metric": "idle_memory",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "after_s": 12,
+     "frames": 13,
+     "processes": 1,
+     "rss_kib": 157480,
+     "pss_kib": 132869
+    },
+    {
+     "metric": "idle_memory",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "after_s": 12,
+     "frames": 13,
+     "processes": 1,
+     "rss_kib": 157360,
+     "pss_kib": 132662
+    }
+   ],
+   "threads_at_11_5s": [
+    19,
+    19,
+    19
+   ],
+   "cpu_ms_over_10s": [
+    50,
+    60,
+    50
+   ],
+   "typing": [
+    {
+     "metric": "typing",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "presenter": "Mesh",
+     "surface_bytes": 0,
+     "document_lines": 1391,
+     "ui_pass": {
+      "median_ms": 1.303,
+      "p95_ms": 1.387,
+      "max_ms": 1.82,
+      "samples": 200
+     },
+     "frame_cpu": {
+      "median_ms": 2.769,
+      "p95_ms": 2.99,
+      "max_ms": 4.168,
+      "samples": 200
+     },
+     "syntax_reparse": {
+      "median_ms": 1.493,
+      "p95_ms": 2.639,
+      "max_ms": 6.871,
+      "samples": 200
+     }
+    },
+    {
+     "metric": "typing",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "presenter": "Mesh",
+     "surface_bytes": 0,
+     "document_lines": 1391,
+     "ui_pass": {
+      "median_ms": 1.243,
+      "p95_ms": 1.347,
+      "max_ms": 2.16,
+      "samples": 200
+     },
+     "frame_cpu": {
+      "median_ms": 2.505,
+      "p95_ms": 2.924,
+      "max_ms": 3.961,
+      "samples": 200
+     },
+     "syntax_reparse": {
+      "median_ms": 1.438,
+      "p95_ms": 2.183,
+      "max_ms": 6.444,
+      "samples": 200
+     }
+    },
+    {
+     "metric": "typing",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "presenter": "Mesh",
+     "surface_bytes": 0,
+     "document_lines": 1391,
+     "ui_pass": {
+      "median_ms": 1.157,
+      "p95_ms": 1.244,
+      "max_ms": 1.737,
+      "samples": 200
+     },
+     "frame_cpu": {
+      "median_ms": 2.411,
+      "p95_ms": 2.765,
+      "max_ms": 6.021,
+      "samples": 200
+     },
+     "syntax_reparse": {
+      "median_ms": 1.365,
+      "p95_ms": 2.621,
+      "max_ms": 6.031,
+      "samples": 200
+     }
+    }
+   ]
+  },
+  "enabled": {
+   "idle_memory": [
+    {
+     "metric": "idle_memory",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "after_s": 12,
+     "frames": 13,
+     "processes": 1,
+     "rss_kib": 157060,
+     "pss_kib": 132403
+    },
+    {
+     "metric": "idle_memory",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "after_s": 12,
+     "frames": 13,
+     "processes": 1,
+     "rss_kib": 157216,
+     "pss_kib": 132586
+    },
+    {
+     "metric": "idle_memory",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "after_s": 12,
+     "frames": 13,
+     "processes": 1,
+     "rss_kib": 157080,
+     "pss_kib": 132391
+    }
+   ],
+   "threads_at_11_5s": [
+    19,
+    19,
+    19
+   ],
+   "cpu_ms_over_10s": [
+    50,
+    50,
+    50
+   ],
+   "typing": [
+    {
+     "metric": "typing",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "presenter": "Mesh",
+     "surface_bytes": 0,
+     "document_lines": 1391,
+     "ui_pass": {
+      "median_ms": 1.206,
+      "p95_ms": 1.494,
+      "max_ms": 1.926,
+      "samples": 200
+     },
+     "frame_cpu": {
+      "median_ms": 2.474,
+      "p95_ms": 2.814,
+      "max_ms": 3.437,
+      "samples": 200
+     },
+     "syntax_reparse": {
+      "median_ms": 1.449,
+      "p95_ms": 2.45,
+      "max_ms": 6.25,
+      "samples": 200
+     }
+    },
+    {
+     "metric": "typing",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "presenter": "Mesh",
+     "surface_bytes": 0,
+     "document_lines": 1391,
+     "ui_pass": {
+      "median_ms": 1.198,
+      "p95_ms": 1.318,
+      "max_ms": 1.794,
+      "samples": 200
+     },
+     "frame_cpu": {
+      "median_ms": 2.433,
+      "p95_ms": 2.783,
+      "max_ms": 4.402,
+      "samples": 200
+     },
+     "syntax_reparse": {
+      "median_ms": 1.392,
+      "p95_ms": 2.039,
+      "max_ms": 5.288,
+      "samples": 200
+     }
+    },
+    {
+     "metric": "typing",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "presenter": "Mesh",
+     "surface_bytes": 0,
+     "document_lines": 1391,
+     "ui_pass": {
+      "median_ms": 1.298,
+      "p95_ms": 1.384,
+      "max_ms": 1.707,
+      "samples": 200
+     },
+     "frame_cpu": {
+      "median_ms": 2.573,
+      "p95_ms": 2.895,
+      "max_ms": 3.627,
+      "samples": 200
+     },
+     "syntax_reparse": {
+      "median_ms": 1.44,
+      "p95_ms": 2.228,
+      "max_ms": 6.318,
+      "samples": 200
+     }
+    }
+   ]
+  },
+  "enabled-inline-auto": {
+   "idle_memory": [
+    {
+     "metric": "idle_memory",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "after_s": 12,
+     "frames": 13,
+     "processes": 1,
+     "rss_kib": 157612,
+     "pss_kib": 132963
+    },
+    {
+     "metric": "idle_memory",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "after_s": 12,
+     "frames": 13,
+     "processes": 1,
+     "rss_kib": 157596,
+     "pss_kib": 132931
+    },
+    {
+     "metric": "idle_memory",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "after_s": 12,
+     "frames": 13,
+     "processes": 1,
+     "rss_kib": 157400,
+     "pss_kib": 132716
+    }
+   ],
+   "threads_at_11_5s": [
+    19,
+    19,
+    19
+   ],
+   "cpu_ms_over_10s": [
+    60,
+    60,
+    60
+   ],
+   "typing": [
+    {
+     "metric": "typing",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "presenter": "Mesh",
+     "surface_bytes": 0,
+     "document_lines": 1391,
+     "ui_pass": {
+      "median_ms": 1.316,
+      "p95_ms": 1.387,
+      "max_ms": 1.868,
+      "samples": 200
+     },
+     "frame_cpu": {
+      "median_ms": 2.761,
+      "p95_ms": 2.982,
+      "max_ms": 3.838,
+      "samples": 200
+     },
+     "syntax_reparse": {
+      "median_ms": 1.517,
+      "p95_ms": 2.512,
+      "max_ms": 7.464,
+      "samples": 200
+     }
+    },
+    {
+     "metric": "typing",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "presenter": "Mesh",
+     "surface_bytes": 0,
+     "document_lines": 1391,
+     "ui_pass": {
+      "median_ms": 1.286,
+      "p95_ms": 1.38,
+      "max_ms": 2.475,
+      "samples": 200
+     },
+     "frame_cpu": {
+      "median_ms": 2.704,
+      "p95_ms": 2.896,
+      "max_ms": 4.575,
+      "samples": 200
+     },
+     "syntax_reparse": {
+      "median_ms": 1.491,
+      "p95_ms": 2.192,
+      "max_ms": 6.427,
+      "samples": 200
+     }
+    },
+    {
+     "metric": "typing",
+     "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+     "presenter": "Mesh",
+     "surface_bytes": 0,
+     "document_lines": 1391,
+     "ui_pass": {
+      "median_ms": 1.299,
+      "p95_ms": 1.389,
+      "max_ms": 1.999,
+      "samples": 200
+     },
+     "frame_cpu": {
+      "median_ms": 2.742,
+      "p95_ms": 2.897,
+      "max_ms": 3.949,
+      "samples": 200
+     },
+     "syntax_reparse": {
+      "median_ms": 1.516,
+      "p95_ms": 2.962,
+      "max_ms": 7.73,
+      "samples": 200
+     }
+    }
+   ]
+  }
+ },
+ "core_sorite_perf": [
+  {
+   "results": [
+    {
+     "max_ms": 19.503,
+     "median_ms": 3.944,
+     "min_ms": 3.849,
+     "name": "ide_new_plus_workspace_open",
+     "p95_ms": 4.169,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.215,
+     "median_ms": 0.038,
+     "min_ms": 0.025,
+     "name": "open_file_rust_small_2KB",
+     "p95_ms": 0.053,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.293,
+     "median_ms": 0.158,
+     "min_ms": 0.151,
+     "name": "open_file_rust_medium_100KB",
+     "p95_ms": 0.176,
+     "samples": 20
+    },
+    {
+     "max_ms": 3.205,
+     "median_ms": 1.565,
+     "min_ms": 1.524,
+     "name": "open_file_rust_900KB_near_syntax_limit",
+     "p95_ms": 1.918,
+     "samples": 20
+    },
+    {
+     "max_ms": 5.454,
+     "median_ms": 4.577,
+     "min_ms": 4.455,
+     "name": "open_file_rust_large_2MB",
+     "p95_ms": 5.031,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.309,
+     "median_ms": 0.176,
+     "min_ms": 0.144,
+     "name": "open_file_ts_medium_100KB",
+     "p95_ms": 0.204,
+     "samples": 20
+    },
+    {
+     "max_ms": 9.052,
+     "median_ms": 3.409,
+     "min_ms": 3.24,
+     "name": "open_file_ts_large_2MB",
+     "p95_ms": 6.61,
+     "samples": 20
+    },
+    {
+     "max_ms": 2.038,
+     "median_ms": 1.696,
+     "min_ms": 1.645,
+     "name": "open_file_text_1MB",
+     "p95_ms": 1.76,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.168,
+     "median_ms": 0.015,
+     "min_ms": 0.008,
+     "name": "type_char_rust_medium_100KB",
+     "p95_ms": 0.041,
+     "samples": 500
+    },
+    {
+     "max_ms": 11.816,
+     "median_ms": 0.474,
+     "min_ms": 0.426,
+     "name": "  of_which_incremental_reparse_rust_medium_100KB",
+     "p95_ms": 0.693,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.034,
+     "median_ms": 0.003,
+     "min_ms": 0.003,
+     "name": "backspace_rust_medium_100KB",
+     "p95_ms": 0.008,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.021,
+     "median_ms": 0.007,
+     "min_ms": 0.005,
+     "name": "undo_plus_redo_rust_medium_100KB",
+     "p95_ms": 0.015,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.015,
+     "median_ms": 0.004,
+     "min_ms": 0.003,
+     "name": "type_char_invalid_code_rust_medium_100KB",
+     "p95_ms": 0.013,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.092,
+     "median_ms": 0.018,
+     "min_ms": 0.013,
+     "name": "type_char_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.046,
+     "samples": 500
+    },
+    {
+     "max_ms": 10.204,
+     "median_ms": 3.344,
+     "min_ms": 2.417,
+     "name": "  of_which_incremental_reparse_rust_900KB_near_syntax_limit",
+     "p95_ms": 4.663,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.023,
+     "median_ms": 0.004,
+     "min_ms": 0.003,
+     "name": "backspace_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.018,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.038,
+     "median_ms": 0.011,
+     "min_ms": 0.009,
+     "name": "undo_plus_redo_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.018,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.038,
+     "median_ms": 0.005,
+     "min_ms": 0.004,
+     "name": "type_char_invalid_code_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.022,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.048,
+     "median_ms": 0.012,
+     "min_ms": 0.011,
+     "name": "type_char_rust_large_2MB",
+     "p95_ms": 0.013,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.016,
+     "median_ms": 0.012,
+     "min_ms": 0.012,
+     "name": "backspace_rust_large_2MB",
+     "p95_ms": 0.016,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.048,
+     "median_ms": 0.029,
+     "min_ms": 0.016,
+     "name": "undo_plus_redo_rust_large_2MB",
+     "p95_ms": 0.045,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.033,
+     "median_ms": 0.012,
+     "min_ms": 0.006,
+     "name": "type_char_invalid_code_rust_large_2MB",
+     "p95_ms": 0.025,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.04,
+     "median_ms": 0.012,
+     "min_ms": 0.011,
+     "name": "type_char_ts_large_2MB",
+     "p95_ms": 0.013,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.016,
+     "median_ms": 0.013,
+     "min_ms": 0.012,
+     "name": "backspace_ts_large_2MB",
+     "p95_ms": 0.014,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.032,
+     "median_ms": 0.019,
+     "min_ms": 0.015,
+     "name": "undo_plus_redo_ts_large_2MB",
+     "p95_ms": 0.027,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.032,
+     "median_ms": 0.012,
+     "min_ms": 0.004,
+     "name": "type_char_invalid_code_ts_large_2MB",
+     "p95_ms": 0.023,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.698,
+     "median_ms": 0.04,
+     "min_ms": 0.026,
+     "name": "switch_document_visible_60_lines",
+     "p95_ms": 0.078,
+     "samples": 140
+    },
+    {
+     "max_ms": 0.009,
+     "median_ms": 0.001,
+     "min_ms": 0.001,
+     "name": "caret_moves_rust_large_2MB",
+     "p95_ms": 0.001,
+     "samples": 20
+    },
+    {
+     "max_ms": 3.095,
+     "median_ms": 1.205,
+     "min_ms": 0.968,
+     "name": "agent_list_files_workspace",
+     "p95_ms": 1.631,
+     "samples": 20
+    },
+    {
+     "max_ms": 23.405,
+     "median_ms": 22.802,
+     "min_ms": 22.457,
+     "name": "agent_search_text_no_match",
+     "p95_ms": 23.346,
+     "samples": 20
+    }
+   ],
+   "memory": [
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 6.765625
+      }
+     ],
+     "name": "process baseline (before Ide)",
+     "processes": 1,
+     "pss_mib": 5.640625,
+     "rss_mib": 6.765625
+    },
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 19.21875
+      }
+     ],
+     "name": "after workspace open (no documents)",
+     "processes": 1,
+     "pss_mib": 17.5244140625,
+     "rss_mib": 19.21875
+    },
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 26.05859375
+      }
+     ],
+     "name": "small/medium files + 1 MB text open (fresh)",
+     "processes": 1,
+     "pss_mib": 24.4111328125,
+     "rss_mib": 26.05859375
+    },
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 28.03515625
+      }
+     ],
+     "name": "  + one 900 KB Rust file (syntax tree)",
+     "processes": 1,
+     "pss_mib": 26.3447265625,
+     "rss_mib": 28.03515625
+    },
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 32.4296875
+      }
+     ],
+     "name": "  + one 2 MB Rust file (over syntax limit)",
+     "processes": 1,
+     "pss_mib": 30.7353515625,
+     "rss_mib": 32.4296875
+    },
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 32.4609375
+      }
+     ],
+     "name": "after closing them (allocator may retain pages)",
+     "processes": 1,
+     "pss_mib": 30.7666015625,
+     "rss_mib": 32.4609375
+    },
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 37.44921875
+      }
+     ],
+     "name": "all sample files open, no language server",
+     "processes": 1,
+     "pss_mib": 35.7626953125,
+     "rss_mib": 37.44921875
+    },
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 82.84375
+      }
+     ],
+     "name": "after agent listing and search",
+     "processes": 1,
+     "pss_mib": 81.1494140625,
+     "rss_mib": 82.84375
+    }
+   ],
+   "notes": [
+    "fake server binary not found next to sorite-perf; build it with `cargo build --release -p ide-languages --bin ide-fake-lsp`"
+   ]
+  },
+  {
+   "results": [
+    {
+     "max_ms": 7.313,
+     "median_ms": 3.995,
+     "min_ms": 3.932,
+     "name": "ide_new_plus_workspace_open",
+     "p95_ms": 4.151,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.193,
+     "median_ms": 0.012,
+     "min_ms": 0.011,
+     "name": "open_file_rust_small_2KB",
+     "p95_ms": 0.029,
+     "samples": 20
+    },
+    {
+     "max_ms": 1.009,
+     "median_ms": 0.168,
+     "min_ms": 0.158,
+     "name": "open_file_rust_medium_100KB",
+     "p95_ms": 0.197,
+     "samples": 20
+    },
+    {
+     "max_ms": 2.038,
+     "median_ms": 1.569,
+     "min_ms": 1.519,
+     "name": "open_file_rust_900KB_near_syntax_limit",
+     "p95_ms": 1.709,
+     "samples": 20
+    },
+    {
+     "max_ms": 5.62,
+     "median_ms": 4.581,
+     "min_ms": 4.527,
+     "name": "open_file_rust_large_2MB",
+     "p95_ms": 5.555,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.265,
+     "median_ms": 0.175,
+     "min_ms": 0.155,
+     "name": "open_file_ts_medium_100KB",
+     "p95_ms": 0.196,
+     "samples": 20
+    },
+    {
+     "max_ms": 4.626,
+     "median_ms": 4.352,
+     "min_ms": 4.205,
+     "name": "open_file_ts_large_2MB",
+     "p95_ms": 4.516,
+     "samples": 20
+    },
+    {
+     "max_ms": 2.338,
+     "median_ms": 1.704,
+     "min_ms": 1.663,
+     "name": "open_file_text_1MB",
+     "p95_ms": 1.83,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.094,
+     "median_ms": 0.013,
+     "min_ms": 0.011,
+     "name": "type_char_rust_medium_100KB",
+     "p95_ms": 0.027,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.548,
+     "median_ms": 0.27,
+     "min_ms": 0.23,
+     "name": "  of_which_incremental_reparse_rust_medium_100KB",
+     "p95_ms": 0.372,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.029,
+     "median_ms": 0.003,
+     "min_ms": 0.003,
+     "name": "backspace_rust_medium_100KB",
+     "p95_ms": 0.008,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.013,
+     "median_ms": 0.006,
+     "min_ms": 0.005,
+     "name": "undo_plus_redo_rust_medium_100KB",
+     "p95_ms": 0.011,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.02,
+     "median_ms": 0.003,
+     "min_ms": 0.003,
+     "name": "type_char_invalid_code_rust_medium_100KB",
+     "p95_ms": 0.011,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.038,
+     "median_ms": 0.013,
+     "min_ms": 0.011,
+     "name": "type_char_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.024,
+     "samples": 500
+    },
+    {
+     "max_ms": 7.89,
+     "median_ms": 3.113,
+     "min_ms": 2.318,
+     "name": "  of_which_incremental_reparse_rust_900KB_near_syntax_limit",
+     "p95_ms": 3.561,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.018,
+     "median_ms": 0.003,
+     "min_ms": 0.003,
+     "name": "backspace_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.008,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.014,
+     "median_ms": 0.007,
+     "min_ms": 0.005,
+     "name": "undo_plus_redo_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.013,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.018,
+     "median_ms": 0.003,
+     "min_ms": 0.002,
+     "name": "type_char_invalid_code_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.005,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.036,
+     "median_ms": 0.011,
+     "min_ms": 0.011,
+     "name": "type_char_rust_large_2MB",
+     "p95_ms": 0.012,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.022,
+     "median_ms": 0.012,
+     "min_ms": 0.005,
+     "name": "backspace_rust_large_2MB",
+     "p95_ms": 0.022,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.019,
+     "median_ms": 0.014,
+     "min_ms": 0.014,
+     "name": "undo_plus_redo_rust_large_2MB",
+     "p95_ms": 0.016,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.026,
+     "median_ms": 0.011,
+     "min_ms": 0.003,
+     "name": "type_char_invalid_code_rust_large_2MB",
+     "p95_ms": 0.022,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.025,
+     "median_ms": 0.011,
+     "min_ms": 0.011,
+     "name": "type_char_ts_large_2MB",
+     "p95_ms": 0.012,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.033,
+     "median_ms": 0.011,
+     "min_ms": 0.005,
+     "name": "backspace_ts_large_2MB",
+     "p95_ms": 0.014,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.024,
+     "median_ms": 0.016,
+     "min_ms": 0.014,
+     "name": "undo_plus_redo_ts_large_2MB",
+     "p95_ms": 0.017,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.023,
+     "median_ms": 0.01,
+     "min_ms": 0.004,
+     "name": "type_char_invalid_code_ts_large_2MB",
+     "p95_ms": 0.021,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.111,
+     "median_ms": 0.037,
+     "min_ms": 0.025,
+     "name": "switch_document_visible_60_lines",
+     "p95_ms": 0.069,
+     "samples": 140
+    },
+    {
+     "max_ms": 0.007,
+     "median_ms": 0.001,
+     "min_ms": 0.001,
+     "name": "caret_moves_rust_large_2MB",
+     "p95_ms": 0.001,
+     "samples": 20
+    },
+    {
+     "max_ms": 1.72,
+     "median_ms": 1.119,
+     "min_ms": 1.066,
+     "name": "agent_list_files_workspace",
+     "p95_ms": 1.416,
+     "samples": 20
+    },
+    {
+     "max_ms": 21.644,
+     "median_ms": 20.805,
+     "min_ms": 17.992,
+     "name": "agent_search_text_no_match",
+     "p95_ms": 21.402,
+     "samples": 20
+    }
+   ],
+   "memory": [
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 6.9921875
+      }
+     ],
+     "name": "process baseline (before Ide)",
+     "processes": 1,
+     "pss_mib": 5.921875,
+     "rss_mib": 6.9921875
+    },
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 20.1015625
+      }
+     ],
+     "name": "after workspace open (no documents)",
+     "processes": 1,
+     "pss_mib": 18.4072265625,
+     "rss_mib": 20.1015625
+    },
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 27.609375
+      }
+     ],
+     "name": "small/medium files + 1 MB text open (fresh)",
+     "processes": 1,
+     "pss_mib": 25.9892578125,
+     "rss_mib": 27.609375
+    },
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 28.8515625
+      }
+     ],
+     "name": "  + one 900 KB Rust file (syntax tree)",
+     "processes": 1,
+     "pss_mib": 27.1572265625,
+     "rss_mib": 28.8515625
+    },
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 33.1640625
+      }
+     ],
+     "name": "  + one 2 MB Rust file (over syntax limit)",
+     "processes": 1,
+     "pss_mib": 31.4697265625,
+     "rss_mib": 33.1640625
+    },
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 33.1640625
+      }
+     ],
+     "name": "after closing them (allocator may retain pages)",
+     "processes": 1,
+     "pss_mib": 31.4697265625,
+     "rss_mib": 33.1640625
+    },
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 36.92578125
+      }
+     ],
+     "name": "all sample files open, no language server",
+     "processes": 1,
+     "pss_mib": 35.2314453125,
+     "rss_mib": 36.92578125
+    },
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 83.50390625
+      }
+     ],
+     "name": "after agent listing and search",
+     "processes": 1,
+     "pss_mib": 81.8095703125,
+     "rss_mib": 83.50390625
+    }
+   ],
+   "notes": [
+    "fake server binary not found next to sorite-perf; build it with `cargo build --release -p ide-languages --bin ide-fake-lsp`"
+   ]
+  },
+  {
+   "results": [
+    {
+     "max_ms": 7.955,
+     "median_ms": 3.515,
+     "min_ms": 3.418,
+     "name": "ide_new_plus_workspace_open",
+     "p95_ms": 4.691,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.122,
+     "median_ms": 0.034,
+     "min_ms": 0.022,
+     "name": "open_file_rust_small_2KB",
+     "p95_ms": 0.051,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.242,
+     "median_ms": 0.156,
+     "min_ms": 0.148,
+     "name": "open_file_rust_medium_100KB",
+     "p95_ms": 0.186,
+     "samples": 20
+    },
+    {
+     "max_ms": 1.945,
+     "median_ms": 1.417,
+     "min_ms": 1.372,
+     "name": "open_file_rust_900KB_near_syntax_limit",
+     "p95_ms": 1.902,
+     "samples": 20
+    },
+    {
+     "max_ms": 4.922,
+     "median_ms": 4.014,
+     "min_ms": 3.955,
+     "name": "open_file_rust_large_2MB",
+     "p95_ms": 4.228,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.226,
+     "median_ms": 0.168,
+     "min_ms": 0.147,
+     "name": "open_file_ts_medium_100KB",
+     "p95_ms": 0.187,
+     "samples": 20
+    },
+    {
+     "max_ms": 4.058,
+     "median_ms": 3.816,
+     "min_ms": 3.754,
+     "name": "open_file_ts_large_2MB",
+     "p95_ms": 4.028,
+     "samples": 20
+    },
+    {
+     "max_ms": 2.112,
+     "median_ms": 1.57,
+     "min_ms": 1.52,
+     "name": "open_file_text_1MB",
+     "p95_ms": 1.663,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.065,
+     "median_ms": 0.016,
+     "min_ms": 0.007,
+     "name": "type_char_rust_medium_100KB",
+     "p95_ms": 0.033,
+     "samples": 500
+    },
+    {
+     "max_ms": 13.059,
+     "median_ms": 0.436,
+     "min_ms": 0.287,
+     "name": "  of_which_incremental_reparse_rust_medium_100KB",
+     "p95_ms": 0.593,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.043,
+     "median_ms": 0.005,
+     "min_ms": 0.003,
+     "name": "backspace_rust_medium_100KB",
+     "p95_ms": 0.011,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.024,
+     "median_ms": 0.006,
+     "min_ms": 0.005,
+     "name": "undo_plus_redo_rust_medium_100KB",
+     "p95_ms": 0.022,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.017,
+     "median_ms": 0.003,
+     "min_ms": 0.003,
+     "name": "type_char_invalid_code_rust_medium_100KB",
+     "p95_ms": 0.012,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.071,
+     "median_ms": 0.018,
+     "min_ms": 0.008,
+     "name": "type_char_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.042,
+     "samples": 500
+    },
+    {
+     "max_ms": 10.391,
+     "median_ms": 4.636,
+     "min_ms": 3.822,
+     "name": "  of_which_incremental_reparse_rust_900KB_near_syntax_limit",
+     "p95_ms": 5.18,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.035,
+     "median_ms": 0.004,
+     "min_ms": 0.003,
+     "name": "backspace_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.009,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.027,
+     "median_ms": 0.009,
+     "min_ms": 0.006,
+     "name": "undo_plus_redo_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.024,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.034,
+     "median_ms": 0.004,
+     "min_ms": 0.002,
+     "name": "type_char_invalid_code_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.015,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.04,
+     "median_ms": 0.012,
+     "min_ms": 0.012,
+     "name": "type_char_rust_large_2MB",
+     "p95_ms": 0.013,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.025,
+     "median_ms": 0.013,
+     "min_ms": 0.005,
+     "name": "backspace_rust_large_2MB",
+     "p95_ms": 0.019,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.029,
+     "median_ms": 0.02,
+     "min_ms": 0.016,
+     "name": "undo_plus_redo_rust_large_2MB",
+     "p95_ms": 0.028,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.026,
+     "median_ms": 0.014,
+     "min_ms": 0.004,
+     "name": "type_char_invalid_code_rust_large_2MB",
+     "p95_ms": 0.025,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.054,
+     "median_ms": 0.013,
+     "min_ms": 0.012,
+     "name": "type_char_ts_large_2MB",
+     "p95_ms": 0.016,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.026,
+     "median_ms": 0.014,
+     "min_ms": 0.005,
+     "name": "backspace_ts_large_2MB",
+     "p95_ms": 0.025,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.051,
+     "median_ms": 0.019,
+     "min_ms": 0.017,
+     "name": "undo_plus_redo_ts_large_2MB",
+     "p95_ms": 0.038,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.039,
+     "median_ms": 0.012,
+     "min_ms": 0.003,
+     "name": "type_char_invalid_code_ts_large_2MB",
+     "p95_ms": 0.027,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.143,
+     "median_ms": 0.04,
+     "min_ms": 0.026,
+     "name": "switch_document_visible_60_lines",
+     "p95_ms": 0.072,
+     "samples": 140
+    },
+    {
+     "max_ms": 0.009,
+     "median_ms": 0.001,
+     "min_ms": 0.001,
+     "name": "caret_moves_rust_large_2MB",
+     "p95_ms": 0.001,
+     "samples": 20
+    },
+    {
+     "max_ms": 1.821,
+     "median_ms": 1.155,
+     "min_ms": 1.107,
+     "name": "agent_list_files_workspace",
+     "p95_ms": 1.435,
+     "samples": 20
+    },
+    {
+     "max_ms": 22.453,
+     "median_ms": 21.494,
+     "min_ms": 21.194,
+     "name": "agent_search_text_no_match",
+     "p95_ms": 21.805,
+     "samples": 20
+    }
+   ],
+   "memory": [
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 7.1015625
+      }
+     ],
+     "name": "process baseline (before Ide)",
+     "processes": 1,
+     "pss_mib": 6.03125,
+     "rss_mib": 7.1015625
+    },
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 20.13671875
+      }
+     ],
+     "name": "after workspace open (no documents)",
+     "processes": 1,
+     "pss_mib": 18.4423828125,
+     "rss_mib": 20.13671875
+    },
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 27.4921875
+      }
+     ],
+     "name": "small/medium files + 1 MB text open (fresh)",
+     "processes": 1,
+     "pss_mib": 25.8486328125,
+     "rss_mib": 27.4921875
+    },
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 28.875
+      }
+     ],
+     "name": "  + one 900 KB Rust file (syntax tree)",
+     "processes": 1,
+     "pss_mib": 27.1806640625,
+     "rss_mib": 28.875
+    },
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 33.1953125
+      }
+     ],
+     "name": "  + one 2 MB Rust file (over syntax limit)",
+     "processes": 1,
+     "pss_mib": 31.5009765625,
+     "rss_mib": 33.1953125
+    },
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 33.1953125
+      }
+     ],
+     "name": "after closing them (allocator may retain pages)",
+     "processes": 1,
+     "pss_mib": 31.5009765625,
+     "rss_mib": 33.1953125
+    },
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 36.51171875
+      }
+     ],
+     "name": "all sample files open, no language server",
+     "processes": 1,
+     "pss_mib": 34.8251953125,
+     "rss_mib": 36.51171875
+    },
+    {
+     "by_process": [
+      {
+       "name": "sorite-perf",
+       "rss_mib": 83.58984375
+      }
+     ],
+     "name": "after agent listing and search",
+     "processes": 1,
+     "pss_mib": 81.8955078125,
+     "rss_mib": 83.58984375
+    }
+   ],
+   "notes": [
+    "fake server binary not found next to sorite-perf; build it with `cargo build --release -p ide-languages --bin ide-fake-lsp`"
+   ]
+  }
+ ],
+ "typing_alternating_8_runs": {
+  "unconfigured": [
+   {
+    "metric": "typing",
+    "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+    "presenter": "Mesh",
+    "surface_bytes": 0,
+    "document_lines": 1391,
+    "ui_pass": {
+     "median_ms": 1.14,
+     "p95_ms": 1.241,
+     "max_ms": 1.549,
+     "samples": 200
+    },
+    "frame_cpu": {
+     "median_ms": 2.371,
+     "p95_ms": 2.585,
+     "max_ms": 5.958,
+     "samples": 200
+    },
+    "syntax_reparse": {
+     "median_ms": 1.32,
+     "p95_ms": 2.243,
+     "max_ms": 5.878,
+     "samples": 200
+    }
+   },
+   {
+    "metric": "typing",
+    "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+    "presenter": "Mesh",
+    "surface_bytes": 0,
+    "document_lines": 1391,
+    "ui_pass": {
+     "median_ms": 1.144,
+     "p95_ms": 1.243,
+     "max_ms": 1.679,
+     "samples": 200
+    },
+    "frame_cpu": {
+     "median_ms": 2.331,
+     "p95_ms": 2.608,
+     "max_ms": 4.834,
+     "samples": 200
+    },
+    "syntax_reparse": {
+     "median_ms": 1.394,
+     "p95_ms": 2.096,
+     "max_ms": 5.515,
+     "samples": 200
+    }
+   },
+   {
+    "metric": "typing",
+    "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+    "presenter": "Mesh",
+    "surface_bytes": 0,
+    "document_lines": 1391,
+    "ui_pass": {
+     "median_ms": 1.234,
+     "p95_ms": 1.35,
+     "max_ms": 1.951,
+     "samples": 200
+    },
+    "frame_cpu": {
+     "median_ms": 2.482,
+     "p95_ms": 2.784,
+     "max_ms": 3.215,
+     "samples": 200
+    },
+    "syntax_reparse": {
+     "median_ms": 1.401,
+     "p95_ms": 2.62,
+     "max_ms": 5.818,
+     "samples": 200
+    }
+   },
+   {
+    "metric": "typing",
+    "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+    "presenter": "Mesh",
+    "surface_bytes": 0,
+    "document_lines": 1391,
+    "ui_pass": {
+     "median_ms": 1.225,
+     "p95_ms": 1.341,
+     "max_ms": 2.072,
+     "samples": 200
+    },
+    "frame_cpu": {
+     "median_ms": 2.48,
+     "p95_ms": 2.784,
+     "max_ms": 3.302,
+     "samples": 200
+    },
+    "syntax_reparse": {
+     "median_ms": 1.463,
+     "p95_ms": 2.798,
+     "max_ms": 4.114,
+     "samples": 200
+    }
+   },
+   {
+    "metric": "typing",
+    "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+    "presenter": "Mesh",
+    "surface_bytes": 0,
+    "document_lines": 1391,
+    "ui_pass": {
+     "median_ms": 1.189,
+     "p95_ms": 1.301,
+     "max_ms": 1.5,
+     "samples": 200
+    },
+    "frame_cpu": {
+     "median_ms": 2.477,
+     "p95_ms": 2.828,
+     "max_ms": 4.675,
+     "samples": 200
+    },
+    "syntax_reparse": {
+     "median_ms": 1.362,
+     "p95_ms": 2.279,
+     "max_ms": 6.759,
+     "samples": 200
+    }
+   },
+   {
+    "metric": "typing",
+    "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+    "presenter": "Mesh",
+    "surface_bytes": 0,
+    "document_lines": 1391,
+    "ui_pass": {
+     "median_ms": 1.264,
+     "p95_ms": 1.367,
+     "max_ms": 1.979,
+     "samples": 200
+    },
+    "frame_cpu": {
+     "median_ms": 2.577,
+     "p95_ms": 2.825,
+     "max_ms": 3.367,
+     "samples": 200
+    },
+    "syntax_reparse": {
+     "median_ms": 1.447,
+     "p95_ms": 2.28,
+     "max_ms": 4.881,
+     "samples": 200
+    }
+   },
+   {
+    "metric": "typing",
+    "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+    "presenter": "Mesh",
+    "surface_bytes": 0,
+    "document_lines": 1391,
+    "ui_pass": {
+     "median_ms": 1.161,
+     "p95_ms": 1.356,
+     "max_ms": 1.623,
+     "samples": 200
+    },
+    "frame_cpu": {
+     "median_ms": 2.368,
+     "p95_ms": 2.779,
+     "max_ms": 3.095,
+     "samples": 200
+    },
+    "syntax_reparse": {
+     "median_ms": 1.416,
+     "p95_ms": 2.35,
+     "max_ms": 5.959,
+     "samples": 200
+    }
+   },
+   {
+    "metric": "typing",
+    "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+    "presenter": "Mesh",
+    "surface_bytes": 0,
+    "document_lines": 1391,
+    "ui_pass": {
+     "median_ms": 1.255,
+     "p95_ms": 1.369,
+     "max_ms": 1.701,
+     "samples": 200
+    },
+    "frame_cpu": {
+     "median_ms": 2.563,
+     "p95_ms": 2.858,
+     "max_ms": 3.637,
+     "samples": 200
+    },
+    "syntax_reparse": {
+     "median_ms": 1.368,
+     "p95_ms": 2.501,
+     "max_ms": 5.953,
+     "samples": 200
+    }
+   }
+  ],
+  "enabled": [
+   {
+    "metric": "typing",
+    "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+    "presenter": "Mesh",
+    "surface_bytes": 0,
+    "document_lines": 1391,
+    "ui_pass": {
+     "median_ms": 1.133,
+     "p95_ms": 1.24,
+     "max_ms": 1.344,
+     "samples": 200
+    },
+    "frame_cpu": {
+     "median_ms": 2.303,
+     "p95_ms": 2.534,
+     "max_ms": 3.412,
+     "samples": 200
+    },
+    "syntax_reparse": {
+     "median_ms": 1.31,
+     "p95_ms": 2.314,
+     "max_ms": 5.835,
+     "samples": 200
+    }
+   },
+   {
+    "metric": "typing",
+    "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+    "presenter": "Mesh",
+    "surface_bytes": 0,
+    "document_lines": 1391,
+    "ui_pass": {
+     "median_ms": 1.296,
+     "p95_ms": 1.368,
+     "max_ms": 1.811,
+     "samples": 200
+    },
+    "frame_cpu": {
+     "median_ms": 2.657,
+     "p95_ms": 2.874,
+     "max_ms": 3.944,
+     "samples": 200
+    },
+    "syntax_reparse": {
+     "median_ms": 1.459,
+     "p95_ms": 2.712,
+     "max_ms": 5.879,
+     "samples": 200
+    }
+   },
+   {
+    "metric": "typing",
+    "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+    "presenter": "Mesh",
+    "surface_bytes": 0,
+    "document_lines": 1391,
+    "ui_pass": {
+     "median_ms": 1.259,
+     "p95_ms": 1.364,
+     "max_ms": 1.715,
+     "samples": 200
+    },
+    "frame_cpu": {
+     "median_ms": 2.602,
+     "p95_ms": 2.942,
+     "max_ms": 3.562,
+     "samples": 200
+    },
+    "syntax_reparse": {
+     "median_ms": 1.453,
+     "p95_ms": 2.642,
+     "max_ms": 6.071,
+     "samples": 200
+    }
+   },
+   {
+    "metric": "typing",
+    "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+    "presenter": "Mesh",
+    "surface_bytes": 0,
+    "document_lines": 1391,
+    "ui_pass": {
+     "median_ms": 1.237,
+     "p95_ms": 1.352,
+     "max_ms": 1.897,
+     "samples": 200
+    },
+    "frame_cpu": {
+     "median_ms": 2.559,
+     "p95_ms": 2.797,
+     "max_ms": 3.271,
+     "samples": 200
+    },
+    "syntax_reparse": {
+     "median_ms": 1.472,
+     "p95_ms": 2.183,
+     "max_ms": 6.264,
+     "samples": 200
+    }
+   },
+   {
+    "metric": "typing",
+    "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+    "presenter": "Mesh",
+    "surface_bytes": 0,
+    "document_lines": 1391,
+    "ui_pass": {
+     "median_ms": 1.213,
+     "p95_ms": 1.324,
+     "max_ms": 1.705,
+     "samples": 200
+    },
+    "frame_cpu": {
+     "median_ms": 2.499,
+     "p95_ms": 2.721,
+     "max_ms": 3.061,
+     "samples": 200
+    },
+    "syntax_reparse": {
+     "median_ms": 1.444,
+     "p95_ms": 2.197,
+     "max_ms": 7.416,
+     "samples": 200
+    }
+   },
+   {
+    "metric": "typing",
+    "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+    "presenter": "Mesh",
+    "surface_bytes": 0,
+    "document_lines": 1391,
+    "ui_pass": {
+     "median_ms": 1.273,
+     "p95_ms": 1.375,
+     "max_ms": 1.968,
+     "samples": 200
+    },
+    "frame_cpu": {
+     "median_ms": 2.633,
+     "p95_ms": 2.903,
+     "max_ms": 4.593,
+     "samples": 200
+    },
+    "syntax_reparse": {
+     "median_ms": 1.372,
+     "p95_ms": 2.443,
+     "max_ms": 5.146,
+     "samples": 200
+    }
+   },
+   {
+    "metric": "typing",
+    "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+    "presenter": "Mesh",
+    "surface_bytes": 0,
+    "document_lines": 1391,
+    "ui_pass": {
+     "median_ms": 1.184,
+     "p95_ms": 1.361,
+     "max_ms": 3.662,
+     "samples": 200
+    },
+    "frame_cpu": {
+     "median_ms": 2.441,
+     "p95_ms": 2.754,
+     "max_ms": 4.926,
+     "samples": 200
+    },
+    "syntax_reparse": {
+     "median_ms": 1.375,
+     "p95_ms": 2.848,
+     "max_ms": 5.563,
+     "samples": 200
+    }
+   },
+   {
+    "metric": "typing",
+    "renderer": "renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]",
+    "presenter": "Mesh",
+    "surface_bytes": 0,
+    "document_lines": 1391,
+    "ui_pass": {
+     "median_ms": 1.263,
+     "p95_ms": 1.357,
+     "max_ms": 1.956,
+     "samples": 200
+    },
+    "frame_cpu": {
+     "median_ms": 2.625,
+     "p95_ms": 2.861,
+     "max_ms": 3.078,
+     "samples": 200
+    },
+    "syntax_reparse": {
+     "median_ms": 1.465,
+     "p95_ms": 2.883,
+     "max_ms": 7.226,
+     "samples": 200
+    }
+   }
+  ]
+ }
+}

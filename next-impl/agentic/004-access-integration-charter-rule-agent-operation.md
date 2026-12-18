@@ -76,3 +76,9 @@ Plan: /docs/docs/roadmap/agentic-operation.md. Specification: /docs/docs/archite
 ## Completion
 
 Run the checks the CI strategy selects for the changed crates, record commands, outcomes and limitations in the ledger section for this package, update canonical documentation, and delete this file in the same commit (`agentic(AG-004): ...`).
+
+## Amendment 2026-12-18 (AG-001 findings)
+
+- The debugger's methods on `Ide` do not call the access check today, and no subsystem requests `Privilege::DebuggerControl`. Every agent debugger operation added here must pass `Ide::check` with its ADR 0077 class, and the alternative-path tests must assert that no existing tool, workflow or command reaches a debugger method (ledger: /docs/docs/roadmap/agentic-operation-validation.md#ag-001-section-3).
+- `call_external_tool` is checked only as a content query and the tool runs in its adapter. Inside an agent session, external tools are refused until a real adapter is separately approved (D11, F-2).
+- `sorite.run_task` is the only existing execution path an agent has (`Privileged(Process)`, confirmed per call); inside an agent session it is admitted only through the charter.

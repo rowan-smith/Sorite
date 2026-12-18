@@ -30,21 +30,22 @@ It is a design for **operation, not automation of the interface**. There is no U
 
 ## 3. What exists today (reconciliation)
 
-Verified on `claude/project-thread-yyz7ay` at 9bf766b (2026-12-11).
+Verified on `claude/project-thread-yyz7ay` at 9bf766b (2026-12-11) and re-checked at AG-001 on `d0379f4c` (2026-12-18); the full table and inventories are in the [validation ledger](../../roadmap/agentic-operation-validation.md#ag-001-section-3).
 
 | Area | Existing | Relevance |
 |---|---|---|
 | Caller identity | `Caller::Agent { run, provider, model }` built by the AI host (`ide-contracts/src/runtime.rs`); call context with delegate chain (ADR 0053 clarifications) | The agent session is added to the host-established call context, not to `Caller` fields a request could carry. |
 | Access classes | `AccessClass::{Event, Query(Sensitivity), Command, Proposal, Privileged(Privilege)}`; `Privilege::DebuggerControl` exists | The vocabulary already names debugger control; ADR 0077 subdivides it. |
 | Agent rule | `caller_rule`: agents get events, queries and proposals under sharing; `Privileged(Process)` with confirmation; **every other privileged class and every command is denied** | The single enforcement point to change, only after approval. |
+| Where debugger control is enforced (AG-001) | No subsystem asks for `Privilege::DebuggerControl`, and the debugger's methods on `Ide` do not call the access check. Agents are kept out because no capability, tool or command exposes a debugger method to them | AG-004 routes every agent debugger operation through the access check; `caller_rule` alone is not the boundary. |
 | Agent runs | `ide_ai::run` run table owned by the core session; `AgentLimits` (iterations, tool calls, tokens, bytes, wall, files, cost); grant bound to root, epoch, provider, model | An agent session is attached to one run and adds IDE-side budgets to the model-side limits. |
 | Debugger | Multi-session (four live), parent and child sessions, focus, breakpoint store, function, data and exception breakpoints, memory and disassembly reads, instruction stepping, attach policy (`ide_core::attach`), `debug_snapshot` (read-only, observed vs predicted) | The operations exist. They act on the **focused** session, so an agent path needs session-addressed variants that never move focus. |
 | Breakpoints | `BreakpointStore` persists the person's breakpoints to `breakpoints.toml`; data breakpoints are per session | No owner field. Agent breakpoints must be a separate, never-persisted layer. |
 | Run configurations | ADR 0063: typed configurations, fingerprints, compound runs, secrets kept out of previews | "Approved run/debug configuration" is a configuration id plus its fingerprint. |
-| Processes | `ide-process` supervisor with `Owner` attribution, process trees, termination | Agent-owned processes are supervisor-owned with an agent-session owner; termination by ownership, never by process id. |
+| Processes | `ide-process` supervisor; `Owner` is a struct `{ workspace, provider, operation }` attributing a process to a provider operation, process trees, termination | Agent-owned processes need a new agent-session attribution beside `Owner`; termination by ownership, never by process id. |
 | Prediction | `ide_core::prediction`, six ecosystems (Phase 3 020); snapshot separates observed values and predictions | Comparison of prediction and observation becomes a core-computed record. |
 | Artifacts | Read-only listings and disassembly (Phase 3 021 to 025) | Read-only inspection maps directly. |
-| Tasks and tests | `run_task` with an approved `ExecutionPlan` bound to fingerprint and epoch (ADR 0026); test discovery and runs (Phase 3 026, 027 when built) | Verification runs reuse these plans. |
+| Tasks and tests | `run_task` with an approved `ExecutionPlan` bound to fingerprint and epoch (ADR 0026); test discovery, runs, debugging and coverage (Phase 3 026 and 027, `test_explorer.rs`, `coverage.rs`) | Verification runs reuse these plans. |
 | Interop seam | `ExternalAgent`, `ExternalToolSource` (PF-015), F-2 rules for real adapters | External agents get the same sessions, only after a real adapter is separately approved. |
 
 ## 4. The agent session model
@@ -326,7 +327,7 @@ The same session model applies to other subsystems. Each row reuses that subsyst
 
 - The agent session subsystem is created lazily on the first approved charter; with AI disabled it is never created and its registry entries are not registered (the AI host registers them).
 - The breakpoint merge for agent breakpoints is a branch on an empty set when no agent session exists.
-- The ownership tag on supervisor processes and debug sessions is an enum with the person as the default; no allocation.
+- The ownership tag on supervisor processes and debug sessions is a new enum with the person as the default, kept beside `ide_process::Owner` (a struct naming the provider operation, not an enum); no allocation.
 - No timer, thread or poll: expiry is checked when an agent call is admitted and by the existing owner-thread clock tick used for run limits.
 - Advisory budget: zero measurable change in idle memory, thread count and typing latency with AI disabled (recorded with the PF-016 benchmark set); with an agent session active, owner-thread work per agent call within the B-2 budget (10 % / 1 ms).
 

@@ -202,6 +202,7 @@ module.exports = {
         'roadmap/extension-modularisation',
         'roadmap/agentic-operation',
         'roadmap/agentic-operation-security',
+        'roadmap/agentic-operation-validation',
         'roadmap/agentic-workbench',
         'roadmap/agentic-workbench-assessment',
         'roadmap/language-extensions-inspectors',

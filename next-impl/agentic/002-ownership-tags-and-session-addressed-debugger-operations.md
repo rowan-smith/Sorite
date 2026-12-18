@@ -72,3 +72,8 @@ Plan: /docs/docs/roadmap/agentic-operation.md. Specification: /docs/docs/archite
 ## Completion
 
 Run the checks the CI strategy selects for the changed crates, record commands, outcomes and limitations in the ledger section for this package, update canonical documentation, and delete this file in the same commit (`agentic(AG-002): ...`).
+
+## Amendment 2026-12-18 (AG-001 findings)
+
+- `ide_process::Owner` is a struct `{ workspace, provider, operation }`, not an enum. The person-or-agent-session ownership tag is new and sits beside it; do not overload `provider` or `operation` with agent identity.
+- Already addressed by id: `debug_focus`, `debug_stop_session`, `debug_session_by_id`, `debug_exception_filters`. Everything else acts on the focused session through `with_session`; the inventory is in /docs/docs/roadmap/agentic-operation-validation.md#ag-001-debugger.

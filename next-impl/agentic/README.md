@@ -1,4 +1,4 @@
-# Agentic operation queue (AG-001 to AG-019) — approved, not started
+# Agentic operation queue (AG-001 to AG-019) — approved, in progress (AG-001 done 2026-12-18)
 
 Requested by the owner on 2026-12-11; **approved on 2026-12-12** with placement option A, decisions D1 to D12 and security amendments 1 to 7 (/docs/docs/roadmap/agentic-operation.md#owner-decision-2026-12-12). Nothing in this queue starts before its placement in Phase 4 (see `../phase-4/README.md`, points marked "AG"). AI control of the debugger stays excluded until the AG-006 access-policy decision, and agentic debugging is not available in normal sessions until AG-011 validation and the owner's acceptance at AG-012; before then, agent debugger access exists only in controlled implementation and test paths that release builds cannot enable.
 
@@ -16,7 +16,6 @@ Plan: /docs/docs/roadmap/agentic-operation.md. Specification: /docs/docs/archite
 ## Order
 
 Stage A — sessions and safety infrastructure (no agent debugger access)
-- 001 Reconcile the baseline
 - 002 Ownership tags and session-addressed debugger operations
 - 003 Agent session subsystem and charter contract
 - 004 Access integration: charter rule, agent operation descriptors, bypass tests

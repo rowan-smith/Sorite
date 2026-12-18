@@ -148,9 +148,24 @@ The reference that Phase 4 changes are measured against. Advisory, never a gate.
 
 Run 2 is shown ([raw](./data/phase-4-001-corpus-trusted-run2.json)). Run 1 ([raw](./data/phase-4-001-corpus-trusted-run1.json)) timed readiness from the service start rather than from workspace open, without C/C++, and left `cargo check` output in the Rust checkouts, so rust-analyzer started warm in run 2 (ripgrep: 7.4 s and 1.5 GiB in run 1, 2.9 s and 0.96 GiB in run 2; treat the Rust rows as warm). clangd answered no workspace-symbol query naming `basic_json` in nlohmann/json, a header-only library opened without a compilation database. The TypeScript rows are finding R-16.
 
-**Not measured here, with the reason:** Java and .NET semantic readiness (jdtls and csharp-ls are not installed on this VM; their start-up is covered by the Phase 3 real-tool suites on CI); WebView workbench (its Phase 3 figures stand: [advisory comparison](./phase-3-acceptance.md#ab)); external key-to-pixel latency (`xlatency` timed out on all 5 samples under Xvfb, so no value); the six large corpus entries; macOS and Windows (the manual `corpus` CI job exists; no run was dispatched for this baseline, so they are recorded as not run).
+**Not measured here, with the reason:** Java and .NET semantic readiness (jdtls and csharp-ls are not installed on this VM; their start-up is covered by the Phase 3 real-tool suites on CI); WebView workbench (its Phase 3 figures stand: [advisory comparison](./phase-3-acceptance.md#ab)); external key-to-pixel latency (`xlatency` timed out on all 5 samples under Xvfb, so no value); the six large corpus entries; macOS and Windows memory (the runner reads PSS only on Linux; see the CI table below).
 
 **What the baseline shows** (each item is carried to its package in the review below): idle CPU is not zero in either the native app (170 ms per 10 s) or a restricted core session on a large repository (170 ms on Arrow); memory does not drop after documents close; search is capped at 5,000 matches on the largest entries; language servers dominate memory (rust-analyzer 0.96 to 1.5 GiB on ripgrep, 4.0 to 4.3 GiB on Sorite); the slow-start fixture reports usable only after every reopened tab is read.
+
+**CI runners (restricted, manual `corpus` job).** Run [50306595374](https://github.com/rowan-smith/sorite/actions/runs/50306595374) on `d0379f4c`, dispatched after the push; all three legs passed and uploaded their results. One run each, so these are single samples (`median_ms` of one). Memory is not reported on macOS and Windows (the runner reads PSS from `/proc`).
+
+| Entry | Linux open / search | macOS open / search | Windows open / search |
+|---|---|---|---|
+| sorite (2,318 files) | 11 / 100 ms | 107 / 229 ms | 335 / 648 ms |
+| rust-small | 8 / 2 ms | 34 / 26 ms | 586 / 8 ms (first entry, cold) |
+| rust-medium | 10 / 11 ms | 56 / 85 ms | 28 / 59 ms |
+| dotnet-medium | 8 / 40 ms | 34 / 200 ms | 23 / 211 ms |
+| java-medium | 7 / 35 ms | 48 / 169 ms | 22 / 237 ms |
+| cpp-medium | 8 / 55 ms | 14 / 379 ms | 25 / 361 ms |
+| polyglot-monorepo (arrow) | 9 / 123 ms | 15 / 482 ms | 30 / 787 ms |
+| set: multi-root | 11 / 32 ms | 90 / 197 ms | 29 / 227 ms |
+
+Text search on the macOS and Windows runners is 3 to 7 times slower than on the Linux runner for the larger entries; one sample each, so this is a lead for P4-002 (search and indexing) rather than a finding. Linux runner PSS with files open was 26 to 63 MiB. The Linux process lists show `rustc`, `cmake` and `python3` next to `sorite-perf` in restricted runs: toolchain discovery's `--version` probes, run from the temporary folder (traced with `strace -f -e execve,chdir` on this VM), not workspace programs (R-17).
 
 ### Requirement trace {#p4-001-trace}
 
@@ -219,6 +234,7 @@ Since the 2.5H baseline, at `b2cf944c`. Each finding has a disposition; none is 
 | R-14 | The experiment workspace's lockfile (`experiments/native-frontend/Cargo.lock`) is out of date after the rename: `cargo build --locked` there fails, so `xready` and `xlatency` were built without `--locked` and the lockfile change discarded | This baseline | Refresh the lockfile with the next native measurement package (P4H-001); experiments stay outside mandatory CI |
 | R-15 | The slow-start fixture reports usable only after every reopened tab is read (350 ms warm, 458 ms cold, against a first frame at 112 and 204 ms); whether the active document accepts input earlier was not checked | [Baseline](#p4-001-baseline) | P4-010 (progressive restore, under the owner's instant-interaction requirement) |
 | R-16 | TypeScript semantic readiness needs the workspace's own `typescript` package: typescript-language-server refuses to start in a fresh checkout without `node_modules` | Trusted corpus run | P4-037 ("open unfamiliar repository" flow: say why, offer the consented install or a bundled `tsserver`) |
+| R-17 | The corpus runner's restricted note said no build tool started, but toolchain discovery runs machine tools with `--version` (from the temporary folder, never the workspace) in every folder, restricted or not | CI corpus run 50306595374 process lists | Fixed in AG-001's commit: the note and the dogfooding page now say so |
 | R-13 | Known defects from Phase 3 (seven items in the handoff) | [Handoff](./phase-4-handoff.md#known-defects-and-findings-not-yet-fixed) | Triaged: Build and Test task choice and jdtls on JDK 21 → P4-037; "Spaces" on TypeScript and merge marker count → P4-023; VCS refresh note → P5-016; ⌘⇥ → P5-014; narrow HTTP panel → P5-013; `libxkbcommon-x11` panic → P4H-015 |
 
 Security: no new data flow or permission is introduced by P4-001. Corpus repositories are untrusted and opened restricted; `--trust` is documented for isolated runners only; fetching needs explicit consent and disables hooks and LFS smudging.
@@ -245,7 +261,7 @@ Corpus and baseline runs: the commands in the [baseline](#p4-001-baseline) secti
 
 ### Limits {#p4-001-limits}
 
-- One full corpus run on Linux (restricted, twice) and one trusted run on six entries plus Sorite; macOS and Windows not run (manual job available).
+- One full corpus run on Linux (restricted, twice) and one trusted run on six entries plus Sorite; macOS and Windows restricted once each on CI runners (no memory figures there).
 - The traceability works from the condensed requirement map in [Phase 4](./phase-4.md); the owner's original numbered specification is in the planning thread, not the repository.
 - Competitor checks cover public documentation on one date; rows marked "listing" were not read in full.
 - Owner decision needed at the first checkpoint: keep, re-scope or move P4-030 to P4-032 ([differentiation](./differentiation.md#verification)).
