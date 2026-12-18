@@ -579,7 +579,7 @@ pub struct Ide {
     pub(crate) capabilities: crate::capabilities::CapabilityState,
     /// The AI session: every AI run, owned and polled here (PF-015).
     /// `None` only while [`Ide::with_ai`] lends it out.
-    ai: Option<Box<crate::ai_session::AiSession>>,
+    pub(crate) ai: Option<Box<crate::ai_session::AiSession>>,
     /// Views, activities, status items and settings sections (PF-010).
     pub(crate) presentation: crate::presentation::PresentationRegistry,
     pub(crate) output: crate::output::OutputLog,
@@ -1011,6 +1011,13 @@ impl Ide {
             self.persist_settings();
         }
         if !enabled {
+            // Live agent runs end; their conversations record why before
+            // the store closes.
+            if let Some(ai) = self.ai.as_deref_mut() {
+                ai.queue_run_endings(Some("AI was turned off"));
+                ai.agent_runs_cancel_all("AI was turned off");
+            }
+            self.write_run_endings();
             self.end_agent_sessions(crate::agent_sessions::EndReason::Revoked(
                 crate::agent_sessions::Revocation::AiDisabled,
             ));
@@ -3708,8 +3715,8 @@ impl Ide {
     /// session is lent out; the next change refreshes it.
     pub(crate) fn refresh_agent_run_tools(&mut self) {
         let tools = self.capabilities.registry.tools();
-        if let Some(run) = self.ai.as_mut().and_then(|ai| ai.agent.run.as_mut()) {
-            run.set_tools(tools);
+        if let Some(ai) = self.ai.as_mut() {
+            ai.set_agent_tools(tools);
         }
     }
 
@@ -3744,6 +3751,7 @@ impl Ide {
             return;
         }
         self.with_ai(|ai, ide| ai.poll_owned(ide, now));
+        self.write_run_endings();
     }
 
     /// Which sources want a wakeup, and why (tests and diagnostics).
@@ -4687,6 +4695,7 @@ impl Ide {
         if let Some(ai) = self.ai.as_deref_mut() {
             ai.shutdown();
         }
+        self.write_run_endings();
         self.debug.shutdown();
         self.prediction.shutdown();
         self.subsystems_shutdown();

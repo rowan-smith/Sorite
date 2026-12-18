@@ -44,6 +44,15 @@ AW-005 and AW-006: store tests (bounds, corruption, retention, owner-only permis
 - A conversation's record has no field for authority; a test checks that no grant, charter or token is stored and that a conversation from another workspace is history only.
 - Writes are synchronous and bounded (one chunk of at most 512 KiB and one small record per turn) on the owner thread; AW-013 measures them.
 
+## Implementation notes (AW-006)
+
+- The AI host's single agent run became a bounded set (`ide_core::ai_session::agent_runs`): runs keyed by `RunId`, each optionally linked to a conversation, with the folders and their epochs when it started (its revision vector; `agent_stale` says when one changed). The assistant view acts on the *focused* run; `agent_focus` changes it and never starts or ends one.
+- Limits: decision D6 defaults (2 live per workspace, 4 in total) within hard bounds of 4 and 8; a start past them is refused with a reason. Ended runs stay listed up to 16.
+- One writer per folder: a run started with `writes` that shares a folder with a live writer is refused with that run (`StartRefusal::Writer`), so the person can end it, wait, or take over (end, then start). A read-only run's tools are refused every class but queries and events, agent session operations included.
+- Resume is `Ide::conversation_run`: a new run whose objective carries the newest 8 turns (at most 8 KiB) of the conversation, marked as context that grants nothing; no agent session or approval of an earlier run carries over.
+- A run linked to a conversation writes a summary turn when it ends; at shutdown and when AI is turned off, live runs are written as interrupted before the store closes. Views have no API that ends a run.
+- Not done here: delegated child runs (no delegation exists yet; the D6 bound of one child per run applies when it does), the Agents window (AW-009), and owner-thread timing with two runs (AW-013).
+
 ## Owner decision (2026-12-12)
 
 Accepted in principle with the [agentic workbench plan](../roadmap/agentic-workbench.md#owner-decision-2026-12-12), approved as recommended (decisions D1 to D11). Formal acceptance at the AW-010 checkpoint.

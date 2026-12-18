@@ -738,9 +738,8 @@ impl SoriteApp {
             Approval::Agent => self
                 .ide
                 .ai()
-                .agent
-                .run
-                .as_ref()
+                .agent()
+                .and_then(|a| a.run.as_ref())
                 .and_then(model::agent_confirmation)
                 .ok_or_else(|| "Nothing waits for approval".to_owned()),
             Approval::Inline => self
@@ -782,7 +781,12 @@ impl SoriteApp {
         let result = match what {
             Approval::Agent => {
                 use ide_ai::agent::AgentState;
-                let state = self.ide.ai().agent.run.as_ref().map(|r| r.state().clone());
+                let state = self
+                    .ide
+                    .ai()
+                    .agent()
+                    .and_then(|a| a.run.as_ref())
+                    .map(|r| r.state().clone());
                 match state {
                     Some(AgentState::PlanReady { .. }) => {
                         self.ide.with_ai(|ai, ide| ai.agent_approve_plan(ide))

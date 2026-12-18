@@ -619,7 +619,7 @@ impl AiView {
                 Role::Note => conversation.push(&text, Look::Muted),
             }
         }
-        let agent = ai.agent.run.as_ref().map(agent_view);
+        let agent = ai.agent().and_then(|a| a.run.as_ref()).map(agent_view);
         let limits = AgentLimits::default();
         Self {
             setup,

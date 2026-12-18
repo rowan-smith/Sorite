@@ -131,6 +131,8 @@ Model-side limits stay in `AgentLimits`. The agent session adds IDE-side budgets
 
 **Aggregate limits (owner decision D9, amendment 6).** Every budget above also applies across all agent sessions together: live sessions and child sessions, supervisor processes, pending operations, output bytes and audit storage. Elapsed time is measured with a monotonic clock, never wall-clock time that can jump. Refused operations count too: more than 50 refusals in a session, or 10 in a minute, ends it, so a model cannot flood the access check. The defaults are provisional and are reviewed at AG-012.
 
+**Several runs (AW-006).** The AI host now holds a bounded set of agent runs (2 live per workspace and 4 in total by default, at most 4 and 8; one run that may change files per folder), each with at most one agent session, so the aggregate limits above are what keeps concurrent runs in check. See [ADR 0081 implementation notes](../../adr/0081-conversations-agent-runs-and-execution-authority.md#implementation-notes-aw-006).
+
 Exhausting a budget is a typed result the model sees and moves the session to Draining for wall clock and operations; for counted resources it refuses the next acquisition only.
 
 ### 4.5 Interruption, takeover, cancellation and revocation

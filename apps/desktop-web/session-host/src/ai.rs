@@ -340,7 +340,7 @@ impl Owner {
             redactions: p.prepared.bundle.redactions(),
             text: cut(&p.prepared.preview(), MAX_PREVIEW_BYTES),
         });
-        let agent = self.ide.ai().agent.run.as_ref().map(|run| {
+        let agent = self.ide.ai().agent().and_then(|a| a.run.as_ref()).map(|run| {
             use ide_ai::agent::{ActivityKind, AgentState};
             let state = run.state();
             let step = match state {
@@ -732,9 +732,8 @@ impl Owner {
         let run = self
             .ide
             .ai()
-            .agent
-            .run
-            .as_ref()
+            .agent()
+            .and_then(|a| a.run.as_ref())
             .ok_or_else(|| BridgeError::NotFound("agent run".into()))?;
         match run.state() {
             AgentState::PlanReady { .. } => Ok((
@@ -762,7 +761,7 @@ impl Owner {
     /// Approve the plan or the task waiting, after the native confirmation.
     pub fn ai_agent_approve_approved(&mut self) -> Result<(), BridgeError> {
         use ide_ai::agent::AgentState;
-        let state = self.ide.ai().agent.run.as_ref().map(|r| r.state().clone());
+        let state = self.ide.ai().agent().and_then(|a| a.run.as_ref()).map(|r| r.state().clone());
         let result = match state {
             Some(AgentState::PlanReady { .. }) => {
                 self.ide.with_ai(|ai, ide| ai.agent_approve_plan(ide))

@@ -14,8 +14,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ide_ai::agent::{AgentRun, AgentState};
-use ide_ai::agents::{AgentDriver, Agents, BUILT_IN_AGENT};
+use ide_ai::agents::Agents;
 use ide_ai::commands::{AiCommand, CommandSite};
 use ide_ai::context::ContextBudget;
 use ide_ai::conversation::Conversation;
@@ -29,8 +28,8 @@ use ide_ai::service::{AiJobId, AiService, Answer, Instruction, Prepared, Schedul
 use ide_ai::workflows::{TaskKind, Workflows};
 use ide_ai::{AiError, AiEvent, ChatMessage};
 
-use crate::ai_tools::{AgentTools, ToolSession};
-
+#[path = "ai_agent_runs.rs"]
+pub mod agent_runs;
 #[path = "ai_interop.rs"]
 mod interop;
 use crate::config::{AI_HISTORY_BYTES, AI_HISTORY_TURNS, AiInlineSettings};
@@ -38,6 +37,7 @@ use crate::documents::DocumentId;
 use crate::languages::provider::TaskAction;
 use crate::transaction::{ChangeTarget, EditProposal, FileChange, ProposalSource, TextChange};
 use crate::{Ide, Notice};
+pub use agent_runs::{Agent, AgentRunLimits, AgentSlot, AgentStart, RunEnding, StartRefusal};
 pub use interop::{ExternalToolInfo, Interop, MAX_ACTIVITY};
 
 /// How long an inline opt-in lasts.
@@ -199,15 +199,6 @@ pub enum DebuggerGate {
     NotPaused(String),
 }
 
-/// The agent run and the tools it acts through.
-#[derive(Debug, Default)]
-pub struct Agent {
-    pub run: Option<AgentRun>,
-    pub tools: AgentTools,
-    /// The proposal call the open review belongs to.
-    pub reviewing: Option<u64>,
-}
-
 /// Most outputs held for the frontend.
 pub const MAX_OUTPUTS: usize = 64;
 
@@ -227,7 +218,8 @@ pub struct AiSession {
     preview: Option<Preview>,
     next_preview: u64,
     pub inline: InlineState,
-    pub agent: Agent,
+    /// The bounded set of agent runs (AW-006).
+    agent_runs: agent_runs::AgentRuns,
     /// Registered workflows (the built-in commands are entries).
     workflows: Workflows,
     /// Registered agents (Sorite's own loop is an entry).
@@ -237,8 +229,6 @@ pub struct AiSession {
     runs: Runs,
     /// The run each model job belongs to.
     job_runs: std::collections::HashMap<AiJobId, RunId>,
-    /// The run of the current agent.
-    agent_run: Option<RunId>,
     /// Interoperability adapters and their runs.
     interop: Interop,
     /// Produced by polling, until the frontend takes them (bounded).
@@ -279,12 +269,11 @@ impl AiSession {
             preview: None,
             next_preview: 0,
             inline: InlineState::default(),
-            agent: Agent::default(),
+            agent_runs: agent_runs::AgentRuns::default(),
             workflows: Workflows::built_in(),
             agents: Agents::built_in(),
             runs: Runs::new(RunsLimits::default()),
             job_runs: std::collections::HashMap::new(),
-            agent_run: None,
             outputs: std::collections::VecDeque::new(),
             interop: Interop::default(),
             version: 0,
@@ -963,6 +952,8 @@ impl AiSession {
                 service.cancel(*job);
             }
         }
+        // Live agent runs are recorded as interrupted, never resumed.
+        self.queue_run_endings(Some("Sorite is closing"));
         let active: Vec<RunId> = self.runs.active().map(|r| r.id).collect();
         for run in active {
             self.runs.cancel(run, "Sorite is closing");
@@ -985,10 +976,7 @@ impl AiSession {
         }
         for (job, event) in events {
             self.run_event(job, &event);
-            if let Some(run) = self.agent.run.as_mut()
-                && run.job() == Some(job)
-            {
-                run.on_event(job, &event);
+            if self.agent_event(job, &event) {
                 continue;
             }
             if self.chat.job == Some(job) {
@@ -998,7 +986,7 @@ impl AiSession {
             }
         }
         self.agent_tick(ide, now, &mut out);
-        self.sync_agent_run();
+        self.sync_agent_runs();
         out
     }
 
@@ -1053,46 +1041,6 @@ impl AiSession {
         }
     }
 
-    /// Mirror the agent's own state machine into its run.
-    fn sync_agent_run(&mut self) {
-        let (Some(id), Some(agent)) = (self.agent_run, self.agent.run.as_ref()) else {
-            return;
-        };
-        let (state, reason) = match agent.state() {
-            AgentState::Planning | AgentState::Working => (RunState::Running, None),
-            AgentState::PlanReady { .. }
-            | AgentState::NeedsApproval { .. }
-            | AgentState::ReviewingProposal { .. } => (RunState::AwaitingApproval, None),
-            AgentState::RunningTool { .. } => (RunState::AwaitingTool, None),
-            AgentState::Finished { .. } => (RunState::Completed, None),
-            AgentState::Stopped { reason } => (RunState::Cancelled, Some(reason.as_str())),
-            AgentState::Failed { reason } => (RunState::Failed, Some(reason.as_str())),
-        };
-        let Some(record) = self.runs.get(id) else {
-            return;
-        };
-        let (turns, calls) = (agent.iterations(), agent.tool_calls());
-        let (dt, dc) = (
-            turns.saturating_sub(record.turns),
-            calls.saturating_sub(record.tool_calls),
-        );
-        if record.state.is_terminal() {
-            return;
-        }
-        if dt > 0 || dc > 0 {
-            let _ = self.runs.account(id, dt, dc, 0);
-        }
-        let current = self.runs.get(id).map(|r| r.state);
-        if current != Some(state) {
-            // Awaiting states go back through Running.
-            if current.is_some_and(|c| !c.can_move_to(state)) {
-                let _ = self.runs.transition(id, RunState::Running);
-            }
-            let _ = self.runs.finish(id, state, reason);
-            self.changed();
-        }
-    }
-
     /// When [`AiSession::poll`] should run again without news.
     pub fn next_deadline(&self, now: Instant) -> Option<Instant> {
         let mut next = self.service.as_ref().and_then(AiService::next_deadline);
@@ -1101,15 +1049,7 @@ impl AiSession {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         };
-        if let Some(run) = &self.agent.run
-            && !run.state().is_terminal()
-        {
-            consider(run.next_deadline());
-            // Tool work (language server, tasks) finishes between polls.
-            if matches!(run.state(), AgentState::RunningTool { .. }) {
-                consider(Some(now + TOOL_POLL));
-            }
-        }
+        consider(self.agent_deadline(now));
         consider(self.inline.due.as_ref().map(|(t, _)| *t));
         consider(self.interop_deadline(now));
         consider(self.runs.next_deadline());
@@ -1688,279 +1628,5 @@ impl AiSession {
             );
             self.changed();
         }
-    }
-
-    // ---- agent ------------------------------------------------------------
-
-    /// Whether the agent route's cost can be calculated (None: no agent
-    /// route).
-    pub fn agent_cost_known(&mut self, ide: &Ide) -> Option<bool> {
-        self.ensure_service(ide).ok()?;
-        AgentRun::cost_known(self.service.as_ref()?).ok()
-    }
-
-    pub fn agent_start(
-        &mut self,
-        ide: &Ide,
-        objective: &str,
-        accept_unknown_cost: bool,
-    ) -> Result<(), String> {
-        self.agent_start_with(ide, BUILT_IN_AGENT, objective, accept_unknown_cost)
-    }
-
-    /// The agent registry.
-    pub fn agents(&self) -> &Agents {
-        &self.agents
-    }
-
-    pub fn agents_mut(&mut self) -> &mut Agents {
-        &mut self.agents
-    }
-
-    /// Start a run of a registered agent.
-    pub fn agent_start_with(
-        &mut self,
-        ide: &Ide,
-        agent: &str,
-        objective: &str,
-        accept_unknown_cost: bool,
-    ) -> Result<(), String> {
-        let descriptor = self
-            .agents
-            .get(agent)
-            .cloned()
-            .ok_or_else(|| format!("no agent `{agent}` is registered"))?;
-        if let AgentDriver::External { adapter } = &descriptor.driver {
-            return Err(format!(
-                "{} runs through the adapter `{adapter}`; start it from there",
-                descriptor.title
-            ));
-        }
-        self.ensure_service(ide)
-            .map_err(|message| format!("AI is not set up. {message}"))?;
-        let Some(service) = self.service.as_mut() else {
-            return Err("AI is not set up".into());
-        };
-        let model = service
-            .registry()
-            .route(Purpose::Agent)
-            .map(|r| r.route.to_string())
-            .unwrap_or_default();
-        let run = AgentRun::start(
-            service,
-            ide,
-            objective,
-            Self::budgets(ide).cap_agent(descriptor.limits),
-            accept_unknown_cost,
-            Instant::now(),
-        )
-        .map_err(|err| format!("The agent cannot start: {err}"))?;
-        let limits = run.limits();
-        let id = self
-            .runs
-            .start(
-                RunKind::Agent,
-                objective,
-                descriptor.origin.clone(),
-                RunLimits {
-                    max_turns: limits.max_iterations.saturating_add(1),
-                    max_tool_calls: limits.max_tool_calls,
-                    max_wall: limits.max_wall,
-                    ..RunLimits::default()
-                },
-                RunState::Running,
-                Instant::now(),
-            )
-            .map_err(|err| format!("The agent cannot start: {err}"))?;
-        if let Some(old) = self.agent_run.replace(id) {
-            self.runs.cancel(old, "a new agent run started");
-        }
-        self.agent.tools = AgentTools::new(&model);
-        self.agent.run = Some(run);
-        self.changed();
-        Ok(())
-    }
-
-    /// Run `f` with the run, the service and the core as tool host.
-    fn with_agent(
-        &mut self,
-        ide: &mut Ide,
-        f: impl FnOnce(
-            &mut AgentRun,
-            &mut AiService,
-            &mut ToolSession<'_>,
-            Instant,
-        ) -> Result<(), String>,
-    ) -> Result<(), String> {
-        self.sync_budget(ide);
-        let (Some(run), Some(service)) = (self.agent.run.as_mut(), self.service.as_mut()) else {
-            return Ok(());
-        };
-        let mut host = ToolSession {
-            ide,
-            tools: &mut self.agent.tools,
-        };
-        let result = f(run, service, &mut host, Instant::now());
-        self.sync_agent_run();
-        self.changed();
-        result.map_err(|err| format!("Agent: {err}"))
-    }
-
-    pub fn agent_approve_plan(&mut self, ide: &mut Ide) -> Result<(), String> {
-        self.with_agent(ide, |run, service, host, now| {
-            run.approve_plan(service, host, now)
-                .map_err(|e| e.to_string())
-        })
-    }
-
-    /// The user approved the waiting task (a frontend's approval command):
-    /// the approved plan becomes a one-use confirmation of exactly that
-    /// plan for this run (see `ai_tools::run_task_operation`).
-    pub fn agent_approve_task(&mut self, ide: &mut Ide) -> Result<(), String> {
-        self.with_agent(ide, |run, service, host, now| {
-            run.approve_execution(service, host, now)
-                .map_err(|e| e.to_string())
-        })
-    }
-
-    pub fn agent_decline_task(&mut self, ide: &mut Ide) -> Result<(), String> {
-        self.with_agent(ide, |run, service, host, now| {
-            run.decline_execution(service, host, now);
-            Ok(())
-        })
-    }
-
-    pub fn agent_stop(&mut self, ide: &mut Ide, reason: &str) {
-        let _ = self.with_agent(ide, |run, service, host, now| {
-            run.stop(service, host, reason, now);
-            Ok(())
-        });
-    }
-
-    /// Withdraw the run's permission; it stops on the next tick.
-    pub fn agent_revoke(&mut self, ide: &mut Ide) {
-        if let Some(service) = self.service.as_mut() {
-            service.revoke_operation(Operation::AgentRun);
-        }
-        let mut out = Vec::new();
-        self.agent_tick(ide, Instant::now(), &mut out);
-        self.sync_agent_run();
-    }
-
-    /// Forget a finished run (New run).
-    pub fn agent_new(&mut self) {
-        if let Some(run) = self.agent_run.take() {
-            self.runs.cancel(run, "a new agent run was started");
-        }
-        self.agent.run = None;
-        self.agent.tools = AgentTools::default();
-        self.agent.reviewing = None;
-        self.changed();
-    }
-
-    /// The agent's proposal to review, with its preview; a proposal that
-    /// cannot be applied is answered to the agent at once (None).
-    pub fn agent_review(
-        &mut self,
-        ide: &Ide,
-    ) -> Option<(EditProposal, Vec<crate::transaction::FilePreview>)> {
-        let (call, proposal) = self
-            .agent
-            .tools
-            .proposal_for_review()
-            .map(|(c, p)| (c, p.clone()))?;
-        self.changed();
-        match ide.preview_proposal(&proposal) {
-            Ok(preview) => {
-                self.agent.reviewing = Some(call);
-                Some((proposal, preview))
-            }
-            Err(conflicts) => {
-                let why = conflicts
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join("; ");
-                self.agent
-                    .tools
-                    .resolve_proposal(call, Err(format!("it cannot be applied: {why}")));
-                None
-            }
-        }
-    }
-
-    /// Workspace-relative paths a proposal changes (what an agent is told
-    /// it applied).
-    pub fn proposal_files(ide: &Ide, proposal: &EditProposal) -> Vec<String> {
-        let root = ide.workspace().map(|w| w.root().to_path_buf());
-        proposal
-            .changes
-            .iter()
-            .filter_map(|change| {
-                let path = match &change.target {
-                    ChangeTarget::Document { id, .. } => ide.document(*id)?.path.clone(),
-                    ChangeTarget::File { path, .. } | ChangeTarget::NewFile { path } => {
-                        path.clone()
-                    }
-                };
-                let relative = path.strip_prefix(root.as_deref()?).ok()?;
-                Some(
-                    relative
-                        .components()
-                        .map(|c| c.as_os_str().to_string_lossy())
-                        .collect::<Vec<_>>()
-                        .join("/"),
-                )
-            })
-            .collect()
-    }
-
-    /// The user finished reviewing the agent's proposal (`applied`: the
-    /// files changed, or None when closed without applying).
-    pub fn agent_review_done(&mut self, applied: Option<Vec<String>>) -> bool {
-        let Some(call) = self.agent.reviewing.take() else {
-            return false;
-        };
-        self.agent.tools.resolve_proposal(
-            call,
-            applied.ok_or_else(|| "the user closed the review without applying it".to_owned()),
-        );
-        self.changed();
-        true
-    }
-
-    /// Advance the agent (limits, permissions, tool results, next step).
-    fn agent_tick(&mut self, ide: &mut Ide, _now: Instant, out: &mut Vec<AiOutput>) {
-        if self
-            .agent
-            .run
-            .as_ref()
-            .is_none_or(|r| r.state().is_terminal())
-        {
-            return;
-        }
-        let before = self.agent_signature();
-        let version = self.version;
-        if let Err(err) = self.with_agent(ide, |run, service, host, now| {
-            run.tick(service, host, now);
-            Ok(())
-        }) {
-            out.push(AiOutput::Notice(Notice::Info(err)));
-        }
-        // A tick that changed nothing visible is not news.
-        if self.agent_signature() == before {
-            self.version = version;
-        }
-    }
-
-    /// What the agent panel shows, cheaply compared.
-    fn agent_signature(&self) -> Option<(String, usize, String, usize)> {
-        let run = self.agent.run.as_ref()?;
-        Some((
-            run.state().label(),
-            run.activity().len(),
-            format!("{}/{}", run.iterations(), run.tool_calls()),
-            run.files().count(),
-        ))
     }
 }

@@ -91,6 +91,9 @@ pub struct AgentTools {
     session: Option<crate::access::AgentBinding>,
     /// Pending calls: the entry and when each started (counters).
     started: BTreeMap<u64, (String, Instant)>,
+    /// A read-only run (AW-006): every class but queries and events is
+    /// refused, agent session operations included.
+    read_only: bool,
 }
 
 /// The operation a user's approval of an agent's task names: the
@@ -142,6 +145,16 @@ impl AgentTools {
             Some(binding) => cx.in_agent_session(binding),
             None => cx,
         }
+    }
+
+    /// Make this run read-only (set by the AI host at start; nothing the
+    /// model sends can change it).
+    pub fn set_read_only(&mut self, read_only: bool) {
+        self.read_only = read_only;
+    }
+
+    pub fn read_only(&self) -> bool {
+        self.read_only
     }
 
     /// This run's id, as its agent caller carries it.
@@ -231,6 +244,17 @@ impl ToolSession<'_> {
                 )
             })?;
         let class = entry.descriptor.class;
+        if self.tools.read_only
+            && !matches!(
+                class,
+                crate::access::AccessClass::Query(_) | crate::access::AccessClass::Event
+            )
+        {
+            return Err(ToolError::new(
+                ToolErrorKind::Denied,
+                "this agent run is read-only: it may look but not change anything",
+            ));
+        }
         let CapabilityHandler::Native(NativeCapability::Query { start, .. }) = entry.handler else {
             return Err(ToolError::new(
                 ToolErrorKind::Unavailable,

@@ -3061,9 +3061,8 @@ fn agent_settings(f: &Fixture, url: &str) {
 fn agent_state(app: &SoriteApp) -> String {
     app.ide
         .ai()
-        .agent
-        .run
-        .as_ref()
+        .agent()
+        .and_then(|a| a.run.as_ref())
         .map_or_else(String::new, |r| r.state().label())
 }
 
@@ -3156,9 +3155,8 @@ fn the_agent_plans_reads_proposes_for_review_and_stops_on_request() {
         .state()
         .ide
         .ai()
-        .agent
-        .run
-        .as_ref()
+        .agent()
+        .and_then(|a| a.run.as_ref())
         .unwrap()
         .audit()
         .iter()
@@ -4226,4 +4224,41 @@ fn the_ai_workbench_is_offered_only_with_ai_on_and_activates_on_first_use() {
         ai.requests.lock().unwrap().is_empty(),
         "nothing was contacted"
     );
+}
+
+/// AW-006 (W9): views never own a run. Showing and hiding every AI view,
+/// and turning the AI workbench's views off, leaves a live run running.
+#[test]
+fn hiding_the_ai_views_never_stops_an_agent_run() {
+    use ide_core::ai_session::AgentStart;
+    use ide_core::ai_workbench;
+    let f = fixture();
+    let ai = fake_ai(vec![Reply::Stream(
+        vec!["1. Look".into()],
+        Duration::from_secs(20),
+    )]);
+    agent_settings(&f, &ai.url);
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut().ide.set_workspace_sharing(true).unwrap();
+    let start = AgentStart {
+        accept_unknown_cost: true,
+        writes: false,
+        ..AgentStart::new("look around")
+    };
+    let run = h
+        .state_mut()
+        .ide
+        .with_ai(|ai, ide| ai.agent_start_run(ide, start))
+        .unwrap();
+    for view in ["ai", ai_workbench::SESSIONS_VIEW, ai_workbench::AGENTS_VIEW] {
+        h.state_mut().show_view(view);
+        frames(&mut h, 2);
+        h.state_mut().hide_view(view);
+        frames(&mut h, 2);
+    }
+    let slot = h.state().ide.ai().agent_slot(run).map(|s| s.live());
+    assert_eq!(slot, Some(true), "the run is still live");
 }

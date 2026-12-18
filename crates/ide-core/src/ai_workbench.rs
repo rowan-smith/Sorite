@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use ide_contracts::Origin;
 
 use crate::Ide;
+use crate::ai_session::{AgentStart, AiSession, StartRefusal};
 use crate::commands::{CommandDescriptor, CommandSource};
 use crate::conversation_store::{
     self, AssociatedRepo, Association, ConversationId, ConversationStore, ConversationSummary,
@@ -444,5 +445,82 @@ impl Ide {
             self.mark(Invalidation::Conversations);
         }
         removed
+    }
+}
+
+/// Agent runs in conversations (AW-006).
+impl Ide {
+    /// Write queued run outcomes into their conversations (a run summary
+    /// turn each). A conversation that is gone or a store that is closed
+    /// drops the summary; nothing else depends on it.
+    pub(crate) fn write_run_endings(&mut self) {
+        let Some(endings) = self.ai.as_deref_mut().map(AiSession::take_run_endings) else {
+            return;
+        };
+        let now = conversation_store::now();
+        let mut wrote = false;
+        for ending in endings {
+            if let Some(store) = self.conversations.as_mut() {
+                wrote |= store
+                    .append(
+                        &ending.conversation,
+                        TurnKind::RunSummary,
+                        &ending.summary,
+                        now,
+                    )
+                    .is_ok();
+            }
+        }
+        if wrote {
+            self.mark(Invalidation::Conversations);
+        }
+    }
+
+    /// Start an agent run in a conversation: a new run (resuming never
+    /// revives an earlier one), whose objective carries a bounded excerpt
+    /// of the conversation for the person to see in the plan. No charter,
+    /// grant or approval of an earlier run is carried over. The prompt is
+    /// written to the conversation and the run's context recorded.
+    pub fn conversation_run(
+        &mut self,
+        id: &ConversationId,
+        objective: &str,
+        writes: bool,
+        accept_unknown_cost: bool,
+    ) -> Result<ide_ai::run::RunId, StartRefusal> {
+        let history = self
+            .conversation_history_excerpt(id)
+            .map_err(StartRefusal::Other)?;
+        let start = AgentStart {
+            accept_unknown_cost,
+            conversation: Some(id.clone()),
+            history: (!history.is_empty()).then_some(history),
+            writes,
+            ..AgentStart::new(objective)
+        };
+        let run = self.with_ai(|ai, ide| ai.agent_start_run(ide, start))?;
+        let _ = self.conversation_append(id, TurnKind::Prompt, objective);
+        let _ = self.conversation_note_run_start(id);
+        Ok(run)
+    }
+
+    /// The newest turns of a conversation that fit the resume bounds.
+    fn conversation_history_excerpt(&mut self, id: &ConversationId) -> Result<String, String> {
+        let total = self
+            .conversation(id)
+            .ok_or("the conversation does not exist")?
+            .turns;
+        let take = crate::ai_session::agent_runs::RESUME_HISTORY_TURNS as u32;
+        let page = self.conversation_turns(id, total.saturating_sub(take), take as usize)?;
+        let mut text = String::new();
+        for turn in &page.turns {
+            let who = match turn.kind {
+                TurnKind::Prompt => "Person",
+                TurnKind::Answer | TurnKind::Plan => "Assistant",
+                TurnKind::RunSummary | TurnKind::Note => "Sorite",
+            };
+            text.push_str(&format!("{who}: {}\n", turn.text.trim()));
+        }
+        Ok(text)
     }
 }

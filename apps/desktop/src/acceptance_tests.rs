@@ -1610,9 +1610,8 @@ fn the_mixed_workspace_through_the_desktop_app() {
         .state()
         .ide
         .ai()
-        .agent
-        .run
-        .as_ref()
+        .agent()
+        .and_then(|a| a.run.as_ref())
         .unwrap()
         .audit()
         .iter()

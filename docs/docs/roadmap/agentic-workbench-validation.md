@@ -300,3 +300,63 @@ Local VM, debug build, advisory: opening the store and reading the last 50 turns
 - The assistant's existing chat still uses `ai-history.json` until the conversation tab replaces it (AW-008); its history is moved in only once.
 - Switching `keep_history` off while the store is open hides stored conversations until it is switched on again (their files stay).
 - Shown in no view yet: the Sessions window (AW-007) and conversation tab (AW-008) use this API.
+
+## AW-006: Bounded run set and lifecycle ownership {#aw-006}
+
+Date 2026-12-18. ADR 0081 decisions 4 to 7; [implementation notes](../adr/0081-conversations-agent-runs-and-execution-authority.md#implementation-notes-aw-006).
+
+### What changed
+
+| Part | Change |
+|---|---|
+| AI host | `ai_session::agent_runs` (new file `ai_agent_runs.rs`): `AgentRuns` replaces the single `agent` field: slots keyed by `RunId` with conversation, workspace, folders and epochs, writer flag; focus; limits (`AgentRunLimits`, D6 defaults, hard bounds); bounded list of ended runs; every live run is polled, ticked and given deadlines; `agent_start_run`, `agent_end`, `agent_focus`, `agent_stale`, `agent_runs`, `agent_slot` |
+| Tools | `AgentTools::set_read_only`: a read-only run's tool calls are refused for every class but queries and events |
+| Conversations | `Ide::conversation_run` (resume as a new run with a bounded excerpt marked as granting nothing; prompt and association recorded); run summaries written on end, interrupted runs written at shutdown and when AI is turned off |
+| Frontends | The assistant (native, WebView host, workbench model) reads `ai.agent()` (the focused run) instead of the removed field; behaviour unchanged: a new assistant run still replaces the one it shows |
+| Docs | ADR 0081 notes; [agentic operation spec](../architecture/platform/agentic-operation.md#44-budgets) cross-reference |
+
+### Tests
+
+| Requirement | Test (`ide-core/tests/agent_runs.rs` unless named) |
+|---|---|
+| Limits per workspace and in total; ended runs stay listed; clamping to hard bounds | `live_runs_are_bounded_per_workspace_and_in_total` |
+| One writer per folder, refusal names the run, read-only beside it, take over | `one_run_per_folder_may_change_it_and_the_person_can_take_over` |
+| Writers in different folders | `writers_in_different_folders_do_not_conflict` |
+| Read-only runs: every non-query tool refused, every query admitted past the check | `a_read_only_run_may_look_but_not_change_anything` |
+| Resume without authority (W1): history excerpt in the request, summary turn, new run, no agent session | `a_conversation_run_gets_a_summary_and_resuming_starts_a_new_run_without_authority` |
+| Shutdown and AI off write interrupted summaries; records end | `live_runs_are_recorded_as_interrupted_at_shutdown_and_when_ai_is_turned_off` |
+| Revision vector and stale state | `a_run_records_its_folders_and_goes_stale_when_one_changes` |
+| Views never stop a run (W9) | `apps/desktop ui_tests::hiding_the_ai_views_never_stops_an_agent_run` (kittest) |
+| Agentic operation assessment tests 1 to 18 | The existing suites (`agent_access`, `agent_sessions`, `agent_debug`, `agent_observe`, `agent_evidence`, `agent_cleanup`) pass unchanged; aggregate limits across concurrent agent sessions are `agent_sessions` tests. They drive agent sessions directly, not through two model runs |
+| Stale proposals (W10) | Unchanged proposal checks: `ide-core/tests/proposals.rs` (base revisions and versions at submission and approval) |
+
+### Checks
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo clippy -p ide-core --features testing --all-targets -- -D warnings` | Clean |
+| `cargo test -p ide-core --features testing --no-fail-fast` | All passed |
+| `xvfb-run -a cargo test -p sorite-desktop --bin sorite` | 242 passed, 8 ignored |
+| `cargo test -p ide-workbench -p ide-ai` | Passed |
+| `apps/desktop-web/session-host`: `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` | Clean, passed |
+| `apps/desktop-web/src-tauri` | Not built locally (frozen WebView shell; its tests read the session host's snapshot, which did not change); CI builds it |
+| check-tiers, legacy branding, docs build | Success |
+
+### Platforms
+
+| Platform | Evidence |
+|---|---|
+| Linux x86_64 | Local VM, tests above |
+| Windows x64, macOS arm64 | CI push run (fast tier) |
+| Physical machines | Not exercised; deferred to FINAL-000 (ADR 0098) |
+
+### Performance
+
+Not measured here. Each poll walks the live runs (at most 8) and ticks each; a tick that changes nothing visible is not news. Owner-thread time per agent call with two runs (B-2) is measured in AW-013.
+
+### Limits
+
+- Delegated child runs do not exist yet; the one-child bound applies when they do.
+- The assistant shows one run at a time (the focused one); the Agents window (AW-009) lists and switches between them.
+- `agent_revoke` withdraws the agent permission for every run (the permission is per operation, not per run).
+- The staleness check covers folder epochs (closed, reopened, trust changed); file-level staleness of a proposal is the existing proposal check at review.

@@ -18,7 +18,6 @@ Plan: /docs/docs/roadmap/agentic-workbench.md. Specification: /docs/docs/archite
 Stage A — generic workbench mechanisms (no AI)
 
 Stage B — conversations, runs and views
-- 006 Bounded run set and lifecycle ownership
 - 007 Sessions tool window
 - 008 Conversation tab
 - 009 Agents tool window and NF-020 disposition
