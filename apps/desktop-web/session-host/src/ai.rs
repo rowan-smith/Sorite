@@ -340,59 +340,64 @@ impl Owner {
             redactions: p.prepared.bundle.redactions(),
             text: cut(&p.prepared.preview(), MAX_PREVIEW_BYTES),
         });
-        let agent = self.ide.ai().agent().and_then(|a| a.run.as_ref()).map(|run| {
-            use ide_ai::agent::{ActivityKind, AgentState};
-            let state = run.state();
-            let step = match state {
-                AgentState::PlanReady { plan } => WireAgentStep::PlanReady {
-                    plan: cut(plan, MAX_TURN_BYTES),
-                },
-                AgentState::NeedsApproval { plan, .. } => WireAgentStep::NeedsApproval {
-                    label: plan.label.clone(),
-                    details: plan.details.clone(),
-                },
-                AgentState::ReviewingProposal { .. } => WireAgentStep::ReviewingProposal,
-                AgentState::Finished { summary } => WireAgentStep::Finished {
-                    summary: cut(summary, MAX_TURN_BYTES),
-                },
-                s if s.is_terminal() => WireAgentStep::Ended { label: s.label() },
-                s => WireAgentStep::Working { label: s.label() },
-            };
-            let limits = run.limits();
-            let activity = run.activity();
-            let skip = activity.len().saturating_sub(MAX_ACTIVITY);
-            WireAgent {
-                objective: run.objective().to_owned(),
-                destination: run.destination(),
-                step,
-                terminal: state.is_terminal(),
-                progress: format!(
-                    "Steps {}/{} · tool calls {}/{} · files {}/{} · {}",
-                    run.iterations(),
-                    limits.max_iterations,
-                    run.tool_calls(),
-                    limits.max_tool_calls,
-                    run.files().count(),
-                    limits.max_files,
-                    run.usage().summary(run.pricing())
-                ),
-                activity: activity[skip..]
-                    .iter()
-                    .map(|a| WireActivity {
-                        seconds: u32::try_from(a.at.as_secs()).unwrap_or(u32::MAX),
-                        kind: match a.kind {
-                            ActivityKind::Model => "model",
-                            ActivityKind::Tool => "tool",
-                            ActivityKind::Decision => "you",
-                            ActivityKind::Note => "note",
-                        }
-                        .into(),
-                        text: cut(&a.text, MAX_TURN_BYTES),
-                    })
-                    .collect(),
-                files: run.files().map(str::to_owned).collect(),
-            }
-        });
+        let agent = self
+            .ide
+            .ai()
+            .agent()
+            .and_then(|a| a.run.as_ref())
+            .map(|run| {
+                use ide_ai::agent::{ActivityKind, AgentState};
+                let state = run.state();
+                let step = match state {
+                    AgentState::PlanReady { plan } => WireAgentStep::PlanReady {
+                        plan: cut(plan, MAX_TURN_BYTES),
+                    },
+                    AgentState::NeedsApproval { plan, .. } => WireAgentStep::NeedsApproval {
+                        label: plan.label.clone(),
+                        details: plan.details.clone(),
+                    },
+                    AgentState::ReviewingProposal { .. } => WireAgentStep::ReviewingProposal,
+                    AgentState::Finished { summary } => WireAgentStep::Finished {
+                        summary: cut(summary, MAX_TURN_BYTES),
+                    },
+                    s if s.is_terminal() => WireAgentStep::Ended { label: s.label() },
+                    s => WireAgentStep::Working { label: s.label() },
+                };
+                let limits = run.limits();
+                let activity = run.activity();
+                let skip = activity.len().saturating_sub(MAX_ACTIVITY);
+                WireAgent {
+                    objective: run.objective().to_owned(),
+                    destination: run.destination(),
+                    step,
+                    terminal: state.is_terminal(),
+                    progress: format!(
+                        "Steps {}/{} · tool calls {}/{} · files {}/{} · {}",
+                        run.iterations(),
+                        limits.max_iterations,
+                        run.tool_calls(),
+                        limits.max_tool_calls,
+                        run.files().count(),
+                        limits.max_files,
+                        run.usage().summary(run.pricing())
+                    ),
+                    activity: activity[skip..]
+                        .iter()
+                        .map(|a| WireActivity {
+                            seconds: u32::try_from(a.at.as_secs()).unwrap_or(u32::MAX),
+                            kind: match a.kind {
+                                ActivityKind::Model => "model",
+                                ActivityKind::Tool => "tool",
+                                ActivityKind::Decision => "you",
+                                ActivityKind::Note => "note",
+                            }
+                            .into(),
+                            text: cut(&a.text, MAX_TURN_BYTES),
+                        })
+                        .collect(),
+                    files: run.files().map(str::to_owned).collect(),
+                }
+            });
         let limits = ide_ai::agent::AgentLimits::default();
         AiStateReply {
             setup,
@@ -761,7 +766,12 @@ impl Owner {
     /// Approve the plan or the task waiting, after the native confirmation.
     pub fn ai_agent_approve_approved(&mut self) -> Result<(), BridgeError> {
         use ide_ai::agent::AgentState;
-        let state = self.ide.ai().agent().and_then(|a| a.run.as_ref()).map(|r| r.state().clone());
+        let state = self
+            .ide
+            .ai()
+            .agent()
+            .and_then(|a| a.run.as_ref())
+            .map(|r| r.state().clone());
         let result = match state {
             Some(AgentState::PlanReady { .. }) => {
                 self.ide.with_ai(|ai, ide| ai.agent_approve_plan(ide))
