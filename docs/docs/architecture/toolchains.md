@@ -168,7 +168,7 @@ Each tool in the catalogue has a class. The table below is the first assessment 
 
 ## Interface
 
-One data-driven Development Environment view (`apps/desktop-web/src/workbench/Toolchains.tsx`) shows, for every project and ecosystem, what is required, what was resolved, where it came from and whether it is healthy, with the same actions everywhere: select, override, install, repair, remove, rediscover, and the task environment preview. Missing or incompatible tools appear in the Problems view and as notices with the same text and actions. The egui fallback shows a plain list (Settings → Development Environment), per ADR 0029. User guide: [language setup](../guides/setup-and-capabilities.md).
+One data-driven Development Environment view (`apps/desktop-web/src/workbench/Toolchains.tsx`) shows, for every project and ecosystem, what is required, what was resolved, where it came from and whether it is healthy, with the same actions everywhere: select, override, install, repair, remove, rediscover, and the task environment preview. Missing or incompatible tools appear in the Problems view and as notices with the same text and actions. The native workbench, the default desktop IDE, shows the same data in Settings → Build → Development Environment, including the override picker. User guide: [language setup](../guides/setup-and-capabilities.md).
 
 ## Related
 

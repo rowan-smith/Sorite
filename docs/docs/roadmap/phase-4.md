@@ -14,7 +14,7 @@ Recorded in [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md).
 
 :::
 
-Status: planned. Requested by the owner on 2026-12-09; nothing on this page is implemented. Phase 4 starts after the owner accepts [Phase 3](./phase-3.md). The work queue is `/next-impl/phase-4/`; evidence will be recorded in a Phase 4 validation ledger created by the first package. The overall order is in the [remaining roadmap](./remaining-roadmap.md).
+Status: **in progress**. Requested by the owner on 2026-12-09 and authorised on 2026-12-18, after [Phase 3](./phase-3.md) was accepted and squash-merged into `main` (`b2cf944c`). The work queue is `/next-impl/phase-4/`; evidence is in the [Phase 4 ledger](./phase-4-validation.md). The overall order is in the [remaining roadmap](./remaining-roadmap.md).
 
 ## Objective
 
@@ -22,12 +22,21 @@ Move Sorite from understanding single documents to understanding whole workspace
 
 ## Principles
 
-- The Rust core stays authoritative. The Tauri, Wry, React and CodeMirror frontend stays ([ADR 0029](../adr/0029-frontend-roles-after-phase-2-5h.md)).
+- The Rust core stays authoritative. The native workbench is the default desktop IDE; the WebView frontend (Tauri, Wry, React, CodeMirror) is the foundation for the future browser and cloud IDE. Both consume the same core and contracts, and Phase 4 makes no frontend or rendering migration ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)).
 - Shared infrastructure is language-independent; language modules supply semantics. There is one architecture for all languages.
 - Language servers and compiler-backed providers remain authoritative for semantics. Sorite coordinates them and does not rebuild their models. LSP is one source, not a ceiling: a provider may expose more through a versioned analysis-host contract (P4-002).
 - Every result says whether it is authoritative, derived, approximate or textual.
 - Incremental work, lazy activation, bounded memory, queues and caches, cancellation, and no polling.
 - Workspace trust, permissions, sandbox and CSP are never weakened.
+
+## Owner authorisation (2026-12-18) {#authorisation}
+
+Rowan authorised Phase 4 on 2026-12-18 with standing requirements for every package; the full text is in the queue README (`/next-impl/phase-4/README.md`, amendment 2026-12-18). In short:
+
+- **Instant interaction, progressive intelligence.** Editing never waits on discovery, indexing, restore or language servers. Persistent, incrementally invalidated indexes, prioritised by the active document and project. Explicit ready, partial, stale and unavailable states; unsafe actions on incomplete information are refused. Bounded queues and caches with cancellation and backpressure; background work never starves interaction. The splash shows only for genuinely slow starts.
+- **Performance baseline first.** A reproducible Phase 3 baseline (startup, first frame, editable document, semantic readiness, process-tree memory, CPU, latency, large and polyglot workspaces, language services, reclamation, long sessions) before substantial work, and later changes measured against it. Advisory, never a gate; never at the cost of correctness or security.
+- **Intelligence correctness.** Contracts for authority, provenance, confidence and freshness (P4-002). Compiler facts, provider information, syntactic approximations, textual matches and AI hypotheses stay distinguishable, and consumers share one intelligence infrastructure.
+- **Frontends.** Native workbench by default; WebView as the browser and cloud foundation; no frontend migration.
 
 ## Requirements and where they are planned
 

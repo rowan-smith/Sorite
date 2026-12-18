@@ -37,7 +37,7 @@ flowchart LR
 | 4 | Phase 5 | Architect design system and UI and UX maturity | `phase-5/` | [Phase 5](./phase-5.md) |
 | 5 | Final | Integrated acceptance and daily-driver readiness | `phase-5-final/` | this page |
 
-**Phase 3 (with 3A, the unified UI and the native frontend migration) was accepted by the owner on 2026-12-18** at revision `29b47db9` ([acceptance](./phase-3-acceptance.md#owner-final-acceptance), [Phase 4 handoff](./phase-4-handoff.md)). Phase 4 waits for separate authorisation.
+**Phase 3 (with 3A, the unified UI and the native frontend migration) was accepted by the owner on 2026-12-18** at revision `29b47db9` ([acceptance](./phase-3-acceptance.md#owner-final-acceptance), [Phase 4 handoff](./phase-4-handoff.md)). The owner squash-merged Phase 3 into `main` (`b2cf944c`) and authorised Phase 4 on 2026-12-18; it runs on its own branch ([Phase 4 ledger](./phase-4-validation.md)).
 
 Each phase starts only after the owner accepts the one before it. Phase 3A is the exception: it runs inside Phase 3, executed by the Phase 3 queue owner (Stage A before 013D, Stage B directly after 013E, Stage C before 018).
 
@@ -45,7 +45,7 @@ Each phase starts only after the owner accepts the one before it. Phase 3A is th
 
 | Area | State | Evidence |
 |---|---|---|
-| Shared Rust core, WebView workbench, egui fallback | Implemented | Phase 2, 2.5 and 2.5H ledgers; ADR 0029 |
+| Shared Rust core, WebView workbench, egui fallback | Implemented (since 2026-12-17 the native workbench is the default desktop IDE and the WebView the browser and cloud foundation, [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)) | Phase 2, 2.5 and 2.5H ledgers; ADR 0029 |
 | Rust, C# and Python: semantics, tasks, debugging, prediction | Implemented; verified on Linux x86_64, real tools partly on macOS and Windows CI runners | [limitations](./limitations.md) |
 | Multi-root, watcher, ignore service, search, local history, file transactions, contracts | Implemented in Phase 3 001 to 005 | [Phase 3 ledger](./phase-3-validation.md) |
 | Provider-neutral version control with Git | Implemented in Phase 3 006 to 010, reviewed at the 010 checkpoint | same |
@@ -147,9 +147,9 @@ These are proposals. Each becomes a proposed ADR in the package named, and none 
 | Workspace refactoring transactions with a journal and explicit recovery, since cross-file atomicity is not available | P4-013 | Proposed |
 | Host existing analysers and framework language services; write no universal analyser | P4-016, P4-020 | Proposed |
 | One credential service on the OS store for all secrets | P4-028, P4H-013 | Proposed |
-| Keep the WebView architecture; reassess rendering only as a report | P4H-016 | Confirmed direction (ADR 0029); assessment planned |
+| Keep the WebView architecture; reassess rendering only as a report | P4H-016 | Superseded: the native workbench is the default desktop IDE and the WebView the browser and cloud foundation ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)); P4H-016 is a confirmation only. No frontend or rendering migration in Phase 4 |
 
-Confirmed decisions that the plan preserves: Rust-first shared core; language-independent infrastructure with providers; authoritative core state and a narrow typed bridge; the WebView frontend as default with the egui fallback kept buildable ([ADR 0029](../adr/0029-frontend-roles-after-phase-2-5h.md)); provider-neutral version control ([ADR 0034](../adr/0034-provider-neutral-version-control.md)); advisory performance numbers; AGPL-3.0-or-later.
+Confirmed decisions that the plan preserves: Rust-first shared core; language-independent infrastructure with providers; authoritative core state and a narrow typed bridge; the native workbench as the default desktop IDE and the WebView frontend as the browser and cloud foundation, both on the same core ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md), which amends ADR 0029); provider-neutral version control ([ADR 0034](../adr/0034-provider-neutral-version-control.md)); advisory performance numbers; AGPL-3.0-or-later.
 
 ## Owner decisions needed
 

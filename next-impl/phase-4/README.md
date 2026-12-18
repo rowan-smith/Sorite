@@ -1,6 +1,6 @@
 # Phase 4 — Deep language intelligence, indexing and differentiation: execution queue
 
-Requested by the owner on 2026-12-09. Starts only after the owner accepts Phase 3 (package 039). Packages 028 and 029 (database tooling) need separate owner approval; without it they move to the backlog and the queue continues at 030.
+Requested by the owner on 2026-12-09. **Authorised on 2026-12-18** after Phase 3 was accepted (revision `29b47db9`) and squash-merged into `main` (`b2cf944c`); see the amendment of that date below. Packages 028 and 029 (database tooling) need separate owner approval; without it they move to the backlog and the queue continues at 030.
 
 Canonical requirements: /docs/docs/roadmap/phase-4.md. Evidence ledger: /docs/docs/roadmap/phase-4-validation.md. Programme order and checkpoint protocol: /next-impl/README.md. This directory is a temporary operational queue; permanent documentation lives under /docs/docs/.
 
@@ -31,7 +31,7 @@ The owner approved the extension management plan (/docs/docs/roadmap/extension-m
 
 ## Invariants
 
-The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritative Rust core, one owner thread per session, typed bounded bridge, native confirmations outside the WebView, sandbox and CSP intact, lazy activation, bounded queues and caches, workspace trust enforced in the host, WebView frontend per ADR 0029 with the egui fallback kept buildable and given shared-core fixes only. Language servers and compiler-backed providers stay authoritative for semantics; every result that is not authoritative is labelled.
+The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritative Rust core, one owner thread per session, typed bounded bridge, native confirmations outside the WebView, sandbox and CSP intact, lazy activation, bounded queues and caches, workspace trust enforced in the host, frontend roles per ADR 0098 (the native workbench is the default desktop IDE and receives the views; the WebView frontend is the browser and cloud foundation, kept buildable and tested against every shared-core and contract change). Language servers and compiler-backed providers stay authoritative for semantics; every result that is not authoritative is labelled.
 
 ## Order
 
@@ -113,3 +113,27 @@ Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#own
 ## Amendment 2026-12-17: verification policy and frontend roles (ADR 0098)
 
 Standing owner decisions ([ADR 0098](/docs/docs/adr/0098-verification-policy-and-frontend-roles.md)). No package in this queue stays open solely because owner-run, manual hardware or physical-machine evidence is unavailable. Such checks (hardware performance, manual accessibility and screen readers, input methods, GPU, scaling, HiDPI and multi-monitor, physical install and launch, manual OS integration, owner-run kit items) are deferred, not waived, to the final Phase 5 production qualification checkpoint (FINAL-000, `next-impl/phase-5-final/000-deferred-owner-hardware-verification.md`); a package lists any such item there and closes on its automated evidence. Automated correctness, security, integration and applicable CI verification remain mandatory and are not weakened. The native frontend is the default desktop IDE; the WebView frontend is the foundation for the future browser and cloud IDE. No public release is authorised.
+
+## Amendment 2026-12-18: owner authorisation and standing requirements
+
+Rowan authorised Phase 4 on 2026-12-18, in the thread "Implement Sorite Phase 4". The brief adds standing requirements that apply to **every** package in this queue and in the DS, EM, AG and AW queues it hosts. Packages whose text predates them are read with them.
+
+**Integration.** Work starts from `main` at the Phase 3 squash merge `b2cf944c`, on a dedicated Phase 4 branch. The Phase 3 development history, acceptance evidence and commit references are preserved (the pull request's head `ec123255` keeps the full history; nothing is rewritten).
+
+**Frontends.** The native workbench is the default desktop IDE and receives every new view. The WebView frontend is the foundation for the browser and cloud IDE: it is kept buildable and tested against every shared-core and contract change, and gains views only where a package says so. The shared Rust core is authoritative. No frontend or rendering framework migration. Where a package names `apps/desktop-web`, React or CodeMirror as the home of a view, read the native workbench.
+
+**Instant interaction and progressive intelligence.**
+- The workbench and the active document become interactive as early as possible. Editing never waits on workspace discovery, indexing, session restoration or language-server start.
+- Inactive documents and optional services are restored progressively. Indexes persist across sessions and valid cached information is reused.
+- Work is prioritised: the active document, then its project, then relevant dependencies. Invalidation and updates are incremental.
+- Intelligence states are explicit: ready, partial, stale and unavailable. Refactorings and semantic results that would be unsafe or misleading on incomplete information are refused or labelled.
+- Queues, caches and concurrency are bounded, with cancellation and backpressure. Background processing cannot starve interactive work.
+- The conditional branded splash stays for genuinely slow starts, with no artificial minimum duration.
+
+**Performance and resource efficiency.** A reproducible Phase 3 baseline is recorded before substantial Phase 4 implementation (P4-001): cold and warm startup, time to first frame, time to editable document, time to semantic readiness, process-tree memory, idle and active CPU, typing and interaction latency, large and polyglot workspaces, language-service resource use, memory reclamation and long-session stability. Relevant changes are measured against it throughout Phase 4. Storage, data structures, scheduling and cache policies are chosen on evidence. Correctness, security and functionality are never traded for a number, and no number is a CI gate.
+
+**Intelligence correctness.** Explicit contracts for semantic authority, provenance, confidence and freshness (P4-002). Compiler-backed facts, provider-derived information, syntactic approximations, textual matches and AI hypotheses stay distinguishable. Predictive debugging, change-impact analysis, architecture intelligence, refactoring, inspections and agentic AI consume the shared intelligence infrastructure where appropriate. Speculative results are never presented as verified.
+
+**Verification.** Vertical slices, canonical architecture docs and ADRs, exact commands and real results, cross-platform matrices, regression tests for confirmed defects, product documentation with real screenshots, workspace trust and extension isolation, the Rono commit identity and Sorite names. Physical-hardware and owner-run checks stay deferred to FINAL-000 (ADR 0098), not waived.
+
+**Boundaries.** Stop at the first mandatory checkpoint or earlier owner decision. Database tooling, executable extension runtimes, remote development and other gated decisions keep their approval requirements. No major architectural change, scope expansion, distribution, signing, release or merge into `main` without the owner.

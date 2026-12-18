@@ -86,4 +86,4 @@ An overwriting rename is refused. Proposals with file operations can only be app
 - History captures whole-file copies at the moments above, not every keystroke.
 - A deleted file's copy is taken just before the delete, from the buffer if open; a file deleted outside the IDE keeps only earlier copies.
 - File operations are not atomic across steps. Explorer operations report the completed part and let you undo it. A proposal's operations roll back on failure where safe. A deletion is never undone from disk; local history keeps a copy when it is on.
-- The egui fallback takes copies (shared core) but has no history panel or new Explorer commands ([ADR 0029](../adr/0029-frontend-roles-after-phase-2-5h.md)).
+- Both frontends take copies through the shared core. The native workbench (the default desktop IDE since 2026-12-17) has its own Local History view (NF-012) and the Explorer commands; see [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md).

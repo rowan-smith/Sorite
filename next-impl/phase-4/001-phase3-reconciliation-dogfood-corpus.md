@@ -89,3 +89,11 @@ docs/docs/roadmap/phase-3-validation.md and limitations.md; all ADRs; crates/*; 
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. The reconciliation refreshes the unified-UI inventory (unified-ui-validation.md) for everything Phase 3 delivered and lists views still off the shell.
+
+## Amendment 2026-12-18: Phase 3 performance baseline and reconciliation (owner authorisation)
+
+The owner's authorisation adds to this package:
+
+- **Integration record.** The Phase 3 squash merge on `main` is the integrated baseline; record its equivalence with the accepted revision and the post-merge CI result in the ledger.
+- **Reconciliation.** Review AGENTS.md, the skills, accepted ADRs, the handoff, this queue and the remaining roadmap; correct outdated documentation and assumptions (frontend roles above all) and carry forward every outstanding requirement, defect and approved deferral.
+- **Phase 3 performance baseline**, reproducible and recorded as raw data before P4-002: cold and warm startup, time to first frame, time to editable document, time to semantic readiness, total process-tree memory, idle and active CPU, typing and interaction latency, large and polyglot workspaces, language-service resource use, memory reclamation and long-session stability. Measured on the native workbench (the default desktop IDE) and the headless core with the existing harnesses (`tools/native-frontend/kit.py`, `tools/perf`, the WebView scripts) and the corpus runner; environment labelled (VM, CI runner or physical machine). Later Phase 4 packages compare against it.

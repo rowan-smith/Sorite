@@ -54,7 +54,7 @@ One sequential order covers all remaining work. Finish each queue before the nex
 |---|---|---|---|
 | 1 | `phase-3/` (removed) | 001–039 with 013A–013E | **accepted 2026-12-18** (revision `29b47db9`); queue directory removed at final approval |
 | 1A | `platform-foundations/` | PF-001 to PF-016 with PF-006A (Phase 3A) | interleaved with Phase 3: see below |
-| 2 | `phase-4/` | P4-001 to P4-043 | Phase 3 accepted; **waits for the owner's separate authorisation**. Start from /docs/docs/roadmap/phase-4-handoff.md |
+| 2 | `phase-4/` | P4-001 to P4-043 | **authorised 2026-12-18** after Phase 3 was squash-merged into `main` (`b2cf944c`). Start from /docs/docs/roadmap/phase-4-handoff.md; owner brief in `phase-4/README.md` (amendment 2026-12-18) |
 | 3 | `phase-4h/` | P4H-001 to P4H-017 | owner accepts Phase 4 (P4-043) |
 | 4 | `phase-5/` | P5-001 to P5-020 | owner accepts Phase 4H (P4H-017) |
 | 5 | `phase-5-final/` | FINAL-001 | owner accepts Phase 5 (P5-020) |
@@ -153,6 +153,6 @@ Do not continue until the owner approves. No critical correctness, security or d
 - EM-006, EM-013, EM-016, EM-018: extension management stages A, B, C and D (see `extension-management/README.md`). EM-006 sits between Phase 3 packages 025 and 026; EM-013 and EM-016 before P4-035.
 - FINAL-001: End of the planned programme. Further work is ticket-driven.
 
-### Parallel track: frontend feasibility (owner request 2026-12-09)
+### Parallel track: frontend feasibility (owner request 2026-12-09; closed)
 
-A bounded experiment on a native workbench and editor runs beside these queues on its own branch; its specification is /docs/docs/roadmap/frontend-feasibility.md. It changes nothing in the product, the default frontend or ADR 0029. Its final decision gate comes before Phase 3 package 035 and before Phase 5. Do not merge experiment code into this branch before a gate decision.
+Historical. The experiment led to ADR 0044 and the native frontend queue; since 2026-12-17 the native workbench is the default desktop IDE ([ADR 0098](/docs/docs/adr/0098-verification-policy-and-frontend-roles.md)). The original note follows. A bounded experiment on a native workbench and editor runs beside these queues on its own branch; its specification is /docs/docs/roadmap/frontend-feasibility.md. It changes nothing in the product, the default frontend or ADR 0029. Its final decision gate comes before Phase 3 package 035 and before Phase 5. Do not merge experiment code into this branch before a gate decision.

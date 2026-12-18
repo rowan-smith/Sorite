@@ -194,6 +194,7 @@ module.exports = {
         'roadmap/phase-3a-validation',
         'roadmap/extension-runtime-evaluation',
         'roadmap/phase-4',
+        'roadmap/phase-4-validation',
         'roadmap/docker-services',
         'roadmap/extension-management',
         'roadmap/extension-management-validation',

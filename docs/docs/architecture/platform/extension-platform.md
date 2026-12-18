@@ -205,7 +205,7 @@ Direction approved with ADR 0055. Permissions attach to a **verified installatio
 
 ## Declarative UI, with a path to custom interfaces
 
-1. **Declarative views (Tier 0 and up).** An extension declares a view and its kind: tree, table, list, form, text or Markdown. Host components render it. Data comes from a capability query and refreshes on an invalidation. Actions are commands. This works in the WebView page, the egui fallback and a native workbench without change, and extension data never reaches a frontend as markup.
+1. **Declarative views (Tier 0 and up).** An extension declares a view and its kind: tree, table, list, form, text or Markdown. Host components render it. Data comes from a capability query and refreshes on an invalidation. Actions are commands. This works in the native workbench and the WebView page without change, and extension data never reaches a frontend as markup.
 2. **Composed views.** Sections, toolbars, filters, badges and progress built from the same components. Added as real extensions need them.
 3. **Isolated custom views (Tier 3).** For interfaces the components cannot express. The extension's content runs in its own isolated surface (a separate WebView or process, never the workbench page), with a message channel only to its own extension logic and a strict content policy. It cannot call the session host. It needs `ui.customView`, shows attribution, and exists only while visible.
 

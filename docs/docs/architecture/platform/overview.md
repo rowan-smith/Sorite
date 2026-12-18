@@ -97,7 +97,7 @@ Proposed decisions are recorded as ADRs [0050](../../adr/0050-platform-contracts
 - Workspace trust, per-root epochs, authorise then re-check ([ADR 0011](../../adr/0011-trust-decisions-and-permission-epochs.md), Existing).
 - Review before apply for every non-typing change ([ADR 0016](../../adr/0016-shared-edit-transactions.md), Existing).
 - Declarative manifests with strict validation; native dynamic libraries rejected ([ADR 0005](../../adr/0005-extension-execution-model.md), [ADR 0042](../../adr/0042-ecosystem-language-crates.md)).
-- Frontend direction: the native workbench of ADR 0044 (Accepted in direction, on the native frontend branch). The WebView workbench remains the production default until the owner approves the switch ([ADR 0029](../../adr/0029-frontend-roles-after-phase-2-5h.md), Accepted, superseded in part).
+- Frontend roles: the native workbench of ADR 0044 is the default desktop IDE since 2026-12-17, and the WebView workbench is the foundation for the future browser and cloud IDE; both consume the same core and contracts ([ADR 0098](../../adr/0098-verification-policy-and-frontend-roles.md), [ADR 0029 amendment](../../adr/0029-frontend-roles-after-phase-2-5h.md#amendment-2026-12-17-native-default)).
 
 ## What this plan does not cover
 

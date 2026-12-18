@@ -35,9 +35,9 @@ Sorite's default frontend is the native workbench (`apps/desktop`, [ADR 0029 ame
 - A single request from the page is limited to 1 MiB (64 MiB for document edits, 4 MiB for terminal input); a larger paste is refused with a message.
 - Screen-reader support is checked at the DOM and platform accessibility tree level (AT-SPI, UI Automation), not with a person using a screen reader.
 
-### egui fallback
+### Native editor compared with the WebView editor {#egui-fallback}
 
-The egui app now edits through the native editor view (NF-003), so it has several carets (Ctrl+Alt+Up/Down), a split view, shaping of complex scripts, right-to-left text, emoji from system fonts and inline IME composition. Its accessibility tree exposes the text: the visible lines and 200 lines either side of the caret. What is still missing next to the WebView:
+The native workbench (`apps/desktop`, formerly the egui fallback and since 2026-12-17 the default desktop IDE) edits through the native editor view (NF-003), so it has several carets (Ctrl+Alt+Up/Down), a split view, shaping of complex scripts, right-to-left text, emoji from system fonts and inline IME composition. Its accessibility tree exposes the text: the visible lines and 200 lines either side of the caret. What is still missing next to the WebView:
 
 - With several carets, the core's typing rules apply at every caret, with the two differences from the WebView editor listed above. Line operations, folding, column selection, bracket matching, snippets and templates, and find highlighting of every match work as in the WebView ([editing guide](../guides/editor.md)).
 - Code lenses are drawn at the end of their line, not above it (JetBrains' *right of the declaration* placement). The WebView draws them above the line.
@@ -142,7 +142,7 @@ Seen in the native app while taking the documentation's screenshots; not yet fix
 
 ## Engineering
 
-- WebView workbench behaviour is covered by Vitest, the in-page self-test and compatibility checks, real-window input checks under Xvfb and IPC fuzzing; the egui fallback by headless `egui_kittest` tests. Rendering is not compared with screenshots.
+- WebView workbench behaviour is covered by Vitest, the in-page self-test and compatibility checks, real-window input checks under Xvfb and IPC fuzzing; the native workbench by headless `egui_kittest` tests and scene snapshots (`apps/desktop/snapshots`). Pixel rendering is not compared with screenshots.
 - Performance numbers come from one cloud VM without a GPU.
 - Freed memory is not returned to the OS by glibc after closing large documents (the host keeps about 60 MiB of freed arena memory after large files; an allocator change is deferred).
 - If the session owner thread fails, the window stays open but the session ends: the page shows an error and unsaved changes are offered back at the next start.
