@@ -93,3 +93,9 @@ Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap
 Source: [Language extensions and engineering inspectors, section 6a](../../docs/docs/roadmap/language-extensions-inspectors.md#6a-owner-decisions-2026-12-16).
 
 - **D-6:** the Regex Inspector tab names its engine, and labels anything approximate.
+
+## Amendment 2026-12-18 (AW-001 findings)
+
+- `TabKey` now has six variants: `Document`, `Artifact`, `Comparison`, `History`, `Preview` (NF-021) and `Documentation` (Phase 3 034). `Contributed` is the seventh, and the existing ones stay first-party.
+- Views: NF-022 kept the static `VIEWS` table for built-in views and adds the presentation registry's declarative views through `views::set_contributed` (a per-window thread-local), merged by `all_views()`. Contributed tab types follow the same pattern; do not add a second registry.
+- Editor groups and tabs are still not restored (`WorkbenchLayout` holds docks, order, bar, options and zen only); P4-010 owns restoration.

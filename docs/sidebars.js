@@ -205,6 +205,7 @@ module.exports = {
         'roadmap/agentic-operation-validation',
         'roadmap/agentic-workbench',
         'roadmap/agentic-workbench-assessment',
+        'roadmap/agentic-workbench-validation',
         'roadmap/language-extensions-inspectors',
         'roadmap/phase-4h',
         'roadmap/phase-5',
