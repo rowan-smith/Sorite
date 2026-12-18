@@ -1709,8 +1709,15 @@ fn the_version_control_tool_window_stages_and_commits() {
     // Committing may run repository code (hooks): it needs trust.
     h.state_mut().ide.set_workspace_trust(true).unwrap();
     h.state_mut().show_view("vcs");
-    wait_until(&mut h, "the changes", |app| {
-        app.ide.vcs_repositories().iter().any(|r| r.changes == 2)
+    // Wait for the status to settle: while a read is running, the
+    // "Refreshing the status" note sits above the list, so its arrival or
+    // departure moves the rows between finding a row and clicking it
+    // (a secondary click then lands beside the row and opens no menu).
+    wait_until(&mut h, "the changes, read and settled", |app| {
+        app.ide
+            .vcs_repositories()
+            .iter()
+            .any(|r| r.changes == 2 && !r.refreshing)
     });
     frames(&mut h, 3);
     h.get_by_label_contains("Changed in working tree (1)");
@@ -1719,7 +1726,9 @@ fn the_version_control_tool_window_stages_and_commits() {
     // A change action from the file's menu.
     h.get(by().label("a.txt, Modified").role(Role::TreeItem))
         .click_secondary();
-    frames(&mut h, 4);
+    frames_until(&mut h, "the file's menu", |h| {
+        h.query_by_label("Stage").is_some()
+    });
     h.get_by_label("Stage").click();
     wait_until(&mut h, "the staged file", |app| {
         app.ide

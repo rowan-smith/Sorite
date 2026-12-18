@@ -39,7 +39,7 @@ Reviewed when Phase 3A was approved. The ticket texts below are kept as written;
 | P1-3 Explorer file operations and dialogs | Delivered | Phase 3 004 (file transactions), native dialogs in the WebView host |
 | P1-4 Grapheme-aware movement | Delivered, *not re-verified* | `ide-text/src/grapheme.rs` |
 | P1-6 TypeScript language server | Queued | Phase 3 015 |
-| P1-7 Real tools on macOS and Windows | Partly delivered | Core real-tool tests in the extended tier; desktop acceptance remains Linux only |
+| P1-7 Real tools on macOS and Windows | Done (2026-12-17) | Core real-tool slices and native desktop workflows on macOS and Windows CI ([MV-3](./phase-3-acceptance.md#mv-3-matrix)) |
 | P1-8 Fonts for CJK and emoji | Open, moved | Native frontend text stack (NF-002, NF-004); not needed by the WebView workbench |
 | P1-9 Open a Cargo workspace member at its root | Open | Unscheduled; fits Phase 3 017 |
 | P1-10 Asynchronous AI host reads and review preview | Open, placed | PF-015 moves run ownership into a core subsystem; PF-009 gives background callers snapshot reads |
@@ -172,8 +172,8 @@ Phase 2 delivered P1-2, P1-5, P2-2, P3-1 and P3-2 on the development branch (see
 
 ### P1-7 Real language tools on macOS and Windows
 
-- **Outcome:** the polyglot acceptance tests (`cargo test -p axiom-desktop acceptance -- --ignored`) run in CI on macOS and Windows runners with the real servers, build tools and adapters.
-- **Status:** the core real-tool tests pass on macOS and Windows in a manual CI job ([hardening task 010](./phase-2-hardening.md#010--real-platform-and-net-sdk-validation)); the desktop acceptance tests still run on Linux only.
+- **Outcome:** the polyglot acceptance tests run in CI on macOS and Windows runners with the real servers, build tools and adapters.
+- **Status:** done on 2026-12-17. The manual CI jobs `Real tools (os, slice, manual)` and `Native workflows (os, manual)` (dispatch input `real_tools_other_os`) run the core suites and the native desktop workflows (`cargo test -p sorite-desktop acceptance_tools -- --ignored`) on macOS and Windows; results and limits are in the [MV-3 matrix](./phase-3-acceptance.md#mv-3-matrix). Earlier: [hardening task 010](./phase-2-hardening.md#010--real-platform-and-net-sdk-validation).
 
 ### P1-8 Fonts for CJK and emoji
 
