@@ -145,6 +145,10 @@ jobs:
         run: rustup toolchain install
       - name: Seeded cases (the lints or the check refuse each way unsafe can hide)
         run: python3 tools/ci/unsafe_lint_cases.py
+      # AG-006 decision: agent debugger access exists only in test builds
+      # until AG-012; no shipped binary may enable ide-core's `testing`.
+      - name: Product builds enable no test-only feature
+        run: python3 tools/ci/release_features.py
 
   rust-linux:
     name: Rust (Linux)

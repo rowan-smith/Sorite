@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use ide_contracts::wire::{CharterBudgets, CharterRequest, OperationClass};
 use ide_core::access::{
     AccessClass, AgentBinding, AuditOutcome, CallContext, Caller, CancelToken, ContractError,
-    Deadline, Privilege, Request, Sensitivity, agent_class_allowed,
+    Deadline, Privilege, Request, Sensitivity, agent_class_allowed, agent_class_allowed_in,
 };
 use ide_core::agent_sessions::{AgentSessionState, OwnedResource, RouteBinding};
 use ide_core::ai_tools::{AgentTools, ToolSession};
@@ -158,10 +158,31 @@ const ALL: &[&str] = &[
     "tests.run",
 ];
 
+/// The AG-006 decision: a product build allows agents no operation class;
+/// a controlled test build allows only the classes of the packages that
+/// have landed (AG-007: launch and breakpoints).
 #[test]
-fn no_operation_class_is_allowed_to_agents_before_the_owner_decides() {
+fn product_builds_allow_agents_no_operation_class() {
     for class in OperationClass::ALL {
-        assert!(!agent_class_allowed(class), "{}", class.id());
+        assert!(!agent_class_allowed_in(class, false), "{}", class.id());
+    }
+    let in_tests: Vec<&str> = OperationClass::ALL
+        .into_iter()
+        .filter(|c| agent_class_allowed_in(*c, true))
+        .map(|c| c.id())
+        .collect();
+    assert_eq!(in_tests, ["debug.launch", "debug.breakpoints"]);
+    const {
+        assert!(
+            ide_core::access::AGENT_TEST_BUILD,
+            "tests run in a test build"
+        )
+    };
+    for class in OperationClass::ALL {
+        assert_eq!(
+            agent_class_allowed(class),
+            agent_class_allowed_in(class, true)
+        );
     }
 }
 
@@ -208,7 +229,7 @@ fn the_charter_rule_decides_layer_by_layer() {
         "stack",
     ));
     assert!(
-        r.contains("may not use debug.observe yet") && r.contains("AG-006"),
+        r.contains("may not use debug.observe in this build") && r.contains("AG-012"),
         "{r}"
     );
     // A debugger read without an operation class is the person's session.

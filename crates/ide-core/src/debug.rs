@@ -24,7 +24,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 pub use crate::breakpoints::BreakpointEntry;
 pub use ide_debug::Resume;
-use ide_debug::{AdapterCommand, LaunchSpec, RequestKind, SessionEvent, Transport};
+use ide_debug::{
+    AdapterCommand, LaunchSpec, RequestKind, SessionEvent, SourceBreakpoint, Transport,
+};
 pub use ide_debug::{
     Breakpoint, BreakpointOptions, Children, ConsoleLine, DataAccess, DataBreakpoint,
     DisassemblyState, DisassemblyView, ExceptionInfo, Frame, FrameHint, FunctionBreakpoint,
@@ -516,19 +518,48 @@ impl Ide {
     /// Save, mark, and send `path`'s breakpoints (or the function
     /// breakpoints, for `None`) to every live session.
     fn breakpoints_changed(&mut self, path: Option<&Path>) -> Result<(), String> {
-        self.mark(Invalidation::Debug);
         self.breakpoints.save();
-        let specs = path.map(|p| self.breakpoints.source(p));
-        let functions = self.breakpoints.functions.clone();
+        self.send_breakpoints(path, None)
+    }
+
+    /// Send the breakpoints of `path` (or the function breakpoints, for
+    /// `None`) to every live session, each getting what its holder sees
+    /// ([`Ide::held_breakpoints`]); only sessions `holder` answers for,
+    /// when given. Nothing is saved.
+    pub(crate) fn send_breakpoints(
+        &mut self,
+        path: Option<&Path>,
+        only: Option<Holder>,
+    ) -> Result<(), String> {
+        self.mark(Invalidation::Debug);
+        type View = (Option<Vec<SourceBreakpoint>>, Vec<FunctionBreakpoint>);
+        let views: Vec<(u64, View)> = self
+            .debug
+            .sessions
+            .iter()
+            .filter(|a| a.session.state().is_live() && only.is_none_or(|h| h == a.holder))
+            .map(|a| (a.id, a.holder))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|(id, h)| {
+                let held = self.session_breakpoints(h, id);
+                let specs = path.map(|p| held.sources.get(p).cloned().unwrap_or_default());
+                (id, (specs, held.functions))
+            })
+            .collect();
         let mut first_error = None;
         for active in &mut self.debug.sessions {
             if !active.session.state().is_live() {
                 continue;
             }
-            let sent = match (path, &specs) {
+            let Some((_, (specs, functions))) = views.iter().find(|(id, _)| *id == active.id)
+            else {
+                continue;
+            };
+            let sent = match (path, specs) {
                 (Some(path), Some(specs)) => active.session.set_source_breakpoints(path, specs),
                 _ if active.session.capabilities().function_breakpoints => {
-                    active.session.set_function_breakpoints(&functions)
+                    active.session.set_function_breakpoints(functions)
                 }
                 _ => Ok(()),
             };
@@ -768,15 +799,12 @@ impl Ide {
             }
             _ => None,
         };
-        let breakpoints = ide_debug::InitialBreakpoints {
-            sources: self.breakpoints.sources(),
-            functions: self.breakpoints.functions.clone(),
-            exception_filters: self
-                .breakpoints
-                .exception_filters
-                .get(&plan.adapter_id)
-                .cloned(),
-        };
+        let mut breakpoints = self.held_breakpoints(holder);
+        breakpoints.exception_filters = self
+            .breakpoints
+            .exception_filters
+            .get(&plan.adapter_id)
+            .cloned();
         let waker = Arc::clone(&self.waker);
         let session = DebugSession::start(
             &spec,
@@ -1138,6 +1166,7 @@ impl Ide {
                 args,
                 ..Default::default()
             },
+            Holder::Person,
         )
     }
 
@@ -1148,6 +1177,7 @@ impl Ide {
         project: &str,
         program: &Path,
         options: LaunchOptions,
+        holder: Holder,
     ) -> Result<u64, String> {
         let secrets = options.secret_values.clone();
         let mut plan = self.debug_launch_plan_for_program_with(project, program, options)?;
@@ -1158,7 +1188,7 @@ impl Ide {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        self.start_debugging_masked(plan, &label, secrets, Some(project), Holder::Person)
+        self.start_debugging_masked(plan, &label, secrets, Some(project), holder)
     }
 
     /// Debug an executable a task run reported building.
@@ -1548,6 +1578,29 @@ impl Ide {
             self.mark(Invalidation::Debug);
         }
         moved
+    }
+
+    /// Where the debuggers of `holder`'s sessions put the breakpoint asked
+    /// for at `path` line `line`, when an adapter moved it.
+    pub(crate) fn debug_breakpoint_moved(
+        &self,
+        holder: Holder,
+        path: &Path,
+        line: u32,
+    ) -> Option<u32> {
+        self.debug
+            .sessions
+            .iter()
+            .filter(|a| a.holder == holder)
+            .find_map(|a| {
+                a.session
+                    .breakpoints()
+                    .get(path)?
+                    .iter()
+                    .find(|s| s.line == line)?
+                    .actual_line
+                    .filter(|actual| *actual != line)
+            })
     }
 
     /// Live sessions `holder` answers for (children included).
@@ -1941,6 +1994,9 @@ impl Ide {
         let holder = active.holder;
         self.mark(Invalidation::Debug);
         self.debug.make_room()?;
+        // An agent session's child counts against its one live debug
+        // session (D4): refused, not queued.
+        self.agent_child_session(holder)?;
         let id = self.debug.next_id;
         self.debug.next_id += 1;
         let spec = LaunchSpec {
@@ -1958,12 +2014,10 @@ impl Ide {
             transport: Transport::Connect { port },
             holder,
         };
-        let breakpoints = ide_debug::InitialBreakpoints {
-            sources: self.breakpoints.sources(),
-            functions: self.breakpoints.functions.clone(),
-            exception_filters: self.breakpoints.exception_filters.get(&adapter_id).cloned(),
-        };
-        let mut session = DebugSession::start(
+        let mut breakpoints = self.held_breakpoints(holder);
+        breakpoints.exception_filters =
+            self.breakpoints.exception_filters.get(&adapter_id).cloned();
+        let session = DebugSession::start(
             &spec,
             Owner {
                 workspace: authorization.root.clone(),
@@ -1975,7 +2029,14 @@ impl Ide {
             Some(Arc::clone(&self.waker)),
             &breakpoints,
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string());
+        let mut session = match session {
+            Ok(session) => session,
+            Err(e) => {
+                self.agent_child_failed(holder);
+                return Err(e);
+            }
+        };
         if let Some(parent) = self.debug.sessions.iter().find(|a| a.id == parent) {
             session.inherit_masks(&parent.session);
         }
@@ -1996,6 +2057,7 @@ impl Ide {
             held: None,
             holder,
         });
+        self.agent_child_started(holder, id);
         Ok(id)
     }
 }

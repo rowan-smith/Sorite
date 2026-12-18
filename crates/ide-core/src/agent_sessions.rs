@@ -101,6 +101,10 @@ pub struct CharterDraft {
     pub purpose: String,
     /// Record runtime values in the audit (off unless the person opts in).
     pub record_values: bool,
+    /// Send the person's conditional breakpoints, expression hit
+    /// conditions and logpoints to the session's debug sessions too (off
+    /// unless the person opts in; amendment 1).
+    pub include_conditional_breakpoints: bool,
     /// What the request named that does not exist here (shown as such).
     pub unknown: Vec<String>,
 }
@@ -122,6 +126,7 @@ pub struct Charter {
     budgets: CharterBudgets,
     purpose: String,
     record_values: bool,
+    include_conditional_breakpoints: bool,
     fingerprint: u64,
 }
 
@@ -137,6 +142,7 @@ impl Charter {
             budgets: draft.budgets.clamped(),
             purpose: draft.purpose,
             record_values: draft.record_values,
+            include_conditional_breakpoints: draft.include_conditional_breakpoints,
             fingerprint: 0,
         };
         charter.fingerprint = charter.compute_fingerprint();
@@ -154,6 +160,7 @@ impl Charter {
         format!("{:?}", self.budgets).hash(&mut h);
         self.purpose.hash(&mut h);
         self.record_values.hash(&mut h);
+        self.include_conditional_breakpoints.hash(&mut h);
         h.finish()
     }
 
@@ -183,6 +190,11 @@ impl Charter {
     }
     pub fn records_values(&self) -> bool {
         self.record_values
+    }
+    /// Whether the person's conditional breakpoints and logpoints reach
+    /// the session's debug sessions.
+    pub fn includes_conditional_breakpoints(&self) -> bool {
+        self.include_conditional_breakpoints
     }
     pub fn fingerprint(&self) -> u64 {
         self.fingerprint
@@ -330,7 +342,8 @@ pub enum AgentRefusal {
     /// does not own.
     NotOwned,
     /// The class is in the charter, but the access policy does not let
-    /// agents use it (every debugger class until the AG-006 decision).
+    /// agents use it in this build (every class in product builds until
+    /// AG-012; see `access::agent_class_allowed_in`).
     Policy(OperationClass),
     /// The call was cancelled before it was admitted.
     Cancelled,
@@ -365,7 +378,7 @@ impl std::fmt::Display for AgentRefusal {
             }
             AgentRefusal::Policy(class) => write!(
                 f,
-                "agents may not use {} yet; the owner decides at checkpoint AG-006",
+                "agents may not use {} in this build; agent debugging needs the owner's acceptance at checkpoint AG-012",
                 class.id()
             ),
             AgentRefusal::Cancelled => f.write_str("the call was cancelled"),
@@ -510,6 +523,8 @@ struct AgentSession {
     cleanup: Option<Cleanup>,
     /// The sealed cleanup report, once Closed.
     report: Vec<String>,
+    /// The session's own temporary breakpoints (AG-007).
+    breakpoints: crate::agent_debug::BreakpointLayer,
 }
 
 /// A session as frontends and tests read it.
@@ -549,6 +564,9 @@ pub(crate) struct AgentSessions {
     pub(crate) audit_problems: Vec<String>,
     /// The run configuration revision last compared with the charters.
     seen_config_revision: u64,
+    /// Agent breakpoints kept in debug sessions handed to the person by a
+    /// takeover (until those sessions end).
+    pub(crate) kept: Vec<crate::agent_debug::KeptBreakpoints>,
 }
 
 fn unix_ms() -> u64 {
@@ -572,6 +590,7 @@ impl AgentSessions {
             audit_aggregate_limit: AUDIT_AGGREGATE_BYTES,
             audit_problems: Vec::new(),
             seen_config_revision: 0,
+            kept: Vec::new(),
         }
     }
 
@@ -587,6 +606,26 @@ impl AgentSessions {
 
     fn get(&mut self, id: AgentSessionId) -> Option<&mut AgentSession> {
         self.sessions.iter_mut().find(|s| s.id == id)
+    }
+
+    /// A live session's charter.
+    pub(crate) fn charter_of(&self, id: AgentSessionId) -> Option<&Charter> {
+        self.live().find(|s| s.id == id).map(|s| &s.charter)
+    }
+
+    /// A live session's breakpoint layer.
+    pub(crate) fn layer(&self, id: AgentSessionId) -> Option<&crate::agent_debug::BreakpointLayer> {
+        self.live().find(|s| s.id == id).map(|s| &s.breakpoints)
+    }
+
+    pub(crate) fn layer_mut(
+        &mut self,
+        id: AgentSessionId,
+    ) -> Option<&mut crate::agent_debug::BreakpointLayer> {
+        self.sessions
+            .iter_mut()
+            .find(|s| s.id == id && !s.state.is_closed())
+            .map(|s| &mut s.breakpoints)
     }
 
     pub(crate) fn view(&self, id: AgentSessionId, now: Instant) -> Option<AgentSessionView> {
@@ -641,6 +680,7 @@ impl AgentSessions {
             late: Vec::new(),
             cleanup: None,
             report: Vec::new(),
+            breakpoints: Default::default(),
         };
         let fingerprint = session.charter.fingerprint;
         session.transition(&Transition::Approve);
@@ -1541,7 +1581,7 @@ impl Ide {
 
     /// Run `step` on the agent session subsystem with its context; `None`
     /// when no session was ever approved.
-    fn with_agent_sessions<R>(
+    pub(crate) fn with_agent_sessions<R>(
         &mut self,
         step: impl FnOnce(&mut AgentSessions, &mut Cx<'_>) -> R,
     ) -> Option<R> {
@@ -1613,6 +1653,7 @@ impl Ide {
             budgets: request.budgets.unwrap_or_default().clamped(),
             purpose: request.purpose.chars().take(MAX_CHARTER_PURPOSE).collect(),
             record_values: false,
+            include_conditional_breakpoints: false,
             unknown,
         })
     }
@@ -1723,6 +1764,7 @@ impl Ide {
             .map_or_else(Vec::new, |a| a.ledger_of(id));
         let mut lines = Vec::new();
         let mut handed = Vec::new();
+        let mut breakpoints = Vec::new();
         for resource in ledger {
             let line = match &resource {
                 OwnedResource::DebugSession(d) => {
@@ -1742,10 +1784,8 @@ impl Ide {
                     if let Some(a) = self.agent_sessions.as_mut() {
                         a.release(id, Acquire::Breakpoint);
                     }
-                    format!(
-                        "breakpoint {b}: kept for you, labelled from agent session {}",
-                        id.0
-                    )
+                    breakpoints.push(*b);
+                    continue;
                 }
                 OwnedResource::TestRun(t) => format!("test run {t}: handed to you"),
                 OwnedResource::Capture(c) => format!("capture {c}: handed to you"),
@@ -1766,6 +1806,15 @@ impl Ide {
             for moved in self.debug_transfer_to_person(d, holder) {
                 lines.push(format!("debug session {moved}: handed to you"));
                 handed.push(moved);
+            }
+        }
+        // The agent's breakpoints stay in the handed sessions, labelled
+        // as from this session, so the program does not change under the
+        // person's hands; never saved.
+        lines.extend(self.agent_breakpoints_handed(id, &handed));
+        if let Some(a) = self.agent_sessions.as_mut() {
+            for b in breakpoints {
+                a.disown(id, &OwnedResource::Breakpoint(b));
             }
         }
         self.with_agent_sessions(|a, cx| {
@@ -1843,6 +1892,7 @@ impl Ide {
             })
             .collect();
         let draining = agents.draining();
+        self.agent_prune_kept_breakpoints();
         if !ended.is_empty() {
             self.with_agent_sessions(|a, cx| {
                 for (id, d) in ended {
@@ -1890,6 +1940,12 @@ impl Ide {
                 lines.push(format!("breakpoint {b}: removed"));
                 gone.push(r.clone());
             }
+        }
+        if gone
+            .iter()
+            .any(|r| matches!(r, OwnedResource::Breakpoint(_)))
+        {
+            self.agent_clear_breakpoint_layer(id);
         }
         // 3. Debug sessions, children with their parents, only while the
         // agent session still holds them.
@@ -2429,6 +2485,7 @@ mod tests {
             budgets: CharterBudgets::default(),
             purpose: String::new(),
             record_values: false,
+            include_conditional_breakpoints: false,
             unknown: Vec::new(),
         };
         let mut s = AgentSession {
@@ -2447,6 +2504,7 @@ mod tests {
             late: Vec::new(),
             cleanup: None,
             report: Vec::new(),
+            breakpoints: Default::default(),
         };
         // Ten in a minute are tolerated; the eleventh floods.
         for i in 0..MAX_REFUSALS_PER_MINUTE {

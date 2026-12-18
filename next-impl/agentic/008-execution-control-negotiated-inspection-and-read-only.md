@@ -28,6 +28,7 @@ Plan: /docs/docs/roadmap/agentic-operation.md. Specification: /docs/docs/archite
 - Verified adapter inspection policy: per adapter and version range, the inspection requests and options verified by a named test not to evaluate getters or call functions; unknown adapters, versions and requests refused; unrelated DAP capabilities never treated as guarantees; values needing code are returned unexpanded with requires_function_evaluation (amendment 4).
 - debug.observe.user: reads of a person's session only with explicit permission scoped to that session; never control (D7).
 - debug.disassembly read-only; no instruction stepping.
+- Carried from AG-007: capability entries for `debug.launch`, `debug.setBreakpoint` and `debug.removeBreakpoint` beside this package's operations, registered by the AI host only while an agent session exists, and the run's tool view refreshed on charter approval; the agent's stop reports carry `Ide::agent_stop_cause` (`user_breakpoint`).
 - Closed allow-list of DAP requests for the agent path; no evaluate, setVariable, setExpression, writeMemory, readMemory, goto, restartFrame, custom requests.
 
 ## Architectural and integration requirements

@@ -219,6 +219,8 @@ Agent breakpoints are a **separate layer** in the debugger subsystem, never in `
 - Agent breakpoints are drawn distinctly in the gutter (a role and an icon from the shared tokens, with an accessible name naming the agent session), and listed in the Breakpoints view under their own group, so the person can always see and remove them.
 - The person can remove or disable an agent breakpoint at any time; the agent sees `removed_by_user` and cannot re-add it in that session, at the same location or an equivalent one: the same resolved position after path normalisation and the adapter's line adjustment, or the same function by qualified name (owner decision D5).
 
+Implemented in AG-007 for test builds only until AG-012; evidence and limits: [AG-007 ledger](../../roadmap/agentic-operation-validation.md#ag-007).
+
 ### 6.4 Execution control
 
 Continue, pause, step over, step into and step out on an agent-owned session, addressed by thread. Each is admitted only if:

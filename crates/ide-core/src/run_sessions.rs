@@ -139,6 +139,8 @@ pub struct ComponentRun {
     launched: bool,
     /// The resolved configuration (platform applied).
     config: RunConfiguration,
+    /// Who its debug session answers to (the session's holder).
+    holder: ide_process::Holder,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,6 +152,8 @@ pub struct RunSession {
     pub components: Vec<ComponentRun>,
     /// Asked to stop.
     pub stopping: bool,
+    /// Who it answers to: the person, or an agent session (AG-007).
+    pub holder: ide_process::Holder,
     /// Its notification with the plan's steps, for a session of more than
     /// one step (ADR 0080 decision 6).
     notice: Option<crate::notifications::NotificationId>,
@@ -246,12 +250,12 @@ fn ready_rule(ready: &Readiness) -> String {
 
 /// One component as planned: the configuration (platform applied), what
 /// it waits for, when it is ready and whether it is debugged.
-struct Planned {
-    config: RunConfiguration,
+pub(crate) struct Planned {
+    pub(crate) config: RunConfiguration,
     after: Vec<String>,
     ready: Readiness,
     ready_within: Option<Duration>,
-    debugger: bool,
+    pub(crate) debugger: bool,
 }
 
 impl Ide {
@@ -367,6 +371,17 @@ impl Ide {
         id: &str,
         mode: RunMode,
     ) -> Result<RunSessionId, String> {
+        self.start_run_configuration_held(id, mode, ide_process::Holder::Person)
+    }
+
+    /// [`Ide::start_run_configuration`] for `holder`. An agent session's
+    /// run is never the person's last run (Rerun Last does not repeat it).
+    pub(crate) fn start_run_configuration_held(
+        &mut self,
+        id: &str,
+        mode: RunMode,
+        holder: ide_process::Holder,
+    ) -> Result<RunSessionId, String> {
         let components = self.plan_components(id, mode)?;
         // Nothing starts when a debugger cannot take what a configuration
         // sets (the preview lists the same reasons).
@@ -398,9 +413,11 @@ impl Ide {
                     reached: 0,
                     launched: false,
                     config: p.config,
+                    holder,
                 })
                 .collect(),
             stopping: false,
+            holder,
             notice: None,
         };
         // Refuse everything the first step would refuse, before starting.
@@ -442,7 +459,9 @@ impl Ide {
         }
         self.session_notice(&mut session);
         self.run_configs.sessions.push(session);
-        self.run_configs.last = Some((id.to_owned(), mode));
+        if holder == ide_process::Holder::Person {
+            self.run_configs.last = Some((id.to_owned(), mode));
+        }
         self.mark(Invalidation::RunConfigurations);
         Ok(session_id)
     }
@@ -555,7 +574,7 @@ impl Ide {
     /// The components to start for `id` in `mode`, in start order, each
     /// with what it waits for, its readiness and whether it is debugged.
     #[allow(clippy::type_complexity)]
-    fn plan_components(&self, id: &str, mode: RunMode) -> Result<Vec<Planned>, String> {
+    pub(crate) fn plan_components(&self, id: &str, mode: RunMode) -> Result<Vec<Planned>, String> {
         let entry = self
             .run_configuration(id)
             .ok_or_else(|| format!("no configuration `{id}`"))?;
@@ -941,7 +960,7 @@ impl Ide {
                     let project = project.ok_or("debugging a program needs its project")?;
                     let path = folder.join(program);
                     let options = self.debug_options(&c.config, &folder)?;
-                    c.debug = Some(self.debug_program_options(&project, &path, options)?);
+                    c.debug = Some(self.debug_program_options(&project, &path, options, c.holder)?);
                 }
                 (_, None, _) => {
                     // Build the project, then debug the target it built.

@@ -21,8 +21,9 @@ Evidence for the [agentic operation queue](./agentic-operation.md) (`/next-impl/
 | AG-004 | Access integration: charter rule and agent operation descriptors | Done ([below](#ag-004)) |
 | AG-005 | Interruption, takeover, revocation and cleanup engine | Done ([below](#ag-005)) |
 | AG-006 | Checkpoint A: owner review and access policy (STOP) | Accepted 2026-12-18 ([below](#ag-006)) |
-| AG-007 | Launch approved configurations and agent breakpoints | Next |
-| AG-008 to AG-019 | Stage B, Stage C and the final checkpoint | Not started; placement in [the plan](./agentic-operation.md#placement-in-the-programme) |
+| AG-007 | Launch approved configurations and agent breakpoints | Done ([below](#ag-007)) |
+| AG-008 | Execution control, negotiated inspection and read-only observation | Next |
+| AG-009 to AG-019 | Stage B, Stage C and the final checkpoint | Not started; placement in [the plan](./agentic-operation.md#placement-in-the-programme) |
 
 ## AG-001: Reconcile the baseline {#ag-001}
 
@@ -546,3 +547,60 @@ Rowan accepted [ADR 0076](../adr/0076-bounded-agent-sessions.md) and [ADR 0077](
 - The guarantees with AI turned off stay intact.
 
 The two questions on the card that the answer did not address keep their recommended defaults: tasks stay out of agent sessions (no `tasks.run` class) until AG-013 asks again, and P4-030 to P4-032 stay in the queue for the P4-006 checkpoint. The access policy itself does not change here: no agent operation class is allowed in product builds; AG-007 and AG-008 add the classes they need for test builds only.
+
+## AG-007: Agent launches and agent breakpoints {#ag-007}
+
+An agent in a session can now debug a run configuration its charter names and keep its own temporary breakpoints, **in test builds only**. Product builds still allow agents no operation class: `access::AGENT_TEST_BUILD` is `cfg!(any(test, feature = "testing"))`, a compile-time constant that no setting or environment variable reaches, and a new CI step checks that no shipped binary turns `ide-core/testing` on.
+
+### What changed
+
+| Area | Change |
+|---|---|
+| Access policy | `agent_class_allowed_in(class, test_build)`: `debug.launch` and `debug.breakpoints` only when `test_build`; every class stays denied in product builds. The refusal names AG-012. An admitted `DebuggerControl` request with its agent operation skips the generic agent caller rule; the charter rule decides |
+| Launch | `Ide::agent_debug_launch(cx, configuration)`: the configuration and every component must be in the charter at their approved effective fingerprint; folders trusted; components are programs under a debugger only (no build step, no steps before, no task, no attach). The agent names nothing else. Runs through the person's run path (`start_run_configuration_held`) with `Holder::AgentSession`, never takes focus, and the session owns the debug session |
+| One live agent debug session (D4) | The aggregate `DebugSessions` limit of 1 covers children: a child an adapter asks for under an agent-held session is admitted through the same budget, so while the parent is live it is refused and the adapter told so |
+| Breakpoint layer | `ide_core::agent_debug` (part of the agent session subsystem): per session, never saved. Source lines in an open folder and function names; an optional plain hit count (1 to 1,000,000). Refused: conditions, expression hit counts, logpoints, line 0, files outside every folder, places where the person has a breakpoint, duplicates, places the person removed. Budget 16 by default |
+| What a session is sent | The person's sessions: the person's breakpoints only. Agent-held sessions: the person's plain breakpoints, plus the session's enabled layer; the person's conditional breakpoints, expression hit counts and logpoints are withheld (`agent_withheld_breakpoints` tells the agent which) unless the charter includes them (`include_conditional_breakpoints`, part of the charter fingerprint). Sets are computed per debug session (`send_breakpoints`), so a change resends only to the sessions it concerns and never saves |
+| Person's control | `remove_agent_breakpoint` remembers the place (normalised path and, where the adapter moved it, the line it moved to; function by trimmed name; up to 256 places) and the agent cannot set it again in that session (D5). `set_agent_breakpoint_enabled` disables one; the agent cannot enable it |
+| Stop cause | `agent_stop_cause(session, path, line)`: the session's own breakpoint, the person's (`user_breakpoint`), or other. AG-008 puts it into the agent's stop reports |
+| Takeover | The layer's breakpoints stay in the debug sessions handed to the person, labelled "from agent session N" (`kept_agent_breakpoints`), until those sessions end; never saved. The person removes one, or keeps it as their own (`release_kept_agent_breakpoint(.., as_mine)`, saved as a plain breakpoint with its hit count). With no live session handed over they are removed and reported so |
+| Cleanup | Step 2 now empties the layer and resends to the session's debug sessions before they are stopped |
+| Release check | `tools/ci/release_features.py` (Unsafe boundary job): `cargo metadata` feature resolution for `sorite-desktop`, `sorite-preview-host` and `sorite-desktop-web` must not enable `ide-core/testing` |
+
+### Tests
+
+New, `crates/ide-core/tests/agent_debug.rs` (11, fast tier, fake provider and fake debug adapter):
+
+| Test | What it proves |
+|---|---|
+| `an_agent_launches_only_a_chartered_unchanged_configuration_held_by_its_session` | Unchartered configuration refused; launch held by the session, in its ledger, no focus; a second launch refused by the one-session limit; an edited configuration refused as changed |
+| `an_untrusted_folder_or_ai_switched_off_refuses_every_agent_debug_operation` | Launch and breakpoints refused after trust is revoked or AI is switched off; nothing starts |
+| `agent_breakpoints_refuse_code_in_the_debuggee_and_the_persons_places` | Condition, expression and zero hit counts, logpoint, line 0, the person's plain and conditional lines, a file outside the folders, a duplicate; a plain hit count accepted |
+| `the_breakpoint_budget_holds_and_an_agents_own_removal_frees_it` | Budget 1 holds; the agent's own removal frees it and does not stick |
+| `the_layer_reaches_only_the_agents_session_and_the_persons_breakpoints_stay_byte_identical` | With the person's session running: the agent's session stops at 3 (its own), 4 (the person's plain) and 5 (its function breakpoint), never at the withheld conditional 2; the person's session stops only at its own; stop causes; the person's breakpoints and `breakpoints.toml` byte-identical |
+| `a_breakpoint_the_person_removed_cannot_come_back_even_by_another_path` | Disabled breakpoints stop nothing; after the person removes one, the same place is refused, also through a symbolic link (Unix) |
+| `a_child_session_counts_against_the_one_live_agent_debug_session` | `--server --child`: the child is refused, one session in the ledger |
+| `takeover_keeps_the_agents_breakpoints_labelled_in_the_handed_sessions_and_never_saves_them` | Kept and labelled; removing one changes the run; the kept one still stops it; nothing saved; the kept set goes when the session ends |
+| `a_kept_breakpoint_the_person_keeps_becomes_their_own_and_is_saved` | Conversion to the person's own breakpoint, with its hit count |
+| `takeover_with_no_live_debug_session_removes_the_agents_breakpoints` | Removed and reported; the person's store empty |
+| `ending_the_session_removes_its_breakpoints_and_stops_only_its_own_debug_session` | Cleanup: layer empty, agent session stopped, the person's paused session untouched and still stops only at its own; `breakpoints.toml` unchanged |
+
+Changed: `agent_access::product_builds_allow_agents_no_operation_class` (every class false for product builds, exactly launch and breakpoints for test builds), and the policy refusal message.
+
+### Checks
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check` | Clean |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Clean |
+| `cargo test -p ide-core --features testing --no-fail-fast` (line tables only, as CI) | 860 passed, 0 failed |
+| `python3 tools/ci/release_features.py`; `python3 -m unittest discover -p 'test_*.py'` in `tools/ci` | "release features: ok (3 products)"; 89 passed |
+| `python3 tools/ci/selection.py check-tiers` | Passed |
+
+### Limits
+
+- Agent operations are typed core methods. Their capability entries (JSON Schemas, registered by the AI host only while an agent session exists) arrive with execution control in AG-008, where the run's tool view is refreshed on charter approval; no model can call them before then.
+- Native rendering (agent breakpoints in the gutter and the Breakpoints view, the charter dialog's "include conditional breakpoints" choice, the kept label) is AG-010's.
+- A child that a handed-over session starts after the takeover gets the person's breakpoints only, not the kept ones.
+- Launch covers debugger components that name their program. A component that builds first is refused until tasks are allowed in agent sessions (AG-013).
+- No user documentation page: agentic debugging is not in product builds until AG-012. The guide and screenshots come with the native views (AG-010) and the AG-012 acceptance.

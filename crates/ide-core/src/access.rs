@@ -196,16 +196,30 @@ pub enum AuditOutcome {
     Cancelled,
 }
 
-/// Whether agents may use an operation class at all (ADR 0077). No class
-/// is allowed until the owner's access-policy decision at checkpoint
-/// AG-006; the charter, ownership, generation and budgets are still
-/// checked first, so a refusal says which of them failed.
+/// Whether this build is a controlled test build: one compiled for tests
+/// or with the `testing` feature, which no product build enables (checked
+/// by `tools/ci/release_features.py`). A compile-time fact: no setting,
+/// file or environment variable changes it.
+pub const AGENT_TEST_BUILD: bool = cfg!(any(test, feature = "testing"));
+
+/// Whether agents may use an operation class at all (ADR 0077), in this
+/// build. The charter, ownership, generation and budgets are still checked
+/// first, so a refusal says which of them failed.
 pub const fn agent_class_allowed(class: OperationClass) -> bool {
+    agent_class_allowed_in(class, AGENT_TEST_BUILD)
+}
+
+/// The access policy for agent operation classes (owner decision at AG-006,
+/// 2026-12-18): agent debugger access exists only in controlled test builds
+/// until AG-011 validation and the owner's acceptance at AG-012, and a
+/// class is allowed there only once the package that implements it has
+/// landed. A product build (`test_build` false) allows no class.
+pub const fn agent_class_allowed_in(class: OperationClass, test_build: bool) -> bool {
     match class {
+        // AG-007: approved launches and the session's own breakpoints.
+        OperationClass::DebugLaunch | OperationClass::DebugBreakpoints => test_build,
         OperationClass::DebugObserve
         | OperationClass::DebugObserveUser
-        | OperationClass::DebugLaunch
-        | OperationClass::DebugBreakpoints
         | OperationClass::DebugExecution
         | OperationClass::DebugDisassembly
         | OperationClass::DebugTerminate
@@ -585,7 +599,16 @@ impl Access<'_> {
         // The caller axis, over the whole chain: delegation only narrows.
         let mut sharing = false;
         let mut needs_confirmation = confirm.is_some();
+        // An agent operation the session axis admitted (charter, ownership,
+        // generation, budgets and the class policy) is the debugger
+        // control it names, for the agent caller only.
+        let admitted = matches!(gate, AgentGate::InSession(_))
+            && request.operation.is_some()
+            && request.class == AccessClass::Privileged(Privilege::DebuggerControl);
         for caller in cx.chain() {
+            if admitted && matches!(caller, Caller::Agent { .. }) {
+                continue;
+            }
             match caller_rule(caller, request.class, self.extensions) {
                 Rule::Allow => {}
                 Rule::AllowSharing => sharing = true,

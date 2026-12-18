@@ -18,7 +18,6 @@ Plan: /docs/docs/roadmap/agentic-operation.md. Specification: /docs/docs/archite
 Stage A — sessions and safety infrastructure (no agent debugger access)
 
 Stage B — agentic debugging
-- 007 Launch approved configurations and agent breakpoints
 - 008 Execution control, negotiated inspection and read-only disassembly
 - 009 Evidence model, prediction comparison, diagnosis and verification
 - 010 Native agent session views
