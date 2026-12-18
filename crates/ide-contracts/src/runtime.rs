@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
-use crate::wire::{CallerRecord, ExtensionId, TimeBudget};
+use crate::wire::{AgentSessionId, CallerRecord, ExtensionId, TimeBudget};
 
 type Hook = Box<dyn FnOnce() + Send>;
 
@@ -240,6 +240,17 @@ pub struct CallContext {
     delegates: Vec<Caller>,
     cancel: CancelToken,
     deadline: Deadline,
+    agent: Option<AgentBinding>,
+}
+
+/// The agent session a call is made in, and the session generation it was
+/// issued under (ADR 0076). Set by the AI host from its own run records
+/// when it builds the context; never read from request data or model
+/// output. Kept through every delegation, so nested calls carry it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AgentBinding {
+    pub session: AgentSessionId,
+    pub generation: u64,
 }
 
 /// Longest delegation chain; deeper nesting is refused by the host.
@@ -253,7 +264,20 @@ impl CallContext {
             delegates: Vec::new(),
             cancel,
             deadline,
+            agent: None,
         }
+    }
+
+    /// For the AI host at its entry boundary: this call is made in an
+    /// agent session, at `binding.generation`.
+    pub fn in_agent_session(mut self, binding: AgentBinding) -> Self {
+        self.agent = Some(binding);
+        self
+    }
+
+    /// The agent session the call is made in, if any.
+    pub fn agent_session(&self) -> Option<AgentBinding> {
+        self.agent
     }
 
     pub fn origin(&self) -> &Caller {
@@ -292,6 +316,7 @@ impl CallContext {
             delegates,
             cancel: self.cancel.child(),
             deadline: self.deadline.min(deadline),
+            agent: self.agent,
         })
     }
 }

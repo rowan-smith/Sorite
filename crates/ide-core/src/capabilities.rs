@@ -766,6 +766,9 @@ impl Ide {
             .sessions
             .remove(&key)
             .unwrap_or_else(|| AgentTools::for_caller(cx.clone()));
+        // Every call is checked as its own context (an agent session and
+        // its generation can differ from the call that made this entry).
+        tools.set_caller(cx.clone());
         let started = {
             let mut session = ToolSession {
                 ide: self,

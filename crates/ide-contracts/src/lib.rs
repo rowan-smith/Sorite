@@ -65,5 +65,5 @@ pub mod decorations;
 pub mod runtime;
 pub mod wire;
 
-pub use runtime::{CallContext, Caller, CancelToken, Deadline, InstallId};
+pub use runtime::{AgentBinding, CallContext, Caller, CancelToken, Deadline, InstallId};
 pub use wire::*;

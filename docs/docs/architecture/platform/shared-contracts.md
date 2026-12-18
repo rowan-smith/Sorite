@@ -166,6 +166,16 @@ Accepted with ADR 0053.
 - **Classification**: every command and AI tool with its class is a reviewed table, `crates/ide-core/tests/fixtures/access-classes.txt`; a test fails when one is added or changes class.
 - Routed through the check: command execution, AI tool calls, the agent's task runs, proposals applied by the user, version-control operations, task and debug launches, AI content sharing (`authorize_in`), schema downloads. Provider and model grants for AI requests stay in `ide-ai` and are checked before dispatch, as before.
 
+### As built (AG-004): agent sessions
+
+A call made in an [agent session](./agentic-operation.md) carries an `AgentBinding` (session id and generation) on its `CallContext`, set by the AI host and kept through every delegation. The check then applies the charter rule before the caller and root axes: the session must exist, belong to the agent caller's run, be at that generation, be active (or paused keeping reads, for reads), not expired, on the charter's provider and model, with the class in the charter, the target owned where the class acts on or reads an agent-owned session, budget left, and every chartered folder still open at its approved epoch. Then the policy: `access::agent_class_allowed` denies every operation class until the owner's AG-006 decision. Reads and proposals keep the table above, limited to the charter's folders; tasks (`Privileged(Process)`) are refused in a session because no class grants them yet; a debugger read without a class counts as `debug.observe.user`.
+
+- `Request::agent_operation(class)` and `Request::acting_on(resource)` come from the entry's own descriptor, never from request data. Built-in commands with an agent operation descriptor (`commands::AGENT_OPERATIONS`: pause, step over, into and out, stop; all on the focused session, which the agent must own) are reached through it; every other command stays denied, and only built-ins may carry one.
+- `Ide::agent_call` runs the check and then counts the call in the session, or counts the refusal and ends the session where the refusal or a refusal flood says so. AI tool calls, commands and registry queries in a session go through it.
+- A call of a run that has a live session but lost the binding is refused; an agent operation outside any session is refused; external tools are refused in a session.
+- Audit entries carry the agent session binding and operation class; every call in a session is recorded (not only denials), stale and cancelled calls as such.
+- A subsystem's own check (through `Cx`) never sees agent sessions and so refuses a call that carries a binding: fail closed.
+
 ## 6. Cancellation, deadlines and resource limits
 
 - One `CancelToken` with optional hooks to abort blocked I/O, and one `Deadline`. They replace four cancellation types.

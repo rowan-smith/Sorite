@@ -233,6 +233,13 @@ impl AiSession {
         args: serde_json::Value,
     ) -> Result<u64, ToolError> {
         let denied = |message: String| ToolError::new(ToolErrorKind::Denied, message);
+        // Inside an agent session no external tool runs until a real
+        // adapter is separately approved (D11, F-2).
+        if cx.agent_session().is_some() {
+            return Err(denied(
+                "external tools are not available in an agent session".into(),
+            ));
+        }
         if cx.cancel().is_cancelled() {
             return Err(ToolError::new(
                 ToolErrorKind::Cancelled,

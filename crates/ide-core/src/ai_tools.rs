@@ -86,6 +86,9 @@ pub struct AgentTools {
     run: u64,
     /// The caller, for sessions other than an agent run's.
     caller: Option<crate::access::CallContext>,
+    /// The agent session this run works in, and the generation its
+    /// current turn was issued under (set by the AI host, ADR 0076).
+    session: Option<crate::access::AgentBinding>,
     /// Pending calls: the entry and when each started (counters).
     started: BTreeMap<u64, (String, Instant)>,
 }
@@ -114,6 +117,11 @@ impl AgentTools {
         }
     }
 
+    /// Check later calls as `cx` (a session other than an agent run's).
+    pub(crate) fn set_caller(&mut self, cx: crate::access::CallContext) {
+        self.caller = Some(cx);
+    }
+
     /// The caller every tool call of this run is checked as. Built by the
     /// AI host; nothing the model sends can change it.
     pub fn context(&self) -> crate::access::CallContext {
@@ -121,7 +129,7 @@ impl AgentTools {
             return cx.clone();
         }
         let (provider, model) = self.model.split_once('/').unwrap_or(("", &self.model));
-        crate::access::CallContext::new(
+        let cx = crate::access::CallContext::new(
             crate::access::Caller::Agent {
                 run: self.run,
                 provider: provider.to_owned(),
@@ -129,7 +137,23 @@ impl AgentTools {
             },
             crate::access::CancelToken::new(),
             crate::access::Deadline::NONE,
-        )
+        );
+        match self.session {
+            Some(binding) => cx.in_agent_session(binding),
+            None => cx,
+        }
+    }
+
+    /// This run's id, as its agent caller carries it.
+    pub fn run(&self) -> u64 {
+        self.run
+    }
+
+    /// For the AI host: this run works in agent session `binding` (or no
+    /// longer does). Every tool call is then held to the charter; the
+    /// session must belong to this run, or every call is refused.
+    pub fn bind_agent_session(&mut self, binding: Option<crate::access::AgentBinding>) {
+        self.session = binding;
     }
 
     /// The proposal waiting for the user's review, if any.
@@ -213,7 +237,7 @@ impl ToolSession<'_> {
                 format!("`{}` cannot be called", input.tool),
             ));
         };
-        self.check_tool(class, approved)?;
+        self.check_tool(class, approved, &input.tool)?;
         self.ide.capabilities.admit(caller, now)?;
         start(self, call, input, limits, approved)
     }
@@ -230,11 +254,17 @@ impl ToolSession<'_> {
         &mut self,
         class: crate::access::AccessClass,
         approved: Option<&ExecutionPlan>,
+        tool: &str,
     ) -> Result<(), ToolError> {
         use crate::access::{AccessClass, Request, reason};
         let cx = self.tools.context();
         let request = Request::new(class);
-        let decided = if matches!(class, AccessClass::Privileged(_)) {
+        let decided = if cx.agent_session().is_some() {
+            // In an agent session every tool, `sorite.run_task` included,
+            // is admitted only through the charter (amendment 3); a
+            // per-run approval does not stand in for it.
+            self.ide.agent_call(&cx, request, tool)
+        } else if matches!(class, AccessClass::Privileged(_)) {
             let Some(plan) = approved else {
                 return Err(ToolError::new(
                     ToolErrorKind::Denied,

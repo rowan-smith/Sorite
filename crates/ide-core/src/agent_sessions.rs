@@ -254,6 +254,28 @@ pub fn next_state(from: &AgentSessionState, event: &Transition) -> Option<AgentS
     })
 }
 
+/// Classes that act on, or read, something the session must own: an
+/// agent-owned debug session (spec section 5).
+pub fn needs_owned_target(class: OperationClass) -> bool {
+    matches!(
+        class,
+        OperationClass::DebugObserve
+            | OperationClass::DebugExecution
+            | OperationClass::DebugDisassembly
+            | OperationClass::DebugTerminate
+    )
+}
+
+/// Whether a decision checks what the operation acts on.
+#[derive(Clone, Copy)]
+enum Ownership<'a> {
+    /// The access check: the target the entry named, if any.
+    Of(Option<&'a OwnedResource>),
+    /// Bookkeeping without a target (tests of the session alone).
+    #[cfg_attr(not(any(test, feature = "testing")), allow(dead_code))]
+    Unchecked,
+}
+
 /// A budget that ran out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum BudgetKind {
@@ -289,6 +311,19 @@ pub enum AgentRefusal {
     Aggregate(BudgetKind),
     /// The audit could not take the record; the session paused.
     AuditFull,
+    /// The call context names a session of another agent run.
+    WrongRun,
+    /// A state-changing or observing operation on something the session
+    /// does not own.
+    NotOwned,
+    /// The class is in the charter, but the access policy does not let
+    /// agents use it (every debugger class until the AG-006 decision).
+    Policy(OperationClass),
+    /// The call was cancelled before it was admitted.
+    Cancelled,
+    /// Refused by another axis of the access check (folder outside the
+    /// charter, trust, sharing, tasks in a session).
+    Denied(String),
 }
 
 impl std::fmt::Display for AgentRefusal {
@@ -311,6 +346,17 @@ impl std::fmt::Display for AgentRefusal {
             AgentRefusal::AuditFull => {
                 f.write_str("the audit is full; the session paused until the person acts")
             }
+            AgentRefusal::WrongRun => f.write_str("the agent session belongs to another run"),
+            AgentRefusal::NotOwned => {
+                f.write_str("the agent session does not own what this operation acts on")
+            }
+            AgentRefusal::Policy(class) => write!(
+                f,
+                "agents may not use {} yet; the owner decides at checkpoint AG-006",
+                class.id()
+            ),
+            AgentRefusal::Cancelled => f.write_str("the call was cancelled"),
+            AgentRefusal::Denied(why) => f.write_str(why),
         }
     }
 }
@@ -590,7 +636,8 @@ impl AgentSessions {
     }
 
     /// Admit one agent operation of `class`, issued under `generation`,
-    /// for the run's current `route`. Bounded bookkeeping only.
+    /// for the run's current `route`, and account for it. Bounded
+    /// bookkeeping only.
     pub(crate) fn admit(
         &mut self,
         cx: &mut Cx<'_>,
@@ -602,34 +649,105 @@ impl AgentSessions {
     ) -> Result<(), AgentRefusal> {
         let now = cx.now;
         let session = self.get(id).ok_or(AgentRefusal::NoSession)?;
-        let decision = session.decide(generation, class, route, now);
-        match decision {
+        // Bookkeeping only: what it acts on is checked where it is known
+        // (the access check, `Ide::agent_call`).
+        let verdict = session.decide(generation, Some(class), route, Ownership::Unchecked, now);
+        self.account(cx, id, Some(class), operation, verdict)
+    }
+
+    /// The charter's decision on one call, without changing anything (the
+    /// access check calls this). `run`, `provider` and `model` are the
+    /// agent caller the host built; `target`, when given, must be owned.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn evaluate(
+        &self,
+        binding: ide_contracts::AgentBinding,
+        caller: (u64, &str, &str),
+        class: Option<OperationClass>,
+        target: Option<&OwnedResource>,
+        open: &[crate::workspace::Workspace],
+        now: Instant,
+    ) -> Result<&Charter, (AgentRefusal, Option<EndReason>)> {
+        let (run, provider, model) = caller;
+        let session = self
+            .sessions
+            .iter()
+            .find(|s| s.id == binding.session)
+            .ok_or((AgentRefusal::NoSession, None))?;
+        if session.charter.run != run {
+            return Err((AgentRefusal::WrongRun, None));
+        }
+        let route = RouteBinding {
+            provider: provider.to_owned(),
+            model: model.to_owned(),
+            endpoint: session.charter.route.endpoint.clone(),
+        };
+        session.decide(
+            binding.generation,
+            class,
+            &route,
+            Ownership::Of(target),
+            now,
+        )?;
+        // Every chartered folder still open at the epoch it was approved
+        // at (the hooks end the session too; this holds on its own).
+        for (root, epoch) in &session.charter.roots {
+            let why = match open.iter().find(|w| w.id() == *root) {
+                None => Revocation::RootClosed,
+                Some(w) if w.epoch() != *epoch => Revocation::PermissionEpoch,
+                Some(_) => continue,
+            };
+            return Err((
+                AgentRefusal::NotActive(session.state.clone()),
+                Some(EndReason::Revoked(why)),
+            ));
+        }
+        Ok(&session.charter)
+    }
+
+    /// Whether `run` has a session that is not closed (a call of that run
+    /// without the session in its context lost it).
+    pub(crate) fn has_live_run(&self, run: u64) -> bool {
+        self.live().any(|s| s.charter.run == run)
+    }
+
+    /// Count an admitted call, or a refusal (ending the session where the
+    /// refusal or a flood says so), and audit it.
+    pub(crate) fn account(
+        &mut self,
+        cx: &mut Cx<'_>,
+        id: AgentSessionId,
+        class: Option<OperationClass>,
+        operation: &str,
+        verdict: Result<(), (AgentRefusal, Option<EndReason>)>,
+    ) -> Result<(), AgentRefusal> {
+        let now = cx.now;
+        let audit_full = self.audit_full(id);
+        let session = self.get(id).ok_or(AgentRefusal::NoSession)?;
+        match verdict {
             Ok(()) => {
                 session.counters.operations += 1;
-                if class.changes_state() {
+                if class.is_some_and(OperationClass::changes_state) {
                     session.counters.state_changing += 1;
                 }
-                if self.audit_full(id) {
+                if audit_full {
                     self.pause_for_audit(cx, id);
                     return Err(AgentRefusal::AuditFull);
                 }
-                self.record(
-                    id,
-                    operation,
-                    Some(class),
-                    Vec::new(),
-                    AuditOutcome::Admitted,
-                );
+                self.record(id, operation, class, Vec::new(), AuditOutcome::Admitted);
                 Ok(())
             }
+            // Another run's forged context never counts against this one.
+            Err((AgentRefusal::WrongRun, _)) => Err(AgentRefusal::WrongRun),
             Err((refusal, end)) => {
                 let flood = session.refused(now);
                 let outcome = match refusal {
                     AgentRefusal::Stale { .. } => AuditOutcome::Stale,
+                    AgentRefusal::Cancelled => AuditOutcome::Cancelled,
                     ref other => AuditOutcome::Refused(other.to_string()),
                 };
-                if !self.audit_full(id) {
-                    self.record(id, operation, Some(class), Vec::new(), outcome);
+                if !audit_full {
+                    self.record(id, operation, class, Vec::new(), outcome);
                 }
                 if let Some(reason) = end {
                     self.end(cx, id, reason);
@@ -976,8 +1094,9 @@ impl AgentSession {
     fn decide(
         &self,
         generation: u64,
-        class: OperationClass,
+        class: Option<OperationClass>,
         route: &RouteBinding,
+        ownership: Ownership<'_>,
         now: Instant,
     ) -> Result<(), (AgentRefusal, Option<EndReason>)> {
         if generation != self.generation {
@@ -989,11 +1108,12 @@ impl AgentSession {
                 None,
             ));
         }
+        let changes = class.is_some_and(OperationClass::changes_state);
         match &self.state {
             AgentSessionState::Active => {}
             AgentSessionState::Paused {
                 keep_reading: true, ..
-            } if !class.changes_state() => {}
+            } if !changes => {}
             other => return Err((AgentRefusal::NotActive(other.clone()), None)),
         }
         if now >= self.expires {
@@ -1005,8 +1125,19 @@ impl AgentSession {
                 Some(EndReason::Revoked(Revocation::RouteChanged)),
             ));
         }
-        if !self.charter.classes.contains(&class) {
-            return Err((AgentRefusal::NotChartered(class), None));
+        if let Some(class) = class {
+            if !self.charter.classes.contains(&class) {
+                return Err((AgentRefusal::NotChartered(class), None));
+            }
+            match ownership {
+                Ownership::Of(Some(target)) if !self.ledger.contains(target) => {
+                    return Err((AgentRefusal::NotOwned, None));
+                }
+                Ownership::Of(None) if needs_owned_target(class) => {
+                    return Err((AgentRefusal::NotOwned, None));
+                }
+                _ => {}
+            }
         }
         let b = &self.charter.budgets;
         if self.counters.operations >= b.operations {
@@ -1015,7 +1146,7 @@ impl AgentSession {
                 Some(EndReason::BudgetExhausted(BudgetKind::Operations)),
             ));
         }
-        if class.changes_state() && self.counters.state_changing >= b.state_changing {
+        if changes && self.counters.state_changing >= b.state_changing {
             return Err((
                 AgentRefusal::Budget(BudgetKind::StateChanging),
                 Some(EndReason::BudgetExhausted(BudgetKind::StateChanging)),
@@ -1067,19 +1198,104 @@ impl Subsystem for AgentSessions {
     }
 }
 
-/// A configuration's fingerprint: what it runs, where, and how. Any edit
-/// the person makes changes it.
-pub fn configuration_fingerprint(entry: &crate::runconfig::Entry) -> u64 {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    serde_json::to_vec(&entry.config)
-        .unwrap_or_default()
-        .hash(&mut h);
-    format!("{:?}", entry.scope).hash(&mut h);
-    entry.folder.hash(&mut h);
-    h.finish()
-}
+/// How deep compound components and `before` steps are followed when
+/// fingerprinting (configurations refusing deeper nesting are refused at
+/// start anyway).
+const FINGERPRINT_DEPTH: usize = 4;
 
 impl Ide {
+    /// A configuration's effective fingerprint (ADR 0063, AG-004): what
+    /// would actually run, not only what the file says. It covers the
+    /// configuration with this platform's overrides applied (environment
+    /// names and secret names, never secret values), its scope and folder,
+    /// the folder's execution target, the toolchain its requirement
+    /// resolves to now, and the same for every compound component and
+    /// `before` configuration. `None` when it does not exist.
+    pub fn effective_configuration_fingerprint(&self, id: &str) -> Option<u64> {
+        let entry = self.run_configuration(id)?;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        format!("{:?}", entry.scope).hash(&mut h);
+        entry.overrides_shared.hash(&mut h);
+        self.hash_effective(&entry.config, &mut h, 0);
+        Some(h.finish())
+    }
+
+    fn hash_effective(
+        &self,
+        config: &crate::runconfig::RunConfiguration,
+        h: &mut std::collections::hash_map::DefaultHasher,
+        depth: usize,
+    ) {
+        let config = config.for_platform(crate::runconfig::current_platform());
+        serde_json::to_vec(&config).unwrap_or_default().hash(h);
+        match self.configuration_folder(&config) {
+            Ok(folder) => {
+                folder.hash(h);
+                format!("{:?}", self.target_of(&folder)).hash(h);
+            }
+            Err(why) => why.hash(h),
+        }
+        if let Some(requirement) = &config.toolchain {
+            match self.run_toolchain(requirement) {
+                Ok((chosen, variables)) => {
+                    chosen.hash(h);
+                    for (name, value) in variables {
+                        name.hash(h);
+                        value.hash(h);
+                    }
+                }
+                Err(why) => why.hash(h),
+            }
+        }
+        if depth >= FINGERPRINT_DEPTH {
+            return;
+        }
+        let nested = config
+            .components
+            .iter()
+            .map(|c| c.configuration.as_str())
+            .chain(config.before.iter().map(String::as_str));
+        for id in nested {
+            id.hash(h);
+            if let Some(entry) = self.run_configuration(id) {
+                self.hash_effective(&entry.config, h, depth + 1);
+            }
+        }
+    }
+
+    /// Immediately before an agent session executes configuration
+    /// `config`: refused unless the charter still names it at the
+    /// effective fingerprint it has now. A drifted entry is withdrawn
+    /// (that entry only) and the generation goes up.
+    pub fn agent_configuration_current(
+        &mut self,
+        id: AgentSessionId,
+        config: &str,
+    ) -> Result<(), AgentRefusal> {
+        let now = self.effective_configuration_fingerprint(config);
+        let approved = self
+            .agent_session(id)
+            .ok_or(AgentRefusal::NoSession)?
+            .charter
+            .configurations()
+            .iter()
+            .find(|c| c.id == config)
+            .map(|c| c.fingerprint);
+        match approved {
+            None => Err(AgentRefusal::Denied(format!(
+                "the charter does not name the configuration `{config}`"
+            ))),
+            Some(fingerprint) if Some(fingerprint) == now => Ok(()),
+            Some(_) => {
+                let owned = config.to_owned();
+                self.with_agent_sessions(|a, cx| a.configuration_changed(cx, &owned, now));
+                Err(AgentRefusal::Denied(format!(
+                    "the configuration `{config}` changed since the charter was approved"
+                )))
+            }
+        }
+    }
+
     /// Run `step` on the agent session subsystem with its context; `None`
     /// when no session was ever approved.
     fn with_agent_sessions<R>(
@@ -1118,11 +1334,11 @@ impl Ide {
         }
         let mut configurations: Vec<ApprovedConfiguration> = Vec::new();
         for id in &request.configurations {
-            match self.run_configuration(id) {
-                Some(entry) if !configurations.iter().any(|c| &c.id == id) => {
+            match self.effective_configuration_fingerprint(id) {
+                Some(fingerprint) if !configurations.iter().any(|c| &c.id == id) => {
                     configurations.push(ApprovedConfiguration {
                         id: id.clone(),
-                        fingerprint: configuration_fingerprint(entry),
+                        fingerprint,
                     });
                 }
                 Some(_) => {}
@@ -1175,7 +1391,7 @@ impl Ide {
             }
         }
         for c in &draft.configurations {
-            let now = self.run_configuration(&c.id).map(configuration_fingerprint);
+            let now = self.effective_configuration_fingerprint(&c.id);
             if now != Some(c.fingerprint) {
                 return Err(format!(
                     "the configuration `{}` changed; review the charter again",
@@ -1258,6 +1474,11 @@ impl Ide {
         self.with_agent_sessions(|a, cx| a.end(cx, id, EndReason::EndedByPerson));
     }
 
+    /// A folder's permissions changed: sessions bound to its old epoch end.
+    pub(crate) fn agent_sessions_check_roots(&mut self) {
+        self.with_agent_sessions(|a, cx| a.check_roots(cx));
+    }
+
     /// AI was switched off or the session is ending: every live agent
     /// session ends.
     pub(crate) fn end_agent_sessions(&mut self, reason: EndReason) {
@@ -1281,7 +1502,7 @@ impl Ide {
         let current: Vec<(String, Option<u64>)> = named
             .into_iter()
             .map(|id| {
-                let fingerprint = self.run_configuration(&id).map(configuration_fingerprint);
+                let fingerprint = self.effective_configuration_fingerprint(&id);
                 (id, fingerprint)
             })
             .collect();
@@ -1289,6 +1510,80 @@ impl Ide {
             a.seen_config_revision = revision;
             for (id, fingerprint) in current {
                 a.configuration_changed(cx, &id, fingerprint);
+            }
+        });
+    }
+
+    /// One agent call: the access check decides (and records it in the
+    /// access audit), then the agent session counts it, or counts the
+    /// refusal and ends itself where the refusal or a flood says so. Every
+    /// entry an agent reaches calls this with its own descriptor's class.
+    pub fn agent_call(
+        &mut self,
+        cx: &ide_contracts::CallContext,
+        request: crate::access::Request<'_>,
+        operation: &str,
+    ) -> Result<crate::access::Authorization, ide_contracts::wire::ContractError> {
+        use crate::access::agent_refusal_error;
+        use ide_contracts::wire::{AccessClass, ContractError, Sensitivity};
+        let decided = self.check(cx, request);
+        let (Some(binding), Some(agents)) = (cx.agent_session(), self.agent_sessions.as_ref())
+        else {
+            return decided;
+        };
+        let Some(caller) = cx.chain().find_map(|c| match c {
+            ide_contracts::Caller::Agent {
+                run,
+                provider,
+                model,
+            } => Some((*run, provider.as_str(), model.as_str())),
+            _ => None,
+        }) else {
+            return decided;
+        };
+        let class = request.operation.or(match request.class {
+            AccessClass::Query(Sensitivity::Debugger) => Some(OperationClass::DebugObserveUser),
+            _ => None,
+        });
+        let verdict = match &decided {
+            Ok(_) => Ok(()),
+            Err(err) => match agents.evaluate(
+                binding,
+                caller,
+                class,
+                request.target,
+                self.roots(),
+                Instant::now(),
+            ) {
+                Err(own) => Err(own),
+                Ok(_) => Err((
+                    match err {
+                        ContractError::Cancelled => AgentRefusal::Cancelled,
+                        other => AgentRefusal::Denied(crate::access::reason(other)),
+                    },
+                    None,
+                )),
+            },
+        };
+        let accounted = self
+            .with_agent_sessions(|a, c| a.account(c, binding.session, class, operation, verdict));
+        match (decided, accounted) {
+            (Ok(_), Some(Err(refusal))) => Err(agent_refusal_error(&refusal)),
+            (decided, _) => decided,
+        }
+    }
+
+    /// The AI host's route for agent run `run` changed (provider, model or
+    /// endpoint): its sessions whose charter names another route end.
+    pub fn agent_route_changed(&mut self, run: u64, route: &RouteBinding) {
+        self.with_agent_sessions(|a, cx| {
+            let doomed: Vec<AgentSessionId> = a
+                .live()
+                .filter(|s| s.charter.run == run && s.charter.route != *route)
+                .map(|s| s.id)
+                .collect();
+            for id in doomed {
+                a.end(cx, id, EndReason::Revoked(Revocation::RouteChanged));
             }
         });
     }

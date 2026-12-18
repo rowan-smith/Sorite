@@ -18,8 +18,8 @@ Evidence for the [agentic operation queue](./agentic-operation.md) (`/next-impl/
 | AG-001 | Reconcile the baseline | Done ([below](#ag-001)) |
 | AG-002 | Ownership tags and session-addressed debugger operations | Done ([below](#ag-002)) |
 | AG-003 | Agent session subsystem and charter contract | Done ([below](#ag-003)) |
-| AG-004 | Access integration: charter rule and agent operation descriptors | Next |
-| AG-005 | Interruption, takeover, revocation and cleanup engine | Not started |
+| AG-004 | Access integration: charter rule and agent operation descriptors | Done ([below](#ag-004)) |
+| AG-005 | Interruption, takeover, revocation and cleanup engine | Next |
 | AG-006 | Checkpoint A: owner review and access policy (STOP) | Not started |
 | AG-007 to AG-019 | Stage B, Stage C and the final checkpoint | Not started; placement in [the plan](./agentic-operation.md#placement-in-the-programme) |
 
@@ -336,3 +336,93 @@ Removing the permission hook or the configuration check makes the matching tests
 - The charter has no target field: every charter is local (remote targets are gated, P4-039).
 - On Windows the audit file has the per-user configuration folder's permissions, not an explicit owner-only ACL (the E-01 helper covers only run secrets and is temporary).
 - The defaults are provisional and reviewed at AG-012. Evidence is from this Linux virtual machine; macOS and Windows run the tests in CI.
+
+## AG-004: Access integration, charter rule and agent operation descriptors {#ag-004}
+
+The charter rule is inside the one access check, every entry an agent reaches goes through it, and **every agent operation class is still denied by policy** (`access::agent_class_allowed` returns false for all nine; AG-006 decides). The existing agent DebuggerControl deny test (`access` decision table) is unchanged and passes.
+
+### What changed
+
+| Area | Change |
+|---|---|
+| `ide-contracts` | `AgentBinding { session, generation }` on `CallContext` (`in_agent_session`, `agent_session`), set by the AI host and kept through every `delegate` |
+| Access check | `Request::agent_operation(class)` and `Request::acting_on(resource)`; the agent session axis runs first ([shared contracts](../architecture/platform/shared-contracts.md#as-built-ag-004-agent-sessions)); typed results (`Stale`, `Cancelled`, `Limit`, `Denied` with the layer's reason); audit entries carry the binding and class; every call in a session is recorded |
+| `Ide::agent_call` | The check, then the session's accounting (counters, refusals, flood, ending the session where the refusal says so) |
+| Agent tools | `AgentTools::bind_agent_session`; in a session every tool call goes through `agent_call`, so `sorite.run_task` is admitted only through the charter (refused: no class grants tasks yet) and the per-run approval no longer stands in for it. Outside a session nothing changes |
+| Registry queries | `call_capability` now checks each call as its own context (a cached per-caller entry kept the first call's context) |
+| External tools | Refused in an agent session before any adapter (D11, F-2) |
+| Commands | `CommandMeta::agent`, `AgentOperation`, `AgentTarget`, `commands::AGENT_OPERATIONS` (pause, step over, into, out: `debug.execution`; stop: `debug.terminate`; all on the focused session, which the agent must own). Only built-ins may carry one; an extension registration with one is refused. Outside a session, and for every command without a descriptor, agents still cannot run commands |
+| Effective fingerprint | `Ide::effective_configuration_fingerprint` (platform overrides, scope, folder, the folder's execution target, the resolved toolchain and its variables, compound components and `before` configurations, 4 levels) replaces the AG-003 file fingerprint in drafts, approval and the configuration check; `Ide::agent_configuration_current` revalidates immediately before execution and withdraws a drifted entry |
+| Revocation | Any permission change of a chartered folder (sharing as well as trust) ends its sessions; the access check also compares every chartered folder's epoch on each call. `Ide::agent_route_changed` ends a run's sessions when the host reports a new provider, model or endpoint |
+
+### Decision table
+
+The rule's layers, in the order the check applies them, each with its own refusal (`agent_access::the_charter_rule_decides_layer_by_layer` and the other tests):
+
+| Layer | Refusal |
+|---|---|
+| Binding names no session, or another run's | `no such agent session`, `belongs to another run` (the other run's session is not charged) |
+| Generation | `Stale` |
+| State | `the agent session is Paused/Draining/Closed` |
+| Expiry, route, folder epochs | Refused and the session ends (`Expired`, `Revoked(RouteChanged)`, `Revoked(PermissionEpoch or RootClosed)`) |
+| Class in charter | `the charter does not allow debug.execution` |
+| Ownership (`debug.observe`, `.execution`, `.disassembly`, `.terminate`, and any named target) | `does not own` |
+| Budget | `Limit`; operations and state-changing budgets end the session |
+| Policy | `agents may not use debug.observe yet; the owner decides at checkpoint AG-006` |
+| Tasks in a session | `tasks run only through the charter, and no charter class grants tasks yet` |
+| Reads and proposals | Today's rule (sharing), and only in the charter's folders |
+| No binding, run has a live session | `the call lost its agent session context` |
+| Agent operation outside a session | `an agent operation is made only in an agent session` |
+
+### Tests
+
+New, `crates/ide-core/tests/agent_access.rs` (11, fast tier):
+
+| Test | What it proves |
+|---|---|
+| `no_operation_class_is_allowed_to_agents_before_the_owner_decides` | The policy denies all nine classes |
+| `the_charter_rule_decides_layer_by_layer` | Each layer above, reads and proposals in scope, tasks and commands refused, a sharing change ending the session, both audits recording every call |
+| `budgets_and_generation_are_checked_in_the_access_check` | Stale and cancelled calls (recorded as such), the operations budget ending the session |
+| `forged_replayed_and_lost_contexts_are_refused` | Another run's session, an unknown session, a lost binding, an operation outside a session, nested delegation keeping the binding and never widening it, route and endpoint changes |
+| `commands_reach_agents_only_through_their_descriptor_and_ownership` | Every registered command in a session: with a descriptor refused for ownership (confused deputy through a first-party command), without one refused; descriptors enumerated against the class table; an extension cannot register one |
+| `every_agent_tool_in_a_session_goes_through_the_charter` | All offered tools: each call accounted in the session; `run_task` refused; `debugger_snapshot` refused as `debug.observe.user`; registry queries accounted; external tools refused |
+| `outside_a_session_run_task_keeps_its_per_run_approval` | Nothing changes outside a session |
+| `effective_fingerprints_follow_what_would_actually_run` | A platform override, a compound component and the folder's execution target changing between approval and execution |
+| `a_toolchain_resolving_differently_invalidates_the_entry` (Unix) | A newer Node appearing changes the resolution and withdraws the entry |
+| `a_session_reads_only_the_folders_its_charter_names` | A second open folder the charter does not name is refused in the session and readable outside it |
+| `with_ai_off_agent_calls_create_nothing` | No subsystem, today's rule outside a session, a forged binding refused |
+
+Removing the in-session branch of the tool check, or the charter-folder check, makes the matching tests fail (checked).
+
+### AI off: memory and threads
+
+Nothing is created or registered while AI is off or no session exists: the subsystem stays `None`, the descriptors are a static table, and the check takes the agent path only for a call that names an agent caller. Measured A/B on this virtual machine with the same script (`sorite --perf-idle-memory 12` on a 3-line Rust file, threads from `/proc/<pid>/task` at 1.5 s, CPU over 10 s), release builds of `d0379f4c` (the AG-001 baseline) and of this package, AI unconfigured and on, 3 alternating runs each. **Advisory only.**
+
+| Build | AI | Idle PSS | Threads | Idle CPU per 10 s |
+|---|---|---|---|---|
+| `d0379f4c` (AG-001) | Unconfigured | 135.7 to 136.2 MiB | 19, 19, 19 | 50 to 60 ms |
+| `d0379f4c` (AG-001) | On | 133.5 to 136.8 MiB | 19, 19, 19 | 50 ms |
+| AG-004 | Unconfigured | 127.8 to 128.9 MiB | 19, 19, 19 | 40 to 50 ms |
+| AG-004 | On | 127.7 to 129.4 MiB | 19, 19, 19 | 40 to 50 ms |
+
+Threads and idle CPU are unchanged. The lower AG-004 memory is not claimed as a saving: the baseline was built from a separate checkout path and the difference has no cause in this change; what the measurement shows is that the package adds no idle memory or threads. This script is not the AG-001 harness, so compare rows of this table with each other, not with the AG-001 table.
+
+### Checks
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check` | Clean |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings` | Clean |
+| `cargo test -p ide-core --no-fail-fast` (`CARGO_PROFILE_TEST_DEBUG=line-tables-only`, as CI) | All passed after the AG-003 corrections below |
+| `python3 -m unittest discover -p 'test_*.py'` in `tools/ci`, `legacy_branding.py` | Passed |
+| Docs build | Success, no broken links or anchors |
+
+**AG-003 corrections (pushed as 50c1078e).** The Plan job refused the AG-002 and AG-003 pushes because `debug_addressed` and `agent_sessions` were not classified in `tools/ci/test-tiers.toml`, so their fast tier did not run in CI. The full local suite also found two fixtures those packages should have updated: the subsystem isolation list (`tests/subsystems.rs`) and the writer list (`tests/fixtures/writers.txt`, the audit files). All three are fixed; `agent_access` is classified with this package.
+
+### Limits and questions for AG-006
+
+- **Tasks in a session.** No operation class grants a task, so `sorite.run_task` is refused inside a session. Whether to add a `tasks.run` class (approved tasks named in the charter) is for the owner at AG-006.
+- Endpoint changes are reported by the AI host (`agent_route_changed`); the caller carries only provider and model. The run set that calls it is AW-006.
+- Only five built-in commands carry descriptors; launch, breakpoints, observation and the rest arrive as typed agent operations in AG-007 and AG-008, not as commands.
+- The resolved toolchain is part of the fingerprint only for configurations with a `toolchain` requirement; a program found on `PATH` at launch is covered by revalidation in AG-007.
+- Evidence is from this Linux virtual machine; macOS and Windows run the tests in CI.

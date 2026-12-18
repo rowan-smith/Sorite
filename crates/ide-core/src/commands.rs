@@ -451,6 +451,8 @@ pub enum RegisterError {
     },
     #[error("frontend command `{id}` cannot need a trusted workspace")]
     PrivilegedFrontend { id: String },
+    #[error("only built-in commands can be agent operations (`{id}` from {origin})")]
+    AgentOperationNotAllowed { id: String, origin: String },
 }
 
 /// Per-origin counters (saturating).
@@ -548,7 +550,53 @@ pub struct CommandMeta {
     pub permission: CommandPermission,
     /// Capability contracts it needs (`sorite.language.tasks`, ...).
     pub capabilities: Vec<&'static str>,
+    /// What an agent in an agent session may reach this command as
+    /// (ADR 0077, specification section 8). Only built-in commands carry
+    /// one ([`AGENT_OPERATIONS`]); without one a command stays denied to
+    /// agents. Presentational commands never get one.
+    pub agent: Option<AgentOperation>,
 }
+
+/// An agent operation descriptor: the operation class a command is for
+/// an agent caller, and the resource it acts on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AgentOperation {
+    pub class: ide_contracts::wire::OperationClass,
+    pub target: AgentTarget,
+}
+
+/// How the core finds what an agent operation command acts on. The
+/// agent session must own it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AgentTarget {
+    /// The focused debug session (a session an agent holds is never
+    /// focused, so through a command an agent reaches only what it owns
+    /// and the person focused, which is refused).
+    FocusedDebugSession,
+}
+
+/// Every built-in command an agent may reach, with its descriptor. Not
+/// listed, on purpose: start-or-continue (it may launch the selected
+/// configuration), instruction stepping (separately gated), toggling a
+/// breakpoint at the caret, removing every breakpoint, stopping every
+/// session, run configuration commands (the person's selection), and
+/// every presentational command.
+pub const AGENT_OPERATIONS: &[(&str, AgentOperation)] = {
+    use ide_contracts::wire::OperationClass as C;
+    const fn on_focused(class: C) -> AgentOperation {
+        AgentOperation {
+            class,
+            target: AgentTarget::FocusedDebugSession,
+        }
+    }
+    &[
+        (ids::DEBUG_PAUSE, on_focused(C::DebugExecution)),
+        (ids::DEBUG_STEP_OVER, on_focused(C::DebugExecution)),
+        (ids::DEBUG_STEP_INTO, on_focused(C::DebugExecution)),
+        (ids::DEBUG_STEP_OUT, on_focused(C::DebugExecution)),
+        (ids::DEBUG_STOP, on_focused(C::DebugTerminate)),
+    ]
+};
 
 /// The state a command is invoked in, as the frontend reports it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -694,6 +742,10 @@ fn builtin_meta(id: &str) -> CommandMeta {
             .find(|(c, _)| *c == id)
             .map(|(_, k)| (*k).to_owned()),
         menus: vec![M::Palette, M::MainMenu],
+        agent: AGENT_OPERATIONS
+            .iter()
+            .find(|(c, _)| *c == id)
+            .map(|(_, op)| *op),
         ..CommandMeta::default()
     };
     let editor = [
@@ -1350,6 +1402,9 @@ impl CommandRegistry {
             (CommandSource::Frontend(_), CommandHandler::Frontend) => true,
             _ => false,
         };
+        if descriptor.meta.agent.is_some() && descriptor.source != CommandSource::BuiltIn {
+            return Err(RegisterError::AgentOperationNotAllowed { id, origin });
+        }
         if !allowed {
             return Err(RegisterError::HandlerNotAllowed {
                 id,
@@ -1548,6 +1603,8 @@ impl CommandRegistry {
                         item.menus.clone()
                     },
                     permission: CommandPermission::None,
+                    // An extension's command is never an agent operation.
+                    agent: None,
                     capabilities: Vec::new(),
                     group: "other".into(),
                 },

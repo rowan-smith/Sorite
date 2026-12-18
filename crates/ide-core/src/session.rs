@@ -1307,6 +1307,9 @@ impl Ide {
         // Scans started under the old decision stop now rather than at
         // their deadline; their results would be refused anyway.
         self.cancel_agent_scans();
+        // Agent sessions bound to the old epoch end (sharing as well as
+        // trust: the charter was approved under both).
+        self.agent_sessions_check_roots();
         let persisted = result.map_err(|err| {
             if granted {
                 format!("{err}; {} was not granted", permission.label())
@@ -3861,6 +3864,27 @@ impl Ide {
                 .and_then(|d| self.documents.get(&d))
                 .map(|d| d.path.clone())
                 .filter(|p| self.owner_root(p).is_some());
+            // For an agent caller in an agent session, a command with an
+            // agent operation descriptor is that operation on the resource
+            // it names; any other command, and every command outside a
+            // session, stays a command (denied to agents).
+            let agent = cx.agent_session().is_some()
+                && cx
+                    .chain()
+                    .any(|c| matches!(c, crate::access::Caller::Agent { .. }));
+            let operation = agent
+                .then(|| self.commands.get(id).and_then(|d| d.meta.agent))
+                .flatten();
+            let target = operation.and_then(|op| match op.target {
+                crate::commands::AgentTarget::FocusedDebugSession => self
+                    .debug
+                    .focused()
+                    .map(|a| crate::agent_sessions::OwnedResource::DebugSession(a.id)),
+            });
+            let class = match operation {
+                Some(_) => AccessClass::Privileged(crate::access::Privilege::DebuggerControl),
+                None => class,
+            };
             let mut request = Request::new(class);
             if let Some(path) = path.as_deref() {
                 request = request.at(path);
@@ -3868,7 +3892,18 @@ impl Ide {
             if needs_trust {
                 request = request.needs(Permission::WorkspaceExecution);
             }
-            if let Err(err) = self.check(cx, request) {
+            if let Some(op) = operation {
+                request = request.agent_operation(op.class);
+            }
+            if let Some(target) = &target {
+                request = request.acting_on(target);
+            }
+            let decided = if cx.agent_session().is_some() {
+                self.agent_call(cx, request, id)
+            } else {
+                self.check(cx, request)
+            };
+            if let Err(err) = decided {
                 self.commands.count(id, Counter::Denial);
                 return Err(reason(&err));
             }
@@ -4654,6 +4689,10 @@ impl Ide {
                     trust: &self.trust,
                     state: &self.access,
                     extensions: &self.extensions,
+                    // A subsystem's check never sees agent sessions (the
+                    // subsystem is borrowed beside it), so an agent call in
+                    // a session reaching one is refused: fail closed.
+                    agents: None,
                 },
                 &mut self.invalidations,
                 &mut self.exclusions,

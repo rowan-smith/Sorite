@@ -77,7 +77,7 @@ The charter is the exact grant the person approves. It is shown in fixed first-p
 |---|---|---|
 | Workspace scope | One or more workspace roots (`RootId`) | Each root's trust and permission epoch at approval |
 | Targets | Execution targets (ADR 0057): local only until remote is separately approved | Target identity |
-| Run configurations | Configuration ids the agent may start, each with its fingerprint at approval | ADR 0063 fingerprint; any edit to the configuration invalidates that entry |
+| Run configurations | Configuration ids the agent may start, each with its effective fingerprint at approval | The effective fingerprint (AG-004): the configuration with this platform's overrides, scope, folder, the folder's execution target, the toolchain its requirement resolves to now, and the same for each compound component and `before` configuration. Any change invalidates that entry; it is checked again immediately before execution (`Ide::agent_configuration_current`) |
 | Test scope | Test configurations, or a discovered test selector within them (never free arguments) | Test configuration fingerprint |
 | Operation classes | The classes in section 5 the agent may use, each opt-in | Class identifiers and contract version |
 | Budgets | Section 4.4 | Enforced by the core |
@@ -317,8 +317,8 @@ The same session model applies to other subsystems. Each row reuses that subsyst
 | Mechanism | Use |
 |---|---|
 | Capability registry (PF-009) | Agent debugging and orchestration tools are capability entries with JSON Schemas, classes assigned by the host, budgets and origin First party |
-| Command registry | Agent operation descriptors on existing commands (section 8) |
-| Access check (ADR 0053) | New rule `AllowCharter` for `Caller::Agent` with a live agent session in the call context whose charter has the class and whose ledger owns the target |
+| Command registry | Agent operation descriptors on existing built-in commands (section 8); AG-004 gives them to pause, the three steps and stop, all on an owned session |
+| Access check (ADR 0053) | The charter rule for `Caller::Agent` with a live agent session in the call context whose charter has the class and whose ledger owns the target; as built in AG-004 it runs inside the one check before the caller and root axes ([shared contracts](./shared-contracts.md#as-built-ag-004-agent-sessions)), and every class is still denied by policy until AG-006 |
 | Provider registry (ADR 0051) | Debug providers, test providers, listing providers unchanged; capability negotiation comes from the providers' declared capabilities |
 | Invalidations (ADR 0052) | `Invalidation::AgentSession` added; agent sessions observe `Debug`, `Tests` and others filtered by charter |
 | Proposals and review | Unchanged |

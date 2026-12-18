@@ -25,10 +25,13 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
+pub use ide_contracts::wire::OperationClass;
 pub use ide_contracts::wire::{
     AccessClass, CallerRecord, ContractError, ExtensionId, Privilege, Sensitivity,
 };
-pub use ide_contracts::{CallContext, Caller, CancelToken, Deadline, InstallId};
+pub use ide_contracts::{AgentBinding, CallContext, Caller, CancelToken, Deadline, InstallId};
+
+use crate::agent_sessions::{AgentRefusal, OwnedResource};
 
 use crate::Ide;
 use crate::trust::Permission;
@@ -64,6 +67,13 @@ pub struct Request<'a> {
     pub path: Option<&'a Path>,
     /// The root decision the work needs besides the caller's right.
     pub permission: Option<Permission>,
+    /// The agent operation class this call is (ADR 0077), for an agent
+    /// caller in an agent session. Set by the entry point from its own
+    /// descriptor, never from request data.
+    pub operation: Option<OperationClass>,
+    /// The resource the operation acts on, which the agent session must
+    /// own.
+    pub target: Option<&'a OwnedResource>,
 }
 
 impl<'a> Request<'a> {
@@ -72,7 +82,22 @@ impl<'a> Request<'a> {
             class,
             path: None,
             permission: None,
+            operation: None,
+            target: None,
         }
+    }
+
+    /// The agent operation class of this call (from the entry point's
+    /// descriptor).
+    pub fn agent_operation(mut self, class: OperationClass) -> Self {
+        self.operation = Some(class);
+        self
+    }
+
+    /// The resource this call acts on; an agent session must own it.
+    pub fn acting_on(mut self, target: &'a OwnedResource) -> Self {
+        self.target = Some(target);
+        self
     }
 
     pub fn at(mut self, path: &'a Path) -> Self {
@@ -150,6 +175,10 @@ pub struct AuditEntry {
     /// The root's label, or the elevation's name.
     pub target: String,
     pub outcome: AuditOutcome,
+    /// The agent session and generation the call was made in.
+    pub agent_session: Option<AgentBinding>,
+    /// The agent operation class, when the call is one.
+    pub operation: Option<OperationClass>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,6 +190,51 @@ pub enum AuditOutcome {
     /// What became of allowed work (a proposal committed, rejected or
     /// expired).
     Outcome(String),
+    /// An agent call issued under an older agent session generation.
+    Stale,
+    /// An agent call cancelled before it was admitted.
+    Cancelled,
+}
+
+/// Whether agents may use an operation class at all (ADR 0077). No class
+/// is allowed until the owner's access-policy decision at checkpoint
+/// AG-006; the charter, ownership, generation and budgets are still
+/// checked first, so a refusal says which of them failed.
+pub const fn agent_class_allowed(class: OperationClass) -> bool {
+    match class {
+        OperationClass::DebugObserve
+        | OperationClass::DebugObserveUser
+        | OperationClass::DebugLaunch
+        | OperationClass::DebugBreakpoints
+        | OperationClass::DebugExecution
+        | OperationClass::DebugDisassembly
+        | OperationClass::DebugTerminate
+        | OperationClass::PredictionCompare
+        | OperationClass::TestsRun => false,
+        // A class added later is denied until it is decided.
+        _ => false,
+    }
+}
+
+/// The error a caller sees for an agent session refusal.
+pub fn agent_refusal_error(refusal: &AgentRefusal) -> ContractError {
+    match refusal {
+        AgentRefusal::Stale { .. } => ContractError::Stale,
+        AgentRefusal::Cancelled => ContractError::Cancelled,
+        AgentRefusal::Budget(kind) | AgentRefusal::Aggregate(kind) => ContractError::Limit {
+            what: format!("{kind:?}"),
+        },
+        other => denied(other.to_string(), None),
+    }
+}
+
+/// What the agent session axis decided for one call.
+enum AgentGate {
+    /// No agent caller, or one outside any agent session: today's rules.
+    Unchanged,
+    /// An agent caller in a live session: today's rules for reads and
+    /// proposals, within the charter's folders.
+    InSession(Vec<crate::workspace::RootId>),
 }
 
 /// A step where first-party code does what the caller could not, for a
@@ -295,6 +369,8 @@ pub(crate) struct Access<'a> {
     pub(crate) trust: &'a crate::trust::TrustStore,
     pub(crate) state: &'a AccessState,
     pub(crate) extensions: &'a ide_extensions::ExtensionRegistry,
+    /// The agent sessions, once one was approved.
+    pub(crate) agents: Option<&'a crate::agent_sessions::AgentSessions>,
 }
 
 impl Ide {
@@ -304,6 +380,7 @@ impl Ide {
             trust: &self.trust,
             state: &self.access,
             extensions: self.extensions(),
+            agents: self.agent_sessions.as_ref(),
         }
     }
 
@@ -395,8 +472,15 @@ impl Access<'_> {
         confirm: Option<(&str, Option<Confirmation>)>,
     ) -> Result<Authorization, ContractError> {
         let result = self.evaluate(cx, request, confirm);
+        let agent_session = cx.agent_session();
         let record = match (&result, request.class) {
+            (Err(ContractError::Stale), _) if agent_session.is_some() => Some(AuditOutcome::Stale),
+            (Err(ContractError::Cancelled), _) if agent_session.is_some() => {
+                Some(AuditOutcome::Cancelled)
+            }
             (Err(err), _) => Some(AuditOutcome::Denied(reason(err))),
+            // Every call in an agent session is recorded (budgeted).
+            (Ok(_), _) if agent_session.is_some() => Some(AuditOutcome::Allowed),
             // Reads are too frequent to log one by one; denials always are.
             (Ok(_), AccessClass::Event | AccessClass::Query(_)) => None,
             (Ok(_), _) => Some(AuditOutcome::Allowed),
@@ -413,9 +497,80 @@ impl Access<'_> {
                 class: request.class,
                 target,
                 outcome,
+                agent_session,
+                operation: request.operation,
             });
         }
         result
+    }
+
+    /// The agent session axis (ADR 0076, 0077): who the agent is comes
+    /// from the caller the host built, the session and generation from the
+    /// host-built context. Refusals are typed.
+    fn agent_gate(
+        &self,
+        cx: &CallContext,
+        request: Request<'_>,
+    ) -> Result<AgentGate, ContractError> {
+        let agent = cx.chain().find_map(|c| match c {
+            Caller::Agent {
+                run,
+                provider,
+                model,
+            } => Some((*run, provider.as_str(), model.as_str())),
+            _ => None,
+        });
+        let Some(caller) = agent else {
+            return Ok(AgentGate::Unchanged);
+        };
+        let Some(binding) = cx.agent_session() else {
+            if request.operation.is_some() {
+                return Err(denied(
+                    "an agent operation is made only in an agent session",
+                    Some("a charter the person approves"),
+                ));
+            }
+            if self.agents.is_some_and(|a| a.has_live_run(caller.0)) {
+                return Err(denied("the call lost its agent session context", None));
+            }
+            return Ok(AgentGate::Unchanged);
+        };
+        if cx.cancel().is_cancelled() {
+            return Err(ContractError::Cancelled);
+        }
+        let agents = self
+            .agents
+            .ok_or_else(|| agent_refusal_error(&AgentRefusal::NoSession))?;
+        // A debugger read outside an operation class is the person's
+        // session's state (`debug.observe.user`).
+        let class = request.operation.or(match request.class {
+            AccessClass::Query(Sensitivity::Debugger) => Some(OperationClass::DebugObserveUser),
+            _ => None,
+        });
+        let charter = agents
+            .evaluate(
+                binding,
+                caller,
+                class,
+                request.target,
+                self.roots,
+                std::time::Instant::now(),
+            )
+            .map_err(|(refusal, _)| agent_refusal_error(&refusal))?;
+        if let Some(class) = class
+            && !agent_class_allowed(class)
+        {
+            return Err(agent_refusal_error(&AgentRefusal::Policy(class)));
+        }
+        if request.class == AccessClass::Privileged(Privilege::Process) {
+            return Err(denied(
+                "in an agent session, tasks run only through the charter, and no charter class grants tasks yet",
+                Some("the owner's decision at checkpoint AG-006"),
+            ));
+        }
+        Ok(AgentGate::InSession(
+            charter.roots().iter().map(|(id, _)| *id).collect(),
+        ))
     }
 
     fn evaluate(
@@ -424,6 +579,9 @@ impl Access<'_> {
         request: Request<'_>,
         confirm: Option<(&str, Option<Confirmation>)>,
     ) -> Result<Authorization, ContractError> {
+        // The agent session axis first: a call in a session is held to
+        // its charter before anything else.
+        let gate = self.agent_gate(cx, request)?;
         // The caller axis, over the whole chain: delegation only narrows.
         let mut sharing = false;
         let mut needs_confirmation = confirm.is_some();
@@ -437,6 +595,14 @@ impl Access<'_> {
         }
         // The root axis.
         let root = self.decision_root(request.path, sharing)?;
+        if let AgentGate::InSession(scope) = &gate
+            && !root.is_some_and(|r| scope.contains(&r.id()))
+        {
+            return Err(denied(
+                "this is outside the folders of the agent session's charter",
+                None,
+            ));
+        }
         let (root_path, epoch) = match root {
             Some(r) => (Some(r.root().to_path_buf()), r.epoch()),
             None if request.permission.is_some() || sharing => {
@@ -615,6 +781,8 @@ impl Access<'_> {
                 class: AccessClass::Privileged(Privilege::Process),
                 target: entry.name.to_owned(),
                 outcome: AuditOutcome::Elevated,
+                agent_session: cx.agent_session(),
+                operation: None,
             });
         }
         cx.delegate(Caller::FirstParty(entry.name), cx.deadline())
@@ -636,6 +804,8 @@ impl Access<'_> {
             class,
             target,
             outcome,
+            agent_session: cx.agent_session(),
+            operation: None,
         });
     }
 
