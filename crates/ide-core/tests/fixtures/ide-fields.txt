@@ -129,6 +129,9 @@ artifacts
 # Subsystem: the shared credential service, the operating system store
 # behind a worker thread with deadlines (Phase 3 036)
 credentials
+# Subsystem: agent sessions, their charters, budgets, ledger and audit,
+# created on the first approved charter (AG-003, ADR 0076)
+agent_sessions
 # Subsystem: hosted Git services (pull and merge requests) above the VCS
 # providers (Phase 3 037)
 hosting

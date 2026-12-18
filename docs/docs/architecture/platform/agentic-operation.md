@@ -54,6 +54,8 @@ Verified on `claude/project-thread-yyz7ay` at 9bf766b (2026-12-11) and re-checke
 
 An **agent session** is a core subsystem record (ADR 0054), created only when a person approves a charter, and attached to exactly one agent run (`ide_ai::run`). It is not a thread, a process or a background service; it is state the owner thread consults when an agent call arrives.
 
+Implemented in `ide_core::agent_sessions` (AG-003): the `AgentSessions` subsystem is an `Option` on `Ide` that stays `None` until the first approved charter, and AI being off refuses approval. The wire types (`AgentSessionId`, `OperationClass`, `CharterBudgets`, `CharterRequest`) are in `ide_contracts::wire`; the approved `Charter` exists only in the core.
+
 ```mermaid
 flowchart LR
   run[Agent run: model limits] --- as[Agent session: charter, budgets, generation, owned resources, audit]
@@ -79,11 +81,13 @@ The charter is the exact grant the person approves. It is shown in fixed first-p
 | Test scope | Test configurations, or a discovered test selector within them (never free arguments) | Test configuration fingerprint |
 | Operation classes | The classes in section 5 the agent may use, each opt-in | Class identifiers and contract version |
 | Budgets | Section 4.4 | Enforced by the core |
-| Expiry | Absolute wall-clock end, default 30 minutes, maximum set by the person | Clock |
+| Expiry | Default 30 minutes, at most 4 hours, measured on the monotonic clock from approval (a wall-clock jump neither shortens nor extends it) | Monotonic clock |
 | Sharing | Which sensitivities may leave the computer to the model provider (existing sharing grants) | Provider, model, endpoint (existing grant binding) |
 | Purpose | The person's stated goal, shown in the audit | Audit only; grants nothing |
 
-The charter is **not** model-authored. An agent may *request* a charter (a typed request listing classes, configurations and budgets it wants); Sorite renders the request in its own words, the person edits or declines it, and only the approved version exists. A request that names a configuration, root or class the agent could not have learned through authorised queries is shown as such.
+Targets are not a charter field yet: every charter is bound to the local target, and the field arrives with remote targets (P4-039, separately gated).
+
+The charter is **not** model-authored. An agent may *request* a charter (a typed request listing classes, configurations and budgets it wants); Sorite renders the request in its own words, the person edits or declines it, and only the approved version exists. A request that names a configuration, root or class the agent could not have learned through authorised queries is shown as such. In the core, a `CharterRequest` (size-limited, unknown fields refused) becomes a `CharterDraft` the dialog shows: roots resolve to open folders at their current epoch, configurations to their fingerprints, budgets are clamped, and anything that does not exist is listed as unknown. Approval checks the epochs and fingerprints again. `Charter` has private fields, no public constructor and no `Deserialize`, so no request data can become one.
 
 ### 4.3 Lifecycle
 

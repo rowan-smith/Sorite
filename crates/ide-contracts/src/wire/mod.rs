@@ -3,6 +3,7 @@
 //! implement, so the compiler enforces the separation.
 
 mod access;
+mod agent;
 mod capability;
 mod error;
 mod icon;
@@ -14,6 +15,10 @@ mod version;
 
 pub use access::{
     AccessClass, Budget, CallerRecord, CancelRequest, Privilege, Scope, Sensitivity, TimeBudget,
+};
+pub use agent::{
+    AgentSessionId, CharterBudgets, CharterRequest, MAX_CHARTER_EXPIRY, MAX_CHARTER_ID,
+    MAX_CHARTER_ITEMS, MAX_CHARTER_PURPOSE, OperationClass,
 };
 pub use capability::{
     CapabilityDescriptor, ContextRole, CostHints, MAX_CAPABILITY_ID, valid_capability_id,

@@ -17,8 +17,8 @@ Evidence for the [agentic operation queue](./agentic-operation.md) (`/next-impl/
 |---|---|---|
 | AG-001 | Reconcile the baseline | Done ([below](#ag-001)) |
 | AG-002 | Ownership tags and session-addressed debugger operations | Done ([below](#ag-002)) |
-| AG-003 | Agent session subsystem and charter contract | Next |
-| AG-004 | Access integration: charter rule and agent operation descriptors | Not started |
+| AG-003 | Agent session subsystem and charter contract | Done ([below](#ag-003)) |
+| AG-004 | Access integration: charter rule and agent operation descriptors | Next |
 | AG-005 | Interruption, takeover, revocation and cleanup engine | Not started |
 | AG-006 | Checkpoint A: owner review and access policy (STOP) | Not started |
 | AG-007 to AG-019 | Stage B, Stage C and the final checkpoint | Not started; placement in [the plan](./agentic-operation.md#placement-in-the-programme) |
@@ -244,3 +244,95 @@ New, in `crates/ide-core/tests/debug_addressed.rs` (fast tier, fake adapter) and
 - Task, terminal and language-server trees are always held by the person; the holder is set for agent launches in AG-007 (debug) and AG-013 (tests).
 - Process-tree containment is unchanged per platform ([AG-001](#ag-001-processes)): on Windows, E-02 is still not implemented.
 - Evidence comes from this Linux virtual machine; the fast tier runs the new tests on Linux on push, and macOS and Windows in the extended tier.
+
+## AG-003: Agent session subsystem and charter contract {#ag-003}
+
+The agent session subsystem exists, with its charter, lifecycle, budgets, ledger, in-flight list and audit. **It still grants nothing**: admission is called only from tests, and the access rule is unchanged until AG-004 routes agent calls through it and AG-006 decides the policy.
+
+### What changed
+
+| Area | Change |
+|---|---|
+| `ide-contracts` (`wire::agent`) | `AgentSessionId`; `OperationClass` (the 9 classes of spec section 5, with their `debug.observe` style ids and whether each changes state); `CharterBudgets` (defaults from spec 4.4, `MAX` and `clamped`); `CharterRequest`, the only type an agent submits (unknown fields refused, at most 16 roots, configurations, tests and classes, 256-character ids, 500-character purpose, refused rather than cut) |
+| Invalidations | `Invalidation::AgentSessions`; vocabulary 1.19 |
+| `ide-core::agent_sessions` | `AgentSessions` subsystem (ADR 0054), an `Option` on `Ide` created by the first approved charter; `CharterDraft` (what the charter dialog shows and the person edits) and `Charter` (private fields, built only on approval, fingerprinted; a `compile_fail` doctest proves it cannot be decoded); the lifecycle table `next_state`; typed `AgentRefusal`; ledger (`OwnedResource`, at most 256) and in-flight list (`InFlight`, one state-changing operation per session, 8 per session, 16 in total) |
+| `Ide` | `agent_charter_draft`, `approve_agent_charter` (refused while AI is off, or when a folder's epoch or a configuration's fingerprint moved since the draft), `agent_sessions`, `agent_session`, `interrupt_agent_session`, `resume_agent_session`, `take_over_agent_session`, `end_agent_session`, `agent_audit_problems`. Admission, acquisition and the ledger have test-only entry points (`cfg(test)` or ide-core's `testing` feature) |
+| Run configurations | `RunConfigState::revision`, bumped when the combined list is rebuilt; `configuration_fingerprint` hashes the configuration, its scope and folder |
+
+### Bounds
+
+| What | Bound | Overload |
+|---|---|---|
+| Live agent sessions | 4 | Approval refused |
+| Closed sessions kept in memory | 8 | Oldest dropped (its audit is already on disk) |
+| Agent debug sessions, all sessions | 1 | That acquisition refused |
+| Agent process trees, all sessions | 8 | That acquisition refused |
+| Output to the model | Per charter (default 4 MiB, 64 KiB per call), 16 MiB across sessions | That acquisition refused |
+| Operations, state-changing operations | Per charter (default 500, 200) | Session ends |
+| Breakpoints, launches, stops | Per charter (default 16, 10, 100) | That acquisition refused |
+| Refusals | 50 per session, 10 per minute | Session ends |
+| Audit in memory | 1 MiB per session, 8 MiB across live sessions | Session pauses, shown (fail closed) |
+| Audit on disk | 30 days, 256 files, 64 MiB | Oldest pruned after each write |
+| Expiry | Charter (default 30 minutes, at most 4 hours), monotonic clock | Session ends |
+
+### Revocation
+
+| Trigger | Where | Result |
+|---|---|---|
+| Trust or permission change of a chartered folder | `Subsystem::permission_changed` compares each root's epoch with the charter's | `Revoked(PermissionEpoch)` |
+| Folder closed, workspace switched | `Subsystem::roots_changed` | `Revoked(RootClosed)` |
+| Configuration edited or removed | After the subsystem poll, only when the run configuration revision moved | That entry withdrawn, generation bumped; the session stays active |
+| Provider, model or endpoint | Admission compares the run's route with the charter's | `Revoked(RouteChanged)` |
+| AI switched off | `set_ai_enabled(false)`, and admission while AI is off | `Revoked(AiDisabled)` for every session |
+| Shutdown | `Ide::shutdown` | `Shutdown` for every session, audits sealed |
+| Expiry | Subsystem poll and admission | `Expired` |
+
+A session with nothing owned and nothing in flight closes at once and its audit is sealed. Otherwise it stays Draining; the cleanup engine that empties the ledger and reconciles in-flight work is AG-005.
+
+### Audit
+
+Records are metadata only (`AuditKind::Metadata`): operation, class, targets, outcome, generation and the operations used, with room for the size and hash of what the model saw. On close the audit is written to `<configuration folder>/agent-audit/<start>-<id>.json`, owner-only on Unix (`0600` through `replace_private_file`), and in the per-user configuration folder on Windows. A write failure is kept for the person (`agent_audit_problems`). AG-004 adds the agent session id to the access check's `AuditEntry`, so the access decisions and these records stay one trail.
+
+### Tests
+
+New, in `crates/ide-core/tests/agent_sessions.rs` (16, fast tier) and two unit tests in the module:
+
+| Test | What it proves |
+|---|---|
+| `the_lifecycle_table` (unit) | Every allowed transition, and that nothing else applies |
+| `refusals_flood_per_minute_and_in_total` (unit) | 10 per minute and 50 in total |
+| `with_ai_off_no_charter_is_approved_and_the_subsystem_never_exists` | AI off: approval refused, no subsystem, nothing polled |
+| `a_draft_holds_only_what_exists_and_clamps_budgets` | Unknown folder, configuration and class listed, not granted; budgets clamped; oversized and unknown-field requests refused |
+| `an_approved_session_admits_only_chartered_classes_at_its_generation` | Generation 1 on approval, bumped on every transition; unchartered class and old generation refused with typed results; pause keeping reads |
+| `losing_trust_revokes_the_session`, `closing_the_folder_revokes_the_session`, `a_route_change_revokes_the_session`, `switching_ai_off_revokes_every_session` | Each revocation trigger |
+| `a_changed_configuration_withdraws_only_that_entry` | Only the edited entry goes; an unrelated new configuration changes nothing; a stale draft is refused at approval |
+| `per_session_budgets_end_or_refuse` | Every per-charter budget, with refuse-versus-end behaviour |
+| `aggregate_limits_hold_across_sessions` | Debug sessions, processes, output and live sessions across two to four sessions |
+| `in_flight_work_is_bounded_and_keeps_an_ended_session_draining` | One state-changing operation in flight, 8 per session; an ended session with work in flight or owned resources stays Draining |
+| `expiry_follows_the_monotonic_clock` | Expiry is measured on `Instant` only |
+| `a_refusal_flood_ends_the_session` | The eleventh refusal in a minute ends it |
+| `a_full_audit_pauses_the_session_where_the_person_sees_it` | Fail closed: refused, paused with the reason, invalidation marked |
+| `a_closed_session_is_sealed_into_private_storage` | File written, owner-only on Unix, metadata records; shutdown seals live sessions |
+| `taking_over_ends_the_agents_part` | Takeover closes the session; the agent is refused |
+| `Charter` doctest (`compile_fail`) | A charter cannot be decoded from JSON |
+
+Removing the permission hook or the configuration check makes the matching tests fail (checked).
+
+### Checks
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check` | Clean |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings` | Clean (also without the `testing` feature: product builds compile the subsystem with admission unused) |
+| `cargo test --locked -p ide-contracts` | All passed (3 new) |
+| `cargo test --locked -p ide-core --lib`, `--doc agent_sessions` | 191 and 1 passed |
+| `cargo test --locked -p ide-core --test agent_sessions --test foundations --test access --test run_configs --test ai --test ai_tools` | All passed (`foundations` includes the field allow-list) |
+| Docs build | Success, no broken links or anchors |
+
+### Limits
+
+- Nothing outside tests admits agent operations yet (AG-004), and nothing cleans up a Draining session's resources (AG-005).
+- `EndReason::RunCancelled` is defined but not wired: the agent run set that cancels runs is AW-006.
+- The charter has no target field: every charter is local (remote targets are gated, P4-039).
+- On Windows the audit file has the per-user configuration folder's permissions, not an explicit owner-only ACL (the E-01 helper covers only run secrets and is temporary).
+- The defaults are provisional and reviewed at AG-012. Evidence is from this Linux virtual machine; macOS and Windows run the tests in CI.

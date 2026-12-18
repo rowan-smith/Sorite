@@ -601,6 +601,9 @@ pub struct Ide {
     pub(crate) scaffolds: project_templates::ProjectTemplatesState,
     /// The shared credential service (036).
     pub(crate) credentials: credentials::CredentialState,
+    /// Agent sessions (AG-003): created on the first approved charter,
+    /// never while AI is off.
+    pub(crate) agent_sessions: Option<crate::agent_sessions::AgentSessions>,
     pub(crate) breakpoints: crate::breakpoints::BreakpointStore,
     pub(crate) appearance: crate::appearance::Appearance,
     pub(crate) artifacts: crate::artifacts::ArtifactState,
@@ -853,6 +856,7 @@ impl Ide {
                 options.credentials.clone(),
                 Arc::clone(&waker),
             ),
+            agent_sessions: None,
             breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
             appearance: crate::appearance::Appearance::new(
                 settings.appearance.clone(),
@@ -989,6 +993,11 @@ impl Ide {
         {
             ai.enabled = enabled;
             self.persist_settings();
+        }
+        if !enabled {
+            self.end_agent_sessions(crate::agent_sessions::EndReason::Revoked(
+                crate::agent_sessions::Revocation::AiDisabled,
+            ));
         }
     }
 
@@ -2873,6 +2882,7 @@ impl Ide {
         self.recovery_tick(now);
         self.semantics_tick(now);
         self.subsystems_poll(now);
+        self.agent_sessions_tick();
         self.credentials_tick();
         self.hosting_tick();
         self.resources_tick();
@@ -4577,6 +4587,7 @@ impl Ide {
 
     /// Stop language services, waiting briefly for orderly shutdown.
     pub fn shutdown(&mut self) {
+        self.end_agent_sessions(crate::agent_sessions::EndReason::Shutdown);
         if let Some(ai) = self.ai.as_deref_mut() {
             ai.shutdown();
         }
@@ -4630,6 +4641,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) recent: &'a mut recent_projects::RecentProjectsState,
     pub(crate) scaffolds: &'a mut project_templates::ProjectTemplatesState,
     pub(crate) credentials: &'a mut credentials::CredentialState,
+    pub(crate) agent_sessions: Option<&'a mut crate::agent_sessions::AgentSessions>,
 }
 
 impl Ide {
@@ -4670,6 +4682,7 @@ impl Ide {
             recent: &mut self.recent,
             scaffolds: &mut self.scaffolds,
             credentials: &mut self.credentials,
+            agent_sessions: self.agent_sessions.as_mut(),
         }
     }
 
@@ -4705,6 +4718,7 @@ impl Ide {
             recent,
             scaffolds,
             credentials,
+            agent_sessions,
         } = self.parts(now);
         let all: [&mut dyn Subsystem; 23] = [
             tasks,
@@ -4733,6 +4747,10 @@ impl Ide {
         ];
         for subsystem in all {
             step(subsystem, &mut cx);
+        }
+        // Created on the first approved charter (AG-003).
+        if let Some(agent_sessions) = agent_sessions {
+            step(agent_sessions, &mut cx);
         }
     }
 

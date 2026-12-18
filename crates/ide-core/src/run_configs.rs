@@ -48,6 +48,9 @@ pub(crate) struct RunConfigState {
     pub(crate) next_session: u64,
     /// The most recent start, for Rerun.
     pub(crate) last: Option<(String, crate::run_sessions::RunMode)>,
+    /// Bumped whenever the combined list is rebuilt (agent charters
+    /// compare their configuration fingerprints then).
+    pub(crate) revision: u64,
 }
 
 impl RunConfigState {
@@ -65,6 +68,7 @@ impl RunConfigState {
             sessions: Vec::new(),
             next_session: 1,
             last: None,
+            revision: 0,
         }
     }
 
@@ -150,6 +154,7 @@ impl RunConfigState {
     }
 
     fn combine(&mut self) {
+        self.revision += 1;
         self.entries = match &self.primary {
             Some(primary) => runconfig::combine(&self.shared, &self.workspace(), primary),
             None => Vec::new(),

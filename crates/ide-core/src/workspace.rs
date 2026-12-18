@@ -499,7 +499,8 @@ pub enum WorkspaceError {
 /// stays in the workspace (reordering keeps it); a root removed and added
 /// again gets a new one. Across sessions a root is identified by its
 /// canonical path.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
+#[serde(transparent)]
 pub struct RootId(pub u64);
 
 /// One root folder of the workspace. Identity is the canonical root path;

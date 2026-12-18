@@ -7,6 +7,7 @@
 //! app is one client of this API, the benchmark tool another.
 
 pub mod access;
+pub mod agent_sessions;
 mod ai_context_more;
 mod ai_context_sources;
 mod ai_edit;
