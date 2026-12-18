@@ -339,12 +339,56 @@ pub fn activity_button_on(
     badge: Option<&str>,
     right: bool,
 ) -> egui::Response {
+    activity_button_toned(
+        ui,
+        icon,
+        name,
+        selected,
+        badge.map(|b| (b, BadgeTone::Accent)),
+        right,
+    )
+}
+
+/// How a view badge is coloured: the accent (unread notifications) or a
+/// view badge's level (ADR 0080 decision 5). There is no tone for trust
+/// or approvals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BadgeTone {
+    Accent,
+    Info,
+    Warning,
+    Error,
+}
+
+impl From<ide_core::presentation::BadgeLevel> for BadgeTone {
+    fn from(level: ide_core::presentation::BadgeLevel) -> Self {
+        use ide_core::presentation::BadgeLevel as L;
+        match level {
+            L::Info => Self::Info,
+            L::Warning => Self::Warning,
+            L::Error => Self::Error,
+        }
+    }
+}
+
+/// [`activity_button_on`] with a toned badge.
+pub fn activity_button_toned(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    name: &str,
+    selected: bool,
+    badge: Option<(&str, BadgeTone)>,
+    right: bool,
+) -> egui::Response {
     let t = style::tokens(ui.ctx());
     let c = style::colors(ui.ctx());
     let side = t.sizes.activity_bar - t.spacing.m;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), Sense::click());
     let label = match badge {
-        Some(b) => format!("{name} ({b})"),
+        Some((b, BadgeTone::Accent)) => format!("{name} ({b})"),
+        Some((b, BadgeTone::Info)) => format!("{name} ({b}, information)"),
+        Some((b, BadgeTone::Warning)) => format!("{name} ({b}, warnings)"),
+        Some((b, BadgeTone::Error)) => format!("{name} ({b}, errors)"),
         None => name.to_owned(),
     };
     response.widget_info(|| WidgetInfo::labeled(Role::Tab, true, &label));
@@ -385,11 +429,16 @@ pub fn activity_button_on(
             c.muted
         },
     );
-    if let Some(text) = badge {
+    if let Some((text, tone)) = badge {
+        let (fill, ink) = match tone {
+            BadgeTone::Accent | BadgeTone::Info => (c.accent, c.on_accent),
+            BadgeTone::Warning => (c.warning, c.editor),
+            BadgeTone::Error => (c.error, c.on_accent),
+        };
         let galley = ui.painter().layout_no_wrap(
             text.to_owned(),
             egui::TextStyle::Small.resolve(ui.style()),
-            c.on_accent,
+            ink,
         );
         let size = galley.size() + egui::vec2(t.spacing.s, 0.0);
         let at = egui::Rect::from_min_size(
@@ -397,9 +446,9 @@ pub fn activity_button_on(
             egui::vec2(size.x.max(size.y), size.y),
         );
         ui.painter()
-            .rect_filled(at, style::radius(t.shape.radius_large), c.accent);
+            .rect_filled(at, style::radius(t.shape.radius_large), fill);
         ui.painter()
-            .galley(at.center() - galley.size() / 2.0, galley, c.on_accent);
+            .galley(at.center() - galley.size() / 2.0, galley, ink);
     }
     response.on_hover_text(name)
 }

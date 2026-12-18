@@ -15,6 +15,12 @@ The native workbench collects everything worth knowing in one place, the **Notif
 
 ![The Notifications panel with nothing new: "You're all caught up."](/img/docs/guides/notifications/notifications-dark.png)
 
+## Plans with steps
+
+An operation made of several steps lists them on its card, one a line, each pending, running, done, failed or skipped. Running a [run configuration](./debugging.md) with steps before it, or a compound, does this: the steps before each part, then the part itself. A card lists at most 32 steps. When the run ends the card keeps its outcome and, if a part failed, which part and why.
+
+![A run of the Shop configuration: cargo check done, cargo test running, Start Shop waiting.](/img/docs/guides/notifications/plan-dark.png)
+
 ## While something runs
 
 The status bar shows running operations at its left end, for example *cargo build 40%*, or *2 operations running*. Click it to open the notification centre.

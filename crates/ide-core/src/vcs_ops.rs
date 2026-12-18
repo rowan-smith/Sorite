@@ -714,6 +714,7 @@ impl Ide {
         spec.progress = Some(crate::notifications::NotificationProgress {
             fraction: None,
             cancellable: true,
+            steps: Vec::new(),
         });
         spec.awaited = true;
         self.vcs.ops.runs.push_back(RunView {

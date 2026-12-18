@@ -316,7 +316,8 @@ fn wire_menu(m: MenuLocation) -> Option<WireMenu> {
         MenuLocation::EditorContext => WireMenu::EditorContext,
         MenuLocation::ExplorerContext => WireMenu::ExplorerContext,
         MenuLocation::TabContext => WireMenu::TabContext,
-        MenuLocation::RecentProjectContext => return None,
+        // Recent projects (Phase 3 035) and subject menus (AW-003).
+        _ => return None,
     })
 }
 

@@ -22,6 +22,9 @@ use ide_core::capabilities::{
 use ide_core::config::ConfigPaths;
 use ide_core::invalidations::{Invalidation, RegistryKind};
 use ide_core::presentation::{
+    BadgeData, BadgeLevel, RESERVED_BADGE_LEVELS, ViewBadge, badge_from_result,
+};
+use ide_core::presentation::{
     Cell, Dock, MAX_DEPTH, MAX_PER_ORIGIN, MAX_ROWS, MAX_TEXT, Presentation, PresentationError,
     Side, StatusData, StatusItemDescriptor, StatusText, TabInfoData, TabInstances,
     TabTypeDescriptor, TreePage, TreeRow, ViewContent, ViewData, ViewDescriptor, ViewModelKind,
@@ -141,6 +144,7 @@ fn tree_view(id: &str, source: &str, origin: Origin) -> Presentation {
             source: source.into(),
         },
         refresh_on: vec!["vcs".into()],
+        badge: None,
         origin,
     })
 }
@@ -955,4 +959,127 @@ fn disabling_an_extension_removes_its_tab_types_and_views() {
     );
     // Built-ins are untouched.
     assert!(f.ide.presentation().view("explorer").is_some());
+}
+
+// ---- view badges (AW-003, ADR 0080 decision 5) --------------------------------
+
+thread_local! {
+    static BADGE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+fn start_badge(
+    _: &mut ToolSession<'_>,
+    _: u64,
+    _: &ToolInput,
+    _: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    Ok(ToolStart::Done(ToolOutput {
+        content: BADGE.with(|b| b.borrow().clone()),
+        items: 1,
+        ..ToolOutput::default()
+    }))
+}
+
+fn badge_of(ide: &mut Ide, view: &str) -> BadgeData {
+    let ticket = match ide.request_view_badge(view) {
+        Ok(t) => t,
+        Err(why) => return BadgeData::Failed(why),
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match ide.view_badge(ticket) {
+            BadgeData::Pending => {}
+            other => return other,
+        }
+        ide.poll(Instant::now());
+        ide.wait_for_background(Duration::from_millis(5));
+        assert!(Instant::now() < deadline, "timed out");
+    }
+}
+
+#[test]
+fn a_badge_answer_is_a_bounded_count_and_level_never_reserved_chrome() {
+    assert_eq!(
+        badge_from_result(r#"{"count": 3, "level": "error"}"#),
+        Ok(Some(ViewBadge {
+            count: 3,
+            level: BadgeLevel::Error
+        }))
+    );
+    assert_eq!(
+        badge_from_result(r#"{"count": 2}"#).unwrap().unwrap().level,
+        BadgeLevel::Info
+    );
+    assert_eq!(
+        badge_from_result(r#"{"count": 0, "level": "warning"}"#),
+        Ok(None)
+    );
+    for level in RESERVED_BADGE_LEVELS {
+        let why = badge_from_result(&format!(r#"{{"count": 1, "level": "{level}"}}"#)).unwrap_err();
+        assert!(why.contains("reserved"), "{why}");
+    }
+    assert!(badge_from_result(r#"{"count": 1, "level": "blink"}"#).is_err());
+    assert!(badge_from_result(r#"{"count": -1}"#).is_err());
+    assert!(badge_from_result("[]").is_err());
+    let big = format!(
+        r#"{{"count": 1, "level": "info", "x": "{}"}}"#,
+        "y".repeat(300)
+    );
+    assert!(badge_from_result(&big).is_err());
+}
+
+#[test]
+fn a_view_badge_is_asked_as_its_contributor_and_problems_has_one() {
+    let mut f = fixture();
+    // Naming a query that is not registered is refused.
+    let mut v = tree_view("test.badged", "acme.items", Origin::BuiltIn);
+    if let Presentation::View(d) = &mut v {
+        d.content = ViewContent::BuiltIn;
+        d.badge = Some("test.badge".into());
+    }
+    let refused = f.ide.register_presentation(v.clone()).unwrap_err();
+    assert!(refused.to_string().contains("badge"), "{refused}");
+    let mut query = tree_query("test.badge");
+    query.handler = CapabilityHandler::Native(NativeCapability::Query {
+        owner: "tests",
+        validate: validate::page,
+        start: start_badge,
+    });
+    f.ide.register_capability(query).unwrap();
+    f.ide.register_presentation(v).unwrap();
+
+    BADGE.with(|b| *b.borrow_mut() = r#"{"count": 5, "level": "warning"}"#.into());
+    assert_eq!(
+        badge_of(&mut f.ide, "test.badged"),
+        BadgeData::Ready(Some(ViewBadge {
+            count: 5,
+            level: BadgeLevel::Warning
+        }))
+    );
+    BADGE.with(|b| *b.borrow_mut() = r#"{"count": 1, "level": "approval"}"#.into());
+    assert!(matches!(
+        badge_of(&mut f.ide, "test.badged"),
+        BadgeData::Failed(why) if why.contains("reserved")
+    ));
+
+    // An extension's view asks as the extension, which holds no grant.
+    f.ide.register_capability(tree_query("acme.items")).unwrap();
+    let mut ext = tree_view("acme.views/counted", "acme.items", acme());
+    if let Presentation::View(d) = &mut ext {
+        d.badge = Some("test.badge".into());
+    }
+    f.ide.register_presentation(ext).unwrap();
+    assert!(matches!(
+        badge_of(&mut f.ide, "acme.views/counted"),
+        BadgeData::Failed(why) if why.contains("holds no grant")
+    ));
+    // A view without a badge has nothing to ask.
+    assert!(f.ide.request_view_badge("explorer").is_err());
+
+    // Problems: errors and warnings; none here, so nothing is drawn.
+    let problems = f.ide.presentation().view("problems").unwrap().clone();
+    assert_eq!(problems.badge.as_deref(), Some("sorite.problem_counts"));
+    assert_eq!(problems.refresh_on, ["diagnostics"]);
+    assert_eq!(badge_of(&mut f.ide, "problems"), BadgeData::Ready(None));
 }

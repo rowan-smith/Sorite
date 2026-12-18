@@ -630,6 +630,7 @@ impl Ide {
         spec.progress = Some(n::NotificationProgress {
             fraction: None,
             cancellable: true,
+            steps: Vec::new(),
         });
         spec.target = Some(n::NotificationTarget::View("profiler".into()));
         spec.awaited = true;

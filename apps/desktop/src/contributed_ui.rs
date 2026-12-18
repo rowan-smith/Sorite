@@ -61,6 +61,27 @@ impl SoriteApp {
         }) {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
+        // View badges: for the views on an activity bar whose entry names
+        // a badge query, asked again only after their invalidations.
+        let layout = self.shell.layout().clone();
+        let on_bar: Vec<String> = self
+            .ide
+            .presentation()
+            .views()
+            .iter()
+            .filter(|v| v.badge.is_some() && views::on_bar(&layout, &v.id))
+            .map(|v| v.id.clone())
+            .collect();
+        let on_bar: Vec<&str> = on_bar.iter().map(String::as_str).collect();
+        let before = self.badges.requests;
+        if self
+            .badges
+            .follow(&mut self.ide, &on_bar, presentation, kinds)
+        {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        } else if self.badges.requests != before {
+            ctx.request_repaint();
+        }
         // Contributed status items: asked when registered and again when
         // the registry or a presentation invalidation says they changed.
         let before = self.status_texts.requests;

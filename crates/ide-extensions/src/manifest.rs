@@ -746,6 +746,32 @@ pub enum MenuLocation {
     TabContext,
     /// An entry of the recent projects list (Phase 3 035).
     RecentProjectContext,
+    /// Subject menus (ADR 0080 decision 4): the menu of a symbol, a
+    /// problem, a test, a changed file, a stack frame or a reference. The
+    /// command runs on a subject the core resolved; only built-in commands
+    /// are listed there until manifests can say which subject a command
+    /// takes (P4-035).
+    SymbolContext,
+    DiagnosticContext,
+    TestContext,
+    ChangeContext,
+    StackFrameContext,
+    ReferenceContext,
+}
+
+impl MenuLocation {
+    /// A subject menu ([`MenuLocation::SymbolContext`] and the rest).
+    pub fn is_subject_menu(self) -> bool {
+        matches!(
+            self,
+            Self::SymbolContext
+                | Self::DiagnosticContext
+                | Self::TestContext
+                | Self::ChangeContext
+                | Self::StackFrameContext
+                | Self::ReferenceContext
+        )
+    }
 }
 
 /// Icons a command may name (drawn by the workbench).
@@ -1642,6 +1668,9 @@ impl Manifest {
             if duplicate_of(&command.when).is_some() || duplicate_of(&command.menus).is_some() {
                 bad("when", "a context or menu is listed twice");
             }
+            if command.menus.iter().any(|m| m.is_subject_menu()) {
+                bad("menus", "subject menus list only built-in commands for now");
+            }
             if command.when.contains(&CommandContext::ExplorerFile)
                 && command.when.contains(&CommandContext::ExplorerFolder)
             {
@@ -2414,6 +2443,15 @@ menus = ["palette", "editorContext"]
             (
                 "menus = [\"palette\", \"editorContext\"]",
                 "menus = [\"statusBar\"]",
+            ),
+            // Subject menus take built-in commands only (AW-003).
+            (
+                "menus = [\"palette\", \"editorContext\"]",
+                "menus = [\"testContext\"]",
+            ),
+            (
+                "menus = [\"palette\", \"editorContext\"]",
+                "menus = [\"palette\", \"stackFrameContext\"]",
             ),
             (
                 "category = \"Edit\"",

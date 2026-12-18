@@ -16,7 +16,6 @@ Plan: /docs/docs/roadmap/agentic-workbench.md. Specification: /docs/docs/archite
 ## Order
 
 Stage A — generic workbench mechanisms (no AI)
-- 003 Subject contexts, view badges and structured progress
 
 Stage B — conversations, runs and views
 - 004 Sorite AI contributions and lazy activation (before EM-011)

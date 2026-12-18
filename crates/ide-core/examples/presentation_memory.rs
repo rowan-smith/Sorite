@@ -38,6 +38,7 @@ fn view(i: usize) -> Presentation {
             source: "sorite.vcs_status".into(),
         },
         refresh_on: vec!["vcs".into()],
+        badge: None,
         origin: Origin::Extension {
             id: ExtensionId::parse(ext).unwrap(),
         },

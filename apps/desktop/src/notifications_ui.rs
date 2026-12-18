@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui::{self, Key as EKey, Role, Sense, WidgetInfo};
 use ide_core::Notice;
-use ide_core::notifications::{NotificationLevel, NotificationSource, NotificationSpec};
+use ide_core::notifications::{NotificationLevel, NotificationSource, NotificationSpec, StepState};
 use ide_workbench::model::icons::Icon;
 use ide_workbench::model::notifications::{self as model, Entry, Level, Source, Target};
 
@@ -258,7 +258,7 @@ impl SoriteApp {
                 .max(ui.text_style_height(&egui::TextStyle::Body));
             let button = ui.spacing().interact_size.y + t.spacing.s;
             let height = |e: &Entry| {
-                let lines = 2 + e.text.lines().count();
+                let lines = 2 + e.text.lines().count() + step_lines(e);
                 let extra = if e.item.running() || !e.item.actions.is_empty() {
                     button + t.spacing.s
                 } else {
@@ -379,8 +379,24 @@ impl SoriteApp {
     }
 }
 
+/// Lines a card gives its plan's steps.
+fn step_lines(e: &Entry) -> usize {
+    e.item.progress.as_ref().map_or(0, |p| p.steps.len())
+}
+
+/// A step's icon and colour by its state.
+fn step_look(c: &style::Colors, state: StepState) -> (Icon, egui::Color32) {
+    match state {
+        StepState::Pending => (Icon::Box, c.muted),
+        StepState::Running => (Icon::Clock, c.accent),
+        StepState::Done => (Icon::Check, c.success),
+        StepState::Failed => (Icon::Close, c.error),
+        StepState::Skipped => (Icon::Minus, c.muted),
+    }
+}
+
 /// One notification card: level icon, title, dismiss; source and age;
-/// text; progress or actions.
+/// text; plan steps; progress or actions.
 #[allow(clippy::too_many_arguments)]
 fn row(
     ui: &mut egui::Ui,
@@ -439,10 +455,55 @@ fn row(
         text_line(labels, l, c.text, y);
         y += line;
     }
+    // The plan's steps, one a line (ADR 0080 decision 6).
+    let steps = e
+        .item
+        .progress
+        .as_ref()
+        .map(|p| p.steps.as_slice())
+        .unwrap_or_default();
+    for step in steps {
+        let (glyph, tint) = step_look(&c, step.state);
+        icons::paint(
+            ui.painter(),
+            egui::Rect::from_min_size(
+                egui::pos2(x, y + (line - icon_side) / 2.0),
+                egui::vec2(icon_side, icon_side),
+            ),
+            glyph,
+            tint,
+        );
+        let l = labels.lay(
+            ui.ctx(),
+            &step.title,
+            if step.state == StepState::Pending {
+                c.muted
+            } else {
+                c.text
+            },
+            (room - icon_side - t.spacing.xs).max(1.0),
+        );
+        let s = Labels::size(ui.ctx(), &l);
+        labels.paint(
+            ui.painter(),
+            egui::pos2(x + icon_side + t.spacing.xs, y + (line - s.y) / 2.0),
+            &l,
+        );
+        y += line;
+    }
     // A screen reader reads the whole card from the row.
     let mut name = format!("{}: {title}", e.item.level.name());
     if !e.text.is_empty() {
         name.push_str(&format!(". {}", e.text.replace('\n', " ")));
+    }
+    for (i, step) in steps.iter().enumerate() {
+        name.push_str(&format!(
+            ". Step {} of {}, {}: {}",
+            i + 1,
+            steps.len(),
+            step.state.label(),
+            step.title
+        ));
     }
     name.push_str(&format!(". {meta}"));
     if e.unread {
@@ -476,7 +537,7 @@ fn row(
                 .id_salt(("controls", id))
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
-        if let Some(p) = e.item.progress {
+        if let Some(p) = &e.item.progress {
             let progress = ide_workbench::model::components::Progress {
                 title: e.title.clone(),
                 fraction: p.fraction,

@@ -380,3 +380,74 @@ fn a_task_the_person_ran_reports_its_outcome_transiently() {
     frames(&mut h, 2);
     assert_eq!(h.state().toasts.len(), 1, "opening the centre keeps it");
 }
+
+/// AW-003: an operation's plan is listed on its card, step by step and in
+/// its accessible name; the Problems entry of the activity bar carries a
+/// badge counting the core's problems. Both in the dark and light themes.
+#[test]
+fn a_plan_and_the_problems_badge_draw_in_both_themes() {
+    use ide_core::notifications::{NotificationProgress, ProgressStep, StepState};
+    let ws = workspace().file("data.json", "{\"a\": 1},\n");
+    let mut h = opened(&ws);
+    h.state_mut().ide.dismiss_all_notifications();
+    let mut running = spec(NotificationLevel::Info, "Deploy");
+    running.progress = Some(NotificationProgress::default());
+    let id = notify(&mut h, running);
+    let step = |title: &str, state| ProgressStep {
+        title: title.into(),
+        state,
+    };
+    h.state_mut()
+        .ide
+        .notification_steps(
+            id,
+            vec![
+                step("Build", StepState::Done),
+                step("Test", StepState::Running),
+                step("Publish", StepState::Pending),
+            ],
+        )
+        .unwrap();
+    frames(&mut h, 2);
+    command(&mut h, "view.toggleNotifications");
+    // A problem the core finds itself (a JSON syntax error).
+    let path = ws.path("data.json");
+    let doc = h.state_mut().ide.open_file(&path).unwrap();
+    h.state_mut().show_document(doc);
+    wait_until(&mut h, "a problem in data.json", |app| {
+        app.ide.problems().iter().any(|f| !f.problems.is_empty())
+    });
+    for theme in ["first", "second"] {
+        wait_until(&mut h, "the Problems badge", |app| {
+            app.badges.get("problems").is_some()
+        });
+        frames(&mut h, 2);
+        let card = rows(&h)
+            .into_iter()
+            .find(|r| r.contains("Deploy"))
+            .unwrap_or_else(|| panic!("{theme}: the card"));
+        assert!(
+            card.contains("Step 1 of 3, done: Build")
+                && card.contains("Step 2 of 3, running: Test")
+                && card.contains("Step 3 of 3, pending: Publish"),
+            "{theme}: {card}"
+        );
+        let badge = h
+            .query_all_by_role(Role::Tab)
+            .filter_map(|n| n.accesskit_node().label())
+            .find(|l| l.starts_with("Problems ("))
+            .unwrap_or_else(|| panic!("{theme}: the Problems entry has a badge"));
+        assert!(badge.ends_with(", errors)"), "{theme}: {badge}");
+        command(&mut h, "view.toggleTheme");
+    }
+    // Fixed: the badge goes, asked again after the diagnostics changed.
+    h.state_mut()
+        .ide
+        .set_selection(doc, ide_core::text::Selection::caret(8));
+    h.state_mut()
+        .ide
+        .edit(doc, ide_core::text::EditCommand::DeleteForward);
+    wait_until(&mut h, "the badge to go", |app| {
+        app.badges.get("problems").is_none()
+    });
+}

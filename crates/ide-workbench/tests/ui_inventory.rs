@@ -64,6 +64,12 @@ fn menu_name(m: &MenuLocation) -> &'static str {
         MenuLocation::TabContext => "tab menu",
         MenuLocation::Toolbar => "toolbar",
         MenuLocation::RecentProjectContext => "recent project menu",
+        MenuLocation::SymbolContext => "symbol menu",
+        MenuLocation::DiagnosticContext => "problem menu",
+        MenuLocation::TestContext => "test menu",
+        MenuLocation::ChangeContext => "change menu",
+        MenuLocation::StackFrameContext => "stack frame menu",
+        MenuLocation::ReferenceContext => "reference menu",
     }
 }
 

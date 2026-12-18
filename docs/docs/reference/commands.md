@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-249 commands.
+252 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -195,6 +195,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Compare Profiles… |  |  | a folder is open | `profiling.compareProfiles` |
 | Configure Tasks… |  |  | a folder is open | `tasks.configure` |
 | Debug |  |  | a folder is open; the folder is trusted | `run.debug` |
+| Debug |  |  | a folder is open; the folder is trusted | `test.debug` |
 | Debug Test at Cursor |  |  | an editor has focus; a folder is open; the folder is trusted | `test.debugAtCursor` |
 | Discover Tests |  |  | a folder is open; the folder is trusted | `test.discover` |
 | Edit Run Configurations… |  |  | a folder is open | `run.editConfigurations` |
@@ -213,12 +214,14 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Rerun | Ctrl+Shift+F5 | ⌘⇧F5 | a folder is open; the folder is trusted | `run.rerun` |
 | Rerun Failed Tests |  |  | a folder is open; the folder is trusted | `test.rerunFailed` |
 | Run | Ctrl+F5 | ⌘F5 | a folder is open; the folder is trusted | `run.run` |
+| Run |  |  | a folder is open; the folder is trusted | `test.run` |
 | Run All Tests |  |  | a folder is open; the folder is trusted | `test.runAll` |
 | Run All Tests with Coverage |  |  | a folder is open; the folder is trusted | `test.runWithCoverage` |
 | Run Build Task | Ctrl+Shift+B | ⌘⇧B | a folder is open; the folder is trusted | `tasks.build` |
 | Run Task… |  |  | a folder is open; the folder is trusted | `tasks.runTask` |
 | Run Test at Cursor |  |  | an editor has focus; a folder is open; the folder is trusted | `test.runAtCursor` |
 | Run Test Task |  |  | a folder is open; the folder is trusted | `tasks.test` |
+| Run with Coverage |  |  | a folder is open; the folder is trusted | `test.runOneWithCoverage` |
 | Select Run Configuration… |  |  | a folder is open | `run.selectConfiguration` |
 | Select Run Configuration… |  |  | a folder is open | `run.selectTarget` |
 | Stop | Ctrl+F2 | ⌘F2 | a folder is open | `run.stop` |

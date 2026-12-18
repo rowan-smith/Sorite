@@ -132,6 +132,9 @@ credentials
 # Subsystem: agent sessions, their charters, budgets, ledger and audit,
 # created on the first approved charter (AG-003, ADR 0076)
 agent_sessions
+# Not a subsystem: the bounded table of subject ids handed out for context
+# actions (AW-003, ADR 0080 decision 4); no work, no lifecycle
+subjects
 # Subsystem: hosted Git services (pull and merge requests) above the VCS
 # providers (Phase 3 037)
 hosting

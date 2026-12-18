@@ -161,6 +161,11 @@ pub mod ids {
     pub const TEST_IMPORT_COVERAGE: &str = "test.importCoverage";
     /// Compare two coverage results (a frontend picks them).
     pub const TEST_COMPARE_COVERAGE: &str = "test.compareCoverage";
+    /// Run, debug or cover one test, suite or project from its menu (a
+    /// test subject, AW-003).
+    pub const TEST_RUN_SUBJECT: &str = "test.run";
+    pub const TEST_DEBUG_SUBJECT: &str = "test.debug";
+    pub const TEST_COVER_SUBJECT: &str = "test.runOneWithCoverage";
     /// Forget the coverage results.
     pub const TEST_CLEAR_COVERAGE: &str = "test.clearCoverage";
     /// Turn continuous testing on or off (P2, saved in the settings).
@@ -373,6 +378,9 @@ pub struct NativeCall<'a> {
     pub id: &'a str,
     pub active: Option<crate::documents::DocumentId>,
     pub cx: &'a crate::access::CallContext,
+    /// The subject a context action runs on, as the core resolved it
+    /// ([`crate::Ide::execute_command_on`]).
+    pub subject: Option<&'a crate::subjects::Subject>,
 }
 
 /// A native handler: called directly on the owner thread, no isolation.
@@ -555,6 +563,10 @@ pub struct CommandMeta {
     /// one ([`AGENT_OPERATIONS`]); without one a command stays denied to
     /// agents. Presentational commands never get one.
     pub agent: Option<AgentOperation>,
+    /// The kind of subject it runs on (ADR 0080 decision 4): such a
+    /// command runs only from that subject's menu, through
+    /// [`crate::Ide::execute_command_on`].
+    pub subject: Option<crate::subjects::SubjectKind>,
 }
 
 /// An agent operation descriptor: the operation class a command is for
@@ -1086,7 +1098,31 @@ fn builtin_meta(id: &str) -> CommandMeta {
         | ids::RESTART_SERVERS => vec!["sorite.language.semantic"],
         _ => Vec::new(),
     };
+    // Subject commands (AW-003): only in their subject's menu, never in
+    // the palette or main menu, since they need a subject.
+    if let Some(kind) = builtin_subject(id) {
+        meta.subject = Some(kind);
+        meta.menus = vec![kind.menu()];
+        meta.group = "run".into();
+        meta.when = vec![C::Workspace, C::Trusted];
+        meta.permission = CommandPermission::Trusted;
+        meta.icon = match id {
+            ids::TEST_DEBUG_SUBJECT => Some("debug"),
+            _ => Some("play"),
+        }
+        .map(str::to_owned);
+    }
     meta
+}
+
+/// The subject a built-in command runs on.
+fn builtin_subject(id: &str) -> Option<crate::subjects::SubjectKind> {
+    match id {
+        ids::TEST_RUN_SUBJECT | ids::TEST_DEBUG_SUBJECT | ids::TEST_COVER_SUBJECT => {
+            Some(crate::subjects::SubjectKind::Test)
+        }
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1192,6 +1228,9 @@ impl CommandRegistry {
             (ids::TEST_IMPORT_COVERAGE, "Import Coverage Report…"),
             (ids::TEST_COMPARE_COVERAGE, "Compare Coverage…"),
             (ids::TEST_CLEAR_COVERAGE, "Clear Coverage"),
+            (ids::TEST_RUN_SUBJECT, "Run"),
+            (ids::TEST_DEBUG_SUBJECT, "Debug"),
+            (ids::TEST_COVER_SUBJECT, "Run with Coverage"),
             (
                 ids::TEST_TOGGLE_CONTINUOUS,
                 "Toggle Continuous Testing (Experimental)",
@@ -1605,6 +1644,9 @@ impl CommandRegistry {
                     permission: CommandPermission::None,
                     // An extension's command is never an agent operation.
                     agent: None,
+                    // Nor a subject command (subject menus are refused in
+                    // manifests until P4-035).
+                    subject: None,
                     capabilities: Vec::new(),
                     group: "other".into(),
                 },

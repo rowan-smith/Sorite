@@ -268,6 +268,18 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
         ide.run_tests(&project, TestSelection::Items(vec![item]))
             .map(|_| ())
     }),
+    (ids::TEST_RUN_SUBJECT, "test_explorer", |ide, c| {
+        let (project, selection) = test_subject(ide, c)?;
+        ide.run_tests(&project, selection).map(|_| ())
+    }),
+    (ids::TEST_DEBUG_SUBJECT, "test_explorer", |ide, c| {
+        let (project, selection) = test_subject(ide, c)?;
+        ide.debug_tests(&project, selection).map(|_| ())
+    }),
+    (ids::TEST_COVER_SUBJECT, "test_explorer", |ide, c| {
+        let (project, selection) = test_subject(ide, c)?;
+        ide.run_tests_with_coverage(&project, selection).map(|_| ())
+    }),
     (ids::TEST_DEBUG_AT_CURSOR, "test_explorer", |ide, c| {
         let (project, item) = test_at_cursor(ide, need(c)?)?;
         ide.debug_tests(&project, TestSelection::Items(vec![item]))
@@ -531,4 +543,23 @@ fn start_selected(ide: &mut Ide, mode: crate::run_sessions::RunMode) -> Result<(
         .map(|e| e.config.id.clone())
         .ok_or("no run configuration; add one first")?;
     ide.start_run_configuration(&id, mode).map(|_| ())
+}
+
+/// What a test subject runs: a whole project, a suite or one test.
+fn test_subject(ide: &Ide, c: &NativeCall<'_>) -> Result<(String, TestSelection), String> {
+    let Some(crate::subjects::Subject::Test { project, test }) = c.subject else {
+        return Err("run it from a test's menu".into());
+    };
+    if test.is_empty() {
+        return Ok((project.clone(), TestSelection::All));
+    }
+    let suite = ide
+        .test_node(project, test)
+        .is_some_and(|n| n.item.kind == ide_languages::testing::TestKind::Suite);
+    let item = if suite {
+        ide_languages::testing::TestRef::suite(test.clone())
+    } else {
+        ide_languages::testing::TestRef::test(test.clone())
+    };
+    Ok((project.clone(), TestSelection::Items(vec![item])))
 }

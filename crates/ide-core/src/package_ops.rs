@@ -568,6 +568,7 @@ impl Ide {
         spec.progress = Some(crate::notifications::NotificationProgress {
             fraction: None,
             cancellable: true,
+            steps: Vec::new(),
         });
         spec.awaited = true;
         spec.key = Some(format!("package:{id}"));

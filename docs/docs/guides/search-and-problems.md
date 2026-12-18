@@ -44,6 +44,10 @@ Type the replacement and choose **Replace All…**, or **Replace in This File…
 
 Open it from the bottom of the left bar or with **Ctrl+Shift+M**. Errors come first, then warnings, then information and hints.
 
+The Problems entry on the left bar shows how many errors and warnings there are: red when any is an error, yellow for warnings only, nothing when there are none. A screen reader reads it with the entry, for example *Problems (3, errors)*. It changes when the language servers report again; it is never polled.
+
+![The Problems panel open, with the badge on the Problems entry of the left bar.](/img/docs/guides/search-and-problems/problems-badge-dark.png)
+
 - **Errors**, **Warnings**, **Other**: show or hide each kind. The buttons show the counts.
 - **Group by File** or **Group by Project** (the project a language module found).
 - **Filter**: text in the message, the rule or the path.

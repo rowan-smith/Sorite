@@ -1843,6 +1843,17 @@
   },
   {
     "category": "Run",
+    "id": "test.debug",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Debug",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Run",
     "id": "test.debugAtCursor",
     "shortcut": {},
     "source": "built-in",
@@ -1897,6 +1908,17 @@
   },
   {
     "category": "Run",
+    "id": "test.run",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Run",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Run",
     "id": "test.runAll",
     "shortcut": {},
     "source": "built-in",
@@ -1914,6 +1936,17 @@
     "title": "Run Test at Cursor",
     "when": [
       "editor",
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "test.runOneWithCoverage",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Run with Coverage",
+    "when": [
       "workspace",
       "trusted"
     ]

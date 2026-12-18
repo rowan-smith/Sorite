@@ -952,6 +952,7 @@ impl Ide {
         spec.progress = Some(crate::notifications::NotificationProgress {
             fraction: None,
             cancellable: true,
+            steps: Vec::new(),
         });
         spec.target = Some(crate::notifications::NotificationTarget::View(
             "tasks".into(),

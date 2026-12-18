@@ -165,6 +165,7 @@ fn view(id: &str, source: &str, origin: Origin) -> Presentation {
             source: source.into(),
         },
         refresh_on: vec!["vcs".into()],
+        badge: None,
         origin,
     })
 }

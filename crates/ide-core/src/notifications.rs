@@ -89,12 +89,49 @@ pub enum NotificationTarget {
 }
 
 /// Progress of a long operation.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct NotificationProgress {
     /// 0.0 to 1.0, or `None` when unknown.
     pub fraction: Option<f32>,
     /// Cancelling the notification cancels the operation.
     pub cancellable: bool,
+    /// Its steps, in order, when it has a plan (ADR 0080 decision 6): at
+    /// most [`MAX_PROGRESS_STEPS`], set through
+    /// [`crate::Ide::notification_steps`].
+    pub steps: Vec<ProgressStep>,
+}
+
+/// Steps a progress record may list.
+pub const MAX_PROGRESS_STEPS: usize = 32;
+/// Longest step title, in bytes (cut on a character boundary).
+pub const MAX_STEP_TITLE_BYTES: usize = 160;
+
+/// One step of an operation's plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgressStep {
+    pub title: String,
+    pub state: StepState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepState {
+    Pending,
+    Running,
+    Done,
+    Failed,
+    Skipped,
+}
+
+impl StepState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Running => "running",
+            Self::Done => "done",
+            Self::Failed => "failed",
+            Self::Skipped => "skipped",
+        }
+    }
 }
 
 /// What a caller reports.
@@ -269,8 +306,8 @@ impl Notifications {
                 item.level = spec.level;
                 item.title = title;
                 item.text = text;
-                item.progress = spec.progress;
                 item.finished = spec.progress.is_none();
+                item.progress = spec.progress;
                 item.awaited = spec.awaited;
                 item.revision = revision;
                 if operation.is_some() {
@@ -412,6 +449,47 @@ impl Ide {
         }
     }
 
+    /// Set the steps of a running operation's notification (all of them,
+    /// in order). More than [`MAX_PROGRESS_STEPS`] is refused; titles are
+    /// shown as plain text, cut to [`MAX_STEP_TITLE_BYTES`]. Ignored once
+    /// finished or for a notification without progress.
+    pub fn notification_steps(
+        &mut self,
+        id: NotificationId,
+        steps: Vec<ProgressStep>,
+    ) -> Result<(), String> {
+        if steps.len() > MAX_PROGRESS_STEPS {
+            return Err(format!(
+                "a progress record lists at most {MAX_PROGRESS_STEPS} steps"
+            ));
+        }
+        let steps: Vec<ProgressStep> = steps
+            .into_iter()
+            .map(|s| ProgressStep {
+                title: shown(
+                    &s.title
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .collect::<String>(),
+                    MAX_STEP_TITLE_BYTES,
+                ),
+                state: s.state,
+            })
+            .collect();
+        let changed = self.notifications.update(id, |item| {
+            if item.finished {
+                return;
+            }
+            if let Some(progress) = &mut item.progress {
+                progress.steps = steps;
+            }
+        });
+        if changed {
+            self.mark(Invalidation::Notifications);
+        }
+        Ok(())
+    }
+
     /// End an operation's notification with its outcome.
     pub fn finish_notification(
         &mut self,
@@ -472,7 +550,7 @@ impl Ide {
             .iter()
             .find(|e| e.item.id == id)
             .ok_or("no such notification")?;
-        let cancellable = entry.item.progress.is_some_and(|p| p.cancellable);
+        let cancellable = entry.item.progress.as_ref().is_some_and(|p| p.cancellable);
         let (false, true, Some(operation)) = (entry.item.finished, cancellable, entry.operation)
         else {
             return Err("nothing to cancel".into());
@@ -611,7 +689,7 @@ impl Ide {
                 let fraction = (view.total > 0).then(|| view.bytes as f32 / view.total as f32);
                 let current = self
                     .notification(id)
-                    .and_then(|n| n.progress)
+                    .and_then(|n| n.progress.as_ref())
                     .and_then(|p| p.fraction);
                 // Only whole-percent steps count as a change.
                 let step = |f: Option<f32>| f.map(|f| (f * 100.0) as u32);
@@ -645,7 +723,7 @@ impl Ide {
             let fraction = Some(record.completed as f32 / record.ops.len() as f32);
             let current = self
                 .notification(id)
-                .and_then(|n| n.progress)
+                .and_then(|n| n.progress.as_ref())
                 .and_then(|p| p.fraction);
             if fraction != current {
                 self.notification_progress(id, fraction, None);

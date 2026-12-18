@@ -804,3 +804,71 @@ fn an_old_secrets_file_moves_into_the_credential_store_once() {
     let ide = open(&f);
     assert_eq!(ide.run_secret_names(), ["api"], "the removal was kept");
 }
+
+#[test]
+fn a_session_of_several_steps_shows_them_on_its_notification() {
+    use ide_core::notifications::StepState;
+    let f = fixture(None);
+    let mut ide = trusted(&f);
+    let mut main = fake("main", &["exit", "0"]);
+    main.before = vec!["prep".into(), "check".into()];
+    for c in [
+        fake("prep", &["exit", "0"]),
+        fake("check", &["exit", "1"]),
+        main,
+        fake("solo", &["exit", "0"]),
+    ] {
+        ide.save_run_configuration(c, Scope::Private, None).unwrap();
+    }
+    type Plan = (String, Vec<(String, StepState)>, bool);
+    let plans = |ide: &Ide| -> Vec<Plan> {
+        let page = ide.notifications_since(0);
+        page.changed
+            .iter()
+            .filter(|n| n.source == ide_core::notifications::NotificationSource::Subsystem("run"))
+            .map(|n| {
+                (
+                    n.title.clone(),
+                    n.progress
+                        .as_ref()
+                        .map(|p| p.steps.iter().map(|s| (s.title.clone(), s.state)).collect())
+                        .unwrap_or_default(),
+                    n.finished,
+                )
+            })
+            .collect()
+    };
+    let session = ide.start_run_configuration("main", RunMode::Run).unwrap();
+    let started = plans(&ide);
+    assert_eq!(started.len(), 1, "{started:?}");
+    assert_eq!(started[0].0, "Run MAIN");
+    assert_eq!(
+        started[0].1,
+        [
+            ("PREP".to_owned(), StepState::Running),
+            ("CHECK".to_owned(), StepState::Pending),
+            ("Start MAIN".to_owned(), StepState::Pending),
+        ]
+    );
+    wait_until(&mut ide, "the session to finish", |ide| {
+        ide.run_session(&session).unwrap().is_finished()
+    });
+    // Finished: the steps went with the progress; the outcome stays.
+    let done = plans(&ide);
+    assert_eq!(done.len(), 1);
+    assert!(done[0].2, "finished");
+    let n = ide
+        .notifications_since(0)
+        .changed
+        .into_iter()
+        .find(|n| n.title == "Run MAIN")
+        .unwrap();
+    assert_eq!(n.level, ide_core::notifications::NotificationLevel::Error);
+    assert!(n.text.contains("MAIN: check"), "{}", n.text);
+    // A session of one step gets no plan of its own.
+    let solo = ide.start_run_configuration("solo", RunMode::Run).unwrap();
+    assert!(plans(&ide).iter().all(|p| p.0 != "Run SOLO"));
+    wait_until(&mut ide, "solo to finish", |ide| {
+        ide.run_session(&solo).unwrap().is_finished()
+    });
+}

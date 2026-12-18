@@ -474,3 +474,112 @@ fn test_results_are_shared_as_context_with_their_run() {
     assert!(text.contains("    two and two"), "{text}");
     assert!(!text.contains(&id("adds")), "{text}");
 }
+
+// ---- test subjects (AW-003, ADR 0080 decision 4) ------------------------------
+
+#[test]
+fn a_test_menu_runs_on_a_subject_the_core_resolved_and_refuses_forged_ones() {
+    use ide_core::commands::{Availability, CommandState, MenuLocation};
+    use ide_core::subjects::{SubjectId, SubjectKind};
+    let mut f = fixture(true);
+    results(&f, &["PASS cart.spect::adds", "FAIL cart.spect::wrong no"]);
+    let project = SHOP;
+    assert!(f.ide.test_projects().iter().any(|p| p.id == project));
+
+    // The menu lists the test commands, available in a trusted folder.
+    let subject = f.ide.subject_test(project, "cart.spect::adds").unwrap();
+    let menu = f.ide.subject_menu(subject);
+    let ids: Vec<&str> = menu.iter().map(|i| i.id.as_str()).collect();
+    assert_eq!(ids, ["test.run", "test.debug", "test.runOneWithCoverage"]);
+    assert!(
+        menu.iter()
+            .all(|i| i.availability == Availability::Available)
+    );
+    assert_eq!(
+        f.ide
+            .context_menu(MenuLocation::TestContext, None, CommandState::default()),
+        menu
+    );
+    // Not in the palette: they need a subject.
+    let run = f.ide.commands().get("test.run").unwrap();
+    assert_eq!(run.meta.subject, Some(SubjectKind::Test));
+    assert_eq!(run.meta.menus, [MenuLocation::TestContext]);
+
+    // Running it runs that one test.
+    f.ide.execute_command_on("test.run", subject).unwrap();
+    wait(&mut f.ide, "the run", |ide| {
+        let runs = ide.test_runs();
+        runs.len() == 1 && runs[0].state == TestRunState::Finished
+    });
+    let only = f.ide.test_runs()[0].clone();
+    assert_eq!((only.passed, only.failed), (1, 0), "{only:?}");
+
+    // Forged: an id the core never handed out, a test that does not
+    // exist, a project that does not exist.
+    assert!(
+        f.ide
+            .execute_command_on("test.run", SubjectId(9_999))
+            .unwrap_err()
+            .contains("gone")
+    );
+    assert!(f.ide.subject_test(project, "cart.spect::nope").is_err());
+    assert!(f.ide.subject_test("no.such/project", "").is_err());
+    // Without a subject, through the ordinary path: refused.
+    assert!(
+        f.ide
+            .execute_command("test.run", None)
+            .unwrap_err()
+            .contains("menu of a test")
+    );
+    // A command that takes no subject is not run on one.
+    assert!(
+        f.ide
+            .execute_command_on("test.runAll", subject)
+            .unwrap_err()
+            .contains("does not run on a test")
+    );
+    // A subject of another kind is refused by a test command.
+    let doc = f
+        .ide
+        .open_file(&f.root.join("app/shop/cart.spect"))
+        .unwrap();
+    let symbol = f.ide.subject_symbol(doc, 0).unwrap();
+    assert!(f.ide.subject_menu(symbol).is_empty());
+    assert!(
+        f.ide
+            .execute_command_on("test.run", symbol)
+            .unwrap_err()
+            .contains("runs on a test")
+    );
+    // A position past the document's end is not a symbol.
+    assert!(f.ide.subject_symbol(doc, usize::MAX).is_err());
+    let whole = f.ide.subject_test(project, "").unwrap();
+    f.ide.execute_command_on("test.run", whole).unwrap();
+    wait(&mut f.ide, "the project run", |ide| {
+        let runs = ide.test_runs();
+        runs.len() == 2 && runs.iter().all(|r| r.state == TestRunState::Finished)
+    });
+    let all = f.ide.test_runs()[1].clone();
+    assert_eq!((all.passed, all.failed), (1, 1), "{all:?}");
+}
+
+#[test]
+fn subjects_of_every_kind_exist_in_the_core_or_are_refused() {
+    let mut f = fixture(true);
+    let path = f.root.join("app/shop/cart.spect");
+    let doc = f.ide.open_file(&path).unwrap();
+    // A symbol inside the document; past its end is refused.
+    assert!(f.ide.subject_symbol(doc, 1).is_ok());
+    assert!(f.ide.subject_symbol(doc, CART.chars().count() + 1).is_err());
+    // A problem that is not listed.
+    assert!(f.ide.subject_diagnostic(&path, 0, 0, "invented").is_err());
+    // A change in a folder with no repository.
+    assert!(f.ide.subject_change(&f.root, &path).is_err());
+    // A frame of a debug session that does not exist.
+    assert!(f.ide.subject_stack_frame(42, 1).is_err());
+    // A reference inside the folder, and outside it.
+    assert!(f.ide.subject_reference(&path, 1, 1).is_ok());
+    let outside = std::env::temp_dir().join("sorite-not-in-the-folder.txt");
+    assert!(f.ide.subject_reference(&outside, 1, 1).is_err());
+    assert!(f.ide.subject_reference(&path, 0, 1).is_err());
+}

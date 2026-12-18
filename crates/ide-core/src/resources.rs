@@ -867,6 +867,7 @@ impl Ide {
         spec.progress = Some(crate::notifications::NotificationProgress {
             fraction: Some(0.0),
             cancellable: false,
+            steps: Vec::new(),
         });
         self.notify_operation(spec, Some(crate::notifications::Operation::Files(id)));
         Ok(id)

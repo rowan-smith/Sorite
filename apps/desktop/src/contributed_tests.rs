@@ -113,6 +113,7 @@ fn tree_view(id: &str, title: &str, dock: Dock, origin: Origin) -> Presentation 
             source: "test.items".into(),
         },
         refresh_on: vec!["vcs".into()],
+        badge: None,
         origin,
     })
 }

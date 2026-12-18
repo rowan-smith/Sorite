@@ -20,8 +20,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::SystemTime;
 
 use ide_core::Ide;
+pub use ide_core::notifications::StepState;
 use ide_core::notifications::{
-    Notification, NotificationLevel, NotificationSource, NotificationTarget,
+    Notification, NotificationLevel, NotificationSource, NotificationTarget, ProgressStep,
 };
 
 /// Notifications the window keeps (the core's own bound).
@@ -131,12 +132,14 @@ pub enum Target {
     View(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Progress {
     /// Done, 0 to 1; `None` while the operation cannot tell.
     pub fraction: Option<f32>,
     /// The operation can be cancelled (through its own cancellation).
     pub cancellable: bool,
+    /// Its plan, in order (at most 32 steps; ADR 0080 decision 6).
+    pub steps: Vec<ProgressStep>,
 }
 
 /// One notification as the core reports it.
@@ -194,10 +197,15 @@ impl Item {
                 },
                 NotificationTarget::View(v) => Target::View(v.clone()),
             }),
-            progress: n.progress.filter(|_| !n.finished).map(|p| Progress {
-                fraction: p.fraction,
-                cancellable: p.cancellable,
-            }),
+            progress: n
+                .progress
+                .as_ref()
+                .filter(|_| !n.finished)
+                .map(|p| Progress {
+                    fraction: p.fraction,
+                    cancellable: p.cancellable,
+                    steps: p.steps.clone(),
+                }),
             awaited: n.awaited,
             dismissed: false,
         }
@@ -562,7 +570,7 @@ pub fn status_entry(centre: &Centre) -> Option<super::status::Entry> {
     let running: Vec<&Entry> = centre.running().collect();
     let first = running.first()?;
     let text = match running.len() {
-        1 => match first.item.progress.and_then(|p| p.fraction) {
+        1 => match first.item.progress.as_ref().and_then(|p| p.fraction) {
             Some(f) => format!("{} {}%", first.title, (f.clamp(0.0, 1.0) * 100.0).round()),
             None => format!("{}…", first.title),
         },
@@ -671,6 +679,7 @@ mod tests {
         running.progress = Some(Progress {
             fraction: None,
             cancellable: true,
+            steps: Vec::new(),
         });
         c.apply(
             [
@@ -741,6 +750,7 @@ mod tests {
         running.progress = Some(Progress {
             fraction: Some(0.5),
             cancellable: false,
+            steps: Vec::new(),
         });
         c.apply([running], false);
         c.apply(
@@ -834,6 +844,7 @@ mod tests {
         build.progress = Some(Progress {
             fraction: Some(0.25),
             cancellable: true,
+            steps: Vec::new(),
         });
         c.apply([build.clone()], false);
         let e = status_entry(&c).unwrap();
@@ -844,6 +855,7 @@ mod tests {
         index.progress = Some(Progress {
             fraction: None,
             cancellable: false,
+            steps: Vec::new(),
         });
         c.apply([index], false);
         assert_eq!(status_entry(&c).unwrap().text, "2 operations running");

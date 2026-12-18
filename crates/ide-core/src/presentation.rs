@@ -130,7 +130,72 @@ pub struct ViewDescriptor {
     /// again. `presentation` always does.
     #[serde(default)]
     pub refresh_on: Vec<String>,
+    /// A registered query answering the view's badge (`{count, level}`,
+    /// ADR 0080 decision 5), asked as the contributor when the window
+    /// shows the view's entry and again after the invalidations in
+    /// `refresh_on`; never polled.
+    #[serde(default)]
+    pub badge: Option<String>,
     pub origin: Origin,
+}
+
+/// A view's badge: a count and how much it matters. There is no level
+/// for trust, sharing or approvals: those are reserved chrome, and an
+/// answer naming one is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewBadge {
+    pub count: u32,
+    pub level: BadgeLevel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BadgeLevel {
+    Info,
+    Warning,
+    Error,
+}
+
+/// Levels a badge answer may not use: they would imitate reserved chrome.
+pub const RESERVED_BADGE_LEVELS: &[&str] = &["approval", "trust", "sharing", "attribution"];
+/// Largest badge answer, in bytes.
+pub const MAX_BADGE_BYTES: usize = 256;
+
+/// The state of a view's requested badge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BadgeData {
+    Pending,
+    /// `None`: nothing to show (a count of zero).
+    Ready(Option<ViewBadge>),
+    Failed(String),
+}
+
+/// Read a badge query's answer: `{"count": n, "level": "info" | "warning"
+/// | "error"}`; a count of zero shows nothing.
+pub fn badge_from_result(content: &str) -> Result<Option<ViewBadge>, String> {
+    if content.len() > MAX_BADGE_BYTES {
+        return Err("the badge answer is too large".into());
+    }
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(content) else {
+        return Err("the badge answer is not an object".into());
+    };
+    let count = map
+        .get("count")
+        .and_then(Value::as_u64)
+        .ok_or("the badge has no whole `count`")?;
+    let level = match map.get("level").and_then(Value::as_str) {
+        None | Some("info") => BadgeLevel::Info,
+        Some("warning") => BadgeLevel::Warning,
+        Some("error") => BadgeLevel::Error,
+        Some(l) if RESERVED_BADGE_LEVELS.contains(&l) => {
+            return Err(format!("the badge level `{l}` is reserved"));
+        }
+        Some(l) => return Err(format!("unknown badge level `{}`", plain_text(l))),
+    };
+    Ok((count > 0).then(|| ViewBadge {
+        count: u32::try_from(count).unwrap_or(u32::MAX),
+        level,
+    }))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -491,6 +556,7 @@ impl PresentationRegistry {
                     + v.when.capacity() * size_of::<ViewCondition>()
                     + v.refresh_on.iter().map(s).sum::<usize>()
                     + v.refresh_on.capacity() * size_of::<String>()
+                    + v.badge.as_ref().map_or(0, s)
                     + match &v.content {
                         ViewContent::Declarative { source, .. } => s(source),
                         _ => 0,
@@ -602,6 +668,9 @@ impl PresentationRegistry {
                 }
                 if v.icon.as_deref().is_some_and(|i| !valid_icon(i)) {
                     return Err(invalid("an icon is a name from the host's icon set"));
+                }
+                if v.badge.as_deref().is_some_and(|b| !capability(b)) {
+                    return Err(invalid("its badge is not a registered query"));
                 }
                 match &v.content {
                     ViewContent::BuiltIn if origin != Origin::BuiltIn => {
@@ -735,6 +804,7 @@ fn builtin_entries() -> Vec<Presentation> {
             when,
             content: ViewContent::BuiltIn,
             refresh_on: Vec::new(),
+            badge: None,
             origin: Origin::BuiltIn,
         })
     };
@@ -780,7 +850,15 @@ fn builtin_entries() -> Vec<Presentation> {
             Left,
             Vec::new(),
         ),
-        view("problems", "Problems", Bottom, Vec::new()),
+        // The Problems badge counts errors and warnings (AW-003).
+        match view("problems", "Problems", Bottom, Vec::new()) {
+            Presentation::View(mut v) => {
+                v.badge = Some("sorite.problem_counts".into());
+                v.refresh_on = vec!["diagnostics".into()];
+                Presentation::View(v)
+            }
+            other => other,
+        },
         view("locations", "References", Bottom, Vec::new()),
         view("tasks", "Tasks", Bottom, ws()),
         view("terminal", "Terminal", Bottom, ws()),
@@ -1198,6 +1276,43 @@ impl Ide {
             registry: crate::invalidations::RegistryKind::Presentation,
         });
         self.mark(crate::invalidations::Invalidation::Presentation);
+    }
+
+    /// Ask view `view`'s badge query (as its contributor). The window asks
+    /// while it shows the view's entry, and again after the view's
+    /// `refresh_on` invalidations.
+    pub fn request_view_badge(
+        &mut self,
+        view: &str,
+    ) -> Result<crate::capabilities::CallTicket, String> {
+        let descriptor = self
+            .presentation
+            .view(view)
+            .ok_or_else(|| format!("no view `{view}` is registered"))?;
+        let source = descriptor
+            .badge
+            .clone()
+            .ok_or_else(|| format!("`{view}` has no badge"))?;
+        let origin = descriptor.origin.clone();
+        self.ask_as_contributor(view, &origin, &source, serde_json::json!({}))
+    }
+
+    /// The badge asked for by [`Ide::request_view_badge`].
+    pub fn view_badge(&mut self, ticket: crate::capabilities::CallTicket) -> BadgeData {
+        let Some(result) = self.poll_capability(ticket) else {
+            return if self.capability_call_pending(ticket) {
+                BadgeData::Pending
+            } else {
+                BadgeData::Failed("the request is unknown or has already been answered".into())
+            };
+        };
+        match result
+            .map_err(|e| e.message)
+            .and_then(|output| badge_from_result(&output.content))
+        {
+            Ok(badge) => BadgeData::Ready(badge),
+            Err(why) => BadgeData::Failed(why),
+        }
     }
 
     /// Ask the owning service of tab type `tab_type` what instance `token`

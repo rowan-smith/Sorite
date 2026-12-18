@@ -23,6 +23,7 @@ use std::time::Instant;
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
 use ide_core::commands::ids;
+use ide_core::notifications::StepState;
 
 use super::kit::{Workspace, active_file, frames, wait_until};
 use super::*;
@@ -773,6 +774,67 @@ fn run_configurations(theme: &str) {
     shoot(&mut h, "guides/debugging/run-configurations", theme);
 }
 
+/// A run configuration with two steps before it: its notification card
+/// lists the plan while the steps run (AW-003).
+fn run_plan(theme: &str) {
+    use ide_core::runconfig::{RunConfiguration, RunKind, Scope};
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted_sized(&ws, TALL);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    let cargo = |id: &str, name: &str, args: &[&str]| {
+        let mut c = RunConfiguration::new(id, name, RunKind::Custom);
+        c.program = Some("cargo".into());
+        c.args = args.iter().map(|a| (*a).to_owned()).collect();
+        c
+    };
+    let mut shop = cargo("shop", "Shop", &["run", "--quiet"]);
+    shop.before = vec!["check".into(), "test".into()];
+    for c in [
+        cargo("check", "cargo check", &["check"]),
+        cargo("test", "cargo test", &["test", "--quiet"]),
+        shop,
+    ] {
+        h.state_mut()
+            .ide
+            .save_run_configuration(c, Scope::Private, None)
+            .unwrap();
+    }
+    h.state_mut().ide.dismiss_all_notifications();
+    h.state_mut()
+        .ide
+        .start_run_configuration("shop", ide_core::run_sessions::RunMode::Run)
+        .unwrap();
+    h.state_mut().show_view("notifications");
+    // The moment the first step is done and the second runs.
+    wait_long(&mut h, "cargo check to finish", |app| {
+        app.notifications.running().any(|e| {
+            e.item.progress.as_ref().is_some_and(|p| {
+                p.steps.first().is_some_and(|s| s.state == StepState::Done)
+                    && p.steps
+                        .get(1)
+                        .is_some_and(|s| s.state == StepState::Running)
+            })
+        })
+    });
+    frames(&mut h, 4);
+    h.state_mut().toasts.clear();
+    shoot(&mut h, "guides/notifications/plan", theme);
+}
+
+/// The Problems entry of the left bar with its badge, Problems open.
+fn problems_badge(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted_sized(&ws, TALL);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    wait_for_server(&mut h);
+    wait_long(&mut h, "the Problems badge", |app| {
+        app.badges.get("problems").is_some()
+    });
+    command(&mut h, ids::TOGGLE_PROBLEMS);
+    settle(&mut h);
+    shoot(&mut h, "guides/search-and-problems/problems-badge", theme);
+}
+
 /// Local History after two saves.
 fn local_history(theme: &str) {
     let ws = example(theme, "rust");
@@ -1165,6 +1227,12 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("getting-started/running/trust", trust_prompt, DARK),
     ("guides/editor/completion", rust_completion, BOTH),
     ("guides/tasks/tasks", tasks_view, DARK),
+    ("guides/notifications/plan", run_plan, BOTH),
+    (
+        "guides/search-and-problems/problems-badge",
+        problems_badge,
+        BOTH,
+    ),
     ("guides/ai/no-provider", ai_no_provider, DARK),
     (
         "guides/notifications/notifications",

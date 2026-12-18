@@ -17,7 +17,7 @@ Evidence for the [unified agentic workbench queue](./agentic-workbench.md) (`/ne
 |---|---|---|
 | AW-001 | Reconcile the baseline | Done ([below](#aw-001)) |
 | AW-002 | Workspace tab type contract and contributed tabs | Done ([below](#aw-002)) |
-| AW-003 | Subject contexts, view badges and structured progress | Next (Stage A, alongside AG Stage A) |
+| AW-003 | Subject contexts, view badges and structured progress | Done ([below](#aw-003)) |
 | AW-004 to AW-009 | Conversations, runs and views | Wait for AG-006 acceptance |
 | AW-010 | Checkpoint A (STOP) | Before P4-033 |
 | AW-011 to AW-014 | Integration, evaluation, performance, final checkpoint | After the P4-034 checkpoint and AG-019 |
@@ -126,3 +126,60 @@ Nothing runs while no contributed tab is open: the model polls only tabs with a 
 - No first-party tab type exists yet, so the built-in renderer table is empty; the first ones (conversations in AW-004, the Regex Inspector) arrive later. The non-AI inspector validation the 2026-12-16 amendment asks for stays due before AW-010.
 - Restoration is P4-010's: the restore record is `(type, instance key)`; there is no separate restore token (ADR 0080 implementation notes).
 - Manifests cannot declare tab types until P4-035; `Isolated` content stays refused.
+
+## AW-003: Subject contexts, view badges and structured progress {#aw-003}
+
+Date 2026-12-18. ADR 0080 decisions 4 to 6; [implementation notes](../adr/0080-workbench-tab-types-and-generic-surface-contributions.md#implementation-notes-aw-003). Each mechanism has a non-AI consumer in the product.
+
+### What changed
+
+| Mechanism | Core | Window | Consumer |
+|---|---|---|---|
+| Subject contexts | `ide_core::subjects`: six kinds, resolvers that check the core's own state, at most 64 live opaque ids; `CommandMeta::subject`; `Ide::execute_command_on` and `subject_menu`; `NativeCall::subject`; six subject menu locations, refused in manifests | Tests row menu built from the core's `testContext` menu | `test.run`, `test.debug`, `test.runOneWithCoverage` |
+| View badges | `ViewDescriptor::badge` (registered query, checked at registration), `request_view_badge`/`view_badge`, `badge_from_result` (≤ 256 bytes; info, warning, error; reserved levels refused) | `model::badges::Badges` (views on a bar only, refreshed by registry or `refresh_on`, one request a view at a time), toned badge on the activity bar entry with the level in its accessible name | Problems (`sorite.problem_counts`, not offered to models) |
+| Step lists | `NotificationProgress::steps` (≤ 32, titles plain text ≤ 160 bytes), `Ide::notification_steps` (over the bound refused) | Steps drawn on the notification card, one a line, and read in its accessible name | Run configuration sessions of more than one step |
+
+### Tests
+
+| Requirement | Test |
+|---|---|
+| Forged, wrong-kind, missing and stale subjects refused; the menu and a real run on a resolved test | `ide-core/tests/test_explorer.rs::a_test_menu_runs_on_a_subject_the_core_resolved_and_refuses_forged_ones` |
+| Every kind's resolver checks the core's state | `…::subjects_of_every_kind_exist_in_the_core_or_are_refused` |
+| Subject id bound | `subjects::tests::ids_are_bounded_and_the_oldest_goes_first` |
+| Subject menus refused in manifests | `ide-extensions manifest::tests::format_3_fields_are_refused_in_older_formats_and_checked` |
+| Reserved badge levels and size refused | `ide-core/tests/presentation.rs::a_badge_answer_is_a_bounded_count_and_level_never_reserved_chrome` |
+| Badge asked as the contributor; unregistered query refused; Problems has one | `…::a_view_badge_is_asked_as_its_contributor_and_problems_has_one` |
+| Step list bounds, plain titles, states | `ide-core/tests/notifications.rs::a_progress_record_lists_at_most_thirty_two_plain_steps` |
+| A session's plan as it runs and its outcome | `ide-core/tests/run_configs.rs::a_session_of_several_steps_shows_them_on_its_notification` |
+| UI: card steps and the Problems badge in both themes; badge goes when fixed | `apps/desktop notifications_tests::a_plan_and_the_problems_badge_draw_in_both_themes` (kittest) |
+
+### Checks
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all --check`; `cargo clippy --locked --workspace --all-targets -- -D warnings` | Clean |
+| `cargo test -p ide-core --features testing --no-fail-fast` | All passed |
+| `xvfb-run -a cargo test -p sorite-desktop --bin sorite` | 239 passed after the token fix (first run: `views_use_tokens_only` caught a colour literal, fixed) |
+| `cargo test -p ide-workbench -p ide-ai -p ide-extensions` | All passed after updating the UI inventory (`ui_inventory` caught the three new commands) |
+| `cargo clippy --locked --all-targets -- -D warnings` in `apps/desktop-web/session-host` | Clean (compile fix only; the WebView is frozen) |
+| `python3 tools/docs/reference.py --check`; docs build | Success |
+| Screenshots (`DOC_SHOTS=reference,guides/notifications/plan,problems-badge`, real cargo and rust-analyzer, both themes) | 4 pictures plus the command reference data |
+
+### Platforms
+
+| Platform | Evidence |
+|---|---|
+| Linux x86_64 (X11 via Xvfb) | Local VM, tests and screenshots above |
+| Windows x64, macOS arm64 | CI push run (fast tier); no manual run |
+| Wayland, physical machines | Not exercised; deferred to FINAL-000 (ADR 0098) |
+
+### Performance
+
+Nothing new runs while unused: badges are asked only for views on a bar and only after their invalidations (the Problems count walks the problems list once an answer); subjects are resolved only when a menu entry is chosen; steps are updated only when a session's state changes. Not measured separately; no numeric claim.
+
+### Limits
+
+- Only the test subject has a consumer; the other five kinds have resolvers and tests but no menu entries yet (their first commands come with later packages).
+- The WebView workbench does not show subject menus (frozen).
+- A finished session's card keeps its outcome and first failure, not the step list.
+- Inventory listing for `test.run` and `test.debug` shares titles with `run.run` and `run.debug` in the command reference; the menus differ.

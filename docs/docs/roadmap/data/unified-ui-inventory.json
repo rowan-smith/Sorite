@@ -1219,6 +1219,27 @@
    "package": "Phase 3 026 / NF-027",
    "note": "gutter run marks come from the core test registry (Ide::test_marks): ▶ not run, ✓ passed, ✗ failed, ● running; the mark menu moves the caret to the test and runs this command"
   },
+  "test.run": {
+   "native": "working",
+   "native_entry": "Tests tool window row menu (Run)",
+   "place": "Left bar: Tests tool window",
+   "package": "AW-003",
+   "note": "a test subject command: listed from the core's testContext menu and run through Ide::execute_command_on on a subject the core resolved; not in the palette"
+  },
+  "test.debug": {
+   "native": "working",
+   "native_entry": "Tests tool window row menu (Debug)",
+   "place": "Left bar: Tests tool window",
+   "package": "AW-003",
+   "note": "a test subject command: listed from the core's testContext menu and run through Ide::execute_command_on on a subject the core resolved; not in the palette"
+  },
+  "test.runOneWithCoverage": {
+   "native": "working",
+   "native_entry": "Tests tool window row menu (Run with Coverage)",
+   "place": "Left bar: Tests tool window",
+   "package": "AW-003",
+   "note": "a test subject command: listed from the core's testContext menu and run through Ide::execute_command_on on a subject the core resolved; not in the palette"
+  },
   "test.runWithCoverage": {
    "native": "working",
    "native_entry": "Tests tool window row (Run with Coverage); palette",

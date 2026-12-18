@@ -431,6 +431,20 @@ fn queries() -> Vec<Capability> {
             start: ai_tools::start_vcs_diff,
         }),
         query(Tool {
+            id: "sorite.problem_counts",
+            description: "How many errors and warnings the Problems view lists (its badge).",
+            input_schema: none.clone(),
+            output: "{count, level}: errors and warnings, and error when any is an error.",
+            class: AccessClass::Query(Sensitivity::Structure),
+            limits: limits(KIB, KIB, 1, 2),
+            cost: CostHints {
+                may_block: false,
+                expected_bytes: 64,
+            },
+            validate: |d, a| validate::none(d, a, "problem counts"),
+            start: ai_tools::start_problem_counts,
+        }),
+        query(Tool {
             id: "sorite.toolchain_snapshot",
             description: "The tools resolved for the workspace (name and version or path).",
             input_schema: none,

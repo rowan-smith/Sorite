@@ -1494,6 +1494,34 @@ pub(crate) fn start_vcs_diff(
     }))
 }
 
+/// The Problems view's badge: errors and warnings, as an object.
+pub(crate) fn start_problem_counts(
+    s: &mut ToolSession<'_>,
+    _: u64,
+    _: &ToolInput,
+    _: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    use crate::documents::Severity;
+    let (mut errors, mut warnings) = (0u64, 0u64);
+    for file in s.ide.problems() {
+        for p in &file.problems {
+            match p.severity {
+                Severity::Error => errors += 1,
+                Severity::Warning => warnings += 1,
+                _ => {}
+            }
+        }
+    }
+    let level = if errors > 0 { "error" } else { "warning" };
+    let content = serde_json::json!({ "count": errors + warnings, "level": level }).to_string();
+    done(Ok(ToolOutput {
+        content,
+        items: 1,
+        ..ToolOutput::default()
+    }))
+}
+
 pub(crate) fn start_toolchain_snapshot(
     s: &mut ToolSession<'_>,
     _: u64,

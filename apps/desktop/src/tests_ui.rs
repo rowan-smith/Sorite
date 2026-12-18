@@ -24,6 +24,8 @@ enum Act {
     Run((String, String)),
     Debug((String, String)),
     Coverage((String, String)),
+    /// A command of the test menu (a subject command, AW-003).
+    Command((String, String), String),
     Open(std::path::PathBuf, Option<u32>),
 }
 
@@ -82,7 +84,14 @@ impl SoriteApp {
 
     pub(super) fn tests_view(&mut self, ui: &mut egui::Ui) {
         let mut acts = Vec::new();
-        show(ui, &self.tests, &mut self.labels, &mut acts);
+        // The row menu lists the core's test-subject commands, judged on
+        // the core's facts (workspace, trust).
+        let menu = self.ide.context_menu(
+            ide_core::commands::MenuLocation::TestContext,
+            None,
+            ide_core::commands::CommandState::default(),
+        );
+        show(ui, &self.tests, &menu, &mut self.labels, &mut acts);
         for act in acts {
             let t = &mut self.tests;
             match act {
@@ -97,6 +106,7 @@ impl SoriteApp {
                 Act::Run(k) => t.run(&mut self.ide, &k),
                 Act::Debug(k) => t.debug(&mut self.ide, &k),
                 Act::Coverage(k) => t.run_with_coverage(&mut self.ide, &k),
+                Act::Command(k, command) => t.run_command(&mut self.ide, &k, &command),
                 Act::Open(path, line) => self.open_at(&path, line.map(|l| l as usize)),
             }
         }
@@ -117,7 +127,13 @@ impl SoriteApp {
     }
 }
 
-fn show(ui: &mut egui::Ui, m: &TestsView, labels: &mut Labels, acts: &mut Vec<Act>) {
+fn show(
+    ui: &mut egui::Ui,
+    m: &TestsView,
+    menu: &[ide_core::commands::MenuItem],
+    labels: &mut Labels,
+    acts: &mut Vec<Act>,
+) {
     let c = style::colors(ui.ctx());
     let sp = style::spacing(ui.ctx());
     let selected = m.selected.clone();
@@ -207,7 +223,7 @@ fn show(ui: &mut egui::Ui, m: &TestsView, labels: &mut Labels, acts: &mut Vec<Ac
                 .position(|r| Some(m.key(r)) == selected)
                 .unwrap_or(0);
             for i in range {
-                row(ui, m, labels, &rows, i, i == tab, h, acts);
+                row(ui, m, menu, labels, &rows, i, i == tab, h, acts);
             }
         });
 
@@ -299,6 +315,7 @@ fn coverage_section(ui: &mut egui::Ui, m: &TestsView, acts: &mut Vec<Act>) {
 fn row(
     ui: &mut egui::Ui,
     m: &TestsView,
+    menu: &[ide_core::commands::MenuItem],
     labels: &mut Labels,
     rows: &[Row],
     i: usize,
@@ -410,17 +427,19 @@ fn row(
         acts.push(Act::Open(path.clone(), Some(*line)));
     }
     out.response.context_menu(|ui| {
-        if ui.button("Run").clicked() {
-            acts.push(Act::Run(key.clone()));
-            ui.close();
-        }
-        if ui.button("Debug").clicked() {
-            acts.push(Act::Debug(key.clone()));
-            ui.close();
-        }
-        if ui.button("Run with Coverage").clicked() {
-            acts.push(Act::Coverage(key.clone()));
-            ui.close();
+        for item in menu {
+            let enabled = item.availability == ide_core::commands::Availability::Available;
+            let button = ui.add_enabled(enabled, egui::Button::new(&item.title));
+            let button = match &item.availability {
+                ide_core::commands::Availability::Unavailable(why) => {
+                    button.on_disabled_hover_text(why)
+                }
+                _ => button,
+            };
+            if button.clicked() {
+                acts.push(Act::Command(key.clone(), item.id.clone()));
+                ui.close();
+            }
         }
     });
 }

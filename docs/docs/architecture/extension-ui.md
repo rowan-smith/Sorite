@@ -21,6 +21,7 @@ flowchart LR
 | Commands, menus, keys | Manifest (`commands`, `menus`, `key`) | The workbench's own menus and buttons | Command palette, editor menu, toolbar (one **Extension Commands** button), Explorer menu, tab menu |
 | Declared view | Presentation registry, `Declarative { model, source }` | The workbench's tree component | Its dock, as any tool window |
 | Workspace tab type | Presentation registry, `TabTypeDescriptor` (no manifest field until P4-035) | A first-party renderer chosen by type id, or the declared-view tree | The editor area, as a tab that splits, moves, pins and reopens like a file tab |
+| View badge | Presentation registry, `ViewDescriptor::badge` (a registered query) | The activity bar's entry for the view | A count on the view's entry, info, warning or error |
 | Status item | Presentation registry, `StatusText::Capability` | The status bar's own items | Status bar, hideable from its menu |
 | Web panel | Nothing yet: no manifest field until the Tier 3 page contract | The extension's page, in a panel host | Not reachable from the window yet |
 
@@ -46,6 +47,12 @@ A tab type ([ADR 0080](../adr/0080-workbench-tab-types-and-generic-surface-contr
 - **Closing never cancels work.** When the service gives a close reason the window asks once and says that closing does not stop the work.
 - **Bounded.** At most 32 open tabs a type (or one, for a single-instance type); describe answers at most 4 KiB; content pages follow the declared-view bounds.
 - **Placeholders.** A tab whose type is not answering yet, is refused, or is gone (its extension disabled) shows the reason and stays inert.
+
+## View badges and subject menus
+
+A view may name a badge query ([ADR 0080](../adr/0080-workbench-tab-types-and-generic-surface-contributions.md#implementation-notes-aw-003)) answering `{count, level}`. It runs as the contributor, only while the view is on an activity bar, and again after the view's `refresh_on` invalidations. Levels are info, warning and error; an answer that names trust, sharing, approval or attribution is refused, so a badge cannot look like reserved chrome.
+
+Subject menus (a test's, a problem's, a stack frame's) list built-in commands only for now: a manifest that puts a command there is refused until P4-035.
 
 ## Commands and status items
 

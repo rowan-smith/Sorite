@@ -345,6 +345,16 @@ impl TestsView {
         self.runs.iter().any(|r| r.state == TestRunState::Running)
     }
 
+    /// Run `command` from a row's menu (a test subject command, AW-003):
+    /// the core resolves the row to a subject and runs the command on it.
+    pub fn run_command(&mut self, ide: &mut Ide, key: &(String, String), command: &str) {
+        let result = ide
+            .subject_test(&key.0, &key.1)
+            .and_then(|subject| ide.execute_command_on(command, subject))
+            .map(drop);
+        self.done(result);
+    }
+
     fn done(&mut self, result: Result<(), String>) {
         self.error = result.err();
         self.stale = true;

@@ -604,6 +604,8 @@ pub struct Ide {
     /// Agent sessions (AG-003): created on the first approved charter,
     /// never while AI is off.
     pub(crate) agent_sessions: Option<crate::agent_sessions::AgentSessions>,
+    /// Subject ids handed out for context actions (AW-003): a bounded table.
+    pub(crate) subjects: crate::subjects::Subjects,
     pub(crate) breakpoints: crate::breakpoints::BreakpointStore,
     pub(crate) appearance: crate::appearance::Appearance,
     pub(crate) artifacts: crate::artifacts::ArtifactState,
@@ -857,6 +859,7 @@ impl Ide {
                 Arc::clone(&waker),
             ),
             agent_sessions: None,
+            subjects: crate::subjects::Subjects::default(),
             breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
             appearance: crate::appearance::Appearance::new(
                 settings.appearance.clone(),
@@ -3752,7 +3755,7 @@ impl Ide {
         reported: crate::commands::CommandState,
     ) -> Result<CommandOutcome, String> {
         let state = self.command_state(active, reported);
-        self.dispatch(&crate::access::user(), id, active, Some(&state))
+        self.dispatch(&crate::access::user(), id, active, Some(&state), None)
     }
 
     /// A context menu for the person, with availability judged on the
@@ -3832,7 +3835,19 @@ impl Ide {
         id: &str,
         active: Option<DocumentId>,
     ) -> Result<CommandOutcome, String> {
-        self.dispatch(cx, id, active, None)
+        self.dispatch(cx, id, active, None, None)
+    }
+
+    /// Dispatch `id` on a subject the core resolved
+    /// ([`Ide::execute_command_on`]).
+    pub(crate) fn dispatch_on(
+        &mut self,
+        cx: &crate::access::CallContext,
+        id: &str,
+        subject: &crate::subjects::Subject,
+    ) -> Result<CommandOutcome, String> {
+        let state = self.command_state(None, crate::commands::CommandState::default());
+        self.dispatch(cx, id, None, Some(&state), Some(subject))
     }
 
     /// The one dispatch path (PF-007): look up, check access, check
@@ -3844,11 +3859,20 @@ impl Ide {
         id: &str,
         active: Option<DocumentId>,
         state: Option<&crate::commands::CommandState>,
+        subject: Option<&crate::subjects::Subject>,
     ) -> Result<CommandOutcome, String> {
         use crate::commands::Counter;
         let Some(descriptor) = self.commands.get(id) else {
             return Err(format!("unknown command `{id}`"));
         };
+        // A command that runs on a subject runs only on one the core
+        // resolved (ADR 0080 decision 4), never without one.
+        if let Some(kind) = descriptor.meta.subject
+            && subject.is_none_or(|s| s.kind() != kind)
+        {
+            self.commands.count(id, Counter::Denial);
+            return Err(format!("run it from the menu of {}", kind.label()));
+        }
         let handler = descriptor.handler.clone();
         let needs_trust = descriptor.meta.permission == crate::commands::CommandPermission::Trusted;
         let source = descriptor.source.clone();
@@ -3912,10 +3936,16 @@ impl Ide {
             }
         }
         let result = match handler {
-            CommandHandler::Native(native) => {
-                (native.run)(self, &crate::commands::NativeCall { id, active, cx })
-                    .map(|()| CommandOutcome::Done)
-            }
+            CommandHandler::Native(native) => (native.run)(
+                self,
+                &crate::commands::NativeCall {
+                    id,
+                    active,
+                    cx,
+                    subject,
+                },
+            )
+            .map(|()| CommandOutcome::Done),
             CommandHandler::Declarative(action) => {
                 // Invoking an extension's command wakes it (PF-013).
                 if let crate::commands::CommandSource::Extension(extension) = &source

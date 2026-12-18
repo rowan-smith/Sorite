@@ -132,6 +132,11 @@ pub struct ComponentRun {
     /// The debug session it owns.
     pub debug: Option<u64>,
     started: Option<Instant>,
+    /// Steps before it that were started.
+    reached: usize,
+    /// It got past its steps before (the program, build or debugger was
+    /// asked for).
+    launched: bool,
     /// The resolved configuration (platform applied).
     config: RunConfiguration,
 }
@@ -145,6 +150,9 @@ pub struct RunSession {
     pub components: Vec<ComponentRun>,
     /// Asked to stop.
     pub stopping: bool,
+    /// Its notification with the plan's steps, for a session of more than
+    /// one step (ADR 0080 decision 6).
+    notice: Option<crate::notifications::NotificationId>,
 }
 
 impl RunSession {
@@ -171,6 +179,56 @@ impl RunSession {
             .collect::<Vec<_>>()
             .join(", ")
     }
+}
+
+/// A session's plan: each component's steps before it, then the
+/// component, with their states.
+/// `name` gives a step's configuration name by id.
+fn session_steps(
+    session: &RunSession,
+    name: &dyn Fn(&str) -> String,
+) -> Vec<crate::notifications::ProgressStep> {
+    use crate::notifications::{ProgressStep, StepState as S};
+    let mut steps = Vec::new();
+    let several = session.components.len() > 1;
+    for c in &session.components {
+        for (i, step) in c.config.before.iter().enumerate() {
+            let title = name(step);
+            let state = if c.launched {
+                S::Done
+            } else {
+                match &c.state {
+                    ComponentState::Waiting => S::Pending,
+                    ComponentState::Before(n) if i < *n => S::Done,
+                    ComponentState::Before(n) if i == *n => S::Running,
+                    ComponentState::Before(_) => S::Pending,
+                    ComponentState::Failed(_) if i + 1 < c.reached => S::Done,
+                    ComponentState::Failed(_) if i + 1 == c.reached => S::Failed,
+                    ComponentState::Cancelled if i + 1 < c.reached => S::Done,
+                    _ => S::Skipped,
+                }
+            };
+            let title = if several {
+                format!("{}: {title}", c.name)
+            } else {
+                title
+            };
+            steps.push(ProgressStep { title, state });
+        }
+        let state = match &c.state {
+            ComponentState::Waiting | ComponentState::Before(_) => S::Pending,
+            ComponentState::Building | ComponentState::Started => S::Running,
+            ComponentState::Ready | ComponentState::Exited => S::Done,
+            ComponentState::Failed(_) if c.launched => S::Failed,
+            ComponentState::Cancelled if c.started.is_some() => S::Done,
+            ComponentState::Failed(_) | ComponentState::Cancelled => S::Skipped,
+        };
+        steps.push(ProgressStep {
+            title: format!("{} {}", if c.debugger { "Debug" } else { "Start" }, c.name),
+            state,
+        });
+    }
+    steps
 }
 
 /// Mask for secret values in previews.
@@ -337,10 +395,13 @@ impl Ide {
                     runs: Vec::new(),
                     debug: None,
                     started: None,
+                    reached: 0,
+                    launched: false,
                     config: p.config,
                 })
                 .collect(),
             stopping: false,
+            notice: None,
         };
         // Refuse everything the first step would refuse, before starting.
         for c in &session.components {
@@ -379,6 +440,7 @@ impl Ide {
                 }
             }
         }
+        self.session_notice(&mut session);
         self.run_configs.sessions.push(session);
         self.run_configs.last = Some((id.to_owned(), mode));
         self.mark(Invalidation::RunConfigurations);
@@ -397,6 +459,7 @@ impl Ide {
         let mut session = self.run_configs.sessions.remove(pos);
         session.stopping = true;
         self.cancel_session_parts(&mut session);
+        self.session_notice(&mut session);
         self.run_configs.sessions.insert(pos, session);
         self.mark(Invalidation::RunConfigurations);
         Ok(())
@@ -469,11 +532,15 @@ impl Ide {
             let before: Vec<ComponentState> =
                 session.components.iter().map(|c| c.state.clone()).collect();
             self.advance_session(session);
-            changed |= session
+            let moved = session
                 .components
                 .iter()
                 .zip(&before)
                 .any(|(c, b)| c.state != *b);
+            if moved {
+                self.session_notice(session);
+            }
+            changed |= moved;
         }
         // Sessions started meanwhile (none: this runs on the owner thread).
         sessions.append(&mut self.run_configs.sessions);
@@ -845,6 +912,7 @@ impl Ide {
         match result {
             Ok(run) => {
                 c.runs.push(run);
+                c.reached = step + 1;
                 c.state = ComponentState::Before(step);
             }
             Err(e) => c.state = ComponentState::Failed(format!("{}: {e}", c.config.before[step])),
@@ -852,6 +920,7 @@ impl Ide {
     }
 
     fn launch_component(&mut self, c: &mut ComponentRun) {
+        c.launched = true;
         let result: Result<(), String> = (|| {
             let folder = self.configuration_folder(&c.config)?;
             if !c.debugger {
@@ -892,6 +961,62 @@ impl Ide {
         })();
         if let Err(e) = result {
             c.state = ComponentState::Failed(e);
+        }
+    }
+
+    /// Post or update `session`'s notification with its steps: the steps
+    /// before each component, then the component itself. A session of one
+    /// step gets none (its task's own notification says it all).
+    fn session_notice(&mut self, session: &mut RunSession) {
+        use crate::notifications as n;
+        let steps = session_steps(session, &|id| {
+            self.run_configuration(id)
+                .map_or_else(|| id.to_owned(), |e| e.config.name.clone())
+        });
+        if steps.len() < 2 {
+            return;
+        }
+        // Over the bound, the plan is not listed (the summary still is).
+        let steps = if steps.len() > n::MAX_PROGRESS_STEPS {
+            Vec::new()
+        } else {
+            steps
+        };
+        let id = match session.notice {
+            Some(id) => id,
+            None => {
+                let mut spec = n::NotificationSpec::new(
+                    n::NotificationLevel::Info,
+                    n::NotificationSource::Subsystem("run"),
+                    format!("{} {}", session.mode.label(), session.name),
+                    session.summary(),
+                );
+                spec.progress = Some(n::NotificationProgress::default());
+                spec.target = Some(n::NotificationTarget::View("debug".into()));
+                spec.awaited = true;
+                let id = self.notify(spec);
+                session.notice = Some(id);
+                id
+            }
+        };
+        let _ = self.notification_steps(id, steps);
+        if session.is_finished() {
+            // The plan goes with the progress; the first failure stays in
+            // the text.
+            let failed = session.components.iter().find_map(|c| match &c.state {
+                ComponentState::Failed(why) => Some(format!("{}: {why}", c.name)),
+                _ => None,
+            });
+            let (level, text) = match failed {
+                Some(why) => (
+                    n::NotificationLevel::Error,
+                    format!("{}. {why}", session.summary()),
+                ),
+                None => (n::NotificationLevel::Success, session.summary()),
+            };
+            self.finish_notification(id, level, &text);
+        } else {
+            self.notification_progress(id, None, Some(&session.summary()));
         }
     }
 

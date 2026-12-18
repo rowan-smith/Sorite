@@ -182,7 +182,7 @@ fn a_task_reports_its_outcome_and_is_cancelled_through_its_notification() {
     let ok = task(&mut ide, "quick", &["exit", "0"]);
     let entry = ide.notification(ok).unwrap();
     assert!(entry.awaited && !entry.finished);
-    assert!(entry.progress.unwrap().cancellable);
+    assert!(entry.progress.as_ref().unwrap().cancellable);
     assert_eq!(wait(&mut ide, ok).level, NotificationLevel::Success);
 
     let failing = task(&mut ide, "failing", &["exit", "3"]);
@@ -260,4 +260,70 @@ fn a_file_operation_reports_its_outcome_and_cannot_be_cancelled() {
     let done = ide.notification(id).unwrap();
     assert_eq!(done.level, NotificationLevel::Success);
     assert!(root.join("made").is_dir());
+}
+
+#[test]
+fn a_progress_record_lists_at_most_thirty_two_plain_steps() {
+    use ide_core::notifications::{
+        MAX_PROGRESS_STEPS, MAX_STEP_TITLE_BYTES, NotificationProgress, ProgressStep, StepState,
+    };
+    let (_dir, mut ide) = ide();
+    let mut running = spec("Plan", "Working");
+    running.progress = Some(NotificationProgress {
+        cancellable: true,
+        ..NotificationProgress::default()
+    });
+    let id = ide.notify(running);
+    ide.take_invalidations();
+    let step = |title: &str, state| ProgressStep {
+        title: title.into(),
+        state,
+    };
+    // Bounded: one step too many is refused, the steps stay as they were.
+    let too_many: Vec<ProgressStep> = (0..=MAX_PROGRESS_STEPS)
+        .map(|i| step(&format!("step {i}"), StepState::Pending))
+        .collect();
+    assert!(ide.notification_steps(id, too_many).is_err());
+    assert!(
+        ide.notification(id)
+            .unwrap()
+            .progress
+            .as_ref()
+            .unwrap()
+            .steps
+            .is_empty()
+    );
+    // Plain text, cut to its bound; every state kept.
+    let long = "é".repeat(MAX_STEP_TITLE_BYTES);
+    ide.notification_steps(
+        id,
+        vec![
+            step("build\u{7}", StepState::Done),
+            step(&long, StepState::Running),
+            step("test", StepState::Pending),
+            step("lint", StepState::Failed),
+            step("deploy", StepState::Skipped),
+        ],
+    )
+    .unwrap();
+    assert!(marked(&mut ide));
+    let steps = ide
+        .notification(id)
+        .unwrap()
+        .progress
+        .clone()
+        .unwrap()
+        .steps;
+    assert_eq!(steps.len(), 5);
+    assert!(!steps[0].title.contains('\u{7}'), "{:?}", steps[0].title);
+    assert!(steps[1].title.len() <= MAX_STEP_TITLE_BYTES);
+    assert_eq!(
+        steps.iter().map(|s| s.state.label()).collect::<Vec<_>>(),
+        ["done", "running", "pending", "failed", "skipped"]
+    );
+    // Finished: the steps go with the progress, and no more are taken.
+    ide.finish_notification(id, NotificationLevel::Success, "Done");
+    ide.notification_steps(id, vec![step("late", StepState::Done)])
+        .unwrap();
+    assert!(ide.notification(id).unwrap().progress.is_none());
 }

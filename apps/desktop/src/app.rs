@@ -308,6 +308,8 @@ pub struct SoriteApp {
     pub(crate) contributed: ide_workbench::model::declarative::Panels,
     /// Contributed editor-area tabs (AW-002).
     pub(crate) contributed_tabs: ide_workbench::model::contributed_tabs::ContributedTabs,
+    /// View badges on the activity bars (AW-003).
+    pub(crate) badges: ide_workbench::model::badges::Badges,
     /// Text of contributed status items (NF-022, NF-R20).
     pub(crate) status_texts: ide_workbench::model::status::Texts,
     merge_panes: merge_ui::MergePanes,
@@ -443,6 +445,7 @@ impl SoriteApp {
             previews: Default::default(),
             contributed: Default::default(),
             contributed_tabs: Default::default(),
+            badges: Default::default(),
             status_texts: Default::default(),
             merge_panes: Default::default(),
             restart: false,

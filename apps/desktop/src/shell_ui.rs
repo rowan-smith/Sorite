@@ -391,8 +391,19 @@ impl SoriteApp {
         if !layout.zen {
             let bars = self.shell.activity_bars(&avail);
             let unread = self.notifications.unread();
-            let badge =
-                move |id: &str| (id == "notifications" && unread > 0).then(|| unread.to_string());
+            let badges = &self.badges;
+            let badge = move |id: &str| {
+                if id == "notifications" {
+                    return (unread > 0)
+                        .then(|| (unread.to_string(), components::BadgeTone::Accent));
+                }
+                badges.get(id).map(|b| {
+                    (
+                        ide_workbench::model::badges::count_text(b.count),
+                        components::BadgeTone::from(b.level),
+                    )
+                })
+            };
             activity_bar(ui, &layout, &bars, Dock::Left, &avail, &badge, &mut actions);
             if !bars.right.is_empty() {
                 activity_bar(
@@ -1938,7 +1949,7 @@ fn activity_bar(
     bars: &views::ActivityBars,
     side: Dock,
     avail: &dyn Fn(&str) -> bool,
-    badge: &dyn Fn(&str) -> Option<String>,
+    badge: &dyn Fn(&str) -> Option<(String, components::BadgeTone)>,
     actions: &mut Vec<ViewAction>,
 ) {
     let t = crate::style::tokens(ui.ctx());
@@ -1966,7 +1977,9 @@ fn activity_bar(
             );
             let mut entry = |ui: &mut egui::Ui, v: views::ViewDef, dock| {
                 let selected = shown_in(dock) == Some(v.id);
-                if let Some(a) = rail_button(ui, v, selected, right, badge(v.id).as_deref()) {
+                let b = badge(v.id);
+                let b = b.as_ref().map(|(text, tone)| (text.as_str(), *tone));
+                if let Some(a) = rail_button(ui, v, selected, right, b) {
                     actions.push(a);
                 }
             };
@@ -2016,10 +2029,10 @@ fn rail_button(
     v: views::ViewDef,
     shown: bool,
     right: bool,
-    badge: Option<&str>,
+    badge: Option<(&str, components::BadgeTone)>,
 ) -> Option<ViewAction> {
     let response =
-        components::activity_button_on(ui, icons::of_view(v.id), v.title, shown, badge, right);
+        components::activity_button_toned(ui, icons::of_view(v.id), v.title, shown, badge, right);
     let mut action = None;
     if response.clicked() {
         action = Some(ViewAction::Toggle(v.id));

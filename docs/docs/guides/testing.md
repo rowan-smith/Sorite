@@ -16,6 +16,8 @@ Running tests needs a [trusted folder](../architecture/security.md).
 
 ![The Run tool window after cargo test: failed (exit code 101), with the Tests tab showing 2 passed and 1 failed.](/img/docs/guides/testing/test-results-dark.png)
 
+A test's row has a menu (right-click): **Run**, **Debug** and **Run with Coverage** for that test, suite or project. In a restricted folder they are shown unavailable, with the reason.
+
 ## Read the results
 
 | Status | Meaning |
