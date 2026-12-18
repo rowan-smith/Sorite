@@ -63,6 +63,19 @@ pub struct Owner {
     pub operation: u64,
 }
 
+/// Who answers for a process tree: the person (every process today) or
+/// an agent session (ADR 0076). Kept beside [`Owner`], which names the
+/// provider operation; termination by holder never selects a process by
+/// id or name ([`Supervisor::terminate_held`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Holder {
+    #[default]
+    Person,
+    /// The agent session's id, assigned by the core's agent session
+    /// subsystem; never taken from request data.
+    AgentSession(u64),
+}
+
 /// Which inherited environment variables reach the child.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnvPolicy {
@@ -127,6 +140,8 @@ pub struct ProcessSpec {
     /// Kill the tree if it is still running after this long.
     pub deadline: Option<Duration>,
     pub owner: Owner,
+    /// Who answers for the tree (the person unless set).
+    pub holder: Holder,
     /// Where the process runs. Only [`ExecutionTarget::Local`] can be
     /// launched: there is no remote transport (PF-011); any other target
     /// is refused with [`SpawnError::Target`], never run here instead.
@@ -149,8 +164,15 @@ impl ProcessSpec {
             max_line_bytes: 4096,
             deadline: None,
             owner,
+            holder: Holder::Person,
             target: ExecutionTarget::Local,
         }
+    }
+
+    /// Set who answers for the tree.
+    pub fn held_by(mut self, holder: Holder) -> Self {
+        self.holder = holder;
+        self
     }
 
     pub fn arg(mut self, arg: impl AsRef<OsStr>) -> Self {
@@ -257,6 +279,7 @@ struct Shared {
     /// a later one whose root got the same pid.
     serial: u64,
     owner: Owner,
+    holder: Holder,
     state: Mutex<State>,
     changed: Condvar,
     tree: platform::Tree,
@@ -492,6 +515,7 @@ impl Supervisor {
             pid: child.id(),
             serial: TREE_SERIAL.fetch_add(1, Ordering::Relaxed),
             owner: spec.owner.clone(),
+            holder: spec.holder,
             state: Mutex::new(State {
                 reaped: false,
                 kill_reason: None,
@@ -613,6 +637,33 @@ impl Supervisor {
             .values()
             .map(|s| (s.pid, s.owner.clone()))
             .collect()
+    }
+
+    /// Live trees held by `holder`.
+    pub fn held(&self, holder: Holder) -> Vec<(u32, Owner)> {
+        lock(&self.registry)
+            .live
+            .values()
+            .filter(|s| s.holder == holder)
+            .map(|s| (s.pid, s.owner.clone()))
+            .collect()
+    }
+
+    /// Ask every live tree held by `holder` to stop, killing each after
+    /// `grace`; trees of anyone else are untouched. Selection is by the
+    /// supervisor's own records, never by process id or name. Does not
+    /// wait. Returns how many trees were asked.
+    pub fn terminate_held(&self, holder: Holder, grace: Duration) -> usize {
+        let held: Vec<Arc<Shared>> = lock(&self.registry)
+            .live
+            .values()
+            .filter(|s| s.holder == holder)
+            .cloned()
+            .collect();
+        for shared in &held {
+            shared.terminate(grace);
+        }
+        held.len()
     }
 
     /// What the operating system reports for each live tree, read through
@@ -755,6 +806,10 @@ impl ProcessHandle {
 
     pub fn owner(&self) -> &Owner {
         &self.shared.owner
+    }
+
+    pub fn holder(&self) -> Holder {
+        self.shared.holder
     }
 
     pub fn take_stdin(&mut self) -> Option<ChildStdin> {

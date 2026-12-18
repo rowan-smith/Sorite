@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 pub use crate::breakpoints::BreakpointEntry;
+pub use ide_debug::Resume;
 use ide_debug::{AdapterCommand, LaunchSpec, RequestKind, SessionEvent, Transport};
 pub use ide_debug::{
     Breakpoint, BreakpointOptions, Children, ConsoleLine, DataAccess, DataBreakpoint,
@@ -36,6 +37,7 @@ use ide_languages::provider::{
     AdapterTransport, DebugRequest, LaunchPlan, ProviderRole, ServerCommand, ServerHandshake,
     ServerResolve,
 };
+pub use ide_process::Holder;
 use ide_process::{Owner, Supervisor};
 
 use super::{Authorization, Ide, IdeEvent, Notice};
@@ -69,6 +71,87 @@ pub struct DebugSessionInfo {
     pub focused: bool,
     /// The session whose adapter asked for this one (`startDebugging`).
     pub parent: Option<u64>,
+}
+
+/// One debug session named for an operation that must not depend on the
+/// person's focus (AG-002): the session, and optionally the thread and the
+/// stop the caller saw ([`DebugSession::suspend_generation`], bumped on
+/// every stop and every resume).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DebugTarget {
+    pub session: u64,
+    pub thread: Option<i64>,
+    pub stop: Option<u64>,
+}
+
+impl DebugTarget {
+    pub fn session(session: u64) -> Self {
+        Self {
+            session,
+            thread: None,
+            stop: None,
+        }
+    }
+
+    pub fn thread(self, thread: i64) -> Self {
+        Self {
+            thread: Some(thread),
+            ..self
+        }
+    }
+
+    /// Refuse the operation unless the program is still at this stop.
+    pub fn at_stop(self, stop: u64) -> Self {
+        Self {
+            stop: Some(stop),
+            ..self
+        }
+    }
+}
+
+/// Whether an operation may move the person's view (focus, editor, caret).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewEffects {
+    /// The person's own command: the editor follows the session.
+    Follow,
+    /// Nothing in the person's view changes.
+    None,
+}
+
+/// Why a session-addressed debugger operation was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DebugOpError {
+    /// No such session is kept (or, for the person's commands, none is
+    /// focused).
+    NoSession,
+    /// The folder that authorised the session no longer trusts it.
+    Untrusted,
+    /// The program stopped or resumed since the stop the caller named.
+    Stale { seen: u64, current: u64 },
+    /// The session refused it (not paused, no such thread or frame, …).
+    Refused(String),
+}
+
+impl std::fmt::Display for DebugOpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DebugOpError::NoSession => f.write_str("no debug session"),
+            DebugOpError::Untrusted => f.write_str("this folder is no longer trusted"),
+            DebugOpError::Stale { seen, current } => write!(
+                f,
+                "the program moved on since that stop (stop {seen}, now {current})"
+            ),
+            DebugOpError::Refused(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for DebugOpError {}
+
+impl From<DebugOpError> for String {
+    fn from(error: DebugOpError) -> Self {
+        error.to_string()
+    }
 }
 
 /// Files hashed at launch, and the largest one.
@@ -133,6 +216,10 @@ pub(crate) struct Active {
     preparing: Option<Preparing>,
     /// The language server kept running for this session's adapter.
     held: Option<ServiceKey>,
+    /// Who answers for the session: the person, or the agent session that
+    /// launched it (children inherit it). Only the person's sessions take
+    /// focus or move the editor.
+    pub(crate) holder: Holder,
 }
 
 /// How long a language server may take to start a debug adapter
@@ -556,7 +643,21 @@ impl Ide {
     /// Other sessions keep running (up to [`MAX_LIVE_SESSIONS`]); the new
     /// one is focused.
     pub fn start_debugging(&mut self, plan: LaunchPlan, label: &str) -> Result<u64, String> {
-        self.start_debugging_masked(plan, label, Vec::new(), None)
+        self.start_debugging_masked(plan, label, Vec::new(), None, Holder::Person)
+    }
+
+    /// Start a session that `holder` answers for. A session an agent
+    /// session holds is never focused and never moves the person's view.
+    /// Only test builds have this until agent launches exist (AG-007);
+    /// release builds cannot reach it (amendment 2).
+    #[cfg(any(test, feature = "testing"))]
+    pub fn start_debugging_held(
+        &mut self,
+        plan: LaunchPlan,
+        label: &str,
+        holder: Holder,
+    ) -> Result<u64, String> {
+        self.start_debugging_masked(plan, label, Vec::new(), None, holder)
     }
 
     /// [`Ide::start_debugging`], masking `secret_values` in the session's
@@ -570,6 +671,7 @@ impl Ide {
         label: &str,
         secret_values: Vec<String>,
         project: Option<&str>,
+        holder: Holder,
     ) -> Result<u64, String> {
         self.mark(Invalidation::Debug);
         self.debug.make_room()?;
@@ -635,6 +737,7 @@ impl Ide {
                 AdapterTransport::Server => Transport::Server,
                 AdapterTransport::LanguageServer { .. } => Transport::Deferred,
             },
+            holder,
         };
         let held = match &plan.transport {
             AdapterTransport::LanguageServer {
@@ -725,11 +828,10 @@ impl Ide {
                     seen_version: 0,
                     preparing: None,
                     held: None,
+                    holder,
                 });
                 self.debug_prepare(id, held);
-                self.debug.focused = Some(id);
-                self.prediction
-                    .invalidate(super::prediction::PredictionView::Hidden);
+                self.debug_focus_new(id, holder);
                 return Ok(id);
             }
         };
@@ -787,12 +889,21 @@ impl Ide {
             seen_version: 0,
             preparing: None,
             held: None,
+            holder,
         });
         self.debug_prepare(id, held);
-        self.debug.focused = Some(id);
-        self.prediction
-            .invalidate(super::prediction::PredictionView::Hidden);
+        self.debug_focus_new(id, holder);
         Ok(id)
+    }
+
+    /// A new session of the person's takes focus; one an agent session
+    /// holds never does.
+    fn debug_focus_new(&mut self, id: u64, holder: Holder) {
+        if holder == Holder::Person {
+            self.debug.focused = Some(id);
+            self.prediction
+                .invalidate(super::prediction::PredictionView::Hidden);
+        }
     }
 
     fn debug_prepare(&mut self, id: u64, held: Option<(ServiceKey, Preparing)>) {
@@ -1047,7 +1158,7 @@ impl Ide {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        self.start_debugging_masked(plan, &label, secrets, Some(project))
+        self.start_debugging_masked(plan, &label, secrets, Some(project), Holder::Person)
     }
 
     /// Debug an executable a task run reported building.
@@ -1072,7 +1183,7 @@ impl Ide {
         if let Some(provider) = project.as_deref().and_then(|p| self.debug_provider_of(p)) {
             self.approve_declared_plan(&provider, &mut plan)?;
         }
-        self.start_debugging_masked(plan, target, secrets, project.as_deref())
+        self.start_debugging_masked(plan, target, secrets, project.as_deref(), Holder::Person)
     }
 
     /// The debug provider of a discovered project and the provider
@@ -1178,57 +1289,85 @@ impl Ide {
         &mut self,
         f: impl FnOnce(&mut DebugSession) -> Result<T, ide_debug::SessionError>,
     ) -> Result<T, String> {
-        let active = self.debug.focused().ok_or("no debug session")?;
-        if !self.is_authorized(&active.authorization) {
-            return Err("this folder is no longer trusted".into());
-        }
-        self.mark(Invalidation::Debug);
-        let active = self.debug.focused_mut().expect("checked");
-        f(&mut active.session).map_err(|e| e.to_string())
+        let at = self.focused_target()?;
+        Ok(self.with_session_at(at, f)?)
     }
 
-    fn clear_position(&mut self) {
-        if let Some(active) = self.debug.focused_mut() {
+    /// The focused session as an address, for the person's commands.
+    fn focused_target(&self) -> Result<DebugTarget, DebugOpError> {
+        self.debug
+            .focused()
+            .map(|a| DebugTarget::session(a.id))
+            .ok_or(DebugOpError::NoSession)
+    }
+
+    /// Run `f` on the session `at` names, after checking that it is kept,
+    /// that its folder still authorises it and, when `at` names a stop,
+    /// that the program has not moved on since.
+    fn with_session_at<T>(
+        &mut self,
+        at: DebugTarget,
+        f: impl FnOnce(&mut DebugSession) -> Result<T, ide_debug::SessionError>,
+    ) -> Result<T, DebugOpError> {
+        let active = self
+            .debug
+            .sessions
+            .iter()
+            .find(|a| a.id == at.session)
+            .ok_or(DebugOpError::NoSession)?;
+        if !self.is_authorized(&active.authorization) {
+            return Err(DebugOpError::Untrusted);
+        }
+        if let Some(seen) = at.stop {
+            let current = active.session.suspend_generation();
+            if seen != current {
+                return Err(DebugOpError::Stale { seen, current });
+            }
+        }
+        self.mark(Invalidation::Debug);
+        let active = self.debug.get_mut(at.session).expect("checked");
+        f(&mut active.session).map_err(|e| DebugOpError::Refused(e.to_string()))
+    }
+
+    /// The program of `session` moved: forget its paused position, and
+    /// the prediction shown for it when it is the focused one.
+    fn debug_moved(&mut self, session: u64) {
+        if let Some(active) = self.debug.get_mut(session) {
             active.position = None;
+        }
+        if self.debug.focused == Some(session) {
+            self.prediction
+                .invalidate(super::prediction::PredictionView::Hidden);
         }
     }
 
     pub fn debug_continue(&mut self) -> Result<(), String> {
-        self.with_session(DebugSession::continue_)?;
-        self.clear_position();
-        self.prediction
-            .invalidate(super::prediction::PredictionView::Hidden);
-        Ok(())
+        let at = self.focused_target()?;
+        Ok(self.debug_resume_at(at, Resume::Continue)?)
     }
     pub fn debug_step_over(&mut self) -> Result<(), String> {
-        self.with_session(DebugSession::step_over)?;
-        self.clear_position();
-        self.prediction
-            .invalidate(super::prediction::PredictionView::Hidden);
-        Ok(())
+        let at = self.focused_target()?;
+        Ok(self.debug_resume_at(at, Resume::StepOver)?)
     }
     pub fn debug_step_in(&mut self) -> Result<(), String> {
-        self.with_session(DebugSession::step_in)?;
-        self.clear_position();
-        self.prediction
-            .invalidate(super::prediction::PredictionView::Hidden);
-        Ok(())
+        let at = self.focused_target()?;
+        Ok(self.debug_resume_at(at, Resume::StepIn)?)
     }
     pub fn debug_step_out(&mut self) -> Result<(), String> {
-        self.with_session(DebugSession::step_out)?;
-        self.clear_position();
-        self.prediction
-            .invalidate(super::prediction::PredictionView::Hidden);
-        Ok(())
+        let at = self.focused_target()?;
+        Ok(self.debug_resume_at(at, Resume::StepOut)?)
     }
     pub fn debug_pause(&mut self) -> Result<(), String> {
-        self.with_session(DebugSession::pause)
+        let at = self.focused_target()?;
+        Ok(self.debug_pause_at(at)?)
     }
     pub fn debug_load_more_frames(&mut self) -> Result<(), String> {
-        self.with_session(DebugSession::load_more_frames)
+        let at = self.focused_target()?;
+        Ok(self.debug_load_more_frames_at(at)?)
     }
     pub fn debug_expand(&mut self, reference: i64) -> Result<(), String> {
-        self.with_session(|s| s.expand(reference))
+        let at = self.focused_target()?;
+        Ok(self.debug_expand_at(at, reference)?)
     }
     pub fn debug_collapse(&mut self, reference: i64) {
         self.mark(Invalidation::Debug);
@@ -1252,26 +1391,144 @@ impl Ide {
 
     /// Show another frame; the editor goes to its source.
     pub fn debug_select_frame(&mut self, frame: i64) -> Result<Vec<IdeEvent>, String> {
-        let session_events = self.with_session(|s| s.select_frame(frame))?;
-        let mut events = Vec::new();
-        if let Some(id) = self.debug.focused {
-            self.debug_events(id, session_events, &mut events);
-        }
-        // Another frame is another context: never show the old one's.
-        self.prediction_tick();
-        Ok(events)
+        let at = self.focused_target()?;
+        Ok(self.debug_select_frame_at(at, frame, ViewEffects::Follow)?)
     }
 
     /// Inspect another thread of the paused program; the editor goes to
     /// its top frame.
     pub fn debug_select_thread(&mut self, thread: i64) -> Result<Vec<IdeEvent>, String> {
-        let session_events = self.with_session(|s| s.select_thread(thread))?;
+        let at = self.focused_target()?;
+        Ok(self.debug_select_thread_at(at, thread, ViewEffects::Follow)?)
+    }
+
+    // ---- session-addressed operations (AG-002) --------------------------
+    //
+    // Each names its session (and, optionally, thread and stop) instead of
+    // using focus. The person's commands above call them with the focused
+    // session. With `ViewEffects::None`, or on a session an agent session
+    // holds, nothing moves the person's view: no focus change, no editor
+    // opened or scrolled, no caret moved.
+
+    /// Continue or step the stopped program of `at.session`, from
+    /// `at.thread` (or its current thread).
+    pub fn debug_resume_at(&mut self, at: DebugTarget, how: Resume) -> Result<(), DebugOpError> {
+        self.with_session_at(at, |s| s.resume(how, at.thread))?;
+        self.debug_moved(at.session);
+        Ok(())
+    }
+
+    /// Pause the running program of `at.session` (at `at.thread`, or its
+    /// first thread).
+    pub fn debug_pause_at(&mut self, at: DebugTarget) -> Result<(), DebugOpError> {
+        self.with_session_at(at, |s| s.pause_thread(at.thread))
+    }
+
+    /// Load the next page of the stopped thread's frames.
+    pub fn debug_load_more_frames_at(&mut self, at: DebugTarget) -> Result<(), DebugOpError> {
+        self.with_session_at(at, DebugSession::load_more_frames)
+    }
+
+    /// Fetch the children of a scope or variable (`variablesReference`).
+    pub fn debug_expand_at(&mut self, at: DebugTarget, reference: i64) -> Result<(), DebugOpError> {
+        self.with_session_at(at, |s| s.expand(reference))
+    }
+
+    /// Select a frame of the stopped thread; its scopes are fetched.
+    pub fn debug_select_frame_at(
+        &mut self,
+        at: DebugTarget,
+        frame: i64,
+        effects: ViewEffects,
+    ) -> Result<Vec<IdeEvent>, DebugOpError> {
+        let session_events = self.with_session_at(at, |s| s.select_frame(frame))?;
         let mut events = Vec::new();
-        if let Some(id) = self.debug.focused {
-            self.debug_events(id, session_events, &mut events);
+        self.debug_events(at.session, session_events, &mut events, effects);
+        // Another frame is another context: never show the old one's.
+        if self.debug.focused == Some(at.session) {
+            self.prediction_tick();
         }
-        self.prediction_tick();
         Ok(events)
+    }
+
+    /// Select another thread of the paused program; its frames are
+    /// fetched.
+    pub fn debug_select_thread_at(
+        &mut self,
+        at: DebugTarget,
+        thread: i64,
+        effects: ViewEffects,
+    ) -> Result<Vec<IdeEvent>, DebugOpError> {
+        let session_events = self.with_session_at(at, |s| s.select_thread(thread))?;
+        let mut events = Vec::new();
+        self.debug_events(at.session, session_events, &mut events, effects);
+        if self.debug.focused == Some(at.session) {
+            self.prediction_tick();
+        }
+        Ok(events)
+    }
+
+    /// Ask for the sources the program of `at.session` loaded.
+    pub fn debug_request_loaded_sources_at(&mut self, at: DebugTarget) -> Result<(), DebugOpError> {
+        self.with_session_at(at, DebugSession::request_loaded_sources)
+    }
+
+    /// Fetch a source the adapter serves by reference.
+    pub fn debug_load_source_at(
+        &mut self,
+        at: DebugTarget,
+        reference: i64,
+    ) -> Result<(), DebugOpError> {
+        self.with_session_at(at, |s| s.load_source(reference))
+    }
+
+    /// Disassemble from a frame's instruction pointer (read-only).
+    pub fn debug_disassemble_at(
+        &mut self,
+        at: DebugTarget,
+        reference: &str,
+        instruction_offset: i64,
+        count: u64,
+    ) -> Result<(), DebugOpError> {
+        self.with_session_at(at, |s| s.disassemble(reference, instruction_offset, count))
+    }
+
+    /// Who answers for a kept session.
+    pub fn debug_holder(&self, session: u64) -> Option<Holder> {
+        self.debug
+            .sessions
+            .iter()
+            .find(|a| a.id == session)
+            .map(|a| a.holder)
+    }
+
+    /// End every live session `holder` answers for (children with their
+    /// parents), selected by the core's own records, never by process id
+    /// or name. Each session stops through its protocol and the adapter's
+    /// tree is killed after the stop grace. Returns how many were asked.
+    pub fn debug_stop_held(&mut self, holder: Holder) -> usize {
+        let held: Vec<u64> = self
+            .debug
+            .sessions
+            .iter()
+            .filter(|a| a.holder == holder && a.session.state().is_live())
+            .map(|a| a.id)
+            .collect();
+        for id in &held {
+            self.debug_stop_session(*id);
+        }
+        held.len()
+    }
+
+    /// Live adapter process trees `holder` answers for (supervisor
+    /// records).
+    pub fn debug_held_processes(&self, holder: Holder) -> Vec<u32> {
+        self.debug
+            .supervisor
+            .held(holder)
+            .into_iter()
+            .map(|(pid, _)| pid)
+            .collect()
     }
 
     /// Evaluate an expression typed in the debug console of the focused
@@ -1284,13 +1541,15 @@ impl Ide {
 
     /// Ask for the list of sources the focused session's program loaded.
     pub fn debug_request_loaded_sources(&mut self) -> Result<(), String> {
-        self.with_session(DebugSession::request_loaded_sources)
+        let at = self.focused_target()?;
+        Ok(self.debug_request_loaded_sources_at(at)?)
     }
 
     /// Fetch a source the adapter serves by reference (generated or
     /// decompiled code); read it with `debug_session()?.source_text(r)`.
     pub fn debug_load_source(&mut self, reference: i64) -> Result<(), String> {
-        self.with_session(|s| s.load_source(reference))
+        let at = self.focused_target()?;
+        Ok(self.debug_load_source_at(at, reference)?)
     }
 
     /// Read the focused session's memory (native code, read-only, at most
@@ -1312,15 +1571,15 @@ impl Ide {
         instruction_offset: i64,
         count: u64,
     ) -> Result<(), String> {
-        self.with_session(|s| s.disassemble(reference, instruction_offset, count))
+        let at = self.focused_target()?;
+        Ok(self.debug_disassemble_at(at, reference, instruction_offset, count)?)
     }
 
     /// Step one machine instruction.
     pub fn debug_step_instruction(&mut self, step: InstructionStep) -> Result<(), String> {
-        self.with_session(|s| s.step_instruction(step))?;
-        self.clear_position();
-        self.prediction
-            .invalidate(super::prediction::PredictionView::Hidden);
+        let at = self.focused_target()?;
+        self.with_session_at(at, |s| s.step_instruction(step))?;
+        self.debug_moved(at.session);
         Ok(())
     }
 
@@ -1458,7 +1717,7 @@ impl Ide {
             if moved {
                 self.mark(Invalidation::Debug);
             }
-            self.debug_events(id, session_events, events);
+            self.debug_events(id, session_events, events, ViewEffects::Follow);
             self.debug_prepare_step(id);
             if let Some(active) = self.debug.get_mut(id)
                 && !active.session.state().is_live()
@@ -1491,7 +1750,17 @@ impl Ide {
         id: u64,
         session_events: Vec<SessionEvent>,
         events: &mut Vec<IdeEvent>,
+        effects: ViewEffects,
     ) {
+        // Only the person's own sessions, and only when the operation
+        // allows it, move the person's focus and editor.
+        let quiet = effects == ViewEffects::None
+            || self
+                .debug
+                .sessions
+                .iter()
+                .find(|a| a.id == id)
+                .is_some_and(|a| a.holder != Holder::Person);
         let several = self.debug.sessions.len() > 1;
         let label = self
             .debug
@@ -1522,6 +1791,9 @@ impl Ide {
                 SessionEvent::Location { path, line, column } => {
                     if let Some(active) = self.debug.get_mut(id) {
                         active.position = Some((path.clone(), line));
+                    }
+                    if quiet {
+                        continue;
                     }
                     let focused_paused = self
                         .debug
@@ -1611,6 +1883,8 @@ impl Ide {
         let locals_without_side_effects = active.locals_without_side_effects;
         let built = active.built;
         let target = active.session.target().clone();
+        // A child answers to whoever its parent answers to.
+        let holder = active.holder;
         self.mark(Invalidation::Debug);
         self.debug.make_room()?;
         let id = self.debug.next_id;
@@ -1628,6 +1902,7 @@ impl Ide {
             arguments: request.configuration.clone(),
             target,
             transport: Transport::Connect { port },
+            holder,
         };
         let breakpoints = ide_debug::InitialBreakpoints {
             sources: self.breakpoints.sources(),
@@ -1665,6 +1940,7 @@ impl Ide {
             seen_version: 0,
             preparing: None,
             held: None,
+            holder,
         });
         Ok(id)
     }

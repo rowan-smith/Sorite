@@ -327,7 +327,7 @@ The same session model applies to other subsystems. Each row reuses that subsyst
 
 - The agent session subsystem is created lazily on the first approved charter; with AI disabled it is never created and its registry entries are not registered (the AI host registers them).
 - The breakpoint merge for agent breakpoints is a branch on an empty set when no agent session exists.
-- The ownership tag on supervisor processes and debug sessions is a new enum with the person as the default, kept beside `ide_process::Owner` (a struct naming the provider operation, not an enum); no allocation.
+- The ownership tag on supervisor processes, debug sessions, test runs and profile captures is `ide_process::Holder` (`Person` by default, `AgentSession(id)`), kept beside `ide_process::Owner` (a struct naming the provider operation); a `Copy` enum, no allocation (AG-002).
 - No timer, thread or poll: expiry is checked when an agent call is admitted and by the existing owner-thread clock tick used for run limits.
 - Advisory budget: zero measurable change in idle memory, thread count and typing latency with AI disabled (recorded with the PF-016 benchmark set); with an agent session active, owner-thread work per agent call within the B-2 budget (10 % / 1 ms).
 

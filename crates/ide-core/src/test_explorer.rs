@@ -317,6 +317,9 @@ pub struct TestRun {
     pub task: Option<RunId>,
     /// The debug session, once started.
     pub debug_session: Option<u64>,
+    /// Who answers for the run (the person; an agent session once agents
+    /// may run tests, AG-013).
+    pub holder: crate::debug::Holder,
     pub state: TestRunState,
     pub passed: usize,
     pub failed: usize,
@@ -573,6 +576,7 @@ impl TestExplorer {
             kind,
             task,
             debug_session: None,
+            holder: crate::debug::Holder::Person,
             state: TestRunState::Running,
             passed: 0,
             failed: 0,
@@ -1324,7 +1328,13 @@ impl crate::Ide {
             .debug_module_plan(&config, module, &args)
             .map_err(|e| e.to_string())?;
         self.approve_declared_plan(&id, &mut plan)?;
-        self.start_debugging_masked(plan, module, Vec::new(), Some(&project.id))
+        self.start_debugging_masked(
+            plan,
+            module,
+            Vec::new(),
+            Some(&project.id),
+            crate::debug::Holder::Person,
+        )
     }
 
     /// Gutter marks for the tests declared in `doc`.

@@ -16,8 +16,8 @@ Evidence for the [agentic operation queue](./agentic-operation.md) (`/next-impl/
 | Package | Title | Status |
 |---|---|---|
 | AG-001 | Reconcile the baseline | Done ([below](#ag-001)) |
-| AG-002 | Ownership tags and session-addressed debugger operations | Next |
-| AG-003 | Agent session subsystem and charter contract | Not started |
+| AG-002 | Ownership tags and session-addressed debugger operations | Done ([below](#ag-002)) |
+| AG-003 | Agent session subsystem and charter contract | Next |
 | AG-004 | Access integration: charter rule and agent operation descriptors | Not started |
 | AG-005 | Interruption, takeover, revocation and cleanup engine | Not started |
 | AG-006 | Checkpoint A: owner review and access policy (STOP) | Not started |
@@ -196,3 +196,51 @@ The PF-016 owner-turn benchmark (`owner_turns`) belongs to the frozen WebView se
 - Linux only, on a virtual machine. macOS and Windows have no baseline for this package; AG-004 and AG-011 repeat it on CI runners where the native app can run headless.
 - The AI-enabled configuration uses a loopback provider with nothing listening, so no model request completes. The cost of a running agent is AG-004's and AG-011's measurement.
 - The debugger inventory is read from the code, not exercised; AG-002's tests exercise it.
+
+## AG-002: Ownership tags and session-addressed debugger operations {#ag-002}
+
+Debug sessions, their children, supervisor process trees, test runs and profile captures now have a holder, and every debugger operation the agent classes will need has a form addressed by session, thread and stop. **No agent can reach any of it**: the only way to start a session held by an agent session is a test-build function, and the access rule is unchanged.
+
+### What changed
+
+| Area | Change |
+|---|---|
+| `ide-process` | `Holder { Person (default), AgentSession(u64) }` beside `Owner`; `ProcessSpec::held_by`, `ProcessHandle::holder`, `Supervisor::held` and `Supervisor::terminate_held` (asks the holder's trees to stop, kills each after the grace period, never waits, never touches another holder's tree, never selects by process id or name) |
+| `ide-debug` | `LaunchSpec::holder` carried to the adapter's process tree; `Session::resume(Resume, thread)`, `Session::pause_thread(thread)` and `Session::knows_thread`. The existing `continue_` and steps are unchanged |
+| `ide-core` debugger | `Active::holder` (children inherit the parent's); `DebugTarget { session, thread, stop }`, `ViewEffects { Follow, None }`, typed `DebugOpError { NoSession, Untrusted, Stale { seen, current }, Refused }`; addressed forms `debug_resume_at`, `debug_pause_at`, `debug_load_more_frames_at`, `debug_expand_at` (variables), `debug_select_frame_at` (scopes), `debug_select_thread_at`, `debug_request_loaded_sources_at`, `debug_load_source_at`, `debug_disassemble_at`; `debug_stop_held`, `debug_holder`, `debug_held_processes`. The person's commands now call the addressed forms with the focused session, with the same messages as before |
+| Focus | A session an agent session holds never takes focus when it starts or stops, and its stops never open or scroll an editor or move the caret, whether or not the person's session is paused |
+| Stop generation | The existing suspend generation (`Session::suspend_generation`, bumped on every stop and every resume) is the stop generation; no second counter |
+| Test runs and captures | `TestRun::holder` and `ProfileEntry::holder`, always `Person` until agents may run tests (AG-013) or profile (AG-014) |
+| Test-only launch | `Ide::start_debugging_held`, compiled only with `cfg(test)` or ide-core's `testing` feature, which product builds do not enable (amendment 2) |
+
+The existing ownership-free paths stay as they were: tasks, terminals and language servers spawn with `Holder::Person`, and the agent launch path that sets another holder is AG-007's.
+
+### Tests
+
+New, in `crates/ide-core/tests/debug_addressed.rs` (fast tier, fake adapter) and `crates/ide-process/tests/supervisor.rs`:
+
+| Test | What it proves |
+|---|---|
+| `a_held_session_and_addressed_steps_never_move_the_persons_view` | Two sessions: the person's paused, an agent-held one started, stopped, stepped by session, thread and stop, and a frame selected with `ViewEffects::None`; focus, caret and editors stay with the person's session, and the person's own step still acts only on theirs |
+| `an_addressed_step_on_the_persons_unfocused_session_leaves_focus_and_caret` | The same for two of the person's sessions: an addressed step on the unfocused one |
+| `a_held_session_never_takes_focus_even_when_nothing_else_is_paused` | With no paused session of the person's, an agent-held stop still opens no editor and takes no focus. Removing the guard makes this test fail (checked); the first test alone would not catch it, because a paused focused session already keeps focus |
+| `a_stale_stop_is_refused_with_a_typed_error` | `Stale { seen, current }` for resume and frame paging at an old stop, nothing sent, program stays; `NoSession` and an unknown thread refused |
+| `stopping_by_holder_ends_exactly_the_holders_sessions` | `debug_stop_held` ends one agent session's session and adapter tree; the person's and another agent session's sessions and trees run on |
+| `terminate_held_ends_exactly_the_holders_trees` (`ide-process`) | Two trees of one holder end; the person's tree and another holder's tree keep running |
+
+### Checks
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check` | Clean |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings` | Clean |
+| `cargo test --locked -p ide-debug -p ide-process` | All passed (`supervisor` 14 including the new test) |
+| `cargo test --locked -p ide-core --lib --test breakpoints --test coverage --test debug_addressed --test debug_inspection --test debugger --test prediction --test profiling --test run_configs --test run_configs_providers --test test_explorer --test access --test foundations` | All passed (lib 189, `debug_addressed` 5, existing debugger tests unchanged) |
+| `xvfb` display, `cargo test --locked -p sorite-desktop --bin sorite debug` | 5 passed (native debugger views unchanged) |
+| Docs build | Success, no broken links or anchors |
+
+### Limits
+
+- Task, terminal and language-server trees are always held by the person; the holder is set for agent launches in AG-007 (debug) and AG-013 (tests).
+- Process-tree containment is unchanged per platform ([AG-001](#ag-001-processes)): on Windows, E-02 is still not implemented.
+- Evidence comes from this Linux virtual machine; the fast tier runs the new tests on Linux on push, and macOS and Windows in the extended tier.

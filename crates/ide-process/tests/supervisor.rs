@@ -349,3 +349,47 @@ fn merged_output_keeps_the_order_the_child_wrote() {
         Err(SpawnError::Spawn { .. })
     ));
 }
+
+/// Termination by holder (AG-002): an agent session's trees end, the
+/// person's tree beside them keeps running, and nothing is chosen by pid.
+#[test]
+fn terminate_held_ends_exactly_the_holders_trees() {
+    use ide_process::Holder;
+    let supervisor = Supervisor::new();
+    let person = supervisor.spawn(spec(&["sleep"]), None).unwrap();
+    let agent = Holder::AgentSession(7);
+    let first = supervisor
+        .spawn(spec(&["sleep"]).held_by(agent), None)
+        .unwrap();
+    let second = supervisor
+        .spawn(spec(&["sleep"]).held_by(agent), None)
+        .unwrap();
+    let other = supervisor
+        .spawn(spec(&["sleep"]).held_by(Holder::AgentSession(8)), None)
+        .unwrap();
+    assert_eq!(person.holder(), Holder::Person);
+    assert_eq!(first.holder(), agent);
+    let mut held: Vec<u32> = supervisor.held(agent).into_iter().map(|(p, _)| p).collect();
+    held.sort_unstable();
+    let mut expected = vec![first.pid(), second.pid()];
+    expected.sort_unstable();
+    assert_eq!(held, expected);
+
+    assert_eq!(
+        supervisor.terminate_held(agent, Duration::from_millis(200)),
+        2
+    );
+    assert!(first.wait_timeout(WAIT).is_some());
+    assert!(second.wait_timeout(WAIT).is_some());
+    assert!(!person.is_finished(), "the person's tree keeps running");
+    assert!(
+        !other.is_finished(),
+        "another agent session's tree keeps running"
+    );
+    assert!(supervisor.held(agent).is_empty());
+    assert_eq!(supervisor.terminate_held(agent, Duration::ZERO), 0);
+    person.kill();
+    other.kill();
+    assert!(person.wait_timeout(WAIT).is_some());
+    assert!(other.wait_timeout(WAIT).is_some());
+}

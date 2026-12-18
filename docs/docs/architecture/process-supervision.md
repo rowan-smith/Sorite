@@ -33,6 +33,10 @@ sequenceDiagram
   M-->>O: exit report (reason, status, stderr tail)
 ```
 
+## Holders
+
+Every tree also has a holder: the person (the default, and every process today) or an agent session ([ADR 0076](../adr/0076-bounded-agent-sessions.md)). `Supervisor::held(holder)` lists a holder's live trees and `Supervisor::terminate_held(holder, grace)` asks each of them to stop and kills it after the grace period, without waiting. Trees of any other holder are untouched, and nothing is chosen by process id or name. The holder sits beside `Owner`, which still names the provider operation.
+
 ## Platforms
 
 | Platform | Tree ownership | Notes |

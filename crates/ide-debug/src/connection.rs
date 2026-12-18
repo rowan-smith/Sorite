@@ -176,6 +176,7 @@ impl Connection {
         transport: Transport,
         target: &ide_process::ExecutionTarget,
         owner: Owner,
+        holder: ide_process::Holder,
         supervisor: &Supervisor,
         frame_limits: FrameLimits,
         queue: usize,
@@ -184,8 +185,9 @@ impl Connection {
         let mut process = match transport {
             Transport::Connect { .. } | Transport::Deferred => None,
             Transport::Stdio | Transport::Server => {
-                let mut spec =
-                    ProcessSpec::new(&command.program, &command.cwd, owner).args(&command.args);
+                let mut spec = ProcessSpec::new(&command.program, &command.cwd, owner)
+                    .args(&command.args)
+                    .held_by(holder);
                 // Debuggees inherit the environment (minus secret-looking
                 // variables) as they would from a terminal.
                 spec.env_policy = EnvPolicy::InheritWithoutSecrets;

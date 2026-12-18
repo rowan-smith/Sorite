@@ -121,6 +121,29 @@ pub struct LaunchSpec {
     pub target: ExecutionTarget,
     /// How the adapter is reached.
     pub transport: Transport,
+    /// Who answers for the adapter's process tree (the person unless an
+    /// agent session started it; ADR 0076).
+    pub holder: ide_process::Holder,
+}
+
+/// How a stopped program resumes ([`Session::resume`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resume {
+    Continue,
+    StepOver,
+    StepIn,
+    StepOut,
+}
+
+impl Resume {
+    fn command(self) -> &'static str {
+        match self {
+            Resume::Continue => "continue",
+            Resume::StepOver => "next",
+            Resume::StepIn => "stepIn",
+            Resume::StepOut => "stepOut",
+        }
+    }
 }
 
 /// An adapter's `startDebugging` request: run part of the program (a
@@ -712,6 +735,7 @@ impl Session {
             spec.transport,
             &spec.target,
             owner,
+            spec.holder,
             supervisor,
             limits.frame,
             limits.queue,
@@ -1280,6 +1304,10 @@ impl Session {
 
     fn resume_with(&mut self, command: &str) -> Result<(), SessionError> {
         let thread = self.require_stopped()?;
+        self.resume_thread(command, thread)
+    }
+
+    fn resume_thread(&mut self, command: &str, thread: i64) -> Result<(), SessionError> {
         self.send(command, json!({ "threadId": thread }), Pending::Resume)?;
         // The client may assume the program runs once it asked.
         self.resumed();
@@ -1305,6 +1333,42 @@ impl Session {
         }
         let thread = self.threads.first().map_or(0, |t| t.id);
         self.send("pause", json!({ "threadId": thread }), Pending::Pause)
+    }
+
+    /// Whether `thread` is one the adapter reported (in the thread list or
+    /// as the stopped thread).
+    pub fn knows_thread(&self, thread: i64) -> bool {
+        self.threads.iter().any(|t| t.id == thread)
+            || self.stop.as_ref().and_then(|s| s.thread) == Some(thread)
+    }
+
+    /// Resume the stopped program from `thread` (or the current thread):
+    /// the addressed form of [`Self::continue_`] and the steps, which
+    /// never changes the selected thread first (AG-002).
+    pub fn resume(&mut self, how: Resume, thread: Option<i64>) -> Result<(), SessionError> {
+        let current = self.require_stopped()?;
+        let thread = match thread {
+            None => current,
+            Some(t) if self.knows_thread(t) => t,
+            Some(_) => return Err(SessionError::Invalid("no such thread".into())),
+        };
+        self.resume_thread(how.command(), thread)
+    }
+
+    /// Pause the running program, addressed at `thread` (or the first).
+    pub fn pause_thread(&mut self, thread: Option<i64>) -> Result<(), SessionError> {
+        match thread {
+            None => self.pause(),
+            Some(t) => {
+                if self.state != SessionState::Running {
+                    return Err(SessionError::Invalid("the program is not running".into()));
+                }
+                if !self.knows_thread(t) {
+                    return Err(SessionError::Invalid("no such thread".into()));
+                }
+                self.send("pause", json!({ "threadId": t }), Pending::Pause)
+            }
+        }
     }
 
     /// Show another frame of the stopped thread.

@@ -96,6 +96,7 @@ impl Fixture {
             arguments,
             target: ide_process::ExecutionTarget::Local,
             transport,
+            holder: ide_process::Holder::Person,
         };
         let mut initial = BTreeMap::new();
         if !breakpoints.is_empty() {

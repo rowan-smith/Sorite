@@ -16,7 +16,6 @@ Plan: /docs/docs/roadmap/agentic-operation.md. Specification: /docs/docs/archite
 ## Order
 
 Stage A — sessions and safety infrastructure (no agent debugger access)
-- 002 Ownership tags and session-addressed debugger operations
 - 003 Agent session subsystem and charter contract
 - 004 Access integration: charter rule, agent operation descriptors, bypass tests
 - 005 Interruption, takeover, revocation and cleanup engine

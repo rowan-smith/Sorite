@@ -103,6 +103,9 @@ pub struct ProfileEntry {
     pub source: ProfileSource,
     pub state: ProfileState,
     pub started: SystemTime,
+    /// Who answers for the capture (the person; an agent session once
+    /// agents may profile, AG-014).
+    pub holder: crate::debug::Holder,
     /// Set once read.
     pub summary: Option<ProfileSummary>,
 }
@@ -592,6 +595,7 @@ impl Ide {
                 },
                 state: ProfileState::Running,
                 started,
+                holder: crate::debug::Holder::Person,
                 summary: None,
             },
             profile: None,
@@ -754,6 +758,7 @@ impl Ide {
                 },
                 state: ProfileState::Reading,
                 started: SystemTime::now(),
+                holder: crate::debug::Holder::Person,
                 summary: None,
             },
             profile: None,
