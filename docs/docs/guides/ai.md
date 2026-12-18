@@ -45,13 +45,30 @@ Every approval is a fixed dialog of Sorite's own, never text from the provider: 
 
 A proposal opens in a review dialog: each file and each edit has its own checkbox on the left, and the proposed text is on the right, with added and removed lines marked. **Apply selected** applies only what is checked, as one step you can undo.
 
-## Sessions and Agents (in progress)
+## Sessions and Agents
 
-While AI is on, the workbench also has a **Sessions** tool window (left) and an **Agents** tool window (right), with the commands **AI: Show Sessions**, **AI: Show Agents** and **AI: New Conversation** in the command palette. They are the first parts of the [agentic workbench](../architecture/platform/agentic-workbench.md): conversations are listed in Sessions and agent runs in Agents as those packages land; for now both windows point to the AI window above, and **New Conversation** opens it.
+While AI is on, the workbench also has a **Sessions** tool window (left) and an **Agents** tool window (right), with the commands **AI: Show Sessions**, **AI: Show Agents** and **AI: New Conversation** in the command palette. They are parts of the [agentic workbench](../architecture/platform/agentic-workbench.md). The Agents window and the full conversation tab are still in progress; for now **New Conversation** opens the AI window above.
 
 - With AI off, none of these exist: no window, command, status item or settings page is registered, so the workbench is the one a build without AI has.
 - Nothing AI-related starts with the workbench. Sessions and Agents start working the first time you open one of them or run one of the commands; a layout that only remembers them does not start anything until they are drawn.
 - Turning AI off removes them again and closes the windows.
+
+### The Sessions window
+
+![The Sessions window listing three conversations of the shop example](/img/docs/guides/ai/sessions-dark.png)
+
+Sessions lists the conversations of the open workspace, newest first. Each row shows the title, a dot for the state of its newest agent run (idle, working, waiting for your approval, interrupted, failed or completed), when it was last used, how many messages it has, and its branch or worktree when it has one. **Needs approval** marks a conversation whose run waits for you.
+
+| To | Do |
+|---|---|
+| Start one | **New Conversation** |
+| Find one | Type in **Search conversations** (titles); tick **Search text** to search messages too |
+| See others | **All workspaces**; **Archived** shows archived ones |
+| Open one | Click it, or focus it and press Enter. It opens in its own tab; opening never starts a run or sends anything |
+| Rename, archive, reopen, export, delete | Right-click it, or focus it and press Shift+F10 (or the menu key). Rename edits the title in place: Enter keeps it, Escape cancels |
+| Delete | **Delete…** in the menu, or Delete on a focused row; you are asked first |
+
+Export writes Markdown, JSON or redacted Markdown (no folder, repository or model details) to a new file you choose; an existing file is never replaced. The window only reads the store while it is shown, and draws only the rows on screen, so long lists stay fast. Search reads at most a bounded amount of text and says when results are partial.
 
 ### Conversation history and privacy
 

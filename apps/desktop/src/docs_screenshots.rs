@@ -640,6 +640,39 @@ fn ai_no_provider(theme: &str) {
     tool_window(theme, "ai", "guides/ai/no-provider");
 }
 
+/// The Sessions window with a few saved conversations (AW-007). The
+/// provider is a local endpoint nothing listens on: listing conversations
+/// sends nothing.
+fn ai_sessions(theme: &str) {
+    use ide_core::conversation_store::TurnKind;
+    let ws = example(theme, "rust").settings(&format!(
+        "theme = \"builtin.{theme}\"\n[ai]\n[[ai.providers]]\nid = \"local\"\nkind = \"local\"\nbase_url = \"http://127.0.0.1:9\"\nmodels = [\"m\"]\n\n[ai.routes]\nchat = \"local/m\"\n"
+    ));
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("sorite.ai.showSessions", &ctx);
+    frames(&mut h, 2);
+    for (title, answer) in [
+        (
+            "Explain the basket total",
+            "It sums the prices and adds VAT.",
+        ),
+        ("Release notes for 0.2", "Three changes since 0.1."),
+        ("Why does the VAT test fail?", "The rate changed to 20%."),
+    ] {
+        let ide = &mut h.state_mut().ide;
+        let id = ide.conversation_start(title).unwrap();
+        ide.conversation_append(&id, TurnKind::Prompt, title)
+            .unwrap();
+        ide.conversation_append(&id, TurnKind::Answer, answer)
+            .unwrap();
+    }
+    frames(&mut h, 4);
+    h.state_mut().toasts.clear();
+    shoot(&mut h, "guides/ai/sessions", theme);
+}
+
 fn notifications_view(theme: &str) {
     tool_window(theme, "notifications", "guides/notifications/notifications");
 }
@@ -1258,6 +1291,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         BOTH,
     ),
     ("guides/ai/no-provider", ai_no_provider, DARK),
+    ("guides/ai/sessions", ai_sessions, BOTH),
     (
         "guides/notifications/notifications",
         notifications_view,

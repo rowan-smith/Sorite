@@ -21,9 +21,12 @@ use crate::style;
 /// A first-party renderer of a built-in tab type: draws instance `token`.
 type Renderer = fn(&mut SoriteApp, &mut egui::Ui, &str);
 
-/// Built-in tab types and their renderers, by type id. The AI
-/// conversation tab (AW-008) is the first; until then only tests add one.
-const BUILT_IN: &[(&str, Renderer)] = &[];
+/// Built-in tab types and their renderers, by type id: the AI
+/// conversation tab (AW-007; its full form is AW-008).
+const BUILT_IN: &[(&str, Renderer)] = &[(
+    ide_core::ai_workbench::CONVERSATION_TAB,
+    SoriteApp::conversation_tab,
+)];
 
 /// The key of a declarative tab's data panel.
 fn panel_key(tab: ContributedTab) -> String {

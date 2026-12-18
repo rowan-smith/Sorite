@@ -195,7 +195,7 @@ Date 2026-12-18. ADR 0082; [agentic workbench spec](../architecture/platform/age
 | Core | `ide_core::ai_workbench`: the Sessions view (`sorite.ai.sessions`, left), Agents view (`sorite.ai.agents`, right), conversation tab type (`sorite.ai.conversation`, built-in content, at most 32 a window, restored lazily), activity status item (`sorite.ai.activity`, opens Agents), settings section `sorite.ai` and the commands `sorite.ai.newConversation`, `sorite.ai.showSessions`, `sorite.ai.showAgents`. Registered with the ids `sorite.ai` keeps at EM-011, by `Ide::ai_workbench_sync` from every path that changes the AI switch (start, `set_ai_enabled`, the AI settings writer, the settings catalogue's generic writer); removed again when AI is turned off (`unregister_first_party_presentation`, new `PresentationRegistry::remove_first_party`). The safety indicator stays reserved core chrome |
 | Lazy activation | `Ide::activate_ai_workbench(cause)`: refused while AI is off, once only, records its cause (command, view or conversation tab) and duration, marks the AI invalidation; forgotten when AI is turned off. AW-005 opens the conversation store here |
 | Window | `model::views::contributed_views` admits first-party built-in views; the native window draws the two views with renderers chosen by id (`ai_workbench_ui.rs`) and carries out the three commands. Drawing a view or running a command activates; a layout that only remembers a view does not, because a hidden view is never drawn. Until AW-007 and AW-009 the views say what they will list and point to the AI window; **New Conversation** opens the AI window until the conversation tab (AW-008) |
-| Docs | [AI guide](../guides/ai.md#sessions-and-agents-in-progress). No new settings, so the generated settings reference is unchanged |
+| Docs | [AI guide](../guides/ai.md#sessions-and-agents). No new settings, so the generated settings reference is unchanged |
 
 The legacy `ai.*` built-in commands (chat, agent, inline) stay core commands until EM-011 packages `sorite.ai`; they are unchanged here.
 
@@ -360,3 +360,57 @@ Not measured here. Each poll walks the live runs (at most 8) and ticks each; a t
 - The assistant shows one run at a time (the focused one); the Agents window (AW-009) lists and switches between them.
 - `agent_revoke` withdraws the agent permission for every run (the permission is per operation, not per run).
 - The staleness check covers folder epochs (closed, reopened, trust changed); file-level staleness of a proposal is the existing proposal check at review.
+
+## AW-007: Sessions tool window {#aw-007}
+
+Date 2026-12-18. Spec 5.1; ADR 0080 (views), ADR 0081 (conversations).
+
+### What changed
+
+| Part | Change |
+|---|---|
+| Read model | `ide-workbench` `model::sessions`: rows (title, indicator from the newest linked agent run, last activity, message count, branch or worktree), filters (title or text search, all workspaces, archived), reads only while shown and stale (marked by the `conversations` and `ai` invalidations), at most 2 000 rows, partial-search and damaged-store notes |
+| Core | `Ide::conversation_workspace`; `Ide::conversation_export_to` writes an export to a new file the person picked (never replaces one; in `conversation_store.rs`, a registered writer) |
+| Native | `ai_workbench_ui.rs`: toolbar (New Conversation, search, three filters), virtualised rows with an accessible name "title, state", painted state dot, Needs approval label; menu (Open, Rename, Archive or Reopen, Export as Markdown, JSON or redacted Markdown, Delete…) by pointer, Shift+F10 or the menu key; Enter opens, Delete asks; inline rename; delete confirmation dialog; read-only conversation tab (`sorite.ai.conversation`, last 50 turns) until AW-008 |
+| Docs | [AI guide, The Sessions window](../guides/ai.md#the-sessions-window) with screenshots in both themes (`guides/ai/sessions`, scene `ai_sessions`) |
+
+### Tests
+
+| Requirement | Test (`apps/desktop ui_tests` unless named) |
+|---|---|
+| List from the store, search titles then text, open without a run or request, rename, archive, reopen, export, delete after confirmation, no reads while hidden | `the_sessions_window_lists_and_manages_conversations` |
+| Keyboard only: Enter opens, Shift+F10 menu, inline rename with Enter, Delete asks | `the_sessions_window_works_from_the_keyboard` (found and fixed: Enter never committed a rename) |
+| 1 000 conversations: all listed, only visible rows drawn, search narrows, nothing sent | `the_sessions_window_handles_a_thousand_conversations` |
+| AI off: no window; first use activates | `the_ai_workbench_is_offered_only_with_ai_on_and_activates_on_first_use` (empty-state text updated) |
+| Views reach files only through the core | `views_reach_files_only_through_the_core` (caught the first draft's direct file write) |
+| Indicator and detail | `ide-workbench` `model::sessions` unit tests |
+
+### Checks
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo clippy -p ide-core --features testing --all-targets -- -D warnings` | Clean |
+| `xvfb-run -a cargo test -p sorite-desktop --bin sorite` | See the commit's push run; all passed locally |
+| `cargo test -p ide-workbench -p ide-ai` | Passed |
+| `cargo test -p ide-core --features testing --test proposals --test conversations --test subsystems` | Passed (writers list, store, subsystem rules) |
+| `DOC_SHOTS=guides/ai/sessions xvfb-run -a cargo test -p sorite-desktop --bin sorite docs_screenshots -- --ignored --test-threads=1` | 2 pictures |
+| check-tiers, legacy branding, docs build | Success |
+
+### Platforms
+
+| Platform | Evidence |
+|---|---|
+| Linux x86_64 | Local VM (X11 under Xvfb), tests and screenshots above |
+| Windows x64, macOS arm64 | CI push run (fast tier) |
+| Physical machines, screen readers | Not exercised; deferred to FINAL-000 (ADR 0098). The accessibility tree is checked by the kittest queries above |
+
+### Performance
+
+Not measured here. Hidden: no reads. Shown: one store read per `conversations` or `ai` invalidation, rows bounded to 2 000, drawing bounded to the visible rows. Owner-thread cost is measured with AW-013.
+
+### Limits
+
+- The view badge (ADR 0080 badge query, approvals waiting) is computed (`needing_approval`) but not yet shown on the tool window button; AW-009 adds it with the Agents window.
+- **New Conversation** opens the AI window until AW-008 creates the conversation tab flow; the conversation tab is read-only until then.
+- F2 is the editor's Rename Symbol everywhere, so rename is in the menu (Shift+F10) rather than on F2.
+- Export goes through the platform save dialog, which the tests bypass (they call the export path directly).

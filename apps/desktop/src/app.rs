@@ -69,6 +69,11 @@ enum Dialog {
     ArtifactChoice(artifacts_ui::ArtifactChoice, Picker),
     ConfirmClose(DocumentId),
     /// Close a contributed tab whose service gave a reason to ask.
+    /// Delete a conversation (AW-007): it cannot be undone.
+    ConfirmDeleteConversation {
+        id: ide_core::conversation_store::ConversationId,
+        title: String,
+    },
     ConfirmCloseTab {
         group: usize,
         tab: ide_workbench::model::contributed_tabs::ContributedTab,
@@ -264,6 +269,9 @@ pub struct SoriteApp {
     documentation_focus_address: bool,
     /// The welcome page (Phase 3 035).
     welcome: ide_workbench::model::welcome::Welcome,
+    /// The Sessions window's list (AW-007) and the row being renamed.
+    sessions: ide_workbench::model::sessions::Sessions,
+    session_rename: Option<(ide_core::conversation_store::ConversationId, String)>,
     /// New windows asked for (tests do not start processes).
     #[cfg(test)]
     windows_started: Vec<Option<PathBuf>>,
@@ -423,6 +431,8 @@ impl SoriteApp {
             documentation: Default::default(),
             documentation_focus_address: false,
             welcome: Default::default(),
+            sessions: Default::default(),
+            session_rename: None,
             #[cfg(test)]
             windows_started: Vec::new(),
             waiting: Default::default(),
@@ -1628,6 +1638,11 @@ impl SoriteApp {
         if fx.kinds.contains("recentProjects") {
             self.welcome.stale();
         }
+        // Conversations, and the runs their indicators come from.
+        if fx.kinds.contains("conversations") || fx.kinds.contains("ai") {
+            self.sessions.stale();
+        }
+        self.follow_sessions();
         self.follow_welcome();
         if fx.projects {
             self.explorer.projects_changed();
@@ -2666,6 +2681,29 @@ impl SoriteApp {
                 });
                 if keep_open {
                     next = Some(Dialog::ConfirmClose(id));
+                }
+            }
+            Dialog::ConfirmDeleteConversation { id, title } => {
+                let mut delete = false;
+                modal.show(ctx, |ui| {
+                    ui.heading(format!("Delete {title}?"));
+                    ui.label(
+                        "The conversation and its stored files are deleted. This cannot be undone.",
+                    );
+                    ui.horizontal(|ui| {
+                        if ui.button("Delete").clicked() {
+                            keep_open = false;
+                            delete = true;
+                        }
+                        if crate::components::safe_button(ui, "Cancel").clicked() {
+                            keep_open = false;
+                        }
+                    });
+                });
+                if delete {
+                    self.delete_conversation(&id);
+                } else if keep_open {
+                    next = Some(Dialog::ConfirmDeleteConversation { id, title });
                 }
             }
             Dialog::ConfirmCloseTab { group, tab, reason } => {

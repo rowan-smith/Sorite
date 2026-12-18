@@ -4214,7 +4214,7 @@ fn the_ai_workbench_is_offered_only_with_ai_on_and_activates_on_first_use() {
             .map(|a| a.cause.clone()),
         Some(ActivationCause::Command("sorite.ai.showSessions".into()))
     );
-    h.get_by_label("Conversations of this workspace will be listed here.");
+    h.get_by_label("No conversations yet.");
 
     h.state_mut().ide.set_ai_enabled(false);
     frames(&mut h, 2);
@@ -4261,4 +4261,209 @@ fn hiding_the_ai_views_never_stops_an_agent_run() {
     }
     let slot = h.state().ide.ai().agent_slot(run).map(|s| s.live());
     assert_eq!(slot, Some(true), "the run is still live");
+}
+
+/// AW-007: the Sessions window lists the workspace's conversations from
+/// the core's store, searches, renames, archives, reopens, exports and
+/// deletes them (after confirmation), and opening one opens its tab
+/// without starting a run.
+#[test]
+fn the_sessions_window_lists_and_manages_conversations() {
+    use ide_core::ai_workbench;
+    use ide_core::conversation_store::{ExportFormat, TurnKind};
+    let ai = fake_ai(vec![]);
+    let f = fixture();
+    ai_settings(&f, &ai.url, "");
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    command(&mut h, "sorite.ai.showSessions");
+    frames(&mut h, 2);
+    h.get_by_label("No conversations yet.");
+    let (parser, notes) = {
+        let ide = &mut h.state_mut().ide;
+        let parser = ide.conversation_start("Parser crash").unwrap();
+        ide.conversation_append(&parser, TurnKind::Answer, "The lexer overflows.")
+            .unwrap();
+        (parser, ide.conversation_start("Release notes").unwrap())
+    };
+    frames(&mut h, 3);
+    h.get_by_label("Parser crash, No runs");
+    h.get_by_label("Release notes, No runs");
+
+    // Search titles, then text.
+    h.get_by_label("Search conversations").click();
+    h.step();
+    h.get_by_label("Search conversations").type_text("lexer");
+    frames(&mut h, 2);
+    assert!(h.state().sessions.rows.is_empty(), "titles only");
+    h.get_by_label("Search text").click();
+    frames(&mut h, 2);
+    assert_eq!(h.state().sessions.rows.len(), 1);
+    assert_eq!(h.state().sessions.rows[0].id, parser);
+
+    // Open: a conversation tab with its turns; nothing is sent.
+    h.get_by_label("Parser crash, No runs").click();
+    frames(&mut h, 3);
+    h.get_by_label("The lexer overflows.");
+    assert!(
+        ai.requests.lock().unwrap().is_empty(),
+        "opening sends nothing"
+    );
+    assert_eq!(h.state().ide.ai().agent_runs().count(), 0, "no run started");
+
+    // Rename, archive and reopen through the core paths the menu uses.
+    h.state_mut()
+        .session_act_for_test(super::ai_workbench_ui::TestAct::Rename(
+            parser.clone(),
+            "Lexer overflow".into(),
+        ));
+    assert_eq!(
+        h.state().ide.conversation(&parser).unwrap().title,
+        "Lexer overflow"
+    );
+    h.state_mut()
+        .session_act_for_test(super::ai_workbench_ui::TestAct::Archive(
+            notes.clone(),
+            true,
+        ));
+    assert!(h.state().ide.conversation(&notes).unwrap().archived);
+    h.state_mut()
+        .session_act_for_test(super::ai_workbench_ui::TestAct::Archive(
+            notes.clone(),
+            false,
+        ));
+    assert!(!h.state().ide.conversation(&notes).unwrap().archived);
+
+    // Export to a file the person chose.
+    let out = f.root.parent().unwrap().join("export.md");
+    h.state_mut()
+        .export_conversation_to(&parser, ExportFormat::Redacted, &out);
+    assert!(
+        fs::read_to_string(&out)
+            .unwrap()
+            .contains("# Lexer overflow")
+    );
+
+    // Delete asks first; Cancel keeps it, Delete removes it.
+    h.state_mut()
+        .session_act_for_test(super::ai_workbench_ui::TestAct::Delete(notes.clone()));
+    frames(&mut h, 2);
+    h.get_by_label("Cancel").click();
+    frames(&mut h, 2);
+    assert!(h.state().ide.conversation(&notes).is_some());
+    h.state_mut()
+        .session_act_for_test(super::ai_workbench_ui::TestAct::Delete(notes.clone()));
+    frames(&mut h, 2);
+    h.get_by_label("Delete").click();
+    frames(&mut h, 2);
+    assert!(h.state().ide.conversation(&notes).is_none());
+
+    // Hidden: nothing is read.
+    h.state_mut().hide_view(ai_workbench::SESSIONS_VIEW);
+    frames(&mut h, 2);
+    let reads = h.state().sessions.reads;
+    h.state_mut()
+        .ide
+        .conversation_start("While hidden")
+        .unwrap();
+    frames(&mut h, 3);
+    assert_eq!(h.state().sessions.reads, reads, "no reads while hidden");
+}
+
+/// AW-007: a thousand conversations list, scroll and search without
+/// drawing every row (the list is virtualised).
+#[test]
+fn the_sessions_window_handles_a_thousand_conversations() {
+    let ai = fake_ai(vec![]);
+    let f = fixture();
+    ai_settings(&f, &ai.url, "");
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    command(&mut h, "sorite.ai.showSessions");
+    frames(&mut h, 2);
+    for n in 0..1000 {
+        h.state_mut()
+            .ide
+            .conversation_start(&format!("Conversation {n:04}"))
+            .unwrap();
+    }
+    frames(&mut h, 3);
+    assert_eq!(h.state().sessions.rows.len(), 1000);
+    let drawn = h.get_all_by_label_contains("Conversation 0").count();
+    assert!(
+        drawn > 0 && drawn < 100,
+        "only visible rows are drawn: {drawn}"
+    );
+    h.get_by_label("Search conversations").click();
+    h.step();
+    h.get_by_label("Search conversations").type_text("0999");
+    frames(&mut h, 2);
+    assert_eq!(h.state().sessions.rows.len(), 1);
+    assert!(
+        ai.requests.lock().unwrap().is_empty(),
+        "listing sends nothing"
+    );
+}
+
+/// AW-007: the Sessions window works from the keyboard alone: Enter
+/// opens, Shift+F10 opens the menu (Rename edits in place, Enter keeps),
+/// Delete asks first.
+#[test]
+fn the_sessions_window_works_from_the_keyboard() {
+    let ai = fake_ai(vec![]);
+    let f = fixture();
+    ai_settings(&f, &ai.url, "");
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    command(&mut h, "sorite.ai.showSessions");
+    frames(&mut h, 2);
+    let id = h
+        .state_mut()
+        .ide
+        .conversation_start("Parser crash")
+        .unwrap();
+    frames(&mut h, 3);
+
+    h.get_by_label("Parser crash, No runs").focus();
+    frames(&mut h, 1);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+    frames(&mut h, 2);
+    h.get_by_label("Rename").click();
+    frames(&mut h, 2);
+    h.get_by_label("Conversation title");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    frames(&mut h, 1);
+    h.get_by_label("Conversation title")
+        .type_text("Lexer overflow");
+    frames(&mut h, 1);
+    h.key_press(Key::Enter);
+    frames(&mut h, 3);
+    assert_eq!(
+        h.state().ide.conversation(&id).unwrap().title,
+        "Lexer overflow"
+    );
+
+    h.get_by_label("Lexer overflow, No runs").focus();
+    frames(&mut h, 1);
+    h.key_press(Key::Delete);
+    frames(&mut h, 2);
+    h.get_by_label("Cancel").click();
+    frames(&mut h, 2);
+    assert!(h.state().ide.conversation(&id).is_some(), "Cancel keeps it");
+
+    h.get_by_label("Lexer overflow, No runs").focus();
+    frames(&mut h, 1);
+    h.key_press(Key::Enter);
+    frames(&mut h, 3);
+    assert!(
+        ai.requests.lock().unwrap().is_empty(),
+        "opening sends nothing"
+    );
+    assert_eq!(h.state().ide.ai().agent_runs().count(), 0);
 }

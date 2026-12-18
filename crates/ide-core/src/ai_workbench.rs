@@ -250,6 +250,11 @@ impl Ide {
         result.map_err(|e| e.to_string())
     }
 
+    /// The identity conversations of this workspace carry.
+    pub fn conversation_workspace(&self) -> String {
+        self.extension_workspace_key()
+    }
+
     /// Whether the store is open, and whether it writes files.
     pub fn conversations_open(&self) -> Option<bool> {
         self.conversations
@@ -357,6 +362,17 @@ impl Ide {
         format: ExportFormat,
     ) -> Result<String, String> {
         self.store()?.export(id, format).map_err(|e| e.to_string())
+    }
+
+    /// Export conversation `id` to `dest`, a new file the person picked
+    /// in a save dialog; an existing file is never replaced.
+    pub fn conversation_export_to(
+        &mut self,
+        id: &ConversationId,
+        format: ExportFormat,
+        dest: &std::path::Path,
+    ) -> Result<(), String> {
+        self.store()?.export_to(id, format, dest)
     }
 
     /// Choose the model of a conversation (`provider/model`, one the AI

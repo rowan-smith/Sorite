@@ -58,6 +58,7 @@ pub mod run_configs;
 pub mod search;
 pub mod semantics;
 pub mod service;
+pub mod sessions;
 pub mod settings;
 pub mod shell;
 pub mod snippets;

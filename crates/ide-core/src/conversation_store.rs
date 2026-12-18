@@ -1055,6 +1055,29 @@ impl ConversationStore {
 
     /// The whole conversation in `format`. Bounded by the conversation's
     /// own bounds; reads without filling the cache.
+    /// Export conversation `id` to `dest`, a new file the person chose;
+    /// an existing file is never replaced.
+    pub(crate) fn export_to(
+        &self,
+        id: &ConversationId,
+        format: ExportFormat,
+        dest: &Path,
+    ) -> Result<(), String> {
+        let text = self.export(id, format).map_err(|e| e.to_string())?;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dest)
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::AlreadyExists => {
+                    format!("{} exists; choose another name", dest.display())
+                }
+                _ => format!("could not write {}: {e}", dest.display()),
+            })?;
+        std::io::Write::write_all(&mut file, text.as_bytes())
+            .map_err(|e| format!("could not write {}: {e}", dest.display()))
+    }
+
     pub(crate) fn export(
         &self,
         id: &ConversationId,
