@@ -1192,6 +1192,7 @@ impl LanguageProvider for RustDebug {
                 env: BTreeMap::new(),
             },
             adapter_id: "lldb-dap".into(),
+            adapter_version: None,
             arguments,
             request: config.request.clone(),
             cwd,

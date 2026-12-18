@@ -133,6 +133,8 @@ pub fn tool_access(class: AccessClass) -> ToolAccess {
     match class {
         AccessClass::Query(ide_contracts::Sensitivity::Debugger) => ToolAccess::Debugger,
         AccessClass::Proposal => ToolAccess::Propose,
+        // Agent session operations: the charter admits them (ADR 0076).
+        AccessClass::Privileged(ide_contracts::Privilege::DebuggerControl) => ToolAccess::Charter,
         AccessClass::Privileged(_) => ToolAccess::Execute,
         _ => ToolAccess::Read,
     }

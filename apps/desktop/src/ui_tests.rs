@@ -1302,6 +1302,7 @@ fn debugging_through_the_debug_panel_and_gutter() {
             env: Default::default(),
         },
         adapter_id: "fake".into(),
+        adapter_version: None,
         request: DebugRequest::Launch {
             program: program.clone(),
             args: Vec::new(),
@@ -1388,6 +1389,7 @@ fn debug_with_fake_args(
             env: Default::default(),
         },
         adapter_id: "fake".into(),
+        adapter_version: None,
         request: DebugRequest::Launch {
             program: program.to_path_buf(),
             args: Vec::new(),
@@ -1716,6 +1718,7 @@ fn a_prediction_is_shown_while_paused_and_hidden_on_resume() {
             env: Default::default(),
         },
         adapter_id: "debugpy".into(),
+        adapter_version: None,
         request: DebugRequest::Launch {
             program: program.clone(),
             args: Vec::new(),

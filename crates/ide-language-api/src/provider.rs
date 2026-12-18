@@ -53,7 +53,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// role, so the changed signature has no implementer outside this
 /// repository. 3.14 added string-literal codecs for embedded languages
 /// ([`ProviderRole::Literals`], [`LanguageProvider::literal_codec`],
-/// [`crate::embedded`], ADR 0096).
+/// [`crate::embedded`], ADR 0096). 3.15 added the debug adapter's version
+/// ([`LaunchPlan::adapter_version`]) for the agent inspection policy (ADR
+/// 0077).
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -62,7 +64,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 14);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 15);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
@@ -484,6 +486,10 @@ pub struct LaunchPlan {
     pub adapter: Invocation,
     /// `adapterID` sent in the protocol's `initialize`.
     pub adapter_id: String,
+    /// The adapter's version, when the provider knows it (contract 3.15).
+    /// The agent inspection policy verifies adapters per version: without
+    /// one, an agent cannot debug with this adapter.
+    pub adapter_version: Option<String>,
     pub request: DebugRequest,
     /// The adapter's own `launch` (or `attach`) arguments.
     pub arguments: serde_json::Value,

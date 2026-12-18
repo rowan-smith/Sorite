@@ -1644,6 +1644,7 @@ impl LanguageProvider for DotnetDebug {
                 env: BTreeMap::new(),
             },
             adapter_id: "coreclr".into(),
+            adapter_version: None,
             arguments,
             request: config.request.clone(),
             cwd,

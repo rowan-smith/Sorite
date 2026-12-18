@@ -599,6 +599,9 @@ struct Outstanding {
 #[derive(Debug)]
 pub struct Session {
     connection: Connection,
+    /// Who answers for the session. While an agent session does, only the
+    /// requests of [`crate::agent::AGENT_REQUESTS`] are ever sent.
+    holder: ide_process::Holder,
     /// The shared supervised-service policy ([`ServicePolicy::DEBUG_ADAPTER`]):
     /// an adapter is never restarted behind the person's back.
     supervision: Supervision,
@@ -745,6 +748,7 @@ impl Session {
         supervision.started(Instant::now());
         let mut session = Self {
             connection,
+            holder: spec.holder,
             supervision,
             target: spec.target.clone(),
             request: spec.request,
@@ -840,6 +844,11 @@ impl Session {
 
     // ---- reading state -------------------------------------------------
 
+    /// Who answers for the session.
+    pub fn holder(&self) -> ide_process::Holder {
+        self.holder
+    }
+
     pub fn state(&self) -> &SessionState {
         &self.state
     }
@@ -878,6 +887,12 @@ impl Session {
     }
     pub fn scopes(&self) -> &[Scope] {
         &self.scopes
+    }
+    /// Whether the scopes of the selected frame are still being asked for.
+    pub fn scopes_loading(&self) -> bool {
+        self.pending
+            .values()
+            .any(|o| matches!(o.what, Pending::Scopes { .. }))
     }
     pub fn children(&self, reference: i64) -> Option<&Children> {
         self.children.get(&reference)
@@ -981,6 +996,11 @@ impl Session {
     // ---- requests ------------------------------------------------------
 
     fn send(&mut self, command: &str, arguments: Value, what: Pending) -> Result<(), SessionError> {
+        // An agent session's debug session sends nothing outside the
+        // closed allow-list (ADR 0077): refused here, before the adapter.
+        if matches!(self.holder, ide_process::Holder::AgentSession(_)) {
+            crate::agent::agent_may_send(command, &arguments).map_err(SessionError::Invalid)?;
+        }
         // Only inspection is bounded this way; protocol steps (configuring,
         // resuming, ending) are never refused.
         let inspection = matches!(
@@ -1818,7 +1838,8 @@ impl Session {
     /// adapter's loopback port, or fail it with the reason there is none.
     /// Hand the adapter's process tree to `holder` (the person taking
     /// over an agent session's debug session).
-    pub fn set_holder(&self, holder: ide_process::Holder) {
+    pub fn set_holder(&mut self, holder: ide_process::Holder) {
+        self.holder = holder;
         self.connection.set_holder(holder);
     }
 

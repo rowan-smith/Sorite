@@ -1187,6 +1187,7 @@ impl PythonDebug {
                 env: BTreeMap::new(),
             },
             adapter_id: "debugpy".into(),
+            adapter_version: None,
             request: config.request.clone(),
             arguments: json!({
                 "name": config.name,
@@ -1286,6 +1287,7 @@ impl LanguageProvider for PythonDebug {
                 env: BTreeMap::new(),
             },
             adapter_id: "debugpy".into(),
+            adapter_version: None,
             request: config.request.clone(),
             arguments,
             cwd,
@@ -1374,6 +1376,7 @@ impl LanguageProvider for PythonDebug {
                 env: BTreeMap::new(),
             },
             adapter_id: "debugpy".into(),
+            adapter_version: None,
             request: config.request.clone(),
             arguments,
             cwd,

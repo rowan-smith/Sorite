@@ -73,6 +73,7 @@ fn start_with(r: &mut Rig, args: &[&str]) {
             env: Default::default(),
         },
         adapter_id: "fake".into(),
+        adapter_version: None,
         request: DebugRequest::Launch {
             program: r.program.clone(),
             args: Vec::new(),

@@ -239,6 +239,8 @@ Responses and the resulting `stopped` event are reported as observed evidence wi
 - Values pass the existing outbound redaction and secret detection before any sharing preview, and the run's sharing grant for the `Debugger` sensitivity must cover them.
 - Read-only disassembly uses `debug_disassemble` for agent-owned sessions; instruction stepping is not included.
 
+Execution control (6.4) and inspection (6.5) are implemented in AG-008 for test builds only until AG-012; no real adapter is verified yet, so agent launches with real adapters are refused. Evidence and limits: [AG-008 ledger](../../roadmap/agentic-operation-validation.md#ag-008).
+
 ### 6.6 Prediction retrieval and comparison
 
 - `prediction.compare` returns, for a stop: Sorite's deterministic prediction for the frame (Phase 3 020, ADR 0023), the observed values at that stop, and a **core-computed comparison** per variable: `agrees`, `differs (predicted, observed)`, `predicted_unknown`, `not_observed`.

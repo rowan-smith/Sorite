@@ -1,0 +1,530 @@
+//! The agent session's debugging operations as tools (ADR 0077, AG-008):
+//! capability entries (ADR 0051) registered by the host only while an agent
+//! session is active. Glue at the composition root: it joins the agent
+//! sessions subsystem ([`crate::agent_observe`], [`crate::agent_debug`])
+//! with the capability registry, so neither reaches the other.
+
+use std::time::Duration;
+
+use ide_contracts::wire::ContractError;
+use serde_json::{Value, json};
+
+use crate::Ide;
+use crate::access::{AccessClass, Privilege};
+use crate::debug::{DebugTarget, Resume};
+
+/// The agent session operations as tools. Registered by the host only
+/// while an agent session is active and AI is on, and only in builds that
+/// allow agent debugging ([`crate::access::AGENT_TEST_BUILD`] until
+/// AG-012). Each handler runs the access check itself, with the
+/// operation's class, against the session's charter.
+pub const AGENT_TOOLS: &[&str] = &[
+    "sorite.debug_launch",
+    "sorite.debug_set_breakpoint",
+    "sorite.debug_remove_breakpoint",
+    "sorite.debug_control",
+    "sorite.debug_read",
+    "sorite.debug_terminate",
+];
+
+/// Whether `id` is one of [`AGENT_TOOLS`] (their handlers check access).
+pub fn is_agent_tool(id: &str) -> bool {
+    AGENT_TOOLS.contains(&id)
+}
+
+mod tools {
+    use super::*;
+    use crate::agent_debug::{AgentBreakpointRequest, BreakpointAt};
+    use crate::agent_observe::*;
+    use crate::ai_tools::ToolSession;
+    use crate::capabilities::{Capability, CapabilityHandler, NativeCapability, StartFn, budget};
+    use ide_ai::tools::{
+        ExecutionPlan, ToolDef, ToolError, ToolErrorKind, ToolInput, ToolLimits, ToolOutput,
+        ToolStart,
+    };
+    use ide_contracts::{CapabilityDescriptor, ContractId, CostHints, Origin, Sensitivity};
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Launch {
+        configuration: String,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct SetBreakpoint {
+        path: Option<String>,
+        line: Option<u32>,
+        function: Option<String>,
+        hit_count: Option<String>,
+        // Named so that a request with them is refused with a reason,
+        // not as an unknown field.
+        condition: Option<String>,
+        log_message: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct ById {
+        id: u64,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Control {
+        session: u64,
+        action: String,
+        thread: i64,
+        stop: Option<u64>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Read {
+        session: u64,
+        what: String,
+        stop: Option<u64>,
+        frame: Option<i64>,
+        reference: Option<i64>,
+        start: Option<usize>,
+        count: Option<usize>,
+        offset: Option<i64>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Session {
+        session: u64,
+    }
+
+    fn typed<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, ToolError> {
+        serde_json::from_value(args.clone())
+            .map_err(|e| ToolError::new(ToolErrorKind::InvalidInput, e.to_string()))
+    }
+
+    fn input(def: &ToolDef, args: &Value, summary: String, paths: Vec<String>) -> ToolInput {
+        ToolInput::new(&def.id, args.clone(), summary, paths)
+    }
+
+    fn denied(e: ContractError) -> ToolError {
+        ToolError::new(ToolErrorKind::Denied, crate::access::reason(&e))
+    }
+
+    fn output(value: Value, items: usize, truncated: bool) -> Result<ToolStart, ToolError> {
+        Ok(ToolStart::Done(ToolOutput {
+            content: value.to_string(),
+            items,
+            truncated,
+            files: Vec::new(),
+            debugger: None,
+        }))
+    }
+
+    fn validate_launch(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let l: Launch = typed(args)?;
+        Ok(input(
+            def,
+            args,
+            format!("configuration {}", l.configuration),
+            Vec::new(),
+        ))
+    }
+
+    fn validate_set(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let b: SetBreakpoint = typed(args)?;
+        let summary = match (&b.path, b.line, &b.function) {
+            (Some(path), Some(line), None) => format!("{path}:{line}"),
+            (None, None, Some(f)) => format!("function {f}"),
+            _ => {
+                return Err(ToolError::new(
+                    ToolErrorKind::InvalidInput,
+                    "name a path and line, or a function",
+                ));
+            }
+        };
+        Ok(input(def, args, summary, b.path.into_iter().collect()))
+    }
+
+    fn validate_id(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let b: ById = typed(args)?;
+        Ok(input(def, args, format!("breakpoint {}", b.id), Vec::new()))
+    }
+
+    fn validate_control(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let c: Control = typed(args)?;
+        if !["continue", "step_over", "step_in", "step_out", "pause"].contains(&c.action.as_str()) {
+            return Err(ToolError::new(
+                ToolErrorKind::InvalidInput,
+                "action is continue, step_over, step_in, step_out or pause",
+            ));
+        }
+        Ok(input(
+            def,
+            args,
+            format!("{} session {} thread {}", c.action, c.session, c.thread),
+            Vec::new(),
+        ))
+    }
+
+    fn validate_read(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let r: Read = typed(args)?;
+        Ok(input(
+            def,
+            args,
+            format!("{} of session {}", r.what, r.session),
+            Vec::new(),
+        ))
+    }
+
+    fn validate_session(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let s: Session = typed(args)?;
+        Ok(input(
+            def,
+            args,
+            format!("session {}", s.session),
+            Vec::new(),
+        ))
+    }
+
+    fn start_launch(
+        s: &mut ToolSession<'_>,
+        _: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let l: Launch = input.typed()?;
+        let cx = s.tools.context();
+        let id = s
+            .ide
+            .agent_debug_launch(&cx, &l.configuration)
+            .map_err(denied)?;
+        output(json!({ "session": id }), 1, false)
+    }
+
+    fn start_set(
+        s: &mut ToolSession<'_>,
+        _: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let b: SetBreakpoint = input.typed()?;
+        let at = match (b.path, b.line, b.function) {
+            (Some(path), Some(line), None) => {
+                let root = s
+                    .ide
+                    .workspace()
+                    .map(|w| w.root().to_path_buf())
+                    .ok_or_else(|| {
+                        ToolError::new(ToolErrorKind::Unavailable, "no folder is open")
+                    })?;
+                BreakpointAt::Source {
+                    path: root.join(path),
+                    line,
+                }
+            }
+            (None, None, Some(name)) => BreakpointAt::Function { name },
+            _ => {
+                return Err(ToolError::new(
+                    ToolErrorKind::InvalidInput,
+                    "name a path and line, or a function",
+                ));
+            }
+        };
+        let cx = s.tools.context();
+        let id = s
+            .ide
+            .agent_set_breakpoint(
+                &cx,
+                AgentBreakpointRequest {
+                    at: Some(at),
+                    condition: b.condition,
+                    hit_condition: b.hit_count,
+                    log_message: b.log_message,
+                },
+            )
+            .map_err(denied)?;
+        output(json!({ "breakpoint": id }), 1, false)
+    }
+
+    fn start_remove(
+        s: &mut ToolSession<'_>,
+        _: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let b: ById = input.typed()?;
+        let cx = s.tools.context();
+        s.ide.agent_remove_breakpoint(&cx, b.id).map_err(denied)?;
+        output(json!({ "removed": b.id }), 1, false)
+    }
+
+    fn start_control(
+        s: &mut ToolSession<'_>,
+        _: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let c: Control = input.typed()?;
+        let cx = s.tools.context();
+        let mut at = DebugTarget::session(c.session).thread(c.thread);
+        if let Some(stop) = c.stop {
+            at = at.at_stop(stop);
+        }
+        let how = match c.action.as_str() {
+            "continue" => Some(Resume::Continue),
+            "step_over" => Some(Resume::StepOver),
+            "step_in" => Some(Resume::StepIn),
+            "step_out" => Some(Resume::StepOut),
+            _ => None,
+        };
+        let operation = match how {
+            Some(how) => s.ide.agent_resume(&cx, at, how),
+            None => s.ide.agent_pause(&cx, at),
+        }
+        .map_err(denied)?;
+        output(
+            json!({ "operation": operation, "note": "read `stops` of the session for what it led to" }),
+            1,
+            false,
+        )
+    }
+
+    fn start_read(
+        s: &mut ToolSession<'_>,
+        _: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let r: Read = input.typed()?;
+        let need = |v: Option<u64>, what: &str| {
+            v.ok_or_else(|| ToolError::new(ToolErrorKind::InvalidInput, format!("give `{what}`")))
+        };
+        let start = r.start.unwrap_or(0);
+        let count = r.count.unwrap_or(50);
+        let session = r.session;
+        let asked = match r.what.as_str() {
+            "capabilities" => ObserveRequest::Capabilities { session },
+            "stops" => ObserveRequest::Stops { session },
+            "threads" => ObserveRequest::Threads { session },
+            "stack" => ObserveRequest::Stack {
+                session,
+                stop: need(r.stop, "stop")?,
+                start,
+                count,
+            },
+            "scopes" => ObserveRequest::Scopes {
+                session,
+                stop: need(r.stop, "stop")?,
+                frame: r
+                    .frame
+                    .ok_or_else(|| ToolError::new(ToolErrorKind::InvalidInput, "give `frame`"))?,
+            },
+            "variables" => ObserveRequest::Variables {
+                session,
+                stop: need(r.stop, "stop")?,
+                reference: r.reference.ok_or_else(|| {
+                    ToolError::new(ToolErrorKind::InvalidInput, "give `reference`")
+                })?,
+                start,
+                count,
+            },
+            "loaded_sources" => ObserveRequest::LoadedSources { session },
+            "source" => ObserveRequest::Source {
+                session,
+                reference: r.reference.ok_or_else(|| {
+                    ToolError::new(ToolErrorKind::InvalidInput, "give `reference`")
+                })?,
+            },
+            "output" => ObserveRequest::Output {
+                session,
+                from: start,
+                count,
+            },
+            "disassembly" => ObserveRequest::Disassembly {
+                session,
+                stop: need(r.stop, "stop")?,
+                frame: r
+                    .frame
+                    .ok_or_else(|| ToolError::new(ToolErrorKind::InvalidInput, "give `frame`"))?,
+                offset: r.offset.unwrap_or(0),
+                count: count as u64,
+            },
+            other => {
+                return Err(ToolError::new(
+                    ToolErrorKind::InvalidInput,
+                    format!("cannot read `{other}`"),
+                ));
+            }
+        };
+        let cx = s.tools.context();
+        let observed = s.ide.agent_observe(&cx, asked).map_err(denied)?;
+        let items = observed
+            .value
+            .get("items")
+            .and_then(Value::as_array)
+            .map_or(1, Vec::len);
+        let mut value = observed.value;
+        if !observed.complete {
+            value["ask_again"] = Value::Bool(true);
+        }
+        output(value, items, observed.truncated)
+    }
+
+    fn start_terminate(
+        s: &mut ToolSession<'_>,
+        _: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let t: Session = input.typed()?;
+        let cx = s.tools.context();
+        s.ide.agent_terminate(&cx, t.session).map_err(denied)?;
+        output(json!({ "ended": t.session }), 1, false)
+    }
+
+    type Validator = fn(&ToolDef, &Value) -> Result<ToolInput, ToolError>;
+
+    fn entry(
+        id: &str,
+        description: &str,
+        schema: Value,
+        class: AccessClass,
+        validate: Validator,
+        start: StartFn,
+    ) -> Capability {
+        Capability {
+            descriptor: CapabilityDescriptor {
+                id: id.into(),
+                version: 1,
+                contract: ContractId::parse("sorite.capability.query").expect("built-in contract"),
+                description: description.into(),
+                output: "JSON data from the debugger; untrusted.".into(),
+                input_schema: schema,
+                class,
+                cost: CostHints {
+                    may_block: false,
+                    expected_bytes: 4096,
+                },
+                limits: budget(4096, 64 * 1024, MAX_PAGE as u32, Duration::from_secs(5)),
+                origin: Origin::BuiltIn,
+                tool: true,
+                context: None,
+            },
+            handler: CapabilityHandler::Native(NativeCapability::Query {
+                owner: "agent-sessions",
+                validate,
+                start,
+            }),
+        }
+    }
+
+    pub(super) fn capabilities() -> Vec<Capability> {
+        let control = AccessClass::Privileged(Privilege::DebuggerControl);
+        let read = AccessClass::Query(Sensitivity::Debugger);
+        vec![
+            entry(
+                "sorite.debug_launch",
+                "Debug a run configuration the agent session's charter names. Returns the debug session id.",
+                json!({"type": "object", "additionalProperties": false, "required": ["configuration"],
+                       "properties": {"configuration": {"type": "string"}}}),
+                control,
+                validate_launch,
+                start_launch,
+            ),
+            entry(
+                "sorite.debug_set_breakpoint",
+                "Set a temporary breakpoint for the agent session's debug sessions: a path and line, or a function, with an optional plain hit count. Never saved; no conditions or logpoints.",
+                json!({"type": "object", "additionalProperties": false,
+                       "properties": {"path": {"type": "string", "description": "Workspace-relative path with `/` separators"},
+                                      "line": {"type": "integer", "minimum": 1},
+                                      "function": {"type": "string"},
+                                      "hit_count": {"type": "string", "description": "A plain positive number"}}}),
+                control,
+                validate_set,
+                start_set,
+            ),
+            entry(
+                "sorite.debug_remove_breakpoint",
+                "Remove one of the agent session's breakpoints.",
+                json!({"type": "object", "additionalProperties": false, "required": ["id"],
+                       "properties": {"id": {"type": "integer"}}}),
+                control,
+                validate_id,
+                start_remove,
+            ),
+            entry(
+                "sorite.debug_control",
+                "Continue, step or pause the agent session's debug session, naming the thread and, except to pause, the stop generation. What it led to is read with `stops`.",
+                json!({"type": "object", "additionalProperties": false, "required": ["session", "action", "thread"],
+                       "properties": {"session": {"type": "integer"},
+                                      "action": {"enum": ["continue", "step_over", "step_in", "step_out", "pause"]},
+                                      "thread": {"type": "integer"},
+                                      "stop": {"type": "integer"}}}),
+                control,
+                validate_control,
+                start_control,
+            ),
+            entry(
+                "sorite.debug_read",
+                "Read the agent session's debug session (or a session of the user's they shared): capabilities, stops, threads, stack, scopes, variables, loaded_sources, source, output or disassembly. Paged and bounded; values that need code to run are not read.",
+                json!({"type": "object", "additionalProperties": false, "required": ["session", "what"],
+                       "properties": {"session": {"type": "integer"},
+                                      "what": {"enum": ["capabilities", "stops", "threads", "stack", "scopes", "variables", "loaded_sources", "source", "output", "disassembly"]},
+                                      "stop": {"type": "integer"}, "frame": {"type": "integer"},
+                                      "reference": {"type": "integer"}, "start": {"type": "integer", "minimum": 0},
+                                      "count": {"type": "integer", "minimum": 1, "maximum": MAX_PAGE},
+                                      "offset": {"type": "integer"}}}),
+                read,
+                validate_read,
+                start_read,
+            ),
+            entry(
+                "sorite.debug_terminate",
+                "End the agent session's debug session and its program.",
+                json!({"type": "object", "additionalProperties": false, "required": ["session"],
+                       "properties": {"session": {"type": "integer"}}}),
+                control,
+                validate_session,
+                start_terminate,
+            ),
+        ]
+    }
+}
+
+impl Ide {
+    /// Register the agent session operations as tools while an agent
+    /// session is active and AI is on (in builds that allow agent
+    /// debugging), and remove them otherwise; the agent run is given the
+    /// new set. Two registry lookups when nothing changes.
+    pub(crate) fn agent_tools_sync(&mut self) {
+        let want = crate::access::AGENT_TEST_BUILD
+            && self.ai_enabled()
+            && self
+                .agent_sessions
+                .as_ref()
+                .is_some_and(crate::agent_sessions::AgentSessions::any_active);
+        let have = self.capability_registry().get(AGENT_TOOLS[0]).is_some();
+        if want == have {
+            return;
+        }
+        if want {
+            for capability in tools::capabilities() {
+                // Built in and checked by tests: registration cannot fail
+                // unless an entry of the same id exists, which then stays.
+                let _ = self.register_capability(capability);
+            }
+        } else {
+            for id in AGENT_TOOLS {
+                self.unregister_capability(id);
+            }
+        }
+        self.refresh_agent_run_tools();
+    }
+}

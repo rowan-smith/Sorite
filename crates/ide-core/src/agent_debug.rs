@@ -355,26 +355,27 @@ impl Ide {
             crate::run_sessions::RunMode::Debug,
             holder,
         );
-        let debug = started.ok().and_then(|run| {
-            self.run_session(&run)?
+        let debug = started.as_ref().ok().and_then(|run| {
+            self.run_session(run)?
                 .components
                 .iter()
                 .find_map(|c| c.debug)
         });
         let Some(debug) = debug else {
             self.agent_release(session, Acquire::DebugSession);
-            let why = self
-                .run_sessions()
-                .iter()
-                .rev()
-                .find(|s| s.holder == holder)
-                .and_then(|s| {
-                    s.components.iter().find_map(|c| match &c.state {
-                        crate::run_sessions::ComponentState::Failed(why) => Some(why.clone()),
-                        _ => None,
+            let why = started.err().unwrap_or_else(|| {
+                self.run_sessions()
+                    .iter()
+                    .rev()
+                    .find(|s| s.holder == holder)
+                    .and_then(|s| {
+                        s.components.iter().find_map(|c| match &c.state {
+                            crate::run_sessions::ComponentState::Failed(why) => Some(why.clone()),
+                            _ => None,
+                        })
                     })
-                })
-                .unwrap_or_else(|| "the debug session did not start".into());
+                    .unwrap_or_else(|| "the debug session did not start".into())
+            });
             return Err(refused(why));
         };
         self.with_agent_sessions(|a, _| a.own(session, OwnedResource::DebugSession(debug)))

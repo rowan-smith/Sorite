@@ -120,6 +120,7 @@ impl LanguageProvider for FakeLang {
                 env: BTreeMap::new(),
             },
             adapter_id: "fake".into(),
+            adapter_version: None,
             request: config.request.clone(),
             arguments: serde_json::json!({ "program": program, "args": args, "cwd": cwd }),
             cwd,

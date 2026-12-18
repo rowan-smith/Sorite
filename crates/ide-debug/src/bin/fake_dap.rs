@@ -26,7 +26,8 @@
 //! (the output stops partway through a message), `--reverse-requests`, `--crash-on-continue`,
 //! `--duplicate-responses`, `--ignore-disconnect`, `--no-terminate`,
 //! `--delay <command>=<ms>` (repeatable), `--spawn-child <pid-file>`,
-//! `--record <file>` (every received message, one JSON per line).
+//! `--record <file>` (every received message, one JSON per line), `--note
+//! <text>` (a variable `note` with that value among the locals).
 //!
 //! Breakpoints (019): a source breakpoint's `condition` is `true`,
 //! `false` or `line == N`; `hitCondition` N stops from the Nth hit;
@@ -792,6 +793,14 @@ fn serve(args: &[String], input: Box<dyn io::Read + Send>, out: Box<dyn Write + 
                     300 => json!([{ "name": "rip", "value": "0x1000", "variablesReference": 0 }]),
                     _ => json!([]),
                 };
+                if reference == 100
+                    && let Some(note) = std::env::args().skip_while(|a| a != "--note").nth(1)
+                {
+                    variables
+                        .as_array_mut()
+                        .expect("an array")
+                        .push(json!({ "name": "note", "value": note, "variablesReference": 0 }));
+                }
                 if reference == 100 && adapter.native {
                     variables[1]["memoryReference"] = json!("0x2000");
                 }

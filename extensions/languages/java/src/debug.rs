@@ -245,6 +245,7 @@ impl LanguageProvider for JavaDebug {
                 env: BTreeMap::new(),
             },
             adapter_id: "java".into(),
+            adapter_version: None,
             request: config.request.clone(),
             arguments,
             cwd,

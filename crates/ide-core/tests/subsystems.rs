@@ -254,7 +254,10 @@ fn ide_gains_no_field_outside_the_allow_list() {
 /// `impl Subsystem` lives in a file missing here, so no subsystem escapes the
 /// isolation check.
 const SUBSYSTEMS: &[(&str, &[&str])] = &[
-    ("agent_sessions", &["agent_sessions.rs", "agent_debug.rs"]),
+    (
+        "agent_sessions",
+        &["agent_sessions.rs", "agent_debug.rs", "agent_observe.rs"],
+    ),
     ("analysis", &["analysis.rs", "analysis/embedded.rs"]),
     ("appearance", &["appearance.rs"]),
     ("artifacts", &["artifacts.rs", "artifact_listings.rs"]),

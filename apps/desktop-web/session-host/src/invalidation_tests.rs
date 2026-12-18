@@ -289,6 +289,7 @@ fn every_debugger_change_is_marked() {
                     env: Default::default(),
                 },
                 adapter_id: "fake".into(),
+                adapter_version: None,
                 request: DebugRequest::Launch {
                     program: program.clone(),
                     args: Vec::new(),

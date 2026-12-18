@@ -217,14 +217,15 @@ pub const fn agent_class_allowed(class: OperationClass) -> bool {
 pub const fn agent_class_allowed_in(class: OperationClass, test_build: bool) -> bool {
     match class {
         // AG-007: approved launches and the session's own breakpoints.
-        OperationClass::DebugLaunch | OperationClass::DebugBreakpoints => test_build,
-        OperationClass::DebugObserve
+        // AG-008: execution control, reads and read-only disassembly.
+        OperationClass::DebugLaunch
+        | OperationClass::DebugBreakpoints
+        | OperationClass::DebugObserve
         | OperationClass::DebugObserveUser
         | OperationClass::DebugExecution
         | OperationClass::DebugDisassembly
-        | OperationClass::DebugTerminate
-        | OperationClass::PredictionCompare
-        | OperationClass::TestsRun => false,
+        | OperationClass::DebugTerminate => test_build,
+        OperationClass::PredictionCompare | OperationClass::TestsRun => false,
         // A class added later is denied until it is decided.
         _ => false,
     }

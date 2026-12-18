@@ -357,6 +357,7 @@ impl NodeDebug {
                 env: BTreeMap::new(),
             },
             adapter_id: "pwa-node".into(),
+            adapter_version: None,
             request: config.request.clone(),
             arguments,
             cwd,

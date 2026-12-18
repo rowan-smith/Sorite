@@ -204,6 +204,8 @@ pub(crate) struct Active {
     pub(crate) evidence: Arc<Mutex<Evidence>>,
     /// The plan's `adapterID`, which says how values are rendered.
     pub(crate) adapter_id: String,
+    /// The adapter's version, as its provider reported it.
+    pub(crate) adapter_version: Option<String>,
     /// The provider says listing locals runs no program code.
     pub(crate) locals_without_side_effects: bool,
     attached: bool,
@@ -705,6 +707,14 @@ impl Ide {
         holder: Holder,
     ) -> Result<u64, String> {
         self.mark(Invalidation::Debug);
+        // An agent debugs only with an adapter whose inspection is verified
+        // for its version (ADR 0077 amendment 4): fail closed.
+        if let Holder::AgentSession(_) = holder {
+            crate::agent_observe::verified_adapter(
+                &plan.adapter_id,
+                plan.adapter_version.as_deref(),
+            )?;
+        }
         self.debug.make_room()?;
         // Authorised by the root that owns the debuggee's folder (the
         // primary root for a folder outside every root).
@@ -849,6 +859,7 @@ impl Ide {
                     built: None,
                     evidence,
                     adapter_id: plan.adapter_id.clone(),
+                    adapter_version: plan.adapter_version.clone(),
                     locals_without_side_effects: plan.locals_without_side_effects,
                     attached: true,
                     parent: None,
@@ -910,6 +921,7 @@ impl Ide {
             }),
             evidence,
             adapter_id: plan.adapter_id.clone(),
+            adapter_version: plan.adapter_version.clone(),
             locals_without_side_effects: plan.locals_without_side_effects,
             attached: false,
             parent: None,
@@ -1523,6 +1535,15 @@ impl Ide {
         self.with_session_at(at, |s| s.disassemble(reference, instruction_offset, count))
     }
 
+    /// The adapter of a kept session: its `adapterID` and version.
+    pub(crate) fn debug_adapter_of(&self, session: u64) -> Option<(String, Option<String>)> {
+        self.debug
+            .sessions
+            .iter()
+            .find(|a| a.id == session)
+            .map(|a| (a.adapter_id.clone(), a.adapter_version.clone()))
+    }
+
     /// Who answers for a kept session.
     pub fn debug_holder(&self, session: u64) -> Option<Holder> {
         self.debug
@@ -1986,6 +2007,7 @@ impl Ide {
         let label = format!("{} › {name}", active.label);
         let authorization = active.authorization.clone();
         let adapter_id = active.adapter_id.clone();
+        let adapter_version = active.adapter_version.clone();
         let evidence = Arc::clone(&active.evidence);
         let locals_without_side_effects = active.locals_without_side_effects;
         let built = active.built;
@@ -2048,6 +2070,7 @@ impl Ide {
             built,
             evidence,
             adapter_id,
+            adapter_version,
             locals_without_side_effects,
             attached: request.request == RequestKind::Attach,
             parent: Some(parent),

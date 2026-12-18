@@ -39,6 +39,10 @@ pub enum ToolAccess {
     Propose,
     /// Runs a configured task; needs the user's approval of each call.
     Execute,
+    /// An agent session operation (ADR 0076): admitted by the session's
+    /// charter, which the person approved, and checked again by the host
+    /// at each call; no per-call approval.
+    Charter,
 }
 
 impl ToolAccess {
@@ -48,6 +52,7 @@ impl ToolAccess {
             ToolAccess::Debugger => "read debugger state",
             ToolAccess::Propose => "propose changes",
             ToolAccess::Execute => "run a configured task",
+            ToolAccess::Charter => "act within the agent session's charter",
         }
     }
 }

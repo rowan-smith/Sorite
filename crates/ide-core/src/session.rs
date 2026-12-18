@@ -1007,6 +1007,7 @@ impl Ide {
             self.end_agent_sessions(crate::agent_sessions::EndReason::Revoked(
                 crate::agent_sessions::Revocation::AiDisabled,
             ));
+            self.agent_tools_sync();
         }
     }
 
@@ -3692,6 +3693,16 @@ impl Ide {
     pub fn ai_mut(&mut self) -> &mut crate::ai_session::AiSession {
         self.mark(crate::invalidations::Invalidation::Ai);
         self.ai.as_deref_mut().expect("the AI session is lent out")
+    }
+
+    /// Give the agent run the registry's current tools (agent session
+    /// operations come and go with the sessions). Skipped while the AI
+    /// session is lent out; the next change refreshes it.
+    pub(crate) fn refresh_agent_run_tools(&mut self) {
+        let tools = self.capabilities.registry.tools();
+        if let Some(run) = self.ai.as_mut().and_then(|ai| ai.agent.run.as_mut()) {
+            run.set_tools(tools);
+        }
     }
 
     /// Run an intent that needs the session and the core together (the

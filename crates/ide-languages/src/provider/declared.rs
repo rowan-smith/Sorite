@@ -181,6 +181,7 @@ impl LanguageProvider for DeclaredAdapter {
                 env: Default::default(),
             },
             adapter_id: self.adapter_type.clone(),
+            adapter_version: None,
             request: config.request.clone(),
             arguments,
             cwd,

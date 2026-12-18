@@ -65,6 +65,7 @@ fn plan(f: &Fixture, request: DebugRequest) -> LaunchPlan {
             env: BTreeMap::new(),
         },
         adapter_id: "fake".into(),
+        adapter_version: None,
         request,
         arguments: serde_json::json!({ "program": f.program }),
         cwd: f.root.clone(),

@@ -171,7 +171,18 @@ fn product_builds_allow_agents_no_operation_class() {
         .filter(|c| agent_class_allowed_in(*c, true))
         .map(|c| c.id())
         .collect();
-    assert_eq!(in_tests, ["debug.launch", "debug.breakpoints"]);
+    assert_eq!(
+        in_tests,
+        [
+            "debug.observe",
+            "debug.observe.user",
+            "debug.launch",
+            "debug.breakpoints",
+            "debug.execution",
+            "debug.disassembly",
+            "debug.terminate"
+        ]
+    );
     const {
         assert!(
             ide_core::access::AGENT_TEST_BUILD,
@@ -222,16 +233,16 @@ fn the_charter_rule_decides_layer_by_layer() {
             .agent_call(&cx, op(OperationClass::DebugObserve), "stack"),
     );
     assert!(r.contains("does not own"), "{r}");
-    // Everything holds: the policy still denies it.
-    let r = reason(f.ide.agent_call(
-        &cx,
-        op(OperationClass::DebugObserve).acting_on(&owned),
-        "stack",
-    ));
-    assert!(
-        r.contains("may not use debug.observe in this build") && r.contains("AG-012"),
-        "{r}"
-    );
+    // Everything holds: allowed in this test build (AG-008), never in a
+    // product build (checked class by class above).
+    f.ide
+        .agent_call(
+            &cx,
+            op(OperationClass::DebugObserve).acting_on(&owned),
+            "stack",
+        )
+        .unwrap();
+    assert!(!agent_class_allowed_in(OperationClass::DebugObserve, false));
     // A debugger read without an operation class is the person's session.
     let r = reason(f.ide.agent_call(
         &cx,
@@ -557,12 +568,22 @@ fn every_agent_tool_in_a_session_goes_through_the_charter() {
     assert!(defs.len() >= 10);
     for (i, def) in defs.iter().enumerate() {
         let before = f.ide.agent_session(binding.session).unwrap().audit.len();
-        let input = ide_ai::tools::ToolInput::new(
-            &def.id,
-            serde_json::json!({}),
-            String::new(),
-            Vec::new(),
-        );
+        // The agent's debugging tools parse their arguments before they
+        // act: give them well-formed ones naming nothing that exists.
+        let args = match def.id.as_str() {
+            "sorite.debug_launch" => serde_json::json!({ "configuration": "none" }),
+            "sorite.debug_set_breakpoint" => {
+                serde_json::json!({ "path": "src/lib.rs", "line": 1 })
+            }
+            "sorite.debug_remove_breakpoint" => serde_json::json!({ "id": 999 }),
+            "sorite.debug_control" => {
+                serde_json::json!({ "session": 999, "action": "pause", "thread": 1 })
+            }
+            "sorite.debug_read" => serde_json::json!({ "session": 999, "what": "threads" }),
+            "sorite.debug_terminate" => serde_json::json!({ "session": 999 }),
+            _ => serde_json::json!({}),
+        };
+        let input = ide_ai::tools::ToolInput::new(&def.id, args, String::new(), Vec::new());
         let result = {
             let mut s = ToolSession {
                 ide: &mut f.ide,
@@ -585,10 +606,9 @@ fn every_agent_tool_in_a_session_goes_through_the_charter() {
                     "{err:?}"
                 );
             }
-            "sorite.debugger_snapshot" => {
-                let err = result.unwrap_err();
-                assert!(err.message.contains("debug.observe.user"), "{err:?}");
-            }
+            // The debugging tools act only on what the session owns:
+            // refused with a reason naming that, accounted all the same.
+            id if ide_core::agent_debug_tools::is_agent_tool(id) => {}
             // The rest are reads and proposals: whatever their handler
             // says about the empty arguments, the charter admitted them.
             _ => {

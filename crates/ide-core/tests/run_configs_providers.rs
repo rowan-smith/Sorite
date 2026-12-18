@@ -156,6 +156,7 @@ impl LanguageProvider for FakeLang {
                 env: BTreeMap::new(),
             },
             adapter_id: "fake".into(),
+            adapter_version: None,
             request: config.request.clone(),
             arguments,
             cwd,

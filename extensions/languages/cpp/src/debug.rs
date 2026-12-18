@@ -135,6 +135,7 @@ impl LanguageProvider for NativeDebug {
                 env: BTreeMap::new(),
             },
             adapter_id: adapter_id.into(),
+            adapter_version: None,
             arguments,
             request: config.request.clone(),
             cwd,

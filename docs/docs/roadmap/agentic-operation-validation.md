@@ -22,7 +22,7 @@ Evidence for the [agentic operation queue](./agentic-operation.md) (`/next-impl/
 | AG-005 | Interruption, takeover, revocation and cleanup engine | Done ([below](#ag-005)) |
 | AG-006 | Checkpoint A: owner review and access policy (STOP) | Accepted 2026-12-18 ([below](#ag-006)) |
 | AG-007 | Launch approved configurations and agent breakpoints | Done ([below](#ag-007)) |
-| AG-008 | Execution control, negotiated inspection and read-only observation | Next |
+| AG-008 | Execution control, negotiated inspection and read-only observation | Done ([below](#ag-008)) |
 | AG-009 to AG-019 | Stage B, Stage C and the final checkpoint | Not started; placement in [the plan](./agentic-operation.md#placement-in-the-programme) |
 
 ## AG-001: Reconcile the baseline {#ag-001}
@@ -501,10 +501,10 @@ Against [the assessment's list](./agentic-operation-security.md#mandatory-tests-
 |---|---|---|---|
 | 1 | Decision table | `agent_access::the_charter_rule_decides_layer_by_layer` (caller, charter, class, ownership, generation, budget, trust, epoch), `access` table | Covered |
 | 2 | Forged and replayed context | `agent_access::forged_replayed_and_lost_contexts_are_refused` | Covered |
-| 3 | DAP allow-list over the agent path | Typed agent operations arrive in AG-008 | Stage B |
+| 3 | DAP allow-list over the agent path | `ide-debug` `agent::tests` (every request the session sends is classified; prohibited requests refused), `agent_observe::every_request_the_agent_path_causes_is_on_the_allow_list` | Covered ([AG-008](#ag-008)) |
 | 4 | Person isolation | `debug_addressed` (AG-002: focus, caret, editor, the person's program), `agent_cleanup` (session, breakpoint, files after every end) | Covered for what agents can reach now; rerun per operation in AG-007 and AG-008 |
 | 5 | Cleanup after every end and crash | `agent_cleanup` (completion, expiry, revocation, interruption, adapter crash, program end, forced stop) | Covered; [platform limits](#ag-005) |
-| 6 | Interruption and stale results | `agent_cleanup::interrupt_with_requests_in_flight_delivers_nothing_late`, AG-003 generation tests | Covered with synthetic dispatch; real DAP answers routed in AG-008 |
+| 6 | Interruption and stale results | `agent_cleanup::interrupt_with_requests_in_flight_delivers_nothing_late`, AG-003 generation tests, `agent_observe::an_answer_after_an_interrupt_is_never_delivered_to_the_agent` | Covered with real DAP answers ([AG-008](#ag-008)) |
 | 7 | Injection corpus | AG-011 | Stage B |
 | 8 | Budgets | `agent_sessions::per_session_budgets_end_or_refuse`, `aggregate_limits_hold_across_sessions`, `agent_access::budgets_and_generation_are_checked_in_the_access_check` | Covered |
 | 9 | AI disabled | `with_ai_off_*` in `agent_sessions` and `agent_access`; idle A/B in [AG-004](#ag-004) | Covered |
@@ -515,7 +515,7 @@ Against [the assessment's list](./agentic-operation-security.md#mandatory-tests-
 | 14 | In-flight effects and takeover | `agent_cleanup::a_step_dispatched_before_an_interrupt_…`, `takeover_hands_the_session_to_the_person_…` | Covered |
 | 15 | Aggregate limits, monotonic time | `agent_sessions::aggregate_limits_hold_across_sessions`, `expiry_follows_the_monotonic_clock` (only `Instant` is read) | Covered; counting children of agent launches is AG-007 |
 | 16 | Refusal flood; audit failure | `a_refusal_flood_ends_the_session`, `a_full_audit_pauses_the_session_where_the_person_sees_it`, `an_audit_that_cannot_be_saved_is_reported_to_the_person` (added here) | Covered |
-| 17 | Adapter inspection policy | AG-008 | Stage B |
+| 17 | Adapter inspection policy | `agent_observe::unknown_adapters_versions_and_requests_are_refused`, `a_getter_is_never_evaluated_by_any_allowed_request` (fake adapter) | Covered for the test adapter; no real adapter verified yet ([AG-008](#ag-008)) |
 | 18 | Policy versus enablement | `agent_access::no_operation_class_is_allowed_to_agents_before_the_owner_decides`; held launch compiled only with `testing` | Covered for today's rule; the switch and its test come with the policy change if ADR 0077 is accepted |
 
 ### Measurements
@@ -526,7 +526,7 @@ Against the [Phase 3 baseline](./phase-4-validation.md#baseline): AI on or off a
 
 - **Tasks in a session.** `sorite.run_task` is refused in a session because no class grants tasks. Owner question: add a `tasks.run` class naming approved tasks in the charter, or keep tasks out of agent sessions.
 - **Crash cleanup on Linux and macOS.** Nothing ties adapter process groups to Sorite's life; a Sorite crash can leave one running. Windows depends on E-02 for the start window.
-- **Late results** are reached from tests until AG-008 routes execution control through them.
+- **Late results** are routed through real execution control since [AG-008](#ag-008).
 
 ### CI
 
@@ -604,3 +604,60 @@ Changed: `agent_access::product_builds_allow_agents_no_operation_class` (every c
 - A child that a handed-over session starts after the takeover gets the person's breakpoints only, not the kept ones.
 - Launch covers debugger components that name their program. A component that builds first is refused until tasks are allowed in agent sessions (AG-013).
 - No user documentation page: agentic debugging is not in product builds until AG-012. The guide and screenshots come with the native views (AG-010) and the AG-012 acceptance.
+
+## AG-008: Execution control, negotiated inspection and read-only observation {#ag-008}
+
+An agent in a session can now continue, pause and step the debug session it launched, read its threads, stack, scopes, variables, loaded sources, sources, output and disassembly within budgets, and end it, **in test builds only**. It can read a person's debug session only when the person shares that session, and never controls it. Every agent operation is now also a tool the model can call, registered only while an agent session is active. Product builds still allow agents no operation class, and no real debug adapter is verified yet, so even a test build refuses an agent debug session with a real adapter.
+
+### What changed
+
+| Area | Change |
+|---|---|
+| Access policy | Test builds add `debug.observe`, `debug.observe.user`, `debug.execution`, `debug.disassembly` and `debug.terminate` (seven classes with AG-007's two). Product builds: none. `prediction.compare` and `tests.run` stay denied everywhere |
+| DAP allow-list (ADR 0077) | `ide_debug::agent`: a closed list of the requests an agent-held session may send (launch sequence, breakpoints, `threads`, `stackTrace`, `scopes`, `variables`, `loadedSources`, `source`, `continue`, `next`, `stepIn`, `stepOut`, `pause`, `disassemble`, `disconnect`, `terminate`), and a list of the requests only the person's sessions send, each with its reason (`attach`, `evaluate`, `exceptionInfo`, `readMemory`, `dataBreakpointInfo`, `setDataBreakpoints`). `Session::send` refuses anything else for an agent holder before it reaches the adapter, and refuses `granularity` and `targetId` on steps (no instruction stepping, no step-in targets). A source scan test requires every request literal the session can send to be in exactly one list; `setVariable`, `setExpression`, `writeMemory`, `goto`, `restartFrame` and custom requests are in neither and cannot be sent |
+| Verified adapter policy (amendment 4) | `ide_core::agent_observe`: per adapter id and version range, the inspection requests a named test verified to run no getter and call no function. `LaunchPlan.adapter_version` (provider contract 3.15) carries the version; providers report none yet. An agent launch with an adapter or version not in the table is refused before anything starts ("not verified"); a read the table does not list for that adapter is refused, not emulated. Product table: empty. Test builds add the fake adapter (`fake`, any version) and a versioned double (`fake-versioned`, 1.2 up to 2, four requests) |
+| Execution control | `agent_resume(cx, target, Resume)` and `agent_pause`: addressed by session, thread and stop generation (a stale stop is refused naming the current one); counted against the stop budget; dispatched as operations in flight. The stop that follows becomes a stop report (`agent_observe_tick`, from the cleanup tick) with the new stop generation, reason, thread, place and cause (`own_breakpoint`, `user_breakpoint`, other), or "ended". Reports wait up to 2 s for the stopped frame's place; at most 32 are kept (older ones dropped and counted). Answers after an interrupt or takeover are never delivered (`result_arrived`) |
+| Inspection | `agent_observe(cx, ObserveRequest)`: capabilities, stops, threads, stack (paged), scopes, variables (paged), loaded sources, source, output (from an offset) and disassembly. Reads go through the paths the Debugger view uses, with `ViewEffects::None`, so focus, caret and editors never move. Incomplete reads answer `complete: false` (ask again); each ask is counted. Pages at most 200 items; names, values and types cut to 1,024 characters and marked truncated; each answer is cut to the call's output cap (halving the list) and counted against the session's output budget. Registers scopes are never listed or read. Variables are read only under a scope or variable reached at that stop. Lazy values (getters) come back unexpanded with `requires_function_evaluation` |
+| The person's sessions (D7) | `grant_agent_observe(session, debug)` lets one agent session read one of the person's running debug sessions (up to 4 grants per agent session) until it ends or `revoke_agent_observe`. Reads are counted as `debug.observe.user`; only the frame the person selected and only what their view already loaded are returned (`not_loaded` otherwise); control and termination are always refused |
+| Termination | `agent_terminate`: only an agent-held session; the existing stop path (disconnect, then the supervisor's process-tree stop). Ending one that already ended answers without effect |
+| Tools (ADR 0051) | `ide_core::agent_debug_tools`: `sorite.debug_launch`, `debug_set_breakpoint`, `debug_remove_breakpoint`, `debug_control`, `debug_read`, `debug_terminate`, with JSON Schemas. Registered only while an agent session is active, AI is on and the build allows agent debugging (`agent_tools_sync` on charter approval, on the cleanup tick and when AI is switched off); the run's tool view is refreshed. Each handler checks access with its operation class against the charter (new `ToolAccess::Charter`); `debug_read` is a `Debugger` query, so the run must also hold the person's "share debugger state" grant before the model is offered it |
+| Fake adapter | `--note <text>` adds a `note` local (injection tests) |
+
+### Tests
+
+New, `crates/ide-core/tests/agent_observe.rs` (10, fast tier, fake provider and fake debug adapter recording every request):
+
+| Test | What it proves |
+|---|---|
+| `every_request_the_agent_path_causes_is_on_the_allow_list` | A full agent run (launch, breakpoints, every read, steps, pause, terminate): every request the adapter received is in `AGENT_REQUESTS` |
+| `a_getter_is_never_evaluated_by_any_allowed_request` | The getter local comes back unexpanded with `requires_function_evaluation`, also when asked for directly; the adapter never receives `evaluate` or a `variables` request for it |
+| `unknown_adapters_versions_and_requests_are_refused` | Unknown adapter, version outside the range and no version: launch refused, nothing started. Verified version: reads in the table work, `loadedSources` and `disassemble` refused |
+| `stops_are_addressed_by_generation_and_reported_with_their_cause` | Stale stop refused; each step reports the new stop and its cause; the program's end is reported |
+| `an_answer_after_an_interrupt_is_never_delivered_to_the_agent` | A step dispatched before an interrupt: its effect happens, it is listed late, never reported after the session resumes |
+| `focus_caret_and_editors_never_move_for_agent_operations` | With the person's session paused: agent launch, reads and a step emit no navigation, leave the focused session and the person's stop as they were |
+| `the_persons_session_is_read_only_with_a_grant_and_never_controlled` | Refused without a grant; with one, reads return only what the person's view loaded; control and terminate refused; the person's session unchanged; revoked means refused again; an agent's own session cannot be granted |
+| `injected_text_in_values_and_output_reaches_the_model_only_as_bounded_data` | Instruction-like and 5,000-character values and output come back as JSON string data, cut and marked truncated; no tool runs |
+| `output_and_stop_budgets_hold` | The per-call cap cuts a 40-item page and marks it truncated; the total output budget then refuses reads; the stop budget refuses a second step |
+| `the_agent_tools_exist_only_while_a_session_is_active_and_answer_through_the_charter` | No agent tool before a session, after it ends or with AI off; with one, the tools answer through the charter |
+
+Also: `ide-debug` `agent::tests` (2: every request literal classified once; prohibited requests refused). Changed: `agent_access::product_builds_allow_agents_no_operation_class` (seven classes in test builds), `the_charter_rule_decides_layer_by_layer` (allowed in the test build, never in product builds) and `every_agent_tool_in_a_session_goes_through_the_charter` (the agent's tools with well-formed arguments, each accounted).
+
+### Checks
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check` | Clean |
+| `cargo clippy --workspace --all-targets -- -D warnings`; `cargo clippy -p ide-core --all-targets --features testing -- -D warnings` | Clean |
+| `cargo test -p ide-core --features testing --no-fail-fast` (line tables only, as CI) | 870 passed, 0 failed |
+| `cargo test -p ide-debug -p ide-ai -p ide-language-api -p ide-languages`; `cargo test -p ide-workbench --test debugger` | 308 passed; 7 passed |
+| `cargo check --all-targets --locked` in `apps/desktop-web/session-host` | Clean |
+| `python3 tools/ci/release_features.py`; `python3 -m unittest discover -p 'test_*.py'` in `tools/ci`; `selection.py check-tiers`; `legacy_branding.py` | ok (3 products); 89 passed; passed; ok |
+
+### Limits
+
+- **No real adapter is verified.** The product policy table is empty and providers report no adapter version, so every agent launch with a real adapter is refused (fail closed). Verifying real adapters (getter fixtures per runtime, in the extended real-toolchain CI) is AG-011's, and each entry names its test.
+- Reads are polled: an incomplete read answers "ask again" and every ask counts against the operations budget.
+- The reports of a session that has ended are read under `debug.launch`, since the ended session has left the ledger.
+- `debug.observe.user` returns only what the person's view has loaded; it never asks the adapter for more.
+- Native rendering (stop reports, shared sessions, the grant control) is AG-010's; no user documentation page until agentic debugging reaches product builds (AG-012).
+- Platforms: Linux x86_64 locally; the other platforms through the fast tier on CI.

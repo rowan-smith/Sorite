@@ -5,6 +5,7 @@
 //! language providers; the editor core owns sessions and decides what is
 //! allowed (trust, attach).
 
+pub mod agent;
 pub mod breakpoints;
 pub mod connection;
 pub mod native;

@@ -237,7 +237,12 @@ impl ToolSession<'_> {
                 format!("`{}` cannot be called", input.tool),
             ));
         };
-        self.check_tool(class, approved, &input.tool)?;
+        // An agent session operation's handler runs the access check with
+        // its operation class against the charter (and is refused outside
+        // an agent session); every other entry is checked here.
+        if !crate::agent_debug_tools::is_agent_tool(&input.tool) {
+            self.check_tool(class, approved, &input.tool)?;
+        }
         self.ide.capabilities.admit(caller, now)?;
         start(self, call, input, limits, approved)
     }

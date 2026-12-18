@@ -24,6 +24,7 @@ Plan: /docs/docs/roadmap/agentic-operation.md. Specification: /docs/docs/archite
 - Every mandatory test present and green; any gap recorded as a finding.
 - Independent-read review of the access rule, allow-list and cleanup.
 - Measurements: AI disabled vs baseline; agent session active (owner-thread time per call, memory).
+- Carried from AG-008: verify real debug adapters for the inspection policy (per adapter and version range, a named getter-fixture test per runtime in the extended real-toolchain CI), have providers report `LaunchPlan.adapter_version`, and add only the verified entries to the product table; until then every agent launch with a real adapter is refused.
 
 ## Architectural and integration requirements
 

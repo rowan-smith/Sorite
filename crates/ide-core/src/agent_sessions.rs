@@ -525,6 +525,9 @@ struct AgentSession {
     report: Vec<String>,
     /// The session's own temporary breakpoints (AG-007).
     breakpoints: crate::agent_debug::BreakpointLayer,
+    /// Operations awaiting their effect, stop reports and the person's
+    /// read grants (AG-008).
+    observe: crate::agent_observe::ObserveState,
 }
 
 /// A session as frontends and tests read it.
@@ -613,6 +616,44 @@ impl AgentSessions {
         self.live().find(|s| s.id == id).map(|s| &s.charter)
     }
 
+    /// A live session's inspection state.
+    pub(crate) fn observe_state(
+        &self,
+        id: AgentSessionId,
+    ) -> Option<&crate::agent_observe::ObserveState> {
+        self.sessions
+            .iter()
+            .find(|s| s.id == id && !s.state.is_closed())
+            .map(|s| &s.observe)
+    }
+
+    pub(crate) fn observe_state_mut(
+        &mut self,
+        id: AgentSessionId,
+    ) -> Option<&mut crate::agent_observe::ObserveState> {
+        self.sessions
+            .iter_mut()
+            .find(|s| s.id == id && !s.state.is_closed())
+            .map(|s| &mut s.observe)
+    }
+
+    /// Some session can act (active or paused): the agent tools exist.
+    pub(crate) fn any_active(&self) -> bool {
+        self.sessions.iter().any(|s| {
+            matches!(
+                s.state,
+                AgentSessionState::Active | AgentSessionState::Paused { .. }
+            )
+        })
+    }
+
+    /// Every operation awaiting its effect, over the sessions not closed.
+    pub(crate) fn awaiting_all(&self) -> Vec<(AgentSessionId, crate::agent_observe::Awaiting)> {
+        self.live()
+            .flat_map(|s| s.observe.awaiting.iter().map(|w| (s.id, w.clone())))
+            .collect()
+    }
+
     /// A live session's breakpoint layer.
     pub(crate) fn layer(&self, id: AgentSessionId) -> Option<&crate::agent_debug::BreakpointLayer> {
         self.live().find(|s| s.id == id).map(|s| &s.breakpoints)
@@ -681,6 +722,7 @@ impl AgentSessions {
             cleanup: None,
             report: Vec::new(),
             breakpoints: Default::default(),
+            observe: Default::default(),
         };
         let fingerprint = session.charter.fingerprint;
         session.transition(&Transition::Approve);
@@ -1689,9 +1731,12 @@ impl Ide {
             sessions.seen_config_revision = self.run_configs.revision;
             self.agent_sessions = Some(sessions);
         }
-        self.with_agent_sessions(|a, cx| a.approve(cx, draft))
+        let approved = self
+            .with_agent_sessions(|a, cx| a.approve(cx, draft))
             .expect("created above")
-            .map_err(|r| r.to_string())
+            .map_err(|r| r.to_string());
+        self.agent_tools_sync();
+        approved
     }
 
     /// Every agent session still kept (live, then the last few closed).
@@ -1893,6 +1938,8 @@ impl Ide {
             .collect();
         let draining = agents.draining();
         self.agent_prune_kept_breakpoints();
+        self.agent_observe_tick(now);
+        self.agent_tools_sync();
         if !ended.is_empty() {
             self.with_agent_sessions(|a, cx| {
                 for (id, d) in ended {
@@ -2505,6 +2552,7 @@ mod tests {
             cleanup: None,
             report: Vec::new(),
             breakpoints: Default::default(),
+            observe: Default::default(),
         };
         // Ten in a minute are tolerated; the eleventh floods.
         for i in 0..MAX_REFUSALS_PER_MINUTE {

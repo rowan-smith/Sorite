@@ -68,6 +68,7 @@ fn plan(f: &Fixture, flags: &[&str]) -> LaunchPlan {
             env: BTreeMap::new(),
         },
         adapter_id: "fake".into(),
+        adapter_version: None,
         request: DebugRequest::Launch {
             program: f.program.clone(),
             args: Vec::new(),

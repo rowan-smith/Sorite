@@ -428,6 +428,13 @@ impl AgentRun {
         &self.objective
     }
 
+    /// The host's tools changed (an agent session's operations were
+    /// registered or removed): offer the new set from the next turn. Each
+    /// call is still checked when it is made.
+    pub fn set_tools(&mut self, tools: Vec<ToolDef>) {
+        self.tools = ToolRegistry::new(tools);
+    }
+
     pub fn state(&self) -> &AgentState {
         &self.state
     }
@@ -1146,7 +1153,9 @@ impl AgentRun {
             format!("{} {}", def.qualified(), input.summary()),
         );
         match def.access {
-            ToolAccess::Read | ToolAccess::Propose => {}
+            // A charter operation is checked by the host against the agent
+            // session's charter at the call.
+            ToolAccess::Read | ToolAccess::Propose | ToolAccess::Charter => {}
             ToolAccess::Debugger => {
                 let allowed = service.grants().has(
                     &self.scope,

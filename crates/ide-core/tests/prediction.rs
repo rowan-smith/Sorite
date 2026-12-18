@@ -93,6 +93,7 @@ fn plan(f: &Fixture, adapter_id: &str, locals_without_side_effects: bool) -> Lau
             env: BTreeMap::new(),
         },
         adapter_id: adapter_id.into(),
+        adapter_version: None,
         request: DebugRequest::Launch {
             program: f.program.clone(),
             args: Vec::new(),

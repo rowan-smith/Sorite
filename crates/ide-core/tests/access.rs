@@ -358,6 +358,7 @@ fn every_command_and_tool_is_classified() {
             ToolAccess::Debugger => class == AccessClass::Query(Sensitivity::Debugger),
             ToolAccess::Propose => class == AccessClass::Proposal,
             ToolAccess::Execute => class == AccessClass::Privileged(Privilege::Process),
+            ToolAccess::Charter => class == AccessClass::Privileged(Privilege::DebuggerControl),
         };
         assert!(agrees, "{}: {class:?} vs {:?}", def.id, def.access);
         lines.push(format!("tool {} {class:?}", def.id));
