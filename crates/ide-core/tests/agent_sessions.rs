@@ -630,3 +630,16 @@ fn taking_over_ends_the_agents_part() {
     );
     assert!(admit(&mut f.ide, id, OperationClass::DebugObserve).is_err());
 }
+
+#[test]
+fn an_audit_that_cannot_be_saved_is_reported_to_the_person() {
+    let mut f = fixture(true);
+    // A file where the audit folder should be: the write fails.
+    fs::write(f.config.join("agent-audit"), "not a folder").unwrap();
+    let id = approve(&mut f.ide, OBSERVE, None);
+    f.ide.end_agent_session(id);
+    assert!(f.ide.agent_session(id).unwrap().state.is_closed());
+    let problems = f.ide.agent_audit_problems();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("could not be saved"), "{problems:?}");
+}

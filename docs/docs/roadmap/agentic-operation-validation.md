@@ -19,9 +19,10 @@ Evidence for the [agentic operation queue](./agentic-operation.md) (`/next-impl/
 | AG-002 | Ownership tags and session-addressed debugger operations | Done ([below](#ag-002)) |
 | AG-003 | Agent session subsystem and charter contract | Done ([below](#ag-003)) |
 | AG-004 | Access integration: charter rule and agent operation descriptors | Done ([below](#ag-004)) |
-| AG-005 | Interruption, takeover, revocation and cleanup engine | Next |
-| AG-006 | Checkpoint A: owner review and access policy (STOP) | Not started |
-| AG-007 to AG-019 | Stage B, Stage C and the final checkpoint | Not started; placement in [the plan](./agentic-operation.md#placement-in-the-programme) |
+| AG-005 | Interruption, takeover, revocation and cleanup engine | Done ([below](#ag-005)) |
+| AG-006 | Checkpoint A: owner review and access policy (STOP) | Accepted 2026-12-18 ([below](#ag-006)) |
+| AG-007 | Launch approved configurations and agent breakpoints | Next |
+| AG-008 to AG-019 | Stage B, Stage C and the final checkpoint | Not started; placement in [the plan](./agentic-operation.md#placement-in-the-programme) |
 
 ## AG-001: Reconcile the baseline {#ag-001}
 
@@ -486,3 +487,62 @@ Evidence is from this Linux virtual machine; macOS and Windows run the tests in 
 - Agent breakpoints, test runs and captures do not exist yet (AG-007, AG-013, AG-014): cleanup removes them from the ledger and reports them; their subsystems' stop calls arrive with those packages.
 - Nothing in a product build dispatches agent operations yet, so `result_arrived` is reached from tests; AG-008 routes execution control through it.
 - The "interrupted" summary turn in the run's conversation on shutdown belongs to the AI host's conversation (AW queue); the session's sealed report records the shutdown.
+
+## AG-006: Checkpoint A {#ag-006}
+
+Stage A (AG-001 to AG-005) is complete. **Every agent operation class is still denied by policy**; agent debugger access is reachable only from test builds (the held launch is `cfg(testing)`). This section is the evidence for the owner's decision on ADRs 0076 and 0077; nothing in it changes the access rule.
+
+### Mandatory tests from the security assessment
+
+Against [the assessment's list](./agentic-operation-security.md#mandatory-tests-before-the-access-rule-changes):
+
+| # | Test | Stage A evidence | Status |
+|---|---|---|---|
+| 1 | Decision table | `agent_access::the_charter_rule_decides_layer_by_layer` (caller, charter, class, ownership, generation, budget, trust, epoch), `access` table | Covered |
+| 2 | Forged and replayed context | `agent_access::forged_replayed_and_lost_contexts_are_refused` | Covered |
+| 3 | DAP allow-list over the agent path | Typed agent operations arrive in AG-008 | Stage B |
+| 4 | Person isolation | `debug_addressed` (AG-002: focus, caret, editor, the person's program), `agent_cleanup` (session, breakpoint, files after every end) | Covered for what agents can reach now; rerun per operation in AG-007 and AG-008 |
+| 5 | Cleanup after every end and crash | `agent_cleanup` (completion, expiry, revocation, interruption, adapter crash, program end, forced stop) | Covered; [platform limits](#ag-005) |
+| 6 | Interruption and stale results | `agent_cleanup::interrupt_with_requests_in_flight_delivers_nothing_late`, AG-003 generation tests | Covered with synthetic dispatch; real DAP answers routed in AG-008 |
+| 7 | Injection corpus | AG-011 | Stage B |
+| 8 | Budgets | `agent_sessions::per_session_budgets_end_or_refuse`, `aggregate_limits_hold_across_sessions`, `agent_access::budgets_and_generation_are_checked_in_the_access_check` | Covered |
+| 9 | AI disabled | `with_ai_off_*` in `agent_sessions` and `agent_access`; idle A/B in [AG-004](#ag-004) | Covered |
+| 10 | Responsiveness while an adapter stalls | `agent_cleanup::typing_stays_responsive_while_an_agent_adapter_stalls` | Covered (advisory figure) |
+| 11 | Breakpoint evaluation refused | Agent breakpoints arrive in AG-007 | Stage B |
+| 12 | Alternative paths (`run_task`, every tool, nested calls) | `agent_access::every_agent_tool_in_a_session_goes_through_the_charter`, `forged_replayed_…` (delegation) | Covered |
+| 13 | Effective fingerprints | `agent_access::effective_fingerprints_follow_what_would_actually_run`, `a_toolchain_resolving_differently_invalidates_the_entry` | Covered; the launch refusal itself is AG-007 |
+| 14 | In-flight effects and takeover | `agent_cleanup::a_step_dispatched_before_an_interrupt_…`, `takeover_hands_the_session_to_the_person_…` | Covered |
+| 15 | Aggregate limits, monotonic time | `agent_sessions::aggregate_limits_hold_across_sessions`, `expiry_follows_the_monotonic_clock` (only `Instant` is read) | Covered; counting children of agent launches is AG-007 |
+| 16 | Refusal flood; audit failure | `a_refusal_flood_ends_the_session`, `a_full_audit_pauses_the_session_where_the_person_sees_it`, `an_audit_that_cannot_be_saved_is_reported_to_the_person` (added here) | Covered |
+| 17 | Adapter inspection policy | AG-008 | Stage B |
+| 18 | Policy versus enablement | `agent_access::no_operation_class_is_allowed_to_agents_before_the_owner_decides`; held launch compiled only with `testing` | Covered for today's rule; the switch and its test come with the policy change if ADR 0077 is accepted |
+
+### Measurements
+
+Against the [Phase 3 baseline](./phase-4-validation.md#baseline): AI on or off and with the subsystem absent, idle memory, threads (19) and idle CPU do not change ([AG-001](#ag-001), [AG-004](#ag-004)). Owner-thread work per agent call is bookkeeping; cleanup sends requests and signals only.
+
+### Open findings and questions
+
+- **Tasks in a session.** `sorite.run_task` is refused in a session because no class grants tasks. Owner question: add a `tasks.run` class naming approved tasks in the charter, or keep tasks out of agent sessions.
+- **Crash cleanup on Linux and macOS.** Nothing ties adapter process groups to Sorite's life; a Sorite crash can leave one running. Windows depends on E-02 for the start window.
+- **Late results** are reached from tests until AG-008 routes execution control through them.
+
+### CI
+
+| Run | Result |
+|---|---|
+| Extended dispatch on `7d118ed9` (run 50329761753) | 37 jobs passed over three attempts (attempt 1: Maven Central 429 in coverage, infrastructure; attempts 2 and 3 for cancelled legs). Not passed: Native workflows and Real tools (langs) on macOS were cancelled after 15 minutes without a runner in all three attempts, so they have no result here (infrastructure, recorded as not verified, not as passed). Real tools (cpp) on macOS passed in attempt 3. |
+
+### Owner decision (2026-12-18) {#ag-006-decision}
+
+Rowan accepted [ADR 0076](../adr/0076-bounded-agent-sessions.md) and [ADR 0077](../adr/0077-controlled-agentic-debugging.md) as proposed, including every security amendment approved earlier, and approved Stage B of agentic debugging. Conditions, recorded in both ADRs:
+
+- Agent debugger access stays restricted to controlled test builds until AG-011 validation and an explicit acceptance at AG-012.
+- Production builds cannot enable the test-only access path through configuration or environment variables.
+- Every operation keeps the charter's restrictions, ownership, caller identity and generation checks.
+- Unknown or unverified debug adapter inspection capabilities fail closed.
+- Interruption, takeover and cleanup cannot affect resources the person owns.
+- The outstanding process containment limits (crash cleanup on Linux and macOS, E-02 on Windows) stay documented and are resolved or explicitly assessed before production enablement.
+- The guarantees with AI turned off stay intact.
+
+The two questions on the card that the answer did not address keep their recommended defaults: tasks stay out of agent sessions (no `tasks.run` class) until AG-013 asks again, and P4-030 to P4-032 stay in the queue for the P4-006 checkpoint. The access policy itself does not change here: no agent operation class is allowed in product builds; AG-007 and AG-008 add the classes they need for test builds only.

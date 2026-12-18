@@ -1,6 +1,6 @@
 # 0077: Controlled agentic debugging (proposed replacement for the AI debugger-control exclusion)
 
-- Status: **Direction accepted in principle** by the owner on 2026-12-12, subject to the security amendments below. Before: Proposed (2026-12-11). **Not in force.** The existing exclusion stands unchanged (AI cannot control the debugger) until the formal access-policy decision at AG-006; agentic debugging becomes available in normal sessions only after AG-011 validation and the owner's acceptance at AG-012.
+- Status: **Accepted** by the owner on 2026-12-18 at the AG-006 checkpoint, with the security amendments below and the [Stage B conditions](#formal-acceptance-ag-006-2026-12-18). In force for test builds only: agent debugger access stays out of production builds until AG-011 validation and the owner's explicit acceptance at AG-012; until then the exclusion stands in every product build. Before: direction accepted in principle (2026-12-12), proposed (2026-12-11).
 - Date: 2026-12-11
 - Would amend: the debugger-control exclusions in [0026](./0026-ai-tools-and-agent.md) ("no … debugger control") and [0056](./0056-ai-platform-and-interoperability.md) (owner requirement of 2026-12-10), and the Phase 3A decision "AI control of the debugger: stays excluded" ([Phase 3A](../roadmap/phase-3a.md)). Builds on [0023](./0023-predictive-debugging.md), [0053](./0053-caller-identity-and-access-classes.md), [0063](./0063-run-configurations.md), [0066](./0066-debug-adapter-transports-and-child-sessions.md) and [0076](./0076-bounded-agent-sessions.md); specification: [Agentic operation, section 6](../architecture/platform/agentic-operation.md#6-agentic-debugging)
 
@@ -53,3 +53,17 @@ The owner accepted the direction of this record in principle (D3) with the follo
 7. **Removed breakpoints (D5).** An agent cannot recreate a breakpoint the person removed in that session, at the same or an **equivalent location** (the same resolved source position after path normalisation and the adapter's line adjustment, or the same function by qualified name).
 8. **User sessions (D7).** Observing a person's session needs explicit session-scoped permission naming that session; such sessions are never controlled by an agent.
 9. **Takeover (D8).** Approved, keeping clearly labelled temporary breakpoints.
+
+## Formal acceptance (AG-006, 2026-12-18)
+
+The owner accepted this ADR as proposed on 2026-12-18 at the AG-006 checkpoint, including every security amendment approved earlier, and approved Stage B of agentic debugging (AG-007 onward) with these conditions:
+
+- Agent debugger access stays restricted to controlled test builds until AG-011 validation and an explicit acceptance at AG-012.
+- Production builds cannot enable the test-only access path through configuration or environment variables.
+- Every operation keeps the charter's restrictions, ownership, caller identity and generation checks.
+- Debug adapter inspection capabilities that are unknown or unverified fail closed.
+- Interrupting, taking over and cleaning up an agent session never affect resources the person owns.
+- The outstanding process containment limits stay documented, and are resolved or explicitly assessed before production enablement.
+- The guarantees with AI turned off (no resources used, no functionality reachable) stay intact.
+
+Evidence: [AG-006](../roadmap/agentic-operation-validation.md#ag-006).

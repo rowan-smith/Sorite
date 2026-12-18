@@ -1,6 +1,6 @@
 # 0076: Bounded agent sessions for IDE operation
 
-- Status: **Accepted in principle** by the owner on 2026-12-12 with the decisions below; formal acceptance at the AG-006 checkpoint. Before: Proposed (2026-12-11). Not in force: nothing is implemented, and no implementation starts before the approved placement (start of Phase 4).
+- Status: **Accepted** by the owner on 2026-12-18 at the AG-006 checkpoint, with the decisions and security amendments below. Before: accepted in principle (2026-12-12), proposed (2026-12-11).
 - Date: 2026-12-11
 - Builds on [0026](./0026-ai-tools-and-agent.md), [0051](./0051-contribution-registries.md), [0052](./0052-core-invalidation-events.md), [0053](./0053-caller-identity-and-access-classes.md), [0054](./0054-subsystem-ownership.md), [0056](./0056-ai-platform-and-interoperability.md), [0057](./0057-execution-targets-and-remote-boundaries.md) and [0063](./0063-run-configurations.md); specification: [Agentic operation](../architecture/platform/agentic-operation.md); threat model: [security assessment](../roadmap/agentic-operation-security.md)
 
@@ -52,3 +52,17 @@ The owner approved placement option A and decisions D1 to D12 with these clarifi
 - **Global budgets and audit (D6, D9, amendment 6).** Budgets apply per session **and in aggregate across all agent sessions**: sessions, child sessions, processes, pending operations and audit storage. Elapsed time uses a monotonic clock. Refused operations are bounded as well as admitted ones (a refusal flood ends the session). Audit records go to private per-user storage, with per-session and aggregate size limits, retention of 30 days and 256 sessions, no runtime values or secrets by default, and a clear distinction between recorded metadata and runtime evidence. If the audit cannot record, agent operations stop (fail closed) and the person is told.
 - **Broader orchestration (D12, amendment 7).** Each Stage C package keeps its subsystem's existing permission and execution policies; agent ownership is an additional requirement, never a substitute. Optional or gated packages never block approved work; they are deferred explicitly.
 - **Engineering.** The agent is a first-class consumer of Sorite's existing intelligence and subsystems, not a separate backend; shared capability architecture, lazy activation, bounded asynchronous execution, reviewed changes and the AI-disabled resource guarantee are mandatory.
+
+## Formal acceptance (AG-006, 2026-12-18)
+
+The owner accepted this ADR as proposed on 2026-12-18 at the AG-006 checkpoint, including every security amendment approved earlier, and approved Stage B of agentic debugging (AG-007 onward) with these conditions:
+
+- Agent debugger access stays restricted to controlled test builds until AG-011 validation and an explicit acceptance at AG-012.
+- Production builds cannot enable the test-only access path through configuration or environment variables.
+- Every operation keeps the charter's restrictions, ownership, caller identity and generation checks.
+- Debug adapter inspection capabilities that are unknown or unverified fail closed.
+- Interrupting, taking over and cleaning up an agent session never affect resources the person owns.
+- The outstanding process containment limits stay documented, and are resolved or explicitly assessed before production enablement.
+- The guarantees with AI turned off (no resources used, no functionality reachable) stay intact.
+
+Evidence: [AG-006](../roadmap/agentic-operation-validation.md#ag-006).
