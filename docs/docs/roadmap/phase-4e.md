@@ -45,7 +45,16 @@ The owner supplies extension ideas over time. Each idea becomes one package in t
 | P4E-016 | Sorite ASP.NET Core (`sorite.dotnet.aspnet`): endpoint discovery and explorer, request generation, framework intelligence, OpenAPI association, approved runtime discovery (checkpoint) | 2026-12-19 | Planned |
 | P4E-017 | Sorite OpenAPI (`sorite.openapi`): OpenAPI 3.0 to 3.2 intelligence, API Explorer, request generation, contract comparison, framework provider interface, code generation, contract validation (checkpoint) | 2026-12-19 | Planned; open decisions: mock servers, generator catalogue |
 | P4E-018 | Sorite Kubernetes (`sorite.kubernetes`): connections, resource explorer, manifest intelligence, logs, terminals, port forwarding, reviewed operations, Helm and Kustomize (checkpoint) | 2026-12-19 | Planned; open decision: remote clusters before P4-039 |
+| P4E-020 | Sorite Messaging (`sorite.messaging`): Broker/client catalogue and licences, Zenoh client/version and discovery policy, service bus fixture, remote connection gates, default enablement. (P1) | 2026-12-19 | Planned; proposed scope; see package for open decisions; proposed checkpoint |
+| P4E-021 | Sorite CI/CD (`sorite.cicd`): Provider rollout, client and auth scopes, default enablement, event strategy. (P1) | 2026-12-19 | Planned; proposed scope; see package for open decisions; proposed checkpoint |
+| P4E-022 | Sorite Localization (`sorite.localization`): Format/provider catalogue, parser licences, default enablement. (P2) | 2026-12-19 | Planned; proposed scope; see package for open decisions |
+| P4E-023 | Sorite Query Profiler (`sorite.query-profiler`): Database approval, first engines, actual profiling policy, plan retention and default enablement. (P2) | 2026-12-19 | Planned; proposed scope; see package for open decisions; proposed checkpoint |
+| P4E-024 | Sorite Request Journey (`sorite.request-journey`): Baseline trace mapping contract, optional provider scope, retention/redaction and default enablement. (P2) | 2026-12-19 | Planned; proposed scope; see package for open decisions |
+| P4E-025 | Sorite Protobuf (`sorite.protobuf`): Tool/parser and licences, Editions and target-language coverage, remote plugin policy, default enablement. (P2) | 2026-12-19 | Planned; proposed scope; see package for open decisions |
+| P4E-026 | Sorite Package Publisher (`sorite.package-publisher`): First tools and private registry fixtures, exact-artifact upload per ecosystem, signing gate, default enablement. (P2) | 2026-12-19 | Planned; proposed scope; see package for open decisions; proposed checkpoint |
 | P4E-900 | Phase 4E acceptance (checkpoint) | Queue scaffolding | Planned |
+
+P4E-019 is reserved for the previously proposed Terraform package; not counted as a planned extension until its specification is recorded.
 
 ## Checkpoints
 
@@ -55,6 +64,10 @@ The owner supplies extension ideas over time. Each idea becomes one package in t
 | P4E-016 | ASP.NET Core extension after implementation (owner request) |
 | P4E-017 | OpenAPI extension (owner request) |
 | P4E-018 | Kubernetes extension (owner request) |
+| P4E-020 | Messaging: proposed external effects/security/contract review (confirm at P4E-001) |
+| P4E-021 | CI/CD: proposed external effects/security/contract review (confirm at P4E-001) |
+| P4E-023 | Query Profiler: proposed external effects/security/contract review (confirm at P4E-001) |
+| P4E-026 | Package Publisher: proposed external effects/security/contract review (confirm at P4E-001) |
 | P4E-900 | Every extension against the exit criteria in `/next-impl/phase-4e/README.md`; end of Phase 4E |
 
 The owner may add checkpoints as the queue grows; P4E-001 proposes them once the packages are known.
