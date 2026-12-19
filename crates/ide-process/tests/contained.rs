@@ -432,6 +432,26 @@ fn the_control_socket_never_reaches_the_tree() {
     assert!(!out.contains("socket:"), "{out}");
 }
 
+/// A descriptor Sorite inherited without close-on-exec would reach the
+/// tree; it cannot be closed safely by number, so the start is refused.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_inherited_descriptor_refuses_the_agent_tree() {
+    let out = Command::new(PARENT)
+        .args([FAKE, "sleep"])
+        .env("IDE_TEST_SUPERVISOR", SUPERVISOR)
+        .env("IDE_TEST_LEAK", "1")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.starts_with("refused:") && text.contains("without close-on-exec"),
+        "{text} {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 /// The supervisor itself, driven over a raw socket: stale generations are
 /// refused, including a stop that was sent before the takeover was seen.
 #[test]

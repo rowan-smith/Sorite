@@ -768,7 +768,9 @@ jobs:
         env:
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
-        run: cargo test --locked -p ide-core --test debug_real -- --ignored
+        # Agent trees refuse descriptors Sorite inherited (ADR 0102): start
+        # the tests without the runner's.
+        run: python3 tools/ci/clean_fds.py cargo test --locked -p ide-core --test debug_real -- --ignored
       - name: Polyglot acceptance and Java, TypeScript and C++ workflows through the desktop app
         # Each slice reports even when an earlier one failed.
         if: ${{ !cancelled() && matrix.slice == 'debug-acceptance' }}
@@ -1344,11 +1346,12 @@ jobs:
       - name: Kernel enforcement (memory, processes, CPU, descendants, cleanup, takeover, fail closed)
         run: |
           set -o pipefail
-          cargo test --locked -p ide-process --test kernel_cgroup -- --include-ignored --test-threads=1 --nocapture 2>&1 | tee kernel.log
+          # Without the runner's inherited descriptors, which agent trees refuse.
+          python3 tools/ci/clean_fds.py cargo test --locked -p ide-process --test kernel_cgroup -- --include-ignored --test-threads=1 --nocapture 2>&1 | tee kernel.log
           # With --nocapture a test's output follows its name on the same line.
           { echo "### Kernel cgroup evidence"; echo '```'; grep -o 'EVIDENCE .*' kernel.log || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: The containment suite on the kernel tier
-        run: cargo test --locked -p ide-process --test contained --test supervisor
+        run: python3 tools/ci/clean_fds.py cargo test --locked -p ide-process --test contained --test supervisor
 
   web-candidate:
     # Phase 2.5 WebView candidate (ADR 0027): separate Cargo workspace and

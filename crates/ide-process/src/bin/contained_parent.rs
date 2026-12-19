@@ -10,7 +10,10 @@
 //! `spawner stayed`) and exit. With `IDE_TEST_RECORDS`
 //! set, residual records are kept in that folder. `IDE_TEST_LIMITS`
 //! (`processes=N,memory_mib=M,cpu_millicores=C,sample_ms=S`, any subset)
-//! configures the agent pool. The tree's containment notes go to stderr
+//! configures the agent pool. With `IDE_TEST_LEAK` set, a pipe is opened
+//! without close-on-exec first (as if inherited from whatever started
+//! Sorite) and the start is expected to be refused: the line printed is
+//! `refused: <why>` or `started`. The tree's containment notes go to stderr
 //! as one `notes: a | b` line.
 
 fn main() {
@@ -69,6 +72,19 @@ fn unix_main() {
     }
     if let Some(dir) = std::env::var_os("IDE_TEST_RECORDS") {
         supervisor = supervisor.with_record_dir(dir.into());
+    }
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("IDE_TEST_LEAK").is_some() {
+        let leak = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::empty()).expect("pipe");
+        match supervisor.spawn(spec, None) {
+            Ok(handle) => {
+                println!("started");
+                handle.kill();
+            }
+            Err(err) => println!("refused: {err}"),
+        }
+        drop(leak);
+        return;
     }
     let mut handle = supervisor.spawn(spec, None).expect("start");
     eprintln!("notes: {}", handle.containment_notes().join(" | "));
