@@ -453,6 +453,7 @@ fn the_supervisor_refuses_stale_generations() {
         processes: 0,
         cpu_millicores: 0,
         scope: false,
+        sample_ms: 0,
     });
     assert!(matches!(recv(), Reply::Ready { .. }));
     // A start without descriptors is refused.
@@ -534,6 +535,7 @@ fn supervisor_round_trip(ours: &std::os::unix::net::UnixStream) -> u32 {
                 processes: 0,
                 cpu_millicores: 0,
                 scope: false,
+                sample_ms: 0,
             }
             .encode()
             .unwrap(),
@@ -571,4 +573,76 @@ fn supervisor_round_trip(ours: &std::os::unix::net::UnixStream) -> u32 {
         Reply::Started { pid, .. } => pid,
         other => panic!("{other:?}"),
     }
+}
+
+/// Monitored limits are aggregate per holder (ADR 0102 section 5): two
+/// trees each within the share but together over it are both stopped, at
+/// the next sample, with the reason. (Each tree alone fits, so a kernel
+/// limit per tree does not end either first.)
+#[cfg(target_os = "linux")]
+#[test]
+fn trees_together_over_the_share_are_stopped_with_the_reason() {
+    let pool = ide_process::budget::Pool::new(1);
+    pool.configure(ide_process::budget::Configured {
+        processes: Some(3),
+        sample_ms: Some(100),
+        ..Default::default()
+    });
+    let supervisor = Supervisor::new().with_agent_pool(pool);
+    let mut first = supervisor.spawn(agent_spec(&["tree"]), None).unwrap();
+    let mut lines = BufReader::new(first.take_stdout().unwrap()).lines();
+    let mut pids = numbers(&lines.next().unwrap().unwrap());
+    let mut second = supervisor.spawn(agent_spec(&["tree"]), None).unwrap();
+    let mut lines = BufReader::new(second.take_stdout().unwrap()).lines();
+    pids.extend(numbers(&lines.next().unwrap().unwrap()));
+    assert_eq!(pids.len(), 4);
+    for handle in [&first, &second] {
+        let report = handle
+            .wait_timeout(Duration::from_secs(10))
+            .expect("stopped");
+        assert_eq!(report.reason, ExitReason::LimitExceeded);
+        assert!(
+            report
+                .status
+                .contains("process limit exceeded: 4 processes, limit 3"),
+            "{}",
+            report.status
+        );
+    }
+    assert!(gone_within(&pids, Duration::from_secs(3)), "{pids:?}");
+    // The share is free again.
+    let third = supervisor.spawn(agent_spec(&["exit"]), None).unwrap();
+    assert!(third.wait_timeout(Duration::from_secs(10)).is_some());
+}
+
+/// Usage is sampled only while the tree is the agent's: a tree handed to
+/// the person no longer counts against the budget.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_tree_handed_to_the_person_leaves_the_budget() {
+    let pool = ide_process::budget::Pool::new(1);
+    pool.configure(ide_process::budget::Configured {
+        processes: Some(3),
+        sample_ms: Some(100),
+        ..Default::default()
+    });
+    let supervisor = Supervisor::new().with_agent_pool(pool);
+    let mut first = supervisor.spawn(agent_spec(&["tree"]), None).unwrap();
+    let mut lines = BufReader::new(first.take_stdout().unwrap()).lines();
+    let pids = numbers(&lines.next().unwrap().unwrap());
+    first.hand_over_to_person().expect("handed over");
+    let mut second = supervisor.spawn(agent_spec(&["tree"]), None).unwrap();
+    let mut lines = BufReader::new(second.take_stdout().unwrap()).lines();
+    let _ = lines.next();
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(
+        first.try_report().is_none(),
+        "the person's tree keeps running"
+    );
+    assert!(second.try_report().is_none(), "two processes fit the share");
+    second.terminate(Duration::from_millis(100));
+    first.terminate(Duration::from_millis(100));
+    assert!(second.wait_timeout(Duration::from_secs(10)).is_some());
+    assert!(first.wait_timeout(Duration::from_secs(10)).is_some());
+    assert!(gone_within(&pids, Duration::from_secs(3)));
 }

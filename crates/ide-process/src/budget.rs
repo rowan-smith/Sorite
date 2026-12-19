@@ -33,6 +33,32 @@ pub struct Configured {
     pub processes: Option<u64>,
     pub cpu_millicores: Option<u64>,
     pub cpu_seconds: Option<u64>,
+    /// How often each tree's usage is sampled, in milliseconds (default
+    /// [`DEFAULT_SAMPLE_MS`], clamped to 100 ms..60 s).
+    pub sample_ms: Option<u64>,
+}
+
+/// Default sampling interval for monitored limits.
+pub const DEFAULT_SAMPLE_MS: u64 = 1000;
+
+/// One sample of a tree's usage; `None` where the system cannot say.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub memory_bytes: Option<u64>,
+    pub processes: Option<u64>,
+    /// CPU time in microseconds, including exited processes where the
+    /// system counts them.
+    pub cpu_usec: Option<u64>,
+}
+
+/// Called to stop a tree whose holder went over its share, with the
+/// reason.
+pub type Stop = Arc<dyn Fn(String) + Send + Sync>;
+
+struct Tracked {
+    holder: u64,
+    usage: Usage,
+    stop: Stop,
 }
 
 /// The machine, as far as it can be read.
@@ -112,8 +138,23 @@ pub struct Pool {
     /// (D9).
     holders: AtomicUsize,
     configured: Mutex<Configured>,
-    /// Holder id to the number of its live reservations.
-    held: Mutex<HashMap<u64, usize>>,
+    /// Holder id to the number of its live reservations and the share
+    /// it was granted.
+    held: Mutex<HashMap<u64, (usize, Budget)>>,
+    /// Live agent trees by tree id, with their last sample.
+    trees: Mutex<HashMap<String, Tracked>>,
+    /// CPU time of a holder's trees that already ended, counted until the
+    /// holder's last reservation is returned.
+    spent: Mutex<HashMap<u64, u64>>,
+}
+
+impl std::fmt::Debug for Tracked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Tracked")
+            .field("holder", &self.holder)
+            .field("usage", &self.usage)
+            .finish()
+    }
 }
 
 impl Pool {
@@ -122,6 +163,8 @@ impl Pool {
             holders: AtomicUsize::new(holders.max(1)),
             configured: Mutex::new(Configured::default()),
             held: Mutex::new(HashMap::new()),
+            trees: Mutex::new(HashMap::new()),
+            spent: Mutex::new(HashMap::new()),
         })
     }
 
@@ -164,13 +207,114 @@ impl Pool {
         if !held.contains_key(&holder) && held.len() >= self.holders.load(Ordering::Relaxed) {
             return Err("the agent process budget is held by another agent session".into());
         }
-        *held.entry(holder).or_insert(0) += 1;
+        let entry = held.entry(holder).or_insert_with(|| (0, self.share()));
+        entry.0 += 1;
         Ok(Reservation {
-            budget: self.share(),
+            budget: entry.1,
             pool: Arc::clone(self),
             holder,
         })
     }
+
+    /// The sampling interval for monitored limits.
+    pub fn sample_interval(&self) -> std::time::Duration {
+        let ms = crate::lock(&self.configured)
+            .sample_ms
+            .unwrap_or(DEFAULT_SAMPLE_MS)
+            .clamp(100, 60_000);
+        std::time::Duration::from_millis(ms)
+    }
+
+    /// Start counting `tree` against `holder`'s share; `stop` ends it.
+    pub fn track(&self, holder: u64, tree: &str, stop: Stop) {
+        crate::lock(&self.trees).insert(
+            tree.to_owned(),
+            Tracked {
+                holder,
+                usage: Usage::default(),
+                stop,
+            },
+        );
+    }
+
+    /// `tree` ended or was handed to the person: it no longer counts,
+    /// except that an agent tree's CPU time stays spent for its holder.
+    pub fn untrack(&self, tree: &str, keep_cpu: bool) {
+        let gone = crate::lock(&self.trees).remove(tree);
+        if let Some(t) = gone
+            && keep_cpu
+            && let Some(cpu) = t.usage.cpu_usec
+        {
+            *crate::lock(&self.spent).entry(t.holder).or_insert(0) += cpu;
+        }
+    }
+
+    /// Record a sample of `tree`. When its holder's trees together are
+    /// over the holder's share, every one of them is stopped with the
+    /// reason. Best effort at the sampling interval: usage between two
+    /// samples is not seen.
+    pub fn observe(&self, tree: &str, usage: Usage) -> Option<String> {
+        let (holder, stops, total) = {
+            let mut trees = crate::lock(&self.trees);
+            let holder = {
+                let t = trees.get_mut(tree)?;
+                t.usage = usage;
+                t.holder
+            };
+            let mut total = Usage {
+                memory_bytes: Some(0),
+                processes: Some(0),
+                cpu_usec: Some(0),
+            };
+            let mut stops = Vec::new();
+            for t in trees.values().filter(|t| t.holder == holder) {
+                total.memory_bytes =
+                    Some(total.memory_bytes.unwrap_or(0) + t.usage.memory_bytes.unwrap_or(0));
+                total.processes =
+                    Some(total.processes.unwrap_or(0) + t.usage.processes.unwrap_or(0));
+                total.cpu_usec = Some(total.cpu_usec.unwrap_or(0) + t.usage.cpu_usec.unwrap_or(0));
+                stops.push(Arc::clone(&t.stop));
+            }
+            (holder, stops, total)
+        };
+        let spent = crate::lock(&self.spent).get(&holder).copied().unwrap_or(0);
+        let budget = crate::lock(&self.held).get(&holder).map(|(_, b)| *b)?;
+        let why = over(&budget, &total, spent)?;
+        for stop in stops {
+            stop(why.clone());
+        }
+        Some(why)
+    }
+}
+
+/// Which limit `total` (plus `spent` CPU) is over, if any.
+fn over(budget: &Budget, total: &Usage, spent: u64) -> Option<String> {
+    const MIB: u64 = 1 << 20;
+    if let (Some(limit), Some(used)) = (budget.limits.memory_bytes, total.memory_bytes)
+        && used > limit
+    {
+        return Some(format!(
+            "memory limit exceeded: {} MiB used, limit {} MiB (monitored)",
+            used / MIB,
+            limit / MIB
+        ));
+    }
+    if let (Some(limit), Some(used)) = (budget.limits.processes, total.processes)
+        && used > limit
+    {
+        return Some(format!(
+            "process limit exceeded: {used} processes, limit {limit} (monitored)"
+        ));
+    }
+    let cpu = total.cpu_usec.unwrap_or(0) + spent;
+    if cpu > budget.cpu_seconds.saturating_mul(1_000_000) {
+        return Some(format!(
+            "CPU time limit exceeded: {} s used, limit {} s (monitored)",
+            cpu / 1_000_000,
+            budget.cpu_seconds
+        ));
+    }
+    None
 }
 
 impl Default for Pool {
@@ -180,6 +324,8 @@ impl Default for Pool {
             holders: AtomicUsize::new(1),
             configured: Mutex::new(Configured::default()),
             held: Mutex::new(HashMap::new()),
+            trees: Mutex::new(HashMap::new()),
+            spent: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -193,13 +339,24 @@ pub struct Reservation {
     holder: u64,
 }
 
+impl Reservation {
+    pub fn pool(&self) -> &Arc<Pool> {
+        &self.pool
+    }
+
+    pub fn holder(&self) -> u64 {
+        self.holder
+    }
+}
+
 impl Drop for Reservation {
     fn drop(&mut self) {
         let mut held = crate::lock(&self.pool.held);
-        if let Some(n) = held.get_mut(&self.holder) {
+        if let Some((n, _)) = held.get_mut(&self.holder) {
             *n -= 1;
             if *n == 0 {
                 held.remove(&self.holder);
+                crate::lock(&self.pool.spent).remove(&self.holder);
             }
         }
     }
@@ -271,6 +428,7 @@ mod tests {
             processes: Some(10_000),
             cpu_millicores: Some(100_000),
             cpu_seconds: Some(u64::MAX),
+            sample_ms: None,
         };
         let b = effective(&loose, &m);
         assert_eq!(
@@ -286,6 +444,7 @@ mod tests {
             processes: Some(0),
             cpu_millicores: Some(0),
             cpu_seconds: Some(0),
+            sample_ms: None,
         };
         let b = effective(&tight, &m);
         assert_eq!(b.limits.memory_bytes, Some(1 << 20));
@@ -325,5 +484,117 @@ mod tests {
         drop(a2);
         let c = pool.reserve(3).unwrap();
         drop((b, c));
+    }
+
+    fn counting_stop(hits: &Arc<std::sync::atomic::AtomicUsize>) -> Stop {
+        let hits = Arc::clone(hits);
+        Arc::new(move |_why: String| {
+            hits.fetch_add(1, Ordering::SeqCst);
+        })
+    }
+
+    fn usage(memory: u64, processes: u64, cpu_usec: u64) -> Usage {
+        Usage {
+            memory_bytes: Some(memory),
+            processes: Some(processes),
+            cpu_usec: Some(cpu_usec),
+        }
+    }
+
+    #[test]
+    fn usage_is_aggregated_per_holder_and_stops_every_tree_of_it() {
+        let pool = Pool::new(2);
+        pool.configure(Configured {
+            processes: Some(10),
+            ..Default::default()
+        });
+        let (a, b, other) = (
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicUsize::new(0)),
+        );
+        let _r1 = pool.reserve(1).unwrap();
+        let _r2 = pool.reserve(1).unwrap();
+        let _r3 = pool.reserve(2).unwrap();
+        pool.track(1, "a", counting_stop(&a));
+        pool.track(1, "b", counting_stop(&b));
+        pool.track(2, "o", counting_stop(&other));
+        // The share is 5 processes per holder (10 over 2 holders).
+        assert_eq!(pool.observe("a", usage(0, 3, 0)), None);
+        assert_eq!(pool.observe("o", usage(0, 5, 0)), None, "at the share");
+        let why = pool.observe("b", usage(0, 3, 0)).expect("6 over 5");
+        assert!(
+            why.contains("process limit exceeded: 6 processes, limit 5"),
+            "{why}"
+        );
+        assert_eq!(a.load(Ordering::SeqCst), 1);
+        assert_eq!(b.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            other.load(Ordering::SeqCst),
+            0,
+            "another holder is untouched"
+        );
+        assert_eq!(pool.observe("unknown", usage(0, 99, 0)), None);
+    }
+
+    #[test]
+    fn cpu_time_of_ended_trees_stays_spent_until_the_holder_lets_go() {
+        let pool = Pool::new(1);
+        pool.configure(Configured {
+            cpu_seconds: Some(60),
+            ..Default::default()
+        });
+        let hits = Arc::new(AtomicUsize::new(0));
+        let first = pool.reserve(1).unwrap();
+        let second = pool.reserve(1).unwrap();
+        pool.track(1, "a", counting_stop(&hits));
+        assert_eq!(pool.observe("a", usage(0, 1, 40_000_000)), None);
+        pool.untrack("a", true);
+        drop(first);
+        pool.track(1, "b", counting_stop(&hits));
+        let why = pool
+            .observe("b", usage(0, 1, 30_000_000))
+            .expect("70 s over 60 s");
+        assert!(
+            why.contains("CPU time limit exceeded: 70 s used, limit 60 s"),
+            "{why}"
+        );
+        pool.untrack("b", true);
+        drop(second);
+        // The holder let go: a new session starts from zero.
+        let _again = pool.reserve(1).unwrap();
+        pool.track(1, "c", counting_stop(&hits));
+        assert_eq!(pool.observe("c", usage(0, 1, 30_000_000)), None);
+    }
+
+    #[test]
+    fn a_tree_handed_over_does_not_leave_its_cpu_behind() {
+        let pool = Pool::new(1);
+        pool.configure(Configured {
+            cpu_seconds: Some(60),
+            ..Default::default()
+        });
+        let hits = Arc::new(AtomicUsize::new(0));
+        let _r = pool.reserve(1).unwrap();
+        pool.track(1, "a", counting_stop(&hits));
+        pool.observe("a", usage(0, 1, 50_000_000));
+        pool.untrack("a", false);
+        pool.track(1, "b", counting_stop(&hits));
+        assert_eq!(pool.observe("b", usage(0, 1, 20_000_000)), None);
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn the_sampling_interval_is_clamped() {
+        let pool = Pool::new(1);
+        assert_eq!(pool.sample_interval(), std::time::Duration::from_secs(1));
+        pool.configure(Configured {
+            sample_ms: Some(1),
+            ..Default::default()
+        });
+        assert_eq!(
+            pool.sample_interval(),
+            std::time::Duration::from_millis(100)
+        );
     }
 }

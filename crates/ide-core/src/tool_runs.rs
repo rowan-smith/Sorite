@@ -131,6 +131,7 @@ pub(crate) fn run_tool(run: &ToolRun<'_>) -> Result<ide_process::ExitReport, Too
             run.deadline.as_secs()
         ))),
         ide_process::ExitReason::Killed => Err(ToolError::Cancelled),
+        ide_process::ExitReason::LimitExceeded => Err(ToolError::Failed(report.status)),
         ide_process::ExitReason::Exited => Ok(report),
     }
 }

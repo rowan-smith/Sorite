@@ -186,7 +186,10 @@ pub fn run_with_input(
     };
     match report.reason {
         ide_process::ExitReason::DeadlineExceeded => return Err(VcsError::TimedOut),
-        ide_process::ExitReason::Killed => return Err(VcsError::Cancelled),
+        // Git never runs agent-held, so never under the agent budget.
+        ide_process::ExitReason::Killed | ide_process::ExitReason::LimitExceeded => {
+            return Err(VcsError::Cancelled);
+        }
         ide_process::ExitReason::Exited => {}
     }
     if !report.success {
@@ -472,7 +475,10 @@ pub fn run_operation(
     };
     match report.reason {
         ide_process::ExitReason::DeadlineExceeded => return Err(VcsError::TimedOut),
-        ide_process::ExitReason::Killed => return Err(VcsError::Cancelled),
+        // Git never runs agent-held, so never under the agent budget.
+        ide_process::ExitReason::Killed | ide_process::ExitReason::LimitExceeded => {
+            return Err(VcsError::Cancelled);
+        }
         ide_process::ExitReason::Exited => {}
     }
     Ok(OperationRun {

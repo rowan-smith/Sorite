@@ -14,6 +14,7 @@
 pub mod cgroup;
 pub mod protocol;
 pub mod supervisor;
+pub mod usage;
 mod wire;
 
 use std::collections::HashMap;
@@ -90,6 +91,9 @@ struct Inner {
     settled: bool,
 }
 
+/// Grace before a tree over its budget is killed.
+const LIMIT_GRACE: Duration = Duration::from_millis(500);
+
 /// Sorite's side of one supervisor.
 pub(crate) struct Control {
     socket: UnixStream,
@@ -110,6 +114,16 @@ pub(crate) struct Control {
     /// Called (from the reader thread) when the supervisor must be killed
     /// because it stopped answering.
     on_hang: Mutex<Option<Box<dyn Fn() + Send>>>,
+    /// The tree's id (its pool entry and cgroup scope name).
+    tree: String,
+    /// Why the tree was stopped for going over its budget.
+    limit: Mutex<Option<String>>,
+}
+
+impl Drop for Control {
+    fn drop(&mut self) {
+        self.release();
+    }
 }
 
 impl std::fmt::Debug for Control {
@@ -206,6 +220,7 @@ fn own_start() -> u64 {
 
 /// A started supervisor, before its root is started.
 pub(crate) struct Launch {
+    tree: String,
     pub child: Child,
     socket: UnixStream,
     notes: Vec<String>,
@@ -243,7 +258,13 @@ fn systemd_scope() -> Option<(PathBuf, Vec<(OsString, OsString)>)> {
 /// own (`systemd-run --scope` replaces itself with the supervisor, so the
 /// supervisor stays Sorite's child); if that fails it starts without one
 /// and says so.
-pub(crate) fn launch(tree: &str, generation: u64, limits: &Limits) -> io::Result<Launch> {
+pub(crate) fn launch(
+    tree: &str,
+    generation: u64,
+    limits: &Limits,
+    sample: Duration,
+) -> io::Result<Launch> {
+    let sample_ms = u32::try_from(sample.as_millis()).unwrap_or(u32::MAX);
     let program = supervisor_program().ok_or_else(|| {
         io::Error::other("process containment is not available (no supervisor program)")
     })?;
@@ -264,7 +285,15 @@ pub(crate) fn launch(tree: &str, generation: u64, limits: &Limits) -> io::Result
         args.push("--".into());
         args.push(program.program.clone().into_os_string());
         args.extend(program.args.iter().cloned());
-        match launch_with(&tool, &args, &env, tree, generation, limits, true) {
+        match launch_with(
+            &tool,
+            &args,
+            &env,
+            tree,
+            generation,
+            (limits, sample_ms),
+            true,
+        ) {
             Ok(launch) => return Ok(launch),
             Err(err) => {
                 let mut launch = launch_with(
@@ -273,7 +302,7 @@ pub(crate) fn launch(tree: &str, generation: u64, limits: &Limits) -> io::Result
                     &[],
                     tree,
                     generation,
-                    limits,
+                    (limits, sample_ms),
                     false,
                 )?;
                 launch.notes.retain(|n| !n.starts_with("kernel limits:"));
@@ -290,7 +319,7 @@ pub(crate) fn launch(tree: &str, generation: u64, limits: &Limits) -> io::Result
         &[],
         tree,
         generation,
-        limits,
+        (limits, sample_ms),
         false,
     )
 }
@@ -306,7 +335,7 @@ fn launch_with(
     env: &[(OsString, OsString)],
     tree: &str,
     generation: u64,
-    limits: &Limits,
+    (limits, sample_ms): (&Limits, u32),
     scope: bool,
 ) -> io::Result<Launch> {
     // `std` creates the pair close-on-exec: no other child of Sorite holds
@@ -335,6 +364,7 @@ fn launch_with(
                 processes: limits.processes.unwrap_or(0),
                 cpu_millicores: limits.cpu_millicores.unwrap_or(0),
                 scope,
+                sample_ms,
             },
             &[],
         )?;
@@ -357,6 +387,7 @@ fn launch_with(
     })();
     match ready {
         Ok((notes, cgroup)) => Ok(Launch {
+            tree: tree.to_owned(),
             child,
             socket: ours,
             notes,
@@ -379,6 +410,7 @@ impl Launch {
         generation: u64,
     ) -> Result<(Child, Control), (Child, io::Error)> {
         let Launch {
+            tree,
             child,
             socket,
             notes,
@@ -434,6 +466,8 @@ impl Launch {
                 reservation: Mutex::new(None),
                 transferred: Mutex::new(false),
                 on_hang: Mutex::new(None),
+                tree,
+                limit: Mutex::new(None),
             },
         ))
     }
@@ -545,6 +579,25 @@ impl Control {
 
     /// Record one reply; `true` when the supervisor has finished.
     fn take(&self, reply: Reply) -> bool {
+        if let Reply::Usage {
+            memory_bytes,
+            processes,
+            cpu_usec,
+        } = reply
+        {
+            let usage = crate::budget::Usage {
+                memory_bytes,
+                processes,
+                cpu_usec,
+            };
+            let pool = crate::lock(&self.reservation)
+                .as_ref()
+                .map(|r| Arc::clone(r.pool()));
+            if let Some(pool) = pool {
+                pool.observe(&self.tree, usage);
+            }
+            return false;
+        }
         let mut inner = crate::lock(&self.inner);
         let done = match &reply {
             Reply::Ack { seq, .. } | Reply::Refused { seq, .. } => {
@@ -561,6 +614,7 @@ impl Control {
                 inner.residual = Some(residual.clone());
                 true
             }
+            Reply::Usage { .. } => false,
             Reply::Ready { .. } | Reply::Started { .. } | Reply::StartFailed { .. } => {
                 inner.failed = Some("unexpected supervisor reply".into());
                 true
@@ -678,7 +732,9 @@ impl Control {
                         *crate::lock(&self.transferred) = true;
                         // A person's tree no longer counts against the
                         // agent budget.
-                        crate::lock(&self.reservation).take();
+                        if let Some(r) = crate::lock(&self.reservation).take() {
+                            r.pool().untrack(&self.tree, false);
+                        }
                         Ok(remaining)
                     }
                     Reply::Refused { why, .. } => Err(why),
@@ -718,13 +774,45 @@ impl Control {
         crate::lock(&self.inner).failed.clone()
     }
 
-    pub(crate) fn hold(&self, reservation: crate::budget::Reservation) {
+    /// Hold `reservation` for the tree and count the tree against it:
+    /// going over the holder's share stops the tree (monitored).
+    pub(crate) fn hold(self: &Arc<Self>, reservation: crate::budget::Reservation) {
+        let weak = Arc::downgrade(self);
+        let stop: crate::budget::Stop = Arc::new(move |why: String| {
+            if let Some(control) = weak.upgrade() {
+                control.exceeded(why);
+            }
+        });
+        reservation
+            .pool()
+            .track(reservation.holder(), &self.tree, stop);
         *crate::lock(&self.reservation) = Some(reservation);
     }
 
-    /// The tree ended: its share returns to the pool.
+    /// The holder went over its share: stop the tree, once.
+    fn exceeded(&self, why: String) {
+        {
+            let mut limit = crate::lock(&self.limit);
+            if limit.is_some() || *crate::lock(&self.transferred) {
+                return;
+            }
+            log::warn!("agent process tree {}: {why}", self.tree);
+            *limit = Some(why);
+        }
+        let _ = self.terminate(LIMIT_GRACE);
+    }
+
+    /// Why the tree was stopped for its budget, if it was.
+    pub(crate) fn limit_exceeded(&self) -> Option<String> {
+        crate::lock(&self.limit).clone()
+    }
+
+    /// The tree ended: its share returns to the pool (its CPU time stays
+    /// spent for the holder while the holder has other trees).
     pub(crate) fn release(&self) {
-        crate::lock(&self.reservation).take();
+        if let Some(r) = crate::lock(&self.reservation).take() {
+            r.pool().untrack(&self.tree, true);
+        }
     }
 
     /// The supervisor ended without finishing cleanup of an agent tree:

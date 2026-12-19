@@ -720,6 +720,15 @@ impl Ide {
         // An agent debugs only with an adapter whose inspection is verified
         // for its version (ADR 0077 amendment 4): fail closed.
         if let Holder::AgentSession(_) = holder {
+            // The budget comes from `[ai.agent.limits]` as it is now; it
+            // applies to reservations made from here on.
+            let limits = self
+                .settings()
+                .ai
+                .as_ref()
+                .map(|ai| ai.agent.limits.configured())
+                .unwrap_or_default();
+            self.agent_process_pool().configure(limits);
             // Versions are confirmed by the full tool discovery (the quick
             // one runs nothing): say so rather than call it unverified.
             if plan.adapter_version.is_none() && self.toolchains_discovering() {

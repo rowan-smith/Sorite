@@ -66,6 +66,9 @@ struct State {
     /// The tree's verified cgroups (Linux, in a delegated scope).
     #[cfg(target_os = "linux")]
     cgroup: Option<super::cgroup::Cgroup>,
+    /// How often to report usage (`None`: never) and when next.
+    sample: Option<Duration>,
+    next_sample: Instant,
 }
 
 /// Where the cgroup v2 hierarchy is mounted.
@@ -125,6 +128,8 @@ fn run() -> io::Result<()> {
         notes: Vec::new(),
         #[cfg(target_os = "linux")]
         cgroup: None,
+        sample: None,
+        next_sample: Instant::now(),
     };
 
     // Hello, within a bound; then check the parent is still the one that
@@ -146,6 +151,7 @@ fn run() -> io::Result<()> {
         processes,
         cpu_millicores,
         scope,
+        sample_ms,
     } = Command::decode(&body).map_err(io::Error::other)?
     else {
         return Err(io::Error::other("first message was not hello"));
@@ -160,6 +166,8 @@ fn run() -> io::Result<()> {
         ));
     }
     state.generation = generation;
+    // At least 100 ms apart: sampling walks the tree.
+    state.sample = (sample_ms > 0).then(|| Duration::from_millis(u64::from(sample_ms.max(100))));
     state.notes.extend(core_dumps_off(&mut state.core_soft));
     let limits = super::Limits {
         memory_bytes: (memory_bytes > 0).then_some(memory_bytes),
@@ -265,7 +273,11 @@ fn event_loop(state: &mut State) -> io::Result<()> {
                 PollFd::new(&state.stop_rx, PollFlags::IN),
                 PollFd::new(&state.child_rx, PollFlags::IN),
             ];
-            match poll(&mut fds, None) {
+            let timeout = sample_due(state).map(|left| rustix::time::Timespec {
+                tv_sec: left.as_secs() as _,
+                tv_nsec: left.subsec_nanos() as _,
+            });
+            match poll(&mut fds, timeout.as_ref()) {
                 Ok(_) => {}
                 Err(rustix::io::Errno::INTR) => continue,
                 Err(err) => return Err(err.into()),
@@ -280,6 +292,9 @@ fn event_loop(state: &mut State) -> io::Result<()> {
         if stop {
             drain(&state.stop_rx);
             return gone(state);
+        }
+        if sample_due(state).is_some_and(|left| left.is_zero()) {
+            send_usage(state)?;
         }
         if child {
             drain(&state.child_rx);
@@ -303,6 +318,55 @@ fn event_loop(state: &mut State) -> io::Result<()> {
                 return Ok(());
             }
         }
+    }
+}
+
+/// Time until the next usage report, while one is due: an agent tree
+/// whose root is running. `None`: no report pending.
+fn sample_due(state: &State) -> Option<Duration> {
+    state.sample?;
+    let running = state.root.as_ref().is_some_and(|r| !r.reaped);
+    if state.mode != Mode::Agent || !running {
+        return None;
+    }
+    Some(state.next_sample.saturating_duration_since(Instant::now()))
+}
+
+/// Take one sample and report it (best effort: monitored limits are
+/// detected at the sampling interval, not enforced in between).
+fn send_usage(state: &mut State) -> io::Result<()> {
+    let every = state.sample.unwrap_or(Duration::from_secs(1));
+    state.next_sample = Instant::now() + every;
+    let usage = sample(state);
+    reply(
+        &state.socket,
+        &Reply::Usage {
+            memory_bytes: usage.memory_bytes,
+            processes: usage.processes,
+            cpu_usec: usage.cpu_usec,
+        },
+    )
+}
+
+fn sample(state: &State) -> super::usage::Usage {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(cg) = &state.cgroup {
+            return super::usage::from_cgroup(&cg.workload);
+        }
+        super::usage::from_proc(&tree_members(state))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        match state.root.as_ref().filter(|r| !r.reaped) {
+            Some(root) => super::usage::from_walk(root.pid.as_raw_nonzero().get() as u32),
+            None => super::usage::Usage::default(),
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = state;
+        super::usage::Usage::default()
     }
 }
 
@@ -335,6 +399,7 @@ fn handle(state: &mut State, command: Command, fds: Vec<OwnedFd>) -> io::Result<
                 Ok(pid) => {
                     let raw = pid.as_raw_nonzero().get() as u32;
                     state.root = Some(Root { pid, reaped: false });
+                    state.next_sample = Instant::now() + state.sample.unwrap_or_default();
                     reply(
                         &state.socket,
                         &Reply::Started {

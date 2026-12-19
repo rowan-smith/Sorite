@@ -36,6 +36,8 @@ pub enum Command {
         /// Sorite started the supervisor in a systemd scope of its own
         /// (Linux): set up and verify the tree's cgroups there.
         scope: bool,
+        /// Report the tree's usage this often (milliseconds; 0: never).
+        sample_ms: u32,
     },
     /// Start the tree's root. Carries three descriptors: the root's
     /// stdin, stdout and stderr (each a pipe end, or `/dev/null`).
@@ -96,6 +98,15 @@ pub enum Reply {
     Cleaned {
         residual: Vec<(u32, u64)>,
     },
+    /// The tree's usage at one sample (`None`: unavailable here): resident
+    /// memory in bytes, live processes, and CPU time in microseconds
+    /// including processes that already exited, where the system counts
+    /// them.
+    Usage {
+        memory_bytes: Option<u64>,
+        processes: Option<u64>,
+        cpu_usec: Option<u64>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,6 +134,15 @@ impl Writer {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
     fn opt_i32(&mut self, v: Option<i32>) {
+        match v {
+            Some(v) => {
+                self.0.push(1);
+                self.0.extend_from_slice(&v.to_le_bytes());
+            }
+            None => self.0.push(0),
+        }
+    }
+    fn opt_u64(&mut self, v: Option<u64>) {
         match v {
             Some(v) => {
                 self.0.push(1);
@@ -195,6 +215,13 @@ impl<'a> Reader<'a> {
             _ => Err(DecodeError("bad option")),
         }
     }
+    fn opt_u64(&mut self) -> Result<Option<u64>, DecodeError> {
+        match self.u8()? {
+            0 => Ok(None),
+            1 => Ok(Some(self.u64()?)),
+            _ => Err(DecodeError("bad option")),
+        }
+    }
     fn bytes(&mut self) -> Result<Vec<u8>, DecodeError> {
         let n = self.u32()? as usize;
         Ok(self.take(n)?.to_vec())
@@ -241,6 +268,7 @@ impl Command {
                 processes,
                 cpu_millicores,
                 scope,
+                sample_ms,
             } => {
                 let mut w = Writer::new(1);
                 w.u32(*version);
@@ -252,6 +280,7 @@ impl Command {
                 w.u64(*processes);
                 w.u64(*cpu_millicores);
                 w.0.push(u8::from(*scope));
+                w.u32(*sample_ms);
                 w
             }
             Command::Start {
@@ -313,6 +342,7 @@ impl Command {
                     1 => true,
                     _ => return Err(DecodeError("bad flag")),
                 },
+                sample_ms: r.u32()?,
             },
             2 => {
                 let program = r.bytes()?;
@@ -407,6 +437,17 @@ impl Reply {
                 }
                 w
             }
+            Reply::Usage {
+                memory_bytes,
+                processes,
+                cpu_usec,
+            } => {
+                let mut w = Writer::new(108);
+                w.opt_u64(*memory_bytes);
+                w.opt_u64(*processes);
+                w.opt_u64(*cpu_usec);
+                w
+            }
         };
         w.finish()
     }
@@ -448,6 +489,11 @@ impl Reply {
                     .collect::<Result<_, DecodeError>>()?;
                 Reply::Cleaned { residual }
             }
+            108 => Reply::Usage {
+                memory_bytes: r.opt_u64()?,
+                processes: r.opt_u64()?,
+                cpu_usec: r.opt_u64()?,
+            },
             _ => return Err(DecodeError("unknown reply")),
         };
         r.end()?;
@@ -493,6 +539,7 @@ mod tests {
             processes: 64,
             cpu_millicores: 2000,
             scope: true,
+            sample_ms: 1000,
         });
         round_command(Command::Start {
             program: b"/bin/x".to_vec(),
@@ -535,6 +582,11 @@ mod tests {
         });
         round_reply(Reply::Cleaned {
             residual: vec![(1, 2), (3, 4)],
+        });
+        round_reply(Reply::Usage {
+            memory_bytes: Some(1 << 30),
+            processes: None,
+            cpu_usec: Some(5),
         });
     }
 

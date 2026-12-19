@@ -246,6 +246,10 @@ pub enum ExitReason {
     Killed,
     /// Killed because [`ProcessSpec::deadline`] passed.
     DeadlineExceeded,
+    /// An agent-held tree stopped because its holder went over the agent
+    /// process budget (ADR 0102 section 5); the report's status says which
+    /// limit.
+    LimitExceeded,
 }
 
 #[derive(Debug, Clone)]
@@ -733,7 +737,13 @@ impl Supervisor {
             .map_err(|m| fail(std::io::Error::other(m)))?;
         let tree_id = contained::tree_id();
         let started_at = Instant::now();
-        let launch = contained::launch(&tree_id, 1, &reservation.budget.limits).map_err(fail)?;
+        let launch = contained::launch(
+            &tree_id,
+            1,
+            &reservation.budget.limits,
+            pool.sample_interval(),
+        )
+        .map_err(fail)?;
         let request = contained::StartRequest {
             program: spec.program.clone(),
             args: spec.args.clone(),
@@ -886,12 +896,15 @@ impl Supervisor {
             spawn_thread("proc-monitor", move || {
                 #[allow(unused_mut)]
                 let mut status = platform::wait_then_reap(&mut child, &shared);
+                #[allow(unused_mut)]
+                let mut limit: Option<String> = None;
                 // A contained tree reports its root's exit, not the
                 // supervisor's.
                 #[cfg(unix)]
                 if let Some(control) = &shared.control {
                     use std::os::unix::process::ExitStatusExt;
                     control.wait_settled(Duration::from_secs(2));
+                    limit = control.limit_exceeded();
                     status = control
                         .root_status()
                         .and_then(|(code, signal)| contained::raw_status(code, signal))
@@ -929,7 +942,11 @@ impl Supervisor {
                 lock(&registry).live.remove(&id);
                 {
                     let mut state = lock(&shared.state);
-                    let reason = state.kill_reason.unwrap_or(ExitReason::Exited);
+                    let reason = if limit.is_some() {
+                        ExitReason::LimitExceeded
+                    } else {
+                        state.kill_reason.unwrap_or(ExitReason::Exited)
+                    };
                     let success = status.as_ref().is_some_and(|s| s.success());
                     let described = status
                         .as_ref()
@@ -947,8 +964,10 @@ impl Supervisor {
                         reason,
                         code: status.as_ref().and_then(|s| s.code()),
                         success: status.as_ref().is_some_and(|s| s.success()),
-                        status: status
-                            .map_or_else(|| "unknown status".into(), |s| platform::describe(&s)),
+                        status: match &limit {
+                            Some(why) => format!("{why}; {described}"),
+                            None => described.clone(),
+                        },
                         stdout,
                         stdout_truncated,
                         stderr_tail,

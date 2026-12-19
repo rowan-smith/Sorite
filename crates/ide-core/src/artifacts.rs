@@ -1289,6 +1289,9 @@ impl ToolRun<'_> {
         match report.reason {
             ide_process::ExitReason::DeadlineExceeded => return Err(ArtifactError::TimedOut),
             ide_process::ExitReason::Killed => return Err(ArtifactError::Cancelled),
+            ide_process::ExitReason::LimitExceeded => {
+                return Err(ArtifactError::Limit(report.status.clone()));
+            }
             ide_process::ExitReason::Exited => {}
         }
         if !report.success {

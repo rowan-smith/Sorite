@@ -455,6 +455,69 @@ pub struct AiSettings {
     /// `[ai.budgets]`: limits the host enforces on every request.
     #[serde(default, skip_serializing_if = "AiBudgetSettings::is_default")]
     pub budgets: AiBudgetSettings,
+    /// `[ai.agent]`: agent sessions' processes.
+    #[serde(default, skip_serializing_if = "AiAgentSettings::is_default")]
+    pub agent: AiAgentSettings,
+}
+
+/// `[ai.agent]`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct AiAgentSettings {
+    /// `[ai.agent.limits]`: the agent process budget (ADR 0102 section 5).
+    #[serde(skip_serializing_if = "AiAgentLimits::is_default")]
+    pub limits: AiAgentLimits,
+}
+
+impl AiAgentSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// `[ai.agent.limits]`: one budget for every process tree all agent
+/// sessions hold together. Unset values keep the provisional defaults
+/// (4 GiB, 64 processes, 2 cores, 30 minutes of CPU time, each also
+/// capped by a share of the machine); a value tightens or loosens a
+/// limit within hard maxima and never removes it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct AiAgentLimits {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_mib: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub processes: Option<u64>,
+    /// Cores of CPU rate (kernel-enforced where available; affinity is
+    /// not a quota). Fractions allowed, down to 0.1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_cores: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_minutes: Option<u64>,
+    /// How often usage is sampled for the monitored limits, in
+    /// milliseconds (100 to 60000; default 1000). Detection is best effort
+    /// at this interval.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sample_ms: Option<u64>,
+}
+
+impl AiAgentLimits {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// As the process budget's configured values.
+    pub fn configured(&self) -> ide_process::budget::Configured {
+        ide_process::budget::Configured {
+            memory_bytes: self.memory_mib.map(|m| m.saturating_mul(1 << 20)),
+            processes: self.processes,
+            cpu_millicores: self
+                .cpu_cores
+                .filter(|c| c.is_finite() && *c > 0.0)
+                .map(|c| (c * 1000.0).min(u64::MAX as f64) as u64),
+            cpu_seconds: self.cpu_minutes.map(|m| m.saturating_mul(60)),
+            sample_ms: self.sample_ms,
+        }
+    }
 }
 
 /// `[ai.budgets]`: what AI may use. The host enforces each limit before
@@ -667,6 +730,7 @@ impl AiSettings {
             exclude: Vec::new(),
             include_ignored: Vec::new(),
             budgets: AiBudgetSettings::default(),
+            agent: AiAgentSettings::default(),
         }
     }
 
@@ -1334,6 +1398,34 @@ pub(crate) fn write_config_file(path: &Path, text: &str) -> Result<(), ConfigErr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_limits_load_and_map_to_the_process_budget() {
+        let text = "[ai]\nenabled = true\n[ai.agent.limits]\nmemory_mib = 512\nprocesses = 8\ncpu_cores = 0.5\ncpu_minutes = 2\nsample_ms = 250\n";
+        let ai: AiSettings = toml::from_str::<toml::Table>(text)
+            .unwrap()
+            .get("ai")
+            .cloned()
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let c = ai.agent.limits.configured();
+        assert_eq!(c.memory_bytes, Some(512 << 20));
+        assert_eq!(c.processes, Some(8));
+        assert_eq!(c.cpu_millicores, Some(500));
+        assert_eq!(c.cpu_seconds, Some(120));
+        assert_eq!(c.sample_ms, Some(250));
+        // Unset keeps the defaults; nonsense rates are ignored, not zero.
+        let none = AiAgentLimits {
+            cpu_cores: Some(f64::NAN),
+            ..AiAgentLimits::default()
+        };
+        assert_eq!(
+            none.configured(),
+            ide_process::budget::Configured::default()
+        );
+        assert!(toml::from_str::<AiAgentLimits>("unknown = 1").is_err());
+    }
 
     #[test]
     fn layouts_keep_contributed_view_ids() {

@@ -69,6 +69,25 @@
             "agent_cost": {"type": "number", "minimum": 0, "maximum": 1000, "default": 1.0, "description": "Most an agent run may cost, in the currency of the configured prices (applies only when prices are configured)."},
             "session_tokens": {"type": "integer", "minimum": 0, "maximum": 100000000, "default": 0, "description": "Most tokens over the whole session, across every request (actual where the provider reports usage, otherwise estimated). 0 means no limit."}
           }
+        },
+        "agent": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Agent sessions' processes (`[ai.agent]`).",
+          "properties": {
+            "limits": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "One budget for every process tree all agent sessions hold together (`[ai.agent.limits]`). Unset values keep the defaults, each also capped by a share of the machine (memory a quarter of physical memory, cores half the processors). A value tightens or loosens a limit within hard maxima; it never removes one.",
+              "properties": {
+                "memory_mib": {"type": "integer", "minimum": 1, "default": 4096, "description": "Resident memory in MiB (at most half of physical memory)."},
+                "processes": {"type": "integer", "minimum": 1, "maximum": 512, "default": 64, "description": "Live processes."},
+                "cpu_cores": {"type": "number", "minimum": 0.1, "default": 2, "description": "CPU rate in cores, enforced by the kernel where available (Linux cgroups); otherwise unavailable and reported so."},
+                "cpu_minutes": {"type": "integer", "minimum": 1, "maximum": 480, "default": 30, "description": "CPU time in minutes, including processes that already exited where the system counts them."},
+                "sample_ms": {"type": "integer", "minimum": 100, "maximum": 60000, "default": 1000, "description": "How often usage is sampled for the monitored limits. Detection is best effort at this interval: usage between two samples is not seen."}
+              }
+            }
+          }
         }
       }
     },

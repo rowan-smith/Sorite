@@ -56,6 +56,18 @@ flowchart LR
 | The supervisor dies or stops answering | Sorite notices its exit, or a missing acknowledgement within 2 s, kills it and ends the tree's handle; the tree may be left (reported) |
 | Takeover | `ProcessHandle::hand_over_to_person` moves the supervisor to the next generation in one step: older stop requests, even ones already sent, are refused; it restores the soft core-dump limit and from then on leaves the tree running when Sorite goes away, like the person's other trees |
 
+### Budget and limits
+
+Every agent-held tree of a workbench draws on one budget (`ide_process::budget::Pool`, `[ai.agent.limits]`). A launch reserves its holder's share under one lock before anything starts, so concurrent launches cannot together go over it; a second agent session is refused while one holds the budget (one live agent debug session, D9). The share returns when the tree's cleanup is confirmed, or at takeover.
+
+| Tier | Where | What it means |
+|---|---|---|
+| Kernel | Linux with a systemd user session: a scope per tree, `supervisor` and `workload` child cgroups | Memory, processes and CPU rate are enforced by the kernel on `workload`, read back after they are set; `cgroup.kill` on `workload` never reaches the supervisor. A recreated cgroup (different inode) is never killed |
+| Monitored | Everywhere else, and on top of the kernel tier | The supervisor samples the tree's memory, process count and CPU time (`sample_ms`, 1 s by default) and Sorite adds up every tree of the holder. Over the share, every tree of the holder stops with `ExitReason::LimitExceeded` and the limit named. Best effort at the sampling interval: usage between two samples is not seen |
+| Unavailable | A limit the system cannot measure or enforce (CPU rate without cgroups) | Reported in the tree's containment notes, never claimed |
+
+CPU time counts processes that already exited where the system counts them (cgroup `usage_usec`; else the supervisor's reaped children through `cutime`), and stays counted for the holder until its last tree ends. This is containment for agent sessions, not a sandbox.
+
 Nothing of this exists until the first agent-held tree starts: no thread, no process. Windows uses job objects and, once E-02 is approved, a suspended start for every supervised spawn.
 
 ## Platforms
