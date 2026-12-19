@@ -154,3 +154,4 @@ analysis
 # Subsystem: the logical project model, active-context choices and project-layer
 # settings (P4-007, ADR 0103).
 project_model
+workspace_session

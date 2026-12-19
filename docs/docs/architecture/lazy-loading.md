@@ -33,6 +33,9 @@ A service is shared by every compatible document while it runs; "idle" means it 
 8. Stopping (idle eviction, trust revocation, workspace switch, profile) sends `shutdown`/`exit`, then kills the server's whole process tree after the shutdown timeout. A stopped or untrusted service is never restarted automatically; a workspace switch does not wait for old servers.
 8. Text buffers belong to the core. Stopping, crashing or restarting a service never touches unsaved text; on restart, open documents are re-sent with their current contents.
 
+9. **Restart on next use.** After an idle unload or a crash restart, reopening a document starts the service again. A request made while it starts is held (at most 32 across services) and sent once the server is initialised and the document is open on it; it is completed with an error, exactly once, if that start fails, is stopped or is cancelled. No action from the person is needed (`a_request_after_an_idle_unload_restarts_the_server_and_is_answered`).
+10. **Restored sessions.** A restored session opens only the shown tab of each group; hidden tabs start nothing until shown ([session restore](./lifecycle.md#session-restore)). Twenty restored tabs open one document.
+
 These policies come from the active [profile](./profiles.md). Tests in `crates/ide-languages/tests/lsp_lifecycle.rs` cover sharing, grace-period reuse, eviction, the hard limit, missing servers, crash restarts, restart limits, and that stop and shutdown leave no descendant processes.
 
 ## Syntax analysis limits

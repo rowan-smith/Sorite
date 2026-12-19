@@ -165,6 +165,12 @@ impl ConfigPaths {
         self.dir.join("run-secrets.toml")
     }
 
+    /// Workspace sessions (open editors, project choices), one file per
+    /// set of roots (P4-010).
+    pub fn sessions(&self) -> PathBuf {
+        self.dir.join("sessions")
+    }
+
     pub fn workbench_state(&self) -> PathBuf {
         self.dir.join("workbench.toml")
     }

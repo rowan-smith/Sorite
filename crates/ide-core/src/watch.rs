@@ -700,7 +700,7 @@ impl Ide {
     /// Every registered provider's manifest files
     /// ([`ide_languages::provider::LanguageProvider::manifest_files`]),
     /// whether or not its language is active yet.
-    fn manifest_markers(&self) -> Vec<RootMarker> {
+    pub(crate) fn manifest_markers(&self) -> Vec<RootMarker> {
         let mut markers: Vec<RootMarker> = OTHER_MANIFESTS.to_vec();
         for provider in self.providers.iter() {
             markers.extend_from_slice(provider.manifest_files());

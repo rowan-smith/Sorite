@@ -1498,6 +1498,7 @@ impl SoriteApp {
                 ))
             }
             TabKey::Contributed(tab) => self.contributed_tab_info(tab),
+            TabKey::Restored(key) => self.restored_tab_info(key),
         }
     }
 
@@ -1536,6 +1537,7 @@ impl SoriteApp {
             TabAction::Close(group, TabKey::Contributed(tab)) => {
                 self.close_contributed_tab(group, tab, false);
             }
+            TabAction::Close(group, TabKey::Restored(key)) => self.close_restored_tab(group, key),
             TabAction::Pin(group, doc, pinned) => self.shell.groups.pin(group, &doc, pinned),
             TabAction::CompareWithSaved(doc) => self.open_compare(doc),
             TabAction::Command(id, group, key) if !self.is_extension_command(&id) => {

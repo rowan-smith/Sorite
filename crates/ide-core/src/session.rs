@@ -132,6 +132,8 @@ pub mod project_model;
 pub mod project_templates;
 #[path = "recent_projects.rs"]
 pub mod recent_projects;
+#[path = "workspace_session.rs"]
+pub mod workspace_session;
 
 #[path = "supporting.rs"]
 pub(crate) mod supporting;
@@ -619,6 +621,7 @@ pub struct Ide {
     /// first used, closed (files kept) when AI is turned off.
     pub(crate) conversations: Option<crate::conversation_store::ConversationStore>,
     pub(crate) project_model: crate::project_model::ProjectModelState,
+    pub(crate) workspace_session: crate::workspace_session::WorkspaceSession,
     /// Subject ids handed out for context actions (AW-003): a bounded table.
     pub(crate) subjects: crate::subjects::Subjects,
     pub(crate) breakpoints: crate::breakpoints::BreakpointStore,
@@ -889,6 +892,7 @@ impl Ide {
             ai_workbench: crate::ai_workbench::AiWorkbench::default(),
             conversations: None,
             project_model: crate::project_model::ProjectModelState::default(),
+            workspace_session: crate::workspace_session::WorkspaceSession::default(),
             subjects: crate::subjects::Subjects::default(),
             breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
             appearance: crate::appearance::Appearance::new(
@@ -4823,6 +4827,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) agent_sessions: Option<&'a mut crate::agent_sessions::AgentSessions>,
     pub(crate) conversations: Option<&'a mut crate::conversation_store::ConversationStore>,
     pub(crate) project_model: &'a mut crate::project_model::ProjectModelState,
+    pub(crate) workspace_session: &'a mut crate::workspace_session::WorkspaceSession,
 }
 
 impl Ide {
@@ -4872,6 +4877,7 @@ impl Ide {
             agent_sessions: self.agent_sessions.as_mut(),
             conversations: self.conversations.as_mut(),
             project_model: &mut self.project_model,
+            workspace_session: &mut self.workspace_session,
         }
     }
 
@@ -4912,8 +4918,9 @@ impl Ide {
             agent_sessions,
             conversations,
             project_model,
+            workspace_session,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 26] = [
+        let all: [&mut dyn Subsystem; 27] = [
             tasks,
             terminals,
             vcs,
@@ -4940,6 +4947,7 @@ impl Ide {
             indexing,
             credentials,
             project_model,
+            workspace_session,
         ];
         for subsystem in all {
             step(subsystem, &mut cx);

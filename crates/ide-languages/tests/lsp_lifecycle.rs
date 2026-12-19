@@ -257,6 +257,58 @@ fn idle_services_are_released_after_grace_and_reused_within_it() {
     assert_eq!(manager.spawn_count(), 2);
 }
 
+/// P4-010: after an idle unload, the next request needs no action from the
+/// person: reopening the document starts the server again, and a request
+/// made while it starts is answered once it is ready.
+#[test]
+fn a_request_after_an_idle_unload_restarts_the_server_and_is_answered() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let config = fake_server(&[]);
+    let mut manager = LanguageServiceManager::new(policy(100), || {});
+    let doc = Document::from_text("fn target() {}\nfn main() { target(); }\n");
+    let u = uri(root, "main.rs");
+    let docs = [(u.clone(), &doc)];
+    manager
+        .open_document(&key(root), &config, u.clone(), "rust", 0, || doc.text())
+        .unwrap();
+    wait_for(&mut manager, &docs, |e| {
+        matches!(e, ManagerEvent::Ready { .. }).then_some(())
+    });
+    let first = manager.pids();
+    manager.close_document(&key(root), &u);
+    wait_for(&mut manager, &docs, |e| match e {
+        ManagerEvent::StateChanged {
+            state: ServiceState::Stopped,
+            ..
+        } => Some(()),
+        _ => None,
+    });
+    manager.poll(Instant::now());
+    assert!(manager.pids().is_empty(), "unloaded after the idle grace");
+
+    // Next use: open and ask at once, while the server is starting.
+    manager
+        .open_document(&key(root), &config, u.clone(), "rust", 0, || doc.text())
+        .unwrap();
+    let at = Utf16Position {
+        line: 1,
+        character: 13,
+    };
+    definition(&mut manager, &key(root), &u, at, 99).unwrap();
+    let found = wait_for(&mut manager, &docs, |e| match e {
+        ManagerEvent::Semantic {
+            tag: 99, result, ..
+        } => Some(locations(result)),
+        _ => None,
+    })
+    .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].range.start.line, 0);
+    assert_eq!(manager.spawn_count(), 2);
+    assert_ne!(manager.pids(), first);
+}
+
 #[test]
 fn missing_server_is_reported_once_and_not_retried() {
     let dir = tempfile::tempdir().unwrap();

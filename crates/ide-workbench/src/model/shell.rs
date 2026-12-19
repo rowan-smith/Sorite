@@ -380,6 +380,10 @@ pub enum TabKey {
     Documentation(u64),
     /// A tab of a type the presentation registry lists (AW-002, ADR 0080).
     Contributed(ContributedTab),
+    /// A file tab restored with the session and not opened yet (P4-010):
+    /// the key into [`Shell::restored`]. It becomes a document when it is
+    /// first shown.
+    Restored(u64),
 }
 
 impl TabKey {
@@ -391,7 +395,8 @@ impl TabKey {
             | Self::History(_)
             | Self::Preview(_)
             | Self::Documentation(_)
-            | Self::Contributed(_) => None,
+            | Self::Contributed(_)
+            | Self::Restored(_) => None,
         }
     }
 
@@ -403,7 +408,8 @@ impl TabKey {
             | Self::History(_)
             | Self::Preview(_)
             | Self::Documentation(_)
-            | Self::Contributed(_) => None,
+            | Self::Contributed(_)
+            | Self::Restored(_) => None,
         }
     }
 
@@ -415,7 +421,8 @@ impl TabKey {
             | Self::History(_)
             | Self::Preview(_)
             | Self::Documentation(_)
-            | Self::Contributed(_) => None,
+            | Self::Contributed(_)
+            | Self::Restored(_) => None,
         }
     }
 }
@@ -461,6 +468,8 @@ pub struct Shell {
     /// Layout changes not yet written (sizes while dragging a splitter
     /// are written when the drag ends).
     pub layout_dirty: bool,
+    /// File tabs restored with the session and not opened yet (P4-010).
+    pub restored: super::session::RestoredFiles,
 }
 
 impl Shell {
@@ -473,6 +482,7 @@ impl Shell {
             views: ViewSet::default(),
             palette: None,
             layout_dirty: false,
+            restored: Default::default(),
         }
     }
 

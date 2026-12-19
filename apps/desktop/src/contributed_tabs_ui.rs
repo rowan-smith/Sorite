@@ -138,6 +138,8 @@ impl SoriteApp {
     pub(super) fn contributed_pane(&mut self, ui: &mut egui::Ui, tab: ContributedTab, pane: usize) {
         let c = style::colors(ui.ctx());
         let t = style::tokens(ui.ctx());
+        // A restored tab wakes up the first time it is shown.
+        self.contributed_tabs.show(&mut self.ide, tab);
         if let Some(place) = self.contributed_tabs.placeholder(&self.ide, tab) {
             ui.add_space(t.spacing.l);
             ui.vertical_centered(|ui| {

@@ -3575,6 +3575,9 @@ mod shell;
 #[path = "startup_tests.rs"]
 mod startup;
 
+#[path = "session_tests.rs"]
+mod session;
+
 #[path = "components_tests.rs"]
 mod components;
 
@@ -3641,6 +3644,7 @@ fn views_reach_files_only_through_the_core() {
         "docs_screenshots.rs",
         "shell_tests.rs",
         "startup_tests.rs",
+        "session_tests.rs",
         "explorer_tests.rs",
         "components_tests.rs",
         "preview_tests.rs",

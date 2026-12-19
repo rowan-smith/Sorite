@@ -293,6 +293,7 @@ const SUBSYSTEMS: &[(&str, &[&str])] = &[
         "project_model",
         &["project_model.rs", "project_model/evaluation.rs"],
     ),
+    ("workspace_session", &["workspace_session.rs"]),
     ("project_templates", &["project_templates.rs"]),
     ("proposals", &["proposals.rs"]),
     ("recent_projects", &["recent_projects.rs"]),

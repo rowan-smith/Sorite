@@ -420,6 +420,24 @@ pub struct LanguageServiceManager {
     next_generation: u64,
     spawn_count: u64,
     supervisor: Supervisor,
+    /// Semantic requests made while their server was starting (for
+    /// example the first request after an idle unload), sent once it is
+    /// running and the document is open on it. Bounded; each completes
+    /// exactly once.
+    queued: Vec<QueuedRequest>,
+}
+
+/// The most requests held for starting servers, across all services.
+pub const MAX_QUEUED_REQUESTS: usize = 32;
+
+#[derive(Debug)]
+struct QueuedRequest {
+    key: ServiceKey,
+    generation: u64,
+    uri: String,
+    op: SemanticOp,
+    params: Value,
+    tag: u64,
 }
 
 impl std::fmt::Debug for LanguageServiceManager {
@@ -442,6 +460,7 @@ impl LanguageServiceManager {
             poll_cursor: 0,
             backlog: false,
             outbox: Vec::new(),
+            queued: Vec::new(),
             waker: Arc::new(waker),
             next_generation: 0,
             spawn_count: 0,
@@ -595,7 +614,80 @@ impl LanguageServiceManager {
         )?;
         document.version = version;
         document.opened_on_server = true;
+        self.dispatch_queued();
         Ok(())
+    }
+
+    /// Send, keep or end each queued request: sent once its server runs
+    /// and the document is open on it (or not tracked), kept while the
+    /// server starts, and completed with an error once that generation is
+    /// gone or the server does not support the request.
+    fn dispatch_queued(&mut self) {
+        if self.queued.is_empty() {
+            return;
+        }
+        let queued = std::mem::take(&mut self.queued);
+        for q in queued {
+            let Some(service) = self
+                .services
+                .get_mut(&q.key)
+                .filter(|s| s.generation == q.generation && s.client.is_some())
+            else {
+                self.outbox.push(ManagerEvent::Semantic {
+                    tag: q.tag,
+                    op: q.op,
+                    generation: q.generation,
+                    result: Err("the language server stopped before answering".into()),
+                });
+                continue;
+            };
+            match service.state {
+                ServiceState::Starting => self.queued.push(q),
+                ServiceState::Running => {
+                    let open = service
+                        .documents
+                        .get(&q.uri)
+                        .is_none_or(|d| d.opened_on_server);
+                    if !open {
+                        self.queued.push(q);
+                        continue;
+                    }
+                    let supported = service
+                        .capabilities
+                        .as_ref()
+                        .is_some_and(|caps| q.op.supported_by(caps));
+                    let sent = if supported {
+                        let client = service.client.as_mut().expect("checked above");
+                        client
+                            .request(
+                                q.op.method(),
+                                q.params,
+                                PendingKind::Semantic {
+                                    tag: q.tag,
+                                    op: q.op,
+                                },
+                            )
+                            .map_err(|e| e.to_string())
+                    } else {
+                        Err(ServiceError::Unsupported(q.op.label()).to_string())
+                    };
+                    if let Err(message) = sent {
+                        self.outbox.push(ManagerEvent::Semantic {
+                            tag: q.tag,
+                            op: q.op,
+                            generation: q.generation,
+                            result: Err(message),
+                        });
+                    }
+                }
+                _ => self.outbox.push(ManagerEvent::Semantic {
+                    tag: q.tag,
+                    op: q.op,
+                    generation: q.generation,
+                    result: Err("the language server stopped before answering".into()),
+                }),
+            }
+        }
     }
 
     /// Forward edits. Uses incremental sync when the server supports it;
@@ -703,6 +795,20 @@ impl LanguageServiceManager {
     /// answer is dropped. The request completes with "cancelled" in the
     /// next poll. Does nothing if it already completed.
     pub fn cancel(&mut self, key: &ServiceKey, tag: u64) {
+        if let Some(at) = self
+            .queued
+            .iter()
+            .position(|q| q.tag == tag && &q.key == key)
+        {
+            let q = self.queued.remove(at);
+            self.outbox.push(ManagerEvent::Semantic {
+                tag,
+                op: q.op,
+                generation: q.generation,
+                result: Err("cancelled".into()),
+            });
+            return;
+        }
         let Some(service) = self.services.get(key) else {
             return;
         };
@@ -763,10 +869,26 @@ impl LanguageServiceManager {
         tag: u64,
     ) -> Result<u64, ServiceError> {
         let service = self.services.get_mut(key).ok_or(ServiceError::NotReady)?;
+        let op = request.op();
+        if service.state == ServiceState::Starting && service.client.is_some() {
+            // Held until the server is ready: the next use after an idle
+            // unload or a restart needs no action from the person.
+            if self.queued.len() >= MAX_QUEUED_REQUESTS {
+                return Err(ServiceError::NotReady);
+            }
+            self.queued.push(QueuedRequest {
+                key: key.clone(),
+                generation: service.generation,
+                uri: uri.as_str().to_owned(),
+                op,
+                params: request.params(uri),
+                tag,
+            });
+            return Ok(service.generation);
+        }
         if service.state != ServiceState::Running {
             return Err(ServiceError::NotReady);
         }
-        let op = request.op();
         if !service
             .capabilities
             .as_ref()
@@ -1030,6 +1152,9 @@ impl LanguageServiceManager {
         // Timers and control (timeouts, stop deadlines, restarts) run even
         // when a service is flooding.
         self.tick(now, &mut events);
+        // Queued requests whose server became ready, or went away, this poll.
+        self.dispatch_queued();
+        events.append(&mut self.outbox);
         events
     }
 
@@ -1107,6 +1232,14 @@ impl LanguageServiceManager {
         // then kill whatever is left of every tree and wait (bounded) for
         // the supervisor to reap it.
         let grace_end = Instant::now() + Duration::from_millis(200).min(timeout);
+        for q in std::mem::take(&mut self.queued) {
+            self.outbox.push(ManagerEvent::Semantic {
+                tag: q.tag,
+                op: q.op,
+                generation: q.generation,
+                result: Err("shutting down".into()),
+            });
+        }
         let outbox = &mut self.outbox;
         let clients: Vec<LspClient> = self
             .services

@@ -962,3 +962,82 @@ All on the development VM, 2026-12-19. Not run locally: Maven evaluation against
 - JS/TS evaluation reads `tsconfig` files only; conditional exports and bundler configuration are not evaluated.
 - Gradle and CMake evaluation are slow and version-sensitive; evaluated with Gradle 8.14.3 and CMake 3.28.3 (the File API needs 3.14+; `--preset` with `-B` needs 3.21+).
 - Real-tool evidence so far from the Linux x86_64 development VM; the real-toolchains CI job runs the new tests at the checkpoint.
+
+## P4-010: Workspace lifecycle: session restore, metadata reload and service unloading {#p4-010}
+
+**Result:** done. A folder comes back the way it was left: editor groups, tabs, cursors and project choices are restored, only the shown tab of each group is opened, contributed tabs come back as inert placeholders, and manifests changed while the folder was closed are named in a notice. After an idle unload, the next request starts the language service again and is answered without any action. Architecture: [session restore](../architecture/lifecycle.md#session-restore) and [restart on next use](../architecture/lazy-loading.md#language-services).
+
+**Changed files:**
+- `crates/ide-core/src/workspace_session.rs` (new subsystem `WorkspaceSession`: per-root-set session file, bounded format, writer thread with a one-slot mailbox, manifest stamps; `Ide::restore_session`, `store_session`, `flush_session`, `session_write_status`, `restores_editor_session`; 2 tests), `session.rs` (field, parts, lifecycle list), `lib.rs`, `config.rs` (`ConfigPaths::sessions`), `watch.rs` (`manifest_markers` shared).
+- `crates/ide-core/tests/workspace_session.rs` (new: 4 session-level tests), `fixtures/ide-fields.txt`, `subsystems.rs`; `tools/ci/test-tiers.toml`.
+- `crates/ide-languages/src/lsp/manager.rs`: semantic requests made while a service starts are held (32 at most) and sent once it is initialised and the document is open; completed exactly once with an error on failure, stop, cancel or shutdown. `tests/lsp_lifecycle.rs`: 1 new test.
+- `crates/ide-workbench/src/model/session.rs` (new: restored file placeholders, capture and restore of the arrangement; 2 tests), `shell.rs` (`TabKey::Restored`), `contributed_tabs.rs` (`TabState::Restored`, `open_restored`, `show`, `trim_unavailable`: never-shown tabs stay inert, at most 16 unavailable placeholders), `mod.rs`.
+- `apps/desktop/src/session_ui.rs` (new: capture and save at most once a second, flush on folder switch and exit, restore with notices, open placeholders when shown), `session_tests.rs` (new: 3 tests), `app.rs`, `shell_ui.rs`, `contributed_tabs_ui.rs`, `ui_tests.rs`.
+- Docs: [lifecycle](../architecture/lifecycle.md#session-restore), [lazy loading](../architecture/lazy-loading.md), [limitations](./limitations.md), [Phase 4](./phase-4.md).
+
+**Decisions:**
+- **The core owns the file, the frontend owns the arrangement.** The workbench model captures groups and tabs into a plain `EditorSession`; the core validates, stamps and writes it. Both frontends can use the same API; only the native workbench calls it so far (no WebView change, per the frozen WebView rule).
+- **Placeholders, not documents.** A hidden restored tab holds a path and a cursor. Opening it is the ordinary open path when it is first shown, so language services, parsing and file reads follow the existing lazy rules unchanged.
+- **Project choices always, editors on request.** Project contexts and project settings are workspace state and are restored in every startup mode; editors only in `restoreSession`, which is the existing startup setting.
+- **Writes off the owner thread.** The owner thread hands a value to a one-slot mailbox; serialisation, stamping and the atomic replace run on a writer thread. Identical bytes are not rewritten. This keeps the AW-013 owner-thread persistence concern out of this path.
+- **Requests queue during a restart instead of failing.** Previously a request while a service was starting returned "not ready", which made the first use after an idle unload fail. Holding it is bounded and keeps the exactly-once completion rule.
+- **Unloading stays idle-grace based.** Services and evaluation processes already unload by policy (profile `idle_grace_seconds`; evaluations are one-shot processes); the resource monitor's Unload and Restart remain the visible lifecycle owner. Memory-pressure unloading is not added (see limits).
+
+### Measurements {#p4-010-measurements}
+
+Advisory, development VM (Linux x86_64, 4 vCPU, Rust 1.97.0, debug profile). `Ide::restore_session` with 22 tabs, two project choices and manifest stamps: **0.26-0.34 ms** (3 runs; `a_session_comes_back_lazily_with_its_project_choices -- --nocapture`). Native warm start with 40 restored tabs (20 files, 20 conversation tabs) in the test harness: **114-150 ms to the third frame**, with **1 document open**, 19 file placeholders, 16 conversation placeholders and **0 provider requests** (`twenty_restored_tabs_open_only_the_shown_ones -- --nocapture`). Virtual machine and test-harness figures, not hardware results.
+
+### Requirement trace {#p4-010-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Restore open documents, editor state, groups, project context and run configuration choice, lazily | `a_session_comes_back_lazily_with_its_project_choices`, `the_arrangement_is_saved_and_comes_back`, `restoring_creates_keys_only_and_capture_gives_the_session_back`; run configuration choice already persisted (`run_configs.rs` private state). Selections beyond the cursor and folds: not restored (limits) |
+| Warm start with twenty restored tabs loads only the visible ones, measured | `twenty_restored_tabs_open_only_the_shown_ones` (1 document open; a hidden tab opens with its cursor when shown); measurements above |
+| Restoration never starts a language service for a hidden editor | Placeholders do not open documents; same test asserts one open document |
+| 20 restored conversation tabs: no activation, no provider contact, no network (AW amendment) | Same test: 16 kept placeholders, no extension activation, 0 requests; `contributed_tabs.rs` keeps never-shown tabs inert on registry changes |
+| Restart with moved, deleted and externally changed files | `moved_deleted_and_changed_files_and_metadata_changed_while_closed`, `a_deleted_file_is_not_reopened_and_says_so` |
+| Metadata change while closed; refresh affected projects only | Same core test (changed manifest named); model rebuilt from disk at open, watcher refresh while running (P4-007, P4-009) |
+| Corrupt state falls back to an empty session with a notice | `a_damaged_session_file_gives_an_empty_session_with_a_notice` (damaged, oversized and newer versions) |
+| Idle unloading with transparent restart; unload and restart with requests in flight; next request succeeds without user action | `a_request_after_an_idle_unload_restarts_the_server_and_is_answered`, existing `idle_services_are_released_after_grace_and_reused_within_it`, `every_accepted_request_completes_exactly_once`, `crashed_server_restarts_while_documents_need_it` |
+| Reliable close: flush state, stop owned processes, release the index store | Session flushed at exit and folder switch (`on_exit`, `open_path`); subsystem `shutdown` joins the writer; owned processes and index store as before (`shutdown_all`, P4-004 coordinator stop) |
+| Unload decisions belong to the lifecycle owner and are visible in the resource monitor | Unchanged: language service manager decides; Phase 3 030 monitor shows and controls them |
+| Bounded work on the owner thread; bounds and overload | 256 KiB, 256 tabs, 8 groups, 512 stamps, 512-byte tokens, 16 unavailable placeholders, 32 queued requests; writer thread; save at most once a second |
+| Nothing runs while unused | The writer thread waits on a condition variable; no timer or poll |
+| Untrusted input bounded | Session file size, version and every list bounded; tabs outside the roots dropped (`bounds_drop_bad_tabs_and_fix_indexes`) |
+| No workspace code, no network | Restore reads one file under the config folder; nothing is executed |
+
+### Unified UI {#p4-010-unified-ui}
+
+Place: shell persistence (U4). Restored tabs use the shared tab strip and the existing contributed-tab placeholder; notices use the shared notification path. Tool-window sizes, visibility, selected views and the dock tab were already persisted with the layout (ADR 0040); this package adds editor groups, tabs and focus. No new view or command.
+
+### Validation {#p4-010-validation}
+
+| Check | Command | Result |
+|---|---|---|
+| Session-level | `cargo test -p ide-core --features testing --test workspace_session --test subsystems --test foundations --test semantics --test languages` | Pass: 4, 5, 1, 21, 8 |
+| Language services | `cargo test -p ide-languages` | Pass (lsp_lifecycle 25, including the new test) |
+| Desktop | `cargo test -p sorite-desktop --bin sorite` | 257 passed, 8 ignored |
+| Workspace build | `cargo check --workspace --all-targets --locked` | Pass |
+| Lints | `cargo fmt --all -- --check`; `cargo clippy -p ide-core --features testing --all-targets -- -D warnings`; `cargo clippy -p ide-languages -p ide-workbench -p sorite-desktop --all-targets -- -D warnings` | Pass |
+| Docs | `npm run build` in `docs/` | Pass |
+
+All on the development VM, 2026-12-19. Windows and macOS: CI runners at the checkpoint. The WebView workbench does not restore editor sessions (frozen).
+
+### Limits {#p4-010-limits}
+
+- Selections beyond the cursor, folds and the exact scroll position are not restored; the cursor is revealed instead of restoring the top line.
+- Evaluated project models are not persisted; the static model is rebuilt at open.
+- No memory-pressure unloading of language services; only idle grace and the resource monitor's manual Unload and Restart.
+- Only the native workbench restores editors.
+
+## P4-010 checkpoint: project model and workspace lifecycle {#p4-010-checkpoint}
+
+Owner review of P4-007 to P4-010 ([queue](./phase-4.md)). Decisions asked: accept [ADR 0103](../adr/0103-logical-project-model.md) (logical project model) and [ADR 0104](../adr/0104-project-model-evaluation-host.md) (project model evaluation), and approve P4-011 onwards.
+
+| Question | Answer and evidence |
+|---|---|
+| Evaluated-model security | Evaluation runs only on an explicit command in a trusted folder after a consent dialog naming the tools; each step is a supervised one-shot process (120 s, 16 MiB, 64 steps, 2 at once), offline where the tool allows, writing only to a private temporary folder. Restricted folders refuse, proven by sentinels per evaluator ([P4-008](#p4-008), [P4-009](#p4-009-trace)). Results go stale on input changes and fall back to static facts. |
+| Cross-platform project discovery | Static discovery for six ecosystems, real-tool evaluation tests for Cargo, .NET, Gradle, tsc, Python and CMake on Linux; Windows and macOS from the extended CI run below. Maven and Meson evaluation unit-tested only. |
+| Updated compatibility matrices | Language matrix data and generated page updated at [P4-009](#p4-009); `language_matrix.py --check` passes. |
+| Workspace lifecycle | [P4-010](#p4-010): lazy restore (one document for twenty tabs), inert contributed tabs, restart on next use. |
+| Extended CI | Pending: recorded when the run finishes. |

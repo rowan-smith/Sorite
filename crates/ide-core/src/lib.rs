@@ -79,7 +79,7 @@ pub use session::{
     project_requirements, project_templates, recent_projects, recovery, replica, resource_monitor,
     resources, roots, search, semantics, settings_catalogue, settings_transfer, symbols, tasks,
     templates, terminals, test_explorer, tool_discovery, toolchain_install, transaction, vcs,
-    watch,
+    watch, workspace_session,
 };
 
 pub use ide_ai as ai;

@@ -21,6 +21,10 @@ use ide_core::presentation::{
     MAX_TAB_INSTANCES, TabInfo, TabInfoData, TabInstances, TabTypeDescriptor, valid_tab_token,
 };
 
+/// Restored placeholders of unregistered tab types kept per window
+/// (ADR 0080 amendment, P4-010).
+pub const MAX_INERT_UNAVAILABLE: usize = 16;
+
 /// The window's number for a tab type id (interned; never reused while
 /// the window lives).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -36,6 +40,9 @@ pub struct ContributedTab {
 /// What a contributed tab is showing now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabState {
+    /// Restored with the session (P4-010) and not shown yet: inert. Nothing
+    /// is asked of its service until [`ContributedTabs::show`].
+    Restored,
     /// Waiting for the service's description (the type's title shows).
     Resolving,
     Ready,
@@ -48,6 +55,8 @@ pub enum TabState {
 #[derive(Debug, Clone)]
 struct Instance {
     token: String,
+    /// Shown at least once (a restored tab is not until it is drawn).
+    shown: bool,
     state: TabState,
     info: Option<TabInfo>,
     ticket: Option<CallTicket>,
@@ -169,12 +178,90 @@ impl ContributedTabs {
             tab,
             Instance {
                 token: token.to_owned(),
+                shown: true,
                 state,
                 info: None,
                 ticket: None,
             },
         );
         Ok(tab)
+    }
+
+    /// Restore instance `token` of type `id` from a saved session as an
+    /// inert placeholder: nothing is activated, loaded or asked until the
+    /// tab is first shown ([`ContributedTabs::show`]). At most
+    /// [`MAX_INERT_UNAVAILABLE`] restored tabs of types that are not
+    /// registered are kept; `None` for the rest.
+    pub fn open_restored(&mut self, id: &str, token: &str) -> Option<ContributedTab> {
+        if !valid_tab_token(token) {
+            return None;
+        }
+        let kind = self.intern(id);
+        if let Some((tab, _)) = self
+            .instances
+            .iter()
+            .find(|(t, i)| t.kind == kind && i.token == token)
+        {
+            return Some(*tab);
+        }
+        let open = self.instances.keys().filter(|t| t.kind == kind).count();
+        if open >= MAX_TAB_INSTANCES as usize {
+            return None;
+        }
+        let tab = ContributedTab {
+            kind,
+            instance: self.next,
+        };
+        self.next += 1;
+        self.instances.insert(
+            tab,
+            Instance {
+                token: token.to_owned(),
+                shown: false,
+                state: TabState::Restored,
+                info: None,
+                ticket: None,
+            },
+        );
+        Some(tab)
+    }
+
+    /// Drop restored tabs of types that are not registered beyond
+    /// [`MAX_INERT_UNAVAILABLE`] (their extension is off or gone). Returns
+    /// the tabs dropped, for the caller to take off the strips.
+    pub fn trim_unavailable(&mut self, ide: &Ide) -> Vec<ContributedTab> {
+        let mut kept = 0usize;
+        let mut dropped = Vec::new();
+        for (tab, instance) in &mut self.instances {
+            if instance.state != TabState::Restored {
+                continue;
+            }
+            let id = &self.types[tab.kind.0 as usize];
+            if ide.presentation().tab_type(id).is_none() {
+                kept += 1;
+                if kept > MAX_INERT_UNAVAILABLE {
+                    dropped.push(*tab);
+                } else {
+                    instance.state = TabState::Unavailable(unavailable(id));
+                }
+            }
+        }
+        for tab in &dropped {
+            self.instances.remove(tab);
+        }
+        dropped
+    }
+
+    /// `tab` is being shown: a restored one wakes up and is described.
+    pub fn show(&mut self, ide: &mut Ide, tab: ContributedTab) {
+        let Some(instance) = self.instances.get_mut(&tab) else {
+            return;
+        };
+        instance.shown = true;
+        if instance.state == TabState::Restored {
+            instance.state = TabState::Resolving;
+            self.resolve(ide);
+        }
     }
 
     /// Ask the services of the open tabs that wait for a description.
@@ -246,6 +333,10 @@ impl ContributedTabs {
             let id = &self.types[tab.kind.0 as usize];
             let registered = ide.presentation().tab_type(id).is_some();
             match (&instance.state, registered) {
+                // A restored tab nobody looked at stays inert.
+                (TabState::Unavailable(_), true) if !instance.shown => {
+                    instance.state = TabState::Restored;
+                }
                 (TabState::Unavailable(_), true) => instance.state = TabState::Resolving,
                 (_, false) => {
                     if let Some(ticket) = instance.ticket.take() {
@@ -304,7 +395,7 @@ impl ContributedTabs {
         let title = self.label(ide, tab)?.title;
         let reason = match &instance.state {
             TabState::Ready => return None,
-            TabState::Resolving => "Loading…".to_owned(),
+            TabState::Resolving | TabState::Restored => "Loading…".to_owned(),
             TabState::Unavailable(why) | TabState::Refused(why) => why.clone(),
         };
         Some(Placeholder { title, reason })

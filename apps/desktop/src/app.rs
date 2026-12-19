@@ -352,6 +352,8 @@ pub struct SoriteApp {
     pub(crate) contributed: ide_workbench::model::declarative::Panels,
     /// Contributed editor-area tabs (AW-002).
     pub(crate) contributed_tabs: ide_workbench::model::contributed_tabs::ContributedTabs,
+    /// Workspace session restore and saving (P4-010).
+    session: session_ui::SessionSync,
     /// View badges on the activity bars (AW-003).
     pub(crate) badges: ide_workbench::model::badges::Badges,
     /// Text of contributed status items (NF-022, NF-R20).
@@ -496,6 +498,7 @@ impl SoriteApp {
             previews: Default::default(),
             contributed: Default::default(),
             contributed_tabs: Default::default(),
+            session: Default::default(),
             badges: Default::default(),
             status_texts: Default::default(),
             merge_panes: Default::default(),
@@ -561,7 +564,11 @@ impl SoriteApp {
                     active,
                 } => {
                     app.startup_project(&path, |app| app.open_recent(&path, kind));
-                    app.startup_tabs(tabs, active);
+                    // The saved session restores lazily; tabs an earlier
+                    // version remembered open as before when there is none.
+                    if app.shell.groups.groups.iter().all(|g| g.tabs.is_empty()) {
+                        app.startup_tabs(tabs, active);
+                    }
                 }
             },
         }
@@ -604,6 +611,8 @@ impl SoriteApp {
         } else {
             (path.to_path_buf(), None)
         };
+        // The folder being left keeps its arrangement.
+        self.save_session(true);
         match self.ide.open_workspace(&folder) {
             Ok(()) => {
                 let root = self.ide.workspace().map(|w| w.root().to_path_buf());
@@ -615,7 +624,10 @@ impl SoriteApp {
                 self.shell.groups = Default::default();
                 self.shell.closed.clear();
                 self.views.clear();
+                self.shell.restored = Default::default();
                 self.explorer = explorer_for(&self.shell.layout().options);
+                let editors = self.ide.restores_editor_session();
+                self.restore_folder_session(editors);
                 if let Some(file) = file {
                     self.open_file(&file);
                 }
@@ -1661,6 +1673,11 @@ impl SoriteApp {
             }
             self.explorer = explorer_for(&self.shell.layout().options);
             self.history = Default::default();
+            // A workspace file's own session: project choices always, the
+            // editors when nothing is open yet.
+            let editors = self.ide.restores_editor_session()
+                && self.shell.groups.groups.iter().all(|g| g.tabs.is_empty());
+            self.restore_folder_session(editors);
         }
         self.poll_history();
         // New change marks: the editors of those documents ask again.
@@ -2527,6 +2544,11 @@ impl SoriteApp {
                 }
                 TabKey::Contributed(tab) => {
                     self.contributed_pane(&mut pane_ui, tab, pane);
+                    continue;
+                }
+                // Opened at the start of the next frame.
+                TabKey::Restored(_) => {
+                    pane_ui.ctx().request_repaint();
                     continue;
                 }
             };
@@ -4177,6 +4199,8 @@ impl eframe::App for SoriteApp {
             self.applied_theme = look;
         }
         self.process_events(&ctx);
+        self.open_shown_restored();
+        self.save_session(false);
         self.open_dropped(&ctx);
         self.handle_close_request(&ctx);
         self.handle_shortcuts(&ctx);
@@ -4215,6 +4239,9 @@ impl eframe::App for SoriteApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // The arrangement is written before the core shuts down (which
+        // waits for the session writer).
+        self.save_session(true);
         self.ide.shutdown();
         if self.restart {
             let workspace = self.ide.workspace().map(|w| w.root().to_path_buf());
@@ -4308,6 +4335,8 @@ mod menus_ui;
 mod profiler_ui;
 #[path = "resources_ui.rs"]
 mod resources_ui;
+#[path = "session_ui.rs"]
+mod session_ui;
 #[path = "settings_ui.rs"]
 mod settings_ui;
 #[path = "startup_ui.rs"]

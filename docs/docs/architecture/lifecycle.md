@@ -23,6 +23,16 @@ A workspace is identified by its canonical root path. Opening one:
 - sets the [trust state](./security.md) from the user's trust store and starts a new permission epoch, so work authorised for the previous folder is dropped;
 - refuses to replace the current workspace while documents have unsaved changes.
 
+### Session restore {#session-restore}
+
+Each folder (or set of roots) has its own session file, `config/sessions/<hash of the roots>.json`, written by the core's `workspace_session` subsystem (P4-010):
+
+- **What is kept:** editor groups and tabs (file path, cursor, top line), contributed tabs as *(type, restore token of at most 512 bytes)*, the active group and tab, the chosen [project contexts and project settings](./projects.md), and stamps of the project manifests. Run configuration choices are already kept with the workspace's private run state. Unsaved text is the business of [recovery](#unsaved-change-recovery); processes, terminals, tasks and debug sessions are never restored.
+- **Bounds:** 256 KiB per file, 256 tabs, 8 groups, 512 manifest stamps. A larger, damaged or newer file gives an empty session and a notice; the file is replaced at the next save.
+- **Writing:** the frontend hands the arrangement to the core at most once a second when it changes, and on every folder switch and at exit. A writer thread serialises, skips identical bytes and replaces the file atomically; the owner thread only swaps a one-slot mailbox. Shutdown and a roots change flush and wait.
+- **Restoring:** project choices are always restored; editors only when the startup mode is `restoreSession`. Only the shown tab of each group is opened. Hidden tabs are placeholders that hold a path and a cursor and are opened when first shown, so restoring never starts a language service for a hidden editor. Contributed tabs come back inert: nothing is activated, loaded or contacted until a tab is shown, and placeholders whose owner is missing say so (at most 16 are kept). Files that no longer exist are left out and named in a notice; files changed while closed open with their new contents.
+- **Metadata changed while closed:** manifests whose stamp differs from the saved one are named in a notice; the project model is rebuilt from disk at open, so only what changed differs. While running, the [watcher](./files-and-search.md#watching) refreshes affected projects only.
+
 ## Documents
 
 ```mermaid
