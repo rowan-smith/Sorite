@@ -16,6 +16,7 @@ pub(crate) fn sample(signals: &mut Signals) {
 }
 
 /// Pressure from available against total memory.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn pressure(available: u64, total: u64) -> Option<MemoryPressure> {
     if total == 0 {
         return None;
