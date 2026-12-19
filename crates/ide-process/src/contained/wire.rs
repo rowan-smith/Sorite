@@ -52,12 +52,7 @@ pub fn send(socket: &UnixStream, frame: &[u8], fds: &[BorrowedFd<'_>]) -> io::Re
     let mut sent = 0;
     while sent < frame.len() {
         let n = if sent == 0 {
-            sendmsg(
-                socket,
-                &[IoSlice::new(frame)],
-                &mut control,
-                SEND_FLAGS,
-            )
+            sendmsg(socket, &[IoSlice::new(frame)], &mut control, SEND_FLAGS)
         } else {
             // Descriptors went with the first byte.
             sendmsg(
