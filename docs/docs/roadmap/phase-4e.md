@@ -33,6 +33,9 @@ The owner supplies extension ideas over time. Each idea becomes one package in t
 | P4E-004 | Sorite Code Health (`sorite.code-health`): dashboard of unused code, complexity, duplication, coverage and hotspots from Git history | 2026-12-19 | Planned; open decisions: complexity and duplication sources |
 | P4E-005 | Sorite Security (`sorite.security`): security and supply-chain analysis built on established scanners and the existing dependency audits | 2026-12-19 | Planned; open decisions: first areas, tool catalogue |
 | P4E-006 | Sorite Dev Environments (`sorite.environments`): environments, `.env` and configuration hierarchies, comparison, missing variables, credential references, run configuration integration | 2026-12-19 | Planned; open decisions: shared model with API Studio |
+| P4E-007 | Sorite Data Tools (`sorite.data-tools`): JSON, XML, YAML/TOML, CSV, JWT, encoding, data diff and fixture generation, all local | 2026-12-19 | Planned |
+| P4E-008 | Sorite Documentation (`sorite.documentation`): previews, broken links, outdated API docs, doc-to-symbol navigation, ADRs, changelogs, coverage | 2026-12-19 | Planned; open decision: fold in the Markdown preview |
+| P4E-009 | Sorite Regex playground (extends `sorite.regex`): real engines per language, live matches, captures, substitutions, explanations, backtracking limits | 2026-12-19 | Planned; open decision: first authoritative engines |
 | P4E-900 | Phase 4E acceptance (checkpoint) | Queue scaffolding | Planned |
 
 ## Checkpoints
