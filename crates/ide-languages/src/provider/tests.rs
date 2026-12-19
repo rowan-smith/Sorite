@@ -73,6 +73,7 @@ fn absent_capabilities_are_explicit() {
         provider: project.id().clone(),
         root: PathBuf::from("/w"),
         language: LanguageId::new("rust"),
+        model: Default::default(),
         toolchain: None,
         targets: Vec::new(),
     };

@@ -81,6 +81,7 @@ mod tests {
             root: root.to_path_buf(),
             language: LanguageId::new("python"),
             targets: Vec::new(),
+            model: Default::default(),
             toolchain: Some(PathBuf::from("/venv/bin/python")),
         }
     }

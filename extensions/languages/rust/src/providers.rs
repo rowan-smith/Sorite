@@ -454,6 +454,7 @@ impl LanguageProvider for CargoProjects {
                 provider: self.id.clone(),
                 root: snapshot.absolute(&w.dir),
                 language: LanguageId::new("rust"),
+                model: Default::default(),
                 toolchain: None,
                 targets: w.packages.into_iter().flat_map(|p| p.targets).collect(),
             })
@@ -1499,6 +1500,7 @@ log = { version = "0.4", optional = true }
                         provider: id("sorite.rust/project"),
                         root: dir.path().to_path_buf(),
                         language: LanguageId::new("rust"),
+                        model: Default::default(),
                         toolchain: None,
                         targets: Vec::new(),
                     }),

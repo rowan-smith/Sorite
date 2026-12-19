@@ -790,6 +790,7 @@ mod tests {
                 .unwrap(),
             root: PathBuf::from("/nowhere"),
             language: ide_language_api::prelude::LanguageId::new("python"),
+            model: Default::default(),
             toolchain: None,
             targets: Vec::new(),
         }

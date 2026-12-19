@@ -648,6 +648,7 @@ impl LanguageProvider for JavaProjects {
                 provider: self.id.clone(),
                 root: snapshot.absolute(&build.root),
                 language: LanguageId::new("java"),
+                model: Default::default(),
                 toolchain: None,
                 targets: targets(&mut discovery, build, &mut budget),
             });

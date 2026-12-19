@@ -106,6 +106,7 @@ fn project(root: &Path, toolchain: Option<PathBuf>) -> ProjectDescriptor {
         provider: id("sorite.python/project"),
         root: root.to_path_buf(),
         language: LanguageId::new("python"),
+        model: Default::default(),
         toolchain,
         targets: vec![
             ProjectTarget {

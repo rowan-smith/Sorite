@@ -320,6 +320,7 @@ fn node_is_selected_validated_and_reported_missing() {
         root: dir.path().into(),
         language: LanguageId::new("javascript"),
         targets: Vec::new(),
+        model: Default::default(),
         toolchain: None,
     };
     assert_eq!(
@@ -360,6 +361,7 @@ fn node_is_selected_validated_and_reported_missing() {
     let candidates = toolchain.toolchain_candidates(&project, &tools);
     assert_eq!(candidates[0].label, "Node.js (22.11.0, nvm)");
     let gone = ProjectDescriptor {
+        model: Default::default(),
         toolchain: Some(dir.path().join("gone/node")),
         ..project
     };

@@ -73,6 +73,7 @@ impl LanguageProvider for FakeLang {
                 provider: self.id.clone(),
                 root: snapshot.absolute(e.folder()),
                 language: LanguageId::new(self.lang),
+                model: Default::default(),
                 toolchain: None,
                 targets: vec![ProjectTarget {
                     name: "app".into(),

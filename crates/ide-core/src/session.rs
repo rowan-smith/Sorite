@@ -126,6 +126,8 @@ pub mod http_client;
 pub mod documentation;
 #[path = "hosting.rs"]
 pub mod hosting;
+#[path = "project_model.rs"]
+pub mod project_model;
 #[path = "project_templates.rs"]
 pub mod project_templates;
 #[path = "recent_projects.rs"]
@@ -616,6 +618,7 @@ pub struct Ide {
     /// The conversation store (AW-005): opened when the AI workbench is
     /// first used, closed (files kept) when AI is turned off.
     pub(crate) conversations: Option<crate::conversation_store::ConversationStore>,
+    pub(crate) project_model: crate::project_model::ProjectModelState,
     /// Subject ids handed out for context actions (AW-003): a bounded table.
     pub(crate) subjects: crate::subjects::Subjects,
     pub(crate) breakpoints: crate::breakpoints::BreakpointStore,
@@ -885,6 +888,7 @@ impl Ide {
             agent_sessions: None,
             ai_workbench: crate::ai_workbench::AiWorkbench::default(),
             conversations: None,
+            project_model: crate::project_model::ProjectModelState::default(),
             subjects: crate::subjects::Subjects::default(),
             breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
             appearance: crate::appearance::Appearance::new(
@@ -1081,6 +1085,7 @@ impl Ide {
         self.discovery = Some((id, cancel));
         self.projects = ProjectsState::Discovering;
         self.mark(crate::invalidations::Invalidation::Tasks);
+        self.project_model_rebuild();
         Ok(())
     }
 
@@ -1128,6 +1133,12 @@ impl Ide {
     }
 
     fn cancel_discovery(&mut self) {
+        self.stop_discovery();
+        self.project_model_rebuild();
+    }
+
+    /// Stop discovery and forget its report, leaving the model alone.
+    fn stop_discovery(&mut self) {
         if let Some((job, cancel)) = self.discovery.take() {
             cancel.cancel();
             self.background.cancel(job);
@@ -1142,11 +1153,12 @@ impl Ide {
     /// report for choosing projects until the new one arrives.
     pub(crate) fn rediscover_projects(&mut self) {
         let previous = std::mem::take(&mut self.projects);
-        self.cancel_discovery();
+        self.stop_discovery();
         self.stale_projects = match previous {
             ProjectsState::Ready(report) => Some(report),
             _ => None,
         };
+        self.project_model_rebuild();
     }
 
     /// The current project report, or the previous one while discovery
@@ -2796,19 +2808,38 @@ impl Ide {
             .and_then(|l| l.providers.get(ProviderRole::Project));
         let has_projects = project_provider.is_some();
         match &self.projects {
-            ProjectsState::Ready(report) => Some(
-                report
-                    .projects
-                    .iter()
-                    .filter(|p| {
-                        (&p.language == language || Some(&p.provider) == project_provider)
-                            && path.starts_with(&p.root)
-                    })
+            ProjectsState::Ready(_) => {
+                // The shared model (P4-007): the active context among the
+                // projects the file belongs to, else the deepest project
+                // root holding it.
+                let model = self.project_model.model();
+                let fits = |p: &ide_languages::provider::ProjectDescriptor| {
+                    (&p.language == language || Some(&p.provider) == project_provider)
+                        && p.root.starts_with(workspace.root())
+                };
+                let members: Vec<&ide_languages::provider::ProjectDescriptor> = model
+                    .membership(path)
+                    .into_iter()
+                    .map(|m| &model.projects[m.project].descriptor)
+                    .filter(|p| fits(p))
+                    .collect();
+                let chosen = self
+                    .project_context_for(path)
+                    .filter(|c| members.iter().any(|m| m.id == c.id));
+                let root = chosen
+                    .or(members.first().copied())
                     .map(|p| p.root.clone())
-                    .filter(|root| root.starts_with(workspace.root()))
-                    .max_by_key(|root| root.components().count())
-                    .unwrap_or_else(|| workspace.root().to_path_buf()),
-            ),
+                    .or_else(|| {
+                        model
+                            .projects
+                            .iter()
+                            .map(|p| &p.descriptor)
+                            .filter(|p| fits(p) && path.starts_with(&p.root))
+                            .map(|p| p.root.clone())
+                            .max_by_key(|root| root.components().count())
+                    });
+                Some(root.unwrap_or_else(|| workspace.root().to_path_buf()))
+            }
             ProjectsState::Failed(_) => Some(workspace.root().to_path_buf()),
             _ if !has_projects => Some(workspace.root().to_path_buf()),
             _ => None,
@@ -3215,6 +3246,7 @@ impl Ide {
                     }
                     self.apply_toolchain_selections();
                     self.migrate_toolchain_selections();
+                    self.project_model_rebuild();
                     self.sync_provider_tasks();
                     self.attach_unattached();
                     events.push(IdeEvent::Changed);
@@ -4789,6 +4821,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) credentials: &'a mut credentials::CredentialState,
     pub(crate) agent_sessions: Option<&'a mut crate::agent_sessions::AgentSessions>,
     pub(crate) conversations: Option<&'a mut crate::conversation_store::ConversationStore>,
+    pub(crate) project_model: &'a mut crate::project_model::ProjectModelState,
 }
 
 impl Ide {
@@ -4837,6 +4870,7 @@ impl Ide {
             credentials: &mut self.credentials,
             agent_sessions: self.agent_sessions.as_mut(),
             conversations: self.conversations.as_mut(),
+            project_model: &mut self.project_model,
         }
     }
 
@@ -4876,8 +4910,9 @@ impl Ide {
             credentials,
             agent_sessions,
             conversations,
+            project_model,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 25] = [
+        let all: [&mut dyn Subsystem; 26] = [
             tasks,
             terminals,
             vcs,
@@ -4903,6 +4938,7 @@ impl Ide {
             index_stores,
             indexing,
             credentials,
+            project_model,
         ];
         for subsystem in all {
             step(subsystem, &mut cx);

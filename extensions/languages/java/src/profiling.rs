@@ -187,6 +187,7 @@ mod tests {
             root: root.to_path_buf(),
             language: LanguageId::new("java"),
             targets: Vec::new(),
+            model: Default::default(),
             toolchain: None,
         }
     }

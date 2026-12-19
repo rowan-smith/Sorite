@@ -832,8 +832,7 @@ impl Ide {
 
     /// The tasks provider id of `project`'s language.
     pub(crate) fn tasks_provider_id_of(&self, project: &str) -> Option<ProviderId> {
-        let report = self.current_or_stale_projects()?;
-        let project = report.projects.iter().find(|p| p.id == project)?;
+        let project = self.project(project)?;
         self.languages
             .get(&project.language)
             .and_then(|l| l.providers.get(ProviderRole::Tasks))
@@ -842,8 +841,7 @@ impl Ide {
 
     /// The tests provider of `project`'s language, if it has the role.
     pub(crate) fn tests_provider_of(&self, project: &str) -> Option<Arc<dyn LanguageProvider>> {
-        let report = self.current_or_stale_projects()?;
-        let project = report.projects.iter().find(|p| p.id == project)?;
+        let project = self.project(project)?;
         self.languages
             .get(&project.language)
             .and_then(|l| l.providers.get(ProviderRole::Tests))
@@ -889,14 +887,7 @@ impl Ide {
         // configured working folder); the launch checks the final one.
         let scope = match (&config.project, &config.cwd) {
             (_, Some(rel)) => relative_inside(rel).map(|rel| authorization.root.join(rel)),
-            (Some(project), None) => match &self.projects {
-                ProjectsState::Ready(report) => report
-                    .projects
-                    .iter()
-                    .find(|p| &p.id == project)
-                    .map(|p| p.root.clone()),
-                _ => None,
-            },
+            (Some(project), None) => self.fresh_project(project).map(|p| p.root.clone()),
             (None, None) => Some(authorization.root.clone()),
         };
         if let Some(scope) = scope {
@@ -967,14 +958,7 @@ impl Ide {
         let project_root = config
             .project
             .as_ref()
-            .and_then(|project| match &self.projects {
-                ProjectsState::Ready(report) => report
-                    .projects
-                    .iter()
-                    .find(|p| &p.id == project)
-                    .map(|p| p.root.clone()),
-                _ => None,
-            });
+            .and_then(|project| self.fresh_project(project).map(|p| p.root.clone()));
         match project_root {
             Some(root) => self.owner_root(&root).map(|r| r.root().to_path_buf()),
             None => self.workspace().map(|w| w.root().to_path_buf()),
@@ -997,14 +981,7 @@ impl Ide {
         // While a manifest change re-runs discovery the previous report
         // still says which project owns the file; the run itself waits for
         // the new report before it starts.
-        let owner = file.and_then(|file| {
-            self.current_or_stale_projects()?
-                .projects
-                .iter()
-                .filter(|p| file.starts_with(&p.root))
-                .max_by_key(|p| p.root.components().count())
-                .map(|p| p.id.clone())
-        });
+        let owner = file.and_then(|file| self.project_context_for(file).map(|p| p.id.clone()));
         let candidates = || self.tasks.configs.iter().filter(|c| c.action == action);
         let id = owner
             .and_then(|owner| candidates().find(|c| c.project.as_deref() == Some(owner.as_str())))
@@ -1148,10 +1125,7 @@ impl Ide {
     /// version it selects, such as the .NET SDK `global.json` picks) or
     /// missing (with setup guidance). Reads files only; runs nothing.
     pub fn toolchain_status(&self, project: &str) -> Option<Result<ToolchainStatus, String>> {
-        let ProjectsState::Ready(report) = &self.projects else {
-            return None;
-        };
-        let descriptor = report.projects.iter().find(|p| p.id == project)?;
+        let descriptor = self.fresh_project(project)?;
         let provider = self
             .languages
             .get(&descriptor.language)
@@ -1220,10 +1194,7 @@ impl Ide {
             // While discovery re-runs after a manifest change (a build
             // writes `Cargo.lock`, for example), the previous report still
             // names the project.
-            .and_then(|id| {
-                self.current_or_stale_projects()
-                    .and_then(|report| report.projects.iter().find(|p| p.id == id))
-            })
+            .and_then(|id| self.project(id))
             .ok_or("the task has no discovered project to debug")?;
         let provider = self
             .languages
@@ -1252,12 +1223,14 @@ impl Ide {
     /// ([`LanguageProvider::debugs_single_files`]), so the file itself can
     /// be offered as a debug target.
     pub fn single_file_debug_project(&self, file: &Path) -> Option<&ProjectDescriptor> {
-        let ProjectsState::Ready(report) = self.projects() else {
+        let model = self.project_model.model();
+        if model.freshness != crate::project_model::Freshness::Ready {
             return None;
-        };
-        report
+        }
+        model
             .projects
             .iter()
+            .map(|p| &p.descriptor)
             .filter(|p| file.starts_with(&p.root))
             .filter(|p| {
                 self.languages
@@ -1304,13 +1277,11 @@ impl Ide {
         let program = inside(&authorization.root, &authorization.root, program)
             .filter(|p| p.is_file())
             .ok_or("the program must be a file inside the open folder")?;
-        let Some(report) = self.current_or_stale_projects() else {
+        if self.project_model().projects.is_empty() && self.current_or_stale_projects().is_none() {
             return Err("projects have not been discovered yet".into());
-        };
-        let project = report
-            .projects
-            .iter()
-            .find(|p| p.id == project)
+        }
+        let project = self
+            .project(project)
             .ok_or_else(|| format!("unknown project `{project}`"))?;
         let provider = self
             .languages
@@ -1345,13 +1316,11 @@ impl Ide {
     /// A debugger plan to attach to process `process` with the debug
     /// provider of `project`. Needs workspace execution trust.
     pub fn debug_attach_plan(&self, project: &str, process: u32) -> Result<LaunchPlan, String> {
-        let Some(report) = self.current_or_stale_projects() else {
+        if self.project_model().projects.is_empty() && self.current_or_stale_projects().is_none() {
             return Err("projects have not been discovered yet".into());
-        };
-        let project = report
-            .projects
-            .iter()
-            .find(|p| p.id == project)
+        }
+        let project = self
+            .project(project)
             .ok_or_else(|| format!("unknown project `{project}`"))?;
         let owner = self
             .owner_root(&project.root)

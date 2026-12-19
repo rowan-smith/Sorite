@@ -227,6 +227,7 @@ fn project_at(root: &Path) -> ProjectDescriptor {
         provider: id("sorite.java/project"),
         root: root.to_path_buf(),
         language: LanguageId::new("java"),
+        model: Default::default(),
         toolchain: None,
         targets: Vec::new(),
     }

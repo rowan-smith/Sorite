@@ -36,6 +36,7 @@ fn project(root: &Path) -> ProjectDescriptor {
         root: root.to_path_buf(),
         language: LanguageId::new("javascript"),
         targets: Vec::new(),
+        model: Default::default(),
         toolchain: None,
     }
 }

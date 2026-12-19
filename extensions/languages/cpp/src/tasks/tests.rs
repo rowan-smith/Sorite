@@ -188,6 +188,7 @@ fn project(root: &Path, targets: Vec<ProjectTarget>) -> ProjectDescriptor {
         root: root.to_path_buf(),
         language: LanguageId::new("cpp"),
         targets,
+        model: Default::default(),
         toolchain: None,
     }
 }

@@ -598,6 +598,7 @@ impl LanguageProvider for DotnetProjects {
                 provider: self.id.clone(),
                 root: snapshot.absolute(&dir),
                 language: LanguageId::new("csharp"),
+                model: Default::default(),
                 toolchain: None,
                 targets,
             })

@@ -425,16 +425,17 @@ impl Ide {
         let ContextRequest::Projects = request else {
             return Err(wrong_source());
         };
-        let crate::ProjectsState::Ready(report) = self.projects() else {
+        let model = self.project_model();
+        if model.freshness != crate::project_model::Freshness::Ready {
             return Err(HostError::Unavailable(
                 "projects have not been discovered yet".into(),
             ));
-        };
+        }
         Ok(ContextItem {
             file_name: Some("projects".into()),
             path: None,
             language: "project-graph".into(),
-            text: self.project_graph_text(report),
+            text: self.project_graph_text(&model),
             revision: self.permission_epoch(),
             lines: None,
         })
@@ -836,7 +837,7 @@ impl Ide {
 
     /// Plain-text project graph for a model prompt. Paths are relative to
     /// the workspace root.
-    fn project_graph_text(&self, report: &ide_languages::provider::DiscoveryReport) -> String {
+    fn project_graph_text(&self, model: &crate::project_model::ProjectModel) -> String {
         use std::fmt::Write as _;
         let relative = |path: &std::path::Path| -> String {
             self.relative_display(path)
@@ -850,18 +851,43 @@ impl Ide {
                 .unwrap_or_else(|| "(a path outside the workspace)".into())
         };
         let mut out = String::new();
-        for project in &report.projects {
+        let _ = writeln!(out, "Project model generation {}", model.generation);
+        for (index, entry) in model.projects.iter().enumerate() {
+            let project = &entry.descriptor;
             // Projects in folders where sharing is off are left out.
             if self.share_path(&project.root).is_err() {
                 continue;
             }
             let _ = writeln!(
                 out,
-                "Project {} ({}) at {}",
+                "Project {} ({}) at {} [{} facts]",
                 project.id,
                 project.language,
-                relative(&project.root)
+                relative(&project.root),
+                project.model.origin.label()
             );
+            if let Some(g) = entry.group {
+                let group = &model.groups[g];
+                let _ = writeln!(out, "  in {} {}", group.kind.key(), group.name);
+            }
+            if !entry.default_layout {
+                for set in &entry.source_sets {
+                    if self.share_path(&set.path).is_ok() {
+                        let _ =
+                            writeln!(out, "  {} source: {}", set.kind.key(), relative(&set.path));
+                    }
+                }
+            }
+            for edge in model.edges.iter().filter(|e| e.from == index) {
+                let other = &model.projects[edge.to].descriptor;
+                if self.share_path(&other.root).is_ok() {
+                    let what = match edge.kind {
+                        crate::project_model::EdgeKind::Reference(_) => "references",
+                        crate::project_model::EdgeKind::SharedSource => "shares sources with",
+                    };
+                    let _ = writeln!(out, "  {what} {}", other.id);
+                }
+            }
             for target in &project.targets {
                 let package = target
                     .package
@@ -925,7 +951,7 @@ impl Ide {
                 );
             }
         }
-        if report.truncated {
+        if model.truncated {
             out.push_str("(the workspace listing was truncated)\n");
         }
         if out.is_empty() {

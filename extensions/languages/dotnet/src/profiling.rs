@@ -266,6 +266,7 @@ mod tests {
             root: root.to_path_buf(),
             language: LanguageId::new("csharp"),
             targets: Vec::new(),
+            model: Default::default(),
             toolchain: None,
         }
     }

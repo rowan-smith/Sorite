@@ -711,8 +711,7 @@ impl crate::Ide {
             .tests_provider_of(project)
             .ok_or("this project has no tests provider")?;
         let descriptor = self
-            .current_or_stale_projects()
-            .and_then(|r| r.projects.iter().find(|p| p.id == project))
+            .project(project)
             .cloned()
             .ok_or("the project is not discovered")?;
         let folder = tempfile::Builder::new()

@@ -481,10 +481,23 @@ impl Ide {
     fn poll_folders(&mut self) {
         let docs: Vec<PathBuf> = self.documents.values().map(|d| d.path.clone()).collect();
         let dirs: Vec<PathBuf> = self.watch.polled.keys().cloned().collect();
+        // Project roots: a manifest edited in place changes no folder time,
+        // so their manifests are stamped too (P4-010 metadata detection).
+        let markers = self.manifest_markers();
+        let model = self.project_model();
+        let project_roots: HashSet<&Path> = model.projects.iter().map(|p| p.root()).collect();
         for dir in dirs {
             let mut h = std::collections::hash_map::DefaultHasher::new();
             for doc in docs.iter().filter(|d| d.parent() == Some(&dir)) {
                 crate::exclusions::stamp(doc).hash(&mut h);
+            }
+            let manifests = if project_roots.contains(dir.as_path()) {
+                manifests_in(&dir, &markers)
+            } else {
+                Vec::new()
+            };
+            for m in &manifests {
+                crate::exclusions::stamp(m).hash(&mut h);
             }
             let stamp = (
                 std::fs::symlink_metadata(&dir)
@@ -500,6 +513,11 @@ impl Ide {
                 self.watch.pending.insert(dir.clone());
                 for doc in docs.iter().filter(|d| d.parent() == Some(&dir)) {
                     self.watch.pending.insert(doc.clone());
+                }
+                // Only a change, never the first baseline, counts as a
+                // manifest edit.
+                if previous.flatten().is_some() {
+                    self.watch.pending.extend(manifests);
                 }
                 self.watch.deadline = Some(Instant::now());
             }
@@ -657,6 +675,24 @@ impl Ide {
         }
         markers
     }
+}
+
+/// Most entries of one project root read when looking for its manifests.
+const MAX_MANIFEST_SCAN: usize = 512;
+
+/// The manifest files directly in `dir` (bounded).
+fn manifests_in(dir: &Path, markers: &[RootMarker]) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<PathBuf> = entries
+        .take(MAX_MANIFEST_SCAN)
+        .filter_map(Result::ok)
+        .filter(|e| is_manifest(&e.file_name().to_string_lossy(), markers))
+        .map(|e| e.path())
+        .collect();
+    found.sort();
+    found
 }
 
 /// Files whose change can change discovered projects and tasks.

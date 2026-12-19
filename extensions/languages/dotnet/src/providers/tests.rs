@@ -307,6 +307,7 @@ fn status(project_dir: &Path, path: std::ffi::OsString, tfm: &str) -> ToolchainS
         provider: id("sorite.csharp/project"),
         root: project_dir.to_path_buf(),
         language: LanguageId::new("csharp"),
+        model: Default::default(),
         toolchain: None,
         targets: vec![ProjectTarget {
             name: "App".into(),

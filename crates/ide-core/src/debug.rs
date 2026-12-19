@@ -978,24 +978,23 @@ impl Ide {
                 return Ok(id);
             }
         };
-        // The deepest discovered project containing the program, else the
-        // whole folder with the program's language.
-        // The previous report counts while discovery re-runs after a
-        // manifest change (a build writes `Cargo.lock`, for example).
-        let (root, language) = self
-            .current_or_stale_projects()
-            .and_then(|report| {
-                let named = project.and_then(|id| report.projects.iter().find(|p| p.id == id));
-                named
-                    .or_else(|| {
-                        report
-                            .projects
-                            .iter()
-                            .filter(|p| program.starts_with(&p.root))
-                            .max_by_key(|p| p.root.components().count())
-                    })
-                    .map(|p| (p.root.clone(), p.language.clone()))
+        // The named project, else the program's active project context in
+        // the shared model (P4-007), else the deepest project root holding
+        // it, else the whole folder with the program's language. The
+        // previous model counts while discovery re-runs after a manifest
+        // change (a build writes `Cargo.lock`, for example).
+        let (root, language) = project
+            .and_then(|id| self.project(id))
+            .or_else(|| self.project_context_for(&program))
+            .or_else(|| {
+                self.project_model()
+                    .projects
+                    .iter()
+                    .filter(|p| program.starts_with(p.root()))
+                    .max_by_key(|p| p.root().components().count())
+                    .and_then(|p| self.project(p.id()))
             })
+            .map(|p| (p.root.clone(), p.language.clone()))
             .unwrap_or_else(|| {
                 (
                     authorization.root.clone(),
@@ -1370,13 +1369,7 @@ impl Ide {
         &self,
         project: &str,
     ) -> Option<ide_languages::provider::ProviderId> {
-        let language = self
-            .current_or_stale_projects()?
-            .projects
-            .iter()
-            .find(|p| p.id == project)?
-            .language
-            .clone();
+        let language = self.project(project)?.language.clone();
         self.languages
             .get(&language)?
             .providers

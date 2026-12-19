@@ -286,6 +286,7 @@ impl Ide {
         {
             p.toolchain = chosen;
         }
+        self.project_model_rebuild();
         self.sync_provider_tasks();
         self.reconfigure_services_for(&descriptor);
         Ok(())

@@ -727,14 +727,26 @@ impl Explorer {
     /// folder no provider describes says so and shows its files.
     fn flatten_projects(&mut self, ide: &Ide, load: &mut Vec<(RootId, NodeId)>) {
         let multi = ide.roots().len() > 1;
+        // The logical project model (P4-007) replaces the raw discovery
+        // report as this view's source; the previous model stays shown
+        // while discovery re-runs after a manifest change.
+        let model = ide.project_model();
         let (projects, status): (Vec<&ProjectDescriptor>, Option<String>) = match ide.projects() {
-            ProjectsState::Ready(report) => (
-                report.projects.iter().collect(),
-                report.truncated.then(|| {
+            ProjectsState::Ready(_) => (
+                model.projects.iter().map(|p| &p.descriptor).collect(),
+                model.truncated.then(|| {
                     "Some projects may be missing: the workspace is too large to read in full."
                         .to_string()
                 }),
             ),
+            ProjectsState::NotRequested | ProjectsState::Discovering
+                if !model.projects.is_empty() =>
+            {
+                (
+                    model.projects.iter().map(|p| &p.descriptor).collect(),
+                    Some("Project files changed: updating…".into()),
+                )
+            }
             ProjectsState::NotRequested | ProjectsState::Discovering => {
                 (Vec::new(), Some("Finding projects…".into()))
             }
@@ -743,7 +755,7 @@ impl Explorer {
                 Some(format!("Projects could not be found: {why}")),
             ),
         };
-        let ready = matches!(ide.projects(), ProjectsState::Ready(_));
+        let ready = matches!(ide.projects(), ProjectsState::Ready(_)) || !model.projects.is_empty();
         for index in 0..ide.roots().len() {
             let root = &ide.roots()[index];
             let id = root.id();
@@ -832,11 +844,20 @@ impl Explorer {
         } else {
             dir.rel.rsplit('/').next().unwrap_or(&dir.rel).to_string()
         };
+        let model = ide.project_model();
+        let entry = model.index_of(&p.id).map(|i| (i, &model.projects[i]));
+        let mut detail = format!("{} · {}", p.language.as_str(), p.provider);
+        if let Some(g) = entry.and_then(|(_, e)| e.group) {
+            detail.push_str(&format!(" · in {}", model.groups[g].name));
+        }
+        if p.model.origin.is_evaluated() {
+            detail.push_str(" · evaluated");
+        }
         let open = self.push_item(
             Item {
                 key: Key::new(id, base.clone()),
                 name,
-                detail: format!("{} · {}", p.language.as_str(), p.provider),
+                detail,
                 kind: Kind::Project,
                 expandable: true,
                 place: Some(dir.clone()),
@@ -926,6 +947,95 @@ impl Explorer {
                 }
             }
         }
+        // Source folders by role and project references, from the model.
+        if let Some((at, entry)) = entry {
+            let sets: Vec<_> = if entry.default_layout {
+                Vec::new()
+            } else {
+                entry.source_sets.clone()
+            };
+            let refs: Vec<String> = model
+                .edges
+                .iter()
+                .filter(|e| e.from == at)
+                .map(|e| {
+                    let other = &model.projects[e.to];
+                    match e.kind {
+                        ide_core::project_model::EdgeKind::SharedSource => {
+                            format!("{} (shared sources)", other.name())
+                        }
+                        ide_core::project_model::EdgeKind::Reference(_) => other.name(),
+                    }
+                })
+                .collect();
+            for (tag, title, count) in [
+                ("s", "Sources", sets.len()),
+                ("d", "References", refs.len()),
+            ] {
+                if count == 0 {
+                    continue;
+                }
+                let group = Key::new(id, format!("{base}/{tag}"));
+                let open = self.push_item(
+                    Item {
+                        key: group.clone(),
+                        name: title.into(),
+                        detail: count.to_string(),
+                        kind: Kind::Group,
+                        expandable: true,
+                        place: Some(dir.clone()),
+                        doc: None,
+                        pinned: false,
+                        target: None,
+                    },
+                    depth + 1,
+                );
+                if !open {
+                    continue;
+                }
+                if tag == "s" {
+                    for (j, set) in sets.iter().enumerate() {
+                        let place = Key::from_local(ide, &set.path);
+                        let name = place
+                            .as_ref()
+                            .map(|k| k.rel.clone())
+                            .filter(|r| !r.is_empty())
+                            .unwrap_or_else(|| set.path.display().to_string());
+                        self.push_item(
+                            Item {
+                                key: Key::new(id, format!("{base}/s/{j}")),
+                                name,
+                                detail: set.kind.key().into(),
+                                kind: Kind::Reference,
+                                expandable: false,
+                                place,
+                                doc: None,
+                                pinned: false,
+                                target: None,
+                            },
+                            depth + 2,
+                        );
+                    }
+                } else {
+                    for (j, name) in refs.iter().enumerate() {
+                        self.push_item(
+                            Item {
+                                key: Key::new(id, format!("{base}/d/{j}")),
+                                name: name.clone(),
+                                detail: "project".into(),
+                                kind: Kind::Reference,
+                                expandable: false,
+                                place: None,
+                                doc: None,
+                                pinned: false,
+                                target: None,
+                            },
+                            depth + 2,
+                        );
+                    }
+                }
+            }
+        }
         match find_dir(&root.tree, &dir.rel) {
             Ok(node) => self.walk(ide, index, node, dir, depth + 1, load),
             Err(Some(node)) => load.push((id, node)),
@@ -939,10 +1049,12 @@ impl Explorer {
         let Some((_, docs)) = self.sources.clone() else {
             return;
         };
+        let model = ide.project_model();
         let projects: Vec<(PathBuf, String, String)> = match ide.projects() {
-            ProjectsState::Ready(report) => report
+            ProjectsState::Ready(_) => model
                 .projects
                 .iter()
+                .map(|p| &p.descriptor)
                 .map(|p| {
                     let path = match ide.roots().first() {
                         Some(r) if !p.root.is_absolute() => r.root().join(&p.root),
@@ -1446,9 +1558,9 @@ impl Explorer {
     }
 }
 
-/// What the focused and open-files views read of the projects, hashed:
-/// their state, ids, folders and targets (not the tasks), so a frame
-/// compares a number instead of copying the discovery report.
+/// What the focused and open-files views read of the projects: the
+/// discovery state and the project model's generation and freshness
+/// (P4-007), so a frame compares numbers instead of copying the model.
 fn projects_fingerprint(ide: &Ide) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1456,17 +1568,10 @@ fn projects_fingerprint(ide: &Ide) -> u64 {
         ProjectsState::NotRequested => 0u8.hash(&mut h),
         ProjectsState::Discovering => 1u8.hash(&mut h),
         ProjectsState::Failed(why) => (2u8, why).hash(&mut h),
-        ProjectsState::Ready(r) => {
-            (3u8, r.truncated, r.projects.len()).hash(&mut h);
-            for p in &r.projects {
-                (&p.id, &p.root, p.language.as_str(), p.provider.to_string()).hash(&mut h);
-                for t in &p.targets {
-                    (&t.name, target_kind(t.kind), &t.package, &t.frameworks).hash(&mut h);
-                    (&t.references, &t.unresolved).hash(&mut h);
-                }
-            }
-        }
+        ProjectsState::Ready(_) => 3u8.hash(&mut h),
     }
+    let model = ide.project_model();
+    (model.generation, model.freshness.label()).hash(&mut h);
     h.finish()
 }
 

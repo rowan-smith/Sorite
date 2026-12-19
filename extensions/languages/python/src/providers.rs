@@ -279,6 +279,7 @@ impl LanguageProvider for PythonProjects {
                 provider: self.id.clone(),
                 root: snapshot.absolute(&dir),
                 language: LanguageId::new("python"),
+                model: Default::default(),
                 toolchain: None,
                 targets: python_targets(&snapshot.root, &dir, &files),
             })

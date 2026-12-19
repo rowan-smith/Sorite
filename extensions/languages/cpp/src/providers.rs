@@ -333,6 +333,7 @@ impl LanguageProvider for CppProjects {
                 provider: self.id.clone(),
                 root: snapshot.absolute(&f.root),
                 language: LanguageId::new(if f.cpp { "cpp" } else { "c" }),
+                model: Default::default(),
                 toolchain: None,
                 targets: {
                     debug_assert_eq!(

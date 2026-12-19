@@ -37,6 +37,7 @@ fn project(root: &Path) -> ProjectDescriptor {
         root: root.to_path_buf(),
         language: LanguageId::new("csharp"),
         targets: vec![target("src/App/App.csproj"), target("src/Lib/Lib.csproj")],
+        model: Default::default(),
         toolchain: None,
     }
 }

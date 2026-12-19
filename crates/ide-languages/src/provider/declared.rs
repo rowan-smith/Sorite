@@ -110,6 +110,7 @@ impl LanguageProvider for DeclaredAdapter {
             root: snapshot.root.clone(),
             language: language.id.clone(),
             targets: Vec::new(),
+            model: Default::default(),
             toolchain: None,
         }])
     }

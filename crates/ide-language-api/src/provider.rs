@@ -57,7 +57,8 @@ use crate::task::{TaskAction, TaskPlan};
 /// ([`LaunchPlan::adapter_version`]) for the agent inspection policy (ADR
 /// 0077); 3.16 added the probed version of a resolved tool
 /// ([`ResolvedTool::version`], [`ResolvedTools::version`]) so providers
-/// can report it.
+/// can report it. 3.17 added the logical project model's facts
+/// ([`ProjectDescriptor::model`], [`crate::project_model`], P4-007).
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -66,7 +67,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 16);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 17);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
@@ -277,6 +278,9 @@ pub struct ProjectDescriptor {
     /// Python interpreter), set by the host from saved choices; never
     /// set by discovery.
     pub toolchain: Option<PathBuf>,
+    /// Structure for the logical project model: group, source sets,
+    /// references, and whether the facts are static or evaluated (P4-007).
+    pub model: crate::project_model::ProjectFacts,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

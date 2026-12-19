@@ -224,6 +224,7 @@ fn compilers_are_chosen_from_resolved_tools_only() {
         root: PathBuf::from("/w"),
         language: LanguageId::new("c"),
         targets: Vec::new(),
+        model: Default::default(),
         toolchain: None,
     };
     let provider = CppToolchain::new();

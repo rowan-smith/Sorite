@@ -745,3 +745,78 @@ Owner review of P4-001 to P4-006 ([queue](./phase-4.md)). Decisions asked: accep
 | Carried | See [follow-ups](#p4-006-follow-ups): P4H-009 items, hardware measurements (FINAL-000), real provider exports (when an analysis host exists). |
 | Owner review | 2026-12-19: direction of ADRs 0099-0101 approved subject to the [follow-ups](#p4-006-follow-ups). |
 | Owner acceptance | **Accepted 2026-12-19 12:33 UTC.** P4-006 and ADRs 0099, 0100 and 0101 formally accepted; the recorded automated evidence (including confirming extended run [50481410714](https://github.com/rowan-smith/sorite/actions/runs/50481410714)) accepted. Symbol index stays on by default, full-text index opt-in. P4-007 to P4-010 approved, alongside AG-012; next stop: the project model and workspace lifecycle checkpoint after P4-010. Carried and kept: P4H-009 (memory reclamation, compaction, resource-aware scheduling, large-workspace lookup scalability), AW-013 (owner-thread persistence latency), FINAL-000. Instant interaction and progressive intelligence are standing architectural requirements. |
+
+## P4-007: Logical project model and workspace graph {#p4-007}
+
+**Result:** done; [ADR 0103](../adr/0103-logical-project-model.md) proposed for acceptance at the project model and workspace lifecycle checkpoint (after P4-010). Projects, their groups, source sets by role, exclusions, references, configurations and variants now live in one model kept apart from the folder tree, filled only by provider contributions and read by every consumer of project ownership. Architecture: the new [Projects](../architecture/projects.md) page. The only visible change is in the focused project view (below); the user guide for the project view is written with P4-008 and P4-009, when providers fill real facts.
+
+**Changed files:**
+- `crates/ide-language-api/src/project_model.rs` (new: `ProjectFacts`, `ProjectGroup`/`GroupKind`, `SourceSet`/`SourceSetKind`, `ProjectReference`, `FactOrigin` with `Evaluation`, `Variant`, bounds, lexical `normalize`; 3 tests), `provider.rs` (`ProjectDescriptor::model`, provider contract 3.17), `lib.rs`; `crates/ide-languages/src/lib.rs` (re-export).
+- Every `ProjectDescriptor` literal (39 sites in the six language crates, `ide-languages` and core tests) gains `model: Default::default()`; no provider fills facts yet.
+- `crates/ide-contracts/src/wire/invalidation.rs`: `Invalidation::Projects` (vocabulary 1.22).
+- `crates/ide-core/src/project_model.rs` (new subsystem `ProjectModelState`; `ProjectModel::build`, membership, closure, cycles, classification keys, `WorkspaceGraph`; `Ide::project_model`, `project_model_at`, `project`, `fresh_project`, `projects_of`, `project_context_for`, `set_project_context`, `project_context_choices`, `project_search_scope`, `project_setting`/`set_project_setting`, `workspace_dependency_graph`), `project_model/tests.rs` (8 tests and an ignored measurement); `session.rs` (field, parts, lifecycle list, rebuild on discovery, restart, cancellation and rediscovery; language-server routing through the model), `toolchains.rs` (rebuild on a toolchain choice), `dependencies.rs` (`DependencyView::direct_package_ids`), `watch.rs` (polled project folders stamp their manifests), and the consumers `tasks.rs`, `debug.rs` (two lookup helpers only), `run_sessions.rs`, `coverage.rs`, `test_explorer.rs`, `profiling.rs`, `ai_host.rs`.
+- `crates/ide-core/tests/project_model.rs` (new: 6 session-level tests), `fixtures/ide-fields.txt`, `subsystems.rs`; `tools/ci/test-tiers.toml`.
+- `crates/ide-workbench/src/model/explorer.rs`: the focused and open-files views read the model; Sources and References groups; the frame fingerprint is the model generation.
+- Docs: [ADR 0103](../adr/0103-logical-project-model.md), [ADR index](../adr/index.md), [Projects](../architecture/projects.md), [Components](../architecture/components.md), sidebar.
+
+**Decisions:**
+- **Facts travel on the descriptor**, not through a second provider call: providers already read the manifests during discovery, so a second pass would read them twice. A provider that fills nothing gets the root-as-main default, which reproduces the old deepest-root routing exactly.
+- **No ecosystem rule in the core.** Groups are a kind plus a defining file; the core never knows what a `.sln` or `Cargo.toml` is.
+- **Active context is explicit and per file.** Without a choice the closest match wins (deepest source set, then discovery order); a stale choice (the file left that project) is ignored rather than deleted, so it applies again if the file returns.
+- **Stale is labelled, not dropped.** While discovery re-runs after a manifest change the previous model keeps routing and says `stale`; `fresh_project` serves callers that must not act on it (task scope checks, toolchain status, the AI project graph).
+- **Generations only move on content.** Rediscovery that finds the same projects keeps the generation, so frontends and caches do not churn.
+- **Search scope from source sets.** A project's search scope is its source folders minus its exclusions and, for the default layout, nested projects; patterns carry the root label when several roots are open.
+- **Version control is not a consumer.** It works per repository and never asked for projects; nothing changed there.
+
+### Measurements {#p4-007-measurements}
+
+Advisory, development VM (Linux x86_64, 4 vCPU, Rust 1.97.0, release profile), `cargo test -p ide-core --features testing --release --lib measure_model -- --ignored --nocapture`: building a model at the bound (4,096 projects, 2 source sets and 1 reference each, 4,096 edges) took **11.9 ms**; 10,000 membership lookups for files six folders deep took **7.4 ms** (0.74 µs each). A rebuild happens only when discovery finishes, restarts or a toolchain choice changes, never per keystroke or frame. Virtual machine figures, not hardware results.
+
+### Requirement trace {#p4-007-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Model: workspace, root, group, project, target, configuration, source set, external library, edges | `ProjectFacts` and `ProjectModel`; roots via `root_id`; targets kept from the descriptor; external libraries through `workspace_dependency_graph` packages; `the_model_is_assembled_from_provider_facts` |
+| Several groups and nested projects in one root; a file in several projects; explicit active context | `nested_default_layouts_do_not_claim_each_others_files`, `a_file_in_two_projects_lists_both_closest_first`, `a_file_in_two_projects_shows_both_and_routes_by_the_active_context` |
+| Membership and exclusions; project settings layered | `test_and_generated_source_sets_and_exclusions`; `project_settings_layer_and_validate` (model-owned keys only, see limits) |
+| Workspace dependency graph query | `Ide::workspace_dependency_graph`, asserted in `the_model_is_assembled_from_provider_facts` |
+| Change events with generations | `Invalidation::Projects`; `generations_advance_and_stale_queries_are_refused` |
+| One contract, no ecosystem rules in the core | Facts on `ProjectDescriptor`; the core module names no ecosystem |
+| Static versus evaluated facts; evaluated need permission and record how | `FactOrigin::{Static, Partial, Evaluated(Evaluation)}`; evaluators arrive in P4-008 and P4-009 |
+| Exposed to the frontend apart from the file system view | `Ide::project_model()` snapshot; the focused project view reads it |
+| Bounded bookkeeping only on the owner thread; bounds and overload behaviour | Rebuild cost above; limits in ADR 0103 decision 9, each trim noted, `large_graphs_are_bounded_and_say_so` |
+| Nothing runs or polls while unused | The model is built only from discovery results; no thread, timer or file access of its own |
+| Synthetic provider with nested, overlapping and cyclic structures | `tests/project_model.rs` provider (`*.mproj`), `cyclic_references_terminate_and_are_reported` |
+| Generation and stale-query tests; large graph bounds | `generations_advance_and_stale_queries_are_refused`; `large_graphs_are_bounded_and_say_so` |
+| Every consumer of project ownership reads the shared model | Language-server routing (`service_root`), tasks (`run_task_action_for`, scope checks, provider lookups), debug (launch defaults, provider lookup), run sessions, tests, coverage, profiling, AI project graph, search scope (`project_search_scope`, `consumers_read_the_shared_model`). Version control has no project consumer |
+| A file in two projects shows both and routes by the explicit context | `a_file_in_two_projects_shows_both_and_routes_by_the_active_context`; language-server routing prefers the active context |
+| Classification keys (appearance amendment) | `ProjectModel::classification` (`project.<language>`, `build-system.*`, `project.group.*`) and `file_classification` (`role.test`, `role.generated`); `SourceSetKind::key` gives `folder-role.*` |
+
+### Unified UI {#p4-007-unified-ui}
+
+Place: the focused project view of the project tool window (U7). The view now reads the logical model instead of the raw discovery report, without changing its layout: a project row names its group (" · in All") and says when its facts are evaluated, and gains **Sources** (source folders by role) and **References** (referenced projects and shared sources) groups when the provider gives them. While discovery re-runs after a project file changes, the previous projects stay shown with "Project files changed: updating…". Classification keys are published as data through the model for the NF-R11 contract; no new scanning, no new commands.
+
+### Validation {#p4-007-validation}
+
+| Check | Command | Result |
+|---|---|---|
+| Contract | `cargo test -p ide-language-api -p ide-languages` | Pass |
+| Model unit tests | `cargo test -p ide-core --features testing --lib project_model` | Pass: 8 |
+| Session-level | `cargo test -p ide-core --features testing --test project_model` | Pass: 6 |
+| Core | `cargo test -p ide-core --features testing --no-fail-fast` | 989 passed, 1 failed: `settings_catalogue::every_schema_setting_is_catalogued`, caused by the concurrent AG-012 change (`ai.agent.limits`) and fixed there in `7f6d0542` |
+| Workbench | `cargo test -p ide-workbench` | Pass: 320 unit and the integration targets |
+| Native app | `cargo test -p sorite-desktop explorer` and `project` | Pass: 13 and 7 |
+| Lints | `cargo fmt --all -- --check`; `cargo clippy --locked -p ide-core -p ide-workbench -p ide-language-api -p ide-languages -p ide-contracts --all-targets --features ide-core/testing -- -D warnings`; same for `sorite-desktop`; `cargo check --workspace --all-targets` | Pass |
+
+All on the development VM, 2026-12-19. Not run locally: the WebView workbench (no WebView file changed; its host compiles against the same core API in CI) and Windows and macOS (CI runners at the checkpoint).
+
+:::note Watcher in the test VM
+On this VM the native watcher reported no events for files modified in place, so the session-level test uses the polling watcher. That exposed a real gap: a polled project folder did not notice a manifest edited in place (its folder time does not change). Polled project folders now also stamp their manifest files.
+:::
+
+### Limits {#p4-007-limits}
+
+- No provider fills facts yet: every project has the default layout, no group and static origin until P4-008 and P4-009.
+- Project-layer settings cover `project.configuration` and `project.variant` only; there is no workspace settings layer in Sorite yet, so the layering is project over user.
+- Active-context choices live for the session; persisting them with the workspace is P4-010.
+- The model is rebuilt whole on each discovery; incremental rebuilds and large-workspace lookup measurements on real corpora are carried to P4H-009 (large-workspace lookup scalability).

@@ -785,13 +785,7 @@ impl Ide {
         let base = config
             .project
             .as_deref()
-            .and_then(|id| {
-                self.current_or_stale_projects()?
-                    .projects
-                    .iter()
-                    .find(|p| p.id == id)
-                    .map(|p| p.root.clone())
-            })
+            .and_then(|id| self.project(id).map(|p| p.root.clone()))
             .unwrap_or_else(|| folder.to_path_buf());
         let cwd = config.cwd.as_deref().map(|c| base.join(c));
         if let Some(cwd) = &cwd

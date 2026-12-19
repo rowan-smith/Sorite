@@ -115,6 +115,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0100](./0100-index-store-engine-and-layout.md) | Index store engine and layout: redb, one store per workspace in the cache folder, families with schema versions, one writer | Accepted 2026-12-19 |
 | [0101](./0101-indexing-coordinator-and-adaptive-budget.md) | Indexing coordinator, invalidation model and adaptive budget: one coordinator, declared inputs, stamps as checkpoints, priority classes with fairness, hysteretic resource modes | Accepted 2026-12-19 |
 | [0102](./0102-agent-process-containment.md) | Agent process containment: supervisor per agent-held tree (subreaper and verified cgroups on Linux, best effort on macOS), E-02 for every Windows spawn with fail-closed agent launches, tiered limits, one cleanup and transfer protocol; not a sandbox | Proposed 2026-12-19 (revision 2) |
+| [0103](./0103-logical-project-model.md) | Logical project model and workspace graph: provider-filled facts (groups, source sets, references, static or evaluated origin), membership with an explicit active context, generations, one model for every consumer | Proposed 2026-12-19 |
 
 ## Template
 

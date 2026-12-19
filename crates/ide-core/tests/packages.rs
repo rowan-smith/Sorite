@@ -104,6 +104,7 @@ impl LanguageProvider for Pkgx {
                 provider: self.id.clone(),
                 root: snapshot.absolute(e.folder()),
                 language: LanguageId::new("pkgx"),
+                model: Default::default(),
                 toolchain: None,
                 targets: Vec::new(),
             })

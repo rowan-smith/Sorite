@@ -358,6 +358,7 @@ impl LanguageProvider for JsProjects {
                 provider: self.id.clone(),
                 root: snapshot.absolute(&project.root),
                 language: LanguageId::new(project_language(project)),
+                model: Default::default(),
                 toolchain: None,
                 targets: targets(snapshot, project),
             });

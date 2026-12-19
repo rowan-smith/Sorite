@@ -348,6 +348,7 @@ impl LanguageProvider for Prof {
                 provider: self.id.clone(),
                 root: snapshot.absolute(e.folder()),
                 language: LanguageId::new(self.lang),
+                model: Default::default(),
                 toolchain: None,
                 targets: Vec::new(),
             })

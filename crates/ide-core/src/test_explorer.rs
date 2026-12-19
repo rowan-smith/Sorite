@@ -1216,8 +1216,7 @@ impl crate::Ide {
             .tests_provider_of(project)
             .ok_or("this project has no tests provider")?;
         let descriptor = self
-            .current_or_stale_projects()
-            .and_then(|r| r.projects.iter().find(|p| p.id == project))
+            .project(project)
             .cloned()
             .ok_or("the project is not discovered")?;
         let how = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1425,9 +1424,7 @@ impl crate::Ide {
                 };
                 let (Some(provider), Some(descriptor)) = (
                     self.tests_provider_of(&project),
-                    self.current_or_stale_projects()
-                        .and_then(|r| r.projects.iter().find(|p| p.id == project))
-                        .cloned(),
+                    self.project(&project).cloned(),
                 ) else {
                     continue;
                 };

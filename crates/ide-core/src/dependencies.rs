@@ -160,6 +160,27 @@ pub struct DependencyView {
 }
 
 impl DependencyView {
+    /// Ids of the packages the project's own members depend on directly
+    /// (for the workspace dependency graph, P4-007).
+    pub fn direct_package_ids(&self) -> Vec<String> {
+        let members: Vec<bool> = self
+            .graph
+            .packages
+            .iter()
+            .map(|p| p.origin == ide_languages::dependencies::Origin::Member)
+            .collect();
+        let mut ids: Vec<String> = self
+            .graph
+            .edges
+            .iter()
+            .filter(|e| !e.indirect && members[e.from] && !members[e.to])
+            .map(|e| self.graph.packages[e.to].id.clone())
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
     /// Indexes of the packages `package` depends on, with the edge.
     pub fn dependencies_of(&self, package: usize) -> Vec<(usize, usize)> {
         self.graph

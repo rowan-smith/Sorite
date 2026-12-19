@@ -88,6 +88,7 @@ module.exports = {
         'architecture/lifecycle',
         'architecture/files-and-search',
         'architecture/indexing',
+        'architecture/projects',
         'architecture/history-and-file-operations',
         'architecture/contracts',
         'architecture/version-control',

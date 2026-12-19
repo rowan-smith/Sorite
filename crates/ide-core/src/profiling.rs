@@ -497,13 +497,11 @@ impl Ide {
             .project
             .clone()
             .ok_or_else(|| format!("{} names no project", config.name))?;
-        let report = self
-            .current_or_stale_projects()
-            .ok_or("projects have not been discovered yet; open the project first")?;
-        let project = report
-            .projects
-            .iter()
-            .find(|p| p.id == project_id)
+        if self.current_or_stale_projects().is_none() {
+            return Err("projects have not been discovered yet; open the project first".into());
+        }
+        let project = self
+            .project(&project_id)
             .cloned()
             .ok_or_else(|| format!("the project `{project_id}` is not open"))?;
         let provider = self
