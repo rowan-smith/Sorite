@@ -1168,6 +1168,25 @@ fn lldb_dap_agent_sessions_never_source_the_persons_lldbinit() {
     let main = f.root.join("main.cpp");
     f.ide.toggle_breakpoint(&main, 15).unwrap();
     let env = [("HOME", home_text.as_str())];
+    // Only the full tool discovery confirms lldb-dap's version (it runs
+    // `lldb --version`); agents are refused until it has.
+    wait(
+        &mut f.ide,
+        "tool discovery",
+        Duration::from_secs(120),
+        |ide| ide.toolchains().is_some() && !ide.toolchains_discovering(),
+    );
+    if let Some(snapshot) = f.ide.toolchains() {
+        for i in snapshot.of("lldb-dap") {
+            eprintln!(
+                "AG-011 lldbinit fixture: {} version {:?} from {:?} ({:?})",
+                i.executable.display(),
+                i.version,
+                i.version_source,
+                i.version_note
+            );
+        }
+    }
     for holder in [Holder::Person, Holder::AgentSession(1)] {
         let _ = std::fs::remove_file(&marker);
         let id = f

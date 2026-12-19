@@ -694,6 +694,10 @@ impl Run<'_> {
                         note = Some("not run: its folder has no execution permission".into());
                         continue;
                     }
+                    if self.stats.spawned >= self.options.limits.max_commands {
+                        note = Some("not run: this discovery's command budget is spent".into());
+                        continue;
+                    }
                     if let Some(text) = self.run_program(&program, &rule.args)
                         && let Some(v) = capture(&text)
                     {

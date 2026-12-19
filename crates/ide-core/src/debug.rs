@@ -714,6 +714,14 @@ impl Ide {
         // An agent debugs only with an adapter whose inspection is verified
         // for its version (ADR 0077 amendment 4): fail closed.
         if let Holder::AgentSession(_) = holder {
+            // Versions are confirmed by the full tool discovery (the quick
+            // one runs nothing): say so rather than call it unverified.
+            if plan.adapter_version.is_none() && self.toolchains_discovering() {
+                return Err(format!(
+                    "agents cannot debug with `{}` yet: its version is still being checked; try again when tool discovery finishes",
+                    plan.adapter_id
+                ));
+            }
             crate::agent_observe::verified_adapter(
                 &plan.adapter_id,
                 plan.adapter_version.as_deref(),
