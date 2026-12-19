@@ -794,7 +794,12 @@ pattern = 'lldb version ([0-9.]+)'
     let mut dirs: Vec<&Path> = bins.iter().map(PathBuf::as_path).collect();
     dirs.push(&llvm);
     let runner = Recorder {
-        answer: Some((llvm.join("lldb"), "lldb version 18.1.3\n".into())),
+        // Discovery runs the sibling beside the link-free executable
+        // (macOS temporary folders sit behind `/var` -> `/private/var`).
+        answer: Some((
+            std::fs::canonicalize(llvm.join("lldb")).unwrap(),
+            "lldb version 18.1.3\n".into(),
+        )),
         ..Recorder::default()
     };
     let probes = Probes::parse(ADAPTERS).unwrap();
