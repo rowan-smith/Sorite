@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
-use ide_core::debug::{Children, Holder, SessionState, SourceMatch};
+use ide_core::debug::{Children, SessionState, SourceMatch};
 use ide_core::languages::provider::OutputStream;
 use ide_core::tasks::{RunId, RunState, TaskId};
 use ide_core::{Ide, IdeOptions, ProjectsState};
@@ -1143,6 +1143,7 @@ class Widget
 #[test]
 #[ignore = "requires a C++ compiler, CMake and lldb-dap with Python"]
 fn lldb_dap_agent_sessions_never_source_the_persons_lldbinit() {
+    use ide_core::debug::Holder;
     let dir = tempfile::tempdir().unwrap();
     let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
     let marker = base.join("getter-ran");
