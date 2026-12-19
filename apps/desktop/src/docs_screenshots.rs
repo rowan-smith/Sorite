@@ -1046,6 +1046,52 @@ fn invalidate_caches(theme: &str) {
     );
 }
 
+/// Find in Files with the text index on (P4-005): the note under the
+/// result count says how many files the index ruled out.
+fn text_index(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    h.state_mut().ide.set_text_index(true).unwrap();
+    wait_until(&mut h, "the text index", |app| app.ide.indexing_idle());
+    command(&mut h, ids::FIND_IN_FILES);
+    frames(&mut h, 2);
+    h.event(egui::Event::Text("basket".into()));
+    h.key_press(Key::Enter);
+    // The example's files were just written: the index trusts them once
+    // their bytes are confirmed after a 2 s window (and the language
+    // server's build output may keep it busy a moment). Search again, as
+    // Search Again would, until the index has ruled files out.
+    let query = ide_core::search::SearchQuery {
+        pattern: "basket".into(),
+        ..Default::default()
+    };
+    for attempt in 0.. {
+        wait_until(&mut h, "the results", |app| {
+            matches!(
+                app.ide.search_state(),
+                ide_core::search::SearchState::Done(_)
+            )
+        });
+        if matches!(
+            h.state().ide.search_state(),
+            ide_core::search::SearchState::Done(r) if r.files_skipped > 0
+        ) && h.state().ide.indexing_idle()
+        {
+            break;
+        }
+        assert!(attempt < 40, "the index never ruled a file out");
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        frames(&mut h, 1);
+        h.state_mut()
+            .ide
+            .search_workspace(&query, Default::default())
+            .unwrap();
+    }
+    frames(&mut h, 4);
+    shoot(&mut h, "guides/search-and-problems/text-index", theme);
+}
+
 /// Power Save Mode on (P4-004): the application menu's check item and
 /// the status bar item.
 fn power_save(theme: &str) {
@@ -1466,6 +1512,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         BOTH,
     ),
     ("guides/indexing/power-save", power_save, BOTH),
+    ("guides/search-and-problems/text-index", text_index, BOTH),
     ("guides/ai/no-provider", ai_no_provider, DARK),
     ("guides/ai/agents", ai_agents, BOTH),
     ("guides/ai/chat", ai_chat, BOTH),

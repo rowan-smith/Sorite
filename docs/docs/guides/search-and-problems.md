@@ -23,7 +23,15 @@ Open it from the second button of the left bar, or with **Ctrl+Shift+F** (**Alt+
 | Filter button | Shows *Files to include* and *Files to exclude* (globs separated by commas, such as `*.rs, src/**`) and *Search ignored files*. |
 | Chevron before the field | Shows the replace field and **Replace All…**. |
 
-Open files are searched as edited, including unsaved changes. When a file changes after the search, a note offers **Search Again**. When a folder's machine is disconnected, the view names it: its files may be missing from the results.
+Open files are searched as edited, including unsaved changes. When a file changes after the search, a note offers **Search Again**.
+
+### Faster search in large folders
+
+Turn on **Text search index** in Settings, under *Performance*. Sorite then keeps an index of which files contain which three-letter sequences, and a search reads only the files that can match. Results are the same as without the index. A line under the result count says how many files the index ruled out. While the index is still building, files it has not reached yet are read as usual.
+
+![Find in Files for "basket" with the text index on: 7 matches in 36 files searched, and under it "The text index ruled out 34 files."](/img/docs/guides/search-and-problems/text-index-dark.png)
+
+The index is off by default. It takes disk space about the size of your source or more, and building it keeps a background thread busy for seconds to a minute (see [Indexing](indexing.md)). A pattern without three letters in a row that every match must contain, such as `ab` or `.*`, searches every file. When a folder's machine is disconnected, the view names it: its files may be missing from the results.
 
 ### Replace
 

@@ -21,8 +21,11 @@
 //!   ([`IndexReader`]); the coordinator indexes what is on disk.
 
 pub mod governor;
+pub mod listing;
 pub(crate) mod platform;
+pub mod postings;
 pub mod scheduler;
+pub mod text;
 pub mod worker;
 
 use std::path::{Path, PathBuf};
@@ -32,7 +35,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Sender, TrySendError, bounded};
-use ide_index_store::{FamilySnapshot, IndexStore};
+use ide_index_store::{FamilySnapshot, FamilySpec, IndexStore};
 
 pub use governor::{Mode, Reason, Signals};
 pub use scheduler::Priority;
@@ -76,22 +79,33 @@ impl Handle {
         }
     }
 
-    fn stop(mut self, wait: bool) {
+    /// Stop the coordinator; without `wait`, its thread is returned (it
+    /// stops at its next file and exits alone).
+    fn stop(mut self, wait: bool) -> Option<JoinHandle<()>> {
         self.shared.cancel.store(true, Ordering::Relaxed);
         drop(self.tx);
-        // Not waited for: it stops at its next file and exits alone.
-        if let Some(thread) = self.thread.take()
-            && wait
-        {
-            let deadline = Instant::now() + STOP_WAIT;
-            while !thread.is_finished() && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            if thread.is_finished() {
-                let _ = thread.join();
-            }
+        let thread = self.thread.take()?;
+        if !wait {
+            return Some(thread);
         }
+        let deadline = Instant::now() + STOP_WAIT;
+        while !thread.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if thread.is_finished() {
+            let _ = thread.join();
+        }
+        None
     }
+}
+
+/// `indexers`, with the text index added when `search.text_index` is on.
+pub(crate) fn with_text_index(indexers: &[Arc<dyn Indexer>], on: bool) -> Vec<Arc<dyn Indexer>> {
+    let mut all = indexers.to_vec();
+    if on && !all.iter().any(|i| i.spec().id == text::TEXT_ID) {
+        all.push(Arc::new(text::TextIndexer::default()));
+    }
+    all
 }
 
 pub(crate) struct Indexing {
@@ -107,6 +121,10 @@ pub(crate) struct Indexing {
     busy_since: Option<Instant>,
     /// The progress notification of a long run, and when it was updated.
     progress: Option<(crate::notifications::NotificationId, Instant)>,
+    /// A stopped coordinator the next one waits for, and the families
+    /// the next one discards first (an indexer was turned off or on).
+    previous: Vec<JoinHandle<()>>,
+    reset: Vec<FamilySpec>,
 }
 
 impl Indexing {
@@ -122,6 +140,8 @@ impl Indexing {
             waker,
             busy_since: None,
             progress: None,
+            previous: Vec::new(),
+            reset: Vec::new(),
         }
     }
 
@@ -152,6 +172,10 @@ impl Indexing {
             self.limits.clone(),
             rx,
             Arc::clone(&shared),
+        )
+        .replacing(
+            std::mem::take(&mut self.previous),
+            std::mem::take(&mut self.reset),
         );
         let thread = std::thread::Builder::new()
             .name("indexing".into())
@@ -202,7 +226,9 @@ impl Subsystem for Indexing {
         if self.handle.as_ref().is_some_and(|h| h.roots != roots)
             && let Some(h) = self.handle.take()
         {
-            h.stop(false);
+            // Not waited for: a later coordinator of the same roots would
+            // wait, but these are other roots.
+            drop(h.stop(false));
             self.status = None;
             cx.mark(Invalidation::Indexing);
         }
@@ -211,6 +237,9 @@ impl Subsystem for Indexing {
     fn shutdown(&mut self) {
         if let Some(h) = self.handle.take() {
             h.stop(true);
+        }
+        for previous in self.previous.drain(..) {
+            let _ = previous.join();
         }
     }
 }
@@ -424,6 +453,83 @@ impl Ide {
         }
     }
 
+    /// Register or drop the text indexer (`search.text_index`). The
+    /// coordinator restarts with the new set of indexers; the new one
+    /// waits for the old one on its own thread, then discards the text
+    /// index, so turning it off frees its entries and turning it on starts
+    /// clean.
+    pub(crate) fn text_index_sync(&mut self, on: bool) {
+        let has = self
+            .indexing
+            .indexers
+            .iter()
+            .any(|i| i.spec().id == text::TEXT_ID);
+        if on == has {
+            return;
+        }
+        if on {
+            self.indexing
+                .indexers
+                .push(Arc::new(text::TextIndexer::default()));
+        } else {
+            self.indexing
+                .indexers
+                .retain(|i| i.spec().id != text::TEXT_ID);
+        }
+        self.indexing.reset = vec![text::TEXT_FAMILY, text::TEXT_POSTINGS];
+        if let Some(thread) = self.indexing.handle.take().and_then(|h| h.stop(false)) {
+            self.indexing.previous.push(thread);
+        }
+        self.indexing.status = None;
+        self.mark(Invalidation::Indexing);
+    }
+
+    /// Whether the text search index is on (`search.text_index`).
+    pub fn text_index_enabled(&self) -> bool {
+        self.indexing
+            .indexers
+            .iter()
+            .any(|i| i.spec().id == text::TEXT_ID)
+    }
+
+    /// The store whose folder listings may answer Quick Open: the
+    /// coordinator runs on it (whether they are complete is read on the
+    /// listing thread).
+    pub(crate) fn index_listing_store(&self) -> Option<Arc<IndexStore>> {
+        self.indexing.handle.as_ref()?;
+        self.index_store()
+    }
+
+    /// The text index query for a workspace search: `None` unless the
+    /// text indexer is registered, the coordinator runs on an open store
+    /// and the pattern requires some trigrams. Reading the postings
+    /// happens on the search thread.
+    pub(crate) fn text_query(&self, query: &crate::search::SearchQuery) -> Option<text::TextQuery> {
+        self.indexing.handle.as_ref()?;
+        if !self
+            .indexing
+            .indexers
+            .iter()
+            .any(|i| i.spec().id == text::TEXT_ID)
+        {
+            return None;
+        }
+        let store = self.index_store()?;
+        let trigrams = text::query_trigrams(&query.pattern, query.regex, query.case_sensitive);
+        if trigrams.is_empty() {
+            return None;
+        }
+        Some(text::TextQuery {
+            store,
+            roots: self
+                .roots()
+                .iter()
+                .map(|r| r.root().to_path_buf())
+                .collect(),
+            trigrams,
+        })
+    }
+
     /// A reader over the open store with this session's unsaved buffers
     /// laid over it; `None` until the coordinator runs.
     pub fn index_reader(&self) -> Option<IndexReader> {
@@ -447,6 +553,28 @@ impl Ide {
     /// bookkeeping; nothing at all without a registered indexer.
     pub(crate) fn indexing_tick(&mut self) {
         if self.indexing.indexers.is_empty() {
+            // The last indexer was turned off: discard its families once
+            // the coordinator has stopped, off this thread.
+            if !self.indexing.reset.is_empty()
+                && let Some(store) = self.index_store()
+            {
+                let previous = std::mem::take(&mut self.indexing.previous);
+                let reset = std::mem::take(&mut self.indexing.reset);
+                // A coordinator started later waits for this thread too.
+                if let Ok(thread) = std::thread::Builder::new()
+                    .name("indexing-reset".into())
+                    .spawn(move || {
+                        for p in previous {
+                            let _ = p.join();
+                        }
+                        for family in reset {
+                            let _ = store.reset(&family);
+                        }
+                    })
+                {
+                    self.indexing.previous.push(thread);
+                }
+            }
             return;
         }
         let roots: Vec<PathBuf> = self

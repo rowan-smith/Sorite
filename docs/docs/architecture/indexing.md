@@ -4,7 +4,7 @@ title: Indexing
 
 # Indexing
 
-Phase 4 gives Sorite persistent indexes, so that a reopened workspace can find files, symbols and facts at once instead of walking every folder again. This page describes the parts in place so far: the **index store** (P4-003) and the **indexing coordinator** that fills and updates indexes (P4-004). The first concrete indexes (P4-005, P4-006) are added here as they land.
+Phase 4 gives Sorite persistent indexes, so that a reopened workspace can find files, symbols and facts at once instead of walking every folder again. This page describes the parts in place so far: the **index store** (P4-003), the **indexing coordinator** that fills and updates indexes (P4-004), and the opt-in **text index** with the file listings Quick Open reads (P4-005, [Files and search](./files-and-search.md#the-text-index-opt-in)). P4-006 adds the next index.
 
 Design: proposed [ADR 0100](../adr/0100-index-store-engine-and-layout.md) (store) and [ADR 0101](../adr/0101-indexing-coordinator-and-adaptive-budget.md) (coordinator). Facts an index holds follow [ADR 0099](../adr/0099-semantic-fact-model-and-provider-tiers.md).
 
@@ -60,6 +60,10 @@ One coordinator per session runs on its own thread. It starts only when an index
 - **Checkpoints.** Outputs and stamps are committed together, outputs first. A killed session resumes from the last batch without reading unchanged files again.
 - **Priorities.** Active document, visible documents, open projects, dependencies, interactive queries, then background. A class that has waited through 8 picks of others goes next, so nothing starves.
 - **Unsaved buffers.** Queries through `IndexReader` use the open document's current text for that file; unsaved text is never stored.
+- **Inverted indexes (P4-005).** An indexer may declare a postings family. Its entries are then terms: the coordinator keeps a forward entry per file (its slot and terms) and updates the postings by the difference when the file changes. Postings are written before forward entries and stamps, so a crash never leaves a stamp that vouches for missing postings. An overflowing file gets the term *all*, so it matches every query rather than none.
+- **Racy stamps.** A file modified within 2 s of being indexed gets a racy stamp. Queries do not trust it. After the window the coordinator reads the file once more and clears the mark if the bytes hash the same, without running the indexers (one timed wake, no polling).
+- **Complete listings.** When the queue drains and no folder limit left a listing out since the last full rescan, the coordinator marks each root's listings complete. Quick Open then reads them instead of walking. A change to an ignore file reconciles every root again.
+- **Switching indexers.** Turning an indexer off or on restarts the coordinator. The new one waits for the old one on its own thread, discards the families involved and forces those indexers to read every file again.
 - **Cancellation.** Changing the folders stops the coordinator and drops its queue; shutdown waits at most 2 s; a removed folder's queued work is dropped.
 
 ### Adaptive budget
@@ -115,8 +119,9 @@ Every limit hit is reported with examples. Symlinks are not followed, exclusions
 
 ## Limits
 
-- No concrete index is registered yet (P4-005 adds the first), so the coordinator does not run in the product.
+- The only index so far is the opt-in text index, so by default the coordinator does not run in the product and Quick Open walks the folders.
+- Listings skip names that are not UTF-8, so a root with such names lists them only through a walk (search still reads them).
 - Battery, memory and thermal signals are read on Linux only; elsewhere they are unknown until P4H-009.
-- Store files are larger than they need to be until compacted; when to compact is decided with the first index (P4-004).
+- Store files are larger than they need to be until compacted. With the text index, the largest corpus entry's file was 2.5 times its live entries (P4-005); compaction is tracked for P4H-009.
 - On Linux a closed store's memory is reused by the process, but the resident size does not drop at once (the allocator keeps the pages).
 - A second window on the same workspace cannot index until the first closes.

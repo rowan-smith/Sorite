@@ -31,6 +31,7 @@ ide-extensions.workspace = true
 serde.workspace = true
 toml.workspace = true
 regex.workspace = true
+regex-syntax.workspace = true
 ignore.workspace = true
 globset.workspace = true
 notify.workspace = true

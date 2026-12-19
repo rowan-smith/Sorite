@@ -94,3 +94,7 @@ Background builds, indexing and restores must stay within a bounded concurrency 
 ## Amendment 2026-12-19: adaptive indexing measurement and tuning (owner)
 
 Comprehensive measurement and tuning of the adaptive, resource-aware indexing architecture established in P4-004 (see its 2026-12-19 amendment): CPU, memory pressure, interaction, battery and thermal inputs, priority order, idle versus interactive throughput, hysteresis and fairness (no oscillation, no starvation), and coordination with language services, builds, tests and debugging. Advisory numbers recorded with environment; no numeric CI gate.
+
+## Carried from P4-005 (2026-12-19): index store size and the text index default
+
+The text index (P4-005) is opt-in because its store file measured 1.2 to 5.7 times the source; on the largest entry the live entries were about 60% of the source and the rest was free pages left by the build's many small writes (a compacted copy was 43% smaller). Decide when and how the store compacts (redb compaction needs exclusive access, so it fits a coordinator restart or close), reduce postings size where cheap (forward entries, block encoding), measure again on the corpus including the manually fetched large entries, and revisit the `search.text_index` default with those numbers. Also time Quick Open from complete listings against the walk on the large entries (P4-005 tested the path but did not time it).

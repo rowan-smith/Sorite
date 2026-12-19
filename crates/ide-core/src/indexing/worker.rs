@@ -30,14 +30,23 @@ use ide_index_store::{Batch, FamilySpec, IndexStore, Snapshot, StoreError};
 
 use super::governor::{Budget, Governor, Mode, Reason, SAMPLE_EVERY, Signals};
 use super::platform;
+use super::postings::{self, Changes, Forward};
 use super::scheduler::{Priority, Scheduler, Work};
 use crate::workspace_fs::{AccessError, EntryKind, RelPath, Visit, WalkBudget, WorkspaceFs};
 
 /// Checkpoints: file stamps and folder listings.
 pub const FILES_FAMILY: FamilySpec = FamilySpec {
     name: "sorite.index.files",
-    schema: 1,
+    schema: 2,
 };
+
+/// A file modified this close to when it was indexed may change again
+/// within the same modification time; its stamp is not trusted to prove
+/// it unchanged (the "racy" case), and it is indexed again.
+const RACY: Duration = Duration::from_secs(2);
+
+/// Racy files remembered for confirmation at most.
+const MAX_RACY_FILES: usize = 10_000;
 
 /// What an indexer reads and writes. Invalidation is derived from it:
 /// a file is indexed when its stamp or an indexer's schema changed, or
@@ -55,6 +64,11 @@ pub struct IndexerSpec {
     pub manifests: &'static [&'static str],
     /// Largest file it reads.
     pub max_file_bytes: usize,
+    /// For an inverted index: where the coordinator keeps, per term, the
+    /// files that contain it ([`super::postings`]). The indexer's entries
+    /// are then terms (values ignored), and its family holds one forward
+    /// entry per file.
+    pub postings: Option<FamilySpec>,
 }
 
 impl IndexerSpec {
@@ -341,7 +355,7 @@ struct Root {
 }
 
 /// FNV-1a: stable across builds (the key prefix must not change).
-fn root_id(path: &Path) -> [u8; 8] {
+pub(super) fn root_id(path: &Path) -> [u8; 8] {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in path.to_string_lossy().as_bytes() {
         h ^= u64::from(*b);
@@ -360,6 +374,13 @@ fn key(root: &Root, tag: u8, rel: &str) -> Vec<u8> {
 
 fn file_key(root: &Root, rel: &str) -> Vec<u8> {
     key(root, b'F', rel)
+}
+
+/// The mark that a root's listings are complete.
+pub(super) fn complete_key(root: &[u8; 8]) -> Vec<u8> {
+    let mut k = root.to_vec();
+    k.push(b'C');
+    k
 }
 
 fn dir_key(root: &Root, rel: &str) -> Vec<u8> {
@@ -388,11 +409,34 @@ struct Stamp {
     state: FileState,
     /// `(indexer id, schema)` of the indexers that ran.
     indexers: Vec<(String, u32)>,
+    /// Modified within [`RACY`] of being indexed.
+    racy: bool,
+    /// FNV-1a of the bytes indexed: a racy stamp is confirmed by reading
+    /// the file again once the window has passed, without re-indexing.
+    hash: u64,
+}
+
+/// FNV-1a over file bytes.
+fn content_hash(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+/// Whether a modification time is within [`RACY`] of now.
+fn racy(modified: (i64, u32)) -> bool {
+    let now = std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    modified.0 + RACY.as_secs() as i64 >= now
 }
 
 impl Stamp {
     fn encode(&self) -> Vec<u8> {
-        let mut v = vec![1u8];
+        let mut v = vec![2u8];
         v.extend_from_slice(&self.size.to_le_bytes());
         v.extend_from_slice(&self.modified.0.to_le_bytes());
         v.extend_from_slice(&self.modified.1.to_le_bytes());
@@ -404,12 +448,14 @@ impl Stamp {
             v.extend_from_slice(id);
             v.extend_from_slice(&schema.to_le_bytes());
         }
+        v.push(u8::from(self.racy));
+        v.extend_from_slice(&self.hash.to_le_bytes());
         v
     }
 
     fn decode(v: &[u8]) -> Option<Self> {
         let mut r = v.get(1..)?;
-        if v.first() != Some(&1) {
+        if v.first() != Some(&2) {
             return None;
         }
         let mut take = |n: usize| -> Option<&[u8]> {
@@ -434,13 +480,42 @@ impl Stamp {
             let schema = u32::from_le_bytes(take(4)?.try_into().ok()?);
             indexers.push((id, schema));
         }
+        let racy = take(1)?[0] != 0;
+        let hash = u64::from_le_bytes(take(8)?.try_into().ok()?);
         Some(Self {
             size,
             modified: (secs, nanos),
             state,
             indexers,
+            racy,
+            hash,
         })
     }
+}
+
+/// Whether indexer `id` (at `schema`) covers the file `rel` of the root
+/// with id `root`, and the file is unchanged on disk since: its stamp says
+/// indexed, by that indexer, not racy, and size and modification time are
+/// the disk's. A query may then trust the index for it.
+pub(super) fn covered_and_unchanged(
+    files: &Snapshot,
+    root: &[u8; 8],
+    rel: &str,
+    abs: &Path,
+    id: &str,
+    schema: u32,
+) -> bool {
+    let mut k = Vec::with_capacity(9 + rel.len());
+    k.extend_from_slice(root);
+    k.push(b'F');
+    k.extend_from_slice(rel.as_bytes());
+    let Some(stamp) = files.get(&k).ok().flatten().and_then(|v| Stamp::decode(&v)) else {
+        return false;
+    };
+    stamp.state == FileState::Indexed
+        && !stamp.racy
+        && stamp.indexers.iter().any(|(i, s)| i == id && *s == schema)
+        && disk_stamp(abs) == Some((stamp.size, stamp.modified))
 }
 
 /// Size and modification time without following a link; `None` for a
@@ -477,7 +552,7 @@ fn encode_listing(files: &[String], dirs: &[String]) -> Vec<u8> {
     v
 }
 
-fn decode_listing(v: &[u8]) -> (BTreeSet<String>, BTreeSet<String>) {
+pub(super) fn decode_listing(v: &[u8]) -> (BTreeSet<String>, BTreeSet<String>) {
     let mut files = BTreeSet::new();
     let mut dirs = BTreeSet::new();
     for part in v.split(|b| *b == 0).filter(|p| !p.is_empty()) {
@@ -520,6 +595,7 @@ enum Outcome {
     Indexed {
         outputs: Vec<(usize, Entries)>,
         indexers: Vec<(String, u32)>,
+        hash: u64,
     },
     Skipped(FileState),
     Gone,
@@ -541,6 +617,19 @@ pub(crate) struct Coordinator {
     files_per_root: HashMap<usize, usize>,
     last_publish: Option<Instant>,
     published: Option<(Phase, Mode)>,
+    /// Whether the listings were marked complete since the last work.
+    listed: bool,
+    /// A folder limit left listings out since the last full rescan.
+    gaps: bool,
+    /// Racy files to confirm after [`RACY`], and when the last was noted.
+    racy_files: Vec<PathBuf>,
+    racy_since: Option<Instant>,
+    /// The coordinator this one replaces: waited for on this thread
+    /// before anything is written.
+    previous: Vec<std::thread::JoinHandle<()>>,
+    /// Families discarded before the first rescan (an indexer turned off
+    /// or on).
+    reset: Vec<FamilySpec>,
 }
 
 impl Coordinator {
@@ -580,7 +669,24 @@ impl Coordinator {
             files_per_root: HashMap::new(),
             last_publish: None,
             published: None,
+            listed: false,
+            gaps: false,
+            racy_files: Vec::new(),
+            racy_since: None,
+            previous: Vec::new(),
+            reset: Vec::new(),
         }
+    }
+
+    /// Wait for `previous` and discard `reset` before indexing.
+    pub(crate) fn replacing(
+        mut self,
+        previous: Vec<std::thread::JoinHandle<()>>,
+        reset: Vec<FamilySpec>,
+    ) -> Self {
+        self.previous = previous;
+        self.reset = reset;
+        self
     }
 
     fn cancelled(&self) -> bool {
@@ -588,7 +694,38 @@ impl Coordinator {
     }
 
     pub(crate) fn run(mut self) {
-        self.rescan(Priority::Background);
+        for previous in std::mem::take(&mut self.previous) {
+            let _ = previous.join();
+        }
+        // Forward entries first: a file is covered only with both. The
+        // indexers whose families were discarded read every file again
+        // (their stamps still name them).
+        let reset = std::mem::take(&mut self.reset);
+        let force: BTreeSet<String> = self
+            .indexers
+            .iter()
+            .filter(|i| {
+                let spec = i.spec();
+                reset
+                    .iter()
+                    .any(|f| *f == spec.family || Some(*f) == spec.postings)
+            })
+            .map(|i| i.spec().id.to_owned())
+            .collect();
+        for family in &reset {
+            if let Err(e) = self.store.reset(family) {
+                self.status.error = Some(e.to_string());
+            }
+        }
+        for root in &self.roots {
+            self.sched.push(
+                Work::Reconcile {
+                    folder: root.path.clone(),
+                    force: force.clone(),
+                },
+                Priority::Background,
+            );
+        }
         loop {
             if self.cancelled() {
                 break;
@@ -610,13 +747,37 @@ impl Coordinator {
                 let budget = self.governor.decide(&signals, Instant::now());
                 self.status.mode = budget.mode;
                 self.status.reason = budget.reason;
+                self.mark_listings();
                 self.publish(Phase::Idle, true);
-                match self.rx.recv() {
+                // One timed wake confirms racy files; otherwise idle
+                // waits for a command without polling.
+                let due = self
+                    .racy_since
+                    .filter(|_| !self.racy_files.is_empty())
+                    .map(|t| {
+                        (t + RACY + Duration::from_millis(100))
+                            .saturating_duration_since(Instant::now())
+                    });
+                let got = match due {
+                    None => self.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                    Some(d) => self.rx.recv_timeout(d),
+                };
+                match got {
                     Ok(cmd) => self.apply(cmd),
-                    Err(_) => return self.stop(),
+                    Err(RecvTimeoutError::Timeout) => {
+                        self.racy_since = None;
+                        let mut files = std::mem::take(&mut self.racy_files);
+                        files.sort();
+                        files.dedup();
+                        for path in files {
+                            self.sched.push(Work::File(path), Priority::Background);
+                        }
+                    }
+                    Err(RecvTimeoutError::Disconnected) => return self.stop(),
                 }
                 continue;
             }
+            self.listed = false;
             let budget = self.budget();
             let Some((work, priority)) = self.sched.next(|p| budget.admits(p)) else {
                 self.publish(Phase::Waiting, true);
@@ -664,7 +825,84 @@ impl Coordinator {
         self.publish(Phase::Stopped, true);
     }
 
+    /// A racy stamp (the file changed within moments of being read) is
+    /// trusted again once the window has passed and the bytes still hash
+    /// the same; the stamp is rewritten without running the indexers.
+    /// Within the window it counts as unchanged for the coordinator (the
+    /// search prefilter never trusts it) and is checked again later.
+    fn confirm_racy(&mut self, old: &Stamp, ri: usize, rel: &str) -> bool {
+        let abs = abs_of(&self.roots[ri], rel);
+        if racy(old.modified) {
+            self.note_racy(abs);
+            return true;
+        }
+        if old.state != FileState::Indexed {
+            return true;
+        }
+        let root = &self.roots[ri];
+        let cancel = || self.shared.cancel.load(Ordering::Relaxed);
+        let limit = usize::try_from(old.size.saturating_add(1)).unwrap_or(usize::MAX);
+        let same = root
+            .fs
+            .relative(&abs)
+            .ok()
+            .and_then(|r| root.fs.read(&r, limit, &cancel).ok())
+            .is_some_and(|b| b.len() as u64 == old.size && content_hash(&b) == old.hash);
+        if same {
+            let clear = Stamp {
+                size: old.size,
+                modified: old.modified,
+                state: old.state,
+                indexers: old.indexers.clone(),
+                racy: false,
+                hash: old.hash,
+            };
+            let mut batch = Batch::new();
+            if batch.put(&file_key(root, rel), &clear.encode()).is_ok() {
+                let _ = self.store.write(&FILES_FAMILY, &batch);
+            }
+        }
+        same
+    }
+
+    /// Remember a racy file to confirm once its window has passed
+    /// (bounded; past the bound, the next rescan confirms the rest).
+    fn note_racy(&mut self, path: PathBuf) {
+        if self.racy_files.len() < MAX_RACY_FILES {
+            self.racy_files.push(path);
+        }
+        self.racy_since = Some(Instant::now());
+    }
+
+    /// With the queue drained, every root's listings describe its tree:
+    /// mark them complete, so Quick Open can answer from them. A folder
+    /// limit (depth, entries, unreadable) that left listings out removes
+    /// the mark instead, until a full rescan finds none.
+    fn mark_listings(&mut self) {
+        if self.listed {
+            return;
+        }
+        self.listed = true;
+        let complete = !self.gaps && self.status.error.is_none();
+        let mut batch = Batch::new();
+        for root in &self.roots {
+            let k = complete_key(&root.id);
+            let r = if complete {
+                batch.put(&k, &[])
+            } else {
+                batch.delete(&k)
+            };
+            if r.is_err() {
+                return;
+            }
+        }
+        if let Err(e) = self.store.write(&FILES_FAMILY, &batch) {
+            self.status.error = Some(e.to_string());
+        }
+    }
+
     fn rescan(&mut self, priority: Priority) {
+        self.gaps = false;
         for root in &self.roots {
             self.sched.push(
                 Work::Reconcile {
@@ -828,6 +1066,7 @@ impl Coordinator {
             return;
         };
         if rel.split('/').filter(|s| !s.is_empty()).count() > self.limits.max_depth {
+            self.gaps = true;
             self.hit(LimitHit::TooDeep, &rel);
             return;
         }
@@ -871,6 +1110,7 @@ impl Coordinator {
                 return;
             }
             Err(_) => {
+                self.gaps = true;
                 self.hit(LimitHit::Unreadable, &rel);
                 return;
             }
@@ -881,6 +1121,7 @@ impl Coordinator {
                 crate::workspace_fs::WalkStop::Entries | crate::workspace_fs::WalkStop::DirEntries
             )
         ) {
+            self.gaps = true;
             self.hit(LimitHit::FolderTooLarge, &rel);
         }
         if matches!(stop, Some(crate::workspace_fs::WalkStop::Cancelled)) {
@@ -919,6 +1160,7 @@ impl Coordinator {
         {
             // A listing too large to record is reconciled again next
             // time; nothing is lost.
+            self.gaps = true;
             self.hit(LimitHit::FolderTooLarge, &rel);
         }
         for dir in &dirs {
@@ -942,7 +1184,7 @@ impl Coordinator {
                 .as_ref()
                 .and_then(|s| s.get(&file_key(&self.roots[ri], &file_rel)).ok().flatten())
                 .and_then(|v| Stamp::decode(&v));
-            if force.is_empty() && self.unchanged(old.as_ref(), stamp, &file_rel) {
+            if force.is_empty() && self.unchanged(old.as_ref(), stamp, ri, &file_rel) {
                 continue;
             }
             changed.push(Item {
@@ -976,11 +1218,20 @@ impl Coordinator {
     /// Whether the file is as its checkpoint says (and every indexer that
     /// reads it ran at its current schema). Limits recorded at the
     /// checkpoint are reported again.
-    fn unchanged(&mut self, old: Option<&Stamp>, stamp: (u64, (i64, u32)), rel: &str) -> bool {
+    fn unchanged(
+        &mut self,
+        old: Option<&Stamp>,
+        stamp: (u64, (i64, u32)),
+        ri: usize,
+        rel: &str,
+    ) -> bool {
         let Some(old) = old else {
             return false;
         };
         if (old.size, old.modified) != stamp {
+            return false;
+        }
+        if old.racy && !self.confirm_racy(old, ri, rel) {
             return false;
         }
         let wanted: Vec<(String, u32)> = self
@@ -1038,7 +1289,7 @@ impl Coordinator {
                 .as_ref()
                 .and_then(|s| s.get(&file_key(&self.roots[ri], &rel)).ok().flatten())
                 .and_then(|v| Stamp::decode(&v));
-            if self.unchanged(old.as_ref(), stamp, &rel) {
+            if self.unchanged(old.as_ref(), stamp, ri, &rel) {
                 continue;
             }
             if old.is_none() {
@@ -1170,6 +1421,13 @@ impl Coordinator {
             .map(|i| self.store.read(&i.spec().family).ok())
             .collect();
         let mut forgotten = Vec::new();
+        // Inverted indexes: postings snapshots and the changes to make.
+        let posting_snaps: Vec<Option<Snapshot>> = self
+            .indexers
+            .iter()
+            .map(|i| i.spec().postings.and_then(|f| self.store.read(&f).ok()))
+            .collect();
+        let mut changes: Vec<Changes> = self.indexers.iter().map(|_| Changes::default()).collect();
         for ((_, outcome, hits), item) in results.into_iter().zip(items) {
             for hit in hits {
                 self.hit(hit, &item.rel);
@@ -1178,16 +1436,24 @@ impl Coordinator {
             let fkey = file_key(root, &item.rel);
             let prefix = outputs_prefix(&fkey);
             // Old outputs go in every family (an indexer may no longer
-            // read the file).
+            // read the file); an inverted index's forward entry is kept
+            // aside to work out the difference.
+            let mut old_forward: Vec<Option<Forward>> =
+                self.indexers.iter().map(|_| None).collect();
             for (fi, snap) in snapshots.iter().enumerate() {
                 if let Some(snap) = snap
                     && let Ok((old, _)) = snap.prefix(&prefix, usize::MAX)
                 {
-                    for (k, _) in old {
+                    for (k, v) in old {
+                        if self.indexers[fi].spec().postings.is_some() && k == prefix {
+                            old_forward[fi] = Forward::decode(&v);
+                        }
                         let _ = per_family[fi].delete(&k);
                     }
                 }
             }
+            let mut new_terms: Vec<Option<Vec<Vec<u8>>>> =
+                self.indexers.iter().map(|_| None).collect();
             match outcome {
                 Outcome::Gone => {
                     forgotten.push(fkey);
@@ -1196,6 +1462,8 @@ impl Coordinator {
                     let stamp = Stamp {
                         size: item.stamp.0,
                         modified: item.stamp.1,
+                        racy: racy(item.stamp.1),
+                        hash: 0,
                         state,
                         indexers: self
                             .indexers
@@ -1206,8 +1474,23 @@ impl Coordinator {
                     };
                     let _ = stamps.put(&fkey, &stamp.encode());
                 }
-                Outcome::Indexed { outputs, indexers } => {
+                Outcome::Indexed {
+                    outputs,
+                    indexers,
+                    hash,
+                } => {
                     for (fi, entries) in outputs {
+                        if self.indexers[fi].spec().postings.is_some() {
+                            let mut terms: Vec<Vec<u8>> = entries
+                                .into_iter()
+                                .map(|(k, _)| k)
+                                .filter(|k| k.len() <= postings::MAX_TERM)
+                                .collect();
+                            terms.sort();
+                            terms.dedup();
+                            new_terms[fi] = Some(terms);
+                            continue;
+                        }
                         for (k, v) in entries {
                             let mut full = prefix.clone();
                             full.extend_from_slice(&k);
@@ -1220,17 +1503,60 @@ impl Coordinator {
                     let stamp = Stamp {
                         size: item.stamp.0,
                         modified: item.stamp.1,
+                        racy: racy(item.stamp.1),
+                        hash,
                         state: FileState::Indexed,
                         indexers,
                     };
+                    if stamp.racy {
+                        self.note_racy(abs_of(&self.roots[item.root], &item.rel));
+                    }
                     if !stamp.indexers.is_empty() {
                         self.status.indexed += 1;
                     }
                     let _ = stamps.put(&fkey, &stamp.encode());
                 }
             }
+            // Inverted indexes: the file's terms moved from its old
+            // forward entry to its new terms (none when gone, skipped or
+            // not read by that indexer any more).
+            let root_id = self.roots[item.root].id;
+            for fi in 0..self.indexers.len() {
+                if self.indexers[fi].spec().postings.is_none() {
+                    continue;
+                }
+                let old = old_forward[fi].take();
+                match new_terms[fi].take() {
+                    Some(terms) => {
+                        let slot = match &old {
+                            Some(f) => f.slot,
+                            None => changes[fi].allocate(posting_snaps[fi].as_ref(), &root_id),
+                        };
+                        let old_terms = old.map(|f| f.terms).unwrap_or_default();
+                        changes[fi].update(&root_id, slot, Some(&item.rel), &old_terms, &terms);
+                        let forward = Forward { slot, terms };
+                        let _ = per_family[fi].put(&prefix, &forward.encode());
+                    }
+                    None => {
+                        if let Some(f) = old {
+                            changes[fi].update(&root_id, f.slot, None, &f.terms, &[]);
+                        }
+                    }
+                }
+            }
         }
         for (fi, batch) in per_family.iter().enumerate() {
+            if let Some(family) = self.indexers[fi].spec().postings {
+                let c = std::mem::take(&mut changes[fi]);
+                if !c.is_empty()
+                    && let Err(e) = c.apply(&self.store, &family)
+                {
+                    // Neither forward entries nor stamps are written: the
+                    // files are indexed again.
+                    self.status.error = Some(e);
+                    return;
+                }
+            }
             if batch.is_empty() {
                 continue;
             }
@@ -1265,6 +1591,7 @@ impl Coordinator {
             return;
         }
         let prefix = outputs_prefix(&fkey);
+        let root_id = self.roots[ri].id;
         for indexer in &self.indexers {
             let family = indexer.spec().family;
             if let Ok(snap) = self.store.read(&family)
@@ -1272,7 +1599,19 @@ impl Coordinator {
                 && !old.is_empty()
             {
                 let mut batch = Batch::new();
-                for (k, _) in old {
+                for (k, v) in old {
+                    // An inverted index takes the file out of its postings
+                    // first (idempotent if this is cut short).
+                    if let Some(pf) = indexer.spec().postings
+                        && k == prefix
+                        && let Some(f) = Forward::decode(&v)
+                    {
+                        let mut c = Changes::default();
+                        c.update(&root_id, f.slot, None, &f.terms, &[]);
+                        if c.apply(&self.store, &pf).is_err() {
+                            return;
+                        }
+                    }
                     let _ = batch.delete(&k);
                 }
                 let _ = self.store.write(&family, &batch);
@@ -1384,6 +1723,7 @@ fn index_one(
             Outcome::Indexed {
                 outputs: Vec::new(),
                 indexers: Vec::new(),
+                hash: 0,
             },
             hits,
         );
@@ -1429,8 +1769,15 @@ fn index_one(
         match result {
             Ok(()) => {
                 if out.len() > limits.max_entries_per_file {
-                    out.truncate(limits.max_entries_per_file);
-                    hits.push(LimitHit::TooManyEntries);
+                    if spec.postings.is_some() {
+                        // An inverted index must not drop terms (a query
+                        // would miss the file): the file matches every
+                        // query instead.
+                        out = vec![(postings::ALL.to_vec(), Vec::new())];
+                    } else {
+                        out.truncate(limits.max_entries_per_file);
+                        hits.push(LimitHit::TooManyEntries);
+                    }
                 }
                 outputs.push((n, out));
                 ran.push((spec.id.to_owned(), spec.family.schema));
@@ -1448,6 +1795,7 @@ fn index_one(
         Outcome::Indexed {
             outputs,
             indexers: ran,
+            hash: content_hash(&bytes),
         },
         hits,
     )
@@ -1464,6 +1812,8 @@ mod tests {
             modified: (1_700_000_000, 123),
             state: FileState::TooLarge,
             indexers: vec![("sorite.text".into(), 3)],
+            racy: true,
+            hash: 0x1234_5678_9abc_def0,
         };
         assert_eq!(Stamp::decode(&stamp.encode()), Some(stamp));
         assert_eq!(Stamp::decode(&[9, 1, 2]), None);
@@ -1486,6 +1836,7 @@ mod tests {
             extensions: &["rs"],
             manifests: &[],
             max_file_bytes: 10,
+            postings: None,
         };
         assert!(spec.reads("src/main.RS"));
         assert!(!spec.reads("src/rs"));

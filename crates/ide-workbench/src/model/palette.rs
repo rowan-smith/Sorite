@@ -71,6 +71,17 @@ pub fn handover(query: &str, workspace: bool) -> Option<String> {
         .then(|| format!("Find in Files: {query}"))
 }
 
+/// Where the file rows come from: the index's listings, or a walk of
+/// the folders; and whether files changed since (the list is made again
+/// when Search Everywhere opens next).
+pub fn files_note(from_index: bool, stale: bool) -> Option<&'static str> {
+    match (from_index, stale) {
+        (_, true) => Some("files changed since this list was made"),
+        (true, false) => Some("from the index"),
+        (false, false) => None,
+    }
+}
+
 /// What the symbol rows say about themselves when they may be
 /// incomplete (approximate results are labelled).
 pub fn symbol_note(search: &SymbolSearch) -> Option<&'static str> {
@@ -385,6 +396,16 @@ pub fn filter_items(items: &[String], query: &str) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_rows_say_where_they_come_from() {
+        assert_eq!(files_note(true, false), Some("from the index"));
+        assert_eq!(files_note(false, false), None);
+        assert_eq!(
+            files_note(true, true),
+            Some("files changed since this list was made")
+        );
+    }
 
     #[test]
     fn hash_switches_quick_open_to_symbols() {

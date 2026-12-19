@@ -309,6 +309,12 @@ const META: &[Meta] = &[
         C::Performance,
         Live,
     ),
+    meta(
+        "search.text_index",
+        "Text search index",
+        C::Performance,
+        Live,
+    ),
     // Read by the host at every request (ADR 0092 budgets, 036).
     meta(
         "ai.budgets.context_tokens",
@@ -953,6 +959,11 @@ impl Ide {
             "tests.continuous" => {
                 self.set_continuous_tests(next.tests.continuous);
                 return Ok(());
+            }
+            "search.text_index" => {
+                return self
+                    .set_text_index(next.search.text_index)
+                    .map_err(SettingsError::Persist);
             }
             "resources.sample_when_hidden" => {
                 return self

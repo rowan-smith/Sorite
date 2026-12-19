@@ -70,7 +70,7 @@ The native workbench ([ADR 0044](../adr/0044-native-workbench-and-editor.md)) is
 - File operations run as transactions that are checked first but are not atomic across steps. For Explorer operations, a failure leaves the completed steps done, reported and undoable. A proposal's operations (a rename from a language server, a change from an agent) roll back on failure where safe, and report each operation. Undo and rollback leave alone a step whose result changed since. A deletion cannot be rolled back from disk.
 - An interrupted change is listed at the next start with a notice. Choosing to roll it back or keep it is available in the core API, but neither workbench has a view for it yet.
 - Local history is opt-in per folder and takes whole-file copies at open, save, reload, reviewed changes and delete, not every keystroke. A file deleted outside the IDE keeps only its earlier copies. Both workbenches have a Local History view.
-- Find in Files: literal and regular-expression search, no search index. Workspace symbols come only from language servers that are already running (open a file of the language first).
+- Find in Files: literal and regular-expression search. The text index that narrows it is opt-in (`search.text_index`) because its file is 1.2 to 5.7 times the source (P4-005); without it, every file is read. Workspace symbols come only from language servers that are already running (open a file of the language first).
 - Ignore rules come from the version control provider (Git: `.gitignore`, `info/exclude`, global excludes); there is no editor-specific ignore file yet. Ignore decisions are not a security boundary.
 
 ## Version control

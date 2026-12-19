@@ -869,7 +869,10 @@ impl Ide {
                 paths.cache_base(),
                 Arc::clone(&waker),
             ),
-            indexing: crate::indexing::Indexing::new(options.indexers.clone(), Arc::clone(&waker)),
+            indexing: crate::indexing::Indexing::new(
+                crate::indexing::with_text_index(&options.indexers, settings.search.text_index),
+                Arc::clone(&waker),
+            ),
             credentials: credentials::CredentialState::new(
                 &paths,
                 options.credentials.clone(),

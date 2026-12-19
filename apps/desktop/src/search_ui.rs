@@ -174,6 +174,10 @@ pub fn show(
             let text = view.status.text();
             let r = ui.label(egui::RichText::new(&text).color(c.muted));
             r.widget_info(|| WidgetInfo::labeled(Role::Status, true, &text));
+            if let Some(note) = &view.index_note {
+                let r = ui.label(egui::RichText::new(note).small().color(c.muted));
+                r.widget_info(|| WidgetInfo::labeled(Role::Label, true, note));
+            }
         }
         Status::Failed(message) => {
             let r = ui.colored_label(c.error, message);

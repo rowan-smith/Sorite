@@ -1661,14 +1661,18 @@ impl SoriteApp {
         if let Some(text) = files_text.filter(|t| !all || !t.trim().is_empty()) {
             let root = self.ide.workspace().map(|w| w.root().to_path_buf());
             let before = rows.len();
-            for path in self.ide.quick_open(text, limit) {
+            let note =
+                palette::files_note(self.ide.file_list_from_index(), self.ide.file_list_stale());
+            for (i, path) in self.ide.quick_open(text, limit).into_iter().enumerate() {
                 let shown = root
                     .as_ref()
                     .and_then(|r| path.strip_prefix(r).ok())
                     .unwrap_or(&path)
                     .display()
                     .to_string();
-                rows.push((shown, tag("File", String::new()), Row::File(path)));
+                // Said once, on the first file.
+                let detail = note.filter(|_| i == 0).unwrap_or_default().to_owned();
+                rows.push((shown, tag("File", detail), Row::File(path)));
             }
             if rows.len() == before && !all {
                 empty = Some(if self.ide.file_list_ready() {

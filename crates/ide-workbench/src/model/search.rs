@@ -162,6 +162,32 @@ impl Status {
     }
 }
 
+/// What the text index did for a finished search: how many files it
+/// ruled out, whether it was still building (files it had not covered
+/// were read, so results are complete either way), or why it was not
+/// used. Nothing when the index is off.
+pub fn index_note(ide: &Ide, r: &ide_core::search::SearchResults) -> Option<String> {
+    if !ide.text_index_enabled() {
+        return None;
+    }
+    if !r.index_used {
+        return Some(
+            "Searched every file: the text index needs three letters every match contains, or is not open yet."
+                .into(),
+        );
+    }
+    let files = |n: usize| if n == 1 { "file" } else { "files" };
+    let mut s = format!(
+        "The text index ruled out {} {}.",
+        r.files_skipped,
+        files(r.files_skipped)
+    );
+    if ide.indexing_status().is_some_and(|s| s.busy()) {
+        s.push_str(" The index is still building: files it has not reached were read.");
+    }
+    Some(s)
+}
+
 /// What one frame of the tool window shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchView {
@@ -171,6 +197,9 @@ pub struct SearchView {
     pub rows: Vec<Row>,
     /// An open document changed after the search: results may be stale.
     pub stale: bool,
+    /// Whether the text index helped, said under the status (`None` when
+    /// the index is off and the search is done or not run).
+    pub index_note: Option<String>,
     /// Labels of roots whose machine is disconnected: their files may be
     /// missing from the results.
     pub disconnected: Vec<String>,
@@ -290,11 +319,16 @@ impl Search {
             })
             .map(|r| r.label().to_owned())
             .collect();
+        let index_note = match ide.search_state() {
+            SearchState::Done(r) => index_note(ide, r),
+            _ => None,
+        };
         SearchView {
             status,
             groups,
             rows,
             stale,
+            index_note,
             disconnected,
         }
     }

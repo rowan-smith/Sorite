@@ -587,6 +587,11 @@ impl Ide {
             for root in &mut self.roots {
                 root.tree.remark_ignored();
             }
+            // Newly ignored files leave the index and newly visible ones
+            // join it; unchanged files cost a stamp comparison.
+            if !rescan {
+                self.indexing_rescan();
+            }
         }
         if rules || !refresh.is_empty() {
             self.refresh_file_list();

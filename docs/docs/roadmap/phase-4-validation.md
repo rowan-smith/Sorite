@@ -531,3 +531,74 @@ All on the development VM (Linux x86_64, 4 cores, Rust 1.97.0), 2026-12-19. Wind
 - A second window on the same workspace cannot write the store; its status says "Index not saved".
 - Filesystem events on network and virtual file systems stay unreliable; the watcher's rescan is the remedy.
 - No store compaction yet (carried to P4-005).
+
+## P4-005: File, path and text search indexes {#p4-005}
+
+**Result:** done. A trigram **text index** narrows Find in Files to the files that can match, and **Quick Open** reads the indexing coordinator's folder listings instead of walking once they are complete. Results always equal the scan: the index only rules files out, and the existing matcher reads every other file. On the corpus the index made searches 2 to 7 times faster, but its store file was 1.2 to 5.7 times the source and building it took 9 to 35 s, so **the text index is opt-in** (`search.text_index`, *Text search index* in Settings, Performance; off by default). User docs: [Search](../guides/search-and-problems.md#faster-search-in-large-folders) and [Indexing](../guides/indexing.md#the-text-search-index), with light and dark screenshots of the native app. Architecture: [Files and search](../architecture/files-and-search.md#the-text-index-opt-in) and [Indexing](../architecture/indexing.md).
+
+**Changed files:** `crates/ide-core/src/indexing/postings.rs` (new: inverted-index support with per-root slots, forward entries and blocked postings; 3 unit tests), `text.rs` (new: `TextIndexer`, file and query trigrams from the regex syntax tree, `TextPrefilter`; 4 unit tests), `listing.rs` (new: files from complete listings), `worker.rs` (postings in the commit, forget and overflow paths; racy stamps with a content hash confirmed after 2 s; complete-listing marks; restart with family reset and forced re-index), `mod.rs` (`text_query`, `index_listing_store`, `text_index_sync`, `with_text_index`, reset thread when the last indexer goes); `search.rs` (prefilter in the walk, listing answer for Quick Open, `SearchResults.files_skipped` and `index_used`, `SearchSettings`, `set_text_index`, `file_list_from_index`), `watch.rs` (an ignore-file change reconciles the index), `config.rs`, `session.rs`, `settings_catalogue.rs`; `crates/ide-schemas/schemas/sorite-settings.json` (`[search]`); `crates/ide-core/Cargo.toml` (`regex-syntax`, already in the workspace) and the three lockfiles; `crates/ide-core/tests/text_index.rs` (new: 6 tests and an ignored corpus measurement), `tests/indexing.rs`; `crates/ide-workbench/src/model/search.rs` (`index_note`), `palette.rs` (`files_note`, 1 test); `apps/desktop/src/search_ui.rs`, `shell_ui.rs`, `docs_screenshots.rs` (scene); `tools/ci/test-tiers.toml`; docs listed above, [limitations](./limitations.md), reference data, [Phase 4](./phase-4.md).
+
+**Decisions:**
+- One search entry point. The index is consulted inside the existing walk: a file is skipped only when it is not a candidate and is covered, unchanged and trusted. Everything else, including every unsaved buffer, is read and matched as before.
+- Covered means three records agree: the stamp names the text indexer at its schema, the forward entry exists, and its slot maps back to the path in the postings. A family discarded or rebuilt apart from the others therefore never makes a search skip a file.
+- Racy stamps (file changed within 2 s of indexing) are not trusted. The coordinator confirms them by content hash after the window, with one timed wake and no indexer run.
+- Query trigrams come only from literal runs every match must contain. Files and patterns both read the two characters that Unicode simple case folding maps to ASCII letters (KELVIN SIGN, LONG S) as `k` and `s`, so a case-insensitive `k` or `s` keeps its trigrams and never drops a match; any other class with more than an ASCII pair breaks a run. (The first version broke runs at every case-insensitive `k` and `s`, so `basket` used no trigrams; the screenshot run found it.)
+- Quick Open uses listings only when every root is marked complete (no folder limit since the last full rescan) and filters them with the current exclusions and patterns.
+- **Opt-in, with numbers** (below): the store file costs 1.2 to 5.7 times the source. The live entries were about 60% of the source on the largest entry; the rest is free pages the storage engine keeps after many small writes. Store compaction would change the decision and is carried to P4H-009.
+
+### Measurements {#p4-005-measurements}
+
+`SORITE_INDEX_CORPUS=<entry> cargo test --release -p ide-core --features testing --test text_index measure -- --ignored --nocapture`. Development VM (Linux x86_64, 4 cores), release build, 2026-12-19, one run each; search times are the median of 3, the indexed and scan results compared equal on every run.
+
+| Entry (size) | Files | Source | Index store file | Build | Quick Open walk | `fn main` scan / index | `TODO` | `unwrap_or_else` | absent literal |
+|---|---|---|---|---|---|---|---|---|---|
+| rust-small (small) | 25 | 0.3 MiB | 1.6 MiB (572%) | 0.07 s | 2 ms | 2 / 1 ms | 2 / 1 ms | 2 / 1 ms | 2 / 1 ms |
+| rust-medium (medium) | 230 | 3.2 MiB | 6.5 MiB (203%) | 0.62 s | 4 ms | 16 / 6 ms | 15 / 3 ms | 15 / 4 ms | 15 / 2 ms |
+| rust-large (large) | 2,400 | 21.2 MiB | 26.0 MiB (123%) | 8.89 s | 20 ms | 143 / 68 ms | 134 / 30 ms | 147 / 47 ms | 145 / 19 ms |
+| polyglot-monorepo (large) | 5,384 | 63.8 MiB | 104.0 MiB (163%) | 35.4 s | 50 ms | 326 / 53 ms | 319 / 89 ms | 324 / 47 ms | 291 / 42 ms |
+
+- Polyglot store: 38.9 MB stored, 1.8 MB metadata, 64.2 MB fragmented (redb statistics on a copy); a compacted copy was 59 MB.
+- Files skipped: 79 to 100% of files for selective literals; `fn main` on rust-large skipped 1,995 of 2,400.
+- The Quick Open listing read was measured at the same cost as the walk on these sizes (19 ms vs 20 ms on rust-large; 54 vs 50 ms on polyglot): the measurement session listed before its coordinator had started, so both columns are walks. The listing path is verified by `quick_open_answers_from_complete_listings_and_follows_ignore_changes`, not timed. The large corpus entries in the manifest that need a manual fetch (dotnet, java, js large) were not measured.
+- The index is built by the P4-004 coordinator, so it slows down when the person types and pauses in Power Save Mode.
+
+### Requirement trace {#p4-005-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Persistent file and path index with fuzzy matching and project scoping | Coordinator listings in `sorite.index.files`; Quick Open reads them when complete and ranks with the existing fuzzy scorer and scope filter: `quick_open_answers_from_complete_listings_and_follows_ignore_changes` |
+| Text index narrows literal and regex search, verified by the matcher, results equal the scan | `indexed_search_equals_the_scan_and_skips_what_cannot_match` (Unicode, case folding, long lines, ignored, binary, non-UTF-8, oversized, whole word, regex) |
+| Property test: the candidate filter never drops a true match | `random_files_and_queries_give_the_scan_s_results` (seeded: 120 random files, 160 random literal and regex queries, both cases); unit tests `case_folding_never_drops_a_true_match`, `regexes_require_only_what_every_match_contains` |
+| Stale index after an external change; renamed files | `changed_renamed_and_edited_files_are_searched_before_the_index_catches_up`; `freshly_written_files_are_trusted_once_their_bytes_are_confirmed` |
+| Exclusions shared with the ignore service; binary and oversized rules | The walk's exclusions decide what is visited; the indexer uses search's rules (2 MiB, NUL in 8 KiB, UTF-8); an ignore change reconciles the index |
+| Queries stream, cancel and stay bounded; unsaved buffers live | Unchanged walk and limits; the prefilter is built on the search thread; unsaved buffers never skipped (test above) |
+| Visible state for a partial index | Search window note: files ruled out, and "still building: files it has not reached were read"; Search Everywhere "from the index" |
+| Default-on only if justified | Opt-in, numbers above; `the_setting_turns_the_index_on_and_off_without_wrong_results` |
+| No work on the owner thread beyond bookkeeping; nothing runs while unused | Postings read on the search thread, listings on the background worker; with the setting off and no other indexer, no coordinator runs |
+| Quick Open on the large corpus answers from the index without walking | Listing path tested; see the measurement note above |
+
+### Unified UI {#p4-005-unified-ui}
+
+The Search tool window (U9) shows a muted line under the result count when the text index is on: how many files it ruled out, whether it is still building, or why it was not used. The Files tab of Search Everywhere (U5) says *from the index* on its first file row when the list came from the listings. The setting is a catalogued setting in Settings, Performance, on the one settings path. No new commands.
+
+### Validation {#p4-005-validation}
+
+| Check | Command | Result |
+|---|---|---|
+| Text index | `cargo test -p ide-core --features testing --test text_index` and `--lib indexing` | Pass: 6 integration, 21 unit |
+| Indexing, watcher, presentation | `--test indexing --test watch --test presentation` | Pass |
+| Core | `cargo test -p ide-core --features testing --no-fail-fast` | Pass: 954 tests (before the k/s folding fix and the screenshot scene; `text_index` and `--lib indexing` re-run after) |
+| Workbench | `cargo test -p ide-workbench` | Pass: 319 unit tests and the integration suites |
+| Native app | `xvfb-run -a cargo test -p sorite-desktop --bin sorite -- search settings palette quick_open` | Pass: 17 tests |
+| Screenshots and reference | `DOC_SHOTS=guides/search-and-problems/text-index` and `DOC_SHOTS=reference/data`, `python3 tools/docs/reference.py --write` | Pass; 2 new screenshots (not optimised: no `oxipng` here) |
+| Lints, tiers, docs | fmt, clippy (workspace and session-host), `selection.py check-tiers`, `legacy_branding.py`, `npm run build` | Pass |
+
+All on the development VM (Linux x86_64, 4 cores, Rust 1.97.0), 2026-12-19. Windows and macOS: CI runners.
+
+### Limits {#p4-005-limits}
+
+- Opt-in because of disk cost; store compaction (P4H-009) may change that.
+- With the setting off and no other index, the coordinator does not run, so Quick Open walks as before.
+- Listings skip names that are not UTF-8; such files are found by the walk and always read by search.
+- Files changed within 2 s of indexing are read by every search until the coordinator confirms them; at most 10,000 are remembered, the rest are confirmed by the next full reconcile.
+- No structural or semantic search (P4-019) and no replace changes (P4-018).

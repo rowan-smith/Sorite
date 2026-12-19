@@ -7,8 +7,24 @@ title: Indexing and Power Save Mode
 Sorite keeps indexes of your workspace (file names, and later symbols, projects and tests) so that searches and navigation answer at once, even right after you reopen a folder. Indexing runs in the background, follows your edits and file changes, and slows down on its own when you type, when the computer is busy or on battery. **Power Save Mode** pauses it entirely.
 
 :::info
-The indexing machinery is in place, but the first index arrives with the next Phase 4 packages (file names and text, P4-005 and P4-006). Until then Sorite has nothing to index, so the indexing status item does not appear. Power Save Mode works today.
+The first index you can turn on is the **text search index** (Settings, *Performance*, **Text search index**). It makes Find in Files read only the files that can match; see [Search](search-and-problems.md#faster-search-in-large-folders). It is off by default because it takes disk space about the size of your source or more. While no index is on, the indexing status item does not appear. Power Save Mode works today.
 :::
+
+## The text search index
+
+With **Text search index** on, Sorite indexes the text of your files in the background:
+
+- **Find in Files** reads only the files that can contain the text. A line under the result count says how many files the index ruled out.
+- **Go to File** and the Files tab of Search Everywhere list files from the index once it is complete, instead of walking your folders. The first file row says *from the index*.
+
+Results never change because of the index. A file that changed since it was indexed, an unsaved file, or a file the index has not reached yet is searched as usual. Turning the setting off frees the index's entries; turning it on again rebuilds it.
+
+| | Value |
+|---|---|
+| Files indexed | Text files up to 2 MiB (UTF-8, no NUL in the first 8 KiB), the same files search reads |
+| Disk space | Measured from 1.2 to 5.7 times the source size (on the largest entry measured, the entries themselves were about 60% of the source; the rest is space the storage engine keeps) |
+| First build | About 9 s for 2,400 files and 35 s for 5,400 files on a 4-core machine, slower when you type or on battery |
+
 
 ## Power Save Mode
 

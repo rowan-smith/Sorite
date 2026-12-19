@@ -107,6 +107,14 @@
         "sample_when_hidden": {"type": "boolean", "description": "Keep sampling processes while the Resources view is hidden. Off by default: a hidden monitor takes no samples."}
       }
     },
+    "search": {
+      "type": "object",
+      "description": "Find in Files (`[search]`).",
+      "additionalProperties": false,
+      "properties": {
+        "text_index": {"type": "boolean", "default": false, "description": "Keep a trigram index of file text so Find in Files reads only the files that can match. Off by default: the index takes disk space about the size of the source and builds in the background."}
+      }
+    },
     "startup": {
       "type": "object",
       "description": "What opens when Sorite starts without a folder named on the command line (`[startup]`).",

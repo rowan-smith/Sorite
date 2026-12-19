@@ -66,7 +66,7 @@ A full event queue, too many changed paths, or the platform reporting lost event
 
 ## Search
 
-**Go to File** (`Ctrl+P`) ranks the file list, which honours the exclusion service and is rebuilt when the watcher sees a change.
+**Go to File** (`Ctrl+P`) ranks the file list, which honours the exclusion service and is rebuilt when the watcher sees a change. When the [indexing coordinator](./indexing.md) runs and has marked every root's folder listings complete, the list is read from those listings instead of walking the folders (P4-005). The current ignore rules and include/exclude patterns still filter it as it is read. Otherwise the folders are walked, as before. Search Everywhere says *from the index* on the first file row when the list came from the index.
 
 **Find in Files** runs on the scan worker and is cancellable:
 
@@ -75,6 +75,36 @@ A full event queue, too many changed paths, or the platform reporting lost event
 - *Search ignored files* also searches Git-ignored and excluded folders.
 - Hits stream to the page while the search runs and stop at the result limit.
 
-No search index is kept: the walk is fast enough for the workspaces measured so far and an index would add memory and invalidation work. This is revisited only with measurements that justify it.
+### The text index (opt-in)
+
+With **Text search index** on (`search.text_index`, off by default), the coordinator keeps a trigram index of file text, and Find in Files reads only the files that can match. The index only speeds the search up. The matcher still checks every file it reads, so results are always exactly those of a full scan.
+
+```mermaid
+flowchart LR
+  Q[Pattern] -->|literal runs every match contains| T[Trigrams]
+  T --> P[Postings: files with all of them]
+  P --> F{For each file walked}
+  F -->|"candidate, not covered, changed or unsaved"| R[Read and match]
+  F -->|covered, unchanged, not a candidate| K[Skip]
+```
+
+- **Trigrams of the pattern.** The parsed pattern gives the literal runs that every match must contain. Alternations and optional parts break a run, and so does a class with more than one letter in its two cases. Bytes are folded to ASCII lower case, and the Kelvin sign and long s are read as `k` and `s` in files and patterns alike. At most 24 trigrams are used. A pattern without a three-byte run (`ab`, `.*`) reads every file.
+- **Trigrams of a file.** A file of up to 2 MiB that is UTF-8 and has no NUL byte in its first 8 KiB is indexed, the same rules as search. A file with more than 40,000 distinct trigrams is a candidate for every query instead.
+- **When a file is skipped.** All of these must hold: the file is not a candidate; its stamp names the text indexer at its current schema; its forward entry and its posting slot agree with its path; its size and modification time on disk equal the stamp; and the stamp is not *racy* (written within 2 s of the file's last change). Unsaved buffers are always searched, and names that are not UTF-8 are always read.
+- **Racy files.** A file that changed moments before it was indexed could change again within the same timestamp. Its stamp is trusted only after the coordinator reads it again, after the 2 s window, and finds the same bytes (by hash). This does not run the indexers again.
+- **Switching it.** Turning the setting off or on restarts the coordinator. The new coordinator waits for the old one on its own thread, discards the text index and, when on, indexes again. A rebuilt index never vouches for an old stamp: the slot check above fails until a file is indexed again.
+
+The postings are an inverted index in the coordinator: each root's files get dense slots; a posting is keyed by trigram, root and a block of 4096 slots, and holds a slot list or a bitset.
+
+Measured on the corpus (release build, 4-core VM):
+
+| Entry | Files | Source | Index file | Build | Search, scan vs index |
+|---|---|---|---|---|---|
+| rust-small | 25 | 0.3 MiB | 1.6 MiB | 0.07 s | 2 ms vs 1 ms |
+| rust-medium | 230 | 3.2 MiB | 6.5 MiB | 0.62 s | 15 ms vs 2–6 ms |
+| rust-large | 2,400 | 21 MiB | 26 MiB | 8.9 s | 134–147 ms vs 19–68 ms |
+| polyglot-monorepo | 5,384 | 64 MiB | 104 MiB | 35 s | 291–326 ms vs 42–89 ms |
+
+On the largest entry, the index's own entries were about 60% of the source. The rest of the file is free space that the storage engine keeps from the build's many small writes. **Because the index file is 1.2 to 5.7 times the source and builds in the background for seconds to a minute, it is opt-in.** The decision is recorded in the [phase 4 ledger](../roadmap/phase-4-validation.md#p4-005). Making the file smaller is tracked for P4H-009.
 
 **Workspace symbols** (`#` in Go to File, or *Go to Symbol in Workspace…*) ask every **running** language server (`workspace/symbol`) and merge answers as they arrive. Nothing is started for it, so it reuses the servers' own indexes, including dependency symbols where a server offers them (shown as outside the workspace). A new query cancels the previous one; a permission change or server restart makes outstanding answers stale. Results are bounded (2000 per server, 5000 in all, 500 sent to the page).

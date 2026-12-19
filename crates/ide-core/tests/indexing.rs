@@ -46,6 +46,7 @@ impl LineCounter {
                 extensions: &["txt"],
                 manifests: &["lines.toml"],
                 max_file_bytes: 64 * 1024,
+                postings: None,
             }),
             ..Self::default()
         })
@@ -672,6 +673,7 @@ fn measure_indexing_on_a_corpus_entry() {
         ],
         manifests: &[],
         max_file_bytes: 1024 * 1024,
+        postings: None,
     }));
     for round in ["cold", "warm", "typing"] {
         let dir = tempfile::tempdir().unwrap();

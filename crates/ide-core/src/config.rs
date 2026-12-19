@@ -855,6 +855,8 @@ pub struct Settings {
     pub tests: crate::test_explorer::TestSettings,
     /// The resource monitor (`[resources]`).
     pub resources: crate::resource_monitor::ResourceSettings,
+    /// Find in Files (`[search]`): the opt-in text index.
+    pub search: crate::search::SearchSettings,
     /// What opens when Sorite starts without a folder named (`[startup]`).
     pub startup: crate::recent_projects::StartupSettings,
     /// Hosted Git services (`[hosting]`): GitHub, GitLab and configured
@@ -1121,6 +1123,7 @@ impl Default for Settings {
             theme: None,
             font_size: 14.0,
             disabled_extensions: BTreeSet::new(),
+            search: crate::search::SearchSettings::default(),
             enabled_extensions: BTreeSet::new(),
             ai: None,
             editor: EditorSettings::default(),

@@ -612,6 +612,19 @@
     "type": "boolean"
   },
   {
+    "default": false,
+    "description": "Keep a trigram index of file text so Find in Files reads only the files that can match. Off by default: the index takes disk space about the size of the source and builds in the background.",
+    "group": "Performance",
+    "key": "search.text_index",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Text search index",
+    "type": "boolean"
+  },
+  {
     "default": "welcome",
     "description": "`welcome` shows the welcome page; `reopenLast` opens the most recent project; `restoreSession` also reopens its editor tabs. A folder named on the command line always wins. Running tasks, debug sessions, terminals and agents are never restored.",
     "group": "General",

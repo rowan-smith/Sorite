@@ -412,6 +412,16 @@ Keep sampling processes while the Resources view is hidden. Off by default: a hi
 - **Default:** none
 - **Scopes:** application
 
+### Text search index
+
+`search.text_index`
+
+Keep a trigram index of file text so Find in Files reads only the files that can match. Off by default: the index takes disk space about the size of the source and builds in the background.
+
+- **Type:** boolean
+- **Default:** `false`
+- **Scopes:** application
+
 ## Security and Workspace Trust
 
 ### Download sources

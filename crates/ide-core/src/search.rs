@@ -207,6 +207,16 @@ impl SearchQuery {
     }
 }
 
+/// `[search]` settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SearchSettings {
+    /// Keep a trigram index of file text so Find in Files reads only the
+    /// files that can match. Off by default: the index takes disk space
+    /// about the size of the source (P4-005 measurements).
+    pub text_index: bool,
+}
+
 /// Bounds of a workspace search. Functional limits, not performance goals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SearchLimits {
@@ -249,6 +259,11 @@ pub struct SearchHit {
 pub struct SearchResults {
     pub hits: Vec<SearchHit>,
     pub files_searched: usize,
+    /// Files the text index showed cannot match, so they were not read
+    /// (counted in `files_searched`).
+    pub files_skipped: usize,
+    /// Whether the text index was consulted.
+    pub index_used: bool,
     /// Why the search stopped early, if it did.
     pub truncated: Option<String>,
     pub cancelled: bool,
@@ -283,16 +298,44 @@ pub struct SearchJob {
     progress: Option<Arc<SearchProgress>>,
     limits: SearchLimits,
     cancel: Arc<AtomicBool>,
+    /// The text index to skip files with, when it is open and the pattern
+    /// requires trigrams; read on the search thread.
+    index: Option<crate::indexing::text::TextQuery>,
+    /// For a file listing: the index store whose folder listings answer
+    /// instead of a walk, when they are complete.
+    listing: Option<Arc<ide_index_store::IndexStore>>,
 }
 
 #[derive(Debug)]
 pub enum SearchOutput {
     Text(SearchResults),
-    Files(Vec<PathBuf>, Option<String>),
+    /// Files, why the list stopped early, and whether it came from the
+    /// index.
+    Files(Vec<PathBuf>, Option<String>, bool),
 }
 
 impl SearchJob {
     pub(crate) fn run(&self) -> SearchOutput {
+        if self.regex.is_none()
+            && let Some(store) = &self.listing
+        {
+            let visits = |path: &Path, dir: bool| {
+                self.exclusions.visits(self.consumer, path, dir)
+                    && self
+                        .owner_of(path)
+                        .is_some_and(|(i, root)| self.in_scope(i, root, path, dir))
+            };
+            let cancelled = || self.cancel.load(Ordering::Relaxed);
+            if let Some((files, truncated)) = crate::indexing::listing::indexed_files(
+                store,
+                &self.roots,
+                &visits,
+                self.limits.max_files,
+                &cancelled,
+            ) {
+                return SearchOutput::Files(files, truncated, true);
+            }
+        }
         let mut output = self.walk();
         if let SearchOutput::Text(results) = &mut output {
             self.search_unvisited_documents(results);
@@ -372,6 +415,10 @@ impl SearchJob {
         let mut seen_files = 0usize;
         let mut bytes_read = 0u64;
         let mut limit_reason = None;
+        let prefilter = self.index.as_ref().and_then(|q| {
+            crate::indexing::text::TextPrefilter::build(&q.store, &q.roots, &q.trigrams)
+        });
+        results.index_used = prefilter.is_some();
         for (index, root) in self.roots.iter().enumerate() {
             // Roots inside this one are walked as themselves.
             let nested: Vec<&PathBuf> = self
@@ -444,6 +491,16 @@ impl SearchJob {
                                 }
                                 return Visit::Continue;
                             }
+                            // Only files read from disk: an edited buffer
+                            // was searched above. A name that is not UTF-8
+                            // is always read (index keys are UTF-8).
+                            if let Some(filter) = &prefilter
+                                && path.to_str().is_some()
+                                && filter.skips(root, &rel.display(), &path)
+                            {
+                                results.files_skipped += 1;
+                                return Visit::Continue;
+                            }
                             if bytes_read >= self.limits.max_total_bytes {
                                 limit_reason = Some(format!(
                                     "stopped after reading {} MiB",
@@ -502,7 +559,7 @@ impl SearchJob {
 
     fn output(&self, files: Vec<PathBuf>, results: SearchResults) -> SearchOutput {
         match self.regex {
-            None => SearchOutput::Files(files, results.truncated),
+            None => SearchOutput::Files(files, results.truncated, false),
             Some(_) => SearchOutput::Text(results),
         }
     }
@@ -845,7 +902,8 @@ impl Ide {
     ) -> Result<(), String> {
         let regex = query.compile()?;
         let scope = ScopeFilter::compile(&query.scope)?;
-        self.start_walk(Some(regex), &query.scope, scope, limits)
+        let index = self.text_query(query);
+        self.start_walk(Some(regex), &query.scope, scope, limits, index)
             .map_err(|e| e.to_string())
     }
 
@@ -917,6 +975,7 @@ impl Ide {
             &SearchScope::default(),
             ScopeFilter::default(),
             SearchLimits::default(),
+            None,
         );
         if result.is_err() {
             self.search.listing = false;
@@ -977,6 +1036,23 @@ impl Ide {
             .collect()
     }
 
+    /// Turn the text search index on or off (`search.text_index`) and
+    /// save it.
+    pub fn set_text_index(&mut self, on: bool) -> Result<(), String> {
+        let mut next = self.settings.clone();
+        next.search.text_index = on;
+        next.save(&self.config_paths().settings())
+            .map_err(|e| e.to_string())?;
+        self.settings = next;
+        self.text_index_sync(on);
+        Ok(())
+    }
+
+    /// Whether the quick-open list came from the index (else a walk).
+    pub fn file_list_from_index(&self) -> bool {
+        self.search.files_from_index
+    }
+
     /// Whether the folder changed since the quick-open list was made (it
     /// is still served; [`Ide::request_file_list`] lists again).
     pub fn file_list_stale(&self) -> bool {
@@ -1025,7 +1101,13 @@ impl Ide {
         query: &SearchScope,
         scope: ScopeFilter,
         limits: SearchLimits,
+        index: Option<crate::indexing::text::TextQuery>,
     ) -> Result<(), Busy> {
+        let listing = if regex.is_none() {
+            self.index_listing_store()
+        } else {
+            None
+        };
         if self.roots().is_empty() {
             return Ok(());
         }
@@ -1060,6 +1142,8 @@ impl Ide {
             progress: progress.clone(),
             limits,
             cancel: Arc::clone(&cancel),
+            index,
+            listing,
         };
         let id = self.background.submit(Job::Search(job))?;
         let generation = text.then(|| {
@@ -1096,10 +1180,11 @@ impl Ide {
             return; // a newer search replaced this one
         }
         match output {
-            SearchOutput::Files(files, _) => {
+            SearchOutput::Files(files, _, from_index) => {
                 self.mark(crate::invalidations::Invalidation::Search);
                 self.search.listing = false;
                 self.search.files = Some(files);
+                self.search.files_from_index = from_index;
                 self.search.files_stale = std::mem::take(&mut self.search.relist);
             }
             SearchOutput::Text(results) => {
@@ -1137,6 +1222,8 @@ pub(crate) struct SearchStateHolder {
     /// may predate the change.
     relist: bool,
     listing: bool,
+    /// Whether `files` came from the index's listings.
+    files_from_index: bool,
     generation: u64,
     progress: Option<Arc<SearchProgress>>,
     progress_seen: usize,
@@ -1217,6 +1304,8 @@ mod tests {
             progress: Some(Arc::clone(&progress)),
             limits: SearchLimits::default(),
             cancel: Arc::new(AtomicBool::new(false)),
+            index: None,
+            listing: None,
         };
         let SearchOutput::Text(results) = job.run() else {
             panic!("text search")
