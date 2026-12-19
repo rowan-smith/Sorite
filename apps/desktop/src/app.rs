@@ -81,6 +81,12 @@ enum Dialog {
         destination: String,
         turns: usize,
     },
+    /// An agent run asks for an agent session (AG-010): the charter
+    /// dialog, fixed first-party chrome. `draft` is what the person edits.
+    AgentCharter {
+        run: ide_core::ai::run::RunId,
+        draft: Box<ide_core::agent_sessions::CharterDraft>,
+    },
     /// AI > Chat while AI is off or not set up (AW-009: the chat lives in
     /// conversation tabs, which exist only while AI is on).
     AiSetup,
@@ -2752,6 +2758,9 @@ impl SoriteApp {
                     next = Some(Dialog::ConfirmDeleteConversation { id, title });
                 }
             }
+            Dialog::AgentCharter { run, draft } => {
+                next = self.charter_dialog(ctx, modal, run, draft);
+            }
             Dialog::AiSetup => {
                 self.ai.refresh(&mut self.ide);
                 let mut acts = Vec::new();
@@ -4156,6 +4165,8 @@ mod tests {
     }
 }
 
+#[path = "agent_session_ui.rs"]
+mod agent_session_ui;
 #[path = "ai_ui.rs"]
 mod ai_ui;
 #[path = "ai_workbench_ui.rs"]

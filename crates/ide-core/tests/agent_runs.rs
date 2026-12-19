@@ -520,3 +520,102 @@ fn a_chat_in_a_conversation_keeps_its_turns_there_and_resumes_from_them() {
     wait(&mut f.ide, "the answer", |ide| ide.ai().idle());
     f.ide.chat_bind(Some(other)).unwrap();
 }
+
+/// AG-010: an agent run asks for an agent session; the person sees the
+/// host's draft, may decline it, and approves an edited version that can
+/// only narrow what was asked. The run's tool calls are then made in the
+/// session, at its current generation.
+#[test]
+fn a_run_asks_for_an_agent_session_and_the_person_decides() {
+    use ide_core::agent_sessions::AgentSessionState;
+    use ide_core::contracts::wire::{CharterRequest, OperationClass, RootId};
+    let mut f = fixture(&["api"]);
+    let run = start(&mut f, "find the bug", false).unwrap();
+    let root = RootId(f.ide.roots()[0].id().0);
+    let request = CharterRequest {
+        roots: vec![root, RootId(9999)],
+        configurations: Vec::new(),
+        tests: Vec::new(),
+        classes: vec!["debug.observe".into(), "debug.breakpoints".into()],
+        budgets: None,
+        purpose: "look at the total".into(),
+    };
+    f.ide.agent_request_charter(run, &request).unwrap();
+    let draft = f.ide.agent_charter_request(run).unwrap().clone();
+    assert_eq!(draft.unknown, vec!["folder 9999".to_owned()]);
+    assert!(!draft.record_values && !draft.include_conditional_breakpoints);
+    let tools_run = f.ide.ai().agent_slot(run).unwrap().agent.tools.run();
+    assert_eq!(draft.run, tools_run);
+
+    // Declined: nothing is created.
+    f.ide.agent_decline_charter(run);
+    assert!(f.ide.agent_charter_request(run).is_none());
+    assert!(f.ide.agent_sessions().is_empty());
+
+    // Approved as edited: the person removes a class; a class the agent
+    // never asked for, another run and another route are not taken.
+    f.ide.agent_request_charter(run, &request).unwrap();
+    let mut edited = f.ide.agent_charter_request(run).unwrap().clone();
+    edited.classes.remove(&OperationClass::DebugBreakpoints);
+    edited.classes.insert(OperationClass::DebugLaunch);
+    edited.run = 424242;
+    edited.route.model = "other".into();
+    let id = f.ide.agent_approve_charter_request(run, edited).unwrap();
+    assert!(f.ide.agent_charter_request(run).is_none());
+    let session = f.ide.agent_session(id).unwrap();
+    assert_eq!(session.charter.run(), tools_run);
+    assert_eq!(session.charter.route().model, "m");
+    assert_eq!(
+        session
+            .charter
+            .classes()
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        vec![OperationClass::DebugObserve]
+    );
+    let bound = |ide: &Ide| {
+        ide.ai()
+            .agent_slot(run)
+            .unwrap()
+            .agent
+            .tools
+            .agent_binding()
+    };
+    assert_eq!(
+        bound(&f.ide).map(|b| (b.session, b.generation)),
+        Some((id, session.generation))
+    );
+
+    // One session per run; a transition moves the binding to the new
+    // generation.
+    assert!(f.ide.agent_request_charter(run, &request).is_err());
+    f.ide.interrupt_agent_session(id, false).unwrap();
+    let after = f.ide.agent_session(id).unwrap();
+    assert!(matches!(after.state, AgentSessionState::Paused { .. }));
+    assert_eq!(bound(&f.ide).unwrap().generation, after.generation);
+
+    // The audit exports as JSON to a new file, never over an existing one.
+    let out = f.roots[0].join("audit.json");
+    f.ide.agent_audit_export_to(id, &out).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&out).unwrap()).unwrap();
+    assert_eq!(json["format"], 1);
+    assert!(json["records"].as_array().is_some_and(|r| !r.is_empty()));
+    assert!(
+        f.ide
+            .agent_audit_export_to(id, &out)
+            .unwrap_err()
+            .contains("exists")
+    );
+
+    // Ending the session unbinds the run; AI off refuses new requests.
+    f.ide.end_agent_session(id);
+    let end = Instant::now() + Duration::from_secs(20);
+    while bound(&f.ide).is_some() {
+        assert!(Instant::now() < end, "still bound");
+        f.ide.poll(Instant::now());
+        thread::sleep(Duration::from_millis(5));
+    }
+    f.ide.set_ai_enabled(false);
+    assert!(f.ide.agent_request_charter(run, &request).is_err());
+}

@@ -107,6 +107,10 @@ pub struct AgentSlot {
     pub started: Instant,
     /// Its summary was queued (once).
     summarised: bool,
+    /// The agent session it asked for, as the charter dialog shows it
+    /// (AG-010; test builds only until AG-012). Built by the host from the
+    /// request; never an agent session until the person approves it.
+    pub(crate) charter_request: Option<crate::agent_sessions::CharterDraft>,
 }
 
 impl AgentSlot {
@@ -306,6 +310,14 @@ impl AiSession {
 
     pub fn agent_slot(&self, run: RunId) -> Option<&AgentSlot> {
         self.agent_runs.slots.get(&run)
+    }
+
+    pub(crate) fn agent_slot_mut(&mut self, run: RunId) -> Option<&mut AgentSlot> {
+        self.agent_runs.slots.get_mut(&run)
+    }
+
+    pub(crate) fn agent_slots_mut(&mut self) -> impl Iterator<Item = &mut AgentSlot> {
+        self.agent_runs.slots.values_mut()
     }
 
     /// The run the assistant view shows and acts on.
@@ -575,6 +587,7 @@ impl AiSession {
                 writes: start.writes,
                 started: Instant::now(),
                 summarised: false,
+                charter_request: None,
             },
         );
         self.agent_runs.focused = Some(id);

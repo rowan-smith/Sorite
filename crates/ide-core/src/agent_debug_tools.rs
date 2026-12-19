@@ -745,6 +745,7 @@ impl Ide {
                 .agent_sessions
                 .as_ref()
                 .is_some_and(crate::agent_sessions::AgentSessions::any_active);
+        self.agent_bind_run_tools();
         let have = self.capability_registry().get(AGENT_TOOLS[0]).is_some();
         if want == have {
             return;

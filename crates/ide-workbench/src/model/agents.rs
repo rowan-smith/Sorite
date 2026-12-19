@@ -45,6 +45,49 @@ pub struct SessionRow {
     /// Operations dispatched whose effect may still arrive.
     pub in_flight: usize,
     pub minutes_left: u64,
+    /// The newest audit records, oldest first (at most [`MAX_AUDIT_ROWS`]).
+    pub audit: Vec<AuditLine>,
+    /// Audit records not shown (older than the newest rows).
+    pub audit_hidden: usize,
+    /// The audit filled and paused the session.
+    pub audit_full: bool,
+    /// Results the agent did not receive, for the person (effects that may
+    /// have happened after an interrupt, a takeover or an end).
+    pub late: Vec<String>,
+    /// Evidence and diagnoses, labelled by kind (at most
+    /// [`MAX_EVIDENCE_ROWS`]).
+    pub evidence: Vec<EvidenceLine>,
+    /// The session's own breakpoints, as places.
+    pub breakpoints: Vec<String>,
+    /// The person's conditional breakpoints and logpoints the session's
+    /// debug sessions do not get.
+    pub withheld: usize,
+    /// The charter's grants in words.
+    pub charter: Vec<String>,
+}
+
+/// Audit rows the window shows per session.
+pub const MAX_AUDIT_ROWS: usize = 100;
+/// Evidence rows the window shows per session.
+pub const MAX_EVIDENCE_ROWS: usize = 50;
+
+/// One audit record in words. `kind` says whether it is metadata about an
+/// operation or runtime evidence the person opted in to: never the same.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditLine {
+    pub kind: &'static str,
+    pub operation: String,
+    pub outcome: String,
+    pub targets: String,
+}
+
+/// One evidence record: its kind (`Observed`, `Predicted`, `Hypothesis`)
+/// is a word in the row, never only a colour.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvidenceLine {
+    pub id: u64,
+    pub kind: &'static str,
+    pub text: String,
 }
 
 /// One run.
@@ -61,6 +104,8 @@ pub struct RunRow {
     pub live: bool,
     pub focused: bool,
     pub session: Option<SessionRow>,
+    /// It asks for an agent session (the charter dialog is open to review).
+    pub charter_request: bool,
 }
 
 impl RunRow {
@@ -144,7 +189,10 @@ impl Agents {
                     writes: slot.writes,
                     live: slot.live(),
                     focused: focused == Some(run),
-                    session: sessions.get(&run.0).map(session_row),
+                    session: sessions
+                        .get(&slot.agent.tools.run())
+                        .map(|s| session_row(ide, s)),
+                    charter_request: ide.agent_charter_request(run).is_some(),
                 })
             })
             .collect();
@@ -168,7 +216,7 @@ impl Agents {
     }
 }
 
-fn session_row(s: &AgentSessionView) -> SessionRow {
+fn session_row(ide: &Ide, s: &AgentSessionView) -> SessionRow {
     let b = s.charter.budgets();
     let c = &s.counters;
     let budget = format!(
@@ -208,7 +256,148 @@ fn session_row(s: &AgentSessionView) -> SessionRow {
         resources,
         in_flight: s.in_flight.len(),
         minutes_left: s.remaining.as_secs() / 60,
+        audit: s
+            .audit
+            .iter()
+            .rev()
+            .take(MAX_AUDIT_ROWS)
+            .rev()
+            .map(audit_line)
+            .collect(),
+        audit_hidden: s.audit.len().saturating_sub(MAX_AUDIT_ROWS),
+        audit_full: matches!(&s.state, AgentSessionState::Paused { why, .. } if why == "the audit is full"),
+        late: s.late.iter().map(late_line).collect(),
+        evidence: evidence_lines(ide, s.id),
+        breakpoints: ide
+            .agent_breakpoints(s.id)
+            .iter()
+            .map(|b| {
+                let mut text = place(&b.at);
+                if let Some(n) = b.hit_count {
+                    text.push_str(&format!(", from hit {n}"));
+                }
+                if !b.enabled {
+                    text.push_str(", disabled by you");
+                }
+                text
+            })
+            .collect(),
+        withheld: ide.agent_withheld_breakpoints(s.id).len(),
+        charter: charter_lines(s),
     }
+}
+
+/// A breakpoint place in words (`main.rs:12`, `function total`).
+pub fn place(at: &ide_core::agent_debug::BreakpointAt) -> String {
+    use ide_core::agent_debug::BreakpointAt;
+    match at {
+        BreakpointAt::Source { path, line } => {
+            let name = path.file_name().map_or_else(
+                || path.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            format!("{name}:{line}")
+        }
+        BreakpointAt::Function { name } => format!("function {name}"),
+    }
+}
+
+fn audit_line(r: &ide_core::agent_sessions::AuditRecord) -> AuditLine {
+    use ide_core::agent_sessions::{AuditKind, AuditOutcome};
+    AuditLine {
+        kind: match r.kind {
+            AuditKind::Metadata => "Audit",
+            AuditKind::RuntimeEvidence => "Runtime value",
+        },
+        operation: r.operation.clone(),
+        outcome: match &r.outcome {
+            AuditOutcome::Admitted => "admitted".into(),
+            AuditOutcome::Refused(why) => format!("refused: {why}"),
+            AuditOutcome::Stale => "stale".into(),
+            AuditOutcome::Cancelled => "cancelled".into(),
+            AuditOutcome::Transition(t) => t.clone(),
+        },
+        targets: r.targets.join(", "),
+    }
+}
+
+fn late_line(l: &ide_core::agent_sessions::LateResult) -> String {
+    let effect = if l.unknown {
+        "outcome unknown"
+    } else if l.effect_possible {
+        "may have taken effect"
+    } else {
+        "no effect"
+    };
+    format!("{} ({effect}; not given to the agent)", l.operation)
+}
+
+fn evidence_lines(ide: &Ide, id: AgentSessionId) -> Vec<EvidenceLine> {
+    use ide_core::contracts::wire::EvidenceKind;
+    let (records, _) = ide.agent_evidence(id);
+    records
+        .iter()
+        .rev()
+        .take(MAX_EVIDENCE_ROWS)
+        .rev()
+        .map(|r| {
+            let (kind, text) = match &r.kind {
+                EvidenceKind::Observed(o) => ("Observed", o.summary.clone()),
+                EvidenceKind::Predicted(p) => (
+                    "Predicted",
+                    match &p.unknown {
+                        Some(why) => format!("{} by {}: unknown ({why})", p.resource, p.method),
+                        None => format!("{} by {}", p.resource, p.method),
+                    },
+                ),
+                EvidenceKind::Hypothesis(h) => {
+                    let cites: Vec<String> = h.cites.iter().map(|c| format!("#{}", c.0)).collect();
+                    if cites.is_empty() {
+                        ("Hypothesis", h.claim.clone())
+                    } else {
+                        (
+                            "Hypothesis",
+                            format!("{} (cites {})", h.claim, cites.join(", ")),
+                        )
+                    }
+                }
+            };
+            EvidenceLine {
+                id: r.id.0,
+                kind,
+                text,
+            }
+        })
+        .collect()
+}
+
+fn charter_lines(s: &AgentSessionView) -> Vec<String> {
+    let c = &s.charter;
+    let mut out = vec![format!(
+        "May: {}",
+        c.classes()
+            .iter()
+            .map(|k| k.id())
+            .collect::<Vec<_>>()
+            .join(", ")
+    )];
+    if !c.configurations().is_empty() {
+        out.push(format!(
+            "Configurations: {}",
+            c.configurations()
+                .iter()
+                .map(|k| k.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    if c.records_values() {
+        out.push("Runtime values are recorded in the audit".into());
+    }
+    if c.includes_conditional_breakpoints() {
+        out.push("Your conditional breakpoints and logpoints are included".into());
+    }
+    out
 }
 
 pub fn session_state(state: &AgentSessionState) -> String {

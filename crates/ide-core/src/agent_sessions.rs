@@ -1348,10 +1348,10 @@ impl AgentSessions {
 
     /// Seal a closed session's audit into private per-user storage, then
     /// prune by age, count and size (owner decision D6).
-    fn persist(&mut self, id: AgentSessionId) {
-        let Some(s) = self.sessions.iter().find(|s| s.id == id) else {
-            return;
-        };
+    /// A session's audit as JSON (format 1): the charter, its state and
+    /// the records, each labelled metadata or runtime evidence.
+    fn audit_json(&self, id: AgentSessionId) -> Option<std::io::Result<Vec<u8>>> {
+        let s = self.sessions.iter().find(|s| s.id == id)?;
         #[derive(Serialize)]
         struct File<'a> {
             format: u32,
@@ -1369,11 +1369,19 @@ impl AgentSessions {
             state: &s.state,
             records: &s.audit,
         };
+        Some(serde_json::to_vec_pretty(&file).map_err(std::io::Error::other))
+    }
+
+    fn persist(&mut self, id: AgentSessionId) {
+        let Some(s) = self.sessions.iter().find(|s| s.id == id) else {
+            return;
+        };
         let name = format!("{}-{}.json", s.started_ms, s.id.0);
         let path = self.audit_dir.join(name);
-        let written = serde_json::to_vec_pretty(&file)
-            .map_err(std::io::Error::other)
-            .and_then(|bytes| write_private(&path, &bytes));
+        let Some(json) = self.audit_json(id) else {
+            return;
+        };
+        let written = json.and_then(|bytes| write_private(&path, &bytes));
         if let Err(err) = written {
             self.audit_problems
                 .push(format!("The agent session audit could not be saved: {err}"));
@@ -1747,6 +1755,141 @@ impl Ide {
         approved
     }
 
+    /// Agent run `run` asks for an agent session (AG-010). The host builds
+    /// the charter dialog's draft from the request, bound to the run's own
+    /// tool caller and route; nothing in the request names the run. Test
+    /// builds only until AG-012 (a compile-time fact, no setting). Refused
+    /// while AI is off, for an ended run, and while the run already has a
+    /// live session. A newer request replaces an unanswered one.
+    pub fn agent_request_charter(
+        &mut self,
+        run: ide_ai::run::RunId,
+        request: &CharterRequest,
+    ) -> Result<(), String> {
+        if !crate::access::AGENT_TEST_BUILD {
+            return Err("agent sessions are not available in this build".into());
+        }
+        if !self.ai_enabled() {
+            return Err("AI is switched off".into());
+        }
+        let slot = self
+            .ai()
+            .agent_slot(run)
+            .ok_or_else(|| format!("no agent run {}", run.0))?;
+        if !slot.live() {
+            return Err(format!("agent run {} has ended", run.0));
+        }
+        let tools_run = slot.agent.tools.run();
+        let crate::access::Caller::Agent {
+            provider, model, ..
+        } = slot.agent.tools.context().origin().clone()
+        else {
+            return Err("the run has no agent caller".into());
+        };
+        if self
+            .agent_sessions
+            .as_ref()
+            .is_some_and(|a| a.has_live_run(tools_run))
+        {
+            return Err(format!("agent run {} already has an agent session", run.0));
+        }
+        let route = RouteBinding {
+            provider,
+            model,
+            endpoint: String::new(),
+        };
+        let draft = self.agent_charter_draft(tools_run, route, request)?;
+        if let Some(slot) = self.ai_mut().agent_slot_mut(run) {
+            slot.charter_request = Some(draft);
+        }
+        self.mark(Invalidation::Ai);
+        Ok(())
+    }
+
+    /// The charter dialog's draft agent run `run` waits on, if any.
+    pub fn agent_charter_request(&self, run: ide_ai::run::RunId) -> Option<&CharterDraft> {
+        self.ai().agent_slot(run)?.charter_request.as_ref()
+    }
+
+    /// The person declined run `run`'s request: it is dropped, nothing is
+    /// created.
+    pub fn agent_decline_charter(&mut self, run: ide_ai::run::RunId) {
+        if let Some(slot) = self.ai_mut().agent_slot_mut(run)
+            && slot.charter_request.take().is_some()
+        {
+            self.mark(Invalidation::Ai);
+        }
+    }
+
+    /// The person approved run `run`'s request as edited in `draft`. The
+    /// draft's run and route stay the host's: the dialog cannot move a
+    /// charter to another run. On success the run's tool calls are made in
+    /// the new session.
+    pub fn agent_approve_charter_request(
+        &mut self,
+        run: ide_ai::run::RunId,
+        mut draft: CharterDraft,
+    ) -> Result<AgentSessionId, String> {
+        let asked = self
+            .agent_charter_request(run)
+            .cloned()
+            .ok_or_else(|| format!("agent run {} has no request", run.0))?;
+        draft.run = asked.run;
+        draft.route = asked.route;
+        // Only what the request offered and still exists can be granted.
+        draft.roots.retain(|r| asked.roots.contains(r));
+        draft
+            .configurations
+            .retain(|c| asked.configurations.contains(c));
+        draft.tests.retain(|t| asked.tests.contains(t));
+        draft.classes.retain(|c| asked.classes.contains(c));
+        draft.unknown = asked.unknown;
+        let id = self.approve_agent_charter(draft)?;
+        if let Some(slot) = self.ai_mut().agent_slot_mut(run) {
+            slot.charter_request = None;
+        }
+        self.mark(Invalidation::Ai);
+        Ok(id)
+    }
+
+    /// Bind every agent run's tools to its live session at the session's
+    /// current generation (or to none). Calls issued before a transition
+    /// carry the older generation and are refused as stale.
+    pub(crate) fn agent_bind_run_tools(&mut self) {
+        let bindings: Vec<(u64, crate::access::AgentBinding)> = self
+            .agent_sessions
+            .as_ref()
+            .map(|a| {
+                a.sessions
+                    .iter()
+                    .filter(|s| {
+                        !s.state.is_closed() && !matches!(s.state, AgentSessionState::Draining(_))
+                    })
+                    .map(|s| {
+                        (
+                            s.charter.run,
+                            crate::access::AgentBinding {
+                                session: s.id,
+                                generation: s.generation,
+                            },
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        // Skipped while the AI session is lent out; the next poll binds.
+        let Some(ai) = self.ai.as_deref_mut() else {
+            return;
+        };
+        for slot in ai.agent_slots_mut() {
+            let run = slot.agent.tools.run();
+            let binding = bindings.iter().find(|(r, _)| *r == run).map(|(_, b)| *b);
+            if slot.agent.tools.agent_binding() != binding {
+                slot.agent.tools.bind_agent_session(binding);
+            }
+        }
+    }
+
     /// Every agent session still kept (live, then the last few closed).
     pub fn agent_sessions(&self) -> Vec<AgentSessionView> {
         let now = Instant::now();
@@ -1758,10 +1901,41 @@ impl Ide {
         })
     }
 
+    /// Every kept session's id and state, without copying audits: for
+    /// views drawn often (the status bar indicator, editor marks).
+    pub fn agent_session_states(&self) -> Vec<(AgentSessionId, AgentSessionState)> {
+        self.agent_sessions.as_ref().map_or_else(Vec::new, |a| {
+            a.sessions.iter().map(|s| (s.id, s.state.clone())).collect()
+        })
+    }
+
     pub fn agent_session(&self, id: AgentSessionId) -> Option<AgentSessionView> {
         self.agent_sessions
             .as_ref()
             .and_then(|a| a.view(id, Instant::now()))
+    }
+
+    /// The person exports session `id`'s audit as JSON to `dest`, a new
+    /// file (an existing one is never replaced).
+    pub fn agent_audit_export_to(&self, id: AgentSessionId, dest: &Path) -> Result<(), String> {
+        let bytes = self
+            .agent_sessions
+            .as_ref()
+            .and_then(|a| a.audit_json(id))
+            .ok_or_else(|| format!("no agent session {}", id.0))?
+            .map_err(|e| e.to_string())?;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dest)
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::AlreadyExists => {
+                    format!("{} already exists", dest.display())
+                }
+                _ => format!("could not write {}: {e}", dest.display()),
+            })?;
+        std::io::Write::write_all(&mut file, &bytes)
+            .map_err(|e| format!("could not write {}: {e}", dest.display()))
     }
 
     /// Audit files that could not be written, for the person.
@@ -1772,9 +1946,12 @@ impl Ide {
     }
 
     fn agent_transition(&mut self, id: AgentSessionId, event: Transition) -> Result<(), String> {
-        self.with_agent_sessions(|a, cx| a.transition(cx, id, event))
+        let done = self
+            .with_agent_sessions(|a, cx| a.transition(cx, id, event))
             .unwrap_or(Err(AgentRefusal::NoSession))
-            .map_err(|r| r.to_string())
+            .map_err(|r| r.to_string());
+        self.agent_bind_run_tools();
+        done
     }
 
     /// The person interrupts a session; with `keep_reading`, queries go on.

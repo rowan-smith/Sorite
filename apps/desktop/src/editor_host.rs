@@ -937,6 +937,18 @@ impl Source for AppSource<'_> {
                 column: 0,
             });
         }
+        // An agent session's breakpoint: a diamond, not a disc (AG-010).
+        if let Some(a) = d.agent_breakpoints.get(&n) {
+            out.gutter.push(Mark {
+                shape: MarkShape::Diamond(a.enabled && !a.kept),
+                color: if a.enabled {
+                    rgba(theme.info)
+                } else {
+                    rgba(theme.gutter_foreground)
+                },
+                column: if d.breakpoints.contains_key(&n) { 1 } else { 0 },
+            });
+        }
         // Where the debugger stands, the predicted next statement and the
         // predicted failure: shapes, not only colour.
         if d.paused == Some(n) {

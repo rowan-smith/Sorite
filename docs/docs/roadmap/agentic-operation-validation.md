@@ -24,7 +24,8 @@ Evidence for the [agentic operation queue](./agentic-operation.md) (`/next-impl/
 | AG-007 | Launch approved configurations and agent breakpoints | Done ([below](#ag-007)) |
 | AG-008 | Execution control, negotiated inspection and read-only observation | Done ([below](#ag-008)) |
 | AG-009 | Evidence model, prediction comparison, diagnosis and verification | Done ([below](#ag-009)); verification runs carried to AG-013 |
-| AG-010 to AG-019 | Stage B, Stage C and the final checkpoint | Not started; placement in [the plan](./agentic-operation.md#placement-in-the-programme) |
+| AG-010 | Native agent session views | Done ([below](#ag-010)) |
+| AG-011 to AG-019 | Stage B, Stage C and the final checkpoint | Not started; placement in [the plan](./agentic-operation.md#placement-in-the-programme) |
 
 ## AG-001: Reconcile the baseline {#ag-001}
 
@@ -717,3 +718,56 @@ Also: `ide-contracts` evidence unit tests (2: support rules, wire shape), `agent
 ### Windows correction after AG-009 (2026-12-18)
 
 The first extended run on Windows after AG-007 to AG-009 (run 50404338361) failed every agent debug test that waits for an agent breakpoint (`agent_debug`, `agent_observe`, `agent_evidence`): the agent breakpoint layer resolved source paths with `std::fs::canonicalize`, which on Windows returns the `\\?\C:\…` form, so an agent breakpoint never matched the program's path and the run never stopped. The layer now uses `ide_core::workspace::canonicalize` like the rest of the core. Push runs do not run the Windows Rust job, which is why it was found only by the extended run.
+
+## AG-010: Native agent session views {#ag-010}
+
+Date 2026-12-19. The person's controls and views for agent sessions are now native, on the unified shell, **in test builds only** (agent sessions cannot be created in a product build until the owner accepts AG-012). Spec section 9 ("Notifications and native UI"); ADR 0076; the AW amendment places the run controls in the Agents window (AW-009).
+
+### What changed
+
+| Area | Change |
+|---|---|
+| Requests | `Ide::agent_request_charter(run, request)`: an agent run asks for a session. The host builds the charter dialog's draft (AG-003) bound to the run's own tool caller and route; nothing in the request names the run. Refused in product builds (a compile-time fact), while AI is off, for an ended run and while the run already has a live session. `agent_charter_request`, `agent_decline_charter`, `agent_approve_charter_request(run, edited)`: approval keeps the host's run and route and only narrows what was asked (folders, configurations, tests and classes outside the request are dropped) |
+| Tool binding | On approval and after every transition the run's tools are bound to its live session at the session's current generation (`AgentTools::agent_binding`), so calls issued before an interrupt, resume or takeover are stale. Ending unbinds |
+| Audit export | `Ide::agent_audit_export_to(id, path)`: the audit as JSON (format 1, the same as the sealed file: charter, state, records labelled metadata or runtime evidence), to a new file only |
+| Charter dialog | `Dialog::AgentCharter`, a reserved first-party modal opened from the run card (**Review Session Request…**). The agent's words are framed ("The agent says:", quoted, italic) and grant nothing. Every field is editable: classes (in the person's words), folders, configurations, tests, limits (minutes, operations, state-changing operations, breakpoints, launches, stops; held to the maxima), and two choices that default off: record runtime values, include conditional breakpoints and logpoints (amendment 1). What the request named that does not exist is listed as never granted. **Approve Session**, **Decline**, **Later** |
+| Status bar indicator | Reserved first-party chrome, first on the left, drawn by the shell and not in the status bar's item menu, so neither agent output nor the person's bar choices hide it: "Agent session N: state" with **Interrupt** or **Resume**, **Take Over** and **End** (keyboard reachable, named with the session). Draws nothing without a live session |
+| Agents window | The run card's session part (`agent_session_ui::session_card`): state, minutes left, operations in flight, budgets, the charter's grants, owned resources, its breakpoints, how many of the person's conditional breakpoints are withheld, results the agent did not get after an interrupt or takeover ("may have taken effect", "outcome unknown"), the audit-full pause, **Evidence** (each row says Observed, Predicted or Hypothesis in words; colour only repeats it) and **Audit** (newest 100 records, each labelled "Audit" or "Runtime value", **Export Audit…**) |
+| Agent breakpoints | Editor gutter: a diamond in the information colour (outlined when off or kept), not the person's disc, beside the person's mark when both are on a line (`MarkShape::Diamond`). Breakpoints view: an "Agent session breakpoints" group after the person's, each named "Agent breakpoint, agent session N main.rs:2" (or "Kept agent breakpoint…"), with on/off, remove (the session cannot set one there again) and, for kept ones, **Keep as Mine** |
+| Debug sessions | A session an agent session holds is listed as "label (agent session N)" |
+| Read models | `ide-workbench` `model::agents` (session rows with audit, evidence, late results, breakpoints, charter lines; runs keyed to sessions by the run's tool caller), `model::debug` (`Marks.agent_breakpoints`, `DebugView.agent_breakpoints`, three intents). `Ide::agent_session_states` reads ids and states without copying audits, for the status bar and editor marks |
+
+### Tests
+
+| Requirement | Test |
+|---|---|
+| Request, decline, approve narrowed (another class, run and route not taken), binding at the current generation, one session per run, transition rebinding, audit export to a new file only, unbinding on end, AI off refuses | `ide-core/tests/agent_runs.rs` `a_run_asks_for_an_agent_session_and_the_person_decides` |
+| Dialog (framed words, minimal defaults, Later keeps the request, narrowing), status bar indicator and its controls, agent breakpoint as a gutter diamond and a named row, interrupt from the bar, audit listed and exported, indicator gone after the end | `apps/desktop ui_tests::agent_sessions_are_chartered_shown_and_controlled_natively` |
+| Charter dialog and live session, dark and light | `shell::the_agent_session_scenes_in_both_themes` (`agent-session-{dark,light}-{charter,session}.scene`) |
+
+### Checks
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo clippy -p ide-core --features testing --all-targets -- -D warnings` | Clean |
+| `cargo test -p ide-core --features testing --no-fail-fast` | Passed |
+| `xvfb-run -a cargo test -p sorite-desktop --bin sorite` | 252 passed, 8 ignored |
+| `cargo test -p ide-workbench -p ide-ai -p ide-editor-view`; UI inventory | Passed |
+| `apps/desktop-web/session-host`: fmt, clippy | Clean |
+| check-tiers, legacy branding | Success |
+
+### Platforms
+
+Linux x86_64 (local VM, X11 under Xvfb). Windows and macOS: CI. Physical machines and screen readers: FINAL-000 (ADR 0098).
+
+### Performance
+
+Not measured. Nothing is created, drawn or polled without an agent session; the indicator and editor marks read ids and states only (no audit copies). The binding check walks the run set (at most 24 slots) on the agent session poll, which runs only while the subsystem exists.
+
+### Limits
+
+- No user documentation page or screenshots yet: agentic debugging is not in product builds until AG-012; the guide and pictures come with that acceptance (scenes above record the views).
+- No agent tool asks for a charter yet: requests come from the host API. An agent-facing request tool and real adapters are AG-011's verification scope or later.
+- The charter dialog edits only what the request named; a person cannot add grants the agent did not ask for.
+- The indicator sits in the status bar; a very narrow window can clip it (the Agents window keeps the same controls).
+

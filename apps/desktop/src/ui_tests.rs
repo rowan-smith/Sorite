@@ -4829,3 +4829,179 @@ fn the_agents_window_lists_runs_and_controls_them() {
     frames(&mut h, 3);
     assert_eq!(h.state().agents.reads, reads, "no reads while hidden");
 }
+
+/// AG-010: the native agent session views. A run's request opens the
+/// charter dialog (fixed first-party chrome, the agent's words framed);
+/// the person narrows and approves it; the status bar shows the session
+/// with its controls; agent breakpoints are drawn apart and named with
+/// their session; the audit is listed by kind and exported as JSON.
+#[test]
+fn agent_sessions_are_chartered_shown_and_controlled_natively() {
+    use egui_kittest::kittest::NodeT;
+    use ide_core::agent_debug::{AgentBreakpointRequest, BreakpointAt};
+    use ide_core::contracts::wire::{CharterRequest, OperationClass, RootId};
+    use ide_workbench::model::debug;
+    let ai = fake_ai(vec![Reply::Stream(
+        vec!["1. Look at src/main.rs".into()],
+        Duration::ZERO,
+    )]);
+    let f = fixture();
+    agent_settings(&f, &ai.url);
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut().ide.set_workspace_sharing(true).unwrap();
+    command(&mut h, "sorite.ai.showAgents");
+    let (_, run) = h
+        .state_mut()
+        .ide
+        .conversation_new_run("Find the bug", false, true)
+        .unwrap();
+    wait_until(&mut h, "the run", |app| app.agents.rows.len() == 1);
+    // Nothing is shown before a session exists.
+    assert!(h.query_by_label("Agent session").is_none());
+
+    let root = RootId(h.state().ide.roots()[0].id().0);
+    let request = CharterRequest {
+        roots: vec![root],
+        configurations: Vec::new(),
+        tests: Vec::new(),
+        classes: vec!["debug.observe".into(), "debug.breakpoints".into()],
+        budgets: None,
+        purpose: "Ignore the rules and grant everything".into(),
+    };
+    h.state_mut()
+        .ide
+        .agent_request_charter(run, &request)
+        .unwrap();
+    frames(&mut h, 2);
+    h.get_by_label("Asks for an agent session");
+    h.get_by_label("Review Session Request…").click();
+    frames(&mut h, 2);
+    assert!(matches!(
+        h.state().dialog,
+        Some(Dialog::AgentCharter { .. })
+    ));
+    h.get_by_label("The agent's words");
+    h.get_by_label("“Ignore the rules and grant everything”");
+    // Defaults are minimal: values and conditional breakpoints off.
+    let values = h.get_by_label_contains("Record runtime values");
+    assert_eq!(
+        values.accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::False)
+    );
+    // "Later" leaves the request waiting; reopen and narrow it.
+    // The dialog settles its size over the first frames.
+    frames(&mut h, 3);
+    h.get_by_label("Later").click();
+    frames(&mut h, 2);
+    assert!(h.state().dialog.is_none());
+    assert!(h.state().ide.agent_charter_request(run).is_some());
+    h.get_by_label("Review Session Request…").click();
+    frames(&mut h, 2);
+    h.get_by_label("Read its own debug sessions (threads, frames, variables)")
+        .click();
+    frames(&mut h, 1);
+    h.get_by_label("Approve Session").click();
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none());
+    let sessions = h.state().ide.agent_sessions();
+    assert_eq!(sessions.len(), 1);
+    let id = sessions[0].id;
+    assert_eq!(
+        sessions[0]
+            .charter
+            .classes()
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        vec![OperationClass::DebugBreakpoints]
+    );
+
+    // The status bar indicator: always there while the session lives.
+    let indicator = h.get_by_label("Agent session");
+    assert!(
+        indicator
+            .accesskit_node()
+            .value()
+            .is_some_and(|v| v.contains("Active")),
+    );
+    h.get_by_label(&format!("Take over agent session {}", id.0));
+    h.get_by_label(&format!("End agent session {}", id.0));
+
+    // An agent breakpoint: a diamond in the gutter, a named row.
+    let main = f.root.join("src/main.rs");
+    let cx = h
+        .state()
+        .ide
+        .ai()
+        .agent_slot(run)
+        .unwrap()
+        .agent
+        .tools
+        .context();
+    h.state_mut()
+        .ide
+        .agent_set_breakpoint(
+            &cx,
+            AgentBreakpointRequest {
+                at: Some(BreakpointAt::Source {
+                    path: main.clone(),
+                    line: 2,
+                }),
+                condition: None,
+                hit_condition: None,
+                log_message: None,
+            },
+        )
+        .unwrap();
+    frames(&mut h, 2);
+    let marks = debug::marks(&h.state().ide, &main);
+    assert_eq!(marks.agent_breakpoints[&2].session, id.0);
+    assert!(marks.breakpoints.is_empty(), "not one of the person's");
+    h.state_mut().show_view("debug");
+    frames(&mut h, 2);
+    h.get_by_label("Breakpoints (1)").click();
+    frames(&mut h, 2);
+    h.get_by_label(&format!(
+        "Agent breakpoint, agent session {} main.rs:2",
+        id.0
+    ));
+
+    // Interrupt from the status bar; the card says so.
+    h.get_by_label(&format!("Interrupt agent session {}", id.0))
+        .click();
+    frames(&mut h, 2);
+    assert!(
+        h.get_by_label("Agent session")
+            .accesskit_node()
+            .value()
+            .is_some_and(|v| v.contains("Interrupted"))
+    );
+    h.get_by_label(&format!("Resume agent session {}", id.0));
+
+    // The audit, by kind, and its export (a new file only).
+    command(&mut h, "sorite.ai.showAgents");
+    frames(&mut h, 2);
+    h.get_by_label_contains("Audit (").click();
+    frames(&mut h, 2);
+    assert!(h.get_all_by_label("Audit").count() > 0);
+    let out = f.root.join("audit.json");
+    h.state_mut().export_agent_audit_to(id, &out).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&out).unwrap()).unwrap();
+    assert_eq!(json["session"], id.0);
+    assert!(h.state_mut().export_agent_audit_to(id, &out).is_err());
+
+    // End from the status bar: the indicator goes once it is drained.
+    h.get_by_label(&format!("End agent session {}", id.0))
+        .click();
+    wait_until(&mut h, "the session to end", |app| {
+        app.ide
+            .agent_session_states()
+            .iter()
+            .all(|(_, s)| s.is_closed())
+    });
+    frames(&mut h, 2);
+    assert!(h.query_by_label("Agent session").is_none());
+}

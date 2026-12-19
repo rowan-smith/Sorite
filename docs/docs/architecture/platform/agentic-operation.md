@@ -339,7 +339,7 @@ The same session model applies to other subsystems. Each row reuses that subsyst
 | Run table and `AgentLimits` | Unchanged; the agent session is attached to a run |
 | Process supervisor | `Owner` gains an agent-session attribution; termination by ownership |
 | Interop seam (PF-015, F-2) | An external agent driver gets the same sessions after a real adapter ADR; all F-2 properties apply |
-| Notifications and native UI | Agent session banner, charter dialog, takeover, audit view, agent breakpoint rendering: native, fixed first-party chrome (NF queue owns views) |
+| Notifications and native UI | Agent session banner, charter dialog, takeover, audit view, agent breakpoint rendering: native, fixed first-party chrome (NF queue owns views). As built in AG-010: the status bar indicator, the charter dialog opened from the Agents window run card, the session part of that card (audit, evidence by kind, late results) and agent breakpoints as gutter diamonds and named Breakpoints rows ([ledger](../../roadmap/agentic-operation-validation.md#ag-010)) |
 
 ## 10. Performance and AI-disabled behaviour
 

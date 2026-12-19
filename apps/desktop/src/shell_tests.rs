@@ -2767,3 +2767,90 @@ fn the_agents_scene_in_both_themes() {
         }
     }
 }
+
+/// AG-010: the charter dialog and a live agent session (status bar
+/// indicator and the session's part of its run card), in both themes.
+#[test]
+fn the_agent_session_scenes_in_both_themes() {
+    use super::Reply;
+    use ide_core::contracts::wire::{CharterRequest, RootId};
+    for theme in ["dark", "light"] {
+        let ai = super::fake_ai(vec![Reply::Stream(
+            vec!["1. Read notes.txt".into()],
+            Duration::ZERO,
+        )]);
+        let ws = Workspace::new().file("notes.txt", "plan\n").settings(&format!(
+            "theme = \"builtin.{theme}\"\n[ai]\n[[ai.providers]]\nid = \"local\"\nkind = \"local\"\nbase_url = \"{}\"\nmodels = [\"m\"]\n\n[ai.providers.model_options.\"m\"]\ntools = true\n\n[ai.routes]\nagent = \"local/m\"\n",
+            ai.url
+        ));
+        let mut h = opened(&ws);
+        h.state_mut().ide.set_workspace_sharing(true).unwrap();
+        h.state_mut()
+            .run_ai_workbench_command("sorite.ai.showAgents");
+        frames(&mut h, 2);
+        let (_, run) = h
+            .state_mut()
+            .ide
+            .conversation_new_run("Find the bug", false, true)
+            .unwrap();
+        wait_until(&mut h, "the plan", |app| {
+            app.ide.ai().agent_runs().any(|(_, s)| {
+                s.agent
+                    .run
+                    .as_ref()
+                    .is_some_and(|r| r.state().label() == "waiting for plan approval")
+            })
+        });
+        let root = RootId(h.state().ide.roots()[0].id().0);
+        let request = CharterRequest {
+            roots: vec![root],
+            configurations: Vec::new(),
+            tests: Vec::new(),
+            classes: vec!["debug.observe".into(), "debug.breakpoints".into()],
+            budgets: None,
+            purpose: "Find why the total is wrong".into(),
+        };
+        h.state_mut()
+            .ide
+            .agent_request_charter(run, &request)
+            .unwrap();
+        h.state_mut().review_charter(run);
+        frames(&mut h, 6);
+        let root_text = ws.root.display().to_string();
+        let summary = |h: &Harness<'static, SoriteApp>| -> String {
+            scene_summary(h, &ws)
+                .replace(&ai.url, "<provider>")
+                .replace(&root_text, "<root>")
+                .lines()
+                .filter(|l| !l.trim_start().starts_with("TextRun "))
+                .filter(|l| !l.starts_with("Label \"Steps "))
+                .filter(|l| !l.ends_with("; looks only\""))
+                // Minutes left move with the clock.
+                .filter(|l| !l.contains(" min left "))
+                .map(|l| format!("{l}\n"))
+                .collect()
+        };
+        let mut scenes = vec![("charter", summary(&h))];
+        h.get_by_label("Approve Session").click();
+        frames(&mut h, 6);
+        scenes.push(("session", summary(&h)));
+        for (name, scene) in scenes {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("snapshots")
+                .join(format!("agent-session-{theme}-{name}.scene"));
+            if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+                std::fs::write(&path, &scene).unwrap();
+                continue;
+            }
+            let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+                panic!("{}: {e}; write it with UPDATE_SNAPSHOTS=1", path.display())
+            });
+            if let Err(diff) = super::kit::compare_scenes(&expected, &scene) {
+                panic!(
+                    "the {theme} agent session {name} scene differs from {}:\n{diff}",
+                    path.display()
+                );
+            }
+        }
+    }
+}

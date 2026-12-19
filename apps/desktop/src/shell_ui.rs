@@ -1103,6 +1103,8 @@ impl SoriteApp {
         }
         let error = style::colors(ui.ctx()).error;
         let mut run = None;
+        let agent_sessions = self.indicator_sessions();
+        let mut agent_acts = Vec::new();
         let labels = &mut self.labels;
         let mut item = |ui: &mut egui::Ui, e: &status::Entry| {
             let color = if e.problem {
@@ -1133,6 +1135,8 @@ impl SoriteApp {
             if self.ide.workspace().is_none() {
                 ui.label("No folder open");
             }
+            // Reserved first-party chrome, first and never hidden (AG-010).
+            super::agent_session_ui::agent_session_indicator(ui, &agent_sessions, &mut agent_acts);
             for e in entries.iter().filter(|e| e.side == Side::Left) {
                 item(ui, e);
             }
@@ -1155,6 +1159,9 @@ impl SoriteApp {
         if let Some((id, on)) = change {
             self.shell
                 .change_layout(|l| status::set_visible(&id, on, &mut l.options));
+        }
+        for act in agent_acts {
+            self.agent_session_act(act);
         }
         if let Some(id) = run {
             self.run_command(&id, &ui.ctx().clone());

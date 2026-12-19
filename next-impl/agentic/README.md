@@ -18,7 +18,6 @@ Plan: /docs/docs/roadmap/agentic-operation.md. Specification: /docs/docs/archite
 Stage A — sessions and safety infrastructure (no agent debugger access)
 
 Stage B — agentic debugging
-- 010 Native agent session views
 - 011 Security review and adversarial validation
 - 012 Checkpoint B (STOP)
 

@@ -169,6 +169,11 @@ impl AgentTools {
         self.session = binding;
     }
 
+    /// The agent session this run's calls are made in, if any.
+    pub fn agent_binding(&self) -> Option<crate::access::AgentBinding> {
+        self.session
+    }
+
     /// The proposal waiting for the user's review, if any.
     pub fn proposal_for_review(&self) -> Option<(u64, &EditProposal)> {
         self.pending.iter().find_map(|(call, p)| match p {

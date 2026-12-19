@@ -50,10 +50,8 @@ enum AgentAct {
     Run(ide_core::ai::run::RunId, RunAct),
     Revoke(ide_core::ai::run::RunId),
     OpenConversation(ConversationId),
-    Interrupt(ide_core::contracts::wire::AgentSessionId),
-    Resume(ide_core::contracts::wire::AgentSessionId),
-    TakeOver(ide_core::contracts::wire::AgentSessionId),
-    EndSession(ide_core::contracts::wire::AgentSessionId),
+    ReviewCharter(ide_core::ai::run::RunId),
+    Session(super::agent_session_ui::SessionAct),
 }
 
 /// What the person asked for in the Sessions list this frame.
@@ -179,11 +177,12 @@ impl SoriteApp {
             AgentAct::OpenConversation(id) => self
                 .open_contributed_tab(ai_workbench::CONVERSATION_TAB, id.as_str())
                 .map(|_| ()),
-            AgentAct::Interrupt(id) => self.ide.interrupt_agent_session(id, false),
-            AgentAct::Resume(id) => self.ide.resume_agent_session(id),
-            AgentAct::TakeOver(id) => self.ide.take_over_agent_session(id),
-            AgentAct::EndSession(id) => {
-                self.ide.end_agent_session(id);
+            AgentAct::ReviewCharter(run) => {
+                self.review_charter(run);
+                Ok(())
+            }
+            AgentAct::Session(act) => {
+                self.agent_session_act(act);
                 Ok(())
             }
         };
@@ -1161,34 +1160,18 @@ fn agent_row(ui: &mut egui::Ui, row: &RunRow, acts: &mut Vec<AgentAct>) {
                 }
             }
         });
+        if row.charter_request {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(c.warning, "Asks for an agent session");
+                if ui.button("Review Session Request…").clicked() {
+                    acts.push(AgentAct::ReviewCharter(row.run));
+                }
+            });
+        }
         if let Some(session) = &row.session {
-            ui.add_space(t.spacing.s);
-            ui.strong(format!("Agent session {}", session.id.0));
-            ui.label(format!(
-                "{} · {} min left · {} in flight",
-                session.state, session.minutes_left, session.in_flight
-            ));
-            ui.label(egui::RichText::new(&session.budget).color(c.muted));
-            for resource in &session.resources {
-                ui.label(egui::RichText::new(format!("Owns {resource}")).color(c.muted));
-            }
-            if session.live {
-                ui.horizontal_wrapped(|ui| {
-                    if session.paused {
-                        if ui.button("Resume").clicked() {
-                            acts.push(AgentAct::Resume(session.id));
-                        }
-                    } else if ui.button("Interrupt").clicked() {
-                        acts.push(AgentAct::Interrupt(session.id));
-                    }
-                    if ui.button("Take Over").clicked() {
-                        acts.push(AgentAct::TakeOver(session.id));
-                    }
-                    if ui.button("End Session").clicked() {
-                        acts.push(AgentAct::EndSession(session.id));
-                    }
-                });
-            }
+            let mut session_acts = Vec::new();
+            super::agent_session_ui::session_card(ui, session, &mut session_acts);
+            acts.extend(session_acts.into_iter().map(AgentAct::Session));
         }
     });
     ui.add_space(t.spacing.s);

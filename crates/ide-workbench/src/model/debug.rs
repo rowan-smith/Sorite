@@ -325,6 +325,16 @@ pub struct BreakpointMark {
     pub unverified: bool,
 }
 
+/// An agent session's breakpoint on a line: its shape differs from the
+/// person's, and its name says which session set it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentMark {
+    pub session: u64,
+    pub enabled: bool,
+    /// Kept in a debug session the person took over.
+    pub kept: bool,
+}
+
 /// What an editor of one file draws for the debugger: the paused line,
 /// breakpoints, and a ready prediction's notes, unreachable lines, next
 /// line and failure line (all 1-based).
@@ -332,6 +342,8 @@ pub struct BreakpointMark {
 pub struct Marks {
     pub paused: Option<u32>,
     pub breakpoints: BTreeMap<u32, BreakpointMark>,
+    /// Agent sessions' breakpoints (AG-010), drawn apart from the person's.
+    pub agent_breakpoints: BTreeMap<u32, AgentMark>,
     /// The notes of a line joined, and whether one is a failure.
     pub notes: BTreeMap<u32, (String, bool)>,
     pub unreachable: Vec<RangeInclusive<u32>>,
@@ -385,6 +397,17 @@ pub fn marks(ide: &Ide, path: &Path) -> Marks {
                     unverified,
                 },
             );
+        }
+    }
+    for (session, b, kept) in agent_breakpoints(ide) {
+        if let ide_core::agent_debug::BreakpointAt::Source { path: p, line } = &b.at
+            && p == path
+        {
+            out.agent_breakpoints.entry(*line).or_insert(AgentMark {
+                session: session.0,
+                enabled: b.enabled,
+                kept,
+            });
         }
     }
     if let Some(result) = ide.prediction().for_path(path) {
@@ -540,6 +563,18 @@ pub enum Intent {
     SetEnabled(PathBuf, u32, bool),
     RemoveBreakpoint(PathBuf, u32),
     RemoveAllBreakpoints,
+    /// An agent session's breakpoint on or off (the agent cannot turn it
+    /// on again).
+    SetAgentBreakpointEnabled(ide_core::contracts::wire::AgentSessionId, u64, bool),
+    /// Remove an agent session's breakpoint; it cannot set one there
+    /// again. `kept`: one kept after a takeover.
+    RemoveAgentBreakpoint {
+        session: ide_core::contracts::wire::AgentSessionId,
+        id: u64,
+        kept: bool,
+    },
+    /// Make a kept agent breakpoint one of the person's own.
+    KeepAgentBreakpoint(ide_core::contracts::wire::AgentSessionId, u64),
     /// Break when the function of this name is entered.
     AddFunctionBreakpoint(String),
     /// Remove the function breakpoint at this index.
@@ -744,6 +779,8 @@ pub struct DebugView {
     pub variables: Vec<VarRow>,
     pub watches: Vec<WatchRow>,
     pub breakpoints: Vec<BreakpointRow>,
+    /// Agent sessions' breakpoints (AG-010), after the person's.
+    pub agent_breakpoints: Vec<AgentBreakpointRow>,
     pub breakpoint_problems: Vec<String>,
     pub threads: Vec<ThreadRow>,
     pub prediction: PredictionSection,
@@ -824,6 +861,7 @@ impl Debugger {
             },
             sessions: sessions(ide),
             breakpoints: breakpoint_rows(ide),
+            agent_breakpoints: agent_breakpoint_rows(ide),
             breakpoint_problems: ide.breakpoint_problems().to_vec(),
             prediction: prediction_section(ide),
             targets,
@@ -1164,6 +1202,26 @@ impl Debugger {
             }
             Intent::RemoveBreakpoint(path, line) => none(ide.remove_breakpoint(&path, line)),
             Intent::RemoveAllBreakpoints => none(ide.clear_breakpoints()),
+            Intent::SetAgentBreakpointEnabled(session, id, on) => {
+                if ide.set_agent_breakpoint_enabled(session, id, on) {
+                    Ok(Vec::new())
+                } else {
+                    Err("That agent breakpoint is gone".into())
+                }
+            }
+            Intent::RemoveAgentBreakpoint { session, id, kept } => {
+                if kept {
+                    ide.release_kept_agent_breakpoint(session, id, false)
+                        .map(|()| Vec::new())
+                } else if ide.remove_agent_breakpoint(session, id) {
+                    Ok(Vec::new())
+                } else {
+                    Err("That agent breakpoint is gone".into())
+                }
+            }
+            Intent::KeepAgentBreakpoint(session, id) => ide
+                .release_kept_agent_breakpoint(session, id, true)
+                .map(|()| Vec::new()),
             Intent::AddFunctionBreakpoint(name) => {
                 let breakpoint = FunctionBreakpoint {
                     name: name.trim().to_owned(),
@@ -1357,12 +1415,75 @@ fn sessions(ide: &Ide) -> Vec<SessionRow> {
             let words = ide
                 .debug_session_by_id(info.id)
                 .map_or_else(|| info.state.label(), session_words);
+            let agent = match ide.debug_holder(info.id) {
+                Some(ide_core::debug::Holder::AgentSession(n)) => format!(" (agent session {n})"),
+                _ => String::new(),
+            };
             SessionRow {
                 id: info.id,
-                text: format!("{}: {words}", info.label),
+                text: format!("{}{agent}: {words}", info.label),
                 focused: info.focused,
                 live: info.state.is_live(),
                 level: level(info.parent),
+            }
+        })
+        .collect()
+}
+
+/// Every agent session's breakpoints with the session, and whether each
+/// was kept in a debug session the person took over. Empty unless agent
+/// sessions exist (test builds until AG-012).
+fn agent_breakpoints(
+    ide: &Ide,
+) -> Vec<(
+    ide_core::contracts::wire::AgentSessionId,
+    ide_core::agent_debug::AgentBreakpoint,
+    bool,
+)> {
+    let mut out: Vec<_> = ide
+        .agent_session_states()
+        .into_iter()
+        .flat_map(|(id, _)| {
+            ide.agent_breakpoints(id)
+                .into_iter()
+                .map(move |b| (id, b, false))
+        })
+        .collect();
+    out.extend(
+        ide.kept_agent_breakpoints()
+            .into_iter()
+            .map(|(id, b)| (id, b, true)),
+    );
+    out.truncate(MAX_BREAKPOINT_ROWS);
+    out
+}
+
+/// One agent session's breakpoint in the Breakpoints view, grouped after
+/// the person's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentBreakpointRow {
+    pub session: ide_core::contracts::wire::AgentSessionId,
+    pub id: u64,
+    /// `main.rs:12` or `function total`, with its hit count.
+    pub text: String,
+    pub enabled: bool,
+    pub kept: bool,
+}
+
+fn agent_breakpoint_rows(ide: &Ide) -> Vec<AgentBreakpointRow> {
+    agent_breakpoints(ide)
+        .into_iter()
+        .map(|(session, b, kept)| {
+            let mut text = super::agents::place(&b.at);
+            if let Some(n) = b.hit_count {
+                text.push_str(&format!(" from hit {n}"));
+            }
+            AgentBreakpointRow {
+                session,
+                id: b.id,
+                text,
+                enabled: b.enabled,
+                kept,
             }
         })
         .collect()

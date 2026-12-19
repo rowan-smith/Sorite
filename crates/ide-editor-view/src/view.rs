@@ -2558,6 +2558,21 @@ impl View {
                     dy += 1.0;
                 }
             }
+            MarkShape::Diamond(filled) => {
+                let mut dy = -r;
+                while dy < r {
+                    let mid = dy + 0.5;
+                    let half = (r - mid.abs()).max(0.0);
+                    let edge = (r / 3.0).round().max(1.5);
+                    if filled || half <= edge {
+                        row(dy, cx - half, cx + half);
+                    } else {
+                        row(dy, cx - half, cx - half + edge);
+                        row(dy, cx + half - edge, cx + half);
+                    }
+                    dy += 1.0;
+                }
+            }
             MarkShape::Arrow => {
                 let mut dy = -r;
                 while dy < r {

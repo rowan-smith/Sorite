@@ -193,12 +193,16 @@ pub fn show(
                     format!("{} ({})", tab.title(), view.watches.len())
                 }
                 Tab::Breakpoints
-                    if !view.breakpoints.is_empty() || !view.data_breakpoints.is_empty() =>
+                    if !view.breakpoints.is_empty()
+                        || !view.data_breakpoints.is_empty()
+                        || !view.agent_breakpoints.is_empty() =>
                 {
                     format!(
                         "{} ({})",
                         tab.title(),
-                        view.breakpoints.len() + view.data_breakpoints.len()
+                        view.breakpoints.len()
+                            + view.data_breakpoints.len()
+                            + view.agent_breakpoints.len()
                     )
                 }
                 _ => tab.title().to_owned(),
@@ -584,7 +588,10 @@ fn breakpoints_tab(
             intents.push(Intent::RemoveAllBreakpoints);
         }
     });
-    if view.breakpoints.is_empty() && view.data_breakpoints.is_empty() {
+    if view.breakpoints.is_empty()
+        && view.data_breakpoints.is_empty()
+        && view.agent_breakpoints.is_empty()
+    {
         ui.weak(
             "No breakpoints. Press F9 on a line, or click its gutter. While paused, a \
              variable's menu adds a data breakpoint.",
@@ -667,6 +674,7 @@ fn breakpoints_tab(
             if !view.data_breakpoints.is_empty() {
                 ui.weak("Data breakpoints last for this debugging session only.");
             }
+            agent_breakpoint_rows(ui, labels, view, h, intents);
         });
 }
 
@@ -973,5 +981,62 @@ fn threads_tab(
         if r.response.clicked() || r.key == Some(TreeKey::Enter) {
             intents.push(Intent::SelectThread(thread.id));
         }
+    }
+}
+
+/// Agent sessions' breakpoints, grouped after the person's (AG-010): a
+/// diamond in the gutter, and here a name that says which session set it.
+/// The person can turn one off, remove it, or keep one from a session they
+/// took over as their own.
+fn agent_breakpoint_rows(
+    ui: &mut egui::Ui,
+    labels: &mut Labels,
+    view: &DebugView,
+    h: f32,
+    intents: &mut Vec<Intent>,
+) {
+    if view.agent_breakpoints.is_empty() {
+        return;
+    }
+    let c = style::colors(ui.ctx());
+    ui.add_space(style::spacing(ui.ctx()).s);
+    ui.strong("Agent session breakpoints");
+    for b in &view.agent_breakpoints {
+        ui.horizontal(|ui| {
+            let kind = if b.kept {
+                format!("Kept agent breakpoint, agent session {}", b.session.0)
+            } else {
+                format!("Agent breakpoint, agent session {}", b.session.0)
+            };
+            if !b.kept {
+                let mut on = b.enabled;
+                if named(ui.checkbox(&mut on, ""), &format!("{kind} {} on", b.text)).changed() {
+                    intents.push(Intent::SetAgentBreakpointEnabled(b.session, b.id, on));
+                }
+            }
+            if icons::button(ui, Icon::Close, &format!("Remove {kind} {}", b.text)).clicked() {
+                intents.push(Intent::RemoveAgentBreakpoint {
+                    session: b.session,
+                    id: b.id,
+                    kept: b.kept,
+                });
+            }
+            if b.kept && ui.small_button("Keep as Mine").clicked() {
+                intents.push(Intent::KeepAgentBreakpoint(b.session, b.id));
+            }
+            let name = format!("{kind} {}", b.text);
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::hover());
+            response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &name));
+            let color = if b.enabled { c.text } else { c.muted };
+            let session = format!("agent session {}", b.session.0);
+            paint_texts(
+                ui,
+                labels,
+                rect,
+                0.0,
+                &[("Agent", c.muted), (&b.text, color), (&session, c.muted)],
+            );
+        });
     }
 }

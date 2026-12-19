@@ -127,6 +127,9 @@ pub enum MarkShape {
     Ring,
     /// A triangle pointing at the text (where the debugger is paused).
     Arrow,
+    /// A diamond, filled (`true`) or outlined: an agent session's
+    /// breakpoint, apart from the person's discs by shape.
+    Diamond(bool),
     /// One character (a predicted step, a failure).
     Glyph(char),
     /// A fold marker: a chevron pointing down (`true`, open) or at the

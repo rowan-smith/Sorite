@@ -1,0 +1,78 @@
+# tree
+Button "Application Menu"
+Button "Application Menu"
+ComboBox "Switch Project…"
+Button "Search Everywhere"
+ComboBox "Select Run Configuration…"
+Button "Run"
+Button "Start or Continue Debugging"
+Button "Settings…"
+Status "Agent session"
+Button "Interrupt agent session 1"
+Button "Take over agent session 1"
+Button "End agent session 1"
+Button "Restricted"
+Button "Sharing <state>"
+Button "AI"
+Tab "Project"
+Tab "Search"
+Tab "Version Control"
+Tab "Problems"
+Tab "Debug"
+Tab "Run"
+Tab "Terminal"
+Tab "Notifications"
+Tab "Structure"
+Tab "Agents"
+Label "Project"
+Button "Project view actions"
+Button "Follow Active File"
+Button "Open Files View"
+Button "All Files View"
+Button "Project View"
+TreeItem "No <root> provider describes this folder. Showing its files."
+TreeItem "notes.txt"
+Splitter "Resize Project"
+Label "Agents"
+Button "Close side bar"
+Button "Agents view actions"
+RadioButton "All in workspace"
+RadioButton "This conversation"
+Label "Needs approval"
+Label "Run 1: Find the bug"
+Status "Run 1 state"
+Link "Conversation: Find the bug"
+Label "Now: 1. Read notes.txt"
+Label "CPU and memory: unavailable"
+Label "Waiting for your approval"
+Button "Review Plan…"
+Button "Stop run 1"
+Button "Revoke permission"
+Label "Agent session 1"
+Label "operations 0/500 · state-changing 0/200 · launches 0/10 · output 0 KiB"
+Label "May: debug.observe, debug.breakpoints"
+Button "Interrupt"
+Button "Take Over"
+Button "End Session"
+DisclosureTriangle "Audit"
+Splitter "Resize Agents"
+Alert "Restricted mode: files are editable, but language servers and other tools that can run code from this folder are off."
+Button "Trust this folder"
+Label "Sorite"
+Label "Intelligence by design"
+Label "Open a file from the Project tool window. Press Ctrl+Shift+A to search files, symbols and actions."
+Status "Information: Agent session 1 started"
+Button "Dismiss notification"
+# fills
+0 0 1280 44 #eef1f5ff
+528 8 180 28 #ffffffff
+0 776 1280 24 #e8edf3ff
+0 44 48 736 #e8edf3ff
+4 48 tab 36 #0000000a
+1232 44 48 736 #e8edf3ff
+1240 124 tab 36 #0000000a
+40 44 260 736 #eef1f5ff
+936 44 304 736 #eef1f5ff
+300 44 640 736 #f8f9fbff
+308 52 596 60 #dfdad0ff
+1064 728 204 36 #eef1f5ff
