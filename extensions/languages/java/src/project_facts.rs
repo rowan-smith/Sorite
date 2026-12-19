@@ -317,6 +317,26 @@ pub(crate) fn next_step(
 }
 
 fn first_error(output: &EvaluationOutput) -> String {
+    // Gradle: "FAILURE: …" is only the headline; the reason follows
+    // "* What went wrong:" (up to the next "* " section).
+    let lines: Vec<&str> = output
+        .stdout
+        .lines()
+        .chain(output.stderr_tail.iter().map(String::as_str))
+        .map(str::trim)
+        .collect();
+    if let Some(at) = lines.iter().position(|l| *l == "* What went wrong:") {
+        let reason: Vec<&str> = lines[at + 1..]
+            .iter()
+            .take_while(|l| !l.starts_with("* "))
+            .filter(|l| !l.is_empty())
+            .take(4)
+            .copied()
+            .collect();
+        if !reason.is_empty() {
+            return reason.join(" ");
+        }
+    }
     output
         .stdout
         .lines()
@@ -665,6 +685,32 @@ fn read_gradle(project: &ProjectDescriptor, stdout: &str) -> Result<EvaluatedMod
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gradle_failure_reports_what_went_wrong() {
+        let output = EvaluationOutput {
+            label: "gradle model".into(),
+            success: false,
+            status: "exit code 1".into(),
+            stdout: String::new(),
+            stderr_tail: [
+                "FAILURE: Build failed with an exception.",
+                "",
+                "* What went wrong:",
+                "Could not resolve all dependencies.",
+                "> No cached version available for offline mode",
+                "",
+                "* Try:",
+                "> Run with --stacktrace option to get the stack trace.",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        };
+        assert_eq!(
+            first_error(&output),
+            "Could not resolve all dependencies. > No cached version available for offline mode"
+        );
+    }
 
     fn project(root: &Path) -> ProjectDescriptor {
         ProjectDescriptor {
