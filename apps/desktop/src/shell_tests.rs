@@ -275,20 +275,33 @@ fn the_palette_and_quick_open_work_from_the_keyboard() {
     assert_eq!(h.state().search.fields.pattern, "helper", "handed over");
     assert!(h.state().shell.layout().panel_visible || h.state().shell.layout().sidebar_visible);
 
-    // `#`: workspace symbols; no server runs, so none answer.
+    // `#`: workspace symbols; no server runs, so the symbol index answers
+    // from syntax, labelled approximate.
+    wait_until(&mut h, "the symbol index", |app| {
+        app.ide.indexing_status().is_some() && app.ide.indexing_idle()
+    });
     command(&mut h, "go.workspaceSymbol");
     h.get_by_label("Type a symbol name");
     type_text(&mut h, "helper");
     wait_until(&mut h, "the symbol query", |app| {
         app.ide
             .workspace_symbols()
-            .is_some_and(|s| s.query == "helper")
+            .is_some_and(|s| s.query == "helper" && !s.index_pending && s.pending == 0)
     });
     frames(&mut h, 2);
-    let status =
-        ide_workbench::model::palette::symbol_status(h.state().ide.workspace_symbols(), "helper")
-            .expect("no symbols without a server");
-    h.get_by_label(&status);
+    let search = h.state().ide.workspace_symbols().unwrap();
+    assert_eq!(
+        ide_workbench::model::palette::symbol_status(Some(search), "helper"),
+        None,
+        "the index found it"
+    );
+    let item = &search.items[0];
+    assert_eq!(item.name, "helper");
+    assert!(item.path.ends_with("helper.rs"));
+    assert_eq!(
+        ide_workbench::model::palette::symbol_class(item),
+        Some("approximate (from syntax)")
+    );
     press(&mut h, Modifiers::NONE, Key::Escape);
     frames(&mut h, 2);
     assert!(h.state().shell.palette.is_none());

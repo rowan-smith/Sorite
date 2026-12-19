@@ -5,6 +5,7 @@
 //! whether a workspace is trusted; callers (the core) make that decision
 //! before asking for a language server.
 
+pub mod declarations;
 pub mod formats;
 mod language;
 pub mod lsp;

@@ -1,0 +1,503 @@
+//! The declaration index (P4-006): what each source file declares, read
+//! from its syntax tree by the grammar's declaration query
+//! ([`ide_languages::declarations`]), kept on the coordinator so symbol
+//! search answers before any language server runs.
+//!
+//! Results are **approximate** ([`Confidence::Approximate`]): names are
+//! not resolved, and declarations that macros or generators produce are
+//! missing. A language server's answer for the same place replaces them
+//! (see [`crate::symbols`]).
+//!
+//! Entries per file: key = ordinal (`u32`, big endian), value = one
+//! encoded [`Declaration`]. A lookup streams every entry of the family
+//! on a worker, so nothing but the hand-over touches the owner thread.
+//!
+//! [`Confidence::Approximate`]: ide_contracts::Confidence::Approximate
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use ide_contracts::Confidence;
+use ide_index_store::{FamilySpec, IndexStore};
+use ide_languages::LanguageRegistry;
+use ide_languages::declarations::{
+    Declaration, DeclarationKind, DeclarationLimits, Visibility, declarations,
+};
+use ide_languages::syntax::GrammarId;
+
+use super::worker::{Indexer, IndexerSpec, root_id};
+
+pub const DECLARATIONS_ID: &str = "sorite.declarations";
+pub const DECLARATIONS_FAMILY: FamilySpec = FamilySpec {
+    name: "sorite.index.declarations",
+    schema: 1,
+};
+/// The largest source read for declarations.
+pub const MAX_DECLARATION_FILE: usize = 1024 * 1024;
+/// Most results of one lookup.
+pub const MAX_LOOKUP_RESULTS: usize = 2_000;
+/// Matches kept before ranking; past it the lookup is truncated.
+const MAX_MATCHES: usize = 20_000;
+
+/// Reads declarations of every file whose language has a grammar with a
+/// declaration query.
+#[derive(Debug)]
+pub struct DeclarationIndexer {
+    spec: IndexerSpec,
+    grammars: HashMap<String, GrammarId>,
+}
+
+/// `(extension, grammar)` pairs the registry maps to a grammar with a
+/// declaration query, extensions lower case and sorted.
+pub fn grammar_extensions(registry: &LanguageRegistry) -> Vec<(String, GrammarId)> {
+    let mut out: Vec<(String, GrammarId)> = registry
+        .iter()
+        .filter_map(|l| {
+            let grammar = l.grammar?;
+            ide_languages::declarations::query_source(grammar)?;
+            Some(
+                l.extensions
+                    .iter()
+                    .map(move |e| (e.to_ascii_lowercase(), grammar)),
+            )
+        })
+        .flatten()
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.dedup_by(|a, b| a.0 == b.0);
+    out
+}
+
+/// The `'static` extension list of [`IndexerSpec`]: each distinct list is
+/// made once per process and reused (a handful at most: one per set of
+/// language contributions).
+fn interned(extensions: Vec<String>) -> &'static [&'static str] {
+    static LISTS: OnceLock<Mutex<Vec<&'static [&'static str]>>> = OnceLock::new();
+    let mut lists = LISTS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(found) = lists
+        .iter()
+        .find(|l| l.len() == extensions.len() && l.iter().zip(&extensions).all(|(a, b)| a == b))
+    {
+        return found;
+    }
+    let leaked: Vec<&'static str> = extensions
+        .into_iter()
+        .map(|e| &*Box::leak(e.into_boxed_str()))
+        .collect();
+    let list: &'static [&'static str] = Box::leak(leaked.into_boxed_slice());
+    lists.push(list);
+    list
+}
+
+impl DeclarationIndexer {
+    /// The indexer for the languages of `registry`; `None` when none of
+    /// them has a grammar with a declaration query (an empty extension
+    /// list would mean every file).
+    pub fn new(registry: &LanguageRegistry) -> Option<Self> {
+        let pairs = grammar_extensions(registry);
+        if pairs.is_empty() {
+            return None;
+        }
+        Some(Self {
+            spec: IndexerSpec {
+                id: DECLARATIONS_ID,
+                family: DECLARATIONS_FAMILY,
+                extensions: interned(pairs.iter().map(|(e, _)| e.clone()).collect()),
+                manifests: &[],
+                max_file_bytes: MAX_DECLARATION_FILE,
+                postings: None,
+            },
+            grammars: pairs.into_iter().collect(),
+        })
+    }
+
+    fn grammar(&self, rel: &str) -> Option<GrammarId> {
+        let name = rel.rsplit('/').next().unwrap_or(rel);
+        let (_, ext) = name.rsplit_once('.')?;
+        self.grammars.get(&ext.to_ascii_lowercase()).copied()
+    }
+}
+
+impl Indexer for DeclarationIndexer {
+    fn spec(&self) -> &IndexerSpec {
+        &self.spec
+    }
+
+    fn index(
+        &self,
+        rel: &str,
+        bytes: &[u8],
+        out: &mut Vec<(Vec<u8>, Vec<u8>)>,
+    ) -> Result<(), String> {
+        let Some(grammar) = self.grammar(rel) else {
+            return Ok(());
+        };
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return Ok(());
+        };
+        let found = match declarations(grammar, text, &limits()) {
+            Ok(found) => found,
+            // A file that cannot be read in time has no declarations; the
+            // coordinator reports slow files.
+            Err(_) => return Ok(()),
+        };
+        for (i, d) in found.items.iter().enumerate() {
+            out.push(((i as u32).to_be_bytes().to_vec(), encode(d)));
+        }
+        Ok(())
+    }
+}
+
+fn limits() -> DeclarationLimits {
+    DeclarationLimits {
+        max_bytes: MAX_DECLARATION_FILE,
+        // The coordinator keeps at most this many entries per file anyway.
+        max_declarations: 10_000,
+        ..DeclarationLimits::default()
+    }
+}
+
+const NONE: u16 = u16::MAX;
+
+/// `kind, visibility, line, character, name, container`.
+pub fn encode(d: &Declaration) -> Vec<u8> {
+    let mut v = Vec::with_capacity(14 + d.name.len());
+    v.push(d.kind.code());
+    v.push(d.visibility.map_or(0, Visibility::code));
+    v.extend_from_slice(&d.line.to_be_bytes());
+    v.extend_from_slice(&d.character.to_be_bytes());
+    let text = |v: &mut Vec<u8>, s: Option<&str>| match s {
+        Some(s) => {
+            let s = &s.as_bytes()[..s.len().min(usize::from(NONE - 1))];
+            v.extend_from_slice(&(s.len() as u16).to_be_bytes());
+            v.extend_from_slice(s);
+        }
+        None => v.extend_from_slice(&NONE.to_be_bytes()),
+    };
+    text(&mut v, Some(&d.name));
+    text(&mut v, d.container.as_deref());
+    v
+}
+
+/// The declaration `encode` wrote; `None` for anything else.
+pub fn decode(v: &[u8]) -> Option<Declaration> {
+    let kind = DeclarationKind::from_code(*v.first()?)?;
+    let visibility = Visibility::from_code(*v.get(1)?);
+    let line = u32::from_be_bytes(v.get(2..6)?.try_into().ok()?);
+    let character = u32::from_be_bytes(v.get(6..10)?.try_into().ok()?);
+    let mut at = 10;
+    let mut text = || -> Option<Option<String>> {
+        let len = u16::from_be_bytes(v.get(at..at + 2)?.try_into().ok()?);
+        at += 2;
+        if len == NONE {
+            return Some(None);
+        }
+        let s = std::str::from_utf8(v.get(at..at + usize::from(len))?).ok()?;
+        at += usize::from(len);
+        Some(Some(s.to_owned()))
+    };
+    let name = text()??;
+    let container = text()?;
+    Some(Declaration {
+        name,
+        kind,
+        container,
+        line,
+        character,
+        visibility,
+    })
+}
+
+/// How well a name matches a query, best first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MatchRank {
+    Exact,
+    ExactIgnoringCase,
+    Prefix,
+    Substring,
+    Subsequence,
+}
+
+/// The rank of `name` for `query` (case-insensitive, as workspace symbol
+/// search in language servers); `None` if the characters of the query do
+/// not appear in order.
+pub fn rank(name: &str, query: &str) -> Option<MatchRank> {
+    if name == query {
+        return Some(MatchRank::Exact);
+    }
+    let n = name.to_lowercase();
+    let q = query.to_lowercase();
+    if n == q {
+        Some(MatchRank::ExactIgnoringCase)
+    } else if n.starts_with(&q) {
+        Some(MatchRank::Prefix)
+    } else if n.contains(&q) {
+        Some(MatchRank::Substring)
+    } else {
+        let mut chars = n.chars();
+        q.chars()
+            .all(|c| chars.any(|x| x == c))
+            .then_some(MatchRank::Subsequence)
+    }
+}
+
+/// One declaration found by a lookup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeclarationHit {
+    pub path: PathBuf,
+    pub declaration: Declaration,
+    pub rank: MatchRank,
+    /// `Approximate` from syntax; a provider export's own confidence.
+    pub confidence: Confidence,
+    /// [`crate::symbols::SYNTAX_SOURCE`] or the exporting provider.
+    pub source: String,
+}
+
+/// A lookup's answer.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DeclarationHits {
+    pub items: Vec<DeclarationHit>,
+    /// More matched than were kept.
+    pub truncated: bool,
+    /// Declarations read.
+    pub scanned: usize,
+    /// Provider facts left out because their generation is no longer
+    /// current.
+    pub stale: usize,
+}
+
+/// A lookup to run on a worker: the store, the folders and the unsaved
+/// buffers to read instead of their stored entries.
+#[derive(Debug)]
+pub struct DeclarationLookup {
+    pub(crate) store: Arc<IndexStore>,
+    pub(crate) roots: Vec<PathBuf>,
+    /// Root ids of the folders, for provider facts' workspace paths.
+    pub(crate) root_ids: Vec<(u64, PathBuf)>,
+    /// Absolute path, grammar and text of open files with unsaved changes.
+    pub(crate) overlays: Vec<(PathBuf, GrammarId, String)>,
+    pub(crate) query: String,
+    pub(crate) limit: usize,
+    /// Only types (the Classes category).
+    pub(crate) types_only: bool,
+}
+
+impl DeclarationLookup {
+    /// Run the lookup; stops early (with what it has) when `cancel` is set.
+    pub fn run(&self, cancel: &AtomicBool) -> Result<DeclarationHits, String> {
+        let mut hits = DeclarationHits::default();
+        let query = self.query.trim();
+        if query.is_empty() {
+            return Ok(hits);
+        }
+        let snap = match self.store.read(&DECLARATIONS_FAMILY) {
+            Ok(s) => Some(s),
+            Err(ide_index_store::StoreError::Missing) => None,
+            Err(e) => return Err(e.to_string()),
+        };
+        let mut matches: Vec<DeclarationHit> = Vec::new();
+        let mut keep = |path: &Path, d: Declaration, hits: &mut DeclarationHits| {
+            hits.scanned += 1;
+            if self.types_only && !d.kind.is_type() {
+                return;
+            }
+            if let Some(rank) = rank(&d.name, query) {
+                if matches.len() >= MAX_MATCHES {
+                    hits.truncated = true;
+                    return;
+                }
+                matches.push(DeclarationHit {
+                    path: path.to_path_buf(),
+                    declaration: d,
+                    rank,
+                    confidence: Confidence::Approximate,
+                    source: crate::symbols::SYNTAX_SOURCE.into(),
+                });
+            }
+        };
+        if let Some(snap) = &snap {
+            for root in &self.roots {
+                let mut prefix = root_id(root).to_vec();
+                prefix.push(b'F');
+                let mut current: Option<(Vec<u8>, Option<PathBuf>)> = None;
+                snap.visit_prefix(&prefix, &mut |k, v| {
+                    if cancel.load(Ordering::Relaxed) {
+                        return false;
+                    }
+                    let rest = &k[prefix.len()..];
+                    let Some(end) = rest.iter().position(|b| *b == 0) else {
+                        return true;
+                    };
+                    let rel = &rest[..end];
+                    if current.as_ref().is_none_or(|(r, _)| r.as_slice() != rel) {
+                        let path = std::str::from_utf8(rel)
+                            .ok()
+                            .map(|rel| rel.split('/').fold(root.clone(), |p, part| p.join(part)));
+                        // An unsaved buffer answers for its file.
+                        let path = path.filter(|p| !self.overlays.iter().any(|(o, _, _)| o == p));
+                        current = Some((rel.to_vec(), path));
+                    }
+                    if let Some((_, Some(path))) = &current
+                        && let Some(d) = decode(v)
+                    {
+                        keep(path, d, &mut hits);
+                    }
+                    true
+                })
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        for (path, grammar, text) in &self.overlays {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            if let Ok(found) = declarations(*grammar, text, &limits()) {
+                for d in found.items {
+                    keep(path, d, &mut hits);
+                }
+            }
+        }
+        // Provider exports, current generations only.
+        let facts = super::provider_facts::read_current(
+            &self.store,
+            &mut |d| {
+                (!self.types_only
+                    || DeclarationKind::from_label(&d.kind).is_some_and(DeclarationKind::is_type))
+                    && rank(&d.name, query).is_some()
+            },
+            &[],
+            cancel,
+        )?;
+        for d in facts.declarations {
+            let ide_contracts::FactTarget::Location(at) = &d.fact.target else {
+                continue;
+            };
+            let Some((_, root)) = self.root_ids.iter().find(|(id, _)| *id == at.path.root.0) else {
+                continue;
+            };
+            let path = at
+                .path
+                .path
+                .parts()
+                .fold(root.clone(), |p, part| p.join(part));
+            if matches.len() >= MAX_MATCHES {
+                hits.truncated = true;
+                break;
+            }
+            matches.push(DeclarationHit {
+                path,
+                rank: rank(&d.name, query).unwrap_or(MatchRank::Subsequence),
+                declaration: Declaration {
+                    kind: DeclarationKind::from_label(&d.kind).unwrap_or(DeclarationKind::Variable),
+                    name: d.name,
+                    container: d.container,
+                    line: at.start.line,
+                    character: at.start.character,
+                    visibility: None,
+                },
+                confidence: d.fact.provenance.confidence,
+                source: d.fact.provenance.source.provider().to_owned(),
+            });
+        }
+        hits.stale = facts.stale;
+        matches.sort_by(|a, b| {
+            (
+                a.rank,
+                a.declaration.name.len(),
+                &a.declaration.name,
+                &a.path,
+            )
+                .cmp(&(
+                    b.rank,
+                    b.declaration.name.len(),
+                    &b.declaration.name,
+                    &b.path,
+                ))
+        });
+        if matches.len() > self.limit {
+            matches.truncate(self.limit);
+            hits.truncated = true;
+        }
+        hits.items = matches;
+        Ok(hits)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn records_round_trip_and_garbage_is_refused() {
+        let d = Declaration {
+            name: "Order".into(),
+            kind: DeclarationKind::Struct,
+            container: Some("shop".into()),
+            line: 7,
+            character: 11,
+            visibility: Some(Visibility::Public),
+        };
+        assert_eq!(decode(&encode(&d)), Some(d.clone()));
+        let bare = Declaration {
+            container: None,
+            visibility: None,
+            ..d
+        };
+        assert_eq!(decode(&encode(&bare)), Some(bare.clone()));
+        let bytes = encode(&bare);
+        for cut in 0..bytes.len() {
+            assert_eq!(decode(&bytes[..cut]), None, "cut at {cut}");
+        }
+        assert_eq!(decode(&[200, 0, 0]), None);
+    }
+
+    #[test]
+    fn ranks_follow_match_quality() {
+        assert_eq!(rank("Order", "Order"), Some(MatchRank::Exact));
+        assert_eq!(rank("Order", "order"), Some(MatchRank::ExactIgnoringCase));
+        assert_eq!(rank("OrderLine", "ord"), Some(MatchRank::Prefix));
+        assert_eq!(rank("NewOrder", "order"), Some(MatchRank::Substring));
+        assert_eq!(rank("open_order_line", "ool"), Some(MatchRank::Subsequence));
+        assert_eq!(rank("Order", "xyz"), None);
+    }
+
+    #[test]
+    fn extensions_come_from_the_registry_and_lists_are_shared() {
+        let mut registry = LanguageRegistry::with_builtins();
+        assert!(
+            DeclarationIndexer::new(&registry).is_none(),
+            "no code grammar among the built-ins: no indexer, not one that reads everything"
+        );
+        registry
+            .register(ide_languages::LanguageDefinition {
+                id: ide_languages::LanguageId::new("rust"),
+                name: "Rust".into(),
+                extensions: vec!["rs".into()],
+                file_names: Vec::new(),
+                grammar: Some(GrammarId::Rust),
+                server: None,
+                providers: Default::default(),
+                source: ide_languages::DefinitionSource::Extension("test".into()),
+                icon: None,
+                classify: Vec::new(),
+            })
+            .unwrap();
+        let a = DeclarationIndexer::new(&registry).unwrap();
+        let b = DeclarationIndexer::new(&registry).unwrap();
+        assert!(std::ptr::eq(a.spec.extensions, b.spec.extensions));
+        assert!(a.spec.reads("src/main.rs"));
+        assert!(!a.spec.reads("Cargo.toml"));
+        let mut out = Vec::new();
+        a.index("src/lib.rs", b"pub fn f() {}", &mut out).unwrap();
+        assert_eq!(out.len(), 1);
+        assert_eq!(decode(&out[0].1).unwrap().name, "f");
+        out.clear();
+        a.index("src/lib.rs", &[0xff, 0xfe], &mut out).unwrap();
+        assert!(out.is_empty(), "not UTF-8: nothing");
+    }
+}

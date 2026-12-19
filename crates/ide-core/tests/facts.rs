@@ -265,6 +265,7 @@ fn outlines_occurrences_and_symbol_search_map_and_go_stale() {
                 }),
                 external: false,
                 server: "rust-analyzer".into(),
+                confidence: ide_contracts::Confidence::Derived,
             },
             SymbolItem {
                 name: "total".into(),
@@ -274,6 +275,7 @@ fn outlines_occurrences_and_symbol_search_map_and_go_stale() {
                 position: None,
                 external: true,
                 server: "rust-analyzer".into(),
+                confidence: ide_contracts::Confidence::Derived,
             },
         ],
         ..SymbolSearch::default()

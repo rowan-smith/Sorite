@@ -250,7 +250,9 @@ impl Ide {
         if !self.index_store_exists() {
             return Err("This workspace has no index caches to clear.".into());
         }
-        // This window's handle goes first so the store can be deleted.
+        // This window's handles go first so the store can be deleted: the
+        // indexing coordinator's, then the window's own.
+        self.indexing_release();
         self.index_stores.store = None;
         let mut spec = n::NotificationSpec::new(
             n::NotificationLevel::Info,

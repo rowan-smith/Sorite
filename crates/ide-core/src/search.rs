@@ -208,13 +208,26 @@ impl SearchQuery {
 }
 
 /// `[search]` settings.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct SearchSettings {
     /// Keep a trigram index of file text so Find in Files reads only the
     /// files that can match. Off by default: the index takes disk space
     /// about the size of the source (P4-005 measurements).
     pub text_index: bool,
+    /// Keep an index of what source files declare, read from their syntax,
+    /// so symbol search answers before any language server runs (P4-006).
+    /// On by default.
+    pub symbol_index: bool,
+}
+
+impl Default for SearchSettings {
+    fn default() -> Self {
+        Self {
+            text_index: false,
+            symbol_index: true,
+        }
+    }
 }
 
 /// Bounds of a workspace search. Functional limits, not performance goals.
@@ -1048,6 +1061,18 @@ impl Ide {
         Ok(())
     }
 
+    /// Turn the symbol index on or off (`search.symbol_index`) and save
+    /// it.
+    pub fn set_symbol_index(&mut self, on: bool) -> Result<(), String> {
+        let mut next = self.settings.clone();
+        next.search.symbol_index = on;
+        next.save(&self.config_paths().settings())
+            .map_err(|e| e.to_string())?;
+        self.settings = next;
+        self.symbol_index_sync(on);
+        Ok(())
+    }
+
     /// Whether the quick-open list came from the index (else a walk).
     pub fn file_list_from_index(&self) -> bool {
         self.search.files_from_index
@@ -1095,6 +1120,81 @@ impl Ide {
         self.set_selection(id, ide_text::Selection::caret(offset));
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn search_job(
+        &self,
+        regex: Option<Regex>,
+        query: &SearchScope,
+        scope: ScopeFilter,
+        open: HashMap<PathBuf, ide_text::Rope>,
+        progress: Option<Arc<SearchProgress>>,
+        limits: SearchLimits,
+        cancel: Arc<AtomicBool>,
+        index: Option<crate::indexing::text::TextQuery>,
+        listing: Option<Arc<ide_index_store::IndexStore>>,
+    ) -> SearchJob {
+        SearchJob {
+            roots: self
+                .roots()
+                .iter()
+                .map(|r| r.root().to_path_buf())
+                .collect(),
+            regex,
+            exclusions: self.exclusions.clone(),
+            consumer: crate::exclusions::Consumer::Search {
+                include_ignored: query.include_ignored,
+            },
+            labels: self.roots().iter().map(|r| r.label().to_owned()).collect(),
+            scope,
+            open,
+            visited: Mutex::new(HashSet::new()),
+            progress,
+            limits,
+            cancel,
+            index,
+            listing,
+        }
+    }
+
+    /// A whole-word, case-sensitive search for `name` to run on a worker
+    /// (textual reference candidates, P4-006): the same matcher, ignore
+    /// rules, unsaved buffers and text index as Find in Files, without
+    /// touching Find in Files' own state.
+    pub(crate) fn word_search_job(
+        &self,
+        name: &str,
+        limits: SearchLimits,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<SearchJob, String> {
+        let query = SearchQuery {
+            pattern: name.to_owned(),
+            regex: false,
+            case_sensitive: true,
+            whole_word: true,
+            scope: SearchScope::default(),
+        };
+        let regex = query.compile()?;
+        let scope = ScopeFilter::compile(&query.scope)?;
+        let index = self.text_query(&query);
+        let open = self
+            .documents
+            .values()
+            .filter(|d| d.is_dirty())
+            .map(|d| (d.path.clone(), d.text.rope().clone()))
+            .collect();
+        Ok(self.search_job(
+            Some(regex),
+            &query.scope,
+            scope,
+            open,
+            None,
+            limits,
+            cancel,
+            index,
+            None,
+        ))
+    }
+
     fn start_walk(
         &mut self,
         regex: Option<Regex>,
@@ -1124,27 +1224,17 @@ impl Ide {
         } else {
             HashMap::new()
         };
-        let job = SearchJob {
-            roots: self
-                .roots()
-                .iter()
-                .map(|r| r.root().to_path_buf())
-                .collect(),
+        let job = self.search_job(
             regex,
-            exclusions: self.exclusions.clone(),
-            consumer: crate::exclusions::Consumer::Search {
-                include_ignored: query.include_ignored,
-            },
-            labels: self.roots().iter().map(|r| r.label().to_owned()).collect(),
+            query,
             scope,
             open,
-            visited: Mutex::new(HashSet::new()),
-            progress: progress.clone(),
+            progress.clone(),
             limits,
-            cancel: Arc::clone(&cancel),
+            Arc::clone(&cancel),
             index,
             listing,
-        };
+        );
         let id = self.background.submit(Job::Search(job))?;
         let generation = text.then(|| {
             self.cancel_search();

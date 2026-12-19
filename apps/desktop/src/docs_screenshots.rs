@@ -1092,6 +1092,37 @@ fn text_index(theme: &str) {
     shoot(&mut h, "guides/search-and-problems/text-index", theme);
 }
 
+/// The Classes category of Search Everywhere answering from the symbol
+/// index (P4-006) in a folder that is not trusted, so no language server
+/// runs: every row is labelled approximate.
+fn symbol_index(theme: &str) {
+    let ws = themed(theme);
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/docs-workspaces");
+    for name in ["dotnet", "java", "python", "typescript"] {
+        copy_dir(&examples.join(name), &ws.root.join(name));
+    }
+    let mut h = launch(&ws, ws.root.clone(), SIZE);
+    frames(&mut h, 2);
+    wait_until(&mut h, "the symbol index", |app| {
+        app.ide.indexing_status().is_some() && app.ide.indexing_idle()
+    });
+    command(&mut h, ids::COMMAND_PALETTE);
+    frames(&mut h, 2);
+    // Actions, Symbols, Classes.
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+    frames(&mut h, 1);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+    frames(&mut h, 1);
+    h.event(egui::Event::Text("Item".into()));
+    wait_until(&mut h, "the symbol index's answer", |app| {
+        app.ide
+            .workspace_symbols()
+            .is_some_and(|s| s.query == "Item" && !s.index_pending && !s.items.is_empty())
+    });
+    frames(&mut h, 4);
+    shoot(&mut h, "guides/toolbar/symbol-index", theme);
+}
+
 /// Power Save Mode on (P4-004): the application menu's check item and
 /// the status bar item.
 fn power_save(theme: &str) {
@@ -1513,6 +1544,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ),
     ("guides/indexing/power-save", power_save, BOTH),
     ("guides/search-and-problems/text-index", text_index, BOTH),
+    ("guides/toolbar/symbol-index", symbol_index, BOTH),
     ("guides/ai/no-provider", ai_no_provider, DARK),
     ("guides/ai/agents", ai_agents, BOTH),
     ("guides/ai/chat", ai_chat, BOTH),

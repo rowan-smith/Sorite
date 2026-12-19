@@ -1,0 +1,13 @@
+1:11 module shop
+3:7 class Order in shop
+5:5 constructor Order in Order
+6:9 method total in Order
+7:9 field id in Order
+10:8 struct Line in shop
+11:9 field quantity in Line
+14:12 enum State in shop
+14:20 variant Open in State
+14:26 variant Closed in State
+16:7 type Id in shop
+18:12 method total in shop
+22:5 function add in shop

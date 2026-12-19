@@ -1586,7 +1586,7 @@ impl SoriteApp {
         };
         let now = Instant::now();
         if let Some(text) = p.symbol_request(now)
-            && let Err(err) = self.ide.request_workspace_symbols(&text)
+            && let Err(err) = self.ide.request_symbols(&text, p.symbol_scope())
         {
             self.notify(Notice::Warning(err));
         }
@@ -1684,6 +1684,7 @@ impl SoriteApp {
         }
         if let Some(text) = symbols_text.filter(|t| !all || !t.trim().is_empty()) {
             let search = self.ide.workspace_symbols();
+            let root = self.ide.workspace().map(|w| w.root().to_path_buf());
             if let Some(s) = search.filter(|s| s.query == text.trim()) {
                 let note = palette::symbol_note(s);
                 for (i, item) in s.items.iter().take(limit).enumerate() {
@@ -1691,11 +1692,20 @@ impl SoriteApp {
                     if item.external {
                         detail.push_str(" · outside the workspace");
                     }
+                    if let Some(class) = palette::symbol_class(item) {
+                        detail.push_str(&format!(" · {class}"));
+                    }
                     if let Some(note) = note {
                         detail.push_str(&format!(" · {note}"));
                     }
+                    // Workspace files the way Quick Open shows them.
+                    let shown = root
+                        .as_ref()
+                        .and_then(|r| item.path.strip_prefix(r).ok())
+                        .unwrap_or(&item.path)
+                        .display();
                     rows.push((
-                        format!("{}  {}", item.name, item.path.display()),
+                        format!("{}  {shown}", item.name),
                         tag("Symbol", detail),
                         Row::Symbol(s.generation, i),
                     ));

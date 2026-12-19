@@ -189,15 +189,13 @@ fn invalidate_caches_asks_then_clears_the_index_store() {
     frames(&mut h, 3);
     h.get_by_label("Invalidate and Rebuild").click();
     frames(&mut h, 2);
+    // The symbol index (on by default) opens a fresh store as soon as the
+    // clear finishes, so the notification is what tells it was cleared.
     wait_until(&mut h, "the store to be cleared", |app| {
-        !app.ide.index_store_status().busy && !app.ide.index_store_exists()
-    });
-    let page = h.state().ide.notifications_since(0);
-    assert!(
-        page.changed
+        app.ide
+            .notifications_since(0)
+            .changed
             .iter()
-            .any(|n| n.title == "Invalidate caches" && n.text.starts_with("Cleared ")),
-        "{:?}",
-        page.changed
-    );
+            .any(|n| n.title == "Invalidate caches" && n.text.starts_with("Cleared "))
+    });
 }

@@ -612,6 +612,19 @@
     "type": "boolean"
   },
   {
+    "default": true,
+    "description": "Keep an index of what source files declare, read from their syntax, so symbol search answers before any language server runs. Results from it are approximate and labelled.",
+    "group": "Performance",
+    "key": "search.symbol_index",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Symbol index",
+    "type": "boolean"
+  },
+  {
     "default": false,
     "description": "Keep a trigram index of file text so Find in Files reads only the files that can match. Off by default: the index takes disk space about the size of the source and builds in the background.",
     "group": "Performance",

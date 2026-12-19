@@ -802,6 +802,31 @@ impl Snapshot {
         Ok((out, false))
     }
 
+    /// Visit the entries whose key starts with `prefix`, in key order,
+    /// without collecting them; `visit` returns `false` to stop. Returns
+    /// whether the visit was stopped early.
+    pub fn visit_prefix(
+        &self,
+        prefix: &[u8],
+        visit: &mut dyn FnMut(&[u8], &[u8]) -> bool,
+    ) -> Result<bool, StoreError> {
+        let Some(t) = &self.table else {
+            return Ok(false);
+        };
+        guarded(|| {
+            for item in t.range(prefix..).map_err(|e| StoreError::Io(describe(e)))? {
+                let (k, v) = item.map_err(|e| StoreError::Io(describe(e)))?;
+                if !k.value().starts_with(prefix) {
+                    return Ok(false);
+                }
+                if !visit(k.value(), v.value()) {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        })
+    }
+
     pub fn len(&self) -> Result<u64, StoreError> {
         match &self.table {
             Some(t) => guarded(|| t.len().map_err(|e| StoreError::Io(describe(e)))),
@@ -841,6 +866,14 @@ pub trait FamilySnapshot {
         prefix: &[u8],
         limit: usize,
     ) -> Result<(Vec<(Vec<u8>, Vec<u8>)>, bool), StoreError>;
+    /// Entries whose key starts with `prefix`, visited in key order without
+    /// collecting them; `visit` returns `false` to stop. Returns whether
+    /// the visit was stopped early.
+    fn visit_prefix(
+        &self,
+        prefix: &[u8],
+        visit: &mut dyn FnMut(&[u8], &[u8]) -> bool,
+    ) -> Result<bool, StoreError>;
     fn len(&self) -> Result<u64, StoreError>;
     fn is_empty(&self) -> Result<bool, StoreError> {
         Ok(self.len()? == 0)
@@ -882,6 +915,13 @@ impl FamilySnapshot for Snapshot {
         limit: usize,
     ) -> Result<(Vec<(Vec<u8>, Vec<u8>)>, bool), StoreError> {
         Snapshot::prefix(self, prefix, limit)
+    }
+    fn visit_prefix(
+        &self,
+        prefix: &[u8],
+        visit: &mut dyn FnMut(&[u8], &[u8]) -> bool,
+    ) -> Result<bool, StoreError> {
+        Snapshot::visit_prefix(self, prefix, visit)
     }
     fn len(&self) -> Result<u64, StoreError> {
         Snapshot::len(self)

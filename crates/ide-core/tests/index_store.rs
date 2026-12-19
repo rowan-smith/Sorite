@@ -18,8 +18,19 @@ const FAMILY: FamilySpec = FamilySpec {
     schema: 1,
 };
 
+/// A session with the symbol index off: these tests are about the store's
+/// life cycle, and an indexing coordinator would reopen a cleared store
+/// as soon as it is free (tests/indexing.rs and tests/symbol_index.rs
+/// cover the coordinator).
 fn ide_in(base: &Path) -> Ide {
-    Ide::new(IdeOptions::new(ConfigPaths::at(base.join("config"))))
+    let config = base.join("config");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
+        config.join("settings.toml"),
+        "[search]\nsymbol_index = false\n",
+    )
+    .unwrap();
+    Ide::new(IdeOptions::new(ConfigPaths::at(config)))
 }
 
 fn folder(base: &Path, name: &str) -> std::path::PathBuf {

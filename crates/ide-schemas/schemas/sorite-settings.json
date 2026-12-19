@@ -112,7 +112,8 @@
       "description": "Find in Files (`[search]`).",
       "additionalProperties": false,
       "properties": {
-        "text_index": {"type": "boolean", "default": false, "description": "Keep a trigram index of file text so Find in Files reads only the files that can match. Off by default: the index takes disk space about the size of the source and builds in the background."}
+        "text_index": {"type": "boolean", "default": false, "description": "Keep a trigram index of file text so Find in Files reads only the files that can match. Off by default: the index takes disk space about the size of the source and builds in the background."},
+        "symbol_index": {"type": "boolean", "default": true, "description": "Keep an index of what source files declare, read from their syntax, so symbol search answers before any language server runs. Results from it are approximate and labelled."}
       }
     },
     "startup": {

@@ -14,7 +14,7 @@
 
 use std::time::{Duration, Instant};
 
-use ide_core::symbols::SymbolSearch;
+use ide_core::symbols::{SymbolItem, SymbolScope, SymbolSearch};
 
 /// Rows a picker shows at most (the WebView's limit).
 pub const LIMIT: usize = 50;
@@ -33,6 +33,8 @@ pub const ALL_LIMIT: usize = 8;
 pub enum Category {
     All,
     Files,
+    /// Classes and other types (U5).
+    Classes,
     Symbols,
     Actions,
 }
@@ -42,6 +44,7 @@ impl Category {
         match self {
             Category::All => "All",
             Category::Files => "Files",
+            Category::Classes => "Classes",
             Category::Symbols => "Symbols",
             Category::Actions => "Actions",
         }
@@ -56,6 +59,7 @@ pub fn categories(workspace: bool) -> Vec<Category> {
         vec![
             Category::All,
             Category::Files,
+            Category::Classes,
             Category::Symbols,
             Category::Actions,
         ]
@@ -82,11 +86,21 @@ pub fn files_note(from_index: bool, stale: bool) -> Option<&'static str> {
     }
 }
 
+/// How sure one symbol row is, when it is not a language server's
+/// answer: results from the symbol index are read from syntax, so names
+/// are not resolved and generated declarations are missing.
+pub fn symbol_class(item: &SymbolItem) -> Option<&'static str> {
+    item.is_approximate().then_some("approximate (from syntax)")
+}
+
 /// What the symbol rows say about themselves when they may be
-/// incomplete (approximate results are labelled).
+/// incomplete (approximate results are labelled one by one, see
+/// [`symbol_class`]).
 pub fn symbol_note(search: &SymbolSearch) -> Option<&'static str> {
     if search.pending > 0 {
         Some("partial: servers are still answering")
+    } else if search.index_pending {
+        Some("partial: the symbol index is still looking")
     } else if search.truncated {
         Some("partial: more matches than shown")
     } else if !search.errors.is_empty() {
@@ -246,7 +260,9 @@ impl Palette {
         match &self.kind {
             Kind::Choose { .. } => Mode::Choose(&self.query),
             Kind::Everywhere(Category::Actions) => Mode::Commands,
-            Kind::Everywhere(Category::Symbols) => Mode::Symbols(self.query.trim()),
+            Kind::Everywhere(Category::Symbols | Category::Classes) => {
+                Mode::Symbols(self.query.trim())
+            }
             Kind::Everywhere(Category::Files) => match mode_of(&self.query) {
                 (true, text) => Mode::Symbols(text),
                 (false, text) => Mode::Files(text),
@@ -255,6 +271,14 @@ impl Palette {
                 (true, text) => Mode::Symbols(text),
                 (false, text) => Mode::All(text),
             },
+        }
+    }
+
+    /// Which symbols the current category lists.
+    pub fn symbol_scope(&self) -> SymbolScope {
+        match self.kind {
+            Kind::Everywhere(Category::Classes) => SymbolScope::Types,
+            _ => SymbolScope::All,
         }
     }
 
@@ -274,6 +298,7 @@ impl Palette {
                 match c {
                     Category::All => "Type a file, symbol or action",
                     Category::Files => "Type a file name, or # and a symbol name",
+                    Category::Classes => "Type a class or type name",
                     Category::Symbols => "Type a symbol name",
                     Category::Actions => "Type a command",
                 },
@@ -364,7 +389,7 @@ pub fn symbol_status(search: Option<&SymbolSearch>, text: &str) -> Option<String
     if !search.items.is_empty() {
         return None;
     }
-    if search.pending > 0 {
+    if search.pending > 0 || search.index_pending {
         return Some("Searching symbols…".into());
     }
     Some(
@@ -430,8 +455,20 @@ mod tests {
         assert_eq!(p.category(), Some(Category::Files));
         assert_eq!(p.mode(), Mode::Files("main"));
         p.cycle_category(&present, 1, t);
+        assert_eq!(p.category(), Some(Category::Classes));
         assert_eq!(p.mode(), Mode::Symbols("main"));
+        assert_eq!(p.symbol_scope(), SymbolScope::Types);
+        assert_eq!(p.next_wakeup(), Some(t + SYMBOL_DELAY), "types asked");
+        assert_eq!(p.symbol_request(t + SYMBOL_DELAY).as_deref(), Some("main"));
+        p.cycle_category(&present, 1, t);
+        assert_eq!(p.mode(), Mode::Symbols("main"));
+        assert_eq!(p.symbol_scope(), SymbolScope::All);
         assert_eq!(p.next_wakeup(), Some(t + SYMBOL_DELAY), "symbols asked");
+        assert_eq!(
+            p.symbol_request(t + SYMBOL_DELAY).as_deref(),
+            Some("main"),
+            "the same text is asked again for another scope"
+        );
         p.cycle_category(&present, 1, t);
         assert_eq!(p.mode(), Mode::Commands);
         p.cycle_category(&present, 1, t);
@@ -442,6 +479,41 @@ mod tests {
         assert_eq!(Palette::commands().category(), Some(Category::Actions));
         assert_eq!(Palette::quick_open("").category(), Some(Category::Files));
         assert_eq!(Palette::commands().label().0, "Search Everywhere");
+    }
+
+    #[test]
+    fn approximate_rows_and_a_looking_index_are_labelled() {
+        let item = |confidence| SymbolItem {
+            name: "Order".into(),
+            kind: "struct",
+            container: None,
+            path: "/w/a.rs".into(),
+            position: None,
+            external: false,
+            server: "syntax".into(),
+            confidence,
+        };
+        assert_eq!(
+            symbol_class(&item(ide_core::symbols::Confidence::Approximate)),
+            Some("approximate (from syntax)")
+        );
+        assert_eq!(
+            symbol_class(&item(ide_core::symbols::Confidence::Derived)),
+            None
+        );
+        let s = SymbolSearch {
+            query: "a".into(),
+            index_pending: true,
+            ..SymbolSearch::default()
+        };
+        assert_eq!(
+            symbol_note(&s),
+            Some("partial: the symbol index is still looking")
+        );
+        assert_eq!(
+            symbol_status(Some(&s), "a").as_deref(),
+            Some("Searching symbols…")
+        );
     }
 
     #[test]

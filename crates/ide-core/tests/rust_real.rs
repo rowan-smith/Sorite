@@ -619,3 +619,67 @@ pub fn shout(a: i32) -> i32 {{
     let (none, state) = run(&mut ide, "check:no-default-features");
     assert!(succeeded(&state), "{state:?}\n{}", stdout(&ide, none));
 }
+
+#[test]
+#[ignore = "requires cargo and rust-analyzer on PATH"]
+fn symbol_search_answers_from_syntax_then_rust_analyzer_replaces_it() {
+    use ide_core::symbols::{Confidence, SymbolScope};
+    let f = fixture();
+    let mut ide = ide(&f, true);
+    // Before any server: the symbol index answers, approximate.
+    poll_for(&mut ide, "the symbol index", |ide| {
+        ide.indexing_status().is_some() && ide.indexing_idle()
+    });
+    ide.request_symbols("add", SymbolScope::All).unwrap();
+    poll_for(&mut ide, "the index's answer", |ide| {
+        ide.workspace_symbols().is_some_and(|s| !s.index_pending)
+    });
+    let s = ide.workspace_symbols().unwrap();
+    assert_eq!(s.servers, 0);
+    let add = s
+        .items
+        .iter()
+        .find(|i| i.name == "add")
+        .expect("add from syntax");
+    assert_eq!(add.confidence, Confidence::Approximate);
+
+    // rust-analyzer starts; its answer replaces the approximate row.
+    let lib = ide.open_file(&f.root.join("calc/src/lib.rs")).unwrap();
+    poll_for(&mut ide, "rust-analyzer", |ide| {
+        matches!(
+            ide.language_status(lib).semantic,
+            SemanticStatus::Service {
+                state: ServiceState::Running,
+                ..
+            }
+        )
+    });
+    poll_for(&mut ide, "a derived answer", |ide| {
+        let settled = ide
+            .workspace_symbols()
+            .is_some_and(|s| s.pending == 0 && !s.index_pending);
+        if settled
+            && ide.workspace_symbols().is_some_and(|s| {
+                s.items
+                    .iter()
+                    .any(|i| i.name == "add" && i.confidence == Confidence::Derived)
+            })
+        {
+            return true;
+        }
+        if settled {
+            std::thread::sleep(Duration::from_millis(500));
+            ide.request_symbols("add", SymbolScope::All).unwrap();
+        }
+        false
+    });
+    let s = ide.workspace_symbols().unwrap();
+    let in_lib: Vec<_> = s
+        .items
+        .iter()
+        .filter(|i| i.name == "add" && i.path.ends_with("calc/src/lib.rs"))
+        .collect();
+    assert_eq!(in_lib.len(), 1, "one row for add: {in_lib:?}");
+    assert_eq!(in_lib[0].confidence, Confidence::Derived);
+    assert_eq!(in_lib[0].server, "rust-analyzer");
+}

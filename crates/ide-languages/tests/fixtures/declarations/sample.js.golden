@@ -1,0 +1,7 @@
+1:14 class Order [public]
+2:3 field total in Order
+4:3 method add in Order
+9:10 function main
+11:11 function ids
+13:7 variable helper
+14:5 variable legacy

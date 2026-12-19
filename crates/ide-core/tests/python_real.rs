@@ -605,3 +605,63 @@ fn a_poetry_environment_outside_the_project_is_offered_and_used() {
         output(&ide, main)
     );
 }
+
+#[test]
+#[ignore = "requires pyright-langserver on PATH"]
+fn symbol_search_answers_from_syntax_then_pyright_replaces_it() {
+    use ide_core::symbols::{Confidence, SymbolScope};
+    let f = fixture();
+    let mut ide = ide(&f, true);
+    poll_for(&mut ide, "the symbol index", |ide| {
+        ide.indexing_status().is_some() && ide.indexing_idle()
+    });
+    ide.request_symbols("with_vat", SymbolScope::All).unwrap();
+    poll_for(&mut ide, "the index's answer", |ide| {
+        ide.workspace_symbols().is_some_and(|s| !s.index_pending)
+    });
+    let s = ide.workspace_symbols().unwrap();
+    let found = s
+        .items
+        .iter()
+        .find(|i| i.name == "with_vat")
+        .expect("with_vat from syntax");
+    assert_eq!(found.confidence, Confidence::Approximate);
+
+    let doc = ide.open_file(&f.root.join("src/shop/pricing.py")).unwrap();
+    poll_for(&mut ide, "the server", |ide| {
+        matches!(
+            ide.language_status(doc).semantic,
+            SemanticStatus::Service {
+                state: ServiceState::Running,
+                ..
+            }
+        )
+    });
+    poll_for(&mut ide, "a derived answer", |ide| {
+        let settled = ide
+            .workspace_symbols()
+            .is_some_and(|s| s.pending == 0 && !s.index_pending);
+        if settled
+            && ide.workspace_symbols().is_some_and(|s| {
+                s.items
+                    .iter()
+                    .any(|i| i.name == "with_vat" && i.confidence == Confidence::Derived)
+            })
+        {
+            return true;
+        }
+        if settled {
+            std::thread::sleep(Duration::from_millis(500));
+            ide.request_symbols("with_vat", SymbolScope::All).unwrap();
+        }
+        false
+    });
+    let s = ide.workspace_symbols().unwrap();
+    let rows: Vec<_> = s
+        .items
+        .iter()
+        .filter(|i| i.name == "with_vat" && i.path.ends_with("src/shop/pricing.py"))
+        .collect();
+    assert_eq!(rows.len(), 1, "one row: {rows:?}");
+    assert_eq!(rows[0].confidence, Confidence::Derived);
+}

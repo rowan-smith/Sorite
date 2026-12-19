@@ -1,0 +1,540 @@
+//! P4-006: the symbol index. Symbol search finds declarations with no
+//! language server running, labels them approximate, lists only types in
+//! the Classes scope, reads unsaved buffers instead of their stored
+//! entries, follows file changes, and turns off with its setting.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use ide_core::config::ConfigPaths;
+use ide_core::symbols::{Confidence, SYNTAX_SOURCE, SymbolScope, SymbolSearch};
+use ide_core::text::EditCommand;
+use ide_core::{Ide, IdeOptions};
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    base: PathBuf,
+    root: PathBuf,
+}
+
+fn write(root: &Path, rel: &str, text: &str) {
+    let path = root.join(rel);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, text).unwrap();
+}
+
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let root = base.join("shop");
+    write(
+        &root,
+        "src/orders.rs",
+        "pub struct Order {\n    pub id: u64,\n}\n\nimpl Order {\n    pub fn total(&self) -> i64 { 0 }\n}\n",
+    );
+    write(
+        &root,
+        "pricing/rules.py",
+        "class PriceRule:\n    def apply(self, order):\n        return order\n\ndef order_total(order):\n    return 0\n",
+    );
+    write(
+        &root,
+        "web/cart.ts",
+        "export interface OrderLine { sku: string }\nexport function orderCount(): number { return 0 }\n",
+    );
+    write(&root, "notes.txt", "struct NotCode {}\n");
+    Fixture {
+        _dir: dir,
+        base,
+        root,
+    }
+}
+
+fn ide(f: &Fixture, config: &str) -> Ide {
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(f.base.join(config))));
+    ide.open_workspace(&f.root).unwrap();
+    ide
+}
+
+fn until(ide: &mut Ide, what: &str, mut done: impl FnMut(&Ide) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !done(ide) {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        ide.poll(Instant::now());
+        ide.wait_for_background(Duration::from_millis(20));
+    }
+}
+
+fn indexed(f: &Fixture, config: &str) -> Ide {
+    let mut ide = ide(f, config);
+    until(&mut ide, "indexing", |i| {
+        i.indexing_status().is_some() && i.indexing_idle()
+    });
+    ide
+}
+
+fn symbols(ide: &mut Ide, query: &str, scope: SymbolScope) -> SymbolSearch {
+    ide.request_symbols(query, scope).unwrap();
+    until(ide, "the symbol index", |i| {
+        i.workspace_symbols()
+            .is_some_and(|s| !s.index_pending && s.pending == 0)
+    });
+    ide.workspace_symbols().unwrap().clone()
+}
+
+/// `(name, kind, file name)` of each result.
+fn names(s: &SymbolSearch) -> Vec<(String, &'static str, String)> {
+    s.items
+        .iter()
+        .map(|i| {
+            (
+                i.name.clone(),
+                i.kind,
+                i.path.file_name().unwrap().to_string_lossy().into_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn symbol_search_answers_from_syntax_with_no_server_running() {
+    let f = fixture();
+    let mut ide = indexed(&f, "config");
+    assert!(ide.symbol_index_enabled(), "on by default");
+    let s = symbols(&mut ide, "order", SymbolScope::All);
+    assert_eq!(s.servers, 0, "no server was started for it");
+    assert!(s.index_used);
+    assert!(s.errors.is_empty(), "{:?}", s.errors);
+    let found = names(&s);
+    for expected in [
+        ("Order", "struct", "orders.rs"),
+        ("order_total", "function", "rules.py"),
+        ("OrderLine", "interface", "cart.ts"),
+        ("orderCount", "function", "cart.ts"),
+    ] {
+        assert!(
+            found
+                .iter()
+                .any(|(n, k, p)| (n.as_str(), *k, p.as_str()) == expected),
+            "{expected:?} in {found:?}"
+        );
+    }
+    assert!(
+        !found.iter().any(|(n, _, _)| n == "NotCode"),
+        "text files are not read"
+    );
+    assert!(
+        s.items
+            .iter()
+            .all(|i| i.confidence == Confidence::Approximate
+                && i.server == SYNTAX_SOURCE
+                && !i.external)
+    );
+    let order = s.items.iter().find(|i| i.name == "Order").unwrap();
+    let at = order.position.unwrap();
+    assert_eq!((at.line, at.character), (0, 11));
+    let total = symbols(&mut ide, "total", SymbolScope::All);
+    let method = total.items.iter().find(|i| i.name == "total").unwrap();
+    assert_eq!(method.kind, "method");
+    assert_eq!(method.container.as_deref(), Some("Order"));
+
+    // Opening a result goes to the name.
+    let at = total.items.iter().position(|i| i.name == "total").unwrap();
+    ide.open_workspace_symbol(total.generation, at).unwrap();
+
+    // The Classes scope lists types only.
+    let types = symbols(&mut ide, "order", SymbolScope::Types);
+    let found = names(&types);
+    assert!(
+        found
+            .iter()
+            .all(|(_, k, _)| matches!(*k, "struct" | "interface" | "class"))
+    );
+    assert!(found.iter().any(|(n, _, _)| n == "Order"));
+    assert!(found.iter().any(|(n, _, _)| n == "OrderLine"));
+    assert!(!found.iter().any(|(n, _, _)| n == "order_total"));
+}
+
+#[test]
+fn unsaved_buffers_and_file_changes_are_followed() {
+    let f = fixture();
+    let mut ide = indexed(&f, "config");
+    // An unsaved edit answers instead of the stored entries.
+    let id = ide.open_file(&f.root.join("src/orders.rs")).unwrap();
+    ide.edit(
+        id,
+        EditCommand::Type("pub enum Shipment { Ground }\n".into()),
+    );
+    let s = symbols(&mut ide, "shipment", SymbolScope::All);
+    assert_eq!(names(&s), [("Shipment".into(), "enum", "orders.rs".into())]);
+    // The stored Order of that file is not listed twice.
+    let s = symbols(&mut ide, "Order", SymbolScope::Types);
+    assert_eq!(
+        s.items.iter().filter(|i| i.name == "Order").count(),
+        1,
+        "{:?}",
+        names(&s)
+    );
+
+    // A file written on disk is indexed and found.
+    write(&f.root, "src/invoice.rs", "pub struct Invoice;\n");
+    until(&mut ide, "the new file", |i| {
+        i.indexing_idle()
+            && i.index_reader().is_some_and(|r| {
+                r.file_entries("sorite.declarations", &f.root.join("src/invoice.rs"))
+                    .is_ok_and(|e| !e.is_empty())
+            })
+    });
+    let s = symbols(&mut ide, "invoice", SymbolScope::All);
+    assert_eq!(
+        names(&s),
+        [("Invoice".into(), "struct", "invoice.rs".into())]
+    );
+
+    // A deleted file's declarations go.
+    fs::remove_file(f.root.join("src/invoice.rs")).unwrap();
+    until(&mut ide, "the deletion", |i| {
+        i.indexing_idle()
+            && i.index_reader().is_some_and(|r| {
+                r.file_entries("sorite.declarations", &f.root.join("src/invoice.rs"))
+                    .is_ok_and(|e| e.is_empty())
+            })
+    });
+    let s = symbols(&mut ide, "invoice", SymbolScope::All);
+    assert!(s.items.is_empty(), "{:?}", names(&s));
+}
+
+#[test]
+fn the_setting_turns_the_index_off_and_on() {
+    let f = fixture();
+    let mut ide = indexed(&f, "config-toggle");
+    ide.set_symbol_index(false).unwrap();
+    assert!(!ide.symbol_index_enabled());
+    ide.request_symbols("order", SymbolScope::All).unwrap();
+    let s = ide.workspace_symbols().unwrap();
+    assert!(
+        !s.index_pending && !s.index_used,
+        "nothing asked of the index"
+    );
+    assert_eq!(
+        s.errors.len(),
+        1,
+        "says that no server answers: {:?}",
+        s.errors
+    );
+
+    ide.set_symbol_index(true).unwrap();
+    until(&mut ide, "indexing", |i| {
+        i.indexing_status().is_some() && i.indexing_idle()
+    });
+    let s = symbols(&mut ide, "order", SymbolScope::All);
+    assert!(s.items.iter().any(|i| i.name == "Order"));
+
+    // Saved: a new session starts with the setting as left.
+    ide.set_symbol_index(false).unwrap();
+    drop(ide);
+    let again = ide_reopen(&f, "config-toggle");
+    assert!(!again.symbol_index_enabled());
+}
+
+fn ide_reopen(f: &Fixture, config: &str) -> Ide {
+    ide(f, config)
+}
+
+#[test]
+fn a_new_query_drops_the_old_lookup() {
+    let f = fixture();
+    let mut ide = indexed(&f, "config");
+    ide.request_symbols("order", SymbolScope::All).unwrap();
+    let first = ide.workspace_symbols().unwrap().generation;
+    let s = symbols(&mut ide, "PriceRule", SymbolScope::All);
+    assert!(s.generation > first);
+    assert_eq!(s.query, "PriceRule");
+    assert_eq!(
+        names(&s),
+        [("PriceRule".into(), "class", "rules.py".into())]
+    );
+    ide.clear_workspace_symbols();
+    assert!(ide.workspace_symbols().is_none());
+}
+
+/// Measurement (ignored): index a corpus entry and report declarations,
+/// disk and memory per thousand declarations, and lookup time.
+/// `SORITE_SYMBOL_CORPUS=<folder> cargo test -p ide-core --features testing
+/// --release --test symbol_index measure -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn measure_symbol_index_on_a_corpus_entry() {
+    let Some(corpus) = std::env::var_os("SORITE_SYMBOL_CORPUS") else {
+        eprintln!("SORITE_SYMBOL_CORPUS not set");
+        return;
+    };
+    let corpus = PathBuf::from(corpus);
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let started = Instant::now();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(base.join("config"))));
+    ide.open_workspace(&corpus).unwrap();
+    until(&mut ide, "indexing", |i| {
+        i.indexing_status().is_some() && i.indexing_idle()
+    });
+    let built = started.elapsed();
+    let mut total = 0usize;
+    let mut files = 0usize;
+    let mut stack = vec![corpus.clone()];
+    let reader = ide.index_reader().unwrap();
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&d) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let p = e.path();
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                if !p.ends_with(".git") && !p.ends_with("target") && !p.ends_with("node_modules") {
+                    stack.push(p);
+                }
+            } else if let Ok(entries) = reader.file_entries("sorite.declarations", &p)
+                && !entries.is_empty()
+            {
+                files += 1;
+                total += entries.len();
+            }
+        }
+    }
+    let size = ide
+        .index_store()
+        .map(|s| s.size())
+        .map(|s| format!("{s:?}"));
+    eprintln!(
+        "corpus {}: {files} files with declarations, {total} declarations, built in {built:?}, store {size:?}",
+        corpus.display()
+    );
+    for q in ["new", "Order", "parse", "x", "Iterator"] {
+        let t = Instant::now();
+        let s = symbols(&mut ide, q, SymbolScope::All);
+        eprintln!(
+            "lookup {q:>8}: {} results{} in {:?}",
+            s.items.len(),
+            if s.truncated { " (truncated)" } else { "" },
+            t.elapsed()
+        );
+    }
+}
+
+// --- Provider-exported facts ------------------------------------------------
+
+use ide_contracts::{
+    Fact, FactLocation, FactSource, FactTarget, Generations, Position, Provenance, Relation,
+    SymbolId,
+};
+use ide_core::indexing::provider_facts::{self, ExportedDeclaration, FactExport};
+
+const PROVIDER: &str = "sorite.rust/analysis";
+
+fn at(ide: &Ide, path: &Path, line: u32, character: u32) -> FactTarget {
+    let (place, revision) = ide.fact_place(path).unwrap();
+    let p = Position { line, character };
+    FactTarget::Location(FactLocation::new(place, p, p, revision).unwrap())
+}
+
+fn fact(gens: Generations, symbol: &str, relation: Relation, target: FactTarget) -> Fact {
+    Fact {
+        subject: Some(SymbolId::stable(PROVIDER, symbol).unwrap()),
+        relation,
+        target,
+        provenance: Provenance {
+            source: FactSource::new(PROVIDER, "1.0").unwrap(),
+            confidence: Confidence::Authoritative,
+            generations: gens,
+        },
+    }
+}
+
+fn export(ide: &Ide, root: &Path, gens: Generations) -> FactExport {
+    let orders = root.join("src/orders.rs");
+    let rules = root.join("pricing/rules.py");
+    FactExport {
+        source: FactSource::new(PROVIDER, "1.0").unwrap(),
+        generations: gens,
+        declarations: vec![
+            // The same place the syntax index found.
+            ExportedDeclaration {
+                name: "Order".into(),
+                kind: "struct".into(),
+                container: None,
+                fact: fact(
+                    gens,
+                    "shop::Order",
+                    Relation::Declares,
+                    at(ide, &orders, 0, 11),
+                ),
+            },
+            // One only the provider knows (a macro expansion, say).
+            ExportedDeclaration {
+                name: "OrderBuilder".into(),
+                kind: "struct".into(),
+                container: None,
+                fact: fact(
+                    gens,
+                    "shop::OrderBuilder",
+                    Relation::Declares,
+                    at(ide, &orders, 4, 5),
+                ),
+            },
+        ],
+        references: vec![fact(
+            gens,
+            "shop::Order",
+            Relation::References,
+            at(ide, &rules, 1, 21),
+        )],
+    }
+}
+
+#[test]
+fn provider_exports_are_merged_and_never_shown_once_stale() {
+    let f = fixture();
+    let mut ide = indexed(&f, "config");
+    let store = ide.index_store().unwrap();
+    let gens = Generations {
+        project: 3,
+        provider: 1,
+    };
+    let done = provider_facts::ingest(&store, &export(&ide, &f.root, gens)).unwrap();
+    assert_eq!((done.declarations, done.references), (2, 1));
+
+    let s = symbols(&mut ide, "Order", SymbolScope::Types);
+    let order: Vec<_> = s.items.iter().filter(|i| i.name == "Order").collect();
+    assert_eq!(order.len(), 1, "one Order, not two");
+    assert_eq!(order[0].confidence, Confidence::Authoritative);
+    assert_eq!(order[0].server, PROVIDER);
+    let builder = s.items.iter().find(|i| i.name == "OrderBuilder").unwrap();
+    assert_eq!(builder.confidence, Confidence::Authoritative);
+    assert_eq!(builder.position.unwrap().line, 4);
+
+    // References: the exported one, then textual candidates elsewhere.
+    ide.request_references_by_name("Order").unwrap();
+    until(&mut ide, "references", |i| {
+        i.references_by_name().is_some_and(|r| !r.pending)
+    });
+    let r = ide.references_by_name().unwrap().clone();
+    assert_eq!(r.error, None);
+    assert_eq!(r.items[0].confidence, Confidence::Authoritative);
+    assert!(r.items[0].path.ends_with("pricing/rules.py"));
+    assert!(
+        r.items[1..]
+            .iter()
+            .all(|i| i.confidence == Confidence::Textual)
+    );
+    assert!(
+        r.items
+            .iter()
+            .any(|i| i.path.ends_with("src/orders.rs") && i.confidence == Confidence::Textual),
+        "{r:?}"
+    );
+
+    // The project generation moves: nothing the provider exported shows.
+    provider_facts::set_generations(
+        &store,
+        PROVIDER,
+        Generations {
+            project: 4,
+            provider: 1,
+        },
+    )
+    .unwrap();
+    let s = symbols(&mut ide, "Order", SymbolScope::Types);
+    assert!(
+        !s.items.iter().any(|i| i.name == "OrderBuilder"),
+        "stale fact shown"
+    );
+    let order = s.items.iter().find(|i| i.name == "Order").unwrap();
+    assert_eq!(order.confidence, Confidence::Approximate, "back to syntax");
+    ide.request_references_by_name("Order").unwrap();
+    until(&mut ide, "references", |i| {
+        i.references_by_name().is_some_and(|r| !r.pending)
+    });
+    let r = ide.references_by_name().unwrap();
+    assert!(r.items.iter().all(|i| i.confidence == Confidence::Textual));
+    assert!(r.stale > 0);
+
+    // A new export under the current generations shows again.
+    let gens = Generations {
+        project: 4,
+        provider: 1,
+    };
+    provider_facts::ingest(&store, &export(&ide, &f.root, gens)).unwrap();
+    let s = symbols(&mut ide, "OrderBuilder", SymbolScope::All);
+    assert_eq!(s.items.len(), 1);
+}
+
+#[test]
+fn malformed_exports_are_refused_whole() {
+    let f = fixture();
+    let ide = indexed(&f, "config");
+    let store = ide.index_store().unwrap();
+    let gens = Generations {
+        project: 1,
+        provider: 1,
+    };
+    let good = export(&ide, &f.root, gens);
+
+    let mut wrong_relation = good.clone();
+    wrong_relation.declarations[0].fact.relation = Relation::Calls;
+    let mut other_generation = good.clone();
+    other_generation.references[0]
+        .provenance
+        .generations
+        .project = 9;
+    let mut textual = good.clone();
+    textual.declarations[1].fact.provenance.confidence = Confidence::Textual;
+    let mut no_location = good.clone();
+    no_location.references[0].target = FactTarget::Symbol(SymbolId::stable(PROVIDER, "x").unwrap());
+    let mut bad_kind = good.clone();
+    bad_kind.declarations[0].kind = "widget".into();
+    let mut bad_name = good.clone();
+    bad_name.declarations[0].name = "a\nb".into();
+    for (what, e) in [
+        ("relation", wrong_relation),
+        ("generation", other_generation),
+        ("textual", textual),
+        ("location", no_location),
+        ("kind", bad_kind),
+        ("name", bad_name),
+    ] {
+        assert!(
+            provider_facts::ingest(&store, &e).is_err(),
+            "{what} accepted"
+        );
+    }
+    // Nothing was stored by the refused ones.
+    let none = provider_facts::read_current(
+        &store,
+        &mut |_| true,
+        &[],
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .unwrap();
+    assert!(none.declarations.is_empty());
+}
+
+#[test]
+fn references_by_name_need_an_identifier_and_label_text_matches() {
+    let f = fixture();
+    let mut ide = indexed(&f, "config");
+    assert!(ide.request_references_by_name("a b").is_err());
+    assert!(ide.request_references_by_name("").is_err());
+    ide.request_references_by_name("order").unwrap();
+    until(&mut ide, "references", |i| {
+        i.references_by_name().is_some_and(|r| !r.pending)
+    });
+    let r = ide.references_by_name().unwrap();
+    // Whole word, case-sensitive: `order` in rules.py, not `Order`.
+    assert!(!r.items.is_empty());
+    assert!(r.items.iter().all(|i| i.confidence == Confidence::Textual
+        && i.path.ends_with("pricing/rules.py")
+        && i.preview.as_deref().is_some_and(|p| p.contains("order"))));
+    ide.clear_references_by_name();
+    assert!(ide.references_by_name().is_none());
+}

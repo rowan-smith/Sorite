@@ -47,10 +47,26 @@ Choosing an operation opens a short form for its arguments, then **Review** show
 | Run a command | **Ctrl+Shift+P** opens it on **Actions** |
 | Open a file | **Ctrl+P** opens it on **Files** |
 | Go to a symbol | **Go to Symbol in Workspace** opens it on **Symbols**; in All or Files, type `#` and a name |
+| Go to a class or type | Switch to **Classes**: classes, structs, enums, interfaces and type aliases only |
 | Switch category | **Tab** and **Shift+Tab**, or click a category |
 | Search the text of every file | The last row, **Find in Files**, opens workspace search with your query |
 
-**All** shows a few of each kind, labelled File, Symbol or Action. Symbols come from the language servers that are running; while they are still answering, or when they found more than fits, the rows say the list is partial. Without an open folder only Actions is offered.
+**All** shows a few of each kind, labelled File, Symbol or Action. Symbols come from the language servers that are running and from the symbol index; while either is still answering, or when they found more than fits, the rows say the list is partial. Without an open folder only Actions is offered.
+
+### Symbols before a language server starts
+
+Sorite keeps an index of what your source files declare, read from their syntax, so **Symbols** and **Classes** answer as soon as a folder is indexed: before a language server starts, in a folder you have not trusted, and for languages whose server is not installed. Searching never starts a server.
+
+![Search Everywhere on Classes for "Item" in a folder that is not trusted, so no language server runs: Item from C#, Java, Python and TypeScript, each labelled approximate (from syntax).](/img/docs/guides/toolbar/symbol-index-dark.png)
+
+- **Approximate results are labelled.** A row from the index says *approximate (from syntax)*: the name and place are right, but nothing checked what it resolves to. When a running language server reports the same symbol, its row replaces the approximate one.
+- **Unsaved changes count.** A file you are editing is read from the editor, not from disk.
+- **Languages.** Rust, C#, Python, Java, JavaScript, TypeScript, C and C++ (what each finds: [Languages](../architecture/languages.md#symbol-index)).
+- **Turn it off** with *Symbol index* in Settings, under Performance (`search.symbol_index`, on by default). Symbol search then waits for language servers, as before.
+
+:::note What the index cannot see
+Declarations that macros, source generators, annotation processors or the C preprocessor produce are missing until a language server answers, and the container shown is what the syntax says (an out-of-line C++ method shows its namespace, not its class).
+:::
 
 ## Keyboard shortcuts
 

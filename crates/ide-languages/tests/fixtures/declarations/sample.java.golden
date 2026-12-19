@@ -1,0 +1,13 @@
+1:9 module shop.orders
+3:14 class Order [public]
+4:17 field total in Order [private]
+5:29 field LIMIT in Order [public]
+7:12 constructor Order in Order [public]
+9:20 method add in Order [restricted]
+13:18 class Line in Order
+16:11 interface Priced
+17:9 method price in Priced
+20:6 enum State
+20:14 variant OPEN in State
+20:20 variant CLOSED in State
+22:8 class Money

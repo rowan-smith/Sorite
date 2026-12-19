@@ -412,6 +412,16 @@ Keep sampling processes while the Resources view is hidden. Off by default: a hi
 - **Default:** none
 - **Scopes:** application
 
+### Symbol index
+
+`search.symbol_index`
+
+Keep an index of what source files declare, read from their syntax, so symbol search answers before any language server runs. Results from it are approximate and labelled.
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** application
+
 ### Text search index
 
 `search.text_index`

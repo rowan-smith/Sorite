@@ -20,10 +20,12 @@
 //! - **Unsaved buffers** overlay the persisted index at query time
 //!   ([`IndexReader`]); the coordinator indexes what is on disk.
 
+pub mod declarations;
 pub mod governor;
 pub mod listing;
 pub(crate) mod platform;
 pub mod postings;
+pub mod provider_facts;
 pub mod scheduler;
 pub mod text;
 pub mod worker;
@@ -99,10 +101,24 @@ impl Handle {
     }
 }
 
-/// `indexers`, with the text index added when `search.text_index` is on.
-pub(crate) fn with_text_index(indexers: &[Arc<dyn Indexer>], on: bool) -> Vec<Arc<dyn Indexer>> {
+/// `indexers` plus the standard ones the settings turn on: the symbol
+/// index (`search.symbol_index`, on by default) for the grammars of
+/// `languages`, and the text index (`search.text_index`).
+pub(crate) fn standard_indexers(
+    indexers: &[Arc<dyn Indexer>],
+    search: &crate::search::SearchSettings,
+    languages: &ide_languages::LanguageRegistry,
+) -> Vec<Arc<dyn Indexer>> {
     let mut all = indexers.to_vec();
-    if on && !all.iter().any(|i| i.spec().id == text::TEXT_ID) {
+    if search.symbol_index
+        && !all
+            .iter()
+            .any(|i| i.spec().id == declarations::DECLARATIONS_ID)
+        && let Some(indexer) = declarations::DeclarationIndexer::new(languages)
+    {
+        all.push(Arc::new(indexer));
+    }
+    if search.text_index && !all.iter().any(|i| i.spec().id == text::TEXT_ID) {
         all.push(Arc::new(text::TextIndexer::default()));
     }
     all
@@ -226,9 +242,12 @@ impl Subsystem for Indexing {
         if self.handle.as_ref().is_some_and(|h| h.roots != roots)
             && let Some(h) = self.handle.take()
         {
-            // Not waited for: a later coordinator of the same roots would
-            // wait, but these are other roots.
-            drop(h.stop(false));
+            // Waited for (bounded by STOP_WAIT): the coordinator holds the
+            // workspace's store, which closing the folder releases.
+            h.stop(true);
+            for previous in self.previous.drain(..) {
+                let _ = previous.join();
+            }
             self.status = None;
             cx.mark(Invalidation::Indexing);
         }
@@ -459,29 +478,163 @@ impl Ide {
     /// index, so turning it off frees its entries and turning it on starts
     /// clean.
     pub(crate) fn text_index_sync(&mut self, on: bool) {
-        let has = self
+        if on == self.text_index_enabled() {
+            return;
+        }
+        let indexer: Option<Arc<dyn Indexer>> =
+            on.then(|| Arc::new(text::TextIndexer::default()) as Arc<dyn Indexer>);
+        self.replace_indexer(
+            text::TEXT_ID,
+            indexer,
+            vec![text::TEXT_FAMILY, text::TEXT_POSTINGS],
+        );
+    }
+
+    /// Register or drop the declaration indexer (`search.symbol_index`),
+    /// as [`Ide::text_index_sync`] does for the text index. On with no
+    /// language that has a declaration query registers nothing until one
+    /// arrives ([`Ide::symbol_index_languages_changed`]).
+    pub(crate) fn symbol_index_sync(&mut self, on: bool) {
+        if on == self.symbol_index_enabled() {
+            return;
+        }
+        let indexer: Option<Arc<dyn Indexer>> = if on {
+            match declarations::DeclarationIndexer::new(self.languages()) {
+                Some(i) => Some(Arc::new(i)),
+                None => return,
+            }
+        } else {
+            None
+        };
+        self.replace_indexer(
+            declarations::DECLARATIONS_ID,
+            indexer,
+            vec![declarations::DECLARATIONS_FAMILY],
+        );
+    }
+
+    /// Language contributions changed (also once while the session
+    /// starts): when the symbol index is on, its indexer follows the
+    /// languages that have a declaration query. Before the coordinator
+    /// has started the indexer is simply swapped; a running coordinator
+    /// restarts and reads every file again for it.
+    pub(crate) fn symbol_index_languages_changed(&mut self) {
+        let wanted = if self.settings().search.symbol_index {
+            declarations::DeclarationIndexer::new(self.languages())
+        } else {
+            None
+        };
+        let current = self
             .indexing
             .indexers
             .iter()
-            .any(|i| i.spec().id == text::TEXT_ID);
-        if on == has {
+            .find(|i| i.spec().id == declarations::DECLARATIONS_ID);
+        let same = match (current, &wanted) {
+            (Some(c), Some(w)) => c.spec().extensions == w.spec().extensions,
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
             return;
         }
-        if on {
+        let wanted = wanted.map(|w| Arc::new(w) as Arc<dyn Indexer>);
+        if self.indexing.handle.is_none() && self.indexing.previous.is_empty() {
             self.indexing
                 .indexers
-                .push(Arc::new(text::TextIndexer::default()));
-        } else {
-            self.indexing
-                .indexers
-                .retain(|i| i.spec().id != text::TEXT_ID);
+                .retain(|i| i.spec().id != declarations::DECLARATIONS_ID);
+            self.indexing.indexers.extend(wanted);
+            return;
         }
-        self.indexing.reset = vec![text::TEXT_FAMILY, text::TEXT_POSTINGS];
+        self.replace_indexer(
+            declarations::DECLARATIONS_ID,
+            wanted,
+            vec![declarations::DECLARATIONS_FAMILY],
+        );
+    }
+
+    /// Put `indexer` in place of the one with `id` (or drop it), restart
+    /// the coordinator and discard `reset` first.
+    fn replace_indexer(
+        &mut self,
+        id: &str,
+        indexer: Option<Arc<dyn Indexer>>,
+        reset: Vec<FamilySpec>,
+    ) {
+        self.indexing.indexers.retain(|i| i.spec().id != id);
+        if let Some(indexer) = indexer {
+            self.indexing.indexers.push(indexer);
+        }
+        for family in reset {
+            if !self.indexing.reset.contains(&family) {
+                self.indexing.reset.push(family);
+            }
+        }
         if let Some(thread) = self.indexing.handle.take().and_then(|h| h.stop(false)) {
             self.indexing.previous.push(thread);
         }
         self.indexing.status = None;
         self.mark(Invalidation::Indexing);
+    }
+
+    /// Stop the coordinator and wait for it (bounded), so the store it
+    /// holds can be released; it starts again on the next tick.
+    pub(crate) fn indexing_release(&mut self) {
+        if let Some(h) = self.indexing.handle.take() {
+            h.stop(true);
+        }
+        for previous in self.indexing.previous.drain(..) {
+            let _ = previous.join();
+        }
+        self.indexing.status = None;
+        self.mark(Invalidation::Indexing);
+    }
+
+    /// Whether the symbol index is on (`search.symbol_index`).
+    pub fn symbol_index_enabled(&self) -> bool {
+        self.indexing
+            .indexers
+            .iter()
+            .any(|i| i.spec().id == declarations::DECLARATIONS_ID)
+    }
+
+    /// A declaration lookup for `query` to run on a worker; `None` unless
+    /// the symbol index is on and the coordinator runs on an open store.
+    pub(crate) fn declaration_lookup(
+        &self,
+        query: &str,
+        types_only: bool,
+    ) -> Option<declarations::DeclarationLookup> {
+        self.indexing.handle.as_ref()?;
+        if !self.symbol_index_enabled() {
+            return None;
+        }
+        let store = self.index_store()?;
+        let overlays = self
+            .documents()
+            .filter(|d| d.is_dirty() && !d.untitled)
+            .filter_map(|d| {
+                let grammar = self.languages().detect(&d.path).grammar?;
+                ide_languages::declarations::query_source(grammar)?;
+                Some((d.path.clone(), grammar, d.text.text().to_string()))
+            })
+            .collect();
+        Some(declarations::DeclarationLookup {
+            store,
+            roots: self
+                .roots()
+                .iter()
+                .map(|r| r.root().to_path_buf())
+                .collect(),
+            root_ids: self
+                .roots()
+                .iter()
+                .map(|r| (r.id().0, r.root().to_path_buf()))
+                .collect(),
+            overlays,
+            query: query.to_owned(),
+            limit: declarations::MAX_LOOKUP_RESULTS,
+            types_only,
+        })
     }
 
     /// Whether the text search index is on (`search.text_index`).

@@ -4,11 +4,24 @@ title: Indexing and Power Save Mode
 
 # Indexing and Power Save Mode
 
-Sorite keeps indexes of your workspace (file names, and later symbols, projects and tests) so that searches and navigation answer at once, even right after you reopen a folder. Indexing runs in the background, follows your edits and file changes, and slows down on its own when you type, when the computer is busy or on battery. **Power Save Mode** pauses it entirely.
+Sorite keeps indexes of your workspace (file names, symbols, and later projects and tests) so that searches and navigation answer at once, even right after you reopen a folder. Indexing runs in the background, follows your edits and file changes, and slows down on its own when you type, when the computer is busy or on battery. **Power Save Mode** pauses it entirely.
 
 :::info
-The first index you can turn on is the **text search index** (Settings, *Performance*, **Text search index**). It makes Find in Files read only the files that can match; see [Search](search-and-problems.md#faster-search-in-large-folders). It is off by default because it takes disk space about the size of your source or more. While no index is on, the indexing status item does not appear. Power Save Mode works today.
+Two indexes exist so far. The **symbol index** is on by default: it lets Search Everywhere find symbols before any language server starts ([below](#the-symbol-index)). The **text search index** is off by default (Settings, *Performance*, **Text search index**): it makes Find in Files read only the files that can match, but takes disk space about the size of your source or more. With both off, indexing does not run and its status item does not appear.
 :::
+
+## The symbol index
+
+With **Symbol index** on (the default), Sorite reads what each source file declares (types, functions, methods, fields, constants) from its syntax, in the background, and keeps it in the index:
+
+- **Symbols** and **Classes** in Search Everywhere answer from it at once, before a language server starts and in folders you have not trusted. Its rows are labelled *approximate (from syntax)*; see [Search Everywhere](toolbar.md#symbols-before-a-language-server-starts).
+- Languages: Rust, C#, Python, Java, JavaScript, TypeScript, C and C++. Files up to 1 MiB.
+- Turn it off under Settings, *Performance*, **Symbol index**; symbol search then waits for language servers.
+
+| | Value |
+|---|---|
+| Disk space | About 0.25 KiB per declaration: 9.5 MiB for 40,000 declarations of Rust |
+| First build | About 2.4 s for 1,400 Rust files, 5 s for 2,400 files of mixed languages (in the background) |
 
 ## The text search index
 

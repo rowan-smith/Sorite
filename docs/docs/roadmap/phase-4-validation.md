@@ -602,3 +602,101 @@ All on the development VM (Linux x86_64, 4 cores, Rust 1.97.0), 2026-12-19. Wind
 - Listings skip names that are not UTF-8; such files are found by the walk and always read by search.
 - Files changed within 2 s of indexing are read by every search until the coordinator confirms them; at most 10,000 are remembered, the rest are confirmed by the next full reconcile.
 - No structural or semantic search (P4-019) and no replace changes (P4-018).
+
+## P4-006: Symbol, declaration and reference indexes {#p4-006}
+
+**Result:** done. A **symbol index**, on by default, reads declarations from the syntax of Rust, C#, Python, Java, JavaScript, TypeScript, C and C++ files in the background. **Symbols** and a new **Classes** category in Search Everywhere answer from it before any language server starts and in untrusted folders, with rows labelled *approximate (from syntax)*. When a running server answers for the same symbol, its row replaces the approximate one. Provider-exported facts have a store with generation checks, and a references-by-name query combines provider references with labelled textual matches. User docs: [Search Everywhere](../guides/toolbar.md#symbols-before-a-language-server-starts) and [Indexing](../guides/indexing.md#the-symbol-index), with light and dark screenshots of the native app. Architecture: [Indexing](../architecture/indexing.md#the-symbol-index) and [Language capabilities](../architecture/languages.md#symbol-index) (a symbol index row in each language matrix).
+
+**Changed files:**
+- `crates/ide-languages/queries/declarations/*.scm` (new: one query per grammar, contributed by the language crate as data), `src/declarations.rs` (new: `Declaration`, `DeclarationKind`, `Visibility`, bounded extraction with `DeclarationLimits`; 5 unit tests), `tests/declarations.rs` and `tests/fixtures/declarations/` (golden tests, 10 cases).
+- `crates/ide-index-store/src/lib.rs`: `Snapshot::visit_prefix`, streaming a family without collecting it (1 test).
+- `crates/ide-core/src/indexing/declarations.rs` (new: `DeclarationIndexer`, record format, `DeclarationLookup` on a worker; 3 unit tests), `provider_facts.rs` (new: checked ingestion, generations, current and stale reads), `mod.rs` (`standard_indexers`, `symbol_index_sync`, `symbol_index_languages_changed`, `indexing_release`, roots change waits for the coordinator), `index_store.rs` (Invalidate Caches stops the coordinator first), `symbols.rs` (`Confidence` on every row, `SymbolScope`, `request_symbols`, merge by bare name and place, references by name), `search.rs` (`search.symbol_index`, word search job), `session.rs`, `settings_catalogue.rs`; `crates/ide-schemas/schemas/sorite-settings.json`.
+- Tests: `crates/ide-core/tests/symbol_index.rs` (new: 7 tests and an ignored corpus measurement); live-path tests in `rust_real.rs`, `python_real.rs`, `dotnet_real.rs`; adjusted `facts.rs`, `foundations.rs` (the coordinator thread is now expected with a folder open), `index_store.rs` (symbol index off in store life-cycle tests).
+- `crates/ide-workbench/src/model/palette.rs` (Classes category, `symbol_class`, partial note; 1 test); `apps/desktop/src/shell_ui.rs` (scope, labels, workspace-relative paths), `shell_tests.rs`, `dialogs_tests.rs`, `docs_screenshots.rs` (scene); `tools/ci/test-tiers.toml`; docs above, [limitations](./limitations.md), reference data, [Phase 4](./phase-4.md).
+
+**Decisions:**
+- **On by default, with numbers** (below): about 0.25 KiB of disk per declaration and a few seconds of background work on large folders, against symbol search that works before any server starts. The setting is *Symbol index* in Settings, Performance.
+- **Declarations only.** References are not stored: a server keeps its own reference index, and storing occurrences would duplicate it without a measured benefit. References by name use provider facts when exported, otherwise a whole-word search labelled `Textual`.
+- **Never more authority than it has.** Syntax rows are `Approximate`, server rows `Derived`, exported facts keep their declared class (never `Textual` in an export). The palette labels approximate rows one by one.
+- **Generations decide freshness.** Exported facts carry their project and provider generations; a read returns only facts matching the current ones and counts the rest as stale. An export is validated whole and replaces the previous one; a malformed export changes nothing.
+- **No indexer without grammars.** The indexer is built only when some registered language has a declaration query. An empty extension list means "every file" to the coordinator, so this guard matters (the full core suite found it).
+- **Merging decorated names.** csharp-ls names a method `decimal Pricing.WithVat(decimal net)`; rows are compared by bare name, file and a 3-line window (the live C# test found it).
+
+### Measurements {#p4-006-measurements}
+
+`SORITE_SYMBOL_CORPUS=<entry> cargo test -p ide-core --features testing --release --test symbol_index measure -- --ignored --nocapture`. Development VM (Linux x86_64, 4 cores), release build, 2026-12-19, one run each. Store size includes the file listing family.
+
+| Entry | Files with declarations | Declarations | First build | Store | Lookup (5 queries) | Peak process RSS |
+|---|---:|---:|---:|---:|---:|---:|
+| rust-medium | 98 | 4,771 | 0.46 s | 0.9 MiB | 1.3-2.5 ms | 42 MiB |
+| rust-large | 1,376 | 40,502 | 2.4 s | 9.5 MiB | 13-20 ms | 64 MiB |
+| polyglot-monorepo | 2,371 | 82,616 | 5.2 s | 26 MiB | 25-30 ms | 83 MiB |
+| java-medium | 665 | 17,028 | 1.1 s | 6.5 MiB | 7-10 ms | 49 MiB |
+| dotnet-medium | 949 | 14,711 | 1.0 s | 4.9 MiB | 5.5-12 ms | 55 MiB |
+| cpp-medium | 638 | 12,647 | 1.7 s | 3.3 MiB | 4-6 ms | 63 MiB |
+| python-medium | 77 | 1,756 | 0.14 s | 0.5 MiB | 0.5-1.4 ms | 31 MiB |
+| js-medium | 137 | 593 | 0.18 s | 0.2 MiB | 0.2-0.6 ms | 30 MiB |
+
+- Disk per 1,000 declarations: 200 to 330 KiB (store file, including free pages).
+- Memory per 1,000 declarations: no resident symbol table is kept; a lookup holds at most 20,000 matches and returns at most 2,000. Peak RSS above is the whole test process (session, scan, parsers, store), not the index alone; the index's share was not separated.
+- A lookup streams every stored declaration (about 0.35 µs each), so its time grows with the workspace.
+
+### Requirement trace {#p4-006-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Syntactic declaration index per grammar: name, kind, container, location, visibility where shown; class approximate | Queries per grammar; golden tests `crates/ide-languages/tests/declarations.rs` (8 languages, TSX through the TypeScript query); `symbol_search_answers_from_syntax_with_no_server_running` |
+| Provider-exported facts stored with provider version and generation; authoritative | `provider_facts::ingest`; `provider_exports_are_merged_and_never_shown_once_stale` |
+| Reference index limited to what can be justified: exported references, else labelled textual occurrences | `references_by_name_need_an_identifier_and_label_text_matches` |
+| Query API merging live answers, indexed facts and approximations, de-duplicated, each with its class | `merge_items` tests (either order, decorated names); live tests below |
+| Workspace symbol search before any server, upgraded as servers answer | `symbol_search_answers_from_syntax_then_{rust_analyzer,pyright,csharp_ls}_replaces_it` (real servers) |
+| Merge and de-duplication with conflicting sources | `surer_results_replace_approximate_ones_in_either_order`, `decorated_server_names_match_the_bare_syntax_name` |
+| Stale provider facts after a generation change; never shown | `provider_exports_are_merged_and_never_shown_once_stale`; malformed exports: `malformed_exports_are_refused_whole` |
+| Tag queries are data contributed by language modules | `.scm` files in `ide-languages`, keyed by grammar; extensions from the language registry |
+| No duplicate of a server's index without measured benefit | No reference occurrences stored (decision above) |
+| Memory and disk per thousand declarations on the corpus | Measurements above |
+| Opening a symbol search starts no server | The lookup reads the store only; `symbol_search_answers_from_syntax_with_no_server_running` runs with no server configured; live tests start the server separately |
+| No owner-thread work beyond bookkeeping; bounded queues and jobs | Lookup and word search on workers, one in flight, newer query cancels; limits: 1 MiB files, 20,000 declarations a file, 256-byte names, 500 ms parse, 20,000 matches, 2,000 results, 5,000 merged rows |
+| Nothing runs while unused | With the setting off and no other indexer, the coordinator does not run (`the_setting_turns_the_index_off_and_on`); with it on, the coordinator sleeps once the folder is read |
+| Trust, permissions, no execution, no network | Parsing only, works in restricted mode; no process, no network; untrusted file input bounded as above |
+| Unsaved buffers and file changes | `unsaved_buffers_and_file_changes_are_followed` |
+
+### Unified UI {#p4-006-unified-ui}
+
+Search Everywhere (U5) gains a **Classes** category between Files and Symbols (Tab cycles through it); Symbols and Classes answer from the index before servers and label approximate rows *approximate (from syntax)*, with a *partial: the symbol index is still looking* note while the lookup runs. Symbol rows now show workspace-relative paths, as Files rows do. The setting is a catalogued setting in Settings, Performance. No new commands.
+
+### Validation {#p4-006-validation}
+
+| Check | Command | Result |
+|---|---|---|
+| Declarations | `cargo test -p ide-languages --test declarations` and `--lib declarations` | Pass: 10 golden, 5 unit |
+| Store | `cargo test -p ide-index-store` | Pass |
+| Symbol index, indexing, store, foundations | `cargo test -p ide-core --features testing --test symbol_index --test indexing --test index_store --test foundations --test facts` and `--lib indexing merge_tests` | Pass |
+| Core | `cargo test -p ide-core --features testing --no-fail-fast` | 959 passed, 7 failed on the first run; all 7 fixed (empty-extension guard, coordinator release on close and Invalidate Caches, foundations thread list) and re-run: pass |
+| Live path | `cargo test -p ide-core --features testing --test rust_real --test python_real --test dotnet_real symbol_search_answers_from_syntax -- --ignored` with rust-analyzer, Pyright and csharp-ls | Pass (csharp-ls after the decorated-name fix) |
+| Workbench | `cargo test -p ide-workbench` | Pass |
+| Native app | `xvfb-run -a cargo test -p sorite-desktop --bin sorite` | Pass: 253 tests (2 adjusted for the default-on index) |
+| Screenshots and reference | `DOC_SHOTS=guides/toolbar/symbol-index`, `DOC_SHOTS=reference/data`, `python3 tools/docs/reference.py --write` | Pass; 2 new screenshots (not optimised: no `oxipng` here) |
+| Lints, tiers, docs | fmt, clippy (workspace and session-host), `selection.py check-tiers`, `legacy_branding.py`, `npm run build` | Pass |
+
+All on the development VM (Linux x86_64, 4 cores, Rust 1.97.0), 2026-12-19. Windows and macOS: CI runners.
+
+### Limits {#p4-006-limits}
+
+- Syntax misses declarations that macros, source generators, annotation processors or the C preprocessor produce; containers are what the syntax shows. Stated in the palette label, the matrices and [limitations](./limitations.md).
+- No provider exports facts yet (the analysis host has no real implementation), so stored facts and authoritative references are exercised by tests only.
+- A lookup is a full scan of the family; very large workspaces (hundreds of thousands of declarations) would need a name-ordered family.
+- Find References at a position still asks the language server; references by name have no UI yet (P4-011 and later consume them).
+- No cross-project resolution (P4-011).
+
+## P4-006 checkpoint: indexing foundation {#p4-006-checkpoint}
+
+Owner review of P4-001 to P4-006 ([queue](./phase-4.md)). Decisions asked: accept [ADR 0099](../adr/0099-semantic-fact-model-and-provider-tiers.md) (semantic facts and provider tiers), [ADR 0100](../adr/0100-index-store-engine-and-layout.md) (redb index store) and [ADR 0101](../adr/0101-indexing-coordinator-and-adaptive-budget.md) (coordinator and adaptive budget), and approve P4-007 onwards.
+
+| Question | Answer and evidence |
+|---|---|
+| Storage choice | redb, one store per workspace, families with schema versions, checked on open, rebuilt when damaged ([P4-003](#p4-003)). Free pages after many small writes inflate the file (text index, [P4-005](#p4-005-measurements)); compaction is carried to P4H-009. |
+| Coordinator behaviour under load | One coordinator per session; yields to typing, competing builds and debug sessions, pauses in Power Save Mode and on battery or thermal pressure where the platform reports it, with hysteresis and no constant polling ([P4-004](#p4-004-measurements)). Since P4-006 it runs by default when a folder is open, because the symbol index is on. |
+| Correctness of invalidation | Stamps and content hashes for racy writes, watcher and ignore-file reconciliation, family resets on schema or indexer change, unsaved buffers always read live ([P4-005](#p4-005-trace), [P4-006](#p4-006-trace)); generations gate provider facts. Closing a folder and Invalidate Caches now stop the coordinator before releasing the store. |
+| Measured cost on the corpus | Symbol index: 0.25 KiB a declaration, 0.2-5 s first build, lookups under 30 ms up to 83,000 declarations ([above](#p4-006-measurements)). Text index: opt-in because of its 1.2-5.7x disk cost ([P4-005](#p4-005-measurements)). Coordinator idle cost: [P4-004](#p4-004-measurements). |
+| Carried | Store compaction and tuning (P4H-009); hardware measurements (FINAL-000); real provider exports (when an analysis host exists); name-ordered lookup if large workspaces need it. |

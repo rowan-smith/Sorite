@@ -1,0 +1,13 @@
+1:18 module Shop [public]
+5:14 class Order [public]
+6:11 field total in Order [private]
+7:10 field id in Order [public]
+9:3 method constructor in Order
+13:3 method add in Order
+18:11 interface Priced
+19:3 method price in Priced
+20:3 field name in Priced
+23:6 enum State
+25:6 type Id
+27:10 function main
+29:7 variable helper

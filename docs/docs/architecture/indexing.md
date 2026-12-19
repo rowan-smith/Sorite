@@ -4,7 +4,7 @@ title: Indexing
 
 # Indexing
 
-Phase 4 gives Sorite persistent indexes, so that a reopened workspace can find files, symbols and facts at once instead of walking every folder again. This page describes the parts in place so far: the **index store** (P4-003), the **indexing coordinator** that fills and updates indexes (P4-004), and the opt-in **text index** with the file listings Quick Open reads (P4-005, [Files and search](./files-and-search.md#the-text-index-opt-in)). P4-006 adds the next index.
+Phase 4 gives Sorite persistent indexes, so that a reopened workspace can find files, symbols and facts at once instead of walking every folder again. This page describes the parts in place so far: the **index store** (P4-003), the **indexing coordinator** that fills and updates indexes (P4-004), the opt-in **text index** with the file listings Quick Open reads (P4-005, [Files and search](./files-and-search.md#the-text-index-opt-in)), and the **symbol index** with provider-exported facts (P4-006, [below](#the-symbol-index)).
 
 Design: proposed [ADR 0100](../adr/0100-index-store-engine-and-layout.md) (store) and [ADR 0101](../adr/0101-indexing-coordinator-and-adaptive-budget.md) (coordinator). Facts an index holds follow [ADR 0099](../adr/0099-semantic-fact-model-and-provider-tiers.md).
 
@@ -95,6 +95,48 @@ Keystrokes reach the governor as a counter, not a message. Memory and battery ar
 
 Every limit hit is reported with examples. Symlinks are not followed, exclusions and per-root permissions apply, and indexing runs no workspace code.
 
+## The symbol index
+
+The symbol index lets symbol search answer before any language server runs. It is on by default (`search.symbol_index`, *Symbol index* in Settings, Performance). User guide: [Search Everywhere](../guides/toolbar.md#symbols-before-a-language-server-starts).
+
+```mermaid
+flowchart LR
+  F[Source file] -->|declaration query| D[Declarations family]
+  P[Provider export] -->|checked, with generations| E[Provider facts family]
+  D --> L[Lookup worker]
+  E --> L
+  U[Unsaved buffers] --> L
+  L -->|approximate or provider class| M[Merge]
+  S[Running language servers] -->|derived| M
+  M --> V[Search Everywhere]
+```
+
+- **Declarations from syntax.** Each grammar has a declaration query (`ide-languages/queries/declarations/`), data next to the grammar, so a language contribution that names the grammar gets its declarations ([languages](./languages.md#symbol-index)). The indexer stores name, kind, container, place and visibility (only where a modifier states it) per file. It reads the files whose language has such a grammar, up to 1 MiB each, with a 500 ms parse deadline.
+- **Lookup off the owner thread.** A query streams the declarations family on a worker, matching names as language servers do (case-insensitive: exact, prefix, substring, then characters in order), and keeps the best 2,000. Open files with unsaved changes are read from their buffers instead. The owner thread only starts the worker and merges its answer.
+- **Labelled, then upgraded.** Results from syntax are `Approximate` ([ADR 0099](../adr/0099-semantic-fact-model-and-provider-tiers.md)). When a running server reports the same symbol in the same file within 3 lines, its result replaces the approximate one. Names are compared bare, so csharp-ls's `decimal Pricing.WithVat(decimal net)` matches `WithVat`. A search never starts a server.
+- **Provider exports.** A provider that can export declarations and references in bulk stores them in their own family, with its version and the generations they were made under (`indexing::provider_facts`). An export is checked whole (relation per list, symbol and location present, not textual, one provider and generation, at most 200,000 declarations and 1,000,000 references) and replaces the provider's previous one. When the project or provider generation moves, the stored facts are no longer returned, only counted as stale, until the next export. No provider exports facts in this build: the analysis host has no real implementation yet.
+- **References by name.** `Ide::request_references_by_name` returns the provider's current references for symbols declared with that name, then whole-word, case-sensitive occurrences of the name labelled `Textual`, using the Find in Files matcher and the text index when it is on. Find References at a position still asks the language server; this lookup is for consumers that start from a name (P4-011 and later). Occurrences are not stored, so the index keeps no copy of a server's reference index.
+
+### Symbol index measurements
+
+Measured on the VM used for development (release build, warm file cache, `crates/ide-core/tests/symbol_index.rs` `measure` test; store size includes the file listing family). Lookups are the time from request to answer on the worker for five fixed queries.
+
+| Corpus | Files with declarations | Declarations | First build | Store | Lookup | Peak process RSS |
+|---|---:|---:|---:|---:|---:|---:|
+| rust-medium | 98 | 4,771 | 0.46 s | 0.9 MiB | 1.3-2.5 ms | 42 MiB |
+| rust-large | 1,376 | 40,502 | 2.4 s | 9.5 MiB | 13-20 ms | 64 MiB |
+| polyglot-monorepo | 2,371 | 82,616 | 5.2 s | 26 MiB | 25-30 ms | 83 MiB |
+| java-medium | 665 | 17,028 | 1.1 s | 6.5 MiB | 7-10 ms | 49 MiB |
+| dotnet-medium | 949 | 14,711 | 1.0 s | 4.9 MiB | 5.5-12 ms | 55 MiB |
+| cpp-medium | 638 | 12,647 | 1.7 s | 3.3 MiB | 4-6 ms | 63 MiB |
+| python-medium | 77 | 1,756 | 0.14 s | 0.5 MiB | 0.5-1.4 ms | 31 MiB |
+| js-medium | 137 | 593 | 0.18 s | 0.2 MiB | 0.2-0.6 ms | 30 MiB |
+
+- The store costs about 200-330 bytes per declaration on disk.
+- A lookup streams every declaration (about 0.35 µs each), so its time grows with the workspace. It runs on a worker and a newer query cancels it, but past roughly 500,000 declarations a name-ordered family would be needed (recorded in [limitations](../roadmap/limitations.md)).
+- Peak RSS is the whole test process (session, scan, parser and store); no resident in-memory symbol table is kept. The cost of the symbol index alone was not separated.
+- Numbers are from one VM, advisory, and not hardware measurements (FINAL-000).
+
 ## Recovery
 
 | Problem | Behaviour |
@@ -119,7 +161,8 @@ Every limit hit is reported with examples. Symlinks are not followed, exclusions
 
 ## Limits
 
-- The only index so far is the opt-in text index, so by default the coordinator does not run in the product and Quick Open walks the folders.
+- The symbol index is on by default, so the coordinator runs in every workspace with source files; with it off and the text index off, nothing runs and Quick Open walks the folders.
+- Declarations from syntax miss what macros, source generators and preprocessors produce, and their containers are what the syntax shows (an out-of-line C++ method's container is its namespace, not its class).
 - Listings skip names that are not UTF-8, so a root with such names lists them only through a walk (search still reads them).
 - Battery, memory and thermal signals are read on Linux only; elsewhere they are unknown until P4H-009.
 - Store files are larger than they need to be until compacted. With the text index, the largest corpus entry's file was 2.5 times its live entries (P4-005); compaction is tracked for P4H-009.

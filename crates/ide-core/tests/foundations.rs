@@ -213,7 +213,17 @@ fn the_foundations_cost_nothing_until_used_and_leave_nothing_behind() {
         // The workers the editor had before Phase 3A (all at the PF-001
         // baseline `5c05155`): file and scan pools, the file watcher, the
         // structured-format and syntax workers. Names are cut at 15 bytes.
-        const BEFORE: [&str; 5] = ["file-work-", "scan-", "notify-rs", "structured", "syntax"];
+        // Since P4-006 the symbol index is on by default, so an open folder
+        // also has the indexing coordinator (one thread, asleep once the
+        // workspace is read; ADR 0101).
+        const BEFORE: [&str; 6] = [
+            "file-work-",
+            "scan-",
+            "notify-rs",
+            "structured",
+            "syntax",
+            "indexing",
+        ];
         let unexpected: Vec<&String> = added
             .iter()
             .filter(|name| !BEFORE.iter().any(|b| name.starts_with(b)))

@@ -1,0 +1,10 @@
+2:9 macro LIMIT
+3:9 macro MAX
+5:8 struct order
+9:22 type order_t
+11:6 enum state
+11:14 variant OPEN in state
+11:20 variant CLOSED in state
+13:5 function total
+15:12 function add
+19:7 function name

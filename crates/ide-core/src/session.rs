@@ -870,7 +870,11 @@ impl Ide {
                 Arc::clone(&waker),
             ),
             indexing: crate::indexing::Indexing::new(
-                crate::indexing::with_text_index(&options.indexers, settings.search.text_index),
+                crate::indexing::standard_indexers(
+                    &options.indexers,
+                    &settings.search,
+                    &base_languages,
+                ),
                 Arc::clone(&waker),
             ),
             credentials: credentials::CredentialState::new(
@@ -2949,6 +2953,7 @@ impl Ide {
         self.profiling_tick();
         self.index_store_tick();
         self.indexing_tick();
+        self.symbols_tick(&mut events);
         self.ai_tick(now);
         self.start_queued_tasks_if_any();
         self.debug_tick(now, &mut events);
@@ -4402,6 +4407,7 @@ impl Ide {
         }
         let providers_changed = provider_set(&self.languages) != provider_set(&languages);
         self.languages = languages;
+        self.symbol_index_languages_changed();
         self.settings_contributions = contributions.settings.clone();
         self.capability_states = self.capability_states_of(&contributions);
         if providers_changed {

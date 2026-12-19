@@ -71,6 +71,25 @@ fn batches_snapshots_and_prefixes() {
     let (one, more) = now.prefix(b"src/", 1).unwrap();
     assert_eq!(one.len(), 1);
     assert!(more);
+    // Visiting streams the same entries and can stop early.
+    let mut seen = Vec::new();
+    let stopped = now
+        .visit_prefix(b"src/", &mut |k, v| {
+            seen.push((k.to_vec(), v.to_vec()));
+            true
+        })
+        .unwrap();
+    assert!(!stopped);
+    assert_eq!(seen, src);
+    let mut count = 0;
+    assert!(
+        now.visit_prefix(b"", &mut |_, _| {
+            count += 1;
+            false
+        })
+        .unwrap()
+    );
+    assert_eq!(count, 1);
     // A replacing batch empties the family first.
     let mut batch = Batch::replacing();
     batch.put(b"only", b"x").unwrap();

@@ -1,0 +1,18 @@
+2:9 module orders [public]
+3:16 struct Order in orders [public]
+4:13 field id in Order [public]
+5:9 field total in Order
+8:21 enum State in orders [restricted]
+9:9 variant Open in State
+10:9 variant Closed in State
+14:16 method new in Order [public]
+17:12 method add in Order
+23:12 method from in Box
+27:11 interface Priced [public]
+28:8 method price in Priced
+31:11 constant LIMIT [public]
+32:12 constant COUNT
+33:6 type Id
+35:14 macro log
+39:4 function main
+41:8 function inner in main
