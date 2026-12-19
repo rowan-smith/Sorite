@@ -352,9 +352,26 @@ mod tests {
         for pid in &members {
             assert!(outer_members.contains(pid), "{pid} in the outer job too");
         }
-        drop(inner); // kill-on-close
-        let status = child.wait().unwrap();
-        assert!(!status.success(), "killed with its job: {status:?}");
+        // Kill-on-close ends both well before ping's 5 s (the exit code
+        // of a process killed this way is not a failure code, so time and
+        // membership say it, not the status).
+        let closed = std::time::Instant::now();
+        drop(inner);
+        child.wait().unwrap();
+        assert!(
+            closed.elapsed() < Duration::from_secs(3),
+            "killed with its job, not finished: {:?}",
+            closed.elapsed()
+        );
+        let mut left = outer.query_process_id_list().unwrap();
+        for _ in 0..30 {
+            if left.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            left = outer.query_process_id_list().unwrap();
+        }
+        assert!(left.is_empty(), "the grandchild went too: {left:?}");
     }
 
     #[test]
