@@ -250,13 +250,20 @@ fn send(socket: &UnixStream, command: &Command, fds: &[BorrowedFd<'_>]) -> io::R
 fn recv_within(socket: &UnixStream, within: Duration) -> io::Result<Reply> {
     socket.set_read_timeout(Some(within))?;
     let result = wire::recv(socket);
-    socket.set_read_timeout(None)?;
+    // macOS refuses socket options (EINVAL) once the peer has closed, as a
+    // supervisor does right after reporting a failed start: the reply
+    // read decides, and a failed reset matters only for a live supervisor.
+    let reset = socket.set_read_timeout(None);
     match result {
         Ok(Some((body, fds))) => {
             if !fds.is_empty() {
                 return Err(io::Error::other("unexpected descriptors"));
             }
-            Reply::decode(&body).map_err(io::Error::other)
+            let reply = Reply::decode(&body).map_err(io::Error::other)?;
+            if !matches!(reply, Reply::StartFailed { .. }) {
+                reset?;
+            }
+            Ok(reply)
         }
         Ok(None) => Err(io::Error::other("the supervisor closed the connection")),
         Err(err)

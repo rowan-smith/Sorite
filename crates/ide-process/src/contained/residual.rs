@@ -511,9 +511,11 @@ mod tests {
         assert!(!by("a2").settled, "an interrupted takeover is never killed");
         assert!(dir.path().join("a2.rec").exists(), "kept until confirmed");
         // a3's processes do not exist (ids past the maximum).
-        #[cfg(target_os = "linux")]
+        // Linux and macOS can tell a process is gone (macOS by its start
+        // time, E-06); elsewhere nothing is claimed.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         assert!(by("a3").settled, "{:?}", by("a3"));
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         assert!(!by("a3").settled);
         assert!(!dir.path().join("a1.rec").exists());
         // The person confirms: the record goes.
