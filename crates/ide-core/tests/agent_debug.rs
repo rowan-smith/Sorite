@@ -812,3 +812,58 @@ fn the_run_record_follows_a_takeover_and_rerun_last_never_stops_an_agents_run() 
         ended(ide, agent)
     });
 }
+
+/// Residual records (ADR 0102 section 2): a live agent tree is recorded in
+/// the cache; a tree an earlier session could not confirm gone blocks
+/// agent debugging until the person confirms it.
+#[cfg(unix)]
+#[test]
+fn an_unconfirmed_tree_from_an_earlier_session_blocks_agent_debugging_until_confirmed() {
+    use ide_process::contained::residual::{Fields, Record, State};
+    let mut f = fixture();
+    let records = f.config.join("cache").join("agent-trees");
+    // What a crash during a takeover leaves: never killed, only reported.
+    drop(
+        Record::create(
+            &records,
+            Fields {
+                tree: "0123abcd".into(),
+                state: State::Transferring,
+                generation: 2,
+                supervisor: (i32::MAX as u32 - 1, 1),
+                root: (i32::MAX as u32 - 2, 1),
+                cgroup: None,
+            },
+        )
+        .unwrap(),
+    );
+    let cx = approve(&mut f.ide, None);
+    let why = reason(f.ide.agent_debug_launch(&cx, "script"));
+    assert!(
+        why.contains("confirm") && why.contains("takeover was interrupted"),
+        "{why}"
+    );
+    assert!(f.ide.debug_sessions().is_empty());
+    let residuals = f.ide.agent_residuals();
+    assert_eq!(residuals.len(), 1);
+    assert!(!f.ide.confirm_agent_residual("ffff"));
+    assert!(f.ide.confirm_agent_residual("0123abcd"));
+    assert!(f.ide.agent_residuals().is_empty());
+
+    // Now it starts, recorded while it runs.
+    let id = f.ide.agent_debug_launch(&cx, "script").unwrap();
+    let recs = || {
+        fs::read_dir(&records)
+            .map(|d| {
+                d.flatten()
+                    .filter(|e| e.path().extension().is_some_and(|x| x == "rec"))
+                    .count()
+            })
+            .unwrap_or(0)
+    };
+    assert_eq!(recs(), 1, "the adapter's tree is recorded");
+    f.ide.debug_stop_session(id);
+    wait(&mut f.ide, "the record to go after cleanup", |_| {
+        recs() == 0
+    });
+}

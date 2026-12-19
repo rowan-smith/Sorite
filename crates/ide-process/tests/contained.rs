@@ -251,7 +251,18 @@ fn when_the_root_exits_its_leftover_descendants_go_with_it() {
 /// Start the stand-in for Sorite and read the tree's pids, the
 /// supervisor's pid and `ready`.
 fn parent_with(args: &[&str]) -> (std::process::Child, Vec<u32>, u32) {
-    let mut parent = Command::new(PARENT)
+    parent_recording(args, None)
+}
+
+fn parent_recording(
+    args: &[&str],
+    records: Option<&std::path::Path>,
+) -> (std::process::Child, Vec<u32>, u32) {
+    let mut command = Command::new(PARENT);
+    if let Some(dir) = records {
+        command.env("IDE_TEST_RECORDS", dir);
+    }
+    let mut parent = command
         .args(args)
         .env("IDE_TEST_SUPERVISOR", SUPERVISOR)
         .stdin(Stdio::null())
@@ -645,4 +656,100 @@ fn a_tree_handed_to_the_person_leaves_the_budget() {
     assert!(second.wait_timeout(Duration::from_secs(10)).is_some());
     assert!(first.wait_timeout(Duration::from_secs(10)).is_some());
     assert!(gone_within(&pids, Duration::from_secs(3)));
+}
+
+/// The one record in `dir`: its state line.
+fn record_state(dir: &std::path::Path) -> Option<String> {
+    let recs: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "rec"))
+        .collect();
+    assert!(recs.len() <= 1, "{recs:?}");
+    let text = std::fs::read_to_string(recs.first()?.path()).unwrap();
+    text.lines()
+        .find_map(|l| l.strip_prefix("state="))
+        .map(str::to_owned)
+}
+
+/// Residual records (ADR 0102): written before the tree is relied on,
+/// never touched while their Sorite lives, recovered after it dies.
+#[test]
+fn a_record_left_by_a_killed_sorite_is_recovered_once_the_tree_is_gone() {
+    use ide_process::contained::residual;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut parent, pids, supervisor) = parent_recording(&[FAKE, "tree"], Some(dir.path()));
+    assert_eq!(record_state(dir.path()).as_deref(), Some("agent"));
+    assert!(
+        residual::recover(dir.path()).is_empty(),
+        "a live Sorite's record is never touched"
+    );
+    assert!(pids.iter().all(|p| alive(*p)));
+    parent.kill().unwrap();
+    parent.wait().unwrap();
+    let mut all = pids.clone();
+    all.push(supervisor);
+    assert!(gone_within(&all, Duration::from_secs(5)));
+    // The supervisor removed the tree; its record outlived Sorite.
+    assert_eq!(record_state(dir.path()).as_deref(), Some("agent"));
+    let found = residual::recover(dir.path());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].settled, "{found:?}");
+    assert_eq!(record_state(dir.path()), None);
+}
+
+#[test]
+fn recovery_leaves_a_tree_handed_to_the_person_running() {
+    use ide_process::contained::residual;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut parent, pids, supervisor) =
+        parent_recording(&["release", FAKE, "tree"], Some(dir.path()));
+    assert_eq!(record_state(dir.path()).as_deref(), Some("transferred"));
+    parent.kill().unwrap();
+    parent.wait().unwrap();
+    assert!(gone_within(&[supervisor], Duration::from_secs(5)));
+    let found = residual::recover(dir.path());
+    std::thread::sleep(Duration::from_millis(200));
+    let still = pids.iter().all(|p| alive(*p));
+    kill_all(&pids);
+    assert!(still, "recovery stopped the person's tree");
+    assert_eq!(found.len(), 1);
+    assert!(
+        found[0].settled && found[0].what.contains("handed to you"),
+        "{found:?}"
+    );
+}
+
+/// Sorite and the supervisor both gone with the tree still running: the
+/// next recovery removes it (through its cgroup where there is one, else
+/// the root through a verified pidfd) or reports what may remain.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_tree_whose_sorite_and_supervisor_both_died_is_recovered() {
+    use ide_process::contained::residual;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut parent, pids, supervisor) = parent_recording(&[FAKE, "tree"], Some(dir.path()));
+    rustix::process::kill_process(
+        rustix::process::Pid::from_raw(supervisor as i32).unwrap(),
+        rustix::process::Signal::KILL,
+    )
+    .unwrap();
+    assert!(gone_within(&[supervisor], Duration::from_secs(5)));
+    // Give Sorite's monitor a moment (kernel cleanup where verified).
+    std::thread::sleep(Duration::from_millis(300));
+    parent.kill().unwrap();
+    parent.wait().unwrap();
+    let found = residual::recover(dir.path());
+    let root_gone = gone_within(&pids[..1], Duration::from_secs(3));
+    kill_all(&pids);
+    assert!(root_gone, "{found:?}");
+    match record_state(dir.path()) {
+        // Removed through the cgroup (by Sorite or by recovery): settled.
+        None => assert!(found.iter().all(|r| r.settled), "{found:?}"),
+        // Root stopped through its pidfd; what it started may remain.
+        Some(_) => assert!(
+            found.len() == 1 && !found[0].settled && found[0].what.contains("may still run"),
+            "{found:?}"
+        ),
+    }
 }

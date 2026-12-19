@@ -258,14 +258,21 @@ pub(crate) struct DebugState {
     pub(crate) sessions: Vec<Active>,
     /// The session the editor and the commands without an id act on.
     focused: Option<u64>,
+    /// Agent process trees left by an earlier session that recovery could
+    /// not confirm gone, until the person confirms them.
+    /// (tree id, what is known)
+    agent_residuals: Vec<(String, String)>,
     next_id: u64,
     next_command: u64,
 }
 
 impl DebugState {
-    pub(crate) fn new(limits: DebugLimits) -> Self {
+    pub(crate) fn new(limits: DebugLimits, agent_records: std::path::PathBuf) -> Self {
         Self {
-            supervisor: Supervisor::new(),
+            // Agent-held trees keep residual records there (ADR 0102); the
+            // folder is created with the first one.
+            supervisor: Supervisor::new().with_record_dir(agent_records),
+            agent_residuals: Vec::new(),
             attach_expected: None,
             limits,
             sessions: Vec::new(),
@@ -415,6 +422,70 @@ impl Ide {
     /// the resource monitor).
     pub(crate) fn debug_supervisor(&self) -> ide_process::Supervisor {
         self.debug.supervisor.clone()
+    }
+
+    /// Recover residual records of agent process trees whose Sorite is
+    /// gone. Runs only when an agent session needs the debugger (and at
+    /// AI on), never in the background. `Some` with the reason when a
+    /// tree could not be confirmed gone.
+    pub(crate) fn agent_recover_residuals(&mut self) -> Option<String> {
+        #[cfg(unix)]
+        {
+            let dir = self.debug.supervisor.record_dir()?.to_path_buf();
+            for found in ide_process::contained::residual::recover(&dir) {
+                log::warn!("agent process tree {}: {}", found.tree, found.what);
+                self.debug.agent_residuals.retain(|(t, _)| *t != found.tree);
+                if !found.settled {
+                    self.debug.agent_residuals.push((found.tree, found.what));
+                }
+            }
+            self.mark(Invalidation::Debug);
+            let (_, what) = self.debug.agent_residuals.first()?;
+            Some(format!(
+                "agents cannot debug until you confirm an earlier agent process tree: {what}"
+            ))
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+
+    /// Agent process trees left by an earlier session that could not be
+    /// confirmed gone (tree id and what is known).
+    pub fn agent_residuals(&self) -> Vec<(String, String)> {
+        self.debug.agent_residuals.clone()
+    }
+
+    /// The person confirms they have dealt with residual `tree` (stopped
+    /// what remained, or accepts it): its record is removed. `false` when
+    /// it is unknown or a live Sorite owns it.
+    pub fn confirm_agent_residual(&mut self, tree: &str) -> bool {
+        let Some(at) = self
+            .debug
+            .agent_residuals
+            .iter()
+            .position(|(t, _)| t == tree)
+        else {
+            return false;
+        };
+        #[cfg(unix)]
+        {
+            let Some(dir) = self
+                .debug
+                .supervisor
+                .record_dir()
+                .map(std::path::Path::to_path_buf)
+            else {
+                return false;
+            };
+            if !ide_process::contained::residual::confirm(&dir, tree) {
+                return false;
+            }
+        }
+        self.debug.agent_residuals.remove(at);
+        self.mark(Invalidation::Debug);
+        true
     }
 
     /// The budget pool every agent-held process tree of this workbench
@@ -729,6 +800,12 @@ impl Ide {
                 .map(|ai| ai.agent.limits.configured())
                 .unwrap_or_default();
             self.agent_process_pool().configure(limits);
+            // Trees an earlier session left behind are removed or reported
+            // first; an unconfirmed one blocks agent debugging until the
+            // person confirms it (ADR 0102 section 2).
+            if let Some(why) = self.agent_recover_residuals() {
+                return Err(why);
+            }
             // Versions are confirmed by the full tool discovery (the quick
             // one runs nothing): say so rather than call it unverified.
             if plan.adapter_version.is_none() && self.toolchains_discovering() {

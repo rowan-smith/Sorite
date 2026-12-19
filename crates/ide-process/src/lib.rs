@@ -480,6 +480,9 @@ pub struct Supervisor {
     /// The budget pool every agent-held tree this supervisor starts
     /// reserves its share from (one per workbench).
     agent_pool: Arc<budget::Pool>,
+    /// Where agent-held trees' residual records are kept (ADR 0102); none
+    /// when unset.
+    record_dir: Option<Arc<std::path::Path>>,
 }
 
 /// A process just started, before it is registered.
@@ -508,6 +511,19 @@ impl Supervisor {
     pub fn with_agent_pool(mut self, pool: Arc<budget::Pool>) -> Self {
         self.agent_pool = pool;
         self
+    }
+
+    /// The same, keeping residual records of agent-held trees in `dir` (a
+    /// private folder of the cache). A launch whose record cannot be
+    /// written is refused.
+    pub fn with_record_dir(mut self, dir: std::path::PathBuf) -> Self {
+        self.record_dir = Some(Arc::from(dir));
+        self
+    }
+
+    /// Where residual records are kept.
+    pub fn record_dir(&self) -> Option<&std::path::Path> {
+        self.record_dir.as_deref()
     }
 
     /// The pool agent-held trees reserve from.
@@ -781,6 +797,19 @@ impl Supervisor {
             }
         };
         let control = Arc::new(control);
+        // Recorded before Sorite relies on the tree, so a crash from here
+        // on leaves something to recover. A configured folder that cannot
+        // hold the record fails the launch closed.
+        if let Some(dir) = self.record_dir.as_deref()
+            && let Err(err) = control.record(dir)
+        {
+            let _ = control.terminate(Duration::ZERO);
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(fail(std::io::Error::other(format!(
+                "could not record the agent process tree: {err}"
+            ))));
+        }
         control.hold(reservation);
         let pid = control.root.0;
         let handle = self.finish_spawn(

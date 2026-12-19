@@ -145,6 +145,9 @@ impl Ide {
             return;
         }
         if want {
+            // Agent process trees an earlier session left behind (ADR
+            // 0102): removed or listed for the person, at AI on only.
+            let _ = self.agent_recover_residuals();
             // Commands first: the status item names one.
             for err in self.register_commands(commands()) {
                 debug_assert!(false, "AI workbench command: {err}");

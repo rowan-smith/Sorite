@@ -68,6 +68,20 @@ Every agent-held tree of a workbench draws on one budget (`ide_process::budget::
 
 CPU time counts processes that already exited where the system counts them (cgroup `usage_usec`; else the supervisor's reaped children through `cutime`), and stays counted for the holder until its last tree ends. This is containment for agent sessions, not a sandbox.
 
+### Residual records
+
+Every agent-held tree has a record in the cache (`agent-trees/<tree>.rec`, private files) with its state (`agent`, `transferring`, `transferred`, `cleaning`), generation, supervisor and root identities and its verified cgroup. The owning Sorite holds `<tree>.lock` for as long as it owns the tree, and replaces the record atomically at every change. The record goes once cleanup confirmed every process gone or the tree was the person's.
+
+Records are read only when AI is turned on or an agent session starts debugging, never in the background. A record whose lock is held belongs to a live Sorite and is never touched. Otherwise:
+
+| State | Recovery |
+|---|---|
+| `transferred` | The person's tree: left running, record removed |
+| `transferring` | Interrupted takeover: nothing stopped, reported |
+| `agent`, `cleaning` | A supervisor still alive is left to finish. Else on Linux the recorded cgroup is killed only if its inode still matches, or the root only through a pidfd checked against its start time; elsewhere nothing is killed and the tree is reported |
+
+A tree not confirmed gone blocks agent debugging until the person confirms it (`Ide::agent_residuals`, `Ide::confirm_agent_residual`).
+
 Nothing of this exists until the first agent-held tree starts: no thread, no process. Windows uses job objects and, once E-02 is approved, a suspended start for every supervised spawn.
 
 ## Platforms

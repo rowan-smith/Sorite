@@ -4,7 +4,8 @@
 //! (`release` as the first argument) or not, and sleeps until killed. The
 //! test kills this process to see what happens to the tree.
 //!
-//! Arguments: `[release] <program> <args>...`.
+//! Arguments: `[release] <program> <args>...`. With `IDE_TEST_RECORDS`
+//! set, residual records are kept in that folder.
 
 fn main() {
     #[cfg(unix)]
@@ -37,7 +38,10 @@ fn unix_main() {
         .args(&args[1..])
         .held_by(Holder::AgentSession(1));
     spec.stdout = OutputMode::Piped;
-    let supervisor = Supervisor::new();
+    let mut supervisor = Supervisor::new();
+    if let Some(dir) = std::env::var_os("IDE_TEST_RECORDS") {
+        supervisor = supervisor.with_record_dir(dir.into());
+    }
     let mut handle = supervisor.spawn(spec, None).expect("start");
     let mut lines = BufReader::new(handle.take_stdout().expect("stdout")).lines();
     let first = lines.next().and_then(Result::ok).unwrap_or_default();

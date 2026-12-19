@@ -904,7 +904,7 @@ impl Ide {
             waker,
             tasks: tasks::TaskState::new(options.tasks),
             terminals: terminals::TerminalState::default(),
-            debug: debug::DebugState::new(options.debug),
+            debug: debug::DebugState::new(options.debug, paths.cache_base().join("agent-trees")),
             prediction: prediction::PredictionState::new(options.prediction),
             exclusions: crate::exclusions::Exclusions::new(
                 crate::workspace::DEFAULT_EXCLUDED_DIRS

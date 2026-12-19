@@ -13,6 +13,7 @@
 #[cfg(target_os = "linux")]
 pub mod cgroup;
 pub mod protocol;
+pub mod residual;
 pub mod supervisor;
 pub mod usage;
 mod wire;
@@ -118,6 +119,10 @@ pub(crate) struct Control {
     tree: String,
     /// Why the tree was stopped for going over its budget.
     limit: Mutex<Option<String>>,
+    /// The tree's residual record, while one is kept.
+    record: Mutex<Option<residual::Record>>,
+    /// Sorite removed the tree through its cgroup and saw it empty.
+    kernel_cleaned: Mutex<bool>,
 }
 
 impl Drop for Control {
@@ -468,6 +473,8 @@ impl Launch {
                 on_hang: Mutex::new(None),
                 tree,
                 limit: Mutex::new(None),
+                record: Mutex::new(None),
+                kernel_cleaned: Mutex::new(false),
             },
         ))
     }
@@ -696,6 +703,9 @@ impl Control {
             }
         }
         let generation = *crate::lock(&self.generation);
+        if !*crate::lock(&self.transferred) {
+            let _ = self.set_record(residual::State::Cleaning, generation);
+        }
         let grace_ms = u32::try_from(grace.as_millis()).unwrap_or(u32::MAX);
         self.request(|seq| Command::Terminate {
             seq,
@@ -714,6 +724,10 @@ impl Control {
     pub(crate) fn transfer(&self) -> Result<Vec<String>, String> {
         let mut generation = crate::lock(&self.generation);
         let next = *generation + 1;
+        // Persisted before the request: a crash from here on is an
+        // interrupted takeover, which recovery never kills.
+        self.set_record(residual::State::Transferring, next)
+            .map_err(|e| format!("could not record the takeover: {e}"))?;
         let seq = self
             .request(|seq| Command::Transfer {
                 seq,
@@ -730,6 +744,7 @@ impl Control {
                     Reply::Ack { remaining, .. } => {
                         *generation = next;
                         *crate::lock(&self.transferred) = true;
+                        let _ = self.set_record(residual::State::Transferred, next);
                         // A person's tree no longer counts against the
                         // agent budget.
                         if let Some(r) = crate::lock(&self.reservation).take() {
@@ -737,7 +752,10 @@ impl Control {
                         }
                         Ok(remaining)
                     }
-                    Reply::Refused { why, .. } => Err(why),
+                    Reply::Refused { why, .. } => {
+                        let _ = self.set_record(residual::State::Agent, *generation);
+                        Err(why)
+                    }
                     _ => Err("unexpected reply".into()),
                 };
             }
@@ -772,6 +790,30 @@ impl Control {
 
     pub(crate) fn failure(&self) -> Option<String> {
         crate::lock(&self.inner).failed.clone()
+    }
+
+    /// Keep a residual record for the tree in `dir`.
+    pub(crate) fn record(&self, dir: &std::path::Path) -> io::Result<()> {
+        let fields = residual::Fields {
+            tree: self.tree.clone(),
+            state: residual::State::Agent,
+            generation: *crate::lock(&self.generation),
+            supervisor: (
+                self.supervisor_pid,
+                supervisor::start_time(self.supervisor_pid).unwrap_or(0),
+            ),
+            root: self.root,
+            cgroup: self.cgroup.clone(),
+        };
+        *crate::lock(&self.record) = Some(residual::Record::create(dir, fields)?);
+        Ok(())
+    }
+
+    fn set_record(&self, state: residual::State, generation: u64) -> io::Result<()> {
+        match crate::lock(&self.record).as_mut() {
+            Some(r) => r.set(state, generation),
+            None => Ok(()),
+        }
     }
 
     /// Hold `reservation` for the tree and count the tree against it:
@@ -813,6 +855,17 @@ impl Control {
         if let Some(r) = crate::lock(&self.reservation).take() {
             r.pool().untrack(&self.tree, true);
         }
+        // The record goes once nothing can be left: cleanup confirmed every
+        // process gone, or the tree was the person's. Otherwise it stays
+        // (its lock released with this Sorite) for the next recovery.
+        let settled = *crate::lock(&self.transferred)
+            || matches!(crate::lock(&self.inner).residual.as_deref(), Some([]))
+            || *crate::lock(&self.kernel_cleaned);
+        if let Some(record) = crate::lock(&self.record).take()
+            && settled
+        {
+            record.finish();
+        }
     }
 
     /// The supervisor ended without finishing cleanup of an agent tree:
@@ -844,6 +897,9 @@ impl Control {
                 }
                 Err("the cgroup did not empty".into())
             });
+            if result.is_ok() {
+                *crate::lock(&self.kernel_cleaned) = true;
+            }
             Some(match result {
                 Ok(()) => "the tree was removed through its cgroup".into(),
                 Err(why) => format!("kernel cleanup failed: {why}"),
