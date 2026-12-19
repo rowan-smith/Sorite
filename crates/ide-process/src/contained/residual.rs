@@ -423,11 +423,28 @@ fn remove_tree(fields: &Fields) -> Result<String, String> {
     ))
 }
 
+/// Elsewhere (macOS): no descriptor pins a process id, so a recorded root
+/// that still runs is never signalled (its id could be reused between the
+/// check and the signal). One that is gone, or whose id now names a
+/// process with another start time, needs nothing.
 #[cfg(not(target_os = "linux"))]
 fn remove_tree(fields: &Fields) -> Result<String, String> {
+    let (pid, start) = fields.root;
+    if start != 0 {
+        match super::supervisor::start_time(pid) {
+            None => {
+                return Ok(
+                    "an agent process tree left by an earlier session is already gone".into(),
+                );
+            }
+            Some(now) if now != start => {
+                return Ok("an agent process tree left by an earlier session is already gone (its id now names another process)".into());
+            }
+            Some(_) => {}
+        }
+    }
     Err(format!(
-        "process {} left by an earlier agent session may still run; it was not stopped (this system cannot rule out that its id was reused)",
-        fields.root.0
+        "process {pid} left by an earlier agent session may still run; it was not stopped (this system cannot signal it without a window in which its id could be reused)"
     ))
 }
 
@@ -532,5 +549,25 @@ mod tests {
             found[0].settled && found[0].what.contains("another process"),
             "{found:?}"
         );
+    }
+
+    /// macOS: a recorded root is identified by its start time (E-06); a
+    /// live one is reported, never signalled; a reused id is settled.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_reports_a_live_root_and_settles_a_reused_id() {
+        let me = std::process::id();
+        let real = super::super::supervisor::start_time(me).unwrap();
+        for (start, settled) in [(real + 1, true), (real, false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let f = Fields {
+                root: (me, start),
+                ..fields("dd", State::Agent)
+            };
+            drop(Record::create(dir.path(), f).unwrap());
+            let found = recover(dir.path());
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].settled, settled, "{found:?}");
+        }
     }
 }

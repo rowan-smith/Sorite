@@ -136,10 +136,12 @@ fn exit_codes_missing_programs_and_merged_output_come_through() {
     configure();
     let missing =
         ProcessSpec::new("/nonexistent/tool", std::env::temp_dir(), owner()).held_by(AGENT);
-    assert!(matches!(
-        supervisor.spawn(missing, None),
-        Err(SpawnError::NotFound { .. })
-    ));
+    let result = supervisor.spawn(missing, None);
+    assert!(
+        matches!(result, Err(SpawnError::NotFound { .. })),
+        "{:?}",
+        result.as_ref().err()
+    );
 
     let mut spec = agent_spec(&["script", "out:one", "err:two"]);
     spec.stderr = ErrorMode::Merged;

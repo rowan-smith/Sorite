@@ -414,7 +414,7 @@ fn handle(state: &mut State, command: Command, fds: Vec<OwnedFd>) -> io::Result<
                     reply(
                         &state.socket,
                         &Reply::StartFailed {
-                            message: err.to_string(),
+                            message: super::start_failure_message(&err),
                         },
                     )?;
                     Ok(true)
@@ -914,7 +914,16 @@ pub fn start_time(pid: u32) -> Option<u64> {
     {
         stat(pid).map(|(_, start)| start)
     }
-    #[cfg(not(target_os = "linux"))]
+    // macOS: microseconds since 1970, read through E-06 (approved); `None`
+    // once the process is gone.
+    #[cfg(target_os = "macos")]
+    {
+        ide_sys::process_metrics::read(pid)
+            .ok()
+            .map(|usage| usage.start)
+            .filter(|start| *start != 0)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = pid;
         None

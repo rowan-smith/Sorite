@@ -68,6 +68,13 @@ mod imp {
                 WaitId::Pid(pid),
                 WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
             ) {
+                // macOS reports a stopped (or continued) child here even
+                // though only exits were asked for; with NOWAIT the state
+                // stays, so poll gently until it really ends.
+                Ok(Some(status)) if status.stopped() || status.continued() => {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    continue;
+                }
                 Ok(_) => {
                     zombie = true;
                     break;

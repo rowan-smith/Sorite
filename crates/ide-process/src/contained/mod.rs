@@ -558,17 +558,31 @@ impl Launch {
     }
 }
 
-/// The supervisor's spawn error as an `io::Error` of the same kind where
-/// it can be told (a missing program reads "No such file or directory").
-fn start_error(message: &str) -> io::Error {
-    let kind = if message.contains("No such file or directory") {
-        io::ErrorKind::NotFound
-    } else if message.contains("Permission denied") {
-        io::ErrorKind::PermissionDenied
-    } else {
-        io::ErrorKind::Other
+/// The supervisor's report of a failed start: the error's kind as a tag,
+/// then its text, so the kind survives whatever the platform's wording.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) fn start_failure_message(err: &io::Error) -> String {
+    let tag = match err.kind() {
+        io::ErrorKind::NotFound => "not-found",
+        io::ErrorKind::PermissionDenied => "denied",
+        _ => "other",
     };
-    io::Error::new(kind, message.to_owned())
+    format!("[{tag}] {err}")
+}
+
+/// The supervisor's spawn error as an `io::Error` of the same kind.
+fn start_error(message: &str) -> io::Error {
+    let (kind, text) = if let Some(rest) = message.strip_prefix("[not-found] ") {
+        (io::ErrorKind::NotFound, rest)
+    } else if let Some(rest) = message.strip_prefix("[denied] ") {
+        (io::ErrorKind::PermissionDenied, rest)
+    } else {
+        (
+            io::ErrorKind::Other,
+            message.strip_prefix("[other] ").unwrap_or(message),
+        )
+    };
+    io::Error::new(kind, text.to_owned())
 }
 
 impl Control {
