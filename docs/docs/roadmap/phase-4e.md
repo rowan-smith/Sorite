@@ -39,6 +39,8 @@ The owner supplies extension ideas over time. Each idea becomes one package in t
 | P4E-010 | Sorite Migrations (`sorite.migrations`): impact, preview, review and verify migrations with ecosystem tools and transactional refactoring; no autonomous mass refactoring | 2026-12-19 | Planned; open decision: first ecosystems |
 | P4E-011 | Sorite Observability (`sorite.observability`): structured logs, OpenTelemetry traces, correlation, stack traces, exception grouping, debugger and container integration | 2026-12-19 | Planned; open decision: local OTLP receiver |
 | P4E-012 | Sorite Binary Explorer (`sorite.binary-explorer`): symbols, size attribution, disassembly navigation, build-to-build comparison | 2026-12-19 | Planned; open decision: confirm base scope |
+| P4E-013 | Sorite Diagrams (`sorite.diagrams`): authored Mermaid, PlantUML, Graphviz, sequence, ER and C4 diagrams with live preview and export | 2026-12-19 | Planned; open decision: renderer routes |
+| P4E-014 | Sorite Test Lab (`sorite.test-lab`): flaky tests, performance and coverage comparisons, dependencies, parameterised tests, mutation testing, impact | 2026-12-19 | Planned; open decision: first mutation tools |
 | P4E-900 | Phase 4E acceptance (checkpoint) | Queue scaffolding | Planned |
 
 ## Checkpoints

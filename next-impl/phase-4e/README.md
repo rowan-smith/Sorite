@@ -98,6 +98,8 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 - 010: Sorite Migrations, `sorite.migrations` (`010-migrations.md`; depends: P4E-001; P4-013, P4-014, P4-019, P4-030; ADR 0086)
 - 011: Sorite Observability, `sorite.observability` (`011-observability.md`; depends: P4E-001; DS-009 for container logs; P4E-003 for request correlation)
 - 012: Sorite Binary Explorer, `sorite.binary-explorer` (`012-binary-explorer.md`; depends: P4E-001; Phase 3 artifact inspection; P4-025 for hotspot overlay)
+- 013: Sorite Diagrams, `sorite.diagrams` (`013-diagrams.md`; depends: P4E-001; NF-021 preview host; P4E-002 rendering components)
+- 014: Sorite Test Lab, `sorite.test-lab` (`014-test-lab.md`; depends: P4E-001; P4-024, P4-030; P4E-002 graph components)
 - 900: Phase 4E acceptance (`900-acceptance.md`; depends: every other Phase 4E package complete or deferred by the owner)
   - **Checkpoint: stop for owner review.** End of Phase 4E. Phase 5 does not start without the owner's approval.
 
