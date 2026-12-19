@@ -501,6 +501,28 @@ impl AgentRun {
         self.route.pricing.as_ref()
     }
 
+    /// The endpoint every request of this run is sent to (fixed when the
+    /// run starts).
+    pub fn endpoint(&self) -> &str {
+        self.route.endpoint.as_str()
+    }
+
+    /// The route and endpoint the registry resolves for this run now, when
+    /// they differ from the ones its requests go to (the configuration
+    /// changed under the run); `Ok(None)` while they are the same.
+    pub fn route_drift(
+        &self,
+        service: &AiService,
+    ) -> Result<Option<(crate::registry::Route, String)>, AiError> {
+        let now = service
+            .registry()
+            .route_to(Purpose::Agent, self.chosen.as_ref())?;
+        if now.route == self.route.route && now.endpoint.as_str() == self.route.endpoint.as_str() {
+            return Ok(None);
+        }
+        Ok(Some((now.route, now.endpoint.as_str().to_owned())))
+    }
+
     pub fn destination(&self) -> String {
         format!(
             "{} at {}, model {}",

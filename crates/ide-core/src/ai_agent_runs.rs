@@ -573,6 +573,7 @@ impl AiSession {
             .map_err(|err| StartRefusal::Other(format!("The agent cannot start: {err}")))?;
         let mut tools = AgentTools::new(&model);
         tools.set_read_only(!start.writes);
+        tools.set_endpoint(run.endpoint());
         self.agent_runs.slots.insert(
             id,
             AgentSlot {
@@ -617,6 +618,20 @@ impl AiSession {
         let Some(run) = slot.agent.run.as_mut() else {
             return Ok(());
         };
+        // Every call carries the endpoint this run's requests go to, and a
+        // configuration change under the run ends its agent sessions whose
+        // charter names another route (ADR 0102 F7).
+        slot.agent.tools.set_endpoint(run.endpoint());
+        if let Ok(Some((route, endpoint))) = run.route_drift(service) {
+            ide.agent_route_changed(
+                slot.agent.tools.run(),
+                &crate::agent_sessions::RouteBinding {
+                    provider: route.provider.to_string(),
+                    model: route.model.to_string(),
+                    endpoint,
+                },
+            );
+        }
         let mut host = ToolSession {
             ide,
             tools: &mut slot.agent.tools,

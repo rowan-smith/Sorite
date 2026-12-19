@@ -496,7 +496,9 @@ impl Ide {
     }
 
     /// Start the most recent configuration and mode again (stopping its
-    /// session if one is running).
+    /// session if one is running). Only the person's own sessions are
+    /// stopped: an agent session's run of the same configuration is not
+    /// the person's last run (AG-011 review F9).
     pub fn rerun_last(&mut self) -> Result<RunSessionId, String> {
         let (config, mode) = self.run_configs.last.clone().ok_or("nothing has run yet")?;
         if let Some(id) = self
@@ -504,12 +506,40 @@ impl Ide {
             .sessions
             .iter()
             .rev()
-            .find(|s| s.configuration == config && !s.is_finished())
+            .find(|s| {
+                s.configuration == config
+                    && s.holder == ide_process::Holder::Person
+                    && !s.is_finished()
+            })
             .map(|s| s.id.clone())
         {
             let _ = self.stop_run_session(&id);
         }
         self.start_run_configuration(&config, mode)
+    }
+
+    /// Takeover (ADR 0102 section 7, step 5): every run session `from`
+    /// holds, and each of its components, answers to the person from now
+    /// on, in the same owner-thread step as its debug sessions. Returns
+    /// how many sessions moved.
+    pub(crate) fn run_sessions_transfer_to_person(&mut self, from: ide_process::Holder) -> usize {
+        let mut moved = 0;
+        for session in &mut self.run_configs.sessions {
+            if session.holder != from {
+                continue;
+            }
+            session.holder = ide_process::Holder::Person;
+            for c in &mut session.components {
+                if c.holder == from {
+                    c.holder = ide_process::Holder::Person;
+                }
+            }
+            moved += 1;
+        }
+        if moved > 0 {
+            self.mark(Invalidation::RunConfigurations);
+        }
+        moved
     }
 
     pub fn run_sessions(&self) -> &[RunSession] {

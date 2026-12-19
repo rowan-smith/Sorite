@@ -271,6 +271,7 @@ fn approve(ide: &mut Ide, budgets: Option<CharterBudgets>) -> CallContext {
         Deadline::NONE,
     )
     .in_agent_session(binding)
+    .with_route_endpoint("http://127.0.0.1:9/v1")
 }
 
 fn reason<T: std::fmt::Debug>(result: Result<T, ContractError>) -> String {
@@ -777,6 +778,7 @@ fn cx_for(ide: &Ide, session: AgentSessionId) -> CallContext {
         session,
         generation: ide.agent_session(session).unwrap().generation,
     })
+    .with_route_endpoint("http://127.0.0.1:9/v1")
 }
 
 #[test]
@@ -1202,6 +1204,7 @@ fn the_agent_tools_exist_only_while_a_session_is_active_and_answer_through_the_c
     .unwrap_err();
     assert!(err.message.contains("agent session"), "{err:?}");
     tools.bind_agent_session(Some(binding(&cx)));
+    tools.set_endpoint(&route().endpoint);
     // Run in a session's tool calls are this run's: use its run id.
     let _ = tools.run();
     // Code in a breakpoint is refused with a reason, not as an unknown field.

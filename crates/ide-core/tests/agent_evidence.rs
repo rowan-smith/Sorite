@@ -350,6 +350,7 @@ fn approve_for(ide: &mut Ide, run: u64, budgets: Option<CharterBudgets>) -> Call
         Deadline::NONE,
     )
     .in_agent_session(binding)
+    .with_route_endpoint("http://127.0.0.1:9/v1")
 }
 
 fn reason<T: std::fmt::Debug>(result: Result<T, ContractError>) -> String {
@@ -758,6 +759,7 @@ fn cx_for(ide: &Ide, session: AgentSessionId) -> CallContext {
         session,
         generation: ide.agent_session(session).unwrap().generation,
     })
+    .with_route_endpoint("http://127.0.0.1:9/v1")
 }
 
 #[test]
@@ -769,6 +771,7 @@ fn the_fix_tool_carries_the_diagnosis_into_the_review() {
     let (id, p) = predicted_at_2(&mut f, &cx);
     let seen = read_threads(&mut f, &cx, id);
     tools.bind_agent_session(Some(binding(&cx)));
+    tools.set_endpoint(&route().endpoint);
     let registry = f.ide.tool_registry();
     let mut start = |ide: &mut Ide, tool: &str, args: Value, call: u64| {
         let def = registry

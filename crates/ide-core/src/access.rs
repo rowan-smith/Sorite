@@ -535,7 +535,12 @@ impl Access<'_> {
                 run,
                 provider,
                 model,
-            } => Some((*run, provider.as_str(), model.as_str())),
+            } => Some((
+                *run,
+                provider.as_str(),
+                model.as_str(),
+                cx.route_endpoint().unwrap_or(""),
+            )),
             _ => None,
         });
         let Some(caller) = agent else {

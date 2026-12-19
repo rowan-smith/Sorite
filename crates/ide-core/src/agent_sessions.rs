@@ -820,13 +820,13 @@ impl AgentSessions {
     pub(crate) fn evaluate(
         &self,
         binding: ide_contracts::AgentBinding,
-        caller: (u64, &str, &str),
+        caller: (u64, &str, &str, &str),
         class: Option<OperationClass>,
         target: Option<&OwnedResource>,
         open: &[crate::workspace::Workspace],
         now: Instant,
     ) -> Result<&Charter, (AgentRefusal, Option<EndReason>)> {
-        let (run, provider, model) = caller;
+        let (run, provider, model, endpoint) = caller;
         let session = self
             .sessions
             .iter()
@@ -838,7 +838,9 @@ impl AgentSessions {
         let route = RouteBinding {
             provider: provider.to_owned(),
             model: model.to_owned(),
-            endpoint: session.charter.route.endpoint.clone(),
+            // The endpoint the host attached to this call (ADR 0102 F7),
+            // never the charter's own.
+            endpoint: endpoint.to_owned(),
         };
         session.decide(
             binding.generation,
@@ -1785,9 +1787,11 @@ impl Ide {
             return Err(format!("agent run {} has ended", run.0));
         }
         let tools_run = slot.agent.tools.run();
+        let context = slot.agent.tools.context();
+        let endpoint = context.route_endpoint().unwrap_or("").to_owned();
         let crate::access::Caller::Agent {
             provider, model, ..
-        } = slot.agent.tools.context().origin().clone()
+        } = context.origin().clone()
         else {
             return Err("the run has no agent caller".into());
         };
@@ -1801,7 +1805,7 @@ impl Ide {
         let route = RouteBinding {
             provider,
             model,
-            endpoint: String::new(),
+            endpoint,
         };
         let draft = self.agent_charter_draft(tools_run, route, request)?;
         if let Some(slot) = self.ai_mut().agent_slot_mut(run) {
@@ -2042,6 +2046,15 @@ impl Ide {
                 lines.push(format!("debug session {moved}: handed to you"));
                 handed.push(moved);
             }
+        }
+        // Its run sessions follow its debug sessions in the same step, so
+        // the Run view and its Stop act for the person (F9).
+        let runs = self.run_sessions_transfer_to_person(holder);
+        if runs > 0 {
+            lines.push(format!(
+                "{runs} run session{}: handed to you",
+                if runs == 1 { "" } else { "s" }
+            ));
         }
         // The agent's breakpoints stay in the handed sessions, labelled
         // as from this session, so the program does not change under the
@@ -2430,7 +2443,12 @@ impl Ide {
                 run,
                 provider,
                 model,
-            } => Some((*run, provider.as_str(), model.as_str())),
+            } => Some((
+                *run,
+                provider.as_str(),
+                model.as_str(),
+                cx.route_endpoint().unwrap_or(""),
+            )),
             _ => None,
         }) else {
             return decided;

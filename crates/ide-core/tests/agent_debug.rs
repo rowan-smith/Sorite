@@ -260,6 +260,7 @@ fn approve(ide: &mut Ide, budgets: Option<CharterBudgets>) -> CallContext {
         Deadline::NONE,
     )
     .in_agent_session(binding)
+    .with_route_endpoint("http://127.0.0.1:9/v1")
 }
 
 fn session_of(cx: &CallContext) -> AgentSessionId {
@@ -753,4 +754,60 @@ fn ending_the_session_removes_its_breakpoints_and_stops_only_its_own_debug_sessi
     resume(&mut f.ide, person);
     assert_eq!(stops(&mut f.ide, person), [4]);
     assert_eq!(fs::read(f.config.join("breakpoints.toml")).unwrap(), saved);
+}
+
+#[test]
+fn the_run_record_follows_a_takeover_and_rerun_last_never_stops_an_agents_run() {
+    // AG-011 review F9.
+    let mut f = fixture();
+    person_breakpoints(&mut f);
+    // The person's last run is "script" too.
+    let mine = f
+        .ide
+        .start_run_configuration("script", RunMode::Debug)
+        .unwrap();
+    let person = f.ide.run_session(&mine).unwrap().components[0]
+        .debug
+        .unwrap();
+    f.ide.debug_stop_session(person);
+    wait(&mut f.ide, "the person's end", |ide| ended(ide, person));
+    let cx = approve(&mut f.ide, None);
+    let session = session_of(&cx);
+    let agent = f.ide.agent_debug_launch(&cx, "script").unwrap();
+    let agent_run = |ide: &Ide| {
+        ide.run_sessions()
+            .iter()
+            .find(|s| s.components.iter().any(|c| c.debug == Some(agent)))
+            .map(|s| (s.id.clone(), s.holder))
+    };
+    let (run_id, holder) = agent_run(&f.ide).expect("the agent's run record");
+    assert_eq!(holder, Holder::AgentSession(session.0));
+
+    // The person's Rerun starts the person's configuration again and
+    // leaves the agent's run of it alone.
+    let again = f.ide.rerun_last().unwrap();
+    assert_ne!(again, run_id);
+    assert!(!ended(&f.ide, agent), "the agent's session stays");
+    let rerun = f.ide.run_session(&again).unwrap().components[0]
+        .debug
+        .unwrap();
+    f.ide.debug_stop_session(rerun);
+    wait(&mut f.ide, "the rerun's end", |ide| ended(ide, rerun));
+
+    // Takeover moves the run record with the debug session, in one step.
+    f.ide.take_over_agent_session(session).unwrap();
+    assert_eq!(f.ide.debug_holder(agent), Some(Holder::Person));
+    assert_eq!(agent_run(&f.ide).unwrap().1, Holder::Person);
+    let report = f.ide.agent_session(session).unwrap().cleanup_report;
+    assert!(
+        report
+            .iter()
+            .any(|l| l.contains("run session: handed to you")),
+        "{report:?}"
+    );
+    // From now on Rerun treats it as the person's own.
+    f.ide.rerun_last().unwrap();
+    wait(&mut f.ide, "the handed session's end", |ide| {
+        ended(ide, agent)
+    });
 }

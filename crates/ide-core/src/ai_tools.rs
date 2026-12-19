@@ -94,6 +94,9 @@ pub struct AgentTools {
     /// A read-only run (AW-006): every class but queries and events is
     /// refused, agent session operations included.
     read_only: bool,
+    /// The model endpoint the run's requests go to (set by the AI host),
+    /// attached to every call and checked against the charter (F7).
+    endpoint: String,
 }
 
 /// The operation a user's approval of an agent's task names: the
@@ -140,10 +143,19 @@ impl AgentTools {
             },
             crate::access::CancelToken::new(),
             crate::access::Deadline::NONE,
-        );
+        )
+        .with_route_endpoint(&self.endpoint);
         match self.session {
             Some(binding) => cx.in_agent_session(binding),
             None => cx,
+        }
+    }
+
+    /// The endpoint the run's requests go to (set by the AI host before
+    /// every step; nothing the model sends can change it).
+    pub fn set_endpoint(&mut self, endpoint: &str) {
+        if self.endpoint != endpoint {
+            endpoint.clone_into(&mut self.endpoint);
         }
     }
 

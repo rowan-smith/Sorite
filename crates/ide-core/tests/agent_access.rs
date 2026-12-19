@@ -131,7 +131,9 @@ fn approve(ide: &mut Ide, run: u64, route: RouteBinding, classes: &[&str]) -> Ag
 }
 
 fn in_session(run: u64, binding: AgentBinding) -> CallContext {
-    CallContext::new(agent(run), CancelToken::new(), Deadline::NONE).in_agent_session(binding)
+    CallContext::new(agent(run), CancelToken::new(), Deadline::NONE)
+        .in_agent_session(binding)
+        .with_route_endpoint("http://127.0.0.1:9/v1")
 }
 
 fn outside(run: u64) -> CallContext {
@@ -479,7 +481,8 @@ fn forged_replayed_and_lost_contexts_are_refused() {
         CancelToken::new(),
         Deadline::NONE,
     )
-    .in_agent_session(mine);
+    .in_agent_session(mine)
+    .with_route_endpoint("http://127.0.0.1:9/v1");
     assert!(f.ide.agent_call(&other_model, read, "read").is_err());
     assert!(f.ide.agent_session(mine.session).unwrap().state.is_closed());
     // So does the host reporting a new endpoint for a run.
@@ -573,6 +576,7 @@ fn every_agent_tool_in_a_session_goes_through_the_charter() {
     let mut tools = AgentTools::new("p/m");
     let binding = approve(&mut f.ide, tools.run(), route(), ALL);
     tools.bind_agent_session(Some(binding));
+    tools.set_endpoint(&route().endpoint);
     let registry = f.ide.tool_registry();
     let defs: Vec<_> = registry.tools().to_vec();
     assert!(defs.len() >= 10);
@@ -938,5 +942,38 @@ fn a_session_reads_only_the_folders_its_charter_names() {
     assert!(
         r.contains("outside the folders of the agent session's charter"),
         "{r}"
+    );
+}
+
+#[test]
+fn every_call_is_checked_against_the_charters_endpoint() {
+    // AG-011 review F7: the endpoint the host attached to the call is
+    // compared with the charter on every call, not copied from it.
+    let mut f = fixture(true);
+    let file = f.root.join("src/lib.rs");
+    let read = Request::new(AccessClass::Query(Sensitivity::Content)).at(&file);
+    let mine = approve(&mut f.ide, RUN, route(), ALL);
+    f.ide
+        .agent_call(&in_session(RUN, mine), read, "read")
+        .unwrap();
+
+    let elsewhere = CallContext::new(agent(RUN), CancelToken::new(), Deadline::NONE)
+        .in_agent_session(mine)
+        .with_route_endpoint("http://127.0.0.1:10/v1");
+    assert!(f.ide.agent_call(&elsewhere, read, "read").is_err());
+    let state = f.ide.agent_session(mine.session).unwrap().state;
+    assert!(state.is_closed(), "{state:?}");
+
+    // A call without an endpoint never matches a charter that names one.
+    let other = approve(&mut f.ide, RUN + 1, route(), ALL);
+    let unnamed = CallContext::new(agent(RUN + 1), CancelToken::new(), Deadline::NONE)
+        .in_agent_session(other);
+    assert!(f.ide.agent_call(&unnamed, read, "read").is_err());
+    assert!(
+        f.ide
+            .agent_session(other.session)
+            .unwrap()
+            .state
+            .is_closed()
     );
 }

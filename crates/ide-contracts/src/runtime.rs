@@ -241,6 +241,7 @@ pub struct CallContext {
     cancel: CancelToken,
     deadline: Deadline,
     agent: Option<AgentBinding>,
+    endpoint: Option<String>,
 }
 
 /// The agent session a call is made in, and the session generation it was
@@ -265,6 +266,7 @@ impl CallContext {
             cancel,
             deadline,
             agent: None,
+            endpoint: None,
         }
     }
 
@@ -278,6 +280,18 @@ impl CallContext {
     /// The agent session the call is made in, if any.
     pub fn agent_session(&self) -> Option<AgentBinding> {
         self.agent
+    }
+
+    /// For the AI host: the model endpoint the agent run's requests go to,
+    /// checked against the session's charter on every call (ADR 0102 F7).
+    pub fn with_route_endpoint(mut self, endpoint: &str) -> Self {
+        self.endpoint = Some(endpoint.to_owned());
+        self
+    }
+
+    /// The endpoint the host attached, if any.
+    pub fn route_endpoint(&self) -> Option<&str> {
+        self.endpoint.as_deref()
     }
 
     pub fn origin(&self) -> &Caller {
@@ -317,6 +331,7 @@ impl CallContext {
             cancel: self.cancel.child(),
             deadline: self.deadline.min(deadline),
             agent: self.agent,
+            endpoint: self.endpoint.clone(),
         })
     }
 }
