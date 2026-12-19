@@ -439,6 +439,32 @@ fn paused_at(app: &SoriteApp, path: &Path, line: u32) -> bool {
             .is_some_and(|s| *s.state() == SessionState::Stopped && !s.scopes().is_empty())
 }
 
+/// Click the row labelled `label` (or whose label contains it). A transient notification
+/// (bottom right, a few seconds) can lie over it; a person would dismiss
+/// it or wait for it to go.
+fn click_uncovered(h: &mut H, label: &str, exact: bool) {
+    let find = |h: &H| {
+        if exact {
+            h.get_by_label(label).rect().center()
+        } else {
+            h.get_by_label_contains(label).rect().center()
+        }
+    };
+    let row = find(h);
+    if h.ctx
+        .layer_id_at(row)
+        .is_some_and(|l| l.order != egui::Order::Background)
+    {
+        h.state_mut().toasts.clear();
+        frames(h, 2);
+    }
+    if exact {
+        h.get_by_label(label).click();
+    } else {
+        h.get_by_label_contains(label).click();
+    }
+}
+
 /// Open Locals in the debug panel, as a user would (adapters whose
 /// listing may run program code need this before prediction).
 fn open_locals(h: &mut H) {
@@ -447,17 +473,7 @@ fn open_locals(h: &mut H) {
     if session.children(reference).is_none() {
         let name = session.scopes()[0].name.clone();
         frames(h, 2);
-        // A transient notification (bottom right, a few seconds) can lie
-        // over the row; a person would dismiss it or wait for it to go.
-        let row = h.get_by_label(&name).rect().center();
-        if h.ctx
-            .layer_id_at(row)
-            .is_some_and(|l| l.order != egui::Order::Background)
-        {
-            h.state_mut().toasts.clear();
-            frames(h, 2);
-        }
-        h.get_by_label(&name).click();
+        click_uncovered(h, &name, true);
     }
     wait_for(h, "locals", STEP, |app| {
         matches!(
@@ -888,8 +904,7 @@ fn language_acceptance(lang: &'static Lang) {
     frames(&mut h, 2);
     if has_location {
         open(&mut h, &main);
-        h.get_by_label_contains(&format!("{failing_name}, failed"))
-            .click();
+        click_uncovered(&mut h, &format!("{failing_name}, failed"), false);
         wait_for(&mut h, "the failing test", STEP, |app| {
             active_path(app).as_deref() == Some(tests.as_path())
         });

@@ -163,7 +163,7 @@ fn fixture() -> Fixture {
     let root = base.join("work");
     fs::create_dir_all(root.join("api")).unwrap();
     fs::write(root.join("api/apia.proj"), "").unwrap();
-    let program = root.join("api/script.apia");
+    let program = root.join("api").join("script.apia");
     fs::write(&program, PROGRAM).unwrap();
     let config = base.join("config");
     fs::create_dir_all(&config).unwrap();
@@ -384,13 +384,26 @@ fn read(f: &mut Fixture, cx: &CallContext, asked: ObserveRequest) -> Observation
 fn next_report(f: &mut Fixture, cx: &CallContext, id: u64) -> Value {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
+        // Reads count against the operations budget: on a slow runner,
+        // wait for the session to leave Running before asking.
+        while f
+            .ide
+            .debug_session_by_id(id)
+            .is_some_and(|s| *s.state() == SessionState::Running)
+            && Instant::now() < deadline
+        {
+            f.ide.poll(Instant::now());
+            f.ide.wait_for_background(Duration::from_millis(5));
+        }
         let got = read(f, cx, ObserveRequest::Stops { session: id });
         if let Some(first) = got.value["items"].as_array().and_then(|i| i.first()) {
             return first.clone();
         }
         assert!(Instant::now() < deadline, "no report");
-        f.ide.poll(Instant::now());
-        f.ide.wait_for_background(Duration::from_millis(5));
+        for _ in 0..20 {
+            f.ide.poll(Instant::now());
+            f.ide.wait_for_background(Duration::from_millis(5));
+        }
     }
 }
 

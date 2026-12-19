@@ -237,7 +237,7 @@ fn fixture() -> Fixture {
     let root = base.join("work");
     fs::create_dir_all(root.join("api")).unwrap();
     fs::write(root.join("api/apia.proj"), "").unwrap();
-    let program = root.join("api/script.apia");
+    let program = root.join("api").join("script.apia");
     fs::write(&program, PROGRAM).unwrap();
     let config = base.join("config");
     fs::create_dir_all(&config).unwrap();

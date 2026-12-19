@@ -344,7 +344,7 @@ impl Ide {
                 config.process,
             ) {
                 (RunKind::Attach, _, _, Some(pid)) => format!("attach to process {pid}"),
-                (_, Some(program), _, _) => folder.join(program).display().to_string(),
+                (_, Some(program), _, _) => program_path(&folder, program).display().to_string(),
                 (_, None, Some(target), _) => format!("build, then debug `{target}`"),
                 _ => String::new(),
             };
@@ -958,7 +958,7 @@ impl Ide {
                 }
                 (_, Some(program), _) => {
                     let project = project.ok_or("debugging a program needs its project")?;
-                    let path = folder.join(program);
+                    let path = program_path(&folder, program);
                     let options = self.debug_options(&c.config, &folder)?;
                     c.debug = Some(self.debug_program_options(&project, &path, options, c.holder)?);
                 }
@@ -1240,4 +1240,19 @@ fn attach_takes_nothing(config: &RunConfiguration) -> Result<(), String> {
             set.join(", ")
         ))
     }
+}
+
+/// A configuration's program in its folder, in the platform's own form:
+/// `api/script.apia` gives `api\script.apia` on Windows, so it compares
+/// equal to the same file named by an editor or a breakpoint.
+fn program_path(
+    folder: &std::path::Path,
+    program: impl AsRef<std::path::Path>,
+) -> std::path::PathBuf {
+    folder.join(
+        program
+            .as_ref()
+            .components()
+            .collect::<std::path::PathBuf>(),
+    )
 }
