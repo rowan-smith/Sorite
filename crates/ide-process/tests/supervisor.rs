@@ -407,3 +407,96 @@ fn terminate_held_ends_exactly_the_holders_trees() {
     assert!(person.wait_timeout(WAIT).is_some());
     assert!(other.wait_timeout(WAIT).is_some());
 }
+
+/// Windows agent-held trees (ADR 0102 sections 4, 5 and 7): the budget is
+/// reserved before the start, the tree is sampled and stopped when its
+/// holder goes over the process limit (monitored), and its notes name
+/// each limit with its tier.
+#[cfg(windows)]
+#[test]
+fn windows_agent_trees_are_sampled_and_stopped_over_their_limit() {
+    use ide_process::Holder;
+    use ide_process::budget::{Configured, Pool};
+    ide_process::set_suspended_spawner(Some(ide_sys_job::spawn_suspended));
+    let pool = Pool::new(1);
+    pool.configure(Configured {
+        processes: Some(1),
+        sample_ms: Some(100),
+        ..Configured::default()
+    });
+    let supervisor = Supervisor::new().with_agent_pool(pool);
+    let mut s = spec(&["tree"]).held_by(Holder::AgentSession(3));
+    s.stdout = OutputMode::Piped;
+    let handle = supervisor.spawn(s, None).unwrap();
+    assert!(handle.is_contained());
+    let notes = handle.containment_notes().join("\n");
+    assert!(notes.contains("processes: 1 (monitored"), "{notes}");
+    assert!(
+        notes.contains("CPU rate: unavailable as a quota"),
+        "{notes}"
+    );
+    assert!(notes.contains("kill-on-close job (kernel)"), "{notes}");
+    // Two processes (root and grandchild) against a limit of one.
+    let report = handle.wait_timeout(WAIT).expect("stopped over the limit");
+    assert_eq!(report.reason, ExitReason::LimitExceeded, "{report:?}");
+    assert!(
+        report.status.contains("process limit exceeded"),
+        "{report:?}"
+    );
+    // The share is back: the same holder can start again.
+    let again = supervisor
+        .spawn(spec(&["sleep"]).held_by(Holder::AgentSession(4)), None)
+        .unwrap();
+    again.kill();
+}
+
+/// Windows takeover: the tree leaves the agent budget, its job affinity
+/// is lifted and read back, and what remains is reported.
+#[cfg(windows)]
+#[test]
+fn windows_takeover_lifts_placement_and_reports_what_remains() {
+    use ide_process::Holder;
+    use ide_process::budget::{Configured, Pool};
+    ide_process::set_suspended_spawner(Some(ide_sys_job::spawn_suspended));
+    let pool = Pool::new(1);
+    pool.configure(Configured {
+        cpu_millicores: Some(1000),
+        ..Configured::default()
+    });
+    let supervisor = Supervisor::new().with_agent_pool(std::sync::Arc::clone(&pool));
+    let handle = supervisor
+        .spawn(spec(&["sleep"]).held_by(Holder::AgentSession(5)), None)
+        .unwrap();
+    let notes = handle.containment_notes().join("\n");
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    if cores > 1 {
+        assert!(
+            notes.contains("CPU placement: 1 processors (job affinity, read back)"),
+            "{notes}"
+        );
+    }
+    // Another agent session is refused while this one holds the pool.
+    assert!(matches!(
+        supervisor.spawn(spec(&["sleep"]).held_by(Holder::AgentSession(6)), None),
+        Err(SpawnError::Containment { .. })
+    ));
+    let remaining = handle.hand_over_to_person().unwrap();
+    assert_eq!(handle.holder(), Holder::Person);
+    assert!(
+        remaining.iter().any(|r| r.starts_with("kill-on-close job")),
+        "{remaining:?}"
+    );
+    // Whether the running process returned to every processor is read
+    // back, not assumed: either it did, or it is listed as remaining.
+    eprintln!("remaining after takeover: {remaining:?}");
+    // The tree left the budget: another agent session may start now.
+    let other = supervisor
+        .spawn(spec(&["sleep"]).held_by(Holder::AgentSession(6)), None)
+        .unwrap();
+    assert!(
+        handle.hand_over_to_person().is_err(),
+        "already the person's"
+    );
+    other.kill();
+    handle.kill();
+}

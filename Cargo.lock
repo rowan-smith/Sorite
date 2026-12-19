@@ -2549,6 +2549,7 @@ dependencies = [
 name = "ide-sys-job"
 version = "0.1.0"
 dependencies = [
+ "win32job",
  "windows-sys 0.61.2",
 ]
 

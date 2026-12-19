@@ -26,7 +26,7 @@ PRODUCTS = [
 ]
 
 # crate -> features a product build must never enable.
-FORBIDDEN = {"ide-core": {"testing"}}
+FORBIDDEN = {"ide-core": {"testing"}, "ide-process": {"test-hooks"}}
 
 FEATURE_LINE = re.compile(r'([A-Za-z0-9_-]+) feature "([^"]+)"')
 

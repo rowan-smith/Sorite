@@ -45,19 +45,22 @@ ureq = { workspace = true, optional = true }
 
 [features]
 outbound = ["dep:ureq"]
+# Test-only hooks: installing the suspended start (E-02) before the owner
+# approves it. Never in a product build (tools/ci/release_features.py).
+test-hooks = []
 
 [dev-dependencies]
 # The crate's own integration tests exercise the outbound client.
-ide-process = { path = ".", features = ["outbound"] }
+ide-process = { path = ".", features = ["outbound", "test-hooks"] }
 tempfile.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["process", "net", "event", "stdio", "time", "param"] }
 signal-hook.workspace = true
 
-# E-06 (approved): read-only per-process metrics for the supervisor's
-# monitored limits on macOS (ADR 0102 section 5).
-[target.'cfg(target_os = "macos")'.dependencies]
+# E-06 (approved): read-only per-process metrics for the monitored limits
+# of agent trees on macOS and Windows (ADR 0102 section 5).
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
 ide-sys.workspace = true
 
 [target.'cfg(windows)'.dependencies]

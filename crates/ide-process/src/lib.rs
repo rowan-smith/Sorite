@@ -25,6 +25,8 @@
 //! The supervisor does not decide *whether* something may run: callers
 //! check workspace trust before calling [`Supervisor::spawn`].
 
+#[cfg(windows)]
+mod agent_job;
 pub mod budget;
 #[cfg(unix)]
 pub mod contained;
@@ -302,6 +304,9 @@ struct Shared {
     /// supervisor process, and the root is the supervisor's child.
     #[cfg(unix)]
     control: Option<Arc<contained::Control>>,
+    /// An agent-held tree's budget and sampler (Windows, ADR 0102).
+    #[cfg(windows)]
+    agent: Option<Arc<agent_job::AgentJob>>,
 }
 
 impl std::fmt::Debug for Shared {
@@ -465,9 +470,14 @@ fn spawner_slot() -> &'static Mutex<Option<SuspendedSpawner>> {
 }
 
 /// Install the suspended start (Windows). Until E-02 is approved only
-/// tests install it (`ide_sys_job::spawn_suspended`); without it Windows
-/// refuses agent-held starts and keeps assigning the person's processes to
-/// their job right after the start.
+/// tests install it (`ide_sys_job::spawn_suspended`), through this
+/// test-only hook (feature `test-hooks`, never in a product build); without
+/// it Windows refuses agent-held starts and keeps assigning the person's
+/// processes to their job right after the start. Once E-02 is approved
+/// `ide-process` calls `ide_sys_job::spawn_suspended` directly and the
+/// slot goes.
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
 pub fn set_suspended_spawner(spawner: Option<SuspendedSpawner>) {
     *lock(spawner_slot()) = spawner;
 }
@@ -527,6 +537,8 @@ struct Started {
     started_at: Instant,
     #[cfg(unix)]
     control: Option<Arc<contained::Control>>,
+    #[cfg(windows)]
+    agent: Option<Arc<agent_job::AgentJob>>,
 }
 
 impl Supervisor {
@@ -666,10 +678,30 @@ impl Supervisor {
         // approved): the process is in its job before it runs anything.
         // Without one, an agent-held start is refused: never downgraded to
         // an assignment after the process already runs (ADR 0102 section 4).
+        // An agent-held start reserves its holder's share first, so
+        // concurrent launches cannot together exceed the pool, and runs
+        // on the effective number of processors from its first instruction.
+        #[cfg(windows)]
+        let reservation = match spec.holder {
+            Holder::AgentSession(id) if suspended_spawner().is_some() => Some(
+                self.agent_pool
+                    .reserve(id)
+                    .map_err(|m| not_owned(std::io::Error::other(m)))?,
+            ),
+            _ => None,
+        };
+        #[cfg(windows)]
+        let affinity = reservation.as_ref().and_then(|r| {
+            let system =
+                win32job::utils::get_process_affinity_mask(win32job::utils::get_current_process())
+                    .map(|(process, _)| process)
+                    .ok()?;
+            agent_job::affinity_for(r.budget.limits.cpu_millicores, system)
+        });
         #[cfg(windows)]
         let owned = match suspended_spawner() {
             Some(spawner) => Some(
-                platform::spawn_suspended_in_job(&mut command, spawner).map_err(
+                platform::spawn_suspended_in_job(&mut command, spawner, affinity).map_err(
                     |(err, started)| {
                         if started {
                             not_owned(err)
@@ -712,7 +744,25 @@ impl Supervisor {
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
         let pid = child.id();
-        Ok(self.finish_spawn(
+        #[cfg(windows)]
+        let agent = reservation.map(|r| {
+            let placement = match (affinity, tree.root_affinity()) {
+                (None, _) => "no CPU placement (the budget covers every processor)".to_owned(),
+                (Some(mask), Some((process, _))) if process == mask => format!(
+                    "CPU placement: {} processors (job affinity, read back)",
+                    mask.count_ones()
+                ),
+                (Some(mask), read) => format!(
+                    "CPU placement: {} processors requested, not confirmed (read back {:?})",
+                    mask.count_ones(),
+                    read.map(|(p, _)| p)
+                ),
+            };
+            let interval = self.agent_pool.sample_interval();
+            let notes = agent_job::notes(&r, interval, &placement);
+            agent_job::AgentJob::new(agent_job::tree_id(), r, notes)
+        });
+        let handle = self.finish_spawn(
             &spec,
             waker,
             Started {
@@ -727,8 +777,15 @@ impl Supervisor {
                 started_at,
                 #[cfg(unix)]
                 control: None,
+                #[cfg(windows)]
+                agent: agent.clone(),
             },
-        ))
+        );
+        #[cfg(windows)]
+        if let Some(agent) = agent {
+            agent.attach(&handle.shared);
+        }
+        Ok(handle)
     }
 
     /// Start an agent-held tree under its own supervisor process: the
@@ -922,6 +979,8 @@ impl Supervisor {
             started_at,
             #[cfg(unix)]
             control,
+            #[cfg(windows)]
+            agent,
         } = started;
         let stderr_tail = Arc::new(Mutex::new(output::Tail::default()));
         let shared = Arc::new(Shared {
@@ -942,6 +1001,8 @@ impl Supervisor {
             waker,
             #[cfg(unix)]
             control: control.clone(),
+            #[cfg(windows)]
+            agent,
         });
 
         // Readers: always drain, never grow without bound.
@@ -1017,6 +1078,11 @@ impl Supervisor {
                         ),
                         _ => {}
                     }
+                }
+                #[cfg(windows)]
+                if let Some(agent) = &shared.agent {
+                    limit = agent.limit_exceeded();
+                    agent.release();
                 }
                 // Pipe readers finish once every writer is gone; an escaped
                 // descendant could hold one open, so do not wait forever.
@@ -1302,7 +1368,11 @@ impl ProcessHandle {
         {
             self.shared.control.is_some()
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            self.shared.agent.is_some()
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             false
         }
@@ -1314,6 +1384,10 @@ impl ProcessHandle {
         #[cfg(unix)]
         if let Some(control) = &self.shared.control {
             return control.notes.clone();
+        }
+        #[cfg(windows)]
+        if let Some(agent) = &self.shared.agent {
+            return agent.notes.clone();
         }
         Vec::new()
     }
@@ -1343,8 +1417,42 @@ impl ProcessHandle {
                 }
             };
         }
+        #[cfg(windows)]
+        if let Some(agent) = &self.shared.agent {
+            if self.holder() == Holder::Person {
+                return Err("the tree is already the person's".into());
+            }
+            if let Err(why) = agent.transfer() {
+                self.kill();
+                return Err(why);
+            }
+            *lock(&self.shared.holder) = Holder::Person;
+            return Ok(self.lift_job_limits());
+        }
         *lock(&self.shared.holder) = Holder::Person;
         Ok(Vec::new())
+    }
+
+    /// Takeover on Windows: clear the job's processor affinity (kill-on-
+    /// close stays) and read the root's affinity back; what remains is
+    /// returned.
+    #[cfg(windows)]
+    fn lift_job_limits(&self) -> Vec<String> {
+        let mut remaining = vec!["kill-on-close job (kept, as for your own processes)".to_owned()];
+        if let Err(err) = self.shared.tree.lift_limits() {
+            remaining.push(format!("job limits could not be changed: {err}"));
+            return remaining;
+        }
+        match self.shared.tree.root_affinity() {
+            Some((process, system)) if process == system => {}
+            Some((process, system)) => remaining.push(format!(
+                "CPU placement: {} of {} processors (the running process kept its affinity)",
+                process.count_ones(),
+                system.count_ones()
+            )),
+            None => remaining.push("CPU placement: could not be read back".into()),
+        }
+        remaining
     }
 
     /// Processes a contained tree's cleanup could not confirm gone (pid

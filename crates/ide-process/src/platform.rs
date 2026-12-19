@@ -9,8 +9,10 @@
 //! (daemons) leave the tree and are not tracked.
 //!
 //! Windows: the child is assigned to a job object configured to kill every
-//! member when the job is closed. Closing the job kills the tree. A child
-//! that starts a grandchild in the instant before assignment could escape.
+//! member when the job is closed. Closing the job kills the tree. With the
+//! suspended start (E-02) the child is in its job before it runs; without
+//! it (the fallback, person-held processes only) a child that starts a
+//! grandchild in the instant before assignment could escape.
 //! Every child is created without a console window (`CREATE_NO_WINDOW`):
 //! supervised processes are never interactive.
 
@@ -146,12 +148,19 @@ mod imp {
     /// first and holds it before it runs. The flag says whether the process
     /// was started (so a failure is a containment failure, and the
     /// spawner killed it) or not.
+    ///
+    /// `affinity` restricts the job to those processors from the start
+    /// (agent trees' CPU placement, ADR 0102 section 5).
     pub(crate) fn spawn_suspended_in_job(
         command: &mut Command,
         spawner: crate::SuspendedSpawner,
+        affinity: Option<usize>,
     ) -> Result<(Child, Tree), (std::io::Error, bool)> {
         let mut info = ExtendedLimitInfo::new();
         info.limit_kill_on_job_close();
+        if let Some(mask) = affinity {
+            info.limit_affinity(mask);
+        }
         let job =
             Job::create_with_limit_info(&info).map_err(|e| (std::io::Error::other(e), false))?;
         let mut started = false;
@@ -219,6 +228,66 @@ mod imp {
                 usage.root_private_commit_kib = u64::try_from(m.private_usage / 1024).ok();
             }
             usage
+        }
+
+        /// An agent tree's usage for its monitored limits: memory as the
+        /// sum of the members' private commit, read through handles that
+        /// keep each pid its own while open (E-06) and counted only for
+        /// pids still in the job after opening; the job's active-process
+        /// count; the job's CPU time, ended processes included.
+        pub(crate) fn agent_usage(&self) -> crate::budget::Usage {
+            use ide_sys::process_metrics::Process;
+            let mut usage = crate::budget::Usage::default();
+            let guard = crate::lock(&self.job);
+            let Some(job) = guard.as_ref() else {
+                return usage;
+            };
+            if let Ok(info) = job.query_basic_and_io_accounting_info() {
+                let cpu = info.total_user_time + info.total_kernel_time;
+                usage.cpu_usec = u64::try_from(cpu.as_micros()).ok();
+                usage.processes = Some(u64::from(info.active_processes));
+            }
+            // Beyond 1,024 members the list query fails: memory is then
+            // unavailable for this sample, never a partial sum.
+            if let Ok(before) = job.query_process_id_list() {
+                let opened: Vec<(usize, Process)> = before
+                    .into_iter()
+                    .filter_map(|pid| {
+                        let p = Process::open(u32::try_from(pid).ok()?).ok()?;
+                        Some((pid, p))
+                    })
+                    .collect();
+                if let Ok(after) = job.query_process_id_list() {
+                    let mut kib = 0u64;
+                    for (pid, p) in &opened {
+                        if !after.contains(pid) {
+                            continue;
+                        }
+                        if let Ok(read) = p.read() {
+                            kib += read.memory.private_commit_kib.unwrap_or(0);
+                        }
+                    }
+                    usage.memory_bytes = Some(kib.saturating_mul(1024));
+                }
+            }
+            usage
+        }
+
+        /// The root's processor affinity and the system's, read back.
+        pub(crate) fn root_affinity(&self) -> Option<(usize, usize)> {
+            win32job::utils::get_process_affinity_mask(self.root.as_raw_handle() as isize).ok()
+        }
+
+        /// Lift every job limit except kill-on-close (takeover).
+        pub(crate) fn lift_limits(&self) -> std::io::Result<()> {
+            let guard = crate::lock(&self.job);
+            let Some(job) = guard.as_ref() else {
+                return Err(std::io::Error::other("the job is closed"));
+            };
+            let mut info = ExtendedLimitInfo::new();
+            info.limit_kill_on_job_close();
+            job.set_extended_limit_info(&info)
+                .map_err(std::io::Error::other)
         }
 
         pub(crate) fn kill(&self) {

@@ -23,6 +23,11 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Threading",
 ] }
 
+# UP-004 validation tests: jobs (nested, breakaway) built with the safe
+# win32job API, as ide-process builds them.
+[target.'cfg(windows)'.dev-dependencies]
+win32job.workspace = true
+
 # Register entry E-02 (ADR 0064): the workspace lint set with
 # `unsafe_code` at deny; only the registered module allows it.
 [lints.rust]

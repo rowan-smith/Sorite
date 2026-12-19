@@ -62,6 +62,8 @@ editor-decorations = ["dep:ide-editor-decorations"]
 testing = []
 
 [dev-dependencies]
+# Tests install the suspended start (E-02) through the test-only hook.
+ide-process = { workspace = true, features = ["outbound", "test-hooks"] }
 # The crate's own integration tests use the test target.
 ide-core = { path = ".", features = ["testing"] }
 serde_json.workspace = true
