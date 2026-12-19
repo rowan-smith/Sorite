@@ -15,7 +15,7 @@ No exception can be granted in the application, `ide-core`, language services, t
 | Id | Exception | Module | Platforms | Category | Status |
 |---|---|---|---|---|---|
 | E-01 | Owner-only access list for the run secrets file | none (was `crates/ide-private-file`, deleted) | Windows | Security | **Retired** 2026-12-15 (036) |
-| E-02 | Suspended start before job assignment | `crates/ide-sys/src/windows/job.rs` (proposed) | Windows | Correctness | **Approved in principle** 2026-12-11 |
+| E-02 | Suspended start before job assignment | `crates/ide-sys-job/src/windows.rs` (implemented, awaiting review) | Windows | Correctness | **Approved in principle** 2026-12-11 |
 | E-03 | Handle-based save publication | `crates/ide-sys/src/windows/fs.rs` (proposed) | Windows | Correctness (data integrity) | Candidate, conditional, **unapproved** |
 | E-04 | Session ownership through `pre_exec` + `setsid` | none | Unix | Correctness | Candidate, **unapproved** |
 | E-05 | glibc `mallopt` / `malloc_trim` | none | Linux (glibc) | Performance | Candidate, **unapproved** |
@@ -43,7 +43,8 @@ The reasoning for each is in the [limitations review](../roadmap/unsafe-exceptio
 - **Why.** A supervised child can start a grandchild before it is assigned to its kill-on-close job; that grandchild escapes and outlives the IDE. npm `.cmd` language-server shims hit this window by design.
 - **Shape.** `std::process::Command` with `CREATE_SUSPENDED` added to the caller's flags (safe), job assignment with `win32job` (safe), then resume the single primary thread.
 - **Operations that may be approved:** `CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD)`, `Thread32First`, `Thread32Next`, `OpenThread(THREAD_SUSPEND_RESUME)`, `ResumeThread`, `CloseHandle`. Anything else needs a new approval.
-- **Safe interface.** `spawn_in_job(&mut Command) -> io::Result<(Child, Job)>`; no raw handles in the signature.
+- **Safe interface.** As implemented (AG-012, 2026-12-19): `ide_sys_job::spawn_suspended(&mut Command, flags, assign: &mut dyn FnMut(&Child) -> io::Result<()>) -> io::Result<Child>`. The job is created and assigned by `ide-process` with `win32job` (safe) inside `assign`, so the unsafe crate needs no job type; no raw handles in the signature. It is a crate of its own (`ide-sys-job`) rather than a module of `ide-sys`, so that the approved E-06 code in `ide-sys` stays usable while nothing may depend on E-02 code (`unsafe_check.py`).
+- **Until approved.** No crate depends on `ide-sys-job`; tests install it as a dev-dependency through `ide_process::set_suspended_spawner`, so Windows CI runs every supervised spawn of those test processes through it. Without it, Windows refuses agent-held starts (no downgrade) and the person's processes keep the spawn-then-assign path.
 - **Conditions before it becomes Approved** (UP-004): implementation, the validation list in UP-004 (thread identity, creation-flag preservation, suspension counts, nested jobs, failure cleanup, parent dying during creation), and an independent soundness review.
 - **Fallback.** Today's spawn-then-assign path, kept compiled and tested.
 - **Known gap kept open.** Terminals spawned by `portable-pty` keep the race; tracked as an explicit follow-up.

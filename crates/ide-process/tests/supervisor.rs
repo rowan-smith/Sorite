@@ -363,6 +363,9 @@ fn terminate_held_ends_exactly_the_holders_trees() {
             args: Vec::new(),
         },
     ));
+    // Windows: agent-held trees need the suspended start (E-02).
+    #[cfg(windows)]
+    ide_process::set_suspended_spawner(Some(ide_sys_job::spawn_suspended));
     // A pool that two agent sessions may share (one by default).
     let supervisor = Supervisor::new().with_agent_pool(ide_process::budget::Pool::new(2));
     let person = supervisor.spawn(spec(&["sleep"]), None).unwrap();

@@ -449,6 +449,34 @@ pub fn current_memory() -> ProcessMemory {
 /// the forked child holds the writer until its own exec. That window is
 /// short, so a bounded retry (under 0.2 s in all) starts the program
 /// instead of reporting a failure the person cannot act on.
+/// A suspended start (register entry E-02): start the command with the
+/// given creation flags plus `CREATE_SUSPENDED`, call the closure with the
+/// child before it runs (job assignment), then resume it; kill it on any
+/// failure.
+pub type SuspendedSpawner = fn(
+    &mut Command,
+    u32,
+    &mut dyn FnMut(&std::process::Child) -> std::io::Result<()>,
+) -> std::io::Result<std::process::Child>;
+
+fn spawner_slot() -> &'static Mutex<Option<SuspendedSpawner>> {
+    static SLOT: std::sync::OnceLock<Mutex<Option<SuspendedSpawner>>> = std::sync::OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+
+/// Install the suspended start (Windows). Until E-02 is approved only
+/// tests install it (`ide_sys_job::spawn_suspended`); without it Windows
+/// refuses agent-held starts and keeps assigning the person's processes to
+/// their job right after the start.
+pub fn set_suspended_spawner(spawner: Option<SuspendedSpawner>) {
+    *lock(spawner_slot()) = spawner;
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn suspended_spawner() -> Option<SuspendedSpawner> {
+    *lock(spawner_slot())
+}
+
 fn spawn_retrying_busy(command: &mut Command) -> std::io::Result<std::process::Child> {
     const DELAYS_MS: [u64; 5] = [5, 10, 20, 40, 80];
     let mut delays = DELAYS_MS.iter();
@@ -614,7 +642,7 @@ impl Supervisor {
 
         let executable = stats::executable_name(resolved.as_deref().unwrap_or(&spec.program));
         let started_at = Instant::now();
-        let mut child = spawn_retrying_busy(&mut command).map_err(|source| {
+        let not_started = |source: std::io::Error| {
             stats::could_not_start(&spec.owner.provider, &executable, &source);
             if source.kind() == std::io::ErrorKind::NotFound {
                 SpawnError::NotFound {
@@ -626,23 +654,59 @@ impl Supervisor {
                     source,
                 }
             }
-        })?;
+        };
+        let not_owned = |err: std::io::Error| {
+            stats::could_not_start(&spec.owner.provider, &executable, &err);
+            SpawnError::Containment {
+                program: program.clone(),
+                message: err.to_string(),
+            }
+        };
+        // Windows with a suspended start (E-02, test builds until it is
+        // approved): the process is in its job before it runs anything.
+        // Without one, an agent-held start is refused: never downgraded to
+        // an assignment after the process already runs (ADR 0102 section 4).
+        #[cfg(windows)]
+        let owned = match suspended_spawner() {
+            Some(spawner) => Some(
+                platform::spawn_suspended_in_job(&mut command, spawner).map_err(
+                    |(err, started)| {
+                        if started {
+                            not_owned(err)
+                        } else {
+                            not_started(err)
+                        }
+                    },
+                )?,
+            ),
+            None if spec.holder != Holder::Person => {
+                return Err(not_owned(std::io::Error::other(
+                    "agent-held processes need the suspended start (unsafe exception E-02), which is not enabled in this build",
+                )));
+            }
+            None => None,
+        };
+        #[cfg(not(windows))]
+        let owned: Option<(std::process::Child, platform::Tree)> = None;
+        let (mut child, tree) = match owned {
+            Some(pair) => pair,
+            None => {
+                let mut child = spawn_retrying_busy(&mut command).map_err(not_started)?;
+                match platform::Tree::adopt(&child) {
+                    Ok(tree) => (child, tree),
+                    Err(err) => {
+                        // Fail closed: a process we cannot own is not left
+                        // running.
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(not_owned(err));
+                    }
+                }
+            }
+        };
         // The parent's copies of a merged pipe's writer go now, so the
         // reader sees the end once the child's tree is gone.
         drop(command);
-        let tree = match platform::Tree::adopt(&child) {
-            Ok(tree) => tree,
-            Err(err) => {
-                // Fail closed: a process we cannot own is not left running.
-                let _ = child.kill();
-                let _ = child.wait();
-                stats::could_not_start(&spec.owner.provider, &executable, &err);
-                return Err(SpawnError::Containment {
-                    program,
-                    message: err.to_string(),
-                });
-            }
-        };
 
         let stdin = child.stdin.take();
         let stdout = child.stdout.take();

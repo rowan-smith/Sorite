@@ -12,6 +12,7 @@ members = [
     "crates/ide-process",
     "crates/ide-credentials",
     "crates/ide-sys",
+    "crates/ide-sys-job",
     "extensions/languages/rust",
     "extensions/languages/dotnet",
     "extensions/languages/python",
@@ -53,6 +54,7 @@ default-members = [
     "crates/ide-process",
     "crates/ide-credentials",
     "crates/ide-sys",
+    "crates/ide-sys-job",
     "extensions/languages/rust",
     "extensions/languages/dotnet",
     "extensions/languages/python",
@@ -111,6 +113,7 @@ ide-text = { path = "crates/ide-text" }
 ide-process = { path = "crates/ide-process" }
 # Register entry E-06 (approved 2026-12-16): read-only process figures.
 ide-sys = { path = "crates/ide-sys" }
+ide-sys-job = { path = "crates/ide-sys-job" }
 ide-credentials = { path = "crates/ide-credentials" }
 ide-languages = { path = "crates/ide-languages" }
 ide-extensions = { path = "crates/ide-extensions" }

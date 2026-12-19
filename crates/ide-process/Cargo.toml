@@ -65,3 +65,8 @@ win32job.workspace = true
 
 [lints]
 workspace = true
+
+# E-02 (approved in principle): tests only, never a normal dependency until
+# the owner approves it (tools/ci/unsafe_check.py).
+[target.'cfg(windows)'.dev-dependencies]
+ide-sys-job.workspace = true

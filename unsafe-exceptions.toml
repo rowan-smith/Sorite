@@ -48,8 +48,10 @@ retired = { date = "2026-12-15", source = "Phase 3 036: secrets moved to the ope
 id = "E-02"
 title = "Suspended start before job assignment"
 status = "approved-in-principle"
-crate = "crates/ide-sys"
-modules = ["crates/ide-sys/src/windows/job.rs#"]
+# Its own crate, so ide-sys (E-06, approved) stays usable while E-02 is
+# approved in principle only: nothing may depend on ide-sys-job until then.
+crate = "crates/ide-sys-job"
+modules = ["crates/ide-sys-job/src/windows.rs#"]
 operations = [
     "CreateToolhelp32Snapshot",
     "Thread32First",

@@ -142,6 +142,41 @@ mod imp {
         command.creation_flags(CREATE_NO_WINDOW);
     }
 
+    /// Start `command` through the suspended start (E-02): its job exists
+    /// first and holds it before it runs. The flag says whether the process
+    /// was started (so a failure is a containment failure, and the
+    /// spawner killed it) or not.
+    pub(crate) fn spawn_suspended_in_job(
+        command: &mut Command,
+        spawner: crate::SuspendedSpawner,
+    ) -> Result<(Child, Tree), (std::io::Error, bool)> {
+        let mut info = ExtendedLimitInfo::new();
+        info.limit_kill_on_job_close();
+        let job =
+            Job::create_with_limit_info(&info).map_err(|e| (std::io::Error::other(e), false))?;
+        let mut started = false;
+        let mut child = spawner(command, CREATE_NO_WINDOW, &mut |child| {
+            started = true;
+            job.assign_process(child.as_raw_handle() as isize)
+                .map_err(std::io::Error::other)
+        })
+        .map_err(|e| (e, started))?;
+        match child.as_handle().try_clone_to_owned() {
+            Ok(root) => Ok((
+                child,
+                Tree {
+                    job: Mutex::new(Some(job)),
+                    root,
+                },
+            )),
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Err((err, true))
+            }
+        }
+    }
+
     impl Tree {
         pub(crate) fn adopt(child: &Child) -> std::io::Result<Self> {
             let mut info = ExtendedLimitInfo::new();
@@ -243,4 +278,6 @@ mod imp {
     }
 }
 
+#[cfg(windows)]
+pub(crate) use imp::spawn_suspended_in_job;
 pub(crate) use imp::{Tree, describe, prepare, wait_then_reap};
