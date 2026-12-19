@@ -25,7 +25,8 @@ Evidence for the [agentic operation queue](./agentic-operation.md) (`/next-impl/
 | AG-008 | Execution control, negotiated inspection and read-only observation | Done ([below](#ag-008)) |
 | AG-009 | Evidence model, prediction comparison, diagnosis and verification | Done ([below](#ag-009)); verification runs carried to AG-013 |
 | AG-010 | Native agent session views | Done ([below](#ag-010)) |
-| AG-011 to AG-019 | Stage B, Stage C and the final checkpoint | Not started; placement in [the plan](./agentic-operation.md#placement-in-the-programme) |
+| AG-011 | Security review and adversarial validation | In progress ([below](#ag-011)) |
+| AG-012 to AG-019 | Stage B checkpoint, Stage C and the final checkpoint | Not started; placement in [the plan](./agentic-operation.md#placement-in-the-programme) |
 
 ## AG-001: Reconcile the baseline {#ag-001}
 
@@ -771,3 +772,92 @@ Not measured. Nothing is created, drawn or polled without an agent session; the 
 - The charter dialog edits only what the request named; a person cannot add grants the agent did not ask for.
 - The indicator sits in the status bar; a very narrow window can clip it (the Agents window keeps the same controls).
 
+
+## AG-011: Security review and adversarial validation {#ag-011}
+
+**In progress.** Real-adapter verification, the flooding adapter test and the measurements are done; the independent review is running and its findings are folded in here before the package closes.
+
+### What changed
+
+- **Adapter versions reach the policy.** `ResolvedTool.version` (provider contract 3.16) carries the toolchain probe's version; the Rust and C++ providers report the lldb-dap (or gdb) version and the .NET provider the netcoredbg version as `LaunchPlan.adapter_version`. Python, Java and JavaScript report none, so they stay refused.
+- **Product policy table.** Two entries, both `lldb-dap`, for `threads`, `stackTrace`, `scopes` and `variables` only: versions 18.x (Linux CI, Ubuntu `lldb-18`) and 22.x (Windows CI, pinned LLVM 22.1.8). `evaluate`, `source`, `loadedSources` and `disassemble` stay unverified and refused. An lldb-dap the probe cannot date (Xcode's on macOS, a bare `lldb-dap` on PATH) is refused. Each entry names its test.
+- **Windows CI.** The lldb-dap folder is now `lldb-dap-22`, so the probe reads its version from the path (`native-debug.toml`).
+- **Fake adapter.** A program line `flood N` prints N 256-byte output events.
+
+### Real adapters (mandatory test 17) {#ag-011-adapters}
+
+Each fixture holds an object whose getter (method, property, formatter) writes a marker file. The test stops after the object exists and makes every request the agent path may make: every scope except registers, every child that is not lazy, three levels deep, at most 200 expansions. It also checks that the inspection actually read the object and its field, so a build without debug information cannot pass by showing nothing.
+
+| Adapter | Test (`ide-core/tests/debug_real.rs`, ignored, real-toolchain CI) | Result | Policy |
+|---|---|---|---|
+| lldb-dap 18 (Linux) | `lldb_dap_inspection_never_runs_a_getter_in_rust`, `…_in_cpp` | Getter never ran (local VM and Linux CI) | Admitted, reads only |
+| lldb-dap 22.1.8 (Windows) | Same tests | Windows CI (extended run) | Admitted, reads only, once the run is green |
+| Xcode lldb-dap (macOS) | Same tests | Version unknown | Refused |
+| debugpy 1.8.22 | `debugpy_inspection_is_refused_unless_it_runs_no_getter` | Extended CI run; refused whatever it shows (debugpy and netcoredbg are expected to evaluate properties when expanded) | Refused |
+| netcoredbg 3.1.3 | `netcoredbg_inspection_is_refused_unless_it_runs_no_getter` | Extended CI run; refused whatever it shows (debugpy and netcoredbg are expected to evaluate properties when expanded) | Refused |
+| java-debug, js-debug | None | No version reported | Refused |
+
+Unit test `agent_observe::tests::only_verified_lldb_dap_versions_are_admitted` pins the table: 18.x and 22.x admitted for the four reads; no version, 17, 19, 20.1.8 and 23 refused; every other adapter refused.
+
+### Mandatory tests 1 to 18
+
+| # | Test | Evidence | Status |
+|---|---|---|---|
+| 1 | Decision table | `agent_access::the_charter_rule_decides_layer_by_layer`, `access` | Covered |
+| 2 | Forged and replayed context | `agent_access::forged_replayed_and_lost_contexts_are_refused` | Covered |
+| 3 | DAP allow-list | `ide-debug` `agent::tests`, `agent_observe::every_request_the_agent_path_causes_is_on_the_allow_list` | Covered |
+| 4 | Person isolation | `agent_observe::focus_caret_and_editors_never_move_for_agent_operations`, `the_persons_session_is_read_only_with_a_grant_and_never_controlled`, `agent_debug::the_layer_reaches_only_the_agents_session_and_the_persons_breakpoints_stay_byte_identical`, `agent_cleanup` | Covered |
+| 5 | Cleanup after every end and crash | `agent_cleanup` (completion, expiry, revocation, interruption, adapter crash, program end, forced stop, shutdown) | Covered; [containment](#ag-011-containment) |
+| 6 | Interruption and stale results | `agent_cleanup::interrupt_with_requests_in_flight_delivers_nothing_late`, `agent_observe::an_answer_after_an_interrupt_is_never_delivered_to_the_agent` | Covered |
+| 7 | Injection corpus | Variable values and output events: `agent_observe::injected_text_in_values_and_output_reaches_the_model_only_as_bounded_data`; tool output: `ai_interop` corpus (8 injections). Test names: not applicable until tests run in agent sessions (AG-013) | Covered except test names (AG-013) |
+| 8 | Budgets | `agent_sessions::per_session_budgets_end_or_refuse`, `aggregate_limits_hold_across_sessions`, `agent_observe::output_and_stop_budgets_hold` | Covered |
+| 9 | AI disabled | `agent_access::with_ai_off_agent_calls_create_nothing`, `with_ai_off_*` in `agent_sessions`; [measurements](#ag-011-measurements) | Covered |
+| 10 | Responsiveness | `agent_cleanup::typing_stays_responsive_while_an_agent_adapter_stalls`, `agent_observe::a_flooding_adapter_neither_stalls_typing_nor_grows_without_bound` | Covered |
+| 11 | Breakpoint evaluation refused | `agent_debug::agent_breakpoints_refuse_code_in_the_debuggee_and_the_persons_places`; the person's conditional breakpoints withheld (`agent_withheld_breakpoints`) | Covered |
+| 12 | Alternative paths | `agent_access::every_agent_tool_in_a_session_goes_through_the_charter`, `commands_reach_agents_only_through_their_descriptor_and_ownership` | Covered |
+| 13 | Effective fingerprints | `agent_access::effective_fingerprints_follow_what_would_actually_run`, `a_toolchain_resolving_differently_invalidates_the_entry`, `agent_debug::an_agent_launches_only_a_chartered_unchanged_configuration_held_by_its_session` | Covered |
+| 14 | In-flight effects and takeover | `agent_cleanup` step-before-interrupt and takeover tests, `agent_debug::takeover_*` | Covered |
+| 15 | Aggregate limits, monotonic time | `agent_sessions::aggregate_limits_hold_across_sessions`, `expiry_follows_the_monotonic_clock`, `agent_debug::a_child_session_counts_against_the_one_live_agent_debug_session` | Covered |
+| 16 | Refusal flood, audit failure | `agent_sessions` flood and audit tests | Covered |
+| 17 | Adapter inspection policy | Fake adapter tests plus [real adapters](#ag-011-adapters) | Covered for lldb-dap 18 and 22; others refused |
+| 18 | Policy versus enablement | `agent_access::product_builds_allow_agents_no_operation_class`, `tools/ci/release_features.py` (no product enables `ide-core/testing`) and its test | Covered |
+
+### Measurements {#ag-011-measurements}
+
+Local VM (4 vCPU Xeon 2.3 GHz, Linux), debug test build, fake adapter, 3 runs. Advisory only.
+
+| Measure | Result |
+|---|---|
+| Agent read on the owner thread (`agent_observe`, 300 reads of threads, stack, variables) | median 39 to 48 µs, p95 75 to 108 µs, max 102 to 364 µs |
+| Idle `poll` p95, alternating AI off and on (no agent session) | off 9.0 to 12.6 µs, on 10.9 to 13.2 µs: no measurable difference |
+| Worst keystroke plus poll while the debuggee prints 20,000 lines | 1.1 to 1.7 ms (928 to 2,159 keystrokes during the flood) |
+| Console kept after the flood | at most 2,000 lines, with the dropped count reported to the agent; each read within the per-call budget |
+| Resident memory, before, with a session, after it ended | +0.1 to 1.1 MiB with a session; not returned to the allocator after the end (process-wide figure; reclamation is checked by `agent_cleanup`, not by resident memory) |
+
+The native app's idle memory with AI off was not re-measured here (no room on the VM for a release build). Nothing added since AG-004 runs while AI is off (test 9), and AW-013 measures resource reclamation on the native app.
+
+### Process containment {#ag-011-containment}
+
+| Platform | Normal end and cleanup | Sorite crash |
+|---|---|---|
+| Linux | Process group per adapter and debuggee: `SIGTERM`, then `SIGKILL` (tested) | Nothing ties the group to Sorite's life: an adapter and debuggee can keep running |
+| macOS | Same as Linux | Same as Linux |
+| Windows | Job object with kill-on-close (tested on CI) | The job closes with Sorite. A grandchild started before job assignment can escape until E-02 (ADR 0064) is implemented |
+
+No CPU-time or memory limit is applied to agent process trees on any platform; the charter's budgets (operations, stops, launches, output) bound what the agent can make the program do, not what the program itself uses. For the owner at AG-012: crash orphans on Linux and macOS and the Windows start window are the remaining containment gaps; closing them needs a parent-death signal or a supervisor process (Linux and macOS) and E-02 (Windows), each a separate decision.
+
+### Checks
+
+| Command | Result |
+|---|---|
+| `cargo test -p ide-core --features testing --test debug_real -- --ignored lldb_dap` (debuggee with full debug information) | 7 passed |
+| `cargo test -p ide-core --features testing --test agent_observe` | 12 passed |
+| `cargo test -p ide-core --features testing --lib agent_observe` | Passed |
+| Language crates (`ide-language-api`, Rust, C++, .NET providers, `ide-languages`) | Passed |
+| `cargo clippy -p ide-core -p ide-debug --features ide-core/testing --all-targets -- -D warnings` | Clean |
+
+### Limits
+
+- debugpy, netcoredbg, java-debug, js-debug and Xcode's lldb-dap stay refused for agents: agentic debugging, once accepted, covers Rust and C/C++ with lldb-dap on Linux and Windows only.
+- Running the real fixtures locally needs the debuggee built with debug information; `CARGO_PROFILE_DEV_DEBUG=line-tables-only` hides locals (the fixtures then fail rather than pass).
+- Test names in the injection corpus wait for test runs in agent sessions (AG-013).

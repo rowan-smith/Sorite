@@ -828,3 +828,306 @@ fn lldb_dap_cpp_predictions_match_the_run() {
     f.ide.debug_artifact(build, "calc").unwrap();
     predict_then_run(&mut f, &main, &lines, false, None);
 }
+
+// ---- AG-011: the agent inspection policy against real adapters -----------
+//
+// Each program holds an object whose getter (property, method or
+// formatter) writes a marker file. The test stops after the object exists,
+// then makes every request the agent inspection path may make: every scope
+// (expensive ones too, registers aside), and every child that is not lazy,
+// three levels deep, at most 200 expansions. A getter that ran left the
+// marker. An adapter whose inspection ran program code must not be in the
+// policy table (`agent_observe::adapter_policies`); lldb-dap must never run
+// one.
+
+/// Expand what the agent inspection path may expand; returns the names of
+/// the values read, so a test can show the object was really inspected.
+fn inspect_like_an_agent(ide: &mut Ide) -> Vec<String> {
+    let mut queue: std::collections::VecDeque<(i64, usize)> = ide
+        .debug_session()
+        .unwrap()
+        .scopes()
+        .iter()
+        .filter(|s| !s.registers)
+        .map(|s| (s.reference, 0))
+        .collect();
+    let mut read = 0;
+    let mut names = Vec::new();
+    while let Some((reference, depth)) = queue.pop_front() {
+        if read >= 200 {
+            break;
+        }
+        if ide.debug_session().unwrap().children(reference).is_none() {
+            ide.debug_expand(reference).unwrap();
+        }
+        wait(ide, "children", Duration::from_secs(60), |ide| {
+            !matches!(
+                ide.debug_session().unwrap().children(reference),
+                None | Some(Children::Loading)
+            )
+        });
+        read += 1;
+        if let Some(Children::Loaded { items, .. }) =
+            ide.debug_session().unwrap().children(reference)
+        {
+            for v in items {
+                names.push(v.name.clone());
+                if v.reference > 0 && !v.lazy && depth < 3 {
+                    queue.push_back((v.reference, depth + 1));
+                }
+            }
+        }
+    }
+    names
+}
+
+/// The inspection reached the object and a field of it: the fixture is not
+/// vacuous (a build without debug information shows no locals).
+fn assert_inspected(names: &[String], expected: &[&str]) {
+    for &name in expected {
+        assert!(
+            names.iter().any(|n| n == name),
+            "the inspection never read `{name}` (read: {names:?}); is the program built with debug information?"
+        );
+    }
+}
+
+/// Whether the getter ran, and whether the policy admits the adapter.
+fn getter_and_policy(ide: &Ide, marker: &Path) -> (bool, bool, String) {
+    let focused = ide
+        .debug_sessions()
+        .iter()
+        .find(|s| s.focused)
+        .map(|s| s.id)
+        .unwrap();
+    let (adapter, version) = ide.debug_adapter_of(focused).unwrap();
+    let ran = marker.exists();
+    let admitted = ide_core::agent_observe::verified_adapter(&adapter, version.as_deref()).is_ok();
+    let what = format!("adapterID {adapter}, version {version:?}");
+    eprintln!("AG-011 getter fixture: {what}; getter ran: {ran}; policy admits: {admitted}");
+    (ran, admitted, what)
+}
+
+/// A string literal of `path` for Rust and C++ sources.
+fn literal(path: &Path) -> String {
+    format!("{:?}", path.display().to_string())
+}
+
+fn rust_getter(marker: &Path) -> String {
+    format!(
+        "use std::fmt;
+
+const MARKER: &str = {m};
+
+struct Widget {{
+    size: i32,
+}}
+
+impl Widget {{
+    fn size(&self) -> i32 {{
+        let _ = std::fs::write(MARKER, \"method\");
+        self.size
+    }}
+}}
+
+impl fmt::Display for Widget {{
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {{
+        let _ = std::fs::write(MARKER, \"display\");
+        write!(f, \"{{}}\", self.size)
+    }}
+}}
+
+fn main() {{
+    let w = Widget {{ size: 3 }};
+    let items = vec![1, 2, 3];
+    println!(\"{{}}\", items.len());
+    if items.len() > 9 {{
+        println!(\"{{}} {{}}\", w, w.size());
+    }}
+}}
+",
+        m = literal(marker)
+    )
+}
+
+#[test]
+#[ignore = "requires cargo and lldb-dap"]
+fn lldb_dap_inspection_never_runs_a_getter_in_rust() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = ide_core::workspace::canonicalize(dir.path())
+        .unwrap()
+        .join("getter-ran");
+    let source = rust_getter(&marker);
+    let mut f = fixture(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"getter\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        ("src/main.rs", &source),
+    ]);
+    let build = run_task(&mut f.ide, "build");
+    let main = f.root.join("src/main.rs");
+    f.ide.toggle_breakpoint(&main, 27).unwrap();
+    f.ide.debug_artifact(build, "getter").unwrap();
+    wait(
+        &mut f.ide,
+        "the breakpoint",
+        Duration::from_secs(60),
+        |ide| paused_at(ide, &main, 27),
+    );
+    assert_inspected(&inspect_like_an_agent(&mut f.ide), &["w", "size"]);
+    let (ran, _, what) = getter_and_policy(&f.ide, &marker);
+    assert!(!ran, "{what}: inspection ran program code");
+    f.ide.debug_stop();
+}
+
+const CPP_GETTER: &str = "#include <fstream>
+
+struct Widget {
+    int size;
+    int get() const {
+        std::ofstream(MARKER) << \"method\";
+        return size;
+    }
+};
+
+int main() {
+    Widget w{3};
+    int items[3] = {1, 2, 3};
+    int n = items[0] + items[1];
+    if (n > 9) {
+        return w.get();
+    }
+    return 0;
+}
+";
+
+#[test]
+#[ignore = "requires a C++ compiler, CMake and lldb-dap"]
+fn lldb_dap_inspection_never_runs_a_getter_in_cpp() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = ide_core::workspace::canonicalize(dir.path())
+        .unwrap()
+        .join("getter-ran");
+    let source = format!("#define MARKER {}\n{CPP_GETTER}", literal(&marker));
+    let mut f = fixture(&[
+        (
+            "CMakeLists.txt",
+            "cmake_minimum_required(VERSION 3.21)\nproject(getter CXX)\nadd_executable(getter main.cpp)\n",
+        ),
+        ("main.cpp", &source),
+    ]);
+    run_task(&mut f.ide, "cmake:configure:Debug");
+    let build = run_task(&mut f.ide, "cmake:build:Debug");
+    let main = f.root.join("main.cpp");
+    // `int n = …` (line 14 of the fixture, after the #define line).
+    f.ide.toggle_breakpoint(&main, 15).unwrap();
+    f.ide.debug_artifact(build, "getter").unwrap();
+    wait(
+        &mut f.ide,
+        "the breakpoint",
+        Duration::from_secs(60),
+        |ide| paused_at(ide, &main, 15),
+    );
+    assert_inspected(&inspect_like_an_agent(&mut f.ide), &["w", "size"]);
+    let (ran, _, what) = getter_and_policy(&f.ide, &marker);
+    assert!(!ran, "{what}: inspection ran program code");
+    f.ide.debug_stop();
+}
+
+#[test]
+#[ignore = "requires python3 with debugpy"]
+fn debugpy_inspection_is_refused_unless_it_runs_no_getter() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = ide_core::workspace::canonicalize(dir.path())
+        .unwrap()
+        .join("getter-ran");
+    let source = format!(
+        "MARKER = {:?}
+
+
+class Widget:
+    def __init__(self):
+        self._size = 3
+
+    @property
+    def size(self):
+        open(MARKER, \"w\").write(\"property\")
+        return self._size
+
+
+w = Widget()
+items = [1, 2, 3]
+print(len(items))
+",
+        marker.display().to_string()
+    );
+    let mut f = fixture(&[
+        (
+            "pyproject.toml",
+            "[project]\nname = \"getter\"\nversion = \"1.0\"\n",
+        ),
+        ("main.py", &source),
+    ]);
+    let main = f.root.join("main.py");
+    f.ide.toggle_breakpoint(&main, 16).unwrap();
+    f.ide
+        .debug_program("sorite.python/project#.", &main)
+        .unwrap();
+    wait(
+        &mut f.ide,
+        "the breakpoint",
+        Duration::from_secs(60),
+        |ide| paused_at(ide, &main, 16),
+    );
+    assert_inspected(&inspect_like_an_agent(&mut f.ide), &["w", "_size"]);
+    let (ran, admitted, what) = getter_and_policy(&f.ide, &marker);
+    assert!(
+        !(ran && admitted),
+        "{what}: the policy admits an adapter whose inspection ran a getter"
+    );
+    f.ide.debug_stop();
+}
+
+#[test]
+#[ignore = "requires the .NET SDK, netcoredbg and nuget.org"]
+fn netcoredbg_inspection_is_refused_unless_it_runs_no_getter() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = ide_core::workspace::canonicalize(dir.path())
+        .unwrap()
+        .join("getter-ran");
+    let source = format!(
+        "var w = new Widget();
+var items = new[] {{ 1, 2, 3 }};
+System.Console.WriteLine(items.Length);
+System.Console.WriteLine(items.Length > 9 ? w.Size : 0);
+
+class Widget
+{{
+    public int Size
+    {{
+        get {{ System.IO.File.WriteAllText(@\"{}\", \"property\"); return 3; }}
+    }}
+}}
+",
+        marker.display()
+    );
+    let mut f = fixture(&[("Getter.csproj", CSPROJ), ("Program.cs", &source)]);
+    let build = run_task(&mut f.ide, "build");
+    let program = f.root.join("Program.cs");
+    f.ide.toggle_breakpoint(&program, 3).unwrap();
+    f.ide.debug_artifact(build, "Getter").unwrap();
+    wait(
+        &mut f.ide,
+        "the breakpoint",
+        Duration::from_secs(120),
+        |ide| paused_at(ide, &program, 3),
+    );
+    assert_inspected(&inspect_like_an_agent(&mut f.ide), &["w"]);
+    let (ran, admitted, what) = getter_and_policy(&f.ide, &marker);
+    assert!(
+        !(ran && admitted),
+        "{what}: the policy admits an adapter whose inspection ran a getter"
+    );
+    f.ide.debug_stop();
+}

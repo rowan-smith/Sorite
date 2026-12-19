@@ -32,6 +32,7 @@ use ide_core::languages::provider::{
 };
 use ide_core::run_sessions::RunMode;
 use ide_core::runconfig::{RunConfiguration, RunKind, Scope};
+use ide_core::text::{EditCommand, Movement};
 use ide_core::{Ide, IdeEvent, IdeOptions, ProjectsState};
 use serde_json::{Value, json};
 
@@ -1233,4 +1234,168 @@ fn the_agent_tools_exist_only_while_a_session_is_active_and_answer_through_the_c
     assert_eq!(has(&f.ide), AGENT_TOOLS.len());
     f.ide.set_ai_enabled(false);
     assert_eq!(has(&f.ide), 0);
+}
+
+/// AG-011: a debuggee that floods output while an agent session waits for
+/// its stop. The person keeps typing without waiting on the adapter; the
+/// session keeps only its bounded console; the agent's output reads stay
+/// within the per-call budget however much was printed.
+#[test]
+fn a_flooding_adapter_neither_stalls_typing_nor_grows_without_bound() {
+    const LINES: usize = 20_000;
+    let mut f = fixture();
+    fs::write(
+        &f.program,
+        format!("a = 1\nflood {LINES}\nc = 3\nd = 4\nfn work\nprint(d)\n"),
+    )
+    .unwrap();
+    let notes = f.program.parent().unwrap().join("notes.txt");
+    fs::write(&notes, "notes\n").unwrap();
+    let doc = f.ide.open_file(&notes).unwrap();
+    f.ide.move_caret(doc, Movement::DocumentEnd, false);
+    let budgets = CharterBudgets {
+        output_bytes_per_call: 4 * 1024,
+        ..CharterBudgets::default()
+    };
+    let cx = approve(&mut f.ide, Some(budgets));
+    f.ide.agent_set_breakpoint(&cx, at_line(&f, 3)).unwrap();
+    let id = f.ide.agent_debug_launch(&cx, "script").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut worst = Duration::ZERO;
+    let mut typed = 0;
+    while line_of(&f.ide, id) != Some(3) {
+        assert!(Instant::now() < deadline, "the stop never came");
+        let started = Instant::now();
+        f.ide.edit(doc, EditCommand::Type("k".into()));
+        f.ide.poll(Instant::now());
+        worst = worst.max(started.elapsed());
+        typed += 1;
+        f.ide.wait_for_background(Duration::from_millis(2));
+    }
+    // Advisory figure (AG-011 ledger); the check is only that no keystroke
+    // waited for the flood to end.
+    eprintln!(
+        "AG-011 flood: {LINES} lines, {typed} keystrokes, worst keystroke with poll {worst:?}"
+    );
+    assert!(worst < Duration::from_millis(500), "{worst:?}");
+    let text = f.ide.document(doc).unwrap().text.text().to_string();
+    assert!(text.ends_with(&"k".repeat(typed)));
+    // The console kept is bounded: the oldest lines are dropped, and the
+    // read says how many.
+    let output = |f: &mut Fixture, from: usize| {
+        read(
+            f,
+            &cx,
+            ObserveRequest::Output {
+                session: id,
+                from,
+                count: 10_000,
+            },
+        )
+    };
+    let first = output(&mut f, 0);
+    assert!(first.bytes <= 4 * 1024, "{} bytes", first.bytes);
+    assert!(first.truncated);
+    let dropped = first.value["dropped"].as_u64().unwrap();
+    assert!(dropped as usize >= LINES - 2_000, "{dropped} dropped");
+    let tail = output(&mut f, 1_990);
+    assert!(tail.bytes <= 4 * 1024, "{} bytes", tail.bytes);
+    assert!(!tail.value["items"].as_array().unwrap().is_empty());
+    let past = output(&mut f, 2_000);
+    assert!(
+        past.value["items"].as_array().unwrap().is_empty(),
+        "{past:?}"
+    );
+}
+
+/// p95 owner-thread time of an idle `poll`, over 500 polls.
+fn poll_cost(ide: &mut Ide) -> Duration {
+    let mut times: Vec<Duration> = (0..500)
+        .map(|_| {
+            let started = Instant::now();
+            ide.poll(Instant::now());
+            started.elapsed()
+        })
+        .collect();
+    times.sort();
+    times[times.len() * 95 / 100]
+}
+
+/// Resident memory of this process, where the platform reports it.
+fn resident_kib() -> Option<u64> {
+    let status = fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|l| l.starts_with("VmRSS:"))?;
+    line.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// AG-011 measurement: owner-thread time of agent calls (each returns at
+/// once; answers arrive later), and resident memory with an agent session
+/// active against before it and after it ended. Advisory figures for the
+/// ledger (resident memory is process-wide and allocator-noisy, so it is
+/// printed, not checked; reclamation is checked by agent_cleanup). The only
+/// check is that no call blocks the owner thread for long.
+#[test]
+fn agent_calls_measure_owner_thread_time_and_memory() {
+    let mut f = fixture();
+    // Alternating, same state: AI off, on, off, on.
+    let mut idle_off = Vec::new();
+    let mut idle_on = Vec::new();
+    for _ in 0..2 {
+        f.ide.set_ai_enabled(false);
+        idle_off.push(poll_cost(&mut f.ide));
+        f.ide.set_ai_enabled(true);
+        idle_on.push(poll_cost(&mut f.ide));
+    }
+    let before = resident_kib();
+    let budgets = CharterBudgets {
+        operations: 2_000,
+        ..CharterBudgets::default()
+    };
+    let cx = approve(&mut f.ide, Some(budgets));
+    let id = agent_at_3(&mut f, &cx);
+    let (stop, _) = top_scopes(&mut f, &cx, id);
+    let mut times = Vec::new();
+    for i in 0..300 {
+        let asked = match i % 3 {
+            0 => ObserveRequest::Threads { session: id },
+            1 => ObserveRequest::Stack {
+                session: id,
+                stop,
+                start: 0,
+                count: 10,
+            },
+            _ => ObserveRequest::Variables {
+                session: id,
+                stop,
+                reference: 100,
+                start: 0,
+                count: 10,
+            },
+        };
+        let started = Instant::now();
+        let _ = f.ide.agent_observe(&cx, asked).unwrap();
+        times.push(started.elapsed());
+        f.ide.poll(Instant::now());
+    }
+    let active = resident_kib();
+    times.sort();
+    let median = times[times.len() / 2];
+    let p95 = times[times.len() * 95 / 100];
+    let max = *times.last().unwrap();
+    let session = binding(&cx).session;
+    f.ide.end_agent_session(session);
+    wait(&mut f.ide, "cleanup", |ide| {
+        ide.agent_session(session).is_none_or(|v| {
+            matches!(
+                v.state,
+                ide_core::agent_sessions::AgentSessionState::Closed(_)
+            )
+        })
+    });
+    let after = resident_kib();
+    eprintln!("AG-011 idle poll p95: AI on, no agent session {idle_on:?}; AI off {idle_off:?}");
+    eprintln!(
+        "AG-011 agent call on the owner thread: median {median:?}, p95 {p95:?}, max {max:?} (300 reads); resident KiB before {before:?}, active {active:?}, after {after:?}"
+    );
+    assert!(max < Duration::from_millis(100), "{max:?}");
 }

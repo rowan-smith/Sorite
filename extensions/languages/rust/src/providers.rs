@@ -1192,7 +1192,9 @@ impl LanguageProvider for RustDebug {
                 env: BTreeMap::new(),
             },
             adapter_id: "lldb-dap".into(),
-            adapter_version: None,
+            // As the host's probe read it (`lldb-dap` reports no version
+            // itself); unknown fails the agent inspection policy closed.
+            adapter_version: config.tools.version("lldb-dap").map(str::to_owned),
             arguments,
             request: config.request.clone(),
             cwd,

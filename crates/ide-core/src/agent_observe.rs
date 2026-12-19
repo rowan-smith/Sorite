@@ -74,10 +74,34 @@ pub struct AdapterPolicy {
     pub verified_by: &'static str,
 }
 
-/// Product builds: no real adapter is verified yet (AG-008 ledger). Every
-/// agent debug session and read is refused until one is, by a named test
-/// against the real adapter.
-const PRODUCT_POLICIES: &[AdapterPolicy] = &[];
+/// Product builds: only real adapters a named test showed run no getter
+/// (AG-011 ledger). Every other adapter, version and request is refused.
+/// The version comes from the toolchain probe; an adapter it cannot date
+/// (Xcode's lldb-dap, a bare `lldb-dap` on PATH) is refused.
+const PRODUCT_POLICIES: &[AdapterPolicy] = &[
+    AdapterPolicy {
+        adapter_id: "lldb-dap",
+        versions: Versions::Range {
+            at_least: "18",
+            below: "19",
+        },
+        requests: LLDB_DAP_REQUESTS,
+        verified_by: "debug_real::lldb_dap_inspection_never_runs_a_getter_in_rust and _in_cpp (Linux, LLVM 18)",
+    },
+    AdapterPolicy {
+        adapter_id: "lldb-dap",
+        versions: Versions::Range {
+            at_least: "22",
+            below: "23",
+        },
+        requests: LLDB_DAP_REQUESTS,
+        verified_by: "debug_real::lldb_dap_inspection_never_runs_a_getter_in_rust and _in_cpp (Windows, LLVM 22)",
+    },
+];
+
+/// What the lldb-dap fixtures exercised: reads of threads, frames, scopes
+/// and variables. `evaluate`, `source` and `modules` were not verified.
+const LLDB_DAP_REQUESTS: &[&str] = &["threads", "stackTrace", "scopes", "variables"];
 
 /// Test builds add the test adapter (never shipped; its `adapterID` is
 /// not trusted outside them).
@@ -1234,4 +1258,40 @@ fn variable_reference(s: &ide_debug::Session, reference: i64) -> Reference {
         }
     }
     Reference::Unknown
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// AG-011: the product table admits only the lldb-dap versions the
+    /// real-adapter fixtures verified, for reads only; every other adapter
+    /// and an undated lldb-dap fail closed.
+    #[test]
+    fn only_verified_lldb_dap_versions_are_admitted() {
+        for version in ["18", "18.1.8", "22", "22.1.8"] {
+            let policy = verified_adapter("lldb-dap", Some(version)).unwrap();
+            assert_eq!(policy.requests, LLDB_DAP_REQUESTS);
+            assert!(policy.verified_by.starts_with("debug_real::"));
+            for request in ["evaluate", "setVariable", "source", "loadedSources"] {
+                assert!(!policy.requests.contains(&request), "{request}");
+            }
+        }
+        for version in [None, Some("17"), Some("19"), Some("20.1.8"), Some("23")] {
+            assert!(
+                verified_adapter("lldb-dap", version).is_err(),
+                "{version:?}"
+            );
+        }
+        for adapter in [
+            "debugpy",
+            "coreclr",
+            "netcoredbg",
+            "java",
+            "pwa-node",
+            "gdb",
+        ] {
+            assert!(verified_adapter(adapter, Some("1.0")).is_err(), "{adapter}");
+        }
+    }
 }

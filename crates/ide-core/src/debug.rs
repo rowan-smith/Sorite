@@ -1540,7 +1540,7 @@ impl Ide {
     }
 
     /// The adapter of a kept session: its `adapterID` and version.
-    pub(crate) fn debug_adapter_of(&self, session: u64) -> Option<(String, Option<String>)> {
+    pub fn debug_adapter_of(&self, session: u64) -> Option<(String, Option<String>)> {
         self.debug
             .sessions
             .iter()

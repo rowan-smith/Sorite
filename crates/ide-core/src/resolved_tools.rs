@@ -150,6 +150,9 @@ impl Ide {
                 None => installation.origin.describe(),
             };
             tools.push(&installation.tool, installation.executable.clone(), label);
+            if let Some(v) = &installation.version {
+                tools.set_version(&installation.tool, &installation.executable, v.to_string());
+            }
         }
         let Some(project) = project else {
             return tools;

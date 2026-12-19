@@ -241,7 +241,7 @@ Responses and the resulting `stopped` event are reported as observed evidence wi
 - Values pass the existing outbound redaction and secret detection before any sharing preview, and the run's sharing grant for the `Debugger` sensitivity must cover them.
 - Read-only disassembly uses `debug_disassemble` for agent-owned sessions; instruction stepping is not included.
 
-Execution control (6.4) and inspection (6.5) are implemented in AG-008 for test builds only until AG-012; no real adapter is verified yet, so agent launches with real adapters are refused. Evidence and limits: [AG-008 ledger](../../roadmap/agentic-operation-validation.md#ag-008).
+Execution control (6.4) and inspection (6.5) are implemented in AG-008 for test builds only until AG-012; AG-011 verified lldb-dap 18 and 22 for reads (threads, stack, scopes, variables); every other real adapter and version is refused. Evidence and limits: [AG-008](../../roadmap/agentic-operation-validation.md#ag-008) and [AG-011](../../roadmap/agentic-operation-validation.md#ag-011-adapters).
 
 ### 6.6 Prediction retrieval and comparison
 

@@ -243,6 +243,21 @@ impl Adapter {
                     }
                 }
             }
+            // `flood N`: N output events of 256 bytes, as a program that
+            // prints in a tight loop (AG-011 flooding adapter).
+            if let Some(n) = text
+                .trim()
+                .strip_prefix("flood ")
+                .and_then(|n| n.parse::<u32>().ok())
+            {
+                let chunk = "x".repeat(255);
+                for i in 0..n {
+                    self.event(
+                        "output",
+                        json!({ "category": "stdout", "output": format!("{:08} {}\n", i, &chunk[9..]) }),
+                    );
+                }
+            }
             if let Some(n) = text
                 .trim()
                 .strip_prefix("again ")

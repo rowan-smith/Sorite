@@ -59,6 +59,11 @@ impl LanguageProvider for NativeDebug {
             .all("gdb")
             .iter()
             .find(|t| major(&t.label).is_some_and(|m| m >= GDB_DAP_MAJOR));
+        let adapter_version = match (config.tools.get("lldb-dap"), gdb) {
+            (Some(_), _) => config.tools.version("lldb-dap").map(str::to_owned),
+            (None, Some(t)) => t.version.clone(),
+            (None, None) => None,
+        };
         let adapter = match (config.tools.get("lldb-dap"), gdb) {
             (Some(path), _) => Adapter::Lldb(path.to_path_buf()),
             (None, Some(t)) => Adapter::Gdb(t.path.clone()),
@@ -135,7 +140,7 @@ impl LanguageProvider for NativeDebug {
                 env: BTreeMap::new(),
             },
             adapter_id: adapter_id.into(),
-            adapter_version: None,
+            adapter_version,
             arguments,
             request: config.request.clone(),
             cwd,

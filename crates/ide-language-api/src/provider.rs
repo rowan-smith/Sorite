@@ -55,7 +55,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// ([`ProviderRole::Literals`], [`LanguageProvider::literal_codec`],
 /// [`crate::embedded`], ADR 0096). 3.15 added the debug adapter's version
 /// ([`LaunchPlan::adapter_version`]) for the agent inspection policy (ADR
-/// 0077).
+/// 0077); 3.16 added the probed version of a resolved tool
+/// ([`ResolvedTool::version`], [`ResolvedTools::version`]) so providers
+/// can report it.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -64,7 +66,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 15);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 16);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
@@ -347,6 +349,9 @@ pub struct ResolvedTool {
     pub path: PathBuf,
     /// For people: version and where it came from, e.g. `3.12.1, pyenv`.
     pub label: String,
+    /// The version the host's probe read, when it read one (contract
+    /// 3.16): what a provider reports as [`LaunchPlan::adapter_version`].
+    pub version: Option<String>,
 }
 
 impl ResolvedTools {
@@ -365,19 +370,41 @@ impl ResolvedTools {
             list.push(ResolvedTool {
                 path,
                 label: label.into(),
+                version: None,
             });
         }
+    }
+
+    /// Record the version the host's probe read for `tool` at `path`.
+    pub fn set_version(&mut self, tool: &str, path: &Path, version: impl Into<String>) {
+        if let Some(t) = self
+            .tools
+            .get_mut(tool)
+            .and_then(|list| list.iter_mut().find(|t| t.path == path))
+        {
+            t.version = Some(version.into());
+        }
+    }
+
+    /// The version of the installation to use for `tool`, if known.
+    pub fn version(&self, tool: &str) -> Option<&str> {
+        self.all(tool).first().and_then(|t| t.version.as_deref())
     }
 
     /// Put `path` first for `tool` (the project's resolved choice).
     pub fn prefer(&mut self, tool: &str, path: PathBuf, label: impl Into<String>) {
         let list = self.tools.entry(tool.to_owned()).or_default();
+        let version = list
+            .iter()
+            .find(|t| t.path == path)
+            .and_then(|t| t.version.clone());
         list.retain(|t| t.path != path);
         list.insert(
             0,
             ResolvedTool {
                 path,
                 label: label.into(),
+                version,
             },
         );
         list.truncate(Self::MAX_PER_TOOL);
