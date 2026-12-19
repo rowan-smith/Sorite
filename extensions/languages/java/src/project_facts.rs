@@ -256,7 +256,25 @@ fn project_cache(root: &Path) -> PathBuf {
     for b in root.to_string_lossy().bytes() {
         hash = (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
     }
-    std::env::temp_dir().join(format!("sorite-gradle-cache-{hash:016x}"))
+    long_path(&std::env::temp_dir()).join(format!("sorite-gradle-cache-{hash:016x}"))
+}
+
+/// `path` with links and Windows 8.3 short names resolved (the temporary
+/// folder is `C:\Users\RUNNER~1\…` on some machines). Under the short
+/// name, Gradle on a Windows CI runner failed to delete its own lock file
+/// in the project cache. A verbatim `\\?\C:\` prefix is dropped
+/// again, since Java tools do not all accept it.
+fn long_path(path: &Path) -> PathBuf {
+    let Ok(resolved) = std::fs::canonicalize(path) else {
+        return path.to_path_buf();
+    };
+    let text = resolved.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\")
+        && rest.as_bytes().get(1) == Some(&b':')
+    {
+        return PathBuf::from(rest);
+    }
+    resolved
 }
 
 fn init_script() -> Option<PathBuf> {
@@ -360,6 +378,11 @@ pub(crate) fn read_evaluation(
     project: &ProjectDescriptor,
     outputs: &[EvaluationOutput],
 ) -> Result<EvaluatedModel, String> {
+    if matches!(BuildKind::of(&project.root), BuildKind::Gradle) {
+        // Gradle's project cache is not kept: nothing accumulates in the
+        // temporary folder, and the next evaluation starts clean.
+        let _ = std::fs::remove_dir_all(project_cache(&project.root));
+    }
     let output = outputs.first().ok_or("the evaluation ran nothing")?;
     if !output.success {
         return Err(format!(
