@@ -1862,6 +1862,14 @@ impl Session {
         self.connection.set_holder(holder);
     }
 
+    /// Takeover: the session and its adapter's process tree become the
+    /// person's. Returns the limits that remain on the tree, or why its
+    /// hand-over failed (the tree was stopped).
+    pub fn hand_over_to_person(&mut self) -> Result<Vec<String>, String> {
+        self.holder = ide_process::Holder::Person;
+        self.connection.hand_over_to_person()
+    }
+
     pub fn connect(&mut self, port: Result<crate::connection::Endpoint, String>) {
         if !self.waiting_for_port {
             return;

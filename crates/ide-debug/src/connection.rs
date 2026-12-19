@@ -415,6 +415,20 @@ impl Connection {
         }
     }
 
+    /// Hand the adapter's process tree to the person (takeover): the limits
+    /// that remain on it, or why the hand-over failed (the tree was then
+    /// stopped: containment failure).
+    pub fn hand_over_to_person(&self) -> Result<Vec<String>, String> {
+        match &self.process {
+            Some(process) if process.is_contained() => process.hand_over_to_person(),
+            Some(process) => {
+                process.set_holder(ide_process::Holder::Person);
+                Ok(Vec::new())
+            }
+            None => Ok(Vec::new()),
+        }
+    }
+
     pub fn terminate(&self, grace: Duration) {
         self.close_socket();
         if let Some(process) = &self.process {

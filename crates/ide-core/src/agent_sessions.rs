@@ -2008,16 +2008,20 @@ impl Ide {
             let line = match &resource {
                 OwnedResource::DebugSession(d) => {
                     let moved = self.debug_transfer_to_person(*d, holder);
-                    let line = if moved.is_empty() {
-                        format!("debug session {d}: had already ended")
-                    } else {
-                        format!("debug session {d}: handed to you")
-                    };
-                    handed.extend(moved);
+                    if moved.is_empty() {
+                        lines.push(format!("debug session {d}: had already ended"));
+                    }
+                    for (session, result) in moved {
+                        lines.push(handed_line(session, &result));
+                        if result.is_ok() {
+                            handed.push(session);
+                        }
+                    }
                     if let Some(a) = self.agent_sessions.as_mut() {
                         a.release(id, Acquire::DebugSession);
+                        a.disown(id, &resource);
                     }
-                    line
+                    continue;
                 }
                 OwnedResource::Breakpoint(b) => {
                     if let Some(a) = self.agent_sessions.as_mut() {
@@ -2042,9 +2046,11 @@ impl Ide {
         // Sessions the agent holds that its ledger does not name (children
         // an adapter started): the person gets those too.
         for d in self.debug_live_held(holder) {
-            for moved in self.debug_transfer_to_person(d, holder) {
-                lines.push(format!("debug session {moved}: handed to you"));
-                handed.push(moved);
+            for (session, result) in self.debug_transfer_to_person(d, holder) {
+                lines.push(handed_line(session, &result));
+                if result.is_ok() {
+                    handed.push(session);
+                }
             }
         }
         // Its run sessions follow its debug sessions in the same step, so
@@ -2659,9 +2665,37 @@ fn prune_audit(dir: &Path, now: SystemTime) {
     }
 }
 
+/// The takeover report line for a debug session handed to the person:
+/// the limits that remain on its adapter's process tree, or the
+/// containment failure that stopped it (ADR 0102 section 7).
+fn handed_line(session: u64, result: &Result<Vec<String>, String>) -> String {
+    match result {
+        Ok(remaining) if remaining.is_empty() => format!("debug session {session}: handed to you"),
+        Ok(remaining) => format!(
+            "debug session {session}: handed to you; limits that remain on its processes: {}",
+            remaining.join("; ")
+        ),
+        Err(why) => format!(
+            "debug session {session}: containment failure: its processes could not be handed to you safely ({why}) and were stopped"
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn takeover_lines_name_remaining_limits_and_containment_failures() {
+        assert_eq!(
+            handed_line(3, &Ok(Vec::new())),
+            "debug session 3: handed to you"
+        );
+        let kept = handed_line(3, &Ok(vec!["core dumps: still off".into()]));
+        assert!(kept.ends_with("limits that remain on its processes: core dumps: still off"));
+        let failed = handed_line(3, &Err("no acknowledgement".into()));
+        assert!(failed.contains("containment failure") && failed.contains("were stopped"));
+    }
 
     #[test]
     fn the_lifecycle_table() {

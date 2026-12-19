@@ -649,6 +649,14 @@ fn takeover_keeps_the_agents_breakpoints_labelled_in_the_handed_sessions_and_nev
         [(session, 1), (session, 2)]
     );
     let report = f.ide.agent_session(session).unwrap().cleanup_report;
+    // The adapter's tree was handed over through its supervisor (ADR
+    // 0102), with whatever limits remain named.
+    assert!(
+        report
+            .iter()
+            .any(|l| l.starts_with(&format!("debug session {agent}: handed to you"))),
+        "{report:?}"
+    );
     assert!(
         report.iter().any(|l| l.contains("breakpoint 1 at")
             && l.contains(&format!("labelled from agent session {}", session.0))),

@@ -1697,7 +1697,13 @@ impl Ide {
     /// Hand session `id` and its child sessions, with their adapter
     /// process trees, from `from` to the person (takeover). Returns the
     /// sessions handed over; a session `from` does not hold is untouched.
-    pub(crate) fn debug_transfer_to_person(&mut self, id: u64, from: Holder) -> Vec<u64> {
+    /// Each session moved comes with its adapter tree's hand-over result:
+    /// the limits that remain, or why it failed (that tree was stopped).
+    pub(crate) fn debug_transfer_to_person(
+        &mut self,
+        id: u64,
+        from: Holder,
+    ) -> Vec<(u64, Result<Vec<String>, String>)> {
         let mut moved = Vec::new();
         let mut queue = vec![id];
         while let Some(next) = queue.pop() {
@@ -1708,8 +1714,8 @@ impl Ide {
                 continue;
             }
             active.holder = Holder::Person;
-            active.session.set_holder(Holder::Person);
-            moved.push(next);
+            let result = active.session.hand_over_to_person();
+            moved.push((next, result));
             queue.extend(
                 self.debug
                     .sessions
