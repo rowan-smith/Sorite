@@ -1183,3 +1183,128 @@ fn symbol_search_answers_from_syntax_then_csharp_ls_replaces_it() {
     assert_eq!(rows.len(), 1, "one row: {rows:?}");
     assert_eq!(rows[0].confidence, Confidence::Derived);
 }
+
+/// P4-008: MSBuild evaluation of a multi-targeted solution with a
+/// condition, central package management and `Directory.Build.props`.
+/// Each target framework gets its own references and packages; nothing
+/// runs while the folder is restricted, and evaluation writes nothing.
+#[test]
+#[ignore = "requires the .NET SDK on PATH"]
+fn msbuild_evaluates_each_target_framework_only_when_trusted() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = ide_core::workspace::canonicalize(dir.path())
+        .unwrap()
+        .join("multi");
+    let write = |rel: &str, text: &str| {
+        let path = root.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "Directory.Build.props",
+        "<Project><PropertyGroup><DefineConstants>$(DefineConstants);FROM_PROPS</DefineConstants></PropertyGroup></Project>",
+    );
+    write(
+        "Directory.Packages.props",
+        r#"<Project>
+  <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageVersion Include="System.Memory" Version="4.5.5" />
+  </ItemGroup>
+</Project>"#,
+    );
+    write(
+        "src/Lib/Lib.csproj",
+        r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFrameworks>net8.0;net10.0</TargetFrameworks></PropertyGroup>
+  <ItemGroup><PackageReference Include="Newtonsoft.Json" /></ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <ProjectReference Include="..\Legacy\Legacy.csproj" />
+    <PackageReference Include="System.Memory" />
+  </ItemGroup>
+</Project>"#,
+    );
+    write(
+        "src/Legacy/Legacy.csproj",
+        r#"<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>"#,
+    );
+    write(
+        "Multi.slnx",
+        r#"<Solution><Project Path="src/Lib/Lib.csproj" /><Project Path="src/Legacy/Legacy.csproj" /></Solution>"#,
+    );
+    let config = dir.path().join("config");
+    let id = "sorite.csharp/project#.";
+    let open = |trusted: bool| {
+        let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(&config)));
+        ide.open_workspace(&root).unwrap();
+        if trusted {
+            ide.set_workspace_trust(true).unwrap();
+        }
+        discover(&mut ide);
+        ide
+    };
+
+    let mut restricted = open(false);
+    let model = restricted.project_model();
+    assert_eq!(
+        model.project(id).unwrap().origin(),
+        &ide_core::languages::project_model::FactOrigin::Partial
+    );
+    assert!(restricted.evaluate_project(id).is_err());
+    drop(restricted);
+
+    let mut ide = open(true);
+    ide.evaluate_project(id).unwrap();
+    wait(
+        &mut ide,
+        "the evaluation",
+        Duration::from_secs(180),
+        |ide| {
+            !matches!(
+                ide.project_evaluation(id),
+                ide_core::project_model::EvaluationStatus::Running { .. }
+            )
+        },
+    );
+    assert!(
+        matches!(
+            ide.project_evaluation(id),
+            ide_core::project_model::EvaluationStatus::Ready { .. }
+        ),
+        "{:?}",
+        ide.project_evaluation(id)
+    );
+    let model = ide.project_model();
+    let facts = model.project(id).unwrap().facts();
+    assert!(facts.unresolved.is_empty(), "{:?}", facts.unresolved);
+    let variant = |name: &str| {
+        facts
+            .variants
+            .iter()
+            .find(|v| v.name == name)
+            .unwrap_or_else(|| panic!("{name} in {:?}", facts.variants))
+    };
+    let lib8 = variant("Lib net8.0");
+    let lib10 = variant("Lib net10.0");
+    assert_eq!(lib8.references, [root.join("src/Legacy/Legacy.csproj")]);
+    assert!(lib10.references.is_empty());
+    assert_eq!(
+        lib8.packages,
+        ["Newtonsoft.Json@13.0.3", "System.Memory@4.5.5"]
+    );
+    assert_eq!(lib10.packages, ["Newtonsoft.Json@13.0.3"]);
+    assert!(lib8.defines.iter().any(|d| d == "FROM_PROPS"));
+    assert_eq!(facts.meta("dotnet.central-packages"), Some("true"));
+    // Evaluation only: no restore or build output appeared.
+    for project in ["src/Lib", "src/Legacy"] {
+        assert!(
+            !root.join(project).join("obj").exists(),
+            "{project}/obj written"
+        );
+        assert!(
+            !root.join(project).join("bin").exists(),
+            "{project}/bin written"
+        );
+    }
+}

@@ -37,22 +37,23 @@
     },
     "targets-runtimes": {
       "status": "partial",
-      "summary": "Declared target frameworks get a task each; conditional frameworks are resolved by the explicit MSBuild evaluation task; no project model per framework.",
+      "summary": "One variant per target framework; evaluation gives each its own references, packages and defines. Runtime identifiers are not modelled.",
       "evidence": [
-        "test:extensions/languages/dotnet/src/providers/tests.rs::several_frameworks_get_a_task_each",
-        "test:crates/ide-core/tests/dotnet_real.rs::evaluation_resolves_conditions_and_testing_platform_tests_report_results"
+        "test:crates/ide-core/tests/dotnet_real.rs::msbuild_evaluates_each_target_framework_only_when_trusted",
+        "test:extensions/languages/dotnet/src/providers/tests.rs::several_frameworks_get_a_task_each"
       ]
     },
     "project-build": {
       "status": "partial",
-      "summary": "Static .sln and .slnx reading; conditional and computed properties stay unresolved until the person runs the trusted, versioned MSBuild evaluation task.",
+      "summary": ".sln, .slnx and .slnf read statically (conditions listed as unresolved); MSBuild evaluation through the project's SDK on request in trusted folders.",
       "evidence": [
+        "test:crates/ide-core/tests/dotnet_real.rs::msbuild_evaluates_each_target_framework_only_when_trusted",
+        "test:extensions/languages/dotnet/src/project_facts_tests.rs::each_framework_has_its_own_references_and_packages",
+        "test:extensions/languages/dotnet/src/project_facts_tests.rs::several_solutions_and_a_filter_share_one_folder_statically",
         "test:crates/ide-core/tests/dotnet_real.rs::solutions_are_discovered_statically_in_both_formats",
-        "test:extensions/languages/dotnet/src/providers/tests.rs::unresolvable_facts_are_reported",
-        "test:crates/ide-core/tests/dotnet_real.rs::evaluation_resolves_conditions_and_testing_platform_tests_report_results",
-        "test:extensions/languages/dotnet/src/providers/tests.rs::an_evaluation_newer_than_the_project_resolves_conditions",
-        "doc:docs/docs/roadmap/phase-3-validation.md#017--rust-net-and-python-integration-improvements"
-      ]
+        "doc:docs/docs/roadmap/phase-4-validation.md#p4-008"
+      ],
+      "detail": "Evaluation asks for properties and items only (-getProperty, -getItem): no target runs, nothing is restored or written. F# and VB projects are not modelled. Real-SDK evidence so far from the Linux x86_64 development VM (SDK 10.0.405)."
     },
     "semantic": {
       "status": "verified",

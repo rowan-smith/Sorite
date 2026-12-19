@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 325 working, 0 partial, 0 missing.
+Totals: 326 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -112,6 +112,7 @@ Totals: 325 working, 0 partial, 0 missing.
 | Save All | `file.saveAll` | palette, application menu, key | palette, main menu, key | working | Application menu (toolbar) | UI-005 |
 | Save As… | `file.saveAs` | palette, application menu, key | palette, main menu, key | working | Application menu (toolbar) | UI-005 |
 | Clone Repository… | `project.clone` | palette, Welcome page | palette, main menu | working | Welcome page; VCS clone dialog | Phase 3 035 / NF-027 |
+| Evaluate Project Model | `project.evaluateModel` | palette, main menu; confirmation shows the provider's consent text | palette, main menu | working | Focused project view (U7): project row shows evaluating, evaluated or out of date | P4-008 |
 | New Project… | `project.new` | palette, Welcome page, Project toolbar | palette, main menu | working | Welcome page; Project toolbar; New Project dialog | Phase 3 035 / NF-027 |
 | Open Recent… | `project.openRecent` | palette, Welcome page, Project toolbar | palette, main menu | working | Welcome page recent list; Project toolbar | Phase 3 035 / NF-027 |
 | Clear Recent Projects | `recent.clear` | palette, recent project menu | palette, main menu, recent project menu | working | Welcome page; run by the core | Phase 3 035 / NF-027 |

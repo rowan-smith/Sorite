@@ -11,24 +11,28 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
 use ide_core::contracts::wire::Invalidation;
 use ide_core::languages::LanguageId;
 use ide_core::languages::project_model::{
-    FactOrigin, GroupKind, ProjectFacts, ProjectGroup, ReferenceKind, SourceSet, SourceSetKind,
+    EvaluatedModel, Evaluation, EvaluationOutput, EvaluationStep, FactOrigin, GroupKind,
+    ProjectFacts, ProjectGroup, ReferenceKind, SourceSet, SourceSetKind,
 };
 use ide_core::languages::provider::{
-    CancelToken, LanguageProvider, ProjectDescriptor, ProviderError, ProviderId, ProviderRole,
-    RootMarker, WorkspaceSnapshot,
+    CancelToken, Invocation, LanguageProvider, ProjectDescriptor, ProviderError, ProviderId,
+    ProviderRole, RootMarker, WorkspaceSnapshot,
 };
-use ide_core::project_model::{EdgeKind, Freshness, SettingLayer};
+use ide_core::project_model::{EdgeKind, EvaluationStatus, Freshness, SettingLayer};
 use ide_core::{Ide, IdeOptions, ProjectsState};
 
 #[derive(Debug)]
 struct Model {
     id: ProviderId,
+    /// Evaluation steps asked for (the sentinel: zero while restricted).
+    steps: Arc<AtomicUsize>,
 }
 
 impl LanguageProvider for Model {
@@ -40,6 +44,59 @@ impl LanguageProvider for Model {
     }
     fn manifest_files(&self) -> &[RootMarker] {
         &[RootMarker::Suffix(".mproj")]
+    }
+    fn evaluation_consent(&self, project: &ProjectDescriptor) -> Option<String> {
+        Some(format!(
+            "runs the test program in {}",
+            project.root.display()
+        ))
+    }
+    /// One step: this test program listing its tests (absolute, on every
+    /// platform, and harmless).
+    fn evaluation_step(
+        &self,
+        project: &ProjectDescriptor,
+        done: &[EvaluationOutput],
+    ) -> Result<Option<EvaluationStep>, ProviderError> {
+        self.steps.fetch_add(1, Ordering::SeqCst);
+        if !done.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(EvaluationStep {
+            invocation: Invocation {
+                program: std::env::current_exe().unwrap(),
+                args: vec!["--list".into()],
+                cwd: project.root.clone(),
+                env: Default::default(),
+            },
+            label: "list".into(),
+        }))
+    }
+    fn read_evaluation(
+        &self,
+        project: &ProjectDescriptor,
+        outputs: &[EvaluationOutput],
+    ) -> Result<EvaluatedModel, ProviderError> {
+        let mut facts = project.model.clone();
+        facts.origin = FactOrigin::Evaluated(Evaluation {
+            tool: "test".into(),
+            version: None,
+            command: "test --list".into(),
+        });
+        let listed = outputs[0].success && outputs[0].stdout.contains("evaluated_models");
+        facts
+            .metadata
+            .push(("test.listed".into(), listed.to_string()));
+        let manifest = std::fs::read_dir(&project.root)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|x| x == "mproj"))
+            .unwrap();
+        Ok(EvaluatedModel {
+            facts,
+            inputs: vec![manifest, PathBuf::from("relative/is/dropped")],
+        })
     }
     fn discover_projects(
         &self,
@@ -111,6 +168,7 @@ struct Fixture {
     _dir: tempfile::TempDir,
     root: PathBuf,
     ide: Ide,
+    steps: Arc<AtomicUsize>,
 }
 
 impl Fixture {
@@ -171,8 +229,10 @@ fn fixture() -> Fixture {
     options.watch.poll_interval = Duration::from_millis(50);
     options.watch.debounce = Duration::from_millis(10);
     options.extra_extensions = vec![MANIFEST.to_owned()];
+    let steps = Arc::new(AtomicUsize::new(0));
     options.providers = vec![Arc::new(Model {
         id: ProviderId::parse("test.mlang/p").unwrap(),
+        steps: Arc::clone(&steps),
     }) as Arc<dyn LanguageProvider>];
     let mut ide = Ide::new(options);
     ide.open_workspace(&root).unwrap();
@@ -184,6 +244,7 @@ fn fixture() -> Fixture {
         _dir: dir,
         root,
         ide,
+        steps,
     }
 }
 
@@ -373,4 +434,93 @@ fn removing_the_folder_clears_the_model() {
     assert!(model.projects.is_empty());
     assert_eq!(model.freshness, Freshness::Unavailable);
     assert!(model.generation > before);
+}
+
+#[test]
+fn evaluated_models_need_permission_and_go_stale_when_an_input_changes() {
+    let mut f = fixture();
+    assert!(f.ide.project_evaluation_consent(APP).is_some());
+    // Restricted: refused, and the provider was never asked for a step.
+    let refused = f.ide.evaluate_project(APP).unwrap_err();
+    assert!(refused.contains("trust"), "{refused}");
+    assert_eq!(
+        f.steps.load(Ordering::SeqCst),
+        0,
+        "sentinel: nothing evaluated"
+    );
+    assert_eq!(f.ide.project_evaluation(APP), EvaluationStatus::None);
+    assert_eq!(
+        f.ide.project_model().project(APP).unwrap().origin(),
+        &FactOrigin::Static
+    );
+
+    f.ide.set_workspace_trust(true).unwrap();
+    let before = f.ide.project_model().generation;
+    f.ide.evaluate_project(APP).unwrap();
+    assert!(matches!(
+        f.ide.project_evaluation(APP),
+        EvaluationStatus::Running { .. }
+    ));
+    wait(&mut f.ide, "the evaluation", |ide| {
+        !matches!(
+            ide.project_evaluation(APP),
+            EvaluationStatus::Running { .. }
+        )
+    });
+    assert_eq!(
+        f.ide.project_evaluation(APP),
+        EvaluationStatus::Ready {
+            command: "test --list".into()
+        }
+    );
+    let model = f.ide.project_model();
+    assert!(model.generation > before);
+    let app = model.project(APP).unwrap();
+    assert!(app.origin().is_evaluated());
+    assert_eq!(app.facts().meta("test.listed"), Some("true"));
+    // Other projects keep their static facts.
+    assert_eq!(model.project(LIB).unwrap().origin(), &FactOrigin::Static);
+
+    // Editing a file the evaluation read: static facts again, with a note.
+    let app_dir = f.root.join("app");
+    wait(&mut f.ide, "the project folders to be watched", |ide| {
+        ide.watch_subscriptions().1.contains(&app_dir)
+    });
+    f.ide.poll(Instant::now());
+    f.write(
+        "app/app.mproj",
+        r#"{"main": ["src"], "references": ["../lib"], "group": "All.group"}"#,
+    );
+    wait(&mut f.ide, "the evaluation to go stale", |ide| {
+        matches!(ide.project_evaluation(APP), EvaluationStatus::Stale { .. })
+    });
+    let _ = f.ide.request_projects();
+    wait(&mut f.ide, "the new model", |ide| {
+        ide.project_model().freshness == Freshness::Ready
+    });
+    let model = f.ide.project_model();
+    let app = model.project(APP).unwrap();
+    assert!(!app.origin().is_evaluated());
+    assert!(
+        app.facts().unresolved[0].contains("evaluate again"),
+        "{:?}",
+        app.facts().unresolved
+    );
+
+    // Forgetting it drops the note; trust taken away refuses again.
+    f.ide.forget_project_evaluation(APP);
+    assert_eq!(f.ide.project_evaluation(APP), EvaluationStatus::None);
+    assert!(
+        f.ide
+            .project_model()
+            .project(APP)
+            .unwrap()
+            .facts()
+            .unresolved
+            .is_empty()
+    );
+    f.ide.set_workspace_trust(false).unwrap();
+    let steps = f.steps.load(Ordering::SeqCst);
+    assert!(f.ide.evaluate_project(APP).is_err());
+    assert_eq!(f.steps.load(Ordering::SeqCst), steps);
 }

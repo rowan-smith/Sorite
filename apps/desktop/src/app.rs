@@ -150,6 +150,12 @@ enum Dialog {
     /// Invalidate Caches: delete the workspace's index store after the
     /// person agrees (P4-003).
     ConfirmInvalidateCaches,
+    /// Evaluate Project Model: the provider's consent text, then the run
+    /// (P4-008).
+    ConfirmEvaluateProject {
+        project: String,
+        consent: String,
+    },
     Recovery,
     Review(Box<Review>),
     /// New name for the symbol the language server prepared.
@@ -1367,6 +1373,27 @@ impl SoriteApp {
                 })
             }
             "app.invalidateCaches" => self.dialog = Some(Dialog::ConfirmInvalidateCaches),
+            ids::PROJECT_EVALUATE_MODEL => {
+                let path = self
+                    .active()
+                    .and_then(|d| self.ide.document(d))
+                    .map(|d| d.path.clone());
+                let found = self
+                    .ide
+                    .project_to_evaluate(path.as_deref())
+                    .and_then(|project| {
+                        let consent = self.ide.project_evaluation_consent(&project)?;
+                        Some((project, consent))
+                    });
+                match found {
+                    Some((project, consent)) => {
+                        self.dialog = Some(Dialog::ConfirmEvaluateProject { project, consent })
+                    }
+                    None => self.notify(Notice::Info(
+                        "Evaluate Project Model: no project here can be evaluated".into(),
+                    )),
+                }
+            }
             "app.exit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             "app.restart" => {
                 self.restart = true;
@@ -3765,6 +3792,31 @@ impl SoriteApp {
                     }
                 } else if keep_open && !escape {
                     next = Some(Dialog::ConfirmInvalidateCaches);
+                }
+            }
+            Dialog::ConfirmEvaluateProject { project, consent } => {
+                let mut run = false;
+                modal.show(ctx, |ui| {
+                    ui.heading("Evaluate project model?");
+                    ui.label(&consent);
+                    ui.horizontal(|ui| {
+                        // Cancel first: the default (focused) choice.
+                        let cancel = crate::components::safe_button(ui, "Cancel");
+                        if ui.memory(|m| m.focused().is_none()) {
+                            cancel.request_focus();
+                        }
+                        if cancel.clicked() {
+                            keep_open = false;
+                        }
+                        run = ui.button("Evaluate").clicked();
+                    });
+                });
+                if run {
+                    if let Err(err) = self.ide.evaluate_project(&project) {
+                        self.notify(Notice::Warning(format!("Evaluate Project Model: {err}")));
+                    }
+                } else if keep_open && !escape {
+                    next = Some(Dialog::ConfirmEvaluateProject { project, consent });
                 }
             }
             Dialog::Recovery => {

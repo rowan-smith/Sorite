@@ -43,21 +43,23 @@
     },
     "targets-runtimes": {
       "status": "partial",
-      "summary": "Host target only; features (declared and optional dependencies) are modelled with all/none/per-feature checks; cross-compilation targets are not.",
+      "summary": "Host target only; each feature is a project variant with its cfg values after evaluation; cross-compilation targets are not modelled.",
       "evidence": [
-        "test:crates/ide-core/tests/rust_real.rs::features_examples_and_package_facts_from_the_manifest"
+        "test:crates/ide-core/tests/rust_real.rs::features_examples_and_package_facts_from_the_manifest",
+        "test:extensions/languages/rust/src/project_facts.rs::reads_metadata"
       ]
     },
     "project-build": {
-      "status": "partial",
-      "summary": "Static Cargo discovery of members, targets, features, editions and build scripts; examples run; cargo metadata deliberately not run.",
+      "status": "implemented",
+      "summary": "Static Cargo model (workspace group, source sets, path references, target/ excluded, marked partial); cargo metadata evaluation on request in trusted folders.",
       "evidence": [
+        "test:crates/ide-core/tests/rust_real.rs::cargo_metadata_evaluates_the_project_model_only_when_trusted",
+        "test:extensions/languages/rust/src/project_facts.rs::reads_metadata",
         "test:crates/ide-core/tests/rust_real.rs::cargo_workspace_is_discovered_statically_with_its_targets",
         "test:extensions/languages/rust/src/providers.rs::members_group_packages_and_targets_follow_cargo_conventions",
-        "test:crates/ide-core/tests/rust_real.rs::features_examples_and_package_facts_from_the_manifest",
-        "doc:docs/docs/roadmap/phase-3-validation.md#017--rust-net-and-python-integration-improvements"
+        "doc:docs/docs/roadmap/phase-4-validation.md#p4-008"
       ],
-      "detail": "cargo metadata would run Cargo at discovery; rust-analyzer runs it in trusted folders for dependency navigation. See the 017 ledger section."
+      "detail": "Evaluation runs `cargo metadata --format-version 1 --no-deps --offline` and `rustc --print cfg`: nothing is built and no build script runs. Real-tool evidence so far from the Linux x86_64 development VM; the real-toolchains CI job runs it at the P4-010 checkpoint."
     },
     "semantic": {
       "status": "verified",

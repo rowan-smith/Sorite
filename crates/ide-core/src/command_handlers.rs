@@ -209,6 +209,16 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
     (ids::DEPENDENCIES_RESOLVE, "dependencies", |ide, _| {
         each_dependency_project(ide, |ide, project| ide.resolve_dependencies(project))
     }),
+    (ids::PROJECT_EVALUATE_MODEL, "project_model", |ide, c| {
+        let path = c
+            .active
+            .and_then(|d| ide.document(d))
+            .map(|d| d.path.clone());
+        let project = ide
+            .project_to_evaluate(path.as_deref())
+            .ok_or("no project here can be evaluated: its provider has static facts only")?;
+        ide.evaluate_project(&project)
+    }),
     (ids::DEPENDENCIES_CANCEL, "dependencies", |ide, _| {
         let running: Vec<String> = ide
             .dependency_projects()

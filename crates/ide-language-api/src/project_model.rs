@@ -24,6 +24,9 @@ pub const MAX_REFERENCES: usize = 256;
 pub const MAX_CONFIGURATIONS: usize = 32;
 /// Metadata entries kept per project.
 pub const MAX_METADATA: usize = 32;
+/// Variants kept per project (a solution of 64 projects with four
+/// target frameworks each).
+pub const MAX_VARIANTS: usize = 256;
 /// Longest metadata key or value, in bytes.
 pub const MAX_METADATA_TEXT: usize = 256;
 
@@ -169,6 +172,9 @@ pub struct Evaluation {
 pub struct Variant {
     /// `net8.0`, a Cargo feature set, a CMake configuration.
     pub name: String,
+    /// The target it belongs to, when the project builds several (a
+    /// solution folder's project files).
+    pub target: Option<String>,
     /// Project references of this variant only (absolute paths).
     pub references: Vec<PathBuf>,
     /// Package dependencies of this variant, as `name` or `name@version`.
@@ -242,12 +248,12 @@ impl ProjectFacts {
             "configurations",
         );
         clamp(self.metadata.len(), MAX_METADATA, "metadata entries");
-        clamp(self.variants.len(), MAX_CONFIGURATIONS, "variants");
+        clamp(self.variants.len(), MAX_VARIANTS, "variants");
         self.source_sets.truncate(MAX_SOURCE_SETS);
         self.exclusions.truncate(MAX_EXCLUSIONS);
         self.references.truncate(MAX_REFERENCES);
         self.configurations.truncate(MAX_CONFIGURATIONS);
-        self.variants.truncate(MAX_CONFIGURATIONS);
+        self.variants.truncate(MAX_VARIANTS);
         for v in &mut self.variants {
             v.references.retain(|p| p.is_absolute());
             for p in &mut v.references {
@@ -256,6 +262,7 @@ impl ProjectFacts {
             v.references.truncate(MAX_REFERENCES);
             v.packages.truncate(MAX_REFERENCES);
             v.defines.truncate(MAX_REFERENCES);
+            truncate_text(&mut v.name);
         }
         self.metadata.truncate(MAX_METADATA);
         for (k, v) in &mut self.metadata {
@@ -324,6 +331,49 @@ pub fn normalize(path: &Path) -> PathBuf {
         }
     }
     out
+}
+
+// ---- evaluated models ------------------------------------------------------------
+
+/// Version of the evaluation exchange between the host and a provider
+/// ([`crate::provider::LanguageProvider::evaluation_step`]).
+pub const EVALUATION_VERSION: u32 = 1;
+/// Steps one evaluation may take; more is a provider error.
+pub const MAX_EVALUATION_STEPS: usize = 64;
+/// Output kept per step, in bytes.
+pub const MAX_EVALUATION_OUTPUT: usize = 16 * 1024 * 1024;
+/// Input files an evaluated model may name for its freshness check.
+pub const MAX_EVALUATION_INPUTS: usize = 256;
+
+/// One supervised command of an evaluation: run in a trusted folder,
+/// without input, with a time limit; standard output is captured.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvaluationStep {
+    pub invocation: crate::provider::Invocation,
+    /// What it does, for progress and errors (`cargo metadata`).
+    pub label: String,
+}
+
+/// What one step printed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvaluationOutput {
+    pub label: String,
+    pub success: bool,
+    /// How it ended (`exit status 0`).
+    pub status: String,
+    pub stdout: String,
+    pub stderr_tail: Vec<String>,
+}
+
+/// A provider's evaluated model of one project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvaluatedModel {
+    /// The facts, with [`FactOrigin::Evaluated`].
+    pub facts: ProjectFacts,
+    /// Files the evaluation read (manifests, imports, property files),
+    /// absolute. The host stamps them: when one changes, the model is
+    /// stale until evaluated again.
+    pub inputs: Vec<PathBuf>,
 }
 
 fn truncate_text(text: &mut String) {

@@ -683,3 +683,98 @@ fn symbol_search_answers_from_syntax_then_rust_analyzer_replaces_it() {
     assert_eq!(in_lib[0].confidence, Confidence::Derived);
     assert_eq!(in_lib[0].server, "rust-analyzer");
 }
+
+/// P4-008: the static model is partial; `cargo metadata` under the
+/// execution permission gives the evaluated one (features, build scripts,
+/// proc-macro crates, path references), and nothing runs while restricted.
+#[test]
+#[ignore = "requires cargo on PATH"]
+fn cargo_metadata_evaluates_the_project_model_only_when_trusted() {
+    let f = fixture();
+    f.write(
+        "calc/Cargo.toml",
+        "[package]\nname = \"calc\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[features]\ndefault = [\"double\"]\ndouble = []\nloud = [\"double\"]\n",
+    );
+    f.write("calc/build.rs", "fn main() {}\n");
+    f.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"calc\", \"app\", \"mac\"]\nresolver = \"2\"\n",
+    );
+    f.write(
+        "mac/Cargo.toml",
+        "[package]\nname = \"mac\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\nproc-macro = true\n",
+    );
+    f.write("mac/src/lib.rs", "");
+    let id = "sorite.rust/project#.";
+
+    // Restricted: static facts only, marked partial; evaluation refused
+    // and Cargo never runs (no target folder or lock file appears).
+    let mut restricted = ide(&f, false);
+    discover(&mut restricted);
+    let model = restricted.project_model();
+    let project = model.project(id).unwrap();
+    assert_eq!(
+        project.origin(),
+        &ide_core::languages::project_model::FactOrigin::Partial
+    );
+    assert_eq!(project.facts().meta("rust.build-scripts"), Some("calc"));
+    assert_eq!(project.facts().meta("rust.proc-macros"), Some("mac"));
+    assert!(restricted.evaluate_project(id).is_err());
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!f.root.join("Cargo.lock").exists(), "sentinel: cargo ran");
+    drop(restricted);
+
+    let mut ide = ide(&f, true);
+    discover(&mut ide);
+    ide.evaluate_project(id).unwrap();
+    wait(
+        &mut ide,
+        "the evaluation",
+        Duration::from_secs(120),
+        |ide| {
+            !matches!(
+                ide.project_evaluation(id),
+                ide_core::project_model::EvaluationStatus::Running { .. }
+            )
+        },
+    );
+    assert!(
+        matches!(
+            ide.project_evaluation(id),
+            ide_core::project_model::EvaluationStatus::Ready { .. }
+        ),
+        "{:?}",
+        ide.project_evaluation(id)
+    );
+    let model = ide.project_model();
+    let project = model.project(id).unwrap();
+    let facts = project.facts();
+    assert!(project.origin().is_evaluated());
+    assert_eq!(facts.meta("rust.build-scripts"), Some("calc"));
+    assert_eq!(facts.meta("rust.proc-macros"), Some("mac"));
+    assert_eq!(facts.meta("rust.packages"), Some("3"));
+    let default = facts
+        .variants
+        .iter()
+        .find(|v| v.name == "calc: default features")
+        .unwrap();
+    assert!(default.defines.contains(&"feature=\"double\"".to_owned()));
+    assert!(!default.defines.contains(&"feature=\"loud\"".to_owned()));
+    assert!(
+        facts
+            .variants
+            .iter()
+            .any(|v| v.name == "calc: feature loud")
+    );
+    assert!(
+        facts
+            .source_sets
+            .iter()
+            .any(|s| s.path == f.root.join("calc/tests"))
+    );
+    // `--no-deps --offline`: nothing was built.
+    assert!(
+        !f.root.join("target").exists(),
+        "cargo metadata built something"
+    );
+}

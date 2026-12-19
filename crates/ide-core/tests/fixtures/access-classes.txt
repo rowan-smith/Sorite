@@ -123,6 +123,7 @@ command profiling.importProfile Command
 command profiling.profileSelected Command
 command profiling.stop Command
 command project.clone Command
+command project.evaluateModel Command
 command project.new Command
 command project.openRecent Command
 command recent.clear Command

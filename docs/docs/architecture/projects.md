@@ -56,6 +56,47 @@ A rebuild that changes the content advances the **generation** and marks `Invali
 
 Polled project folders also stamp their manifest files, so a manifest edited in place (no folder change) still triggers rediscovery.
 
+## Evaluated models
+
+Some facts only the build tool knows: MSBuild conditions, imports and multi-targeting, Cargo's resolved targets and features. A provider that can ask its tool offers **Evaluate Project Model** ([ADR 0104](../adr/0104-project-model-evaluation-host.md), P4-008).
+
+```mermaid
+sequenceDiagram
+  participant P as Person
+  participant C as Core (project model)
+  participant W as Worker thread
+  participant V as Provider
+  participant T as Build tool (one-shot)
+  P->>C: Evaluate (after reading the consent text)
+  C->>C: execution permission of the root?
+  C->>W: start (at most 2 at once)
+  loop at most 64 steps
+    W->>V: next step, given outputs so far
+    V-->>W: command
+    W->>T: supervised run (deadline, output bound)
+    T-->>W: output
+  end
+  W->>V: read every output
+  V-->>W: evaluated facts + files read
+  W-->>C: result
+  C->>C: rebuild the model (new generation)
+```
+
+| Ecosystem | What runs | What it never does |
+|---|---|---|
+| Rust | `cargo metadata --format-version 1 --no-deps --offline`, `rustc --print cfg` | resolve or download dependencies, build, run build scripts |
+| .NET | `dotnet msbuild <project> -getProperty:… -getItem:…`, again per target framework of a multi-targeted project; the SDK `global.json` selects | run targets, restore, write files |
+
+- **Static first.** Without evaluation the model shows static facts. Cargo facts are marked partial. .NET facts are partial when a condition, a property or `Directory.Build.*` is involved, and each case is listed.
+- **Permission.** Evaluation needs the root's execution permission, is refused in a restricted folder without asking the provider for anything, stops when trust is withdrawn and never starts on its own.
+- **Freshness.** A result lists the files it read. When the watcher reports a change to one of them, the model shows the static facts again with "changed since the evaluation: evaluate again". Results are not kept across restarts.
+- **Per framework.** A multi-targeted .NET project has one variant per framework, each with its own project references, packages (central versions applied) and defines. A Cargo package has a variant for its default features and one per feature.
+
+| Ecosystem | Group | Source sets | Generated, excluded |
+|---|---|---|---|
+| Rust | Cargo workspace (`Cargo.toml` with `[workspace]`) | `src`, `examples` (main); `tests`, `benches` (test), per package | `target/` excluded |
+| .NET | Solution (`.sln`, `.slnx`, `.slnf`; several in one folder form one group) | each project's folder (test projects as test) | `obj/` generated, `bin/` excluded (evaluated: the project's own paths) |
+
 ## The workspace dependency graph
 
 `Ide::workspace_dependency_graph` joins project references from the model with the package dependencies of projects whose dependency graph was read ([dependencies](./dependencies.md)). Projects whose packages were not read are listed as such, never shown as having none.
@@ -66,6 +107,8 @@ A project can override `project.configuration` and `project.variant`, validated 
 
 ## Limits
 
-- Facts are only as complete as the providers make them. Evaluated models (MSBuild, `cargo metadata`, Gradle, CMake) come with P4-008 and P4-009 and always need the execution permission.
+- Facts are only as complete as the providers make them. Rust and .NET evaluate (P4-008); Java, JavaScript and TypeScript, Python and C and C++ follow in P4-009.
+- .NET: F# and VB projects are not modelled; defines added by targets (such as `NET8_0`) are not in evaluated results; runtime identifiers are not modelled. One evaluation covers at most 64 commands; projects beyond that are listed as not evaluated.
+- Rust: host target only; cross-compilation targets are not modelled.
 - The model is rebuilt whole on each discovery; incremental rebuilding and large-workspace lookup measurements are carried to P4H-009.
 - Version control works per repository and does not consult projects.

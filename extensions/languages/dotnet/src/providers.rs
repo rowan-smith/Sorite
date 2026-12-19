@@ -370,7 +370,34 @@ pub(crate) fn read_solution(root: &Path, rel: &str) -> Solution {
     };
     let dir = folder_of(rel);
     let mut listed: Vec<String> = Vec::new();
-    if rel.ends_with(".slnx") {
+    let mut dir = dir;
+    let slnf_base;
+    if rel.ends_with(".slnf") {
+        // {"solution": {"path": "App.sln", "projects": ["src\\A\\A.csproj"]}}:
+        // project paths are relative to the filtered solution's folder.
+        match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(json) => {
+                let solution_path = json["solution"]["path"].as_str().unwrap_or_default();
+                slnf_base = join_relative(dir, &solution_path.replace('\\', "/"))
+                    .map(|p| folder_of(&p).to_owned());
+                match &slnf_base {
+                    Some(base) => dir = base,
+                    None => solution
+                        .unresolved
+                        .push(format!("filters {solution_path}, outside the folder")),
+                }
+                listed.extend(
+                    json["solution"]["projects"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|p| p.as_str())
+                        .map(str::to_owned),
+                );
+            }
+            Err(err) => solution.unresolved.push(format!("not valid JSON: {err}")),
+        }
+    } else if rel.ends_with(".slnx") {
         match parse_xml(&text) {
             Ok(doc) => listed.extend(
                 doc.descendants()
@@ -425,7 +452,14 @@ pub(crate) fn read_solution(root: &Path, rel: &str) -> Solution {
 pub(crate) fn dotnet_model(
     snapshot: &WorkspaceSnapshot,
     cancel: &CancelToken,
-) -> Result<Vec<(String, Vec<ProjectTarget>)>, ProviderError> {
+) -> Result<
+    Vec<(
+        String,
+        Vec<ProjectTarget>,
+        ide_language_api::project_model::ProjectFacts,
+    )>,
+    ProviderError,
+> {
     let mut solutions = Vec::new();
     let mut csprojs = Vec::new();
     let mut props_dirs = HashSet::new();
@@ -433,7 +467,7 @@ pub(crate) fn dotnet_model(
         cancel.check()?;
         let name = entry.file_name();
         let lower = name.to_ascii_lowercase();
-        if lower.ends_with(".sln") || lower.ends_with(".slnx") {
+        if lower.ends_with(".sln") || lower.ends_with(".slnx") || lower.ends_with(".slnf") {
             solutions.push(entry.path.clone());
         } else if lower.ends_with(".csproj") {
             csprojs.push(entry.path.clone());
@@ -539,7 +573,9 @@ pub(crate) fn dotnet_model(
                 unresolved,
             });
         }
-        out.push((dir, targets));
+        let members: Vec<&CsProject> = files.iter().filter_map(|f| projects.get(f)).collect();
+        let facts = crate::project_facts::static_facts(&snapshot.root, &dir, &in_dir, &members);
+        out.push((dir, targets, facts));
     }
     Ok(out)
 }
@@ -562,6 +598,7 @@ impl DotnetProjects {
 const DOTNET_MARKERS: &[RootMarker] = &[
     RootMarker::Suffix(".sln"),
     RootMarker::Suffix(".slnx"),
+    RootMarker::Suffix(".slnf"),
     RootMarker::Suffix(".csproj"),
 ];
 
@@ -579,12 +616,32 @@ impl LanguageProvider for DotnetProjects {
         &[
             RootMarker::File("global.json"),
             RootMarker::File("Directory.Build.props"),
+            RootMarker::File("Directory.Build.targets"),
+            RootMarker::File("Directory.Packages.props"),
+            RootMarker::Suffix(".slnf"),
             RootMarker::Suffix(".csproj"),
             RootMarker::Suffix(".fsproj"),
             RootMarker::Suffix(".vbproj"),
             RootMarker::Suffix(".sln"),
             RootMarker::Suffix(".slnx"),
         ]
+    }
+    fn evaluation_consent(&self, project: &ProjectDescriptor) -> Option<String> {
+        crate::project_facts::consent(project)
+    }
+    fn evaluation_step(
+        &self,
+        project: &ProjectDescriptor,
+        done: &[ide_language_api::project_model::EvaluationOutput],
+    ) -> Result<Option<ide_language_api::project_model::EvaluationStep>, ProviderError> {
+        Ok(crate::project_facts::next_step(project, done))
+    }
+    fn read_evaluation(
+        &self,
+        project: &ProjectDescriptor,
+        outputs: &[ide_language_api::project_model::EvaluationOutput],
+    ) -> Result<ide_language_api::project_model::EvaluatedModel, ProviderError> {
+        crate::project_facts::read_evaluation(project, outputs).map_err(ProviderError::Invalid)
     }
     fn discover_projects(
         &self,
@@ -593,12 +650,12 @@ impl LanguageProvider for DotnetProjects {
     ) -> Result<Vec<ProjectDescriptor>, ProviderError> {
         Ok(dotnet_model(snapshot, cancel)?
             .into_iter()
-            .map(|(dir, targets)| ProjectDescriptor {
+            .map(|(dir, targets, model)| ProjectDescriptor {
                 id: format!("{}#{}", self.id, if dir.is_empty() { "." } else { &dir }),
                 provider: self.id.clone(),
                 root: snapshot.absolute(&dir),
                 language: LanguageId::new("csharp"),
-                model: Default::default(),
+                model,
                 toolchain: None,
                 targets,
             })

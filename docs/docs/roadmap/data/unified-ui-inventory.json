@@ -1569,6 +1569,13 @@
    "package": "Phase 3 035 / NF-027",
    "note": ""
   },
+  "project.evaluateModel": {
+   "native": "working",
+   "native_entry": "palette, main menu; confirmation shows the provider's consent text",
+   "place": "Focused project view (U7): project row shows evaluating, evaluated or out of date",
+   "package": "P4-008",
+   "note": ""
+  },
   "project.new": {
    "native": "working",
    "native_entry": "palette, Welcome page, Project toolbar",

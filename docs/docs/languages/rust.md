@@ -24,7 +24,7 @@ Sorite never runs `rustup` to install anything; the Setup view links to rustup's
 
 ## Work with a project
 
-1. Open the folder that holds `Cargo.toml` and trust it. Sorite reads the workspace's members, targets, features and editions from the files; it does not run `cargo metadata` until you ask for the dependency graph.
+1. Open the folder that holds `Cargo.toml` and trust it. Sorite reads the workspace's members, targets, features and editions from the files; it does not run `cargo metadata` until you ask for the dependency graph or run **Evaluate Project Model** from the command palette (`cargo metadata --no-deps --offline`: no build, no build script, no download).
 2. Open a `.rs` file: rust-analyzer starts for that Cargo workspace (one server per workspace) and diagnostics appear in the editor and in **Problems**.
 3. **Build** with **Ctrl+Shift+B**. Each binary, example and test target becomes a run target.
 4. **Run** the selected target with **Ctrl+F5**; output and errors go to the run panel, with compiler messages linked to their lines.

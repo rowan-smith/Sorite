@@ -2974,6 +2974,7 @@ impl Ide {
         self.recovery_tick(now);
         self.semantics_tick(now);
         self.subsystems_poll(now);
+        self.project_model_tick();
         self.agent_sessions_tick();
         self.credentials_tick();
         self.hosting_tick();

@@ -820,3 +820,75 @@ On this VM the native watcher reported no events for files modified in place, so
 - Project-layer settings cover `project.configuration` and `project.variant` only; there is no workspace settings layer in Sorite yet, so the layering is project over user.
 - Active-context choices live for the session; persisting them with the workspace is P4-010.
 - The model is rebuilt whole on each discovery; incremental rebuilds and large-workspace lookup measurements on real corpora are carried to P4H-009 (large-workspace lookup scalability).
+
+## P4-008: Project model providers: Cargo and .NET {#p4-008}
+
+**Result:** done; [ADR 0104](../adr/0104-project-model-evaluation-host.md) proposed for acceptance at the project model and workspace lifecycle checkpoint (after P4-010). Rust and .NET projects fill the logical project model with static facts at discovery, and with evaluated facts from the project's own build tool when the person runs **Evaluate Project Model** in a trusted folder. A multi-targeted .NET project gets one variant per target framework with its own references, packages and defines. Architecture: [Projects](../architecture/projects.md#evaluated-models); user pages: [Rust](../languages/rust.md), [C# and .NET](../languages/csharp.md).
+
+**Changed files:**
+- `crates/ide-language-api/src/project_model.rs` (evaluation exchange: `EvaluationStep`, `EvaluationOutput`, `EvaluatedModel`, bounds; `Variant::target`; variants bound 256), `provider.rs` (`evaluation_consent`, `evaluation_step`, `read_evaluation`; contract 3.17 documented).
+- `crates/ide-core/src/project_model/evaluation.rs` (new: evaluations per project, worker job over the shared `tool_runs` supervisor path, staleness from watcher changes, overlay into the model; `Ide::project_evaluation_consent`, `evaluate_project`, `project_evaluation`, `cancel_project_evaluation`, `forget_project_evaluation`, `project_to_evaluate`), `project_model.rs` (subsystem poll, permission and shutdown hooks; `build_with` overlay), `session.rs` (tick), `watch.rs` (changed paths), `commands.rs` and `command_handlers.rs` (`project.evaluateModel`, trusted).
+- `extensions/languages/rust/src/project_facts.rs` (new: static facts, `cargo metadata` steps and reader; 4 tests), `providers.rs` (path dependencies, proc-macro flag, workspace declared and profiles; evaluation methods).
+- `extensions/languages/dotnet/src/project_facts.rs` and `project_facts_tests.rs` (new: static facts, MSBuild steps per project and framework, reader; 5 tests), `providers.rs` (`.slnf` solution filters, facts on descriptors, `Directory.Build.targets` and `Directory.Packages.props` as manifests; evaluation methods).
+- Tests: `crates/ide-core/tests/project_model.rs` (evaluation through the session with a permission sentinel and staleness), `rust_real.rs` and `dotnet_real.rs` (one real-tool test each), fixtures (`commands.txt`, `access-classes.txt`), `tests/subsystems.rs`.
+- `crates/ide-workbench/src/model/explorer.rs` (project rows show evaluating, evaluated, out of date or failed); `apps/desktop/src/app.rs` (consent dialog), `dialogs_tests.rs` (1 test).
+- Docs: [ADR 0104](../adr/0104-project-model-evaluation-host.md), [ADR 0103](../adr/0103-logical-project-model.md) (variants bound), [ADR index](../adr/index.md), [Projects](../architecture/projects.md), [Rust](../languages/rust.md), [C# and .NET](../languages/csharp.md), language matrix data (`rust.json`, `dotnet.json`) and page, command reference data and page, UI inventory.
+
+**Decisions:**
+- **Providers drive, the core runs.** The provider returns one command at a time and reads the outputs; it never starts a process. The core owns permission, supervision, bounds, staleness and the model, so P4-009 ecosystems need no core change.
+- **One-shot processes rather than a resident MSBuild host.** `dotnet msbuild -getProperty -getItem` evaluates without running targets and needs nothing shipped; nothing stays loaded after an evaluation. A resident MSBuildLocator host is the recorded alternative if large solutions need it (ADR 0104).
+- **The project's SDK is the evaluation runtime.** `dotnet` started in the project folder follows `global.json`; there is no separate runtime to resolve. The `service` role stays for csharp-ls.
+- **Stale means static.** A changed input shows the static facts again with a note, rather than old evaluated facts beside new static ones.
+- **Projects stay as discovered.** A .NET descriptor is still a folder of solutions and project files (task, test and debug ids depend on it); each project file is a source set and variants carry the project's name as their target.
+- **The Phase 3 `evaluate` task stays** for its current consumers (tasks and test discovery read its file). The model does not use it.
+
+### Measurements {#p4-008-measurements}
+
+Advisory, development VM (Linux x86_64, 4 vCPU), .NET SDK 10.0.405, cargo 1.97.0. One `dotnet msbuild -getProperty -getItem` evaluation of a small project: 0.48 s wall. The real .NET test (two discoveries and a five-command evaluation of a two-project solution with one multi-targeted project) finished in 1.75 s; the real Rust test (two discoveries and a three-command evaluation of a three-package workspace) in 0.43 s. Owner-thread work per finished evaluation is one model rebuild (11.9 ms at the 4,096-project bound, P4-007). Nothing runs before the person asks; virtual machine figures, not hardware results.
+
+### Requirement trace {#p4-008-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Rust: `cargo metadata` under execution permission (workspaces, members, targets, features, cfg, build scripts, proc-macro crates); static fallback marked partial | `cargo_metadata_evaluates_the_project_model_only_when_trusted` (real cargo), `reads_metadata`, `steps_then_done` |
+| Feature and target selection as project context | Features are variants (`<package>: default features`, `<package>: feature <name>`) chosen through `project.variant` (P4-007 project settings); targets as before |
+| .NET: `.sln`, `.slnx`, `.slnf`; project references | `several_solutions_and_a_filter_share_one_folder_statically`, `a_filter_lists_projects_relative_to_its_solution` |
+| Out-of-process evaluation with the project's SDK: properties, items, conditions, imports, `Directory.Build.*`, central packages, multi-targeting, one model per framework | `msbuild_evaluates_each_target_framework_only_when_trusted` (real SDK), `each_framework_has_its_own_references_and_packages` |
+| Static fallback marked unresolved where conditions apply | `several_solutions_and_a_filter_share_one_folder_statically` (origin partial, the condition listed) |
+| SDK follows `global.json`, never alters the project | `dotnet` runs in the project folder; the real test checks no `obj/` or `bin/` appears |
+| Generated sources and intermediate output identified | `obj/` (or `BaseIntermediateOutputPath`, `CompilerGeneratedFilesOutputPath`) as generated source sets, `bin/` and Cargo `target/` excluded; asserted in the provider tests |
+| Never builds, restores or runs targets | Step arguments asserted (no `-t`, `-restore`, `build`; `--no-deps --offline`); real tests check no `obj/`, `bin/`, `target/` or `Cargo.lock` |
+| Supervised subprocess, versioned protocol, bounded output and timeouts, lazy, unloaded when idle | `tool_runs` supervision (16 MiB, 120 s, cancel), `EVALUATION_VERSION`, 64 steps, 2 at once; supervisor created on first use; one-shot processes (ADR 0104) |
+| Requires execution permission, explained in consent, never on opening a folder | `evaluated_models_need_permission_and_go_stale_when_an_input_changes` (sentinel: provider never asked while restricted), `evaluate_project_model_asks_with_the_consent_text_first` |
+| Bounded queues, caches, jobs, buffers | Steps 64, concurrent 2 (refused beyond), results 256, inputs 256, changed paths 256, variants 256 |
+| Nothing runs or polls while unused | No thread, timer or process until `evaluate_project`; staleness from the existing watcher |
+| Model refresh after editing a project file does not restart the IDE | Staleness and rediscovery in `evaluated_models_need_permission_and_go_stale_when_an_input_changes` and `generations_advance_and_stale_queries_are_refused`, in one session |
+| Fixtures: Cargo workspace with features and build script; .NET multi-targeted with conditions, central packages, `Directory.Build.props`; several solutions in one folder | The tests above |
+| Real SDK matrix in the extended tier | `rust_real` and `dotnet_real` (opt-in, real-toolchains job); run on the development VM so far |
+
+### Unified UI {#p4-008-unified-ui}
+
+Place: the focused project view (U7) and the command palette. **Evaluate Project Model** (`project.evaluateModel`, palette and main menu, trusted folders) acts on the active file's project, or the first project that can be evaluated, and first shows a dialog with the provider's consent text (Cancel is the default). The project row then reads "evaluating…", "evaluated", "evaluation out of date" or "evaluation failed" from the core; groups, source sets and references come from the model through the P4-007 view. No ecosystem node kind is hard-coded in the shell.
+
+### Validation {#p4-008-validation}
+
+| Check | Command | Result |
+|---|---|---|
+| Contract and providers | `cargo test -p ide-workbench -p ide-language-api -p ide-languages -p ide-lang-rust -p ide-lang-dotnet` | Pass: 664 (new: 4 Rust, 5 .NET provider tests) |
+| Session-level | `cargo test -p ide-core --features testing --test project_model` | Pass: 7 |
+| Core | `cargo test -p ide-core --features testing --no-fail-fast` | 992 passed, 1 failed: `settings_catalogue::the_catalogue_lists_categories_kinds_and_scopes`, from the concurrent AG-012 `ai.agent.limits` settings (not touched here); still failing on the branch after rebasing onto 9387b71, reported to that thread |
+| Real tools | `cargo test -p ide-core --features testing --test rust_real cargo_metadata -- --ignored`; `PATH=$HOME/.dotnet:$PATH cargo test -p ide-core --features testing --test dotnet_real msbuild_evaluates -- --ignored` | Pass (cargo 1.97.0; .NET SDK 10.0.405) |
+| Native app | `cargo test -p sorite-desktop --bin sorite` filtered to `explorer`, `project`, `evaluate`, `dialogs` | Pass: 13, 8, 1, 7 |
+| Fixtures and generated docs | `commands`, `access`, `ui_inventory` tests; `python3 tools/docs/language_matrix.py --check`; `python3 tools/docs/reference.py --check` | Pass |
+| Docs | `npm ci && npm run build` in `docs/` | Pass (only the existing CSS minimizer warning) |
+| Lints | `cargo fmt --all -- --check`; `cargo clippy --locked -p ide-core -p ide-workbench -p ide-language-api -p ide-languages -p ide-lang-rust -p ide-lang-dotnet -p sorite-desktop --all-targets --features ide-core/testing -- -D warnings` | Pass |
+
+All on the development VM, 2026-12-19. Not run locally: the WebView workbench (not touched), Windows and macOS (CI runners at the checkpoint), and the reference data refresh through the native app (`DOC_SHOTS=reference` needs a GPU adapter the VM lacks; the one new command row was added to the data by hand and the page regenerated).
+
+### Limits {#p4-008-limits}
+
+- Real-tool evidence so far from the Linux x86_64 development VM; the real-toolchains CI job (Linux, macOS, Windows runners) runs the new tests at the checkpoint.
+- .NET: F# and VB projects are not modelled; defines added by targets (such as `NET8_0`) are not in evaluated results; runtime identifiers are not modelled; one evaluation covers at most 64 commands, and projects beyond that are listed as not evaluated. Supported SDK range: evaluated with 10.0.405; `-getProperty`/`-getItem` exist since SDK 8.0.100, older SDKs fail the step with MSBuild's message.
+- Rust: host target only; cross-compilation targets are not modelled.
+- Evaluated results are not persisted across restarts (P4-010 restores the static model and choices) and staleness relies on the watcher seeing the change.
+- The project view shows evaluation state but has no row action yet; the command acts on the active file's project.

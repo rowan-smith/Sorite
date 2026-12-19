@@ -58,7 +58,8 @@ use crate::task::{TaskAction, TaskPlan};
 /// 0077); 3.16 added the probed version of a resolved tool
 /// ([`ResolvedTool::version`], [`ResolvedTools::version`]) so providers
 /// can report it. 3.17 added the logical project model's facts
-/// ([`ProjectDescriptor::model`], [`crate::project_model`], P4-007).
+/// ([`ProjectDescriptor::model`], [`crate::project_model`], P4-007) and
+/// evaluated models ([`LanguageProvider::evaluation_step`], P4-008).
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -882,6 +883,35 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
             self.id(),
             ProviderRole::Dependencies,
         ))
+    }
+
+    /// Whether this project provider can evaluate a project's model by
+    /// running its build tool, and what the person is told before it runs
+    /// (P4-008, ADR 0104). `None`: static facts only.
+    fn evaluation_consent(&self, _project: &ProjectDescriptor) -> Option<String> {
+        None
+    }
+
+    /// The next command of an evaluation of `project`, given what the
+    /// steps so far printed; `None` when done. The host runs each step
+    /// supervised, in a trusted folder, at most
+    /// [`crate::project_model::MAX_EVALUATION_STEPS`] times. Never builds,
+    /// restores or runs targets beyond evaluation.
+    fn evaluation_step(
+        &self,
+        _project: &ProjectDescriptor,
+        _done: &[crate::project_model::EvaluationOutput],
+    ) -> Result<Option<crate::project_model::EvaluationStep>, ProviderError> {
+        Err(ProviderError::unsupported(self.id(), ProviderRole::Project))
+    }
+
+    /// Read the evaluated model from every step's output. Pure.
+    fn read_evaluation(
+        &self,
+        _project: &ProjectDescriptor,
+        _outputs: &[crate::project_model::EvaluationOutput],
+    ) -> Result<crate::project_model::EvaluatedModel, ProviderError> {
+        Err(ProviderError::unsupported(self.id(), ProviderRole::Project))
     }
 
     /// Read what the resolving tool printed, with

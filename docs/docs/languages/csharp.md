@@ -20,7 +20,7 @@ When the managed `dotnet` source is turned on in settings, Sorite can install .N
 
 ## Work with a solution
 
-1. Open the folder with the `.sln`, `.slnx` or project files and trust it. Projects and target frameworks are read from the files; properties that MSBuild computes stay unresolved until you run the **MSBuild evaluation** task.
+1. Open the folder with the `.sln`, `.slnx` or project files and trust it. Projects and target frameworks are read from the files; properties that MSBuild computes stay unresolved until you run **Evaluate Project Model** from the command palette. It shows what will run, then asks MSBuild, through your SDK, for each project's properties and items (one pass per target framework) without building, restoring or writing anything.
 2. Open a `.cs` file: csharp-ls serves the whole solution.
 3. **Build** with **Ctrl+Shift+B**; each target framework gets its own task.
 4. **Run** with **Ctrl+F5**.
@@ -38,7 +38,7 @@ When the managed `dotnet` source is turned on in settings, Sorite can install .N
 ## Limits
 
 - `LangVersion` is not tracked; the SDK default applies.
-- No project model per target framework.
+- The project model has one variant per target framework once you run **Evaluate Project Model**; F# and VB projects are not modelled ([Projects](../architecture/projects.md#evaluated-models)).
 - **macOS on Apple silicon: no debugging.** netcoredbg publishes no arm64 macOS build; Sorite says so when you start a .NET debug session there.
 - On Windows CI, csharp-ls takes about 13 s to start on its own; under heavy parallel builds it can miss the 60 s start limit ([known limitation](../roadmap/phase-3-acceptance.md#mv-3-limits)).
 

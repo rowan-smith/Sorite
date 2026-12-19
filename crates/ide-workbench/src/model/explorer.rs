@@ -850,8 +850,16 @@ impl Explorer {
         if let Some(g) = entry.and_then(|(_, e)| e.group) {
             detail.push_str(&format!(" · in {}", model.groups[g].name));
         }
-        if p.model.origin.is_evaluated() {
-            detail.push_str(" · evaluated");
+        use ide_core::project_model::EvaluationStatus;
+        match ide.project_evaluation(&p.id) {
+            EvaluationStatus::Running { .. } => detail.push_str(" · evaluating…"),
+            EvaluationStatus::Stale { .. } => detail.push_str(" · evaluation out of date"),
+            EvaluationStatus::Failed(_) => detail.push_str(" · evaluation failed"),
+            EvaluationStatus::Ready { .. } | EvaluationStatus::None => {
+                if p.model.origin.is_evaluated() {
+                    detail.push_str(" · evaluated");
+                }
+            }
         }
         let open = self.push_item(
             Item {
@@ -1572,6 +1580,11 @@ fn projects_fingerprint(ide: &Ide) -> u64 {
     }
     let model = ide.project_model();
     (model.generation, model.freshness.label()).hash(&mut h);
+    // Evaluation progress changes no generation (P4-008).
+    for p in &model.projects {
+        let status = ide.project_evaluation(p.id());
+        std::mem::discriminant(&status).hash(&mut h);
+    }
     h.finish()
 }
 

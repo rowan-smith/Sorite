@@ -199,3 +199,47 @@ fn invalidate_caches_asks_then_clears_the_index_store() {
             .any(|n| n.title == "Invalidate caches" && n.text.starts_with("Cleared "))
     });
 }
+
+/// Evaluate Project Model (P4-008): the provider's consent text first;
+/// Cancel runs nothing, Evaluate starts the evaluation in the trusted
+/// folder and the project view shows its state.
+#[test]
+fn evaluate_project_model_asks_with_the_consent_text_first() {
+    let ws = Workspace::new()
+        .file(
+            "Cargo.toml",
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .file("src/main.rs", "fn main() {}\n");
+    let mut h = ws.open_file("src/main.rs");
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h.state_mut().ide.request_projects().unwrap();
+    wait_until(&mut h, "the project", |app| {
+        !app.ide.project_model().projects.is_empty()
+    });
+    let id = h.state().ide.project_model().projects[0].id().to_owned();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("project.evaluateModel", &ctx);
+    frames(&mut h, 3);
+    assert!(matches!(
+        &h.state().dialog,
+        Some(Dialog::ConfirmEvaluateProject { consent, .. }) if consent.contains("cargo metadata")
+    ));
+    assert_every_control_named(h.root().accesskit_node());
+    h.get_by_label("Cancel").click();
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none());
+    assert_eq!(
+        h.state().ide.project_evaluation(&id),
+        ide_core::project_model::EvaluationStatus::None,
+        "Cancel runs nothing"
+    );
+    h.state_mut().run_command("project.evaluateModel", &ctx);
+    frames(&mut h, 3);
+    h.get_by_label("Evaluate").click();
+    frames(&mut h, 3);
+    assert_ne!(
+        h.state().ide.project_evaluation(&id),
+        ide_core::project_model::EvaluationStatus::None
+    );
+}

@@ -182,6 +182,7 @@ pub mod ids {
     pub const DEPENDENCIES_REFRESH: &str = "dependencies.refresh";
     /// Ask each project's build tool for the graph it resolves.
     pub const DEPENDENCIES_RESOLVE: &str = "dependencies.resolve";
+    pub const PROJECT_EVALUATE_MODEL: &str = "project.evaluateModel";
     /// Stop running resolutions.
     pub const DEPENDENCIES_CANCEL: &str = "dependencies.cancel";
     /// From a dependency in a manifest to its lockfile entry, and back.
@@ -876,6 +877,8 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::TEST_RUN_WITH_COVERAGE,
         // Runs the project's build tool, which may use the network.
         ids::DEPENDENCIES_RESOLVE,
+        // Runs the project's build tool to evaluate its model (P4-008).
+        ids::PROJECT_EVALUATE_MODEL,
         // Runs the program under its profiler.
         ids::PROFILE_SELECTED,
     ];
@@ -1249,6 +1252,7 @@ impl CommandRegistry {
             (ids::PAUSE_INDEXING, "Pause or Resume Indexing"),
             (ids::DEPENDENCIES_REFRESH, "Refresh Dependencies"),
             (ids::DEPENDENCIES_RESOLVE, "Resolve Dependency Graph"),
+            (ids::PROJECT_EVALUATE_MODEL, "Evaluate Project Model"),
             (ids::DEPENDENCIES_CANCEL, "Cancel Dependency Resolution"),
             (
                 ids::DEPENDENCIES_COUNTERPART,

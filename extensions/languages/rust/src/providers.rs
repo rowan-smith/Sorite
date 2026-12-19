@@ -6,11 +6,11 @@
 //! files. Cargo is never run to discover anything; it runs only as a task
 //! the user starts in a trusted folder.
 //!
-//! `cargo metadata` is not used: the static model already gives members,
-//! targets, features, editions and build scripts, and metadata would run
-//! Cargo (reading `.cargo/config.toml`, possibly resolving dependencies) at
-//! discovery. rust-analyzer runs it itself, in trusted folders only, for
-//! dependency and source navigation.
+//! `cargo metadata` is not used at discovery: the static model already
+//! gives members, targets, features, editions and build scripts (marked
+//! partial), and metadata would run Cargo (reading `.cargo/config.toml`)
+//! at discovery. It runs only when the person evaluates the project model
+//! in a trusted folder ([`crate::project_facts`], P4-008).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -43,12 +43,21 @@ pub(crate) struct CargoPackage {
     /// Folder relative to the snapshot root (`""` for the root).
     pub dir: String,
     pub targets: Vec<ProjectTarget>,
+    /// Folders of `path` dependencies, relative to the snapshot root
+    /// (may contain `..`).
+    pub path_deps: Vec<String>,
+    /// `[lib] proc-macro = true`.
+    pub proc_macro: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CargoWorkspace {
     pub dir: String,
     pub packages: Vec<CargoPackage>,
+    /// The folder's manifest has a `[workspace]` table.
+    pub declared: bool,
+    /// Custom `[profile.*]` names of the workspace manifest.
+    pub profiles: Vec<String>,
 }
 
 fn join(dir: &str, rest: &str) -> String {
@@ -311,6 +320,7 @@ pub(crate) fn cargo_model(
     // rust-version, for members that inherit them.
     let mut inherited: HashMap<String, [Option<String>; 2]> = HashMap::new();
     let mut packages: Vec<CargoPackage> = Vec::new();
+    let mut profiles_of: HashMap<String, Vec<String>> = HashMap::new();
     for entry in snapshot.files() {
         cancel.check()?;
         if entry.is_dir || entry.file_name() != "Cargo.toml" {
@@ -320,6 +330,16 @@ pub(crate) fn cargo_model(
             continue;
         };
         let dir = entry.folder().to_owned();
+        if let Some(profiles) = table.get("profile").and_then(toml::Value::as_table) {
+            profiles_of.insert(
+                dir.clone(),
+                profiles
+                    .keys()
+                    .filter(|k| !matches!(k.as_str(), "dev" | "release" | "test" | "bench"))
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            );
+        }
         if let Some(workspace) = table.get("workspace") {
             let shared = workspace.get("package");
             let value = |key: &str| {
@@ -343,6 +363,12 @@ pub(crate) fn cargo_model(
             packages.push(CargoPackage {
                 name: name.to_owned(),
                 targets: package_targets(&snapshot.root, name, &dir, &table, &files),
+                path_deps: crate::project_facts::path_dependencies(&table, &dir),
+                proc_macro: table
+                    .get("lib")
+                    .and_then(|l| l.get("proc-macro"))
+                    .and_then(toml::Value::as_bool)
+                    == Some(true),
                 dir,
             });
         }
@@ -400,7 +426,12 @@ pub(crate) fn cargo_model(
         .into_iter()
         .map(|(dir, mut packages)| {
             packages.sort_by(|a, b| a.name.cmp(&b.name));
-            CargoWorkspace { dir, packages }
+            CargoWorkspace {
+                declared: roots.iter().any(|(root, ..)| *root == dir),
+                profiles: profiles_of.get(&dir).cloned().unwrap_or_default(),
+                dir,
+                packages,
+            }
         })
         .collect())
 }
@@ -438,6 +469,23 @@ impl LanguageProvider for CargoProjects {
             RootMarker::File("Cargo.lock"),
         ]
     }
+    fn evaluation_consent(&self, project: &ProjectDescriptor) -> Option<String> {
+        Some(crate::project_facts::consent(project))
+    }
+    fn evaluation_step(
+        &self,
+        project: &ProjectDescriptor,
+        done: &[ide_language_api::project_model::EvaluationOutput],
+    ) -> Result<Option<ide_language_api::project_model::EvaluationStep>, ProviderError> {
+        Ok(crate::project_facts::next_step(project, done))
+    }
+    fn read_evaluation(
+        &self,
+        project: &ProjectDescriptor,
+        outputs: &[ide_language_api::project_model::EvaluationOutput],
+    ) -> Result<ide_language_api::project_model::EvaluatedModel, ProviderError> {
+        crate::project_facts::read_evaluation(project, outputs).map_err(ProviderError::Invalid)
+    }
     fn discover_projects(
         &self,
         snapshot: &WorkspaceSnapshot,
@@ -454,7 +502,7 @@ impl LanguageProvider for CargoProjects {
                 provider: self.id.clone(),
                 root: snapshot.absolute(&w.dir),
                 language: LanguageId::new("rust"),
-                model: Default::default(),
+                model: crate::project_facts::static_facts(&snapshot.root, &w),
                 toolchain: None,
                 targets: w.packages.into_iter().flat_map(|p| p.targets).collect(),
             })

@@ -1477,6 +1477,17 @@
   },
   {
     "category": "File",
+    "id": "project.evaluateModel",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Evaluate Project Model",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "File",
     "id": "project.new",
     "shortcut": {},
     "source": "built-in",

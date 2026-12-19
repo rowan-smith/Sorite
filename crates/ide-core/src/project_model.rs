@@ -39,6 +39,10 @@ use crate::invalidations::Invalidation;
 use crate::subsystem::{Cx, Subsystem};
 use crate::workspace::RootId;
 
+#[path = "project_model/evaluation.rs"]
+pub mod evaluation;
+pub use evaluation::EvaluationStatus;
+
 /// Projects kept in one model; more are dropped and the model says so.
 pub const MAX_MODEL_PROJECTS: usize = 4096;
 /// Edges kept in one model.
@@ -220,6 +224,16 @@ impl ProjectModel {
     /// Build a model from a discovery report and the open roots
     /// (`(id, canonical path)`). Pure and bounded.
     pub fn build(report: &DiscoveryReport, roots: &[(RootId, PathBuf)]) -> ProjectModel {
+        Self::build_with(report, roots, &|_| None)
+    }
+
+    /// [`ProjectModel::build`], with `overlay` replacing a project's facts
+    /// (evaluated models, P4-008).
+    pub(crate) fn build_with(
+        report: &DiscoveryReport,
+        roots: &[(RootId, PathBuf)],
+        overlay: &dyn Fn(&ProjectDescriptor) -> Option<ProjectFacts>,
+    ) -> ProjectModel {
         let mut model = ProjectModel {
             truncated: report.truncated,
             ..ProjectModel::default()
@@ -241,7 +255,9 @@ impl ProjectModel {
                 continue;
             }
             let mut descriptor = descriptor.clone();
-            let (facts, notes) = std::mem::take(&mut descriptor.model).bounded();
+            let facts =
+                overlay(&descriptor).unwrap_or_else(|| std::mem::take(&mut descriptor.model));
+            let (facts, notes) = facts.bounded();
             for n in notes {
                 model.note(format!("{}: {n}", descriptor.id));
             }
@@ -584,6 +600,8 @@ pub(crate) struct ProjectModelState {
     /// Project id -> chosen configuration and variant (layered over the
     /// workspace and user defaults; see [`crate::Ide::project_setting`]).
     project_settings: BTreeMap<String, BTreeMap<String, String>>,
+    /// Evaluated models the person asked for (P4-008).
+    evaluations: evaluation::Evaluations,
 }
 
 impl ProjectModelState {
@@ -685,15 +703,36 @@ impl ProjectModelState {
 }
 
 impl Subsystem for ProjectModelState {
+    fn poll(&mut self, cx: &mut Cx<'_>) {
+        self.evaluations.poll(cx);
+    }
+
+    fn permission_changed(&mut self, cx: &mut Cx<'_>) {
+        // An evaluation runs workspace code: it stops when trust goes.
+        if self
+            .evaluations
+            .cancel_where(|_, root| !cx.may_execute_in(root))
+        {
+            cx.mark(Invalidation::Projects);
+        }
+    }
+
+    fn shutdown(&mut self) {
+        self.evaluations.shutdown();
+    }
+
     fn roots_changed(&mut self, cx: &mut Cx<'_>) {
         let roots = cx.root_paths();
         if roots.is_empty() {
             self.contexts.clear();
             self.project_settings.clear();
+            self.evaluations.clear();
             self.clear(cx);
         } else {
             self.contexts
                 .retain(|(p, _)| roots.iter().any(|r| p.starts_with(r)));
+            self.evaluations
+                .cancel_where(|_, root| !roots.iter().any(|r| root.starts_with(r)));
         }
     }
 }
@@ -937,15 +976,23 @@ impl crate::Ide {
             .iter()
             .map(|r| (r.id(), r.root().to_path_buf()))
             .collect();
-        let state = match (&self.projects, &self.stale_projects) {
-            (crate::ProjectsState::Ready(report), _) => {
-                Some((ProjectModel::build(report, &roots), None))
-            }
-            (_, Some(report)) => {
-                Some((ProjectModel::build(report, &roots), Some(Freshness::Stale)))
-            }
+        let evaluations = &mut self.project_model.evaluations;
+        let report = match (&self.projects, &self.stale_projects) {
+            (crate::ProjectsState::Ready(report), _) => Some((report, None)),
+            (_, Some(report)) => Some((report, Some(Freshness::Stale))),
             _ => None,
         };
+        if let Some((report, None)) = &report {
+            let ids: BTreeSet<&str> = report.projects.iter().map(|p| p.id.as_str()).collect();
+            evaluations.retain(&ids);
+        }
+        let evaluations = &self.project_model.evaluations;
+        let state = report.map(|(report, freshness)| {
+            (
+                ProjectModel::build_with(report, &roots, &|d| evaluations.overlay(d)),
+                freshness,
+            )
+        });
         let discovering = matches!(self.projects, crate::ProjectsState::Discovering);
         let crate::session::Parts {
             mut cx,

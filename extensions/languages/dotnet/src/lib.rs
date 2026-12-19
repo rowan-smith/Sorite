@@ -15,6 +15,7 @@ mod dependencies;
 mod packages;
 mod predict;
 mod profiling;
+mod project_facts;
 mod providers;
 mod requirements;
 pub mod templates;
