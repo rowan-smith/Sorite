@@ -27,7 +27,7 @@ Go beyond basic Markdown preview: keep documentation correct, connected to code 
 
 - The Markdown preview is a bundled extension, enabled by default (ADR 0073 owner decisions), rendered through the native preview host (NF-021, ADR 0084); the Documentation tool window and safe rendering rules come from Phase 3 034 (ADR 0089 decision 6: raw HTML escaped, images not loaded, links resolved only inside open folders, web pages only on request). *Proposed:* `sorite.documentation` extends these; the existing Markdown preview stays its own extension or is folded in, by owner decision. One renderer, one preview host.
 - Symbol documentation from language providers (hover, doc comments) and the fact model; code evolution and Git history (P4-032, VCS provider) for staleness; inspections framework (P4-016).
-- OpenAPI support from P4-023 and API Studio (P4E-003): the OpenAPI preview lives in one place (*Proposed* here, used by API Studio).
+- OpenAPI previews are owned by Sorite OpenAPI (P4E-017, owner specification 2026-12-19); this extension shows them through that extension's host contracts and the shared preview host, and adds none of its own.
 
 ## Functional requirements
 

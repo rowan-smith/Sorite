@@ -18,6 +18,8 @@ Framework-aware navigation, endpoint discovery, API investigation and ASP.NET Co
 - **P4-020** plans the .NET framework module contract and static ASP.NET Core facts: routes, controllers, minimal API endpoints, dependency-injection registrations, configuration binding and launch profiles, from the compiler-backed provider with convention-based facts labelled. *Proposed:* those facts are the authoritative source here; this extension owns the Endpoint Explorer, framework views, request integration and runtime discovery, and adds facts P4-020 does not cover through the same framework module contract. No independent project scan or duplicate .NET analysis (owner, section 9).
 - **API Studio (P4E-003)** plans "Generate API Request" from C# endpoints and undocumented-endpoint detection, and **Sorite OpenAPI** is named by the owner as the owner of OpenAPI editing and validation; today OpenAPI editing is planned inside API Studio. *Proposed:* (1) a shared **API contract model** host contract (endpoints, operations, parameters, schemas, OpenAPI associations, provenance) that this extension and other framework extensions populate and API Studio and OpenAPI tooling consume, so no extension depends on another (ADR 0078); (2) Generate HTTP Request is contributed here from endpoint metadata and creates the request in the shared HTTP client format; API Studio's C# feature then uses this extension's contribution instead of its own; (3) OpenAPI editing and validation either stays in API Studio or becomes a separate `sorite.openapi` extension, by owner decision.
 
+**Resolved 2026-12-19:** the owner's Sorite OpenAPI specification (P4E-017) settles the open points above: `sorite.openapi` defines the shared API contract provider interface and owns OpenAPI editing, validation and discrepancy reporting; this extension contributes endpoint and schema metadata through it and owns Generate HTTP Request from endpoints (API Studio P4E-003 amended accordingly). Depends on P4E-017 slice 1.
+
 ## Owner requirements
 
 ### 1. Endpoint discovery
@@ -64,7 +66,7 @@ Incremental semantic facts, bounded caches. No independent project scanning, sep
 
 ## Dependencies and prerequisites
 
-P4E-001; P4-020 (.NET framework module and facts); P4-007 to P4-009; P4-016; Phase 3 HTTP client (ADR 0089) and run configurations (ADR 0063); P4E-003 for the shared API contract model; debugger (ADR 0066) for runtime discovery.
+P4E-001; P4-020 (.NET framework module and facts); P4-007 to P4-009; P4-016; Phase 3 HTTP client (ADR 0089) and run configurations (ADR 0063); P4E-017 for the shared API contract provider interface; debugger (ADR 0066) for runtime discovery.
 
 ## Required automated and manual tests (owner)
 
@@ -91,6 +93,4 @@ Automatic API execution; autonomous authentication changes; production applicati
 
 ## Open owner decisions
 
-- Shared API contract model as a host contract (recommended).
-- Generate HTTP Request owned here, with API Studio consuming it (recommended).
-- OpenAPI tooling: keep in API Studio or split into `sorite.openapi`.
+- None beyond the general ones (resolved by P4E-017 on 2026-12-19).

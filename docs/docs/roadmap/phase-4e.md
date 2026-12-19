@@ -29,7 +29,7 @@ The owner supplies extension ideas over time. Each idea becomes one package in t
 |---|---|---|---|
 | P4E-001 | Baseline, contract gap review, conventions | Queue scaffolding | Planned |
 | P4E-002 | Sorite Architecture (`sorite.architecture`): dependency graphs, architecture intelligence, boundary rules, metrics, export | 2026-12-19 | Planned; open decisions: overlap with P4-031, new category |
-| P4E-003 | Sorite API Studio (`sorite.api`): REST, GraphQL, gRPC and WebSocket clients, OpenAPI, collections, contract tests, Generate API Request from C# endpoints | 2026-12-19 | Planned; open decisions: fold in the HTTP client, private-network HTTP |
+| P4E-003 | Sorite API Studio (`sorite.api`): REST, GraphQL, gRPC and WebSocket clients, collections, environments, response comparison, contract-test runs (OpenAPI moved to P4E-017, Generate API Request to P4E-016) | 2026-12-19 | Planned; open decisions: fold in the HTTP client, private-network HTTP |
 | P4E-004 | Sorite Code Health (`sorite.code-health`): dashboard of unused code, complexity, duplication, coverage and hotspots from Git history | 2026-12-19 | Planned; open decisions: complexity and duplication sources |
 | P4E-005 | Sorite Security (`sorite.security`): security and supply-chain analysis built on established scanners and the existing dependency audits | 2026-12-19 | Planned; open decisions: first areas, tool catalogue |
 | P4E-006 | Sorite Dev Environments (`sorite.environments`): environments, `.env` and configuration hierarchies, comparison, missing variables, credential references, run configuration integration | 2026-12-19 | Planned; open decisions: shared model with API Studio |
@@ -42,7 +42,8 @@ The owner supplies extension ideas over time. Each idea becomes one package in t
 | P4E-013 | Sorite Diagrams (`sorite.diagrams`): authored Mermaid, PlantUML, Graphviz, sequence, ER and C4 diagrams with live preview and export | 2026-12-19 | Planned; open decision: renderer routes |
 | P4E-014 | Sorite Test Lab (`sorite.test-lab`): flaky tests, performance and coverage comparisons, dependencies, parameterised tests, mutation testing, impact | 2026-12-19 | Planned; open decision: first mutation tools |
 | P4E-015 | Sorite EF Core (`sorite.dotnet.efcore`): discovery, Migration Manager, safe migration operations with SQL preview, model explorer, ER diagrams, schema comparison, scaffolding (checkpoint) | 2026-12-19 | Planned; database-connected parts need database tooling approval (P4-028/029) |
-| P4E-016 | Sorite ASP.NET Core (`sorite.dotnet.aspnet`): endpoint discovery and explorer, request generation, framework intelligence, OpenAPI association, approved runtime discovery (checkpoint) | 2026-12-19 | Planned; open decisions: shared API contract model, OpenAPI ownership |
+| P4E-016 | Sorite ASP.NET Core (`sorite.dotnet.aspnet`): endpoint discovery and explorer, request generation, framework intelligence, OpenAPI association, approved runtime discovery (checkpoint) | 2026-12-19 | Planned |
+| P4E-017 | Sorite OpenAPI (`sorite.openapi`): OpenAPI 3.0 to 3.2 intelligence, API Explorer, request generation, contract comparison, framework provider interface, code generation, contract validation (checkpoint) | 2026-12-19 | Planned; open decisions: mock servers, generator catalogue |
 | P4E-900 | Phase 4E acceptance (checkpoint) | Queue scaffolding | Planned |
 
 ## Checkpoints
@@ -51,6 +52,7 @@ The owner supplies extension ideas over time. Each idea becomes one package in t
 |---|---|
 | P4E-015 | EF Core extension after validation (owner request) |
 | P4E-016 | ASP.NET Core extension after implementation (owner request) |
+| P4E-017 | OpenAPI extension (owner request) |
 | P4E-900 | Every extension against the exit criteria in `/next-impl/phase-4e/README.md`; end of Phase 4E |
 
 The owner may add checkpoints as the queue grows; P4E-001 proposes them once the packages are known.

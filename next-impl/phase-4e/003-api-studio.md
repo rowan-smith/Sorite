@@ -2,6 +2,10 @@
 
 **Task identifier:** P4E-003. **Phase:** Phase 4E — First-party extensions. **Priority:** P1. **Owner idea:** "Sorite API Studio", supplied by the owner on 2026-12-19 03:29 UTC in the thread "Plan first-party extensions phase". Owner requirements are listed as given; everything marked *Proposed* is the planner's.
 
+## Amendment 2026-12-19: OpenAPI moves to `sorite.openapi` (P4E-017)
+
+The owner's OpenAPI specification (2026-12-19 03:42 UTC) makes OpenAPI a separate extension. In this package: OpenAPI editing and validation (slice 2), response schema validation (part of slice 3), undocumented-endpoint and unimplemented-operation detection (slice 7), contract-test checks against the OpenAPI document (part of slice 8) and API mocking move to P4E-017, which also defines the shared API contract provider interface. Generate API Request from C# endpoints moves to ASP.NET Core (P4E-016), which creates the request in the shared HTTP client format. API Studio keeps protocols, collections, environments, sending, history, response comparison and contract-test runs, and consumes OpenAPI validation through host contracts. Where the text below still names those moved items, read them as "consumed from P4E-016/P4E-017".
+
 ## Objective
 
 A proper API development environment inside Sorite, reducing the need for Postman or Insomnia.

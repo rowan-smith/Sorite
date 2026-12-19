@@ -88,7 +88,7 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 
 - 001: Phase 4E baseline and first-party extension conventions (`001-baseline-conventions.md`; depends: Phase 4H accepted by the owner (P4H-017); EM-016)
 - 002: Sorite Architecture, `sorite.architecture` (`002-architecture.md`; depends: P4E-001; P4-007 to P4-009, P4-012, P4-016, P4-024, P4-025, P4-030 to P4-032; AW-001 to AW-003)
-- 003: Sorite API Studio, `sorite.api` (`003-api-studio.md`; depends: P4E-001; P4-015, P4-020 to P4-023)
+- 003: Sorite API Studio, `sorite.api` (`003-api-studio.md`; depends: P4E-001; P4-015, P4-020 to P4-023; P4E-017 slice 1; OpenAPI and Generate API Request moved to P4E-017 and P4E-016)
 - 004: Sorite Code Health, `sorite.code-health` (`004-code-health.md`; depends: P4E-001; P4-016, P4-017, P4-024, P4-025, P4-032; shares metrics with P4E-002)
 - 005: Sorite Security, `sorite.security` (`005-security.md`; depends: P4E-001; Phase 3 029 audits (ADR 0086); P4-016)
 - 006: Sorite Dev Environments, `sorite.environments` (`006-dev-environments.md`; depends: P4E-001; run configurations (ADR 0063); DS queue for container services; P4E-003 for the shared environment model)
@@ -102,10 +102,16 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 - 014: Sorite Test Lab, `sorite.test-lab` (`014-test-lab.md`; depends: P4E-001; P4-024, P4-030; P4E-002 graph components)
 - 015: Sorite EF Core, `sorite.dotnet.efcore` (`015-efcore.md`; depends: P4E-001; P4-020, P4-007 to P4-009; P4-028/029 and DS Stage A for database-connected slices; P4E-002 for diagrams)
   - **Checkpoint: stop for owner review** (owner: stop for acceptance after validation).
-- 016: Sorite ASP.NET Core, `sorite.dotnet.aspnet` (`016-aspnet.md`; depends: P4E-001; P4-020, P4-016; P4E-003 for the shared API contract model)
+- 016: Sorite ASP.NET Core, `sorite.dotnet.aspnet` (`016-aspnet.md`; depends: P4E-001; P4-020, P4-016; P4E-017 slice 1)
   - **Checkpoint: stop for owner review** (owner: stop for acceptance after implementation).
+- 017: Sorite OpenAPI, `sorite.openapi` (`017-openapi.md`; depends: P4E-001; P4-023; defines the API contract provider interface used by P4E-003 and P4E-016, so it is scheduled before them)
+  - **Checkpoint: stop for owner review** (owner: stop for acceptance).
 - 900: Phase 4E acceptance (`900-acceptance.md`; depends: every other Phase 4E package complete or deferred by the owner)
   - **Checkpoint: stop for owner review.** End of Phase 4E. Phase 5 does not start without the owner's approval.
+
+## Execution order
+
+Numbers record the order ideas arrived. P4E-001 sets the execution order from the dependencies stated in each package (for example P4E-017 before P4E-003 and P4E-016); until then, take the lowest-numbered package whose dependencies are met.
 
 ## Identifiers
 
