@@ -581,9 +581,9 @@ Screenshots (native app, shop example, both themes): [Sessions](pathname:///img/
 | Local: C# desktop acceptance with .NET 10 and csharp-ls 0.28.0 | Passed through the test step; the debugging step needs netcoredbg, not installed here |
 | CI push run [50420448231](https://github.com/rowan-smith/sorite/actions/runs/50420448231) on `9940ad66` | Success |
 | CI extended run [50420451502](https://github.com/rowan-smith/sorite/actions/runs/50420451502) on `9940ad66`, attempt 1 | All jobs passed on Linux, Windows and macOS (Rust, native workflows, real toolchains, debug and WebView acceptance) except one Linux test in `ide-languages` |
-| Attempt 2 (failed jobs, then the 8 dev builds) | Running (recorded when it finishes) |
+| Attempt 2 (failed jobs, then the 8 dev builds) | Success: `Rust (Linux)` passed, CI result green; 8 of 8 dev builds (`sorite-native-experimental-*` and `sorite-web-experimental-*` for Linux x86_64, Windows x64, macOS arm64 and x64) are artifacts of the run |
 
-The Linux failure, `declared_lsp::crash_loops_stop_at_the_restart_limit_and_idle_servers_stop` (no process spawned), is in a file unchanged since `main` and passed 5 of 5 times locally. It looks like the Linux "text file busy" race: the test copies the fake server and runs it while another test thread forks. Recorded as a flake; not changed in this checkpoint.
+The Linux failure, `declared_lsp::crash_loops_stop_at_the_restart_limit_and_idle_servers_stop` (no process spawned), is in a file unchanged since `main` and passed 5 of 5 times locally. It looks like the Linux "text file busy" race: the test copies the fake server and runs it while another test thread forks. Recorded as a flake. The CI thread later added a brief retry when a spawn hits that error (`1efc2210`).
 
 ### Platforms
 
