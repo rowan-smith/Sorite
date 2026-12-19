@@ -1345,7 +1345,8 @@ jobs:
         run: |
           set -o pipefail
           cargo test --locked -p ide-process --test kernel_cgroup -- --include-ignored --test-threads=1 --nocapture 2>&1 | tee kernel.log
-          { echo "### Kernel cgroup evidence"; echo '```'; grep '^EVIDENCE' kernel.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # With --nocapture a test's output follows its name on the same line.
+          { echo "### Kernel cgroup evidence"; echo '```'; grep -o 'EVIDENCE .*' kernel.log || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: The containment suite on the kernel tier
         run: cargo test --locked -p ide-process --test contained --test supervisor
 
