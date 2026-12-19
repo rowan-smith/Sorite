@@ -753,3 +753,69 @@ fn a_tree_whose_sorite_and_supervisor_both_died_is_recovered() {
         ),
     }
 }
+
+/// Advisory overhead figures for the ledger (ADR 0102 section 8): start
+/// latency with and without a supervisor, the supervisor's resident
+/// memory, and one usage sample. Run with
+/// `cargo test --release -p ide-process --test contained measure -- --ignored --nocapture`.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "measurement, run by hand"]
+fn measure_overhead() {
+    fn median(mut v: Vec<f64>) -> f64 {
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v[v.len() / 2]
+    }
+    configure();
+    let supervisor = Supervisor::new();
+    let mut person_ms = Vec::new();
+    let mut agent_ms = Vec::new();
+    for _ in 0..20 {
+        let mut spec = ProcessSpec::new(FAKE, std::env::temp_dir(), owner()).arg("exit");
+        spec.stdout = OutputMode::Piped;
+        let t = Instant::now();
+        let h = supervisor.spawn(spec, None).unwrap();
+        person_ms.push(t.elapsed().as_secs_f64() * 1000.0);
+        h.wait_timeout(Duration::from_secs(10)).unwrap();
+        let t = Instant::now();
+        let h = supervisor.spawn(agent_spec(&["exit"]), None).unwrap();
+        agent_ms.push(t.elapsed().as_secs_f64() * 1000.0);
+        h.wait_timeout(Duration::from_secs(10)).unwrap();
+    }
+    let mut h = supervisor.spawn(agent_spec(&["tree"]), None).unwrap();
+    let mut lines = BufReader::new(h.take_stdout().unwrap()).lines();
+    let pids = numbers(&lines.next().unwrap().unwrap());
+    let sup = h.supervisor_pid().unwrap();
+    let status = std::fs::read_to_string(format!("/proc/{sup}/status")).unwrap();
+    let rss_kib: u64 = status
+        .lines()
+        .find_map(|l| l.strip_prefix("VmRSS:"))
+        .and_then(|v| v.split_whitespace().next()?.parse().ok())
+        .unwrap();
+    let t = Instant::now();
+    for _ in 0..100 {
+        std::hint::black_box(ide_process::contained::usage::from_proc(&pids));
+    }
+    let sample_us = t.elapsed().as_secs_f64() * 1e6 / 100.0;
+    h.terminate(Duration::from_millis(100));
+    h.wait_timeout(Duration::from_secs(10)).unwrap();
+    println!(
+        "{{\"metric\":\"agent_containment\",\"person_spawn_ms_median\":{:.2},\"agent_spawn_ms_median\":{:.2},\"supervisor_rss_kib\":{rss_kib},\"proc_sample_us\":{sample_us:.1}}}",
+        median(person_ms),
+        median(agent_ms)
+    );
+}
+
+/// AI off leaves nothing behind (ADR 0102 section 8): once the last
+/// supervisor was reaped, the spawner thread ends after its idle time.
+#[test]
+fn the_spawner_thread_ends_after_the_last_supervisor() {
+    let out = Command::new(PARENT)
+        .args(["idle", FAKE, "exit"])
+        .env("IDE_TEST_SUPERVISOR", SUPERVISOR)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("spawner gone"), "{text}");
+}

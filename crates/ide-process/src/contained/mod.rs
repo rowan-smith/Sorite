@@ -123,6 +123,10 @@ pub(crate) struct Control {
     record: Mutex<Option<residual::Record>>,
     /// Sorite removed the tree through its cgroup and saw it empty.
     kernel_cleaned: Mutex<bool>,
+    /// Keeps the spawner thread (and so the supervisor's parent-death
+    /// signal) alive while the supervisor may run; returned once it was
+    /// reaped ([`Control::release`]).
+    lease: Mutex<Option<Lease>>,
 }
 
 impl Drop for Control {
@@ -140,30 +144,100 @@ impl std::fmt::Debug for Control {
     }
 }
 
-/// Spawns supervisors from one long-lived thread: Linux delivers the
-/// parent-death signal when the *thread* that started a child exits.
-type SpawnRequest = (Spawn, mpsc::Sender<io::Result<Child>>);
+/// Spawns supervisors from one thread: Linux delivers the parent-death
+/// signal when the *thread* that started a child exits, so the thread
+/// lives while any supervisor it started may still run, and ends once
+/// none has for a while (30 s; AI off leaves no thread behind).
+type SpawnRequest = (Spawn, mpsc::Sender<io::Result<(Child, Lease)>>);
 
-fn spawner() -> &'static Mutex<mpsc::Sender<SpawnRequest>> {
-    static SPAWNER: OnceLock<Mutex<mpsc::Sender<SpawnRequest>>> = OnceLock::new();
-    SPAWNER.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<SpawnRequest>();
-        crate::spawn_thread("proc-supervisor-spawner", move || {
-            for (mut command, reply) in rx {
-                let _ = reply.send(crate::spawn_retrying_busy(&mut command));
-            }
-        });
-        Mutex::new(tx)
-    })
+/// How long the spawner thread stays after its last supervisor
+/// (milliseconds; 30 s unless a test shortens it).
+static SPAWNER_IDLE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(30_000);
+
+/// Tests: how long the spawner thread stays after its last supervisor.
+pub fn set_spawner_idle(idle: Duration) {
+    SPAWNER_IDLE_MS.store(
+        u64::try_from(idle.as_millis()).unwrap_or(u64::MAX),
+        std::sync::atomic::Ordering::Relaxed,
+    );
 }
 
-fn spawn_on_spawner(command: Spawn) -> io::Result<Child> {
+/// Supervisors started and not yet released (their `Lease` is alive).
+static LIVE_SUPERVISORS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Held for as long as a supervisor may run: until its process was
+/// reaped (it lives in [`Control`], or the failed launch that waited for
+/// it). The spawner thread does not end while one is held.
+#[derive(Debug)]
+pub(crate) struct Lease(());
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        LIVE_SUPERVISORS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+fn spawner_slot() -> &'static Mutex<Option<mpsc::Sender<SpawnRequest>>> {
+    static SLOT: OnceLock<Mutex<Option<mpsc::Sender<SpawnRequest>>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+
+fn start_spawner() -> mpsc::Sender<SpawnRequest> {
+    use std::sync::atomic::Ordering;
+    let (tx, rx) = mpsc::channel::<SpawnRequest>();
+    crate::spawn_thread("proc-supervisor-spawner", move || {
+        let serve = |(mut command, reply): SpawnRequest| {
+            let started = crate::spawn_retrying_busy(&mut command).map(|child| {
+                LIVE_SUPERVISORS.fetch_add(1, Ordering::SeqCst);
+                (child, Lease(()))
+            });
+            let _ = reply.send(started);
+        };
+        loop {
+            match rx.recv_timeout(Duration::from_millis(
+                SPAWNER_IDLE_MS.load(Ordering::Relaxed),
+            )) {
+                Ok(request) => serve(request),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    // Requests are sent under the slot's lock, so with it
+                    // held an empty channel stays empty until the slot is
+                    // cleared.
+                    let mut slot = crate::lock(spawner_slot());
+                    match rx.try_recv() {
+                        Ok(request) => {
+                            drop(slot);
+                            serve(request);
+                        }
+                        Err(_) if LIVE_SUPERVISORS.load(Ordering::SeqCst) == 0 => {
+                            *slot = None;
+                            return;
+                        }
+                        Err(_) => {}
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+        }
+    });
+    tx
+}
+
+fn spawn_on_spawner(command: Spawn) -> io::Result<(Child, Lease)> {
     let (tx, rx) = mpsc::channel();
-    crate::lock(spawner())
-        .send((command, tx))
-        .map_err(|_| io::Error::other("the supervisor spawner is gone"))?;
+    {
+        let mut slot = crate::lock(spawner_slot());
+        let sender = slot.get_or_insert_with(start_spawner);
+        sender
+            .send((command, tx))
+            .map_err(|_| io::Error::other("the supervisor spawner is gone"))?;
+    }
     rx.recv()
         .map_err(|_| io::Error::other("the supervisor spawner is gone"))?
+}
+
+/// Whether the spawner thread is running (tests: AI off leaves none).
+pub fn spawner_running() -> bool {
+    crate::lock(spawner_slot()).is_some()
 }
 
 fn send(socket: &UnixStream, command: &Command, fds: &[BorrowedFd<'_>]) -> io::Result<()> {
@@ -225,6 +299,7 @@ fn own_start() -> u64 {
 
 /// A started supervisor, before its root is started.
 pub(crate) struct Launch {
+    lease: Lease,
     tree: String,
     pub child: Child,
     socket: UnixStream,
@@ -355,7 +430,7 @@ fn launch_with(
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     crate::platform::prepare(&mut command);
-    let mut child = spawn_on_spawner(command)?;
+    let (mut child, lease) = spawn_on_spawner(command)?;
     let ready = (|| {
         send(
             &ours,
@@ -392,6 +467,7 @@ fn launch_with(
     })();
     match ready {
         Ok((notes, cgroup)) => Ok(Launch {
+            lease,
             tree: tree.to_owned(),
             child,
             socket: ours,
@@ -415,6 +491,7 @@ impl Launch {
         generation: u64,
     ) -> Result<(Child, Control), (Child, io::Error)> {
         let Launch {
+            lease,
             tree,
             child,
             socket,
@@ -475,6 +552,7 @@ impl Launch {
                 limit: Mutex::new(None),
                 record: Mutex::new(None),
                 kernel_cleaned: Mutex::new(false),
+                lease: Mutex::new(Some(lease)),
             },
         ))
     }
@@ -852,6 +930,8 @@ impl Control {
     /// The tree ended: its share returns to the pool (its CPU time stays
     /// spent for the holder while the holder has other trees).
     pub(crate) fn release(&self) {
+        // Called once the supervisor process was reaped.
+        crate::lock(&self.lease).take();
         if let Some(r) = crate::lock(&self.reservation).take() {
             r.pool().untrack(&self.tree, true);
         }
