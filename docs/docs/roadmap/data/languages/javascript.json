@@ -47,8 +47,11 @@
     "project-build": {
       "status": "verified",
       "summary": "npm, pnpm and Yarn workspaces found statically; install, scripts, tsc -b and tsc --noEmit with the project's own TypeScript.",
-      "detail": "Builds never use a global TypeScript; scripts run through the workspace's package manager.",
+      "detail": "Builds never use a global TypeScript; scripts run through the workspace's package manager. Project model (P4-009): workspace group, member source and test folders, output folders and node_modules excluded, workspace and tsconfig reference edges, package exports; tsc --showConfig evaluation on request in trusted folders (effective options after extends, path mappings).",
       "evidence": [
+        "test:crates/ide-core/tests/javascript_real.rs::tsc_evaluates_the_project_model_only_when_trusted",
+        "test:extensions/languages/javascript/src/project_facts_tests.rs::a_workspace_gives_members_edges_exports_and_output_folders",
+        "doc:docs/docs/roadmap/phase-4-validation.md#p4-009",
         "test:crates/ide-core/tests/javascript_real.rs::a_pnpm_workspace_installs_builds_checks_tests_and_runs",
         "test:extensions/languages/javascript/src/providers/tests.rs::npm_and_yarn_workspaces_exclude_and_leave_others_alone",
         "test:extensions/languages/javascript/src/tasks/tests.rs::workspace_tasks_use_its_package_manager_and_installed_tools"

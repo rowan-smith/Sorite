@@ -33,6 +33,8 @@ pub(crate) struct Package {
     pub bin: BTreeMap<String, String>,
     /// `"type": "module"`.
     pub module: bool,
+    /// Subpaths of `exports` (`.`, `./utils`), as written (P4-009).
+    pub exports: Vec<String>,
     pub unresolved: Vec<String>,
 }
 
@@ -54,6 +56,24 @@ pub(crate) fn parse_package(text: &str) -> Result<Package, String> {
         module: object.get("type").and_then(Value::as_str) == Some("module"),
         ..Package::default()
     };
+    match object.get("exports") {
+        Some(Value::String(_)) => package.exports.push(".".into()),
+        Some(Value::Object(map)) => {
+            let subpaths: Vec<String> = map
+                .keys()
+                .filter(|k| k.starts_with('.'))
+                .take(MAX_SCRIPTS)
+                .cloned()
+                .collect();
+            // Conditions only (`{"import": …, "require": …}`): the root.
+            package.exports = if subpaths.is_empty() {
+                vec![".".into()]
+            } else {
+                subpaths
+            };
+        }
+        _ => {}
+    }
     match object.get("bin") {
         Some(Value::String(path)) => {
             let name = package.name.as_deref().unwrap_or("bin");

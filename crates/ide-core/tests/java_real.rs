@@ -937,3 +937,89 @@ fn vineflower_decompiles_a_class_of_an_inspected_jar() {
     assert!(!document.text.contains("class Main"), "{}", document.text);
     assert_eq!(fs::read(&jar).unwrap(), before);
 }
+
+/// P4-009: a Gradle multi-project build is evaluated by Gradle itself
+/// (offline, Sorite's init script) only when trusted: source sets, the
+/// annotation-processor folder, the project dependency edge and the
+/// toolchain's language level; nothing is written into the project.
+/// The static model is partial and names why.
+#[test]
+#[ignore = "requires a JDK and Gradle"]
+fn gradle_evaluates_the_project_model_only_when_trusted() {
+    let f = Fixture::new("demo");
+    f.write(
+        "settings.gradle.kts",
+        "rootProject.name = \"demo\"\ninclude(\"app\", \"lib\")\n",
+    );
+    f.write(
+        "lib/build.gradle.kts",
+        "plugins { java }\njava { toolchain { languageVersion.set(JavaLanguageVersion.of(21)) } }\n",
+    );
+    f.write(
+        "app/build.gradle.kts",
+        "plugins { application }\ndependencies { implementation(project(\":lib\")) }\napplication { mainClass.set(\"app.Main\") }\n",
+    );
+    f.write(
+        "app/src/main/java/app/Main.java",
+        "package app;\npublic class Main { public static void main(String[] a) {} }\n",
+    );
+    f.write(
+        "lib/src/main/java/lib/L.java",
+        "package lib;\npublic class L {}\n",
+    );
+
+    let mut restricted = ide(&f, false);
+    let model = restricted.project_model();
+    let static_facts = model.project(PROJECT).unwrap().facts();
+    assert_eq!(
+        static_facts.origin,
+        ide_core::languages::project_model::FactOrigin::Partial
+    );
+    assert!(restricted.evaluate_project(PROJECT).is_err());
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!f.root.join(".gradle").exists(), "sentinel: Gradle ran");
+    drop(restricted);
+
+    let mut ide = ide(&f, true);
+    ide.evaluate_project(PROJECT).unwrap();
+    wait(
+        &mut ide,
+        "the Gradle evaluation",
+        Duration::from_secs(300),
+        |ide| {
+            !matches!(
+                ide.project_evaluation(PROJECT),
+                ide_core::project_model::EvaluationStatus::Running { .. }
+            )
+        },
+    );
+    assert!(
+        matches!(
+            ide.project_evaluation(PROJECT),
+            ide_core::project_model::EvaluationStatus::Ready { .. }
+        ),
+        "{:?}",
+        ide.project_evaluation(PROJECT)
+    );
+    let model = ide.project_model();
+    let facts = model.project(PROJECT).unwrap().facts();
+    let app = facts.variants.iter().find(|v| v.name == "app").unwrap();
+    assert_eq!(app.references, [f.root.join("lib")]);
+    let lib = facts.variants.iter().find(|v| v.name == "lib").unwrap();
+    assert_eq!(lib.defines, ["java.release=21"]);
+    assert!(
+        facts
+            .source_sets
+            .iter()
+            .any(|s| s.path == f.root.join("app/src/main/java"))
+    );
+    assert!(facts.source_sets.iter().any(|s| {
+        s.kind == ide_core::languages::project_model::SourceSetKind::Generated
+            && s.path.starts_with(f.root.join("app/build"))
+    }));
+    assert!(
+        !f.root.join(".gradle").exists(),
+        "Gradle's cache went into the project"
+    );
+    assert!(!f.root.join("app/build").exists(), "something was built");
+}

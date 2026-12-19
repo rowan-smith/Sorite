@@ -626,3 +626,118 @@ fn clangd_reads_the_compile_database_across_files() {
         })
     });
 }
+
+#[test]
+#[ignore = "requires a C compiler and CMake"]
+fn cmake_configure_evaluates_the_project_model_only_when_trusted() {
+    let f = Fixture::new("model");
+    let sentinel = f.config.with_file_name("cmake-ran");
+    f.write(
+        "CMakeLists.txt",
+        &format!(
+            "cmake_minimum_required(VERSION 3.16)\nproject(model C)\n\
+             file(TOUCH \"{}\")\n\
+             add_subdirectory(lib)\n\
+             if(UNIX)\n  add_executable(tool app/main.c)\n  target_link_libraries(tool PRIVATE core)\nendif()\n",
+            sentinel.display().to_string().replace('\\', "/")
+        ),
+    );
+    f.write(
+        "lib/CMakeLists.txt",
+        "add_library(core STATIC core.c)\ntarget_include_directories(core PUBLIC include)\n\
+         target_compile_definitions(core PUBLIC CORE_LEVEL=2)\n",
+    );
+    f.write(
+        "lib/core.c",
+        "#include \"core.h\"\nint core_level(void) { return CORE_LEVEL; }\n",
+    );
+    f.write("lib/include/core.h", "int core_level(void);\n");
+    f.write(
+        "app/main.c",
+        "#include \"core.h\"\nint main(void) { return core_level() - 2; }\n",
+    );
+
+    let mut restricted = ide(&f, false);
+    let model = restricted.project_model();
+    let facts = model.project(PROJECT).unwrap().facts();
+    assert_eq!(
+        facts.origin,
+        ide_core::languages::project_model::FactOrigin::Partial,
+        "{:?}",
+        facts.unresolved
+    );
+    assert!(restricted.project_evaluation_consent(PROJECT).is_some());
+    assert!(restricted.evaluate_project(PROJECT).is_err());
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !sentinel.exists(),
+        "sentinel: CMake ran in a restricted folder"
+    );
+    drop(restricted);
+
+    let mut ide = ide(&f, true);
+    ide.evaluate_project(PROJECT).unwrap();
+    wait(
+        &mut ide,
+        "the CMake evaluation",
+        Duration::from_secs(180),
+        |ide| {
+            !matches!(
+                ide.project_evaluation(PROJECT),
+                ide_core::project_model::EvaluationStatus::Running { .. }
+            )
+        },
+    );
+    assert!(
+        matches!(
+            ide.project_evaluation(PROJECT),
+            ide_core::project_model::EvaluationStatus::Ready { .. }
+        ),
+        "{:?}",
+        ide.project_evaluation(PROJECT)
+    );
+    assert!(sentinel.exists(), "CMake did not run");
+    let model = ide.project_model();
+    let facts = model.project(PROJECT).unwrap().facts();
+    assert!(matches!(
+        facts.origin,
+        ide_core::languages::project_model::FactOrigin::Evaluated(_)
+    ));
+    assert!(
+        facts.unresolved.iter().all(|u| !u.contains("condition")),
+        "{:?}",
+        facts.unresolved
+    );
+    let core = facts
+        .variants
+        .iter()
+        .find(|v| v.target.as_deref() == Some("core"))
+        .unwrap();
+    assert!(
+        core.defines.contains(&"CORE_LEVEL=2".to_owned()),
+        "{:?}",
+        core.defines
+    );
+    let tool = facts
+        .variants
+        .iter()
+        .find(|v| v.target.as_deref() == Some("tool"))
+        .unwrap();
+    assert!(
+        tool.defines.contains(&"CORE_LEVEL=2".to_owned()),
+        "{:?}",
+        tool.defines
+    );
+    assert_eq!(tool.references, [f.root.join("lib")]);
+    assert!(
+        facts
+            .source_sets
+            .iter()
+            .any(|s| { s.target.as_deref() == Some("tool") && s.path == f.root.join("app") }),
+        "{:?}",
+        facts.source_sets
+    );
+    // Nothing was configured or built inside the project.
+    assert!(!f.root.join("build").exists());
+    assert!(!f.root.join("CMakeCache.txt").exists());
+}

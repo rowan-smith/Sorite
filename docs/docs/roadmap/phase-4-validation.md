@@ -892,3 +892,73 @@ All on the development VM, 2026-12-19. Not run locally: the WebView workbench (n
 - Rust: host target only; cross-compilation targets are not modelled.
 - Evaluated results are not persisted across restarts (P4-010 restores the static model and choices) and staleness relies on the watcher seeing the change.
 - The project view shows evaluation state but has no row action yet; the command acts on the active file's project.
+
+## P4-009: Project model providers: Java, JavaScript and TypeScript, Python, C and C++ {#p4-009}
+
+**Result:** done. The four remaining ecosystems fill the logical project model with static facts at discovery and, through the P4-008 evaluation path ([ADR 0104](../adr/0104-project-model-evaluation-host.md)), with evaluated facts from their own tools when the person runs **Evaluate Project Model** in a trusted folder. No core contract changed; the core gained watching of evaluated inputs. Architecture: [Projects](../architecture/projects.md#evaluated-models); user pages: [Java](../languages/java.md), [JavaScript and TypeScript](../languages/javascript.md), [Python](../languages/python.md), [C and C++](../languages/cpp.md).
+
+**Changed files:**
+- `extensions/languages/java/src/project_facts.rs` (new: Maven and Gradle static facts; offline effective POM and Gradle init-script steps and readers; 3 tests), `providers.rs` (facts on descriptors, evaluation methods).
+- `extensions/languages/javascript/src/project_facts.rs` and `project_facts_tests.rs` (new: workspace facts, `tsc --showConfig` steps and reader; 2 tests), `model.rs` (package `exports`), `providers.rs`.
+- `extensions/languages/python/src/project_facts.rs` and `project_facts_tests.rs` (new: layout, namespace packages, uv workspace, path and workspace dependencies, environments as variants, interpreter probe and reader; 3 tests), `providers.rs`.
+- `extensions/languages/cpp/src/project_facts.rs` and `project_facts_tests.rs` (new: CMake and Meson facts, CMake File API and `meson introspect` evaluation into a private folder; 5 tests), `providers.rs`.
+- `crates/ide-language-api/src/project_model.rs` (source sets bound 64 → 512, exclusions 64 → 256: a Gradle build with many modules has more); [ADR 0103](../adr/0103-logical-project-model.md) decision 9 updated.
+- `crates/ide-core/src/project_model/evaluation.rs` (`watched_inputs`, bounded at 1,024), `watch.rs` (folders of evaluated inputs are watched and their files stamped when polled; a folder whose set of stamped files changes takes a new baseline instead of reporting its files as edited).
+- Real-tool tests: `java_real.rs`, `javascript_real.rs`, `python_real.rs`, `cpp_real.rs` (one each).
+- Docs: [Projects](../architecture/projects.md), the four language pages, language matrix data (`java.json`, `javascript.json`, `python.json`, `cpp.json`) and page.
+
+**Decisions:**
+- **Offline, private and nothing built.** Maven runs `-o help:effective-pom`; Gradle runs `--offline --no-daemon` with its project cache in the temporary folder, so no `.gradle/` appears in the project; CMake and Meson configure into a private folder outside the workspace, removed after reading; Python runs with `-E -B`.
+- **CMake through the File API, not compile databases.** The codemodel gives targets, their folders, defines, include folders, language standards and dependencies, and `cmakeFiles-v1` lists every listfile read, which become the staleness inputs. Compile databases stay the static source for clangd.
+- **Python environments are variants.** Each environment found by its files is a choosable context with its version; evaluation reports editable roots from `sys.path`.
+- **Evaluated inputs are watched.** Inputs often sit in folders that are neither a project root nor open in the explorer (a member's `tsconfig.json`, a subproject's build file). Their folders are now watched (natively, or polled with file stamps); found while writing the real tests.
+- **A newly stamped folder is not an edit.** When a folder became a project root (or gained evaluated inputs), its first stamped poll reported every manifest as changed, which marked a running evaluation stale. The stamp now records which files were stamped, and a different set is a new baseline.
+
+### Measurements {#p4-009-measurements}
+
+Advisory, development VM (Linux x86_64, 4 vCPU). Wall time of each real-tool test (two discoveries and one evaluation): Gradle 8.14.3 with JDK 21, two modules, 5.1 s (Gradle start dominates); TypeScript 6.0.2 global `tsc`, one member, 1.3 s including a staleness round trip; Python 3.13 venv, 0.5 s; CMake 3.28.3 with GCC 13, two targets, 0.6 s. Owner-thread work per finished evaluation stays one model rebuild. Virtual machine figures, not hardware results.
+
+### Requirement trace {#p4-009-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Java: Maven reactor and effective model; Gradle multi-project and included builds by a supervised process under permission; source sets, test roots, annotation-processor output, language level per module | `gradle_evaluates_the_project_model_only_when_trusted` (real Gradle: edge `app` → `lib`, `java.release=21`, generated source set, no `.gradle` or `build/` in the project), `maven_effective_pom_gives_modules_folders_and_edges`, `gradle_lines_give_source_sets_generated_output_and_edges` |
+| JS/TS: npm, pnpm, Yarn workspaces; `tsconfig` references and path mappings; package exports; generated output | `a_workspace_gives_members_edges_exports_and_output_folders`, `show_config_gives_effective_options_and_path_mappings`, `tsc_evaluates_the_project_model_only_when_trusted` (real tsc: `extends` resolved, path mapping, `rootDir`, `outDir` excluded, nothing emitted) |
+| Python: `pyproject.toml` and conventional layouts, environments as project context, namespace packages, test roots; build backends not run without permission | `a_uv_workspace_member_has_its_layout_edges_and_group`, `setup_py_and_dynamic_metadata_are_partial`, `the_interpreter_report_adds_editable_roots_and_the_version`, `the_environment_evaluates_the_project_model_only_when_trusted` (real venv: editable root, version on the `.venv` variant) |
+| C/C++: compilation databases, CMake File API under permission, presets, targets, include and define sets, generated headers; Meson introspection | `cmake_configure_evaluates_the_project_model_only_when_trusted` (real CMake: conditional target resolved, defines, dependency edge, nothing in the project), `a_file_api_reply_gives_targets_defines_dependencies_and_inputs`, `meson_introspection_gives_targets_and_build_files`, `cmake_static_facts_have_presets_targets_and_tests` |
+| Static versus evaluated marked | Every provider test asserts `FactOrigin` (static, partial with the reason, evaluated with tool and version) |
+| Same contract as P4-008, no ecosystem logic in the core | Only provider crates implement the steps; the core change is ecosystem-neutral input watching |
+| Supervised, lazy, unloaded when idle | P4-008 path unchanged (`tool_runs`, 120 s per step, 16 MiB, 64 steps, 2 at once); one-shot processes; Gradle `--no-daemon` |
+| Executes project code only with the execution permission; restricted-folder sentinel per evaluator | Each real test asserts the restricted refusal; Python and CMake sentinels (a `.pth` import and `file(TOUCH)`) prove the tool never ran while restricted and did run when trusted; Gradle checks `.gradle`; the synthetic core sentinel from P4-008 |
+| No network without consent | Maven `-o`, Gradle `--offline`; tsc, Python and CMake configure do not download (a project's own CMake scripts could, as the consent text says) |
+| Untrusted input bounded | Replies 16 MiB, targets 512, defines 64 and folders 32 per target, import roots 64, inputs 256 per project and 1,024 watched, File API file names cannot leave the reply folder (tested) |
+| Changed-metadata refresh | `tsc_evaluates_the_project_model_only_when_trusted` (an edit to the member's `tsconfig.json` marks the result stale, polled watcher); P4-008 session test |
+| Cross-project edges per fixture | Gradle `project(":lib")`, tsconfig and workspace references, uv `workspace = true` and `path` sources, CMake target dependencies |
+| Compatibility matrices with evidence | Four language data files and the generated page (`language_matrix.py --check`) |
+
+### Unified UI {#p4-009-unified-ui}
+
+Place: the focused project view (U7). Nothing new in the shell: the P4-007 view shows the groups, source sets and references of the new ecosystems from the model, and the P4-008 command, dialog and row states cover their evaluations. No ecosystem node kind or icon is hard-coded.
+
+### Validation {#p4-009-validation}
+
+| Check | Command | Result |
+|---|---|---|
+| Providers and contract | `cargo test -p ide-lang-cpp -p ide-lang-python -p ide-lang-javascript -p ide-lang-java -p ide-language-api -p ide-languages` | Pass (new: 3 Java, 2 JS/TS, 3 Python, 5 C/C++ tests) |
+| Session-level | `cargo test -p ide-core --features testing --test project_model --test watch` | Pass: 7, 8 |
+| Core | `cargo test -p ide-core --features testing --no-fail-fast` | 992 passed, 1 failed: `settings_catalogue::the_catalogue_lists_categories_kinds_and_scopes`, the concurrent AG-012 `ai.agent.limits` settings failure recorded at P4-008 (not touched here); passes after rebasing onto AG-012's fix f89fd1f |
+| Real tools | `cargo test -p ide-core --features testing --test <java_real\|javascript_real\|python_real\|cpp_real> <gradle_evaluates\|tsc_evaluates\|the_environment_evaluates\|cmake_configure_evaluates> -- --ignored` | Pass (Gradle 8.14.3, JDK 21; tsc 6.0.2; Python 3.13; CMake 3.28.3, GCC 13) |
+| Generated docs | `python3 tools/docs/language_matrix.py --check` | Pass |
+| Docs | `npm run build` in `docs/` | Pass |
+| Lints | `cargo fmt --all -- --check`; `cargo clippy -p ide-core --features testing -p ide-lang-cpp -p ide-lang-python -p ide-lang-javascript -p ide-lang-java -p ide-language-api --all-targets -- -D warnings` | Pass |
+
+All on the development VM, 2026-12-19. Not run locally: Maven evaluation against real Maven (the VM has no local repository, and Maven runs offline), Meson (not installed on the VM), the WebView workbench (not touched), Windows and macOS (CI runners at the checkpoint).
+
+### Limits {#p4-009-limits}
+
+- Maven evaluation is unit-tested against a recorded effective POM only; it needs the help plugin in the local repository. Meson evaluation is unit-tested only. Corpus entries for the four ecosystems are not added yet (P4H).
+- CMake evaluation uses the first configure preset (or none) and reads the first configuration of a multi-config generator; per-file flags are summarised per target (defines, standard, include count), not per file.
+- Python evaluation runs the first environment found, not yet the interpreter chosen for the project; build backends never run, so dynamic metadata stays unknown.
+- JS/TS evaluation reads `tsconfig` files only; conditional exports and bundler configuration are not evaluated.
+- Gradle and CMake evaluation are slow and version-sensitive; evaluated with Gradle 8.14.3 and CMake 3.28.3 (the File API needs 3.14+; `--preset` with `-B` needs 3.21+).
+- Real-tool evidence so far from the Linux x86_64 development VM; the real-toolchains CI job runs the new tests at the checkpoint.

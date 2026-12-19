@@ -50,8 +50,12 @@
     "project-build": {
       "status": "verified",
       "summary": "Maven reactors, Gradle builds and loose sources found statically; compile, test, package, run and bootRun tasks, wrappers preferred.",
-      "detail": "Running one module of a Maven reactor needs its sibling modules installed (mvn install); Gradle runs only classes the build names.",
+      "detail": "Running one module of a Maven reactor needs its sibling modules installed (mvn install); Gradle runs only classes the build names. Project model (P4-009): reactor and Gradle build groups, source sets by role, annotation-processor output, project edges, language level per module; evaluated on request in trusted folders (offline effective POM, Gradle init script).",
       "evidence": [
+        "test:crates/ide-core/tests/java_real.rs::gradle_evaluates_the_project_model_only_when_trusted",
+        "test:extensions/languages/java/src/project_facts.rs::maven_effective_pom_gives_modules_folders_and_edges",
+        "test:extensions/languages/java/src/project_facts.rs::gradle_lines_give_source_sets_generated_output_and_edges",
+        "doc:docs/docs/roadmap/phase-4-validation.md#p4-009",
         "test:crates/ide-core/tests/java_real.rs::a_maven_reactor_builds_tests_and_reports_problems",
         "test:crates/ide-core/tests/java_real.rs::a_gradle_build_runs_its_application_and_reports_test_failures",
         "test:crates/ide-core/tests/java_real.rs::running_one_reactor_module_explains_the_missing_sibling_install",

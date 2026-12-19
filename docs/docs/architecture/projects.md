@@ -86,6 +86,12 @@ sequenceDiagram
 |---|---|---|
 | Rust | `cargo metadata --format-version 1 --no-deps --offline`, `rustc --print cfg` | resolve or download dependencies, build, run build scripts |
 | .NET | `dotnet msbuild <project> -getProperty:… -getItem:…`, again per target framework of a multi-targeted project; the SDK `global.json` selects | run targets, restore, write files |
+| Java (Maven) | `mvn -B -o help:effective-pom`, the wrapper when present | go online, build, write into the project |
+| Java (Gradle) | `gradle --offline --no-daemon -q help` with an init script that prints the model; project cache in the temporary folder | go online, build, keep a daemon, write `.gradle/` into the project |
+| JavaScript and TypeScript | the project's own `tsc --showConfig -p <tsconfig>` (with Node), per tsconfig | compile, emit, install |
+| Python | the project's environment's interpreter (else `python3`) with `-E -B -c` to print its version and `sys.path` | run a build backend, install, write bytecode |
+| C and C++ (CMake) | `cmake [--preset <first>] -S <project> -B <private folder>` with File API queries; the folder is outside the workspace and removed afterwards | build, touch the project's own build folders |
+| C and C++ (Meson) | `meson setup <private folder> <project>`, then `meson introspect --targets --buildsystem-files --projectinfo` | build, touch the project's own build folders |
 
 - **Static first.** Without evaluation the model shows static facts. Cargo facts are marked partial. .NET facts are partial when a condition, a property or `Directory.Build.*` is involved, and each case is listed.
 - **Permission.** Evaluation needs the root's execution permission, is refused in a restricted folder without asking the provider for anything, stops when trust is withdrawn and never starts on its own.
@@ -96,6 +102,14 @@ sequenceDiagram
 |---|---|---|---|
 | Rust | Cargo workspace (`Cargo.toml` with `[workspace]`) | `src`, `examples` (main); `tests`, `benches` (test), per package | `target/` excluded |
 | .NET | Solution (`.sln`, `.slnx`, `.slnf`; several in one folder form one group) | each project's folder (test projects as test) | `obj/` generated, `bin/` excluded (evaluated: the project's own paths) |
+| Java | Maven reactor, Gradle build (`settings.gradle[.kts]`) | `src/main/java`, `src/main/resources`, `src/test/java` per module (evaluated: the build's own source sets) | annotation-processor output generated; `target/`, `build/` excluded |
+| JavaScript and TypeScript | npm, pnpm or Yarn workspace | each member's `src` (or folder) and test folders; evaluated: `rootDir` | `outDir`, `dist`, `build`, `out`, `node_modules` excluded |
+| Python | uv workspace (`[tool.uv.workspace]`) | `src/` or the project folder; `tests`/`test` (test); evaluated: editable roots on `sys.path` | environments, `build`, `dist`, `*.egg-info` excluded |
+| C and C++ | CMake or Meson project | each target's listfile folder (tests as test); evaluated: the folders of each target's sources | `build`, `out`, `.cache` excluded; evaluated: generated sources in the build folder |
+
+Evaluated inputs are watched. The folders of the files an evaluation read are added to the watched folders (at most 1,024 inputs over all projects), so an edit to a member's `tsconfig.json` or a subproject's build file marks the result stale even when that folder is not open in the explorer.
+
+Environments are a Python project's variants: each environment found by its files (`.venv`, `venv`, `env`, uv's project environment) is a context the person can choose, with its Python version.
 
 ## The workspace dependency graph
 

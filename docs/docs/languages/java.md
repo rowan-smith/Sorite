@@ -17,7 +17,7 @@ Edit, build, run and test Maven and Gradle projects with Eclipse JDT LS. Java de
 
 ## Work with a project
 
-1. Open the folder with `pom.xml`, `build.gradle(.kts)` or loose sources and trust it. Reactors, modules, main classes, Spring Boot applications and test sources are found from the files.
+1. Open the folder with `pom.xml`, `build.gradle(.kts)` or loose sources and trust it. Reactors, modules, main classes, Spring Boot applications and test sources are found from the files. For the build's exact model (source sets, annotation-processor output, language level per module), run **Evaluate Project Model** from the command palette: Sorite runs Maven's offline effective POM or Gradle offline with an init script, after showing what will run. Nothing is built and nothing is downloaded.
 2. Open a `.java` file: JDT LS compiles with the JDK the project resolved, across modules.
 3. **Build** with **Ctrl+Shift+B** (compile, test, package); tasks get `JAVA_HOME` for that JDK.
 4. **Run** a main class or `bootRun` with **Ctrl+F5**.
@@ -32,6 +32,8 @@ Edit, build, run and test Maven and Gradle projects with Eclipse JDT LS. Java de
 - **Bytecode and decompiled source** for classes ([Compiled artifacts](../guides/artifacts.md)).
 
 ## Limits
+
+- The evaluated Maven model needs the plugins already in the local repository (Maven runs offline); a fresh machine fails the step with Maven's message. Gradle evaluation runs offline too.
 
 :::note[No Java debugging yet]
 

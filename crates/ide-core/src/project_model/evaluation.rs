@@ -55,6 +55,9 @@ pub const STEP_TIME: Duration = Duration::from_secs(120);
 const MAX_CHANGED_WHILE_RUNNING: usize = 256;
 /// Standard-error lines kept per step.
 const STDERR_LINES: usize = 12;
+/// At most this many evaluated input files are watched for staleness, over
+/// all projects (their folders are watched, at most one per input).
+pub(crate) const MAX_WATCHED_INPUTS: usize = 1024;
 
 /// Where a project's evaluation stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +114,25 @@ pub(crate) struct Evaluations {
 }
 
 impl Evaluations {
+    /// The files that ready results read, whose change makes them stale
+    /// (bounded by [`MAX_WATCHED_INPUTS`]), and a key that changes when
+    /// that set may have.
+    pub(crate) fn watched_inputs(&self) -> (u64, Vec<PathBuf>) {
+        let mut ready = 0u64;
+        let mut inputs = Vec::new();
+        for entry in self.entries.values() {
+            if let Entry::Ready(done) = entry {
+                ready += 1;
+                for p in &done.inputs {
+                    if inputs.len() < MAX_WATCHED_INPUTS {
+                        inputs.push(p.clone());
+                    }
+                }
+            }
+        }
+        (self.next_order.wrapping_mul(1 << 20) ^ ready, inputs)
+    }
+
     pub(crate) fn status(&self, project: &str) -> EvaluationStatus {
         match self.entries.get(project) {
             None => EvaluationStatus::None,
@@ -447,6 +469,11 @@ impl Job {
 }
 
 impl crate::Ide {
+    /// For the watcher: the files evaluations read, and a key for the set.
+    pub(crate) fn project_model_watched_inputs(&self) -> (u64, Vec<PathBuf>) {
+        self.project_model.evaluations.watched_inputs()
+    }
+
     /// The discovered (static) descriptor of `project`, while discovery is
     /// current.
     fn discovered_project(&self, project: &str) -> Option<&ProjectDescriptor> {

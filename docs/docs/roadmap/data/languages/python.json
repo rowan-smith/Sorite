@@ -45,12 +45,16 @@
       "summary": "One interpreter per project; no test matrix across interpreters (tox, nox)."
     },
     "project-build": {
-      "status": "partial",
+      "status": "implemented",
       "summary": "Conventional layouts, packages and tests found statically, with version, build backend, lock files and dependencies; backends are never run.",
       "evidence": [
+        "test:crates/ide-core/tests/python_real.rs::the_environment_evaluates_the_project_model_only_when_trusted",
+        "test:extensions/languages/python/src/project_facts_tests.rs::a_uv_workspace_member_has_its_layout_edges_and_group",
+        "doc:docs/docs/roadmap/phase-4-validation.md#p4-009",
         "test:extensions/languages/python/src/providers/tests.rs::projects_packages_and_tests_are_found_statically",
         "test:extensions/languages/python/src/providers/tests.rs::package_metadata_and_lock_files_are_facts"
-      ]
+      ],
+      "detail": "Project model (P4-009): src or flat layout, namespace packages, test roots, uv workspace group, path and workspace dependency edges, environments as project contexts; the environment's interpreter is run on request in trusted folders for its version and editable roots."
     },
     "semantic": {
       "status": "verified",

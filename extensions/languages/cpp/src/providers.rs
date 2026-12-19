@@ -18,6 +18,7 @@ use ide_language_api::prelude::{
     ProviderId, ProviderRole, ResolvedTools, RootMarker, TargetKind, ToolchainCandidate,
     ToolchainRequest, ToolchainStatus, WorkspaceSnapshot,
 };
+use ide_language_api::project_model::ProjectFacts;
 
 /// Loose source files read for a `main` per discovery.
 const MAX_LOOSE_FILES: usize = 64;
@@ -119,6 +120,7 @@ struct Found {
     system: System,
     targets: Vec<ProjectTarget>,
     cpp: bool,
+    facts: ProjectFacts,
 }
 
 impl LanguageProvider for CppProjects {
@@ -143,6 +145,23 @@ impl LanguageProvider for CppProjects {
             // Written by every configure (with the File API reply).
             RootMarker::File("compile_commands.json"),
         ]
+    }
+    fn evaluation_consent(&self, project: &ProjectDescriptor) -> Option<String> {
+        crate::project_facts::consent(project)
+    }
+    fn evaluation_step(
+        &self,
+        project: &ProjectDescriptor,
+        done: &[ide_language_api::project_model::EvaluationOutput],
+    ) -> Result<Option<ide_language_api::project_model::EvaluationStep>, ProviderError> {
+        crate::project_facts::next_step(project, done).map_err(ProviderError::Invalid)
+    }
+    fn read_evaluation(
+        &self,
+        project: &ProjectDescriptor,
+        outputs: &[ide_language_api::project_model::EvaluationOutput],
+    ) -> Result<ide_language_api::project_model::EvaluatedModel, ProviderError> {
+        crate::project_facts::read_evaluation(project, outputs).map_err(ProviderError::Invalid)
     }
 
     fn discover_projects(
@@ -217,11 +236,14 @@ impl LanguageProvider for CppProjects {
                     && sources
                         .iter()
                         .any(|s| is_under(s, dir) && model::is_cpp_source(s)));
+            let presets = model::read_presets(&root).ok().flatten();
+            let facts = crate::project_facts::cmake_facts(&root, &listfiles, presets.as_ref());
             found.push(Found {
                 root: dir.clone(),
                 system: System::Cmake,
                 targets: cmake_targets(&root, listfiles, cpp),
                 cpp,
+                facts,
             });
         }
         for dir in &meson {
@@ -233,11 +255,13 @@ impl LanguageProvider for CppProjects {
             }
             let files = model::read_meson(&root);
             let cpp = files.languages.iter().any(|l| l == "cpp");
+            let facts = crate::project_facts::meson_facts(&root, &files);
             found.push(Found {
                 root: dir.clone(),
                 system: System::Meson,
                 targets: meson_targets(&root, files, cpp),
                 cpp,
+                facts,
             });
         }
         for dir in &make {
@@ -256,6 +280,7 @@ impl LanguageProvider for CppProjects {
                 system: System::Make,
                 targets: make_targets(&root, cpp),
                 cpp,
+                facts: crate::project_facts::other_facts(&root),
             });
         }
         for dir in &databases {
@@ -275,6 +300,7 @@ impl LanguageProvider for CppProjects {
                 system: System::Database,
                 targets: vec![package],
                 cpp,
+                facts: crate::project_facts::other_facts(&root),
             });
         }
         // Loose sources in no project: the shallowest folders that hold
@@ -315,6 +341,7 @@ impl LanguageProvider for CppProjects {
                 }
             }
             found.push(Found {
+                facts: crate::project_facts::other_facts(&root),
                 root: dir,
                 system: System::Standalone,
                 targets,
@@ -333,7 +360,7 @@ impl LanguageProvider for CppProjects {
                 provider: self.id.clone(),
                 root: snapshot.absolute(&f.root),
                 language: LanguageId::new(if f.cpp { "cpp" } else { "c" }),
-                model: Default::default(),
+                model: f.facts,
                 toolchain: None,
                 targets: {
                     debug_assert_eq!(

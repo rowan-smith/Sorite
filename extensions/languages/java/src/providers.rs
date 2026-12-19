@@ -540,6 +540,28 @@ fn targets(discovery: &mut Discovery<'_>, build: &Build, budget: &mut usize) -> 
     packages
 }
 
+/// The build's static project facts (P4-009).
+fn build_facts(
+    snapshot: &WorkspaceSnapshot,
+    build: &Build,
+) -> ide_language_api::project_model::ProjectFacts {
+    let root = snapshot.absolute(&build.root);
+    let modules: Vec<crate::project_facts::ModuleInfo> = build
+        .modules
+        .iter()
+        .map(|m| crate::project_facts::ModuleInfo {
+            dir: snapshot.absolute(&m.dir),
+            name: m.name.clone(),
+            source_root: snapshot.absolute(&m.source_root),
+            test_root: (!m.test_root.is_empty()).then(|| snapshot.absolute(&m.test_root)),
+            release: m.release.clone(),
+            depends_on: m.depends_on.iter().map(|d| snapshot.absolute(d)).collect(),
+            unresolved: m.unresolved.clone(),
+        })
+        .collect();
+    crate::project_facts::static_facts(&root, BuildKind::of(&root), &modules)
+}
+
 impl LanguageProvider for JavaProjects {
     fn id(&self) -> &ProviderId {
         &self.id
@@ -561,6 +583,23 @@ impl LanguageProvider for JavaProjects {
         ]
     }
 
+    fn evaluation_consent(&self, project: &ProjectDescriptor) -> Option<String> {
+        crate::project_facts::consent(project)
+    }
+    fn evaluation_step(
+        &self,
+        project: &ProjectDescriptor,
+        done: &[ide_language_api::project_model::EvaluationOutput],
+    ) -> Result<Option<ide_language_api::project_model::EvaluationStep>, ProviderError> {
+        Ok(crate::project_facts::next_step(project, done))
+    }
+    fn read_evaluation(
+        &self,
+        project: &ProjectDescriptor,
+        outputs: &[ide_language_api::project_model::EvaluationOutput],
+    ) -> Result<ide_language_api::project_model::EvaluatedModel, ProviderError> {
+        crate::project_facts::read_evaluation(project, outputs).map_err(ProviderError::Invalid)
+    }
     fn discover_projects(
         &self,
         snapshot: &WorkspaceSnapshot,
@@ -648,7 +687,7 @@ impl LanguageProvider for JavaProjects {
                 provider: self.id.clone(),
                 root: snapshot.absolute(&build.root),
                 language: LanguageId::new("java"),
-                model: Default::default(),
+                model: build_facts(snapshot, build),
                 toolchain: None,
                 targets: targets(&mut discovery, build, &mut budget),
             });

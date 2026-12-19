@@ -123,7 +123,11 @@ impl std::fmt::Debug for WatchState {
 
 /// A polled folder's state: its modification time and those of the open
 /// documents in it.
-type Stamp = (Option<SystemTime>, u64);
+/// A polled folder's time, a hash of its documents' and stamped files'
+/// stamps, and a hash of which files were stamped (a folder that just
+/// became a project root, or whose evaluated inputs changed, takes a new
+/// baseline rather than reporting its files as edited).
+type Stamp = (Option<SystemTime>, u64, u64);
 
 impl WatchState {
     pub(crate) fn new(limits: WatchLimits, waker: Arc<dyn Fn() + Send + Sync>) -> Self {
@@ -366,6 +370,7 @@ impl Ide {
         self.exclusions.version().hash(&mut h);
         self.vcs_watch_folders().hash(&mut h);
         self.toolchains_active().len().hash(&mut h);
+        self.project_model_watched_inputs().0.hash(&mut h);
         let inputs = h.finish();
         if inputs == self.watch.inputs {
             return;
@@ -445,6 +450,19 @@ impl Ide {
                 }
             }
         }
+        // The folders of files that evaluated project models read (P4-008):
+        // their change makes the result stale (bounded by
+        // MAX_WATCHED_INPUTS).
+        let (_, evaluated) = self.project_model_watched_inputs();
+        let mut input_dirs: Vec<PathBuf> = evaluated
+            .iter()
+            .filter_map(|p| p.parent())
+            .filter(|d| inside_roots(d))
+            .map(Path::to_path_buf)
+            .collect();
+        input_dirs.sort();
+        input_dirs.dedup();
+        wanted.extend(input_dirs.into_iter().map(|d| (d, true)));
         // Loaded explorer folders, shallow first. Ignored or excluded
         // folders (build output, dependencies) are polled, never watched
         // natively; folders reached through a link out of the workspace
@@ -486,24 +504,37 @@ impl Ide {
         let markers = self.manifest_markers();
         let model = self.project_model();
         let project_roots: HashSet<&Path> = model.projects.iter().map(|p| p.root()).collect();
+        // Evaluated inputs edited in place change no folder time either.
+        let (_, evaluated) = self.project_model_watched_inputs();
         for dir in dirs {
             let mut h = std::collections::hash_map::DefaultHasher::new();
             for doc in docs.iter().filter(|d| d.parent() == Some(&dir)) {
                 crate::exclusions::stamp(doc).hash(&mut h);
             }
-            let manifests = if project_roots.contains(dir.as_path()) {
+            let mut manifests = if project_roots.contains(dir.as_path()) {
                 manifests_in(&dir, &markers)
             } else {
                 Vec::new()
             };
+            for input in evaluated
+                .iter()
+                .filter(|p| p.parent() == Some(dir.as_path()))
+            {
+                if !manifests.contains(input) {
+                    manifests.push(input.clone());
+                }
+            }
+            let mut set = std::collections::hash_map::DefaultHasher::new();
             for m in &manifests {
                 crate::exclusions::stamp(m).hash(&mut h);
+                m.hash(&mut set);
             }
             let stamp = (
                 std::fs::symlink_metadata(&dir)
                     .ok()
                     .and_then(|m| m.modified().ok()),
                 h.finish(),
+                set.finish(),
             );
             let previous = self.watch.polled.insert(dir.clone(), Some(stamp));
             // A folder just moved to polling may have changed between its
@@ -516,7 +547,7 @@ impl Ide {
                 }
                 // Only a change, never the first baseline, counts as a
                 // manifest edit.
-                if previous.flatten().is_some() {
+                if previous.flatten().is_some_and(|p| p.2 == stamp.2) {
                     self.watch.pending.extend(manifests);
                 }
                 self.watch.deadline = Some(Instant::now());

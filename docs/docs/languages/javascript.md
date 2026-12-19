@@ -18,7 +18,7 @@ Edit, build, run, test and debug Node.js projects with typescript-language-serve
 
 ## Work with a project
 
-1. Open the folder and trust it. npm, pnpm and Yarn workspaces, packages, scripts, test targets and `tsconfig` references are read from the files.
+1. Open the folder and trust it. npm, pnpm and Yarn workspaces, packages, scripts, test targets and `tsconfig` references are read from the files. A `tsconfig` that `extends` another is read fully when you run **Evaluate Project Model** from the command palette: the project's own `tsc --showConfig` gives the effective options and path mappings. Nothing is compiled.
 2. **Install** dependencies when Sorite asks: restoring needs your consent, and lifecycle scripts never run during a preview.
 3. **Build** with **Ctrl+Shift+B** (`tsc -b`, or `tsc --noEmit` to type-check) using the project's own TypeScript.
 4. **Run** a script, an entry file or a development server with **Ctrl+F5**.
@@ -35,6 +35,7 @@ Edit, build, run, test and debug Node.js projects with typescript-language-serve
 
 ## Limits
 
+- The evaluated model reads `tsconfig` files; conditional package exports and bundler settings are not evaluated.
 - No attaching to a running process yet; browser debugging is planned only (launch plans exist).
 - ESLint and `tsc` output become problems; rename and code actions come from the server.
 

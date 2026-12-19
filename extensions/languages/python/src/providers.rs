@@ -259,6 +259,23 @@ impl LanguageProvider for PythonProjects {
             RootMarker::File("requirements.txt"),
         ]
     }
+    fn evaluation_consent(&self, project: &ProjectDescriptor) -> Option<String> {
+        crate::project_facts::consent(project)
+    }
+    fn evaluation_step(
+        &self,
+        project: &ProjectDescriptor,
+        done: &[ide_language_api::project_model::EvaluationOutput],
+    ) -> Result<Option<ide_language_api::project_model::EvaluationStep>, ProviderError> {
+        Ok(crate::project_facts::next_step(project, done))
+    }
+    fn read_evaluation(
+        &self,
+        project: &ProjectDescriptor,
+        outputs: &[ide_language_api::project_model::EvaluationOutput],
+    ) -> Result<ide_language_api::project_model::EvaluatedModel, ProviderError> {
+        crate::project_facts::read_evaluation(project, outputs).map_err(ProviderError::Invalid)
+    }
     fn discover_projects(
         &self,
         snapshot: &WorkspaceSnapshot,
@@ -279,7 +296,22 @@ impl LanguageProvider for PythonProjects {
                 provider: self.id.clone(),
                 root: snapshot.absolute(&dir),
                 language: LanguageId::new("python"),
-                model: Default::default(),
+                model: {
+                    let prefix = if dir.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{dir}/")
+                    };
+                    let own: Vec<&str> = files
+                        .iter()
+                        .filter_map(|f| f.strip_prefix(prefix.as_str()))
+                        .collect();
+                    crate::project_facts::static_facts(
+                        &snapshot.absolute(&dir),
+                        &snapshot.root,
+                        &own,
+                    )
+                },
                 toolchain: None,
                 targets: python_targets(&snapshot.root, &dir, &files),
             })

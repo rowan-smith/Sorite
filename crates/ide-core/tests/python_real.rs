@@ -665,3 +665,111 @@ fn symbol_search_answers_from_syntax_then_pyright_replaces_it() {
     assert_eq!(rows.len(), 1, "one row: {rows:?}");
     assert_eq!(rows[0].confidence, Confidence::Derived);
 }
+
+#[test]
+#[ignore = "requires python3 with venv on PATH"]
+fn the_environment_evaluates_the_project_model_only_when_trusted() {
+    let f = fixture();
+    f.write("plugins/src/shop_plugins/__init__.py", "");
+    let python = make_venv(&f, ".venv", false);
+    let site = Command::new(&python)
+        .args([
+            "-c",
+            "import sysconfig; print(sysconfig.get_paths()['purelib'])",
+        ])
+        .output()
+        .unwrap();
+    let site = PathBuf::from(String::from_utf8(site.stdout).unwrap().trim());
+    // An editable install's root, and a sentinel that records each run of
+    // the environment's interpreter (a `.pth` import line).
+    let sentinel = f.config.with_file_name("python-ran");
+    fs::write(
+        site.join("_editable_plugins.pth"),
+        format!(
+            "{}\nimport pathlib; pathlib.Path({:?}).touch()\n",
+            f.root.join("plugins/src").display(),
+            sentinel.display().to_string()
+        ),
+    )
+    .unwrap();
+
+    let mut restricted = ide(&f, false);
+    let model = restricted.project_model();
+    let facts = model.project(PROJECT).unwrap().facts();
+    assert_eq!(
+        facts.origin,
+        ide_core::languages::project_model::FactOrigin::Static
+    );
+    assert!(
+        facts.variants.iter().any(|v| v.name == ".venv"),
+        "{:?}",
+        facts.variants
+    );
+    assert!(
+        facts
+            .source_sets
+            .iter()
+            .any(|s| s.path == f.root.join("src"))
+    );
+    assert!(restricted.project_evaluation_consent(PROJECT).is_some());
+    assert!(restricted.evaluate_project(PROJECT).is_err());
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !sentinel.exists(),
+        "sentinel: Python ran in a restricted folder"
+    );
+    drop(restricted);
+
+    let mut ide = ide(&f, true);
+    ide.evaluate_project(PROJECT).unwrap();
+    wait(
+        &mut ide,
+        "the Python evaluation",
+        Duration::from_secs(60),
+        |ide| {
+            !matches!(
+                ide.project_evaluation(PROJECT),
+                ide_core::project_model::EvaluationStatus::Running { .. }
+            )
+        },
+    );
+    assert!(
+        matches!(
+            ide.project_evaluation(PROJECT),
+            ide_core::project_model::EvaluationStatus::Ready { .. }
+        ),
+        "{:?}",
+        ide.project_evaluation(PROJECT)
+    );
+    assert!(
+        sentinel.exists(),
+        "the environment's interpreter did not run"
+    );
+    let model = ide.project_model();
+    let facts = model.project(PROJECT).unwrap().facts();
+    assert!(matches!(
+        facts.origin,
+        ide_core::languages::project_model::FactOrigin::Evaluated(_)
+    ));
+    assert!(
+        facts
+            .source_sets
+            .iter()
+            .any(|s| s.path == f.root.join("plugins/src")),
+        "{:?}",
+        facts.source_sets
+    );
+    assert!(
+        !facts
+            .source_sets
+            .iter()
+            .any(|s| s.path.starts_with(f.root.join(".venv")))
+    );
+    assert!(facts.metadata.iter().any(|(k, _)| k == "python.version"));
+    let venv = facts.variants.iter().find(|v| v.name == ".venv").unwrap();
+    assert!(
+        venv.defines.iter().any(|d| d.starts_with("python=3.")),
+        "{:?}",
+        venv.defines
+    );
+}

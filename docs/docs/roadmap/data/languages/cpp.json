@@ -55,8 +55,12 @@
     "project-build": {
       "status": "verified",
       "summary": "CMake (listfiles, presets, File API), Meson, explicit Make targets, compile databases and loose sources; configure, build, test and run.",
-      "detail": "Compiler output becomes problems. A successful configure triggers discovery again. Conan and vcpkg integration later (028/029).",
+      "detail": "Compiler output becomes problems. A successful configure triggers discovery again. Conan and vcpkg integration later (028/029). Project model (P4-009): CMake or Meson project group, presets as configurations, target folders by role; configure into a private folder on request in trusted folders (File API: targets, defines, includes, dependencies, inputs; meson introspect).",
       "evidence": [
+        "test:crates/ide-core/tests/cpp_real.rs::cmake_configure_evaluates_the_project_model_only_when_trusted",
+        "test:extensions/languages/cpp/src/project_facts_tests.rs::a_file_api_reply_gives_targets_defines_dependencies_and_inputs",
+        "test:extensions/languages/cpp/src/project_facts_tests.rs::meson_introspection_gives_targets_and_build_files",
+        "doc:docs/docs/roadmap/phase-4-validation.md#p4-009",
         "test:crates/ide-core/tests/cpp_real.rs::a_cmake_project_configures_builds_tests_and_runs",
         "test:crates/ide-core/tests/cpp_real.rs::meson_and_make_projects_build_test_and_run",
         "test:extensions/languages/cpp/src/providers/tests.rs::meson_make_database_and_loose_projects",

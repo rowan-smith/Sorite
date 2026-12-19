@@ -765,3 +765,149 @@ fn js_debug_predictions_match_the_run() {
     assert!(!text.contains("n="), "{text}");
     ide.debug_stop();
 }
+
+#[test]
+#[ignore = "requires TypeScript's tsc on the PATH"]
+fn tsc_evaluates_the_project_model_only_when_trusted() {
+    let f = Fixture::new("model");
+    f.write(
+        "package.json",
+        r#"{ "name": "model", "private": true, "workspaces": ["packages/*"] }"#,
+    );
+    f.write(
+        "tsconfig.base.json",
+        r#"{ "compilerOptions": { "strict": true, "baseUrl": ".",
+  "paths": { "@model/*": ["packages/*/src"] } } }"#,
+    );
+    f.write(
+        "packages/core/package.json",
+        r#"{ "name": "@model/core", "version": "1.0.0" }"#,
+    );
+    f.write(
+        "packages/core/tsconfig.json",
+        r#"{ "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "outDir": "out", "rootDir": "lib", "composite": true } }"#,
+    );
+    f.write("packages/core/lib/index.ts", "export const one = 1;\n");
+
+    let mut restricted = ide(&f, false);
+    let model = restricted.project_model();
+    let facts = model.project(PROJECT).unwrap().facts();
+    assert_eq!(
+        facts.origin,
+        ide_core::languages::project_model::FactOrigin::Partial
+    );
+    assert!(
+        facts
+            .unresolved
+            .iter()
+            .any(|u| u.contains("tsconfig extends"))
+    );
+    assert!(restricted.evaluate_project(PROJECT).is_err());
+    assert!(matches!(
+        restricted.project_evaluation(PROJECT),
+        ide_core::project_model::EvaluationStatus::None
+    ));
+    drop(restricted);
+
+    // Polling, so the change below is seen whatever the platform watcher
+    // delivers in the test environment.
+    let mut options = IdeOptions::new(ConfigPaths::at(&f.config));
+    options.watch.native = false;
+    options.watch.poll_interval = Duration::from_millis(50);
+    options.watch.debounce = Duration::from_millis(10);
+    let mut ide = Ide::new(options);
+    ide.open_workspace(&f.root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    ide.request_projects().unwrap();
+    wait(
+        &mut ide,
+        "project discovery",
+        Duration::from_secs(60),
+        |ide| matches!(ide.projects(), ProjectsState::Ready(_)),
+    );
+    ide.evaluate_project(PROJECT).unwrap();
+    wait(
+        &mut ide,
+        "the tsc evaluation",
+        Duration::from_secs(120),
+        |ide| {
+            !matches!(
+                ide.project_evaluation(PROJECT),
+                ide_core::project_model::EvaluationStatus::Running { .. }
+            )
+        },
+    );
+    assert!(
+        matches!(
+            ide.project_evaluation(PROJECT),
+            ide_core::project_model::EvaluationStatus::Ready { .. }
+        ),
+        "{:?}",
+        ide.project_evaluation(PROJECT)
+    );
+    let model = ide.project_model();
+    let facts = model.project(PROJECT).unwrap().facts();
+    assert!(
+        matches!(
+            facts.origin,
+            ide_core::languages::project_model::FactOrigin::Evaluated(_)
+        ),
+        "{:?}",
+        facts.origin
+    );
+    assert!(
+        !facts
+            .unresolved
+            .iter()
+            .any(|u| u.contains("tsconfig extends")),
+        "{:?}",
+        facts.unresolved
+    );
+    let core = facts
+        .variants
+        .iter()
+        .find(|v| v.name == "@model/core")
+        .unwrap();
+    assert!(
+        core.defines
+            .contains(&"path:@model/*=packages/*/src".to_owned()),
+        "{:?}",
+        core.defines
+    );
+    let lib = f.root.join("packages/core/lib");
+    assert!(facts.source_sets.iter().any(|s| s.path == lib));
+    assert!(facts.exclusions.contains(&f.root.join("packages/core/out")));
+    assert!(
+        !f.root.join("packages/core/out").exists(),
+        "something was built"
+    );
+
+    // A change to an evaluated configuration makes the result stale: the
+    // folders of what the evaluation read are watched.
+    let core_dir = f.root.join("packages/core");
+    wait(
+        &mut ide,
+        "the evaluated folders to be watched",
+        Duration::from_secs(30),
+        |ide| ide.watch_subscriptions().1.contains(&core_dir),
+    );
+    // Let the first poll take its baseline.
+    ide.poll(Instant::now());
+    std::thread::sleep(Duration::from_millis(1100));
+    f.write(
+        "packages/core/tsconfig.json",
+        r#"{ "extends": "../../tsconfig.base.json", "compilerOptions": { "outDir": "out2" } }"#,
+    );
+    wait(
+        &mut ide,
+        "the stale evaluation",
+        Duration::from_secs(30),
+        |ide| {
+            matches!(
+                ide.project_evaluation(PROJECT),
+                ide_core::project_model::EvaluationStatus::Stale { .. }
+            )
+        },
+    );
+}

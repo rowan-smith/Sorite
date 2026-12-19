@@ -15,9 +15,9 @@
 use std::path::{Path, PathBuf};
 
 /// Source sets kept per project; more are dropped and reported.
-pub const MAX_SOURCE_SETS: usize = 64;
+pub const MAX_SOURCE_SETS: usize = 512;
 /// Exclusions kept per project.
-pub const MAX_EXCLUSIONS: usize = 64;
+pub const MAX_EXCLUSIONS: usize = 256;
 /// References kept per project.
 pub const MAX_REFERENCES: usize = 256;
 /// Build configurations kept per project.

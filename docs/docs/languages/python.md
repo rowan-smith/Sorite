@@ -19,7 +19,7 @@ Edit, run, test and debug Python with Pyright, Ruff and debugpy, using the inter
 
 ## Work with a project
 
-1. Open the project folder and trust it. Packages, tests, the build backend, lock files and dependencies are read from `pyproject.toml` and the layout; backends are never run.
+1. Open the project folder and trust it. Packages, tests, the build backend, lock files and dependencies are read from `pyproject.toml` and the layout; backends are never run. **Evaluate Project Model** in the command palette runs the project's environment's interpreter once to read its version and import path, which adds editable installs' source folders.
 2. Choose the interpreter: Sorite proposes the project's environment (`.venv`, uv, Poetry, conda); `requires-python` and `.python-version` are checked against it. Tasks, tests and Pyright all use the chosen one.
 3. **Run** the current file or a configured entry with **Ctrl+F5**.
 4. **Test** from the Testing view: pytest results come from its JUnit report, unittest results from its output.
@@ -35,6 +35,7 @@ Edit, run, test and debug Python with Pyright, Ruff and debugpy, using the inter
 
 ## Limits
 
+- The evaluated model comes from the first environment found (`.venv`, `venv`, `env`, uv), not yet from the interpreter you chose; dynamic metadata stays unknown because build backends never run.
 - One interpreter per project: no test matrix across interpreters (tox, nox).
 
 Detail: [Language compatibility](../roadmap/language-compatibility.md), [platform matrix](../roadmap/phase-3-acceptance.md#mv-3-matrix).
