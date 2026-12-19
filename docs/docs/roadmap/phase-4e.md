@@ -36,6 +36,9 @@ The owner supplies extension ideas over time. Each idea becomes one package in t
 | P4E-007 | Sorite Data Tools (`sorite.data-tools`): JSON, XML, YAML/TOML, CSV, JWT, encoding, data diff and fixture generation, all local | 2026-12-19 | Planned |
 | P4E-008 | Sorite Documentation (`sorite.documentation`): previews, broken links, outdated API docs, doc-to-symbol navigation, ADRs, changelogs, coverage | 2026-12-19 | Planned; open decision: fold in the Markdown preview |
 | P4E-009 | Sorite Regex playground (extends `sorite.regex`): real engines per language, live matches, captures, substitutions, explanations, backtracking limits | 2026-12-19 | Planned; open decision: first authoritative engines |
+| P4E-010 | Sorite Migrations (`sorite.migrations`): impact, preview, review and verify migrations with ecosystem tools and transactional refactoring; no autonomous mass refactoring | 2026-12-19 | Planned; open decision: first ecosystems |
+| P4E-011 | Sorite Observability (`sorite.observability`): structured logs, OpenTelemetry traces, correlation, stack traces, exception grouping, debugger and container integration | 2026-12-19 | Planned; open decision: local OTLP receiver |
+| P4E-012 | Sorite Binary Explorer (`sorite.binary-explorer`): symbols, size attribution, disassembly navigation, build-to-build comparison | 2026-12-19 | Planned; open decision: confirm base scope |
 | P4E-900 | Phase 4E acceptance (checkpoint) | Queue scaffolding | Planned |
 
 ## Checkpoints
