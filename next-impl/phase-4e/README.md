@@ -87,6 +87,9 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 ## Order
 
 - 001: Phase 4E baseline and first-party extension conventions (`001-baseline-conventions.md`; depends: Phase 4H accepted by the owner (P4H-017); EM-016)
+- 002: Sorite Architecture, `sorite.architecture` (`002-architecture.md`; depends: P4E-001; P4-007 to P4-009, P4-012, P4-016, P4-024, P4-025, P4-030 to P4-032; AW-001 to AW-003)
+- 003: Sorite API Studio, `sorite.api` (`003-api-studio.md`; depends: P4E-001; P4-015, P4-020 to P4-023)
+- 004: Sorite Code Health, `sorite.code-health` (`004-code-health.md`; depends: P4E-001; P4-016, P4-017, P4-024, P4-025, P4-032; shares metrics with P4E-002)
 - 900: Phase 4E acceptance (`900-acceptance.md`; depends: every other Phase 4E package complete or deferred by the owner)
   - **Checkpoint: stop for owner review.** End of Phase 4E. Phase 5 does not start without the owner's approval.
 
