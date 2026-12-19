@@ -27,6 +27,7 @@ command app.newWindow Command
 command app.nextTab Command
 command app.previousTab Command
 command app.showWelcome Command
+command app.togglePowerSave Command
 command artifact.cancel Command
 command artifact.compare Command
 command artifact.inspect Command
@@ -186,6 +187,7 @@ command view.toggleTasks Command
 command view.toggleTheme Command
 command workspace.allowSharing Command
 command workspace.denySharing Command
+command workspace.pauseIndexing Command
 command workspace.restrict Command
 command workspace.showTrust Command
 command workspace.trust Command

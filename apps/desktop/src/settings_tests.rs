@@ -98,7 +98,7 @@ fn experiments_apply_on_apply_and_list_planned_features() {
     h.get_by_label("Experiments").click();
     frames(&mut h, 3);
     assert!(
-        h.query_by_label("Power Save Mode").is_some(),
+        h.query_by_label("Close project").is_some(),
         "planned, listed"
     );
     h.get_by_label("Continuous testing").click();

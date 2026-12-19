@@ -942,6 +942,8 @@ fn builtin_entries() -> Vec<Presentation> {
             "sorite.status.indent" => Some(ids::CHANGE_INDENTATION),
             "sorite.status.eol" => Some(ids::CHANGE_LINE_ENDINGS),
             "sorite.status.activity" => Some(ids::SHOW_ACTIVITY),
+            "sorite.status.indexing" => Some(ids::PAUSE_INDEXING),
+            "sorite.status.power_save" => Some(ids::TOGGLE_POWER_SAVE),
             "sorite.status.ai" => Some(ids::AI_CHAT),
             _ => None,
         };
@@ -1001,6 +1003,8 @@ fn builtin_entries() -> Vec<Presentation> {
         "sorite.status.saved",
         "sorite.status.revision",
         "sorite.status.sync",
+        "sorite.status.indexing",
+        "sorite.status.power_save",
         "sorite.status.activity",
         "sorite.status.ai",
     ]

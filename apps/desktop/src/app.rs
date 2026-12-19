@@ -693,6 +693,24 @@ impl SoriteApp {
             .filter(|d| self.ide.document(*d).is_some()))
     }
 
+    /// Indexing goes to the active editor first, then the other groups'
+    /// editors on screen (P4-004). The core ignores an unchanged focus.
+    fn follow_indexing_focus(&mut self) {
+        let path = |doc: Option<DocumentId>| {
+            doc.and_then(|d| self.ide.document(d))
+                .map(|d| d.path.clone())
+        };
+        let active = path(self.active());
+        let visible: Vec<PathBuf> = self
+            .shell
+            .groups
+            .groups
+            .iter()
+            .filter_map(|g| path(g.active.and_then(TabKey::document)))
+            .collect();
+        self.ide.set_indexing_focus(active.as_deref(), &visible);
+    }
+
     fn show_document(&mut self, id: DocumentId) {
         self.shell.open(id);
         self.views.entry(id).or_default().scroll_to_caret = true;
@@ -1695,6 +1713,7 @@ impl SoriteApp {
         if let Some(doc) = self.active() {
             self.last_document = Some(doc);
         }
+        self.follow_indexing_focus();
         self.follow_welcome();
         if fx.projects {
             self.explorer.projects_changed();
@@ -1863,6 +1882,16 @@ impl SoriteApp {
                     else {
                         continue;
                     };
+                    if let Some(mut on) = shown.checked {
+                        if ui
+                            .add_enabled(shown.enabled, egui::Checkbox::new(&mut on, &shown.title))
+                            .changed()
+                        {
+                            picked.command = Some((*id).to_owned());
+                            ui.close();
+                        }
+                        continue;
+                    }
                     let button = menu_button(&shown);
                     if ui.add_enabled(shown.enabled, button).clicked() {
                         picked.command = Some((*id).to_owned());

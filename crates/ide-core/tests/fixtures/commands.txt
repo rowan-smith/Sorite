@@ -89,6 +89,8 @@ test.debug | Debug | Run | run | Some("debug") | None | [Workspace, Trusted] | [
 test.runOneWithCoverage | Run with Coverage | Run | run | Some("play") | None | [Workspace, Trusted] | [TestContext] | Trusted | [] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
 test.toggleContinuous | Toggle Continuous Testing (Experimental) | Run | run | None | None | [Workspace] | [Palette, MainMenu] | None | ["sorite.language.tests"] | core | core
 test.pauseContinuous | Pause or Resume Continuous Testing | Run | run | None | None | [Workspace] | [Palette, MainMenu] | None | ["sorite.language.tests"] | core | core
+app.togglePowerSave | Power Save Mode | View | other | None | None | [] | [Palette, MainMenu] | None | [] | core | core
+workspace.pauseIndexing | Pause or Resume Indexing | Workspace | other | None | None | [Workspace] | [Palette, MainMenu] | None | [] | core | -
 dependencies.refresh | Refresh Dependencies | Workspace | other | None | None | [Workspace] | [Palette, MainMenu] | None | ["sorite.language.dependencies"] | refused(no project has a dependencies provider) | refused(no project has a dependencies provider)
 dependencies.resolve | Resolve Dependency Graph | Workspace | other | None | None | [Workspace, Trusted] | [Palette, MainMenu] | Trusted | ["sorite.language.dependencies"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
 dependencies.cancel | Cancel Dependency Resolution | Workspace | other | None | None | [Workspace] | [Palette, MainMenu] | None | ["sorite.language.dependencies"] | refused(no dependency resolution is running) | refused(no dependency resolution is running)

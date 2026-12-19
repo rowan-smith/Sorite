@@ -238,6 +238,8 @@ pub fn title(id: &str) -> Option<&'static str> {
         "sorite.status.encoding" => "File Encoding",
         "sorite.status.eol" => "Line Endings",
         "sorite.status.activity" => "Background Activity",
+        "sorite.status.indexing" => "Indexing",
+        "sorite.status.power_save" => "Power Save Mode",
         "sorite.status.ai" => "AI Assistant",
         "sorite.status.tests" => "Continuous Testing",
         "sorite.status.schema" => "Schema",
@@ -301,6 +303,58 @@ fn entry(id: &str, text: impl Into<String>, tooltip: impl Into<String>) -> Entry
         command: None,
         problem: false,
     }
+}
+
+/// The indexing item, or `None` when there is nothing to say.
+fn indexing_entry(ide: &Ide, id: &str) -> Option<Entry> {
+    let paused = ide.indexing_paused();
+    let Some(status) = ide.indexing_status() else {
+        return paused.then(|| entry(id, "Indexing paused", "Indexing is paused. Click to resume"));
+    };
+    let mut lines = Vec::new();
+    let (text, problem) = if let Some(error) = &status.error {
+        lines.push(format!("The index could not be saved: {error}"));
+        ("Index not saved", true)
+    } else if paused {
+        ("Indexing paused", false)
+    } else if status.busy() {
+        // Typing only slows indexing; the label stays put so it does not
+        // flicker with each key.
+        let paused_by = matches!(
+            status.reason,
+            ide_core::indexing::Reason::PowerSave | ide_core::indexing::Reason::MemoryCritical
+        );
+        (
+            if paused_by {
+                "Indexing paused"
+            } else {
+                "Indexing…"
+            },
+            false,
+        )
+    } else if status.incomplete() {
+        ("Index incomplete", true)
+    } else {
+        return None;
+    };
+    lines.insert(0, format!("Indexing: {}", status.progress_text()));
+    let limits = status.limit_lines();
+    if !limits.is_empty() {
+        lines.push(if status.incomplete() {
+            "The index is incomplete:".to_owned()
+        } else {
+            "Notes:".to_owned()
+        });
+        lines.extend(limits.into_iter().map(|l| format!("  {l}")));
+    }
+    lines.push(if paused {
+        "Click to resume".into()
+    } else {
+        "Click to pause".into()
+    });
+    let mut e = entry(id, text, lines.join("\n"));
+    e.problem = problem;
+    Some(e)
 }
 
 /// Status-bar label and hover detail for execution trust.
@@ -487,6 +541,18 @@ fn built_in(ide: &Ide, active: Option<DocumentId>, id: &str) -> Option<Entry> {
             e.problem = matches!(status.state, S::Blocked(_));
             Some(e)
         }
+        // Indexing (P4-004): nothing while idle and complete; "Indexing"
+        // while files wait, "Index incomplete" when a limit was hit.
+        // Clicking pauses or resumes.
+        "sorite.status.indexing" => indexing_entry(ide, id),
+        // Power Save Mode (P4-004): shown only while on; clicking ends it.
+        "sorite.status.power_save" => ide.power_save().then(|| {
+            entry(
+                id,
+                "Power Save",
+                "Power Save Mode is on: background indexing is paused. Click to turn it off",
+            )
+        }),
         "sorite.status.ai" => ide
             .ai_enabled()
             .then(|| entry(id, "AI", "AI assistant: click to open the chat")),

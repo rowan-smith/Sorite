@@ -95,6 +95,8 @@ documentation
 recent
 # Subsystem: the workspace's persistent index store (P4-003)
 index_stores
+# Subsystem: the indexing coordinator (P4-004)
+indexing
 # Subsystem: project template providers for new projects (035)
 scaffolds
 # Subsystem: appearance selection, built-in icon packs, overrides, the key

@@ -515,6 +515,13 @@ impl Ide {
             return;
         }
         self.watch.status.batches += 1;
+        // The indexing coordinator reconciles what changed (P4-004).
+        if rescan {
+            self.indexing_rescan();
+        } else {
+            let changed: Vec<PathBuf> = paths.iter().cloned().collect();
+            self.indexing_files_changed(&changed);
+        }
         // A stopped source may have changed on disk.
         self.debug_document_touched();
         let metadata = self.vcs_metadata_names();

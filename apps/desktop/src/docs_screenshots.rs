@@ -1046,6 +1046,22 @@ fn invalidate_caches(theme: &str) {
     );
 }
 
+/// Power Save Mode on (P4-004): the application menu's check item and
+/// the status bar item.
+fn power_save(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    command(&mut h, ids::TOGGLE_POWER_SAVE);
+    settle(&mut h);
+    h.get_all_by_label("Application Menu")
+        .next()
+        .unwrap()
+        .click();
+    settle(&mut h);
+    shoot(&mut h, "guides/indexing/power-save", theme);
+}
+
 /// Local History after two saves.
 fn local_history(theme: &str) {
     let ws = example(theme, "rust");
@@ -1449,6 +1465,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         invalidate_caches,
         BOTH,
     ),
+    ("guides/indexing/power-save", power_save, BOTH),
     ("guides/ai/no-provider", ai_no_provider, DARK),
     ("guides/ai/agents", ai_agents, BOTH),
     ("guides/ai/chat", ai_chat, BOTH),

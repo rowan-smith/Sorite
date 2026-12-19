@@ -37,7 +37,6 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 
 - AG Stages A and B: `../agentic/` AG-001 to AG-012 (agent sessions, ownership, access integration, cleanup; then controlled agentic debugging); checkpoints at AG-006 (architecture and access-policy decision) and AG-012 (agentic debugging accepted for normal sessions). While a checkpoint waits, P4-002 to P4-025 may continue; P4-026, P4-027, P4-033 and P4-034 wait for AG-012 unless the owner decides otherwise
 - AW Stages A and B: `../agentic-workbench/` AW-001 to AW-003 (generic workbench mechanisms: tab types, subject contexts, badges, step progress) alongside AG Stage A; AW-004 to AW-009 (Sorite AI contributions, conversation store, bounded run set, Sessions window, conversation tab, Agents window) after AG-006 is accepted; AW-010 checkpoint before P4-033. P4-010 restores contributed tabs and needs AW-002. While AW-010 waits, P4-002 to P4-032 may continue
-- 004: Indexing coordinator: scheduling, invalidation, recovery and status (`004-indexing-coordinator.md`; depends: P4-003)
 - 005: File, path and text search indexes (`005-file-path-text-indexes.md`; depends: P4-004)
 - 006: Symbol, declaration and reference indexes (`006-symbol-reference-indexes.md`; depends: P4-002, P4-004)
   - **Checkpoint: stop for owner review.** Indexing foundation (001–006): storage choice, coordinator behaviour under load, correctness of invalidation and measured cost on the corpus.

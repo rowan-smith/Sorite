@@ -1771,6 +1771,20 @@
    "place": "Workspace Trust dialog: each folder's trust and sharing",
    "package": "Phase 3 035 / NF-027",
    "note": ""
+  },
+  "app.togglePowerSave": {
+   "native": "working",
+   "native_entry": "application menu (check item), palette, status bar item while on",
+   "place": "Application menu (U5); status bar while on",
+   "package": "P4-004",
+   "note": "Pauses background indexing through the coordinator; session only"
+  },
+  "workspace.pauseIndexing": {
+   "native": "working",
+   "native_entry": "palette, indexing status bar item",
+   "place": "Status bar: indexing item (U17)",
+   "package": "P4-004",
+   "note": ""
   }
  },
  "views": {
@@ -2253,28 +2267,24 @@
    "package": "Phase 3 035 / NF-027",
    "note": "",
    "native_entry": "status bar"
+  },
+  "sorite.status.indexing": {
+   "native": "working",
+   "place": "Status bar (U17): while files wait to be indexed, or when the index is incomplete; nothing when idle; click to pause or resume",
+   "package": "P4-004",
+   "note": "Shown only when an indexer is registered (P4-005 on)",
+   "native_entry": "status bar"
+  },
+  "sorite.status.power_save": {
+   "native": "working",
+   "place": "Status bar, while Power Save Mode is on; click to turn it off",
+   "package": "P4-004",
+   "note": "",
+   "native_entry": "status bar"
   }
  },
  "settings": {},
  "planned": [
-  {
-   "name": "Power Save Mode",
-   "place": "Application menu; status bar",
-   "missing": "No subsystem that reduces background work on request",
-   "package": "P4-003, P4-004"
-  },
-  {
-   "name": "Invalidate caches",
-   "place": "Application menu",
-   "missing": "No cache registry to clear; caches are per subsystem",
-   "package": "P4-003"
-  },
-  {
-   "name": "Indexing state (\"Index ready\")",
-   "place": "Status bar",
-   "missing": "No indexing subsystem; language servers report their own state (shown today as the language service item)",
-   "package": "P4-004"
-  },
   {
    "name": "Database explorer and SQL consoles",
    "place": "Right bar: Database; editor workspace",

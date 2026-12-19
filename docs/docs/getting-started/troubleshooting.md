@@ -40,7 +40,7 @@ To start over anyway, open the application menu and choose **Invalidate Cachesâ€
 
 ![Invalidate Caches asks before deleting the workspace's index store.](/img/docs/getting-started/troubleshooting/invalidate-caches-dark.png)
 
-- The entry appears only when the workspace has an index store. Indexing arrives in Phase 4 (P4-004 onward), so until then you will rarely see it.
+- The entry appears only when the workspace has an index store. The first indexes arrive with P4-005, so until then you will rarely see it. See also [Indexing and Power Save Mode](../guides/indexing.md).
 - It is refused while another Sorite window has the same workspace open: close that window and try again.
 - Deleting the `index` folder by hand while Sorite is closed is also safe.
 

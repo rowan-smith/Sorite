@@ -315,6 +315,14 @@
   },
   {
     "category": "View",
+    "id": "app.togglePowerSave",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Power Save Mode",
+    "when": []
+  },
+  {
+    "category": "View",
     "id": "artifact.cancel",
     "shortcut": {},
     "source": "built-in",
@@ -2474,6 +2482,16 @@
     "source": "frontend native",
     "title": "Open Workspace…",
     "when": []
+  },
+  {
+    "category": "Workspace",
+    "id": "workspace.pauseIndexing",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Pause or Resume Indexing",
+    "when": [
+      "workspace"
+    ]
   },
   {
     "category": "Workspace",

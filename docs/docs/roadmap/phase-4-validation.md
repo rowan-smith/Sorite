@@ -430,3 +430,104 @@ All on the development VM (Linux x86_64, kernel 6.18, 4 cores, Rust 1.97.0), 202
 - The in-memory fallback for network folders is tested with an unusable and a read-only folder, not on a real network file system.
 - On Linux the resident size does not fall on close (the allocator keeps the pages for reuse); closed stores do not accumulate.
 - A second window on the same workspace only reads; indexing in it waits for the first window to close.
+
+## P4-004: Indexing coordinator {#p4-004}
+
+**Result:** done; [ADR 0101](../adr/0101-indexing-coordinator-and-adaptive-budget.md) proposed for acceptance at the P4-006 checkpoint. One coordinator per session schedules, checkpoints and adapts all indexing; no concrete index is registered yet (P4-005 adds the first), so in the product it does not run. The user-facing parts are **Power Save Mode** (application menu check item and status bar item), **Pause or Resume Indexing**, the indexing status bar item and a background progress notification, documented in the new guide [Indexing and Power Save Mode](../guides/indexing.md) with light and dark screenshots of the native app. The architecture is on the [Indexing](../architecture/indexing.md) page. It also carries the owner's adaptive, resource-aware indexing requirement (2026-12-19).
+
+**Changed files:** `crates/ide-core/src/indexing/` (new subsystem: `mod.rs` handle, subsystem and `Ide` API, `scheduler.rs` priority classes with fairness and a bounded queue, `governor.rs` adaptive budget with hysteresis, `worker.rs` coordinator, stamps, limits and status, `platform.rs` Linux memory and battery readings; 14 unit tests), `session.rs` (field, options, tick, typing signal, `running_task_count`), `watch.rs` (watcher batches to the coordinator), `tasks.rs`, `commands.rs` and `command_handlers.rs` (`app.togglePowerSave`, `workspace.pauseIndexing`), `presentation.rs` (two status items), `debug.rs`, `lib.rs`; `crates/ide-contracts/src/wire/invalidation.rs` (`Indexing`, version 1.21); `crates/ide-core/tests/indexing.rs` (new: 14 tests and an ignored corpus measurement), fixtures (`ide-fields.txt`, `commands.txt`, `access-classes.txt`), `tests/subsystems.rs`; `crates/ide-workbench/src/model/status.rs` (indexing and Power Save items), `app_menu.rs` (check items, 1 test), `settings.rs` (test query); `apps/desktop/src/app.rs` (check items in the in-window menu, indexing focus from the editor groups), `shell_tests.rs` (1 test), `settings_tests.rs`, `docs_screenshots.rs` (scene); `tools/perf/src/corpus.rs` (settle before the idle window); `tools/ci/test-tiers.toml`; docs: ADR 0101, ADR index, [indexing](../architecture/indexing.md), [guide](../guides/indexing.md) and sidebar, [troubleshooting](../getting-started/troubleshooting.md), reference data, UI inventory, [Phase 4](./phase-4.md).
+
+**Decisions:**
+- Indexers declare inputs (extensions, manifest names, size limit) and an output family; the coordinator derives what to read and redo. A manifest change re-indexes its subtree for the indexers that name it.
+- Checkpoints are per-file stamps (size, modification time, indexer schemas) and folder listings in `sorite.index.files`, committed in the same batch as the outputs, outputs first. A killed session resumes from the last batch.
+- All work is folder reconciliation or single files; watcher overflow, rescans and manifest changes reconcile. No periodic rescan.
+- Six priority classes (active, visible, project, dependency, interactive, background) with a fairness window of 8 picks; a full queue coarsens files into their folder's reconciliation.
+- A pure governor maps signals to five modes (Paused, Typing, Constrained, Normal, Idle). Slower applies at once; faster after the condition holds plus a 1 s dwell; ending the person's own pause applies at once. Keystrokes are an atomic counter, not a message. Platform readings at most every 5 s and only while work is queued.
+- Power Save Mode is session state in the core, reachable from the application menu, palette and status bar; it lasts for the session.
+- Store compaction is not added: no index yet writes enough to measure when it pays (carried to P4-005).
+
+### Owner requirement: adaptive, resource-aware indexing {#p4-004-adaptive}
+
+| Requirement (2026-12-19) | Where |
+|---|---|
+| Adjust scheduling, concurrency, batching and cache budgets | `Budget` (workers, batch files and bytes, cache bytes) per mode; the coordinator asks before each batch |
+| CPU, memory pressure, interaction, battery, thermal, competing work | Cores sizing; `/proc/meminfo` pressure; last keystroke; `/sys/class/power_supply`; thermal reported unknown (no portable source yet); running tasks and live debug sessions |
+| Priorities: active documents, relevant projects, dependencies, interactive queries | `Priority` classes; `set_indexing_focus` from the editor groups; `prioritise_indexing` for projects, dependencies and queries |
+| Faster when idle, slower during interaction | Idle mode after 30 s quiet; Typing mode holds background classes |
+| Bounded scheduling, backpressure, hysteresis, fairness | Queue bound with coarsening; bounded command channel with overflow to a rescan; dwell and quiet windows; fairness window (`every_waiting_class_is_served_within_the_fairness_window`, `a_full_queue_coarsens_files_into_their_folders_and_loses_nothing`, `flapping_signals_do_not_make_the_budget_oscillate`) |
+| Coordinate with language services, builds, tests, debugging | Builds, tests and debug sessions Sorite runs count as competing work; language servers' own indexing is not observable yet |
+| Correctness, freshness, cancellation, progressive intelligence | Reduced budgets defer, never skip; checkpoints; cancellation on folder change and shutdown; unsaved buffers overlay at query time |
+| Never silently incomplete | Every limit reported with examples; status names the mode and reason |
+| No constant polling, no needless complexity | Governor consulted only when taking work; readings only while queued; idle CPU measured at 0 for the coordinator |
+| Measurement and tuning | Architecture here; cross-platform tuning in P4H-009 |
+
+### Measurements {#p4-004-measurements}
+
+`SORITE_INDEX_CORPUS=<entry> cargo test --release -p ide-core --features testing --test indexing measure -- --ignored --nocapture`, with a stand-in indexer that reads every source-like file and counts its lines (no real index exists yet). Development VM (Linux x86_64, 4 cores), release build, 2026-12-19, one run each. "Cold" starts with an empty store, "warm" reopens it; "typing" is a cold run with 200 keystrokes in the first second.
+
+| Entry | Cold: files, time, CPU | Warm: files unchanged, time | Typing: total time, files indexed while typing, edit p95 | Incremental (new file seen and indexed), median / max | Idle CPU over 10 s |
+|---|---|---|---|---|---|
+| rust-medium | 150 in 227 ms, 130 ms | 230 in 57 ms | 4.5 s, 11, 0.13 ms | 107 / 183 ms | 0 ms |
+| dotnet-medium | 987 in 765 ms, 270 ms | 1,176 in 107 ms | 4.5 s, 5, 0.12 ms | 108 / 162 ms | 0 ms |
+| cpp-medium | 1,211 in 452 ms, 310 ms | 1,685 in 147 ms | 4.8 s, 5, 0.12 ms | 107 / 260 ms | 0 ms |
+| polyglot-monorepo | 2,860 in 1.75 s, 1.03 s | 5,384 in 646 ms | 6.6 s, 9, 0.13 ms | 107 / 540 ms | 0 ms |
+
+- Edit latency is the core's `edit` plus `poll` while the coordinator runs; the typing budget from P4-001 is the native frame time (UI pass p95 1.33 ms), which this does not replace. Background work yields: 5 to 11 files were indexed during a second of typing (files already in flight).
+- After typing stops, background indexing waits about 3 s (2 s quiet, then the 1 s dwell): the typing runs' total time is mostly that wait. P4H-009 tunes it.
+- Incremental latency is dominated by the watcher's debounce (about 100 ms).
+- An idle session poll costs 0.16 to 0.18 ms median with the coordinator idle.
+- One typing run on the polyglot entry reconciled twice (906 folders, 5,381 unchanged): a watcher rescan during the run; correct but repeated work, recorded for P4H-009.
+
+**P4-001's idle CPU finding (R-2) explained.** The P4-001 runner started its 10 s idle window right after the earlier steps, while their background work (workspace scan, test discovery, project reads) was still finishing; that tail grows with repository size. Sampling the process every 0.5 s on the polyglot entry showed 530 ms in the first half second and 10 ms over the next 8 s; per-call timing showed a session poll costs about 20 µs. The runner now waits for a quiet 1 s window (under 20 ms CPU, at most 30 s) and reports it as `settle`: polyglot settle 440 ms over 2.0 s, then idle 20 ms per 10 s; cpp-medium 60 / 10 ms; rust-medium 50 / 10 ms. R-2 is closed as a measurement artefact; the idle figures in the P4-001 table above stand as recorded but are not a recurring cost.
+
+### Requirement trace {#p4-004-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Indexer registration with declared inputs and outputs; derived invalidation | `IndexerSpec`, `IdeOptions.indexers`; `a_manifest_change_reindexes_what_its_indexer_reads_below_it`, `extensions_select_files` |
+| Initial indexing with resumable checkpoints; incremental create, delete, modify, rename | `a_workspace_is_indexed_and_follows_creates_changes_deletes_and_renames`, `a_killed_session_resumes_without_redoing_committed_work`, `the_watcher_feeds_changes_in_watched_folders` |
+| Priorities; background yields to input at once | `higher_classes_go_first_and_an_item_is_queued_once`, `every_waiting_class_is_served_within_the_fairness_window`, `typing_slows_background_indexing_at_once` |
+| Cancellation on root removal, trust change, shutdown | `a_folder_removed_mid_run_stops_its_work`; `permission_changed` sends a rescan; shutdown joins within 2 s |
+| Limits with an "index incomplete" state | `limits_that_are_hit_are_reported`; status item "Index incomplete" with examples |
+| Progress, status, pause and resume, resource integration | `power_save_and_pause_run_through_their_commands`, `a_long_run_reports_progress_in_one_background_notification`, `power_save_mode_pauses_background_indexing_and_says_why`, governor tests |
+| Unsaved buffers overlay at query time | `unsaved_buffers_overlay_the_index_at_query_time` |
+| Never blocks the owner thread; bounded queues | Coordinator thread; bounded command channel and queue; poll cost above |
+| Rename storms, watcher overflow, concurrency stress | `a_rename_storm_leaves_the_index_equal_to_the_disk`, `concurrent_changes_while_indexing_converge` (files changing while indexing, compared with the disk) |
+| Nothing runs while unused | `nothing_runs_without_an_indexer` |
+| Runs no workspace code, follows no symlinks out of a root | Reads files through `WorkspaceFs` with exclusions (`Consumer::Scan`); no process is started |
+| Typing during initial indexing on the medium corpus | [Measurements](#p4-004-measurements) |
+
+The scheduler and governor are deterministic and tested with explicit clock readings; the loom model checker is not used (the shared state is atomics and two mutexes held briefly), and the stress test covers concurrent changes instead.
+
+### Unified UI {#p4-004-unified-ui}
+
+Power Save Mode is a core command (`app.togglePowerSave`) shown as a check item in the application menu (U5) and the macOS menu bar, in the palette, and as the **Power Save** status item while on, all on the one command path. The indexing item (U17) comes from the core's status registry and shows nothing when idle; clicking runs **Pause or Resume Indexing**. Long runs report through the notification service as background work, never over the editor. Both items and both commands are in the UI inventory; the "Power Save Mode", "Invalidate caches" and "Indexing state" planned entries are removed.
+
+### Validation {#p4-004-validation}
+
+| Check | Command | Result |
+|---|---|---|
+| Format | `cargo fmt --all -- --check` | Pass |
+| Lints | `cargo clippy --workspace --all-targets --features ide-core/testing -- -D warnings`; session-host fmt and clippy | Pass |
+| Indexing | `cargo test -p ide-core --features testing --test indexing` and `--lib indexing` | Pass: 14 integration, 14 unit |
+| Core | `cargo test -p ide-core --features testing --no-fail-fast` | Pass: 939 tests (before the last two indexing tests and the commands were added; those suites re-run after) |
+| Commands and access tables | `--test commands --test access --test subsystems --test contracts` | Pass |
+| Workbench | `cargo test -p ide-workbench` | Pass: 318 unit tests and the integration suites, including `ui_inventory` |
+| Native app | `xvfb-run -a cargo test -p sorite-desktop --bin sorite -- power_save experiments_apply menus status_items invalidate` | Pass: 10 tests |
+| Toolchains and perf | `cargo test -p ide-toolchains`, `cargo test -p sorite-perf` | Pass |
+| Screenshots and reference | `DOC_SHOTS=guides/indexing/power-save` and `DOC_SHOTS=reference/data` runs of `docs_screenshots`, `python3 tools/docs/reference.py --write` | Pass; 2 new screenshots (not optimised: no `oxipng` here) |
+| Test tiers, branding | `python3 tools/ci/selection.py check-tiers`, `python3 tools/ci/legacy_branding.py` | Pass |
+| Docs | `cd docs && npm run build` | Pass |
+
+All on the development VM (Linux x86_64, 4 cores, Rust 1.97.0), 2026-12-19. Windows and macOS: CI runners.
+
+### Limits {#p4-004-limits}
+
+- No concrete index yet: the coordinator, status item and progress notification are exercised by tests with a test indexer; in the product they appear from P4-005.
+- Memory pressure and battery are read on Linux only; Windows and macOS report unknown, which imposes no limit. Thermal pressure is unknown on every platform. P4H-009.
+- Language servers' own indexing does not count as competing work (not observable through LSP today).
+- Power Save Mode lasts for the session only.
+- After typing, background indexing resumes about 3 s later; the constants are advisory and tuned in P4H-009.
+- A second window on the same workspace cannot write the store; its status says "Index not saved".
+- Filesystem events on network and virtual file systems stay unreliable; the watcher's rescan is the remedy.
+- No store compaction yet (carried to P4-005).

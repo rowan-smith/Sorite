@@ -179,6 +179,16 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
         ide.set_continuous_tests(!on);
         Ok(())
     }),
+    (ids::TOGGLE_POWER_SAVE, "indexing", |ide, _| {
+        let on = ide.power_save();
+        ide.set_power_save(!on);
+        Ok(())
+    }),
+    (ids::PAUSE_INDEXING, "indexing", |ide, _| {
+        let paused = ide.indexing_paused();
+        ide.set_indexing_paused(!paused);
+        Ok(())
+    }),
     (ids::TEST_PAUSE_CONTINUOUS, "test_explorer", |ide, _| {
         use crate::test_explorer::ContinuousState;
         match ide.continuous_tests().state {

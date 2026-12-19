@@ -39,6 +39,7 @@ pub mod exclusions;
 pub mod facts;
 mod fsio;
 pub mod index_store;
+pub mod indexing;
 pub mod inspections;
 pub mod invalidations;
 pub mod keybindings;

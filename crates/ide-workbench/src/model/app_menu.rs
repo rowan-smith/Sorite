@@ -215,6 +215,7 @@ pub fn structure() -> Vec<Node> {
         C("app.keyboardShortcuts"),
         C("app.openSettings"),
         S,
+        C("app.togglePowerSave"),
         C("app.invalidateCaches"),
         C("app.restart"),
         C("app.exit"),
@@ -259,6 +260,13 @@ pub struct Shown {
     /// The command's contexts hold here (trust is judged by the core when
     /// it runs, with a reason).
     pub enabled: bool,
+    /// A check item's state (Power Save Mode).
+    pub checked: Option<bool>,
+}
+
+/// The state of a command shown as a check item, or `None`.
+pub fn checked(ide: &Ide, id: &str) -> Option<bool> {
+    (id == ide_core::commands::ids::TOGGLE_POWER_SAVE).then(|| ide.power_save())
 }
 
 /// How `id` is shown, or `None` when no such command is registered (the
@@ -284,6 +292,7 @@ pub fn shown(
         title: command.title.clone(),
         shortcut: shortcut_label(keymap, id, platform),
         enabled: enabled_in(command, scene),
+        checked: checked(ide, id),
     })
 }
 
@@ -434,7 +443,7 @@ fn resolve_all(
                     title: command.title.clone(),
                     action: Action::Command((*id).to_owned()),
                     enabled: enabled_in(command, scene),
-                    checked: None,
+                    checked: checked(ide, id),
                     key,
                 });
             }
@@ -696,6 +705,30 @@ mod tests {
         assert_eq!(entry.title, "Invalidate Caches…");
         assert!(entry.enabled);
         assert!(in_bar(&ide));
+        drop(ide);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn power_save_mode_is_a_check_item_that_follows_the_core() {
+        let dir = std::env::temp_dir().join(format!("nf-app-power-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut ide = Ide::new(ide_core::IdeOptions::new(
+            ide_core::config::ConfigPaths::at(dir.join("config")),
+        ));
+        crate::model::shell::register_commands(&mut ide);
+        let keymap = ide.keymap().clone();
+        let scene = Scene::default();
+        let id = ide_core::commands::ids::TOGGLE_POWER_SAVE;
+        let entry = shown(&ide, &keymap, Platform::Other, &scene, id).unwrap();
+        assert_eq!(
+            (entry.title.as_str(), entry.checked),
+            ("Power Save Mode", Some(false))
+        );
+        ide.set_power_save(true);
+        let entry = shown(&ide, &keymap, Platform::Other, &scene, id).unwrap();
+        assert_eq!(entry.checked, Some(true));
+        assert!(entry.enabled, "available without a folder");
         drop(ide);
         let _ = std::fs::remove_dir_all(&dir);
     }

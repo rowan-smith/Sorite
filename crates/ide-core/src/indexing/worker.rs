@@ -1,0 +1,1494 @@
+//! The coordinator thread (P4-004): takes work from the [`Scheduler`] under
+//! the [`Governor`]'s budget, reads and indexes files on a bounded set of
+//! scoped workers, and commits outputs and checkpoints to the index store.
+//!
+//! **Checkpoints.** The `sorite.index.files` family keeps, per file, the
+//! stamp (size and modification time) it was indexed at and the schemas of
+//! the indexers that ran; per folder, the names it held. A folder is
+//! reconciled by listing it and comparing: new and changed files are
+//! indexed, missing ones forgotten, subfolders queued. Outputs are written
+//! before stamps, so a kill between the two only repeats that batch; work
+//! committed before a kill is never redone.
+//!
+//! **Bounds.** The queue, files per batch, bytes per batch, file size,
+//! folder entries, depth, files per root and entries per file are all
+//! limited; a limit that is hit is recorded in the status (never silent).
+//!
+//! **Waiting.** With nothing queued the thread blocks on its command
+//! channel. While work waits behind typing or a pause it wakes on commands
+//! or a short timer only; nothing is polled while idle.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, UNIX_EPOCH};
+
+use crossbeam_channel::{Receiver, RecvTimeoutError, TryRecvError};
+use ide_index_store::{Batch, FamilySpec, IndexStore, Snapshot, StoreError};
+
+use super::governor::{Budget, Governor, Mode, Reason, SAMPLE_EVERY, Signals};
+use super::platform;
+use super::scheduler::{Priority, Scheduler, Work};
+use crate::workspace_fs::{AccessError, EntryKind, RelPath, Visit, WalkBudget, WorkspaceFs};
+
+/// Checkpoints: file stamps and folder listings.
+pub const FILES_FAMILY: FamilySpec = FamilySpec {
+    name: "sorite.index.files",
+    schema: 1,
+};
+
+/// What an indexer reads and writes. Invalidation is derived from it:
+/// a file is indexed when its stamp or an indexer's schema changed, or
+/// when a manifest the indexer names changed in a folder above it.
+#[derive(Debug, Clone)]
+pub struct IndexerSpec {
+    /// Stable id (`sorite.text`); recorded with each file it indexed.
+    pub id: &'static str,
+    /// Where its outputs go; `schema` is its output version.
+    pub family: FamilySpec,
+    /// File extensions it reads (without the dot); empty means every file.
+    pub extensions: &'static [&'static str],
+    /// File names whose change makes its outputs below that folder stale
+    /// (for example `Cargo.toml`, `Cargo.lock`).
+    pub manifests: &'static [&'static str],
+    /// Largest file it reads.
+    pub max_file_bytes: usize,
+}
+
+impl IndexerSpec {
+    /// Whether it reads the file at workspace-relative `rel`.
+    pub fn reads(&self, rel: &str) -> bool {
+        if self.extensions.is_empty() {
+            return true;
+        }
+        let name = rel.rsplit('/').next().unwrap_or(rel);
+        name.rsplit_once('.')
+            .is_some_and(|(_, ext)| self.extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)))
+    }
+}
+
+/// One index. Pure with respect to its inputs: the same path and bytes
+/// always give the same entries, so results are reproducible and the
+/// coordinator may run it on any worker. It runs no workspace code and
+/// starts no process.
+pub trait Indexer: Send + Sync + fmt::Debug {
+    fn spec(&self) -> &IndexerSpec;
+    /// Entries for one file: `(key, value)` pairs, keys relative to the
+    /// file (the coordinator prefixes them with the file's key).
+    fn index(
+        &self,
+        rel: &str,
+        bytes: &[u8],
+        out: &mut Vec<(Vec<u8>, Vec<u8>)>,
+    ) -> Result<(), String>;
+}
+
+/// The coordinator's limits. Functional bounds, not performance goals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexLimits {
+    /// Items queued (files and folders); more are folded into their folder.
+    pub max_queue: usize,
+    /// Files indexed per root.
+    pub max_files_per_root: usize,
+    /// Folder depth below a root.
+    pub max_depth: usize,
+    /// Entries read from one folder.
+    pub max_dir_entries: usize,
+    /// Entries one indexer writes for one file.
+    pub max_entries_per_file: usize,
+    /// Time an indexer may take on one file before it is reported slow.
+    pub slow_file: Duration,
+}
+
+impl Default for IndexLimits {
+    fn default() -> Self {
+        Self {
+            max_queue: 100_000,
+            max_files_per_root: 500_000,
+            max_depth: 64,
+            max_dir_entries: 20_000,
+            max_entries_per_file: 50_000,
+            slow_file: Duration::from_secs(2),
+        }
+    }
+}
+
+/// A limit that was hit, shown to the person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LimitHit {
+    FileTooLarge,
+    TooManyFiles,
+    TooDeep,
+    FolderTooLarge,
+    TooManyEntries,
+    Slow,
+    Unreadable,
+    IndexerFailed,
+}
+
+impl LimitHit {
+    pub fn describe(self) -> &'static str {
+        match self {
+            LimitHit::FileTooLarge => "files over the size limit were not indexed",
+            LimitHit::TooManyFiles => "the folder has more files than the index limit",
+            LimitHit::TooDeep => "folders below the depth limit were not indexed",
+            LimitHit::FolderTooLarge => "folders with too many entries were indexed in part",
+            LimitHit::TooManyEntries => "files with too many entries were indexed in part",
+            LimitHit::Slow => "files took long to index",
+            LimitHit::Unreadable => "files could not be read",
+            LimitHit::IndexerFailed => "an indexer failed on some files",
+        }
+    }
+
+    /// Whether the index lacks something because of it (`Slow` only
+    /// reports time; the file was indexed).
+    pub fn incomplete(self) -> bool {
+        !matches!(self, LimitHit::Slow)
+    }
+}
+
+/// Most example paths kept per limit.
+const MAX_EXAMPLES: usize = 10;
+
+/// One limit's count and examples.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LimitReport {
+    pub hit: LimitHit,
+    pub count: u64,
+    pub examples: Vec<String>,
+}
+
+/// What the coordinator is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Idle,
+    Working,
+    /// Work waits: typing, a pause, Power Save Mode or low memory.
+    Waiting,
+    Stopped,
+}
+
+/// The coordinator's status, read by the owner thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexingStatus {
+    pub phase: Phase,
+    pub mode: Mode,
+    pub reason: Reason,
+    pub queued: usize,
+    /// Files indexed this session.
+    pub indexed: u64,
+    /// Files found unchanged since their checkpoint.
+    pub unchanged: u64,
+    /// Folders reconciled.
+    pub folders: u64,
+    /// Files forgotten (deleted or now excluded).
+    pub forgotten: u64,
+    /// Queue items folded into their folder because the queue was full.
+    pub coarsened: u64,
+    pub limits: Vec<LimitReport>,
+    /// Commands taken from the owner so far (with [`Ide::indexing_idle`]
+    /// this tells "idle" from "not yet started on what was sent").
+    pub commands: u64,
+    /// The store refused writes (another window, disk); the text says why.
+    pub error: Option<String>,
+}
+
+impl IndexingStatus {
+    fn new() -> Self {
+        Self {
+            phase: Phase::Idle,
+            mode: Mode::Normal,
+            reason: Reason::None,
+            queued: 0,
+            indexed: 0,
+            unchanged: 0,
+            folders: 0,
+            forgotten: 0,
+            coarsened: 0,
+            limits: Vec::new(),
+            commands: 0,
+            error: None,
+        }
+    }
+
+    /// Whether some limit left the index incomplete.
+    pub fn incomplete(&self) -> bool {
+        self.limits.iter().any(|l| l.hit.incomplete())
+    }
+
+    /// Whether files wait to be indexed (shown as "Indexing").
+    pub fn busy(&self) -> bool {
+        self.queued > 0 || self.phase == Phase::Working
+    }
+
+    /// One line of progress: files indexed and still queued, and why it
+    /// is slower or paused.
+    pub fn progress_text(&self) -> String {
+        let mut text = format!(
+            "{} indexed, {} queued",
+            files(self.indexed),
+            files(self.queued as u64)
+        );
+        if self.reason != Reason::None && self.reason != Reason::Settling {
+            let verb = if self.mode == Mode::Paused {
+                "paused"
+            } else {
+                "slower"
+            };
+            text.push_str(&format!(" ({verb}: {})", self.reason.describe()));
+        }
+        text
+    }
+
+    /// The limits that left the index incomplete or slow, one line each,
+    /// with an example path.
+    pub fn limit_lines(&self) -> Vec<String> {
+        self.limits
+            .iter()
+            .map(|l| {
+                let mut line = format!("{}: {}", count(l.count), l.hit.describe());
+                if let Some(example) = l.examples.first() {
+                    line.push_str(&format!(" (for example {example})"));
+                }
+                line
+            })
+            .collect()
+    }
+}
+
+fn count(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn files(n: u64) -> String {
+    if n == 1 {
+        "1 file".into()
+    } else {
+        format!("{} files", count(n))
+    }
+}
+
+/// Commands from the owner thread.
+#[derive(Debug)]
+pub(crate) enum Command {
+    /// Files or folders changed on disk (watcher batch).
+    Changed(Vec<PathBuf>),
+    /// Work the person is waiting for, or near (the active document).
+    Prioritise(Vec<PathBuf>, Priority),
+    /// Reconcile a folder (a project root at `Project` priority, or a
+    /// forced reindex for named indexers).
+    Reconcile {
+        folder: PathBuf,
+        priority: Priority,
+        force: BTreeSet<String>,
+    },
+    /// Reconcile every root (watcher overflow, trust change, focus).
+    Rescan,
+    /// Signals changed; decide again.
+    Wake,
+}
+
+/// State shared between the owner and the coordinator thread.
+pub(crate) struct Shared {
+    pub(crate) signals: Mutex<Signals>,
+    /// Bumped by the owner on every input, so a batch of background work
+    /// stops taking files at once.
+    pub(crate) input_seq: AtomicU64,
+    pub(crate) cancel: AtomicBool,
+    /// The command channel was full: reconcile everything instead.
+    pub(crate) overflow: AtomicBool,
+    pub(crate) status: Mutex<IndexingStatus>,
+    /// Bumped when the status changed.
+    pub(crate) status_version: AtomicU64,
+    pub(crate) waker: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl Shared {
+    pub(crate) fn new(signals: Signals, waker: Arc<dyn Fn() + Send + Sync>) -> Self {
+        Self {
+            signals: Mutex::new(signals),
+            input_seq: AtomicU64::new(0),
+            cancel: AtomicBool::new(false),
+            overflow: AtomicBool::new(false),
+            status: Mutex::new(IndexingStatus::new()),
+            status_version: AtomicU64::new(0),
+            waker,
+        }
+    }
+}
+
+fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Decides whether the coordinator visits a path (exclusions).
+pub(crate) type Filter = Arc<dyn Fn(&Path, bool) -> bool + Send + Sync>;
+
+struct Root {
+    path: PathBuf,
+    id: [u8; 8],
+    fs: Arc<WorkspaceFs>,
+}
+
+/// FNV-1a: stable across builds (the key prefix must not change).
+fn root_id(path: &Path) -> [u8; 8] {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in path.to_string_lossy().as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h.to_be_bytes()
+}
+
+fn key(root: &Root, tag: u8, rel: &str) -> Vec<u8> {
+    let mut k = Vec::with_capacity(9 + rel.len());
+    k.extend_from_slice(&root.id);
+    k.push(tag);
+    k.extend_from_slice(rel.as_bytes());
+    k
+}
+
+fn file_key(root: &Root, rel: &str) -> Vec<u8> {
+    key(root, b'F', rel)
+}
+
+fn dir_key(root: &Root, rel: &str) -> Vec<u8> {
+    key(root, b'D', rel)
+}
+
+fn outputs_prefix(file_key: &[u8]) -> Vec<u8> {
+    let mut p = file_key.to_vec();
+    p.push(0);
+    p
+}
+
+/// A file's state at its checkpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileState {
+    Indexed = 0,
+    TooLarge = 1,
+    Unreadable = 2,
+    Failed = 3,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Stamp {
+    size: u64,
+    modified: (i64, u32),
+    state: FileState,
+    /// `(indexer id, schema)` of the indexers that ran.
+    indexers: Vec<(String, u32)>,
+}
+
+impl Stamp {
+    fn encode(&self) -> Vec<u8> {
+        let mut v = vec![1u8];
+        v.extend_from_slice(&self.size.to_le_bytes());
+        v.extend_from_slice(&self.modified.0.to_le_bytes());
+        v.extend_from_slice(&self.modified.1.to_le_bytes());
+        v.push(self.state as u8);
+        v.push(self.indexers.len().min(255) as u8);
+        for (id, schema) in self.indexers.iter().take(255) {
+            let id = &id.as_bytes()[..id.len().min(255)];
+            v.push(id.len() as u8);
+            v.extend_from_slice(id);
+            v.extend_from_slice(&schema.to_le_bytes());
+        }
+        v
+    }
+
+    fn decode(v: &[u8]) -> Option<Self> {
+        let mut r = v.get(1..)?;
+        if v.first() != Some(&1) {
+            return None;
+        }
+        let mut take = |n: usize| -> Option<&[u8]> {
+            let (a, b) = r.split_at_checked(n)?;
+            r = b;
+            Some(a)
+        };
+        let size = u64::from_le_bytes(take(8)?.try_into().ok()?);
+        let secs = i64::from_le_bytes(take(8)?.try_into().ok()?);
+        let nanos = u32::from_le_bytes(take(4)?.try_into().ok()?);
+        let state = match take(1)?[0] {
+            0 => FileState::Indexed,
+            1 => FileState::TooLarge,
+            2 => FileState::Unreadable,
+            _ => FileState::Failed,
+        };
+        let n = take(1)?[0] as usize;
+        let mut indexers = Vec::with_capacity(n);
+        for _ in 0..n {
+            let len = take(1)?[0] as usize;
+            let id = String::from_utf8(take(len)?.to_vec()).ok()?;
+            let schema = u32::from_le_bytes(take(4)?.try_into().ok()?);
+            indexers.push((id, schema));
+        }
+        Some(Self {
+            size,
+            modified: (secs, nanos),
+            state,
+            indexers,
+        })
+    }
+}
+
+/// Size and modification time without following a link; `None` for a
+/// link, a folder or a missing file.
+fn disk_stamp(path: &Path) -> Option<(u64, (i64, u32))> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.file_type().is_file() {
+        return None;
+    }
+    let modified = meta
+        .modified()
+        .ok()
+        .map_or((0, 0), |t| match t.duration_since(UNIX_EPOCH) {
+            Ok(d) => (d.as_secs() as i64, d.subsec_nanos()),
+            Err(e) => (
+                -(e.duration().as_secs() as i64),
+                e.duration().subsec_nanos(),
+            ),
+        });
+    Some((meta.len(), modified))
+}
+
+/// A folder listing at its checkpoint: `f` or `d` then the name, `\0`
+/// separated.
+fn encode_listing(files: &[String], dirs: &[String]) -> Vec<u8> {
+    let mut v = Vec::new();
+    for (tag, names) in [(b'f', files), (b'd', dirs)] {
+        for name in names {
+            v.push(tag);
+            v.extend_from_slice(name.as_bytes());
+            v.push(0);
+        }
+    }
+    v
+}
+
+fn decode_listing(v: &[u8]) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mut files = BTreeSet::new();
+    let mut dirs = BTreeSet::new();
+    for part in v.split(|b| *b == 0).filter(|p| !p.is_empty()) {
+        let name = String::from_utf8_lossy(&part[1..]).into_owned();
+        match part[0] {
+            b'f' => files.insert(name),
+            _ => dirs.insert(name),
+        };
+    }
+    (files, dirs)
+}
+
+fn join_rel(folder: &str, name: &str) -> String {
+    if folder.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{folder}/{name}")
+    }
+}
+
+fn abs_of(root: &Root, rel: &str) -> PathBuf {
+    let mut p = root.path.clone();
+    if !rel.is_empty() {
+        p.extend(rel.split('/'));
+    }
+    p
+}
+
+/// One indexer's entries for one file.
+type Entries = Vec<(Vec<u8>, Vec<u8>)>;
+
+/// A file to index.
+struct Item {
+    root: usize,
+    rel: String,
+    stamp: (u64, (i64, u32)),
+}
+
+enum Outcome {
+    Indexed {
+        outputs: Vec<(usize, Entries)>,
+        indexers: Vec<(String, u32)>,
+    },
+    Skipped(FileState),
+    Gone,
+}
+
+pub(crate) struct Coordinator {
+    roots: Vec<Root>,
+    indexers: Vec<Arc<dyn Indexer>>,
+    store: Arc<IndexStore>,
+    filter: Filter,
+    limits: IndexLimits,
+    rx: Receiver<Command>,
+    shared: Arc<Shared>,
+    sched: Scheduler,
+    governor: Governor,
+    sampled: Option<Instant>,
+    status: IndexingStatus,
+    limit_hits: BTreeMap<LimitHit, (u64, Vec<String>)>,
+    files_per_root: HashMap<usize, usize>,
+    last_publish: Option<Instant>,
+    published: Option<(Phase, Mode)>,
+}
+
+impl Coordinator {
+    pub(crate) fn new(
+        roots: &[PathBuf],
+        indexers: Vec<Arc<dyn Indexer>>,
+        store: Arc<IndexStore>,
+        filter: Filter,
+        limits: IndexLimits,
+        rx: Receiver<Command>,
+        shared: Arc<Shared>,
+    ) -> Self {
+        let roots = roots
+            .iter()
+            .filter_map(|p| {
+                Some(Root {
+                    id: root_id(p),
+                    fs: Arc::new(WorkspaceFs::open(p).ok()?),
+                    path: p.clone(),
+                })
+            })
+            .collect();
+        let sched = Scheduler::new(limits.max_queue);
+        Self {
+            roots,
+            indexers,
+            store,
+            filter,
+            limits,
+            rx,
+            shared,
+            sched,
+            governor: Governor::new(),
+            sampled: None,
+            status: IndexingStatus::new(),
+            limit_hits: BTreeMap::new(),
+            files_per_root: HashMap::new(),
+            last_publish: None,
+            published: None,
+        }
+    }
+
+    fn cancelled(&self) -> bool {
+        self.shared.cancel.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn run(mut self) {
+        self.rescan(Priority::Background);
+        loop {
+            if self.cancelled() {
+                break;
+            }
+            if self.shared.overflow.swap(false, Ordering::Relaxed) {
+                self.rescan(Priority::Background);
+            }
+            loop {
+                match self.rx.try_recv() {
+                    Ok(cmd) => self.apply(cmd),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => return self.stop(),
+                }
+            }
+            if self.sched.is_empty() {
+                // The mode follows the person's switches while idle too,
+                // without platform readings (nothing is queued).
+                let signals = locked(&self.shared.signals).clone();
+                let budget = self.governor.decide(&signals, Instant::now());
+                self.status.mode = budget.mode;
+                self.status.reason = budget.reason;
+                self.publish(Phase::Idle, true);
+                match self.rx.recv() {
+                    Ok(cmd) => self.apply(cmd),
+                    Err(_) => return self.stop(),
+                }
+                continue;
+            }
+            let budget = self.budget();
+            let Some((work, priority)) = self.sched.next(|p| budget.admits(p)) else {
+                self.publish(Phase::Waiting, true);
+                let wait = match (budget.mode, budget.reason) {
+                    (Mode::Paused, Reason::PowerSave | Reason::PausedByPerson) => None,
+                    (Mode::Paused, _) => Some(SAMPLE_EVERY),
+                    _ => Some(Duration::from_millis(250)),
+                };
+                let got = match wait {
+                    None => self.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                    Some(d) => self.rx.recv_timeout(d),
+                };
+                match got {
+                    Ok(cmd) => self.apply(cmd),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return self.stop(),
+                }
+                continue;
+            };
+            self.publish(Phase::Working, false);
+            match work {
+                Work::File(path) => {
+                    let mut paths = vec![path];
+                    while paths.len() < budget.batch_files.max(1) {
+                        match self.sched.next(|p| p == priority) {
+                            Some((Work::File(p), _)) => paths.push(p),
+                            Some((other, p)) => {
+                                self.sched.push(other, p);
+                                break;
+                            }
+                            None => break,
+                        }
+                    }
+                    self.files(paths, priority, &budget);
+                }
+                Work::Reconcile { folder, force } => {
+                    self.reconcile(&folder, &force, priority, &budget)
+                }
+            }
+        }
+        self.stop();
+    }
+
+    fn stop(&mut self) {
+        self.publish(Phase::Stopped, true);
+    }
+
+    fn rescan(&mut self, priority: Priority) {
+        for root in &self.roots {
+            self.sched.push(
+                Work::Reconcile {
+                    folder: root.path.clone(),
+                    force: BTreeSet::new(),
+                },
+                priority,
+            );
+        }
+    }
+
+    fn apply(&mut self, cmd: Command) {
+        self.status.commands += 1;
+        match cmd {
+            Command::Changed(paths) => {
+                for path in paths {
+                    self.changed(path);
+                }
+            }
+            Command::Prioritise(paths, priority) => {
+                for path in paths {
+                    if self.locate(&path).is_some() {
+                        self.sched.push(Work::File(path), priority);
+                    }
+                }
+            }
+            Command::Reconcile {
+                folder,
+                priority,
+                force,
+            } => {
+                if self.locate(&folder).is_some() {
+                    self.sched.push(Work::Reconcile { folder, force }, priority);
+                }
+            }
+            Command::Rescan => self.rescan(Priority::Background),
+            Command::Wake => {}
+        }
+    }
+
+    /// A watcher path: a folder is reconciled, a file indexed; a manifest
+    /// also reconciles its folder for the indexers that name it.
+    fn changed(&mut self, path: PathBuf) {
+        if self.locate(&path).is_none() {
+            return;
+        }
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let force: BTreeSet<String> = self
+            .indexers
+            .iter()
+            .filter(|i| i.spec().manifests.iter().any(|m| *m == name))
+            .map(|i| i.spec().id.to_owned())
+            .collect();
+        if !force.is_empty()
+            && let Some(folder) = path.parent()
+        {
+            self.sched.push(
+                Work::Reconcile {
+                    folder: folder.to_path_buf(),
+                    force,
+                },
+                Priority::Background,
+            );
+        }
+        let is_dir = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir());
+        if is_dir {
+            self.sched.push(
+                Work::Reconcile {
+                    folder: path,
+                    force: BTreeSet::new(),
+                },
+                Priority::Background,
+            );
+        } else {
+            // A file, or something gone: the file path decides (a deleted
+            // folder is found by its parent's reconciliation).
+            self.sched
+                .push(Work::File(path.clone()), Priority::Background);
+            if let Some(parent) = path.parent()
+                && !parent.exists()
+            {
+                // Its folder went too.
+                if let Some(grand) = parent.parent() {
+                    self.sched.push(
+                        Work::Reconcile {
+                            folder: grand.to_path_buf(),
+                            force: BTreeSet::new(),
+                        },
+                        Priority::Background,
+                    );
+                }
+            }
+        }
+    }
+
+    fn locate(&self, path: &Path) -> Option<(usize, String)> {
+        let (i, root) = self
+            .roots
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| path.starts_with(&r.path))
+            .max_by_key(|(_, r)| r.path.as_os_str().len())?;
+        let rest = path.strip_prefix(&root.path).ok()?;
+        let mut parts = Vec::new();
+        for c in rest.components() {
+            match c {
+                std::path::Component::Normal(s) => parts.push(s.to_str()?.to_owned()),
+                _ => return None,
+            }
+        }
+        Some((i, parts.join("/")))
+    }
+
+    fn budget(&mut self) -> Budget {
+        let now = Instant::now();
+        let mut signals = locked(&self.shared.signals).clone();
+        let stale = self
+            .sampled
+            .is_none_or(|at| now.saturating_duration_since(at) >= SAMPLE_EVERY);
+        if stale {
+            platform::sample(&mut signals);
+            let mut shared = locked(&self.shared.signals);
+            shared.memory = signals.memory;
+            shared.on_battery = signals.on_battery;
+            shared.thermal = signals.thermal;
+            self.sampled = Some(now);
+        }
+        let budget = self.governor.decide(&signals, now);
+        self.status.mode = budget.mode;
+        self.status.reason = budget.reason;
+        budget
+    }
+
+    fn hit(&mut self, hit: LimitHit, rel: &str) {
+        let entry = self.limit_hits.entry(hit).or_insert((0, Vec::new()));
+        entry.0 += 1;
+        if entry.1.len() < MAX_EXAMPLES && !entry.1.iter().any(|e| e == rel) {
+            entry.1.push(rel.to_owned());
+        }
+    }
+
+    /// Stop taking background files: input arrived, the session is
+    /// cancelled, or a command waits.
+    fn should_yield(&self, priority: Priority, seq: u64) -> bool {
+        self.cancelled()
+            || (!priority.interactive() && self.shared.input_seq.load(Ordering::Relaxed) != seq)
+            || !self.rx.is_empty()
+    }
+
+    fn reconcile(
+        &mut self,
+        folder: &Path,
+        force: &BTreeSet<String>,
+        priority: Priority,
+        budget: &Budget,
+    ) {
+        let Some((ri, rel)) = self.locate(folder) else {
+            return;
+        };
+        if rel.split('/').filter(|s| !s.is_empty()).count() > self.limits.max_depth {
+            self.hit(LimitHit::TooDeep, &rel);
+            return;
+        }
+        if !rel.is_empty() && !(self.filter)(folder, true) {
+            self.forget_tree(ri, &rel);
+            return;
+        }
+        self.status.folders += 1;
+        let root = &self.roots[ri];
+        let fs = Arc::clone(&root.fs);
+        let start = match fs.relative(folder) {
+            Ok(r) => r,
+            Err(_) => return,
+        };
+        let mut files = Vec::new();
+        let mut dirs = Vec::new();
+        let walk_budget = WalkBudget {
+            max_entries: self.limits.max_dir_entries + 1,
+            max_depth: 2,
+            max_dir_entries: self.limits.max_dir_entries,
+        };
+        let cancel = || self.shared.cancel.load(Ordering::Relaxed);
+        let listed = fs.walk(
+            &start,
+            &walk_budget,
+            &cancel,
+            &mut |path: &RelPath, kind| {
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    match kind {
+                        EntryKind::File => files.push(name.to_owned()),
+                        EntryKind::Dir => dirs.push(name.to_owned()),
+                    }
+                }
+                Visit::Skip
+            },
+        );
+        let stop = match listed {
+            Ok(stop) => stop,
+            Err(AccessError::NotFound) => {
+                self.forget_tree(ri, &rel);
+                return;
+            }
+            Err(_) => {
+                self.hit(LimitHit::Unreadable, &rel);
+                return;
+            }
+        };
+        if matches!(
+            stop,
+            Some(
+                crate::workspace_fs::WalkStop::Entries | crate::workspace_fs::WalkStop::DirEntries
+            )
+        ) {
+            self.hit(LimitHit::FolderTooLarge, &rel);
+        }
+        if matches!(stop, Some(crate::workspace_fs::WalkStop::Cancelled)) {
+            return;
+        }
+        files.retain(|n| (self.filter)(&abs_of(&self.roots[ri], &join_rel(&rel, n)), false));
+        dirs.retain(|n| (self.filter)(&abs_of(&self.roots[ri], &join_rel(&rel, n)), true));
+        let snapshot = match self.store.read(&FILES_FAMILY) {
+            Ok(s) => Some(s),
+            Err(StoreError::Missing) => None,
+            Err(e) => {
+                self.status.error = Some(e.to_string());
+                return;
+            }
+        };
+        let root = &self.roots[ri];
+        let dkey = dir_key(root, &rel);
+        let (old_files, old_dirs) = snapshot
+            .as_ref()
+            .and_then(|s| s.get(&dkey).ok().flatten())
+            .map(|v| decode_listing(&v))
+            .unwrap_or_default();
+        let now_files: BTreeSet<String> = files.iter().cloned().collect();
+        let now_dirs: BTreeSet<String> = dirs.iter().cloned().collect();
+        for gone in old_files.difference(&now_files) {
+            self.forget_file(ri, &join_rel(&rel, gone));
+        }
+        for gone in old_dirs.difference(&now_dirs) {
+            self.forget_tree(ri, &join_rel(&rel, gone));
+        }
+        let mut batch = Batch::new();
+        if batch
+            .put(&dkey, &encode_listing(&files, &dirs))
+            .and_then(|()| self.store.write(&FILES_FAMILY, &batch))
+            .is_err()
+        {
+            // A listing too large to record is reconciled again next
+            // time; nothing is lost.
+            self.hit(LimitHit::FolderTooLarge, &rel);
+        }
+        for dir in &dirs {
+            self.sched.push(
+                Work::Reconcile {
+                    folder: abs_of(&self.roots[ri], &join_rel(&rel, dir)),
+                    force: force.clone(),
+                },
+                priority,
+            );
+        }
+        let snapshot = self.store.read(&FILES_FAMILY).ok();
+        let mut changed = Vec::new();
+        for name in &files {
+            let file_rel = join_rel(&rel, name);
+            let abs = abs_of(&self.roots[ri], &file_rel);
+            let Some(stamp) = disk_stamp(&abs) else {
+                continue;
+            };
+            let old = snapshot
+                .as_ref()
+                .and_then(|s| s.get(&file_key(&self.roots[ri], &file_rel)).ok().flatten())
+                .and_then(|v| Stamp::decode(&v));
+            if force.is_empty() && self.unchanged(old.as_ref(), stamp, &file_rel) {
+                continue;
+            }
+            changed.push(Item {
+                root: ri,
+                rel: file_rel,
+                stamp,
+            });
+        }
+        let seq = self.shared.input_seq.load(Ordering::Relaxed);
+        let mut rest = changed;
+        while !rest.is_empty() {
+            let take = budget.batch_files.max(1).min(rest.len());
+            let chunk: Vec<Item> = rest.drain(..take).collect();
+            let left = self.index_batch(chunk, priority, budget, seq);
+            if !left.is_empty() || (!rest.is_empty() && self.should_yield(priority, seq)) {
+                // Yield: the folder comes back later and its stamps say
+                // what is still to do.
+                self.sched.push(
+                    Work::Reconcile {
+                        folder: folder.to_path_buf(),
+                        force: force.clone(),
+                    },
+                    priority,
+                );
+                return;
+            }
+            self.publish(Phase::Working, false);
+        }
+    }
+
+    /// Whether the file is as its checkpoint says (and every indexer that
+    /// reads it ran at its current schema). Limits recorded at the
+    /// checkpoint are reported again.
+    fn unchanged(&mut self, old: Option<&Stamp>, stamp: (u64, (i64, u32)), rel: &str) -> bool {
+        let Some(old) = old else {
+            return false;
+        };
+        if (old.size, old.modified) != stamp {
+            return false;
+        }
+        let wanted: Vec<(String, u32)> = self
+            .indexers
+            .iter()
+            .filter(|i| i.spec().reads(rel))
+            .map(|i| (i.spec().id.to_owned(), i.spec().family.schema))
+            .collect();
+        let same = match old.state {
+            FileState::Indexed => old.indexers == wanted,
+            // Not indexed: retried only when the file or the indexers change.
+            _ => {
+                let ids: Vec<&str> = wanted.iter().map(|(i, _)| i.as_str()).collect();
+                old.indexers.iter().map(|(i, _)| i.as_str()).eq(ids) || old.indexers.is_empty()
+            }
+        };
+        if same {
+            self.status.unchanged += 1;
+            match old.state {
+                FileState::TooLarge => self.hit(LimitHit::FileTooLarge, rel),
+                FileState::Unreadable => self.hit(LimitHit::Unreadable, rel),
+                FileState::Failed => self.hit(LimitHit::IndexerFailed, rel),
+                FileState::Indexed => {}
+            }
+        }
+        same
+    }
+
+    fn files(&mut self, paths: Vec<PathBuf>, priority: Priority, budget: &Budget) {
+        let snapshot = self.store.read(&FILES_FAMILY).ok();
+        let mut items = Vec::new();
+        for path in paths {
+            let Some((ri, rel)) = self.locate(&path) else {
+                continue;
+            };
+            if rel.is_empty() {
+                continue;
+            }
+            let meta = std::fs::symlink_metadata(&path);
+            if meta.as_ref().is_ok_and(|m| m.is_dir()) {
+                self.sched.push(
+                    Work::Reconcile {
+                        folder: path,
+                        force: BTreeSet::new(),
+                    },
+                    priority,
+                );
+                continue;
+            }
+            let Some(stamp) = disk_stamp(&path).filter(|_| (self.filter)(&path, false)) else {
+                self.forget_file(ri, &rel);
+                continue;
+            };
+            let old = snapshot
+                .as_ref()
+                .and_then(|s| s.get(&file_key(&self.roots[ri], &rel)).ok().flatten())
+                .and_then(|v| Stamp::decode(&v));
+            if self.unchanged(old.as_ref(), stamp, &rel) {
+                continue;
+            }
+            if old.is_none() {
+                // A new file: its folder's listing records it.
+                if let Some(parent) = path.parent() {
+                    self.sched.push(
+                        Work::Reconcile {
+                            folder: parent.to_path_buf(),
+                            force: BTreeSet::new(),
+                        },
+                        Priority::Background,
+                    );
+                }
+            }
+            items.push(Item {
+                root: ri,
+                rel,
+                stamp,
+            });
+        }
+        let seq = self.shared.input_seq.load(Ordering::Relaxed);
+        for item in self.index_batch(items, priority, budget, seq) {
+            let path = abs_of(&self.roots[item.root], &item.rel);
+            self.sched.push(Work::File(path), priority);
+        }
+    }
+
+    /// Read and index `items` on up to `budget.workers` scoped threads,
+    /// then commit outputs, then stamps. Returns the items not started
+    /// because the batch yielded.
+    fn index_batch(
+        &mut self,
+        mut items: Vec<Item>,
+        priority: Priority,
+        budget: &Budget,
+        seq: u64,
+    ) -> Vec<Item> {
+        if items.is_empty() {
+            return items;
+        }
+        // Files per root.
+        let mut kept = Vec::with_capacity(items.len());
+        for item in items.drain(..) {
+            let count = self.files_per_root.entry(item.root).or_insert(0);
+            if *count >= self.limits.max_files_per_root {
+                let rel = item.rel.clone();
+                self.hit(LimitHit::TooManyFiles, &rel);
+                continue;
+            }
+            *count += 1;
+            kept.push(item);
+        }
+        let items = kept;
+        let next = AtomicUsize::new(0);
+        let budget_bytes = AtomicUsize::new(budget.batch_bytes.max(1));
+        let results: Mutex<Vec<(usize, Outcome, Vec<LimitHit>)>> = Mutex::new(Vec::new());
+        let workers = budget.workers.max(1).min(items.len());
+        let shared = &self.shared;
+        let roots = &self.roots;
+        let indexers = &self.indexers;
+        let limits = &self.limits;
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    loop {
+                        if shared.cancel.load(Ordering::Relaxed)
+                            || stop.load(Ordering::Relaxed)
+                            || (!priority.interactive()
+                                && shared.input_seq.load(Ordering::Relaxed) != seq)
+                        {
+                            stop.store(true, Ordering::Relaxed);
+                            return;
+                        }
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(i) else {
+                            return;
+                        };
+                        let (outcome, hits) = index_one(roots, indexers, limits, shared, item);
+                        if let Outcome::Indexed { outputs, .. } = &outcome {
+                            let bytes: usize = outputs
+                                .iter()
+                                .flat_map(|(_, e)| e.iter())
+                                .map(|(k, v)| k.len() + v.len())
+                                .sum::<usize>()
+                                .max(item.stamp.0 as usize);
+                            let before = budget_bytes.fetch_sub(
+                                bytes.min(budget_bytes.load(Ordering::Relaxed)),
+                                Ordering::Relaxed,
+                            );
+                            if before <= bytes {
+                                // The batch's byte budget is spent.
+                                stop.store(true, Ordering::Relaxed);
+                            }
+                        }
+                        locked(&results).push((i, outcome, hits));
+                    }
+                });
+            }
+        });
+        let mut results = results.into_inner().unwrap_or_else(|e| e.into_inner());
+        results.sort_by_key(|(i, _, _)| *i);
+        let done: BTreeSet<usize> = results.iter().map(|(i, _, _)| *i).collect();
+        let mut left = Vec::new();
+        let mut processed = Vec::new();
+        for (i, item) in items.into_iter().enumerate() {
+            if done.contains(&i) {
+                processed.push(item);
+            } else {
+                left.push(item);
+            }
+        }
+        for item in &left {
+            if let Some(c) = self.files_per_root.get_mut(&item.root) {
+                *c = c.saturating_sub(1);
+            }
+        }
+        self.commit(&processed, results);
+        left
+    }
+
+    fn commit(&mut self, items: &[Item], results: Vec<(usize, Outcome, Vec<LimitHit>)>) {
+        // Outputs first, family by family.
+        let mut stamps = Batch::new();
+        let mut per_family: Vec<Batch> = self.indexers.iter().map(|_| Batch::new()).collect();
+        let snapshots: Vec<Option<Snapshot>> = self
+            .indexers
+            .iter()
+            .map(|i| self.store.read(&i.spec().family).ok())
+            .collect();
+        let mut forgotten = Vec::new();
+        for ((_, outcome, hits), item) in results.into_iter().zip(items) {
+            for hit in hits {
+                self.hit(hit, &item.rel);
+            }
+            let root = &self.roots[item.root];
+            let fkey = file_key(root, &item.rel);
+            let prefix = outputs_prefix(&fkey);
+            // Old outputs go in every family (an indexer may no longer
+            // read the file).
+            for (fi, snap) in snapshots.iter().enumerate() {
+                if let Some(snap) = snap
+                    && let Ok((old, _)) = snap.prefix(&prefix, usize::MAX)
+                {
+                    for (k, _) in old {
+                        let _ = per_family[fi].delete(&k);
+                    }
+                }
+            }
+            match outcome {
+                Outcome::Gone => {
+                    forgotten.push(fkey);
+                }
+                Outcome::Skipped(state) => {
+                    let stamp = Stamp {
+                        size: item.stamp.0,
+                        modified: item.stamp.1,
+                        state,
+                        indexers: self
+                            .indexers
+                            .iter()
+                            .filter(|i| i.spec().reads(&item.rel))
+                            .map(|i| (i.spec().id.to_owned(), i.spec().family.schema))
+                            .collect(),
+                    };
+                    let _ = stamps.put(&fkey, &stamp.encode());
+                }
+                Outcome::Indexed { outputs, indexers } => {
+                    for (fi, entries) in outputs {
+                        for (k, v) in entries {
+                            let mut full = prefix.clone();
+                            full.extend_from_slice(&k);
+                            if per_family[fi].put(&full, &v).is_err() {
+                                self.hit(LimitHit::TooManyEntries, &item.rel);
+                                break;
+                            }
+                        }
+                    }
+                    let stamp = Stamp {
+                        size: item.stamp.0,
+                        modified: item.stamp.1,
+                        state: FileState::Indexed,
+                        indexers,
+                    };
+                    if !stamp.indexers.is_empty() {
+                        self.status.indexed += 1;
+                    }
+                    let _ = stamps.put(&fkey, &stamp.encode());
+                }
+            }
+        }
+        for (fi, batch) in per_family.iter().enumerate() {
+            if batch.is_empty() {
+                continue;
+            }
+            if let Err(e) = self.store.write(&self.indexers[fi].spec().family, batch) {
+                // Stamps are not written: the files are indexed again.
+                self.status.error = Some(e.to_string());
+                return;
+            }
+        }
+        for key in forgotten {
+            let _ = stamps.delete(&key);
+            self.status.forgotten += 1;
+        }
+        if !stamps.is_empty()
+            && let Err(e) = self.store.write(&FILES_FAMILY, &stamps)
+        {
+            self.status.error = Some(e.to_string());
+            return;
+        }
+        self.status.error = None;
+    }
+
+    fn forget_file(&mut self, ri: usize, rel: &str) {
+        let fkey = file_key(&self.roots[ri], rel);
+        let had = self
+            .store
+            .read(&FILES_FAMILY)
+            .ok()
+            .and_then(|s| s.get(&fkey).ok().flatten())
+            .is_some();
+        if !had {
+            return;
+        }
+        let prefix = outputs_prefix(&fkey);
+        for indexer in &self.indexers {
+            let family = indexer.spec().family;
+            if let Ok(snap) = self.store.read(&family)
+                && let Ok((old, _)) = snap.prefix(&prefix, usize::MAX)
+                && !old.is_empty()
+            {
+                let mut batch = Batch::new();
+                for (k, _) in old {
+                    let _ = batch.delete(&k);
+                }
+                let _ = self.store.write(&family, &batch);
+            }
+        }
+        let mut batch = Batch::new();
+        let _ = batch.delete(&fkey);
+        if self.store.write(&FILES_FAMILY, &batch).is_ok() {
+            self.status.forgotten += 1;
+            if let Some(c) = self.files_per_root.get_mut(&ri) {
+                *c = c.saturating_sub(1);
+            }
+        }
+    }
+
+    /// Forget a folder that went away (or became excluded): its listing,
+    /// its files' stamps and outputs, and its subfolders.
+    fn forget_tree(&mut self, ri: usize, rel: &str) {
+        let Ok(snap) = self.store.read(&FILES_FAMILY) else {
+            return;
+        };
+        let root = &self.roots[ri];
+        let mut dir_prefix = dir_key(root, rel);
+        let mut file_prefix = file_key(root, rel);
+        if !rel.is_empty() {
+            file_prefix.push(b'/');
+        }
+        let files: Vec<String> = snap
+            .prefix(&file_prefix, usize::MAX)
+            .map(|(e, _)| e)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(k, _)| String::from_utf8(k[9..].to_vec()).ok())
+            .collect();
+        for file in files {
+            self.forget_file(ri, &file);
+        }
+        let mut batch = Batch::new();
+        let _ = batch.delete(&dir_prefix);
+        if !rel.is_empty() {
+            dir_prefix.push(b'/');
+        }
+        if let Ok((dirs, _)) = snap.prefix(&dir_prefix, usize::MAX) {
+            for (k, _) in dirs {
+                let _ = batch.delete(&k);
+            }
+        }
+        let _ = self.store.write(&FILES_FAMILY, &batch);
+    }
+
+    /// Publish the status. Always on a phase or mode change (`now`), else
+    /// at most twice a second.
+    fn publish(&mut self, phase: Phase, force: bool) {
+        let now = Instant::now();
+        let changed = self.published != Some((phase, self.status.mode));
+        if !force
+            && !changed
+            && self
+                .last_publish
+                .is_some_and(|at| now.saturating_duration_since(at) < Duration::from_millis(500))
+        {
+            return;
+        }
+        let stats = self.sched.stats();
+        self.status.phase = phase;
+        self.status.queued = stats.queued;
+        self.status.coarsened = stats.coarsened;
+        self.status.limits = self
+            .limit_hits
+            .iter()
+            .map(|(hit, (count, examples))| LimitReport {
+                hit: *hit,
+                count: *count,
+                examples: examples.clone(),
+            })
+            .collect();
+        {
+            let mut shared = locked(&self.shared.status);
+            if *shared == self.status {
+                self.last_publish = Some(now);
+                return;
+            }
+            *shared = self.status.clone();
+        }
+        self.published = Some((phase, self.status.mode));
+        self.last_publish = Some(now);
+        self.shared.status_version.fetch_add(1, Ordering::Relaxed);
+        (self.shared.waker)();
+    }
+}
+
+/// Read one file and run the indexers that read it.
+fn index_one(
+    roots: &[Root],
+    indexers: &[Arc<dyn Indexer>],
+    limits: &IndexLimits,
+    shared: &Shared,
+    item: &Item,
+) -> (Outcome, Vec<LimitHit>) {
+    let mut hits = Vec::new();
+    let reading: Vec<usize> = indexers
+        .iter()
+        .enumerate()
+        .filter(|(_, i)| i.spec().reads(&item.rel))
+        .map(|(n, _)| n)
+        .collect();
+    if reading.is_empty() {
+        return (
+            Outcome::Indexed {
+                outputs: Vec::new(),
+                indexers: Vec::new(),
+            },
+            hits,
+        );
+    }
+    let limit = reading
+        .iter()
+        .map(|n| indexers[*n].spec().max_file_bytes)
+        .max()
+        .unwrap_or(0);
+    let root = &roots[item.root];
+    let Ok(rel) = root.fs.relative(&abs_of(root, &item.rel)) else {
+        return (Outcome::Gone, hits);
+    };
+    let cancel = || shared.cancel.load(Ordering::Relaxed);
+    let bytes = match root.fs.read(&rel, limit, &cancel) {
+        Ok(b) => b,
+        Err(AccessError::TooLarge { .. }) => {
+            hits.push(LimitHit::FileTooLarge);
+            return (Outcome::Skipped(FileState::TooLarge), hits);
+        }
+        Err(AccessError::NotFound) => return (Outcome::Gone, hits),
+        Err(_) => {
+            hits.push(LimitHit::Unreadable);
+            return (Outcome::Skipped(FileState::Unreadable), hits);
+        }
+    };
+    let mut outputs = Vec::new();
+    let mut ran = Vec::new();
+    let mut failed = false;
+    for n in reading {
+        let indexer = &indexers[n];
+        let spec = indexer.spec();
+        if bytes.len() > spec.max_file_bytes {
+            hits.push(LimitHit::FileTooLarge);
+            continue;
+        }
+        let started = Instant::now();
+        let mut out = Vec::new();
+        let result = indexer.index(&item.rel, &bytes, &mut out);
+        if started.elapsed() > limits.slow_file {
+            hits.push(LimitHit::Slow);
+        }
+        match result {
+            Ok(()) => {
+                if out.len() > limits.max_entries_per_file {
+                    out.truncate(limits.max_entries_per_file);
+                    hits.push(LimitHit::TooManyEntries);
+                }
+                outputs.push((n, out));
+                ran.push((spec.id.to_owned(), spec.family.schema));
+            }
+            Err(_) => {
+                hits.push(LimitHit::IndexerFailed);
+                failed = true;
+            }
+        }
+    }
+    if failed && ran.is_empty() {
+        return (Outcome::Skipped(FileState::Failed), hits);
+    }
+    (
+        Outcome::Indexed {
+            outputs,
+            indexers: ran,
+        },
+        hits,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stamps_and_listings_round_trip() {
+        let stamp = Stamp {
+            size: 12,
+            modified: (1_700_000_000, 123),
+            state: FileState::TooLarge,
+            indexers: vec![("sorite.text".into(), 3)],
+        };
+        assert_eq!(Stamp::decode(&stamp.encode()), Some(stamp));
+        assert_eq!(Stamp::decode(&[9, 1, 2]), None);
+        let (files, dirs) = decode_listing(&encode_listing(
+            &["a.rs".into(), "b c.txt".into()],
+            &["src".into()],
+        ));
+        assert_eq!(files.into_iter().collect::<Vec<_>>(), ["a.rs", "b c.txt"]);
+        assert_eq!(dirs.into_iter().collect::<Vec<_>>(), ["src"]);
+    }
+
+    #[test]
+    fn extensions_select_files() {
+        let spec = IndexerSpec {
+            id: "t",
+            family: FamilySpec {
+                name: "t",
+                schema: 1,
+            },
+            extensions: &["rs"],
+            manifests: &[],
+            max_file_bytes: 10,
+        };
+        assert!(spec.reads("src/main.RS"));
+        assert!(!spec.reads("src/rs"));
+        assert!(!spec.reads("a.rsx"));
+    }
+}

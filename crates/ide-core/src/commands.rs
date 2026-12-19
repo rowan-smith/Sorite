@@ -172,6 +172,11 @@ pub mod ids {
     pub const TEST_TOGGLE_CONTINUOUS: &str = "test.toggleContinuous";
     /// Pause or resume continuous testing for this session.
     pub const TEST_PAUSE_CONTINUOUS: &str = "test.pauseContinuous";
+    /// Power Save Mode: pause background indexing and analysis (P4-004).
+    pub const TOGGLE_POWER_SAVE: &str = "app.togglePowerSave";
+    /// Pause or resume indexing for this session (P4-004; the indexing
+    /// status item's action).
+    pub const PAUSE_INDEXING: &str = "workspace.pauseIndexing";
     /// Read every project's dependency graph from its manifests and
     /// lockfiles (Phase 3 028; runs nothing).
     pub const DEPENDENCIES_REFRESH: &str = "dependencies.refresh";
@@ -825,6 +830,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::TEST_CLEAR_COVERAGE,
         ids::TEST_TOGGLE_CONTINUOUS,
         ids::TEST_PAUSE_CONTINUOUS,
+        ids::PAUSE_INDEXING,
         // Reading manifests and lockfiles runs nothing.
         ids::DEPENDENCIES_REFRESH,
         ids::DEPENDENCIES_CANCEL,
@@ -1239,6 +1245,8 @@ impl CommandRegistry {
                 ids::TEST_PAUSE_CONTINUOUS,
                 "Pause or Resume Continuous Testing",
             ),
+            (ids::TOGGLE_POWER_SAVE, "Power Save Mode"),
+            (ids::PAUSE_INDEXING, "Pause or Resume Indexing"),
             (ids::DEPENDENCIES_REFRESH, "Refresh Dependencies"),
             (ids::DEPENDENCIES_RESOLVE, "Resolve Dependency Graph"),
             (ids::DEPENDENCIES_CANCEL, "Cancel Dependency Resolution"),

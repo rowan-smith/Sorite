@@ -35,6 +35,7 @@ module.exports = {
         'guides/http-client',
         'guides/ai',
         'guides/notifications',
+        'guides/indexing',
       ],
     },
     {

@@ -369,6 +369,25 @@ fn status_items_run_their_commands() {
     );
 }
 
+/// Power Save Mode (P4-004): the command turns it on, the status bar says
+/// so while it is on, and clicking the item turns it off.
+#[test]
+fn power_save_mode_shows_in_the_status_bar_and_its_item_ends_it() {
+    let ws = workspace();
+    let mut h = opened(&ws);
+    assert!(
+        h.query_by_label("Power Save").is_none(),
+        "nothing while off"
+    );
+    command(&mut h, ids::TOGGLE_POWER_SAVE);
+    frames(&mut h, 2);
+    assert!(h.state().ide.power_save());
+    h.get_by_label("Power Save").click();
+    frames(&mut h, 2);
+    assert!(!h.state().ide.power_save());
+    assert!(h.query_by_label("Power Save").is_none());
+}
+
 /// The Output view reads the core's notices channel and this window's
 /// own channel.
 #[test]

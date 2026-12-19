@@ -327,6 +327,9 @@ pub struct IdeOptions {
     pub providers: Vec<Arc<dyn LanguageProvider>>,
     /// Extra manifests treated as bundled (tests).
     pub extra_extensions: Vec<String>,
+    /// Indexers the coordinator runs (P4-004 registers none in product
+    /// builds; tests add their own).
+    pub indexers: Vec<Arc<dyn crate::indexing::Indexer>>,
     /// Computed decoration providers compiled in (`sorite.decorations` 2):
     /// the `editor-decorations` crate's by default; tests add their own.
     pub decoration_providers: Vec<std::sync::Arc<dyn ide_contracts::decorations::ScanProvider>>,
@@ -378,6 +381,7 @@ impl IdeOptions {
             server_overrides: Vec::new(),
             providers: Vec::new(),
             extra_extensions: Vec::new(),
+            indexers: Vec::new(),
             decoration_providers: default_decoration_providers(),
             snapshot_limits: SnapshotLimits::default(),
             recovery: recovery::RecoveryLimits::default(),
@@ -601,6 +605,8 @@ pub struct Ide {
     pub(crate) scaffolds: project_templates::ProjectTemplatesState,
     /// The workspace's persistent index store (P4-003).
     pub(crate) index_stores: crate::index_store::IndexStores,
+    /// The indexing coordinator (P4-004).
+    pub(crate) indexing: crate::indexing::Indexing,
     /// The shared credential service (036).
     pub(crate) credentials: credentials::CredentialState,
     /// Agent sessions (AG-003): created on the first approved charter,
@@ -863,6 +869,7 @@ impl Ide {
                 paths.cache_base(),
                 Arc::clone(&waker),
             ),
+            indexing: crate::indexing::Indexing::new(options.indexers.clone(), Arc::clone(&waker)),
             credentials: credentials::CredentialState::new(
                 &paths,
                 options.credentials.clone(),
@@ -1162,6 +1169,12 @@ impl Ide {
 
     pub fn documents(&self) -> impl Iterator<Item = &OpenDocument> {
         self.documents.values()
+    }
+
+    /// Task runs starting, running or cancelling (competing work for the
+    /// indexing governor).
+    pub(crate) fn running_task_count(&self) -> usize {
+        self.tasks.running()
     }
 
     pub fn has_unsaved_documents(&self) -> bool {
@@ -1577,6 +1590,19 @@ impl Ide {
     /// and every secondary (multi-cursor), as one undo step. Ranges that
     /// share text act once, and carets that meet become one.
     pub fn edit(&mut self, id: DocumentId, command: EditCommand) {
+        if !self.documents.contains_key(&id) {
+            return;
+        }
+        if matches!(
+            command,
+            EditCommand::Type(_)
+                | EditCommand::Backspace
+                | EditCommand::DeleteForward
+                | EditCommand::DeleteWordBackward
+        ) {
+            // Background indexing yields to typing (P4-004).
+            self.indexing_note_input(Instant::now());
+        }
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };
@@ -2919,6 +2945,7 @@ impl Ide {
         self.coverage_tick();
         self.profiling_tick();
         self.index_store_tick();
+        self.indexing_tick();
         self.ai_tick(now);
         self.start_queued_tasks_if_any();
         self.debug_tick(now, &mut events);
@@ -4749,6 +4776,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) recent: &'a mut recent_projects::RecentProjectsState,
     pub(crate) scaffolds: &'a mut project_templates::ProjectTemplatesState,
     pub(crate) index_stores: &'a mut crate::index_store::IndexStores,
+    pub(crate) indexing: &'a mut crate::indexing::Indexing,
     pub(crate) credentials: &'a mut credentials::CredentialState,
     pub(crate) agent_sessions: Option<&'a mut crate::agent_sessions::AgentSessions>,
     pub(crate) conversations: Option<&'a mut crate::conversation_store::ConversationStore>,
@@ -4796,6 +4824,7 @@ impl Ide {
             recent: &mut self.recent,
             scaffolds: &mut self.scaffolds,
             index_stores: &mut self.index_stores,
+            indexing: &mut self.indexing,
             credentials: &mut self.credentials,
             agent_sessions: self.agent_sessions.as_mut(),
             conversations: self.conversations.as_mut(),
@@ -4834,11 +4863,12 @@ impl Ide {
             recent,
             scaffolds,
             index_stores,
+            indexing,
             credentials,
             agent_sessions,
             conversations,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 24] = [
+        let all: [&mut dyn Subsystem; 25] = [
             tasks,
             terminals,
             vcs,
@@ -4862,6 +4892,7 @@ impl Ide {
             recent,
             scaffolds,
             index_stores,
+            indexing,
             credentials,
         ];
         for subsystem in all {

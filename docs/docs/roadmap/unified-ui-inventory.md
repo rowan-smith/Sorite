@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 321 working, 0 partial, 0 missing.
+Totals: 325 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -261,6 +261,7 @@ Totals: 321 working, 0 partial, 0 missing.
 | Next Editor | `app.nextTab` | palette, application menu, key | palette, main menu, key | working | Editor tabs: keys | UI-007 |
 | Previous Editor | `app.previousTab` | palette, application menu, key | palette, main menu, key | working | Editor tabs: keys | UI-007 |
 | Welcome | `app.showWelcome` | palette | palette, main menu | working | Welcome page over an open folder (dialog) | Phase 3 035 / NF-027 |
+| Power Save Mode | `app.togglePowerSave` | application menu (check item), palette, status bar item while on | palette, main menu | working | Application menu (U5); status bar while on | P4-004 |
 | Cancel Artifact Inspection | `artifact.cancel` | palette, application menu, artifact tab header | palette, main menu | working | editor tab (artifact view) | Native artifacts (Phase 3 021-025) |
 | Compare Artifacts… | `artifact.compare` | palette, application menu, artifact tab header | palette, main menu | working | editor tab (artifact view) | Native artifacts (Phase 3 021-025) |
 | Inspect Artifact | `artifact.inspect` | palette, application menu, project tool window file menu | palette, main menu, Explorer menu | working | editor tab (artifact view) | Native artifacts (Phase 3 021-025) |
@@ -333,6 +334,7 @@ Totals: 321 working, 0 partial, 0 missing.
 | Allow Sharing This Folder with AI | `workspace.allowSharing` | palette, application menu | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
 | Turn Off Sharing This Folder with AI | `workspace.denySharing` | palette, application menu | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
 | Open Workspace… | `workspace.openFile` | palette | page command (palette) | working | Application menu; project selector | UI-005 |
+| Pause or Resume Indexing | `workspace.pauseIndexing` | palette, indexing status bar item | palette, main menu | working | Status bar: indexing item (U17) | P4-004 |
 | Restrict This Workspace | `workspace.restrict` | palette, application menu | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
 | Save Workspace As… | `workspace.saveAs` | palette | page command (palette) | working | Application menu | UI-005 |
 | Switch Project… | `workspace.selectProject` | toolbar | none (native shell only) | working | Toolbar: project selector | UI-005 |
@@ -386,6 +388,8 @@ Totals: 321 working, 0 partial, 0 missing.
 | saved | `sorite.status.saved` | editor tab | working | Editor tab dirty mark | UI-004 | Rowan 02:10Z: dropped from the status bar (UI-004); the tab shows unsaved changes |
 | revision | `sorite.status.revision` | not shown | working | Not shown (diagnostic) | UI-004 | Rowan 02:10Z: dropped from the status bar (UI-004) |
 | sync | `sorite.status.sync` | status bar | working | Status bar, contextual (remote target) | UI-004 | Shown only for a remote or disconnected folder |
+| indexing | `sorite.status.indexing` | status bar | working | Status bar (U17): while files wait to be indexed, or when the index is incomplete; nothing when idle; click to pause or resume | P4-004 | Shown only when an indexer is registered (P4-005 on) |
+| power save | `sorite.status.power_save` | status bar | working | Status bar, while Power Save Mode is on; click to turn it off | P4-004 |  |
 | activity | `sorite.status.activity` | status bar | working | Status bar: running operations, click for notifications | Phase 3 035 / NF-027 |  |
 | ai | `sorite.status.ai` | status bar | working | Status bar: AI, while AI is on; click for the chat | Phase 3 035 / NF-027 |  |
 
@@ -433,9 +437,6 @@ These appear in the specification or the prototype but nothing in Sorite backs t
 
 | Control | Where the reference puts it | What is missing | Package |
 |---|---|---|---|
-| Power Save Mode | Application menu; status bar | No subsystem that reduces background work on request | P4-003, P4-004 |
-| Invalidate caches | Application menu | No cache registry to clear; caches are per subsystem | P4-003 |
-| Indexing state ("Index ready") | Status bar | No indexing subsystem; language servers report their own state (shown today as the language service item) | P4-004 |
 | Database explorer and SQL consoles | Right bar: Database; editor workspace | No database tooling (owner decision 2026-12-11: the interface arrives with the feature) | P4-028, P4-029 |
 | Close project | Application menu | The native application can open another folder but has no command that closes the workspace | UI-005 (command), core request if needed |
 | Recent projects | Application menu; project selector | Recent folders exist in the native app's own menu; no shared list in the core for both frontends | UI-005 (request to the Phase 3 owner) |

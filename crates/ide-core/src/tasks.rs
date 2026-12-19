@@ -632,7 +632,7 @@ impl TaskState {
         self.runs.iter().find(|r| r.id == id)
     }
 
-    fn running(&self) -> usize {
+    pub(crate) fn running(&self) -> usize {
         self.runs
             .iter()
             .filter(|r| {

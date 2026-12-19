@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-253 commands.
+255 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -283,6 +283,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Open Markdown Preview |  |  | an editor has focus | `markdown.preview` |
 | Pin or Unpin Editor |  |  | an editor has focus | `view.togglePinEditor` |
 | Pin Tab |  |  | always | `tabs.pin` |
+| Power Save Mode |  |  | always | `app.togglePowerSave` |
 | Previous Editor | Ctrl+Shift+Tab | ⌘⇧⇥ | always | `app.previousTab` |
 | Reopen Closed Editor |  |  | always | `tabs.reopenClosed` |
 | Reopen Closed Editor |  |  | always | `view.reopenClosedEditor` |
@@ -327,6 +328,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Check for Outdated Packages |  |  | a folder is open | `packages.outdated` |
 | Go to Lockfile Entry or Manifest |  |  | an editor has focus | `dependencies.goToCounterpart` |
 | Open Workspace… |  |  | always | `workspace.openFile` |
+| Pause or Resume Indexing |  |  | a folder is open | `workspace.pauseIndexing` |
 | Refresh Dependencies |  |  | a folder is open | `dependencies.refresh` |
 | Remove Package… |  |  | a folder is open | `packages.remove` |
 | Resolve Dependency Graph |  |  | a folder is open; the folder is trusted | `dependencies.resolve` |

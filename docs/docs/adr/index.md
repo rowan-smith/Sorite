@@ -113,6 +113,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0098](./0098-verification-policy-and-frontend-roles.md) | Verification policy and frontend roles (standing owner decisions) | Accepted 2026-12-17 |
 | [0099](./0099-semantic-fact-model-and-provider-tiers.md) | Semantic fact model and provider tiers: relations, confidence, provenance, freshness; analysis host protocol | Proposed 2026-12-18 |
 | [0100](./0100-index-store-engine-and-layout.md) | Index store engine and layout: redb, one store per workspace in the cache folder, families with schema versions, one writer | Proposed 2026-12-18 |
+| [0101](./0101-indexing-coordinator-and-adaptive-budget.md) | Indexing coordinator, invalidation model and adaptive budget: one coordinator, declared inputs, stamps as checkpoints, priority classes with fairness, hysteretic resource modes | Proposed 2026-12-19 |
 
 ## Template
 

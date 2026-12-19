@@ -1229,10 +1229,10 @@ mod tests {
         assert_eq!(s.category, Category::Keymap);
         s.set_query(&ide, "sdk");
         assert_eq!(s.categories(&ide), vec![Category::Languages]);
-        s.set_query(&ide, "power save");
+        s.set_query(&ide, "close project");
         assert_eq!(s.categories(&ide), vec![Category::Experiments]);
         assert!(s.page(&ide).is_empty(), "only the planned list matches");
-        assert_eq!(s.matching_planned()[0].name, "Power Save Mode");
+        assert_eq!(s.matching_planned()[0].name, "Close project");
         s.set_query(&ide, "");
         s.select(Category::Appearance);
         s.step(&ide, true);

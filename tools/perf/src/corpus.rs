@@ -18,7 +18,9 @@
 //! 7. with `--trust` only: wait for each file's language service and for a
 //!    workspace-symbol answer that contains the given symbol (semantic
 //!    readiness);
-//! 8. idle: CPU time of the whole process tree while nothing happens;
+//! 8. idle: CPU time of the whole process tree while nothing happens,
+//!    after background work started by the earlier steps has settled
+//!    (that settling time and CPU are reported as `settle`);
 //! 9. close every document and measure what is reclaimed.
 //!
 //! Corpus repositories are untrusted. Without `--trust` the workspace stays
@@ -107,6 +109,13 @@ fn wait(ide: &mut Ide, limit: Duration, mut done: impl FnMut(&Ide) -> bool) -> O
 
 /// CPU nanoseconds of this process and its descendants, where the platform
 /// gives a process table (Linux).
+/// Settling before the idle window: windows of this length…
+const SETTLE_WINDOW: Duration = Duration::from_secs(1);
+/// …until one uses less CPU than this…
+const SETTLE_QUIET: Duration = Duration::from_millis(20);
+/// …or this long has passed.
+const SETTLE_LIMIT: Duration = Duration::from_secs(30);
+
 fn tree_cpu_ns() -> Option<u64> {
     let (samples, _) = sample_tree(std::process::id(), 512)?;
     Some(samples.iter().filter_map(|s| s.cpu_ns).sum())
@@ -346,8 +355,40 @@ pub fn run(plan: &Plan, config: &Path) -> Result<Outcome, String> {
         );
     }
 
-    // 8. Idle CPU.
+    // 8. Idle CPU. Background work the earlier steps started (scans, test
+    // discovery, project reads) finishes first: measured apart as
+    // `settle`, so `idle` is the steady state (P4-004 found the P4-001
+    // idle figures were this tail, not a recurring cost).
     if !plan.idle.is_zero() {
+        let settle_started = Instant::now();
+        let settle_before = tree_cpu_ns();
+        let mut window = tree_cpu_ns();
+        loop {
+            let t = Instant::now();
+            while t.elapsed() < SETTLE_WINDOW {
+                ide.poll(Instant::now());
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let now = tree_cpu_ns();
+            let quiet = match (window, now) {
+                (Some(a), Some(b)) => b.saturating_sub(a) < SETTLE_QUIET.as_nanos() as u64,
+                _ => true,
+            };
+            window = now;
+            if quiet || settle_started.elapsed() >= SETTLE_LIMIT {
+                break;
+            }
+        }
+        if let (Some(a), Some(b)) = (settle_before, window) {
+            results.push(step(
+                "settle",
+                settle_started.elapsed(),
+                json!({
+                    "cpu_ms": ms(Duration::from_nanos(b.saturating_sub(a))),
+                    "note": "background work of the earlier steps finishing, until a 1 s window used under 20 ms of CPU (at most 30 s)",
+                }),
+            ));
+        }
         let before = tree_cpu_ns();
         let started = Instant::now();
         while started.elapsed() < plan.idle {
@@ -442,6 +483,10 @@ mod tests {
         let projects = get("discover projects").expect("projects discovered");
         assert!(projects["projects"].as_u64().unwrap() >= 1, "{projects}");
         assert!(get("close documents").is_some());
+        if cfg!(target_os = "linux") {
+            // Settling comes before the idle window (P4-004).
+            assert!(get("settle").is_some() && get("idle").is_some());
+        }
         // Restricted by default: nothing workspace-controlled was started.
         assert!(
             out.notes

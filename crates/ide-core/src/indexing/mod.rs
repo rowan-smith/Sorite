@@ -1,0 +1,545 @@
+//! The indexing coordinator (P4-004, proposed ADR 0101).
+//!
+//! All indexing runs through one coordinator per session, on its own
+//! thread: it schedules by priority with fairness ([`scheduler`]), adapts
+//! workers, batches and cache to the computer and the person
+//! ([`governor`], owner requirement of 2026-12-19), and keeps checkpoints
+//! in the workspace's index store so interrupted work resumes where it
+//! stopped ([`worker`]).
+//!
+//! - **Nothing without an indexer.** The coordinator starts only when an
+//!   indexer is registered and a folder is open (P4-004 itself registers
+//!   none in product builds; P4-005 and P4-006 add the first ones).
+//! - **The owner thread** only sends commands (watcher batches, the active
+//!   document, a rescan), bumps an input counter on keystrokes, and takes
+//!   the status. Commands go through a bounded channel; a full channel is
+//!   folded into one rescan.
+//! - **Cancellation**: folders leaving the workspace stop the coordinator
+//!   (the store is per set of folders) and the next one starts on the new
+//!   store; a trust change reconciles again; shutdown stops it.
+//! - **Unsaved buffers** overlay the persisted index at query time
+//!   ([`IndexReader`]); the coordinator indexes what is on disk.
+
+pub mod governor;
+pub(crate) mod platform;
+pub mod scheduler;
+pub mod worker;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use crossbeam_channel::{Sender, TrySendError, bounded};
+use ide_index_store::{FamilySnapshot, IndexStore};
+
+pub use governor::{Mode, Reason, Signals};
+pub use scheduler::Priority;
+use worker::{Command, Coordinator, Filter, Shared};
+pub use worker::{
+    FILES_FAMILY, IndexLimits, Indexer, IndexerSpec, IndexingStatus, LimitHit, LimitReport, Phase,
+};
+
+use crate::Ide;
+use crate::exclusions::Consumer;
+use crate::invalidations::Invalidation;
+use crate::subsystem::{Cx, Subsystem};
+
+/// Commands queued for the coordinator; more become one rescan.
+const MAX_COMMANDS: usize = 1024;
+/// How long shutdown waits for the coordinator to stop.
+const STOP_WAIT: Duration = Duration::from_secs(2);
+/// A run longer than this reports progress in a notification.
+const PROGRESS_AFTER: Duration = Duration::from_secs(3);
+/// Most frequent progress update.
+const PROGRESS_EVERY: Duration = Duration::from_secs(1);
+
+struct Handle {
+    tx: Sender<Command>,
+    /// Commands sent (or folded into a rescan).
+    sent: std::cell::Cell<u64>,
+    shared: Arc<Shared>,
+    thread: Option<JoinHandle<()>>,
+    roots: Vec<PathBuf>,
+    seen_version: u64,
+}
+
+impl Handle {
+    fn send(&self, cmd: Command) {
+        match self.tx.try_send(cmd) {
+            Ok(()) => self.sent.set(self.sent.get() + 1),
+            Err(TrySendError::Full(_)) => {
+                self.shared.overflow.store(true, Ordering::Relaxed);
+            }
+            Err(TrySendError::Disconnected(_)) => {}
+        }
+    }
+
+    fn stop(mut self, wait: bool) {
+        self.shared.cancel.store(true, Ordering::Relaxed);
+        drop(self.tx);
+        // Not waited for: it stops at its next file and exits alone.
+        if let Some(thread) = self.thread.take()
+            && wait
+        {
+            let deadline = Instant::now() + STOP_WAIT;
+            while !thread.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            if thread.is_finished() {
+                let _ = thread.join();
+            }
+        }
+    }
+}
+
+pub(crate) struct Indexing {
+    indexers: Vec<Arc<dyn Indexer>>,
+    limits: IndexLimits,
+    handle: Option<Handle>,
+    status: Option<IndexingStatus>,
+    power_save: bool,
+    paused: bool,
+    active: Option<PathBuf>,
+    waker: Arc<dyn Fn() + Send + Sync>,
+    /// Since when files have waited to be indexed.
+    busy_since: Option<Instant>,
+    /// The progress notification of a long run, and when it was updated.
+    progress: Option<(crate::notifications::NotificationId, Instant)>,
+}
+
+impl Indexing {
+    pub(crate) fn new(indexers: Vec<Arc<dyn Indexer>>, waker: Arc<dyn Fn() + Send + Sync>) -> Self {
+        Self {
+            indexers,
+            limits: IndexLimits::default(),
+            handle: None,
+            status: None,
+            power_save: false,
+            paused: false,
+            active: None,
+            waker,
+            busy_since: None,
+            progress: None,
+        }
+    }
+
+    fn signals(&self) -> Signals {
+        Signals {
+            power_save: self.power_save,
+            paused: self.paused,
+            cores: std::thread::available_parallelism().map_or(1, |n| n.get()),
+            ..Signals::default()
+        }
+    }
+
+    fn update_signals(&self, change: impl FnOnce(&mut Signals)) {
+        if let Some(h) = &self.handle {
+            change(&mut h.shared.signals.lock().unwrap_or_else(|e| e.into_inner()));
+            h.send(Command::Wake);
+        }
+    }
+
+    fn start(&mut self, roots: Vec<PathBuf>, store: Arc<IndexStore>, filter: Filter) {
+        let (tx, rx) = bounded(MAX_COMMANDS);
+        let shared = Arc::new(Shared::new(self.signals(), Arc::clone(&self.waker)));
+        let coordinator = Coordinator::new(
+            &roots,
+            self.indexers.clone(),
+            store,
+            filter,
+            self.limits.clone(),
+            rx,
+            Arc::clone(&shared),
+        );
+        let thread = std::thread::Builder::new()
+            .name("indexing".into())
+            .spawn(move || coordinator.run())
+            .ok();
+        let handle = Handle {
+            tx,
+            sent: std::cell::Cell::new(0),
+            shared,
+            thread,
+            roots,
+            seen_version: 0,
+        };
+        if let Some(active) = &self.active {
+            handle.send(Command::Prioritise(vec![active.clone()], Priority::Active));
+        }
+        self.handle = Some(handle);
+    }
+}
+
+impl Subsystem for Indexing {
+    fn poll(&mut self, cx: &mut Cx<'_>) {
+        let Some(h) = &mut self.handle else {
+            return;
+        };
+        let version = h.shared.status_version.load(Ordering::Relaxed);
+        if version != h.seen_version {
+            h.seen_version = version;
+            self.status = Some(
+                h.shared
+                    .status
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone(),
+            );
+            cx.mark(Invalidation::Indexing);
+        }
+    }
+
+    fn permission_changed(&mut self, _cx: &mut Cx<'_>) {
+        if let Some(h) = &self.handle {
+            h.send(Command::Rescan);
+        }
+    }
+
+    fn roots_changed(&mut self, cx: &mut Cx<'_>) {
+        let roots = cx.root_paths();
+        if self.handle.as_ref().is_some_and(|h| h.roots != roots)
+            && let Some(h) = self.handle.take()
+        {
+            h.stop(false);
+            self.status = None;
+            cx.mark(Invalidation::Indexing);
+        }
+    }
+
+    fn shutdown(&mut self) {
+        if let Some(h) = self.handle.take() {
+            h.stop(true);
+        }
+    }
+}
+
+/// Reads an index with unsaved buffers laid over it: entries of a file
+/// open with unsaved changes come from its buffer, not the store. `Send`,
+/// so a query can run it on a worker.
+#[derive(Debug)]
+pub struct IndexReader {
+    store: Arc<IndexStore>,
+    indexers: Vec<Arc<dyn Indexer>>,
+    roots: Vec<PathBuf>,
+    /// Unsaved buffers: absolute path and text.
+    overlays: Vec<(PathBuf, String)>,
+}
+
+/// One file's entries for an indexer.
+pub type Entries = Vec<(Vec<u8>, Vec<u8>)>;
+
+impl IndexReader {
+    fn indexer(&self, id: &str) -> Option<&Arc<dyn Indexer>> {
+        self.indexers.iter().find(|i| i.spec().id == id)
+    }
+
+    fn rel(&self, path: &Path) -> Option<(usize, String)> {
+        let (i, root) = self
+            .roots
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| path.starts_with(r))
+            .max_by_key(|(_, r)| r.as_os_str().len())?;
+        let rest = path.strip_prefix(root).ok()?;
+        let parts: Option<Vec<&str>> = rest
+            .components()
+            .map(|c| match c {
+                std::path::Component::Normal(s) => s.to_str(),
+                _ => None,
+            })
+            .collect();
+        Some((i, parts?.join("/")))
+    }
+
+    /// The entries of `indexer` for the file at `path`, keys relative to
+    /// the file: from its unsaved buffer when it has one, else the store.
+    pub fn file_entries(&self, indexer: &str, path: &Path) -> Result<Entries, String> {
+        let spec = self
+            .indexer(indexer)
+            .ok_or_else(|| format!("no indexer `{indexer}`"))?;
+        let (ri, rel) = self
+            .rel(path)
+            .ok_or("the file is outside every open folder")?;
+        if let Some((_, text)) = self.overlays.iter().find(|(p, _)| p == path) {
+            if !spec.spec().reads(&rel) || text.len() > spec.spec().max_file_bytes {
+                return Ok(Vec::new());
+            }
+            let mut out = Vec::new();
+            spec.index(&rel, text.as_bytes(), &mut out)?;
+            return Ok(out);
+        }
+        let mut prefix = root_key(&self.roots[ri], &rel);
+        prefix.push(0);
+        let snap = match self.store.read(&spec.spec().family) {
+            Ok(s) => s,
+            Err(ide_index_store::StoreError::Missing) => return Ok(Vec::new()),
+            Err(e) => return Err(e.to_string()),
+        };
+        let (entries, _) =
+            FamilySnapshot::prefix(&snap, &prefix, usize::MAX).map_err(|e| e.to_string())?;
+        Ok(entries
+            .into_iter()
+            .map(|(k, v)| (k[prefix.len()..].to_vec(), v))
+            .collect())
+    }
+}
+
+/// A file's key prefix as the coordinator writes it (root id, `F`, path).
+fn root_key(root: &Path, rel: &str) -> Vec<u8> {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in root.to_string_lossy().as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    let mut k = h.to_be_bytes().to_vec();
+    k.push(b'F');
+    k.extend_from_slice(rel.as_bytes());
+    k
+}
+
+impl Ide {
+    /// What the indexing coordinator is doing; `None` when it is not
+    /// running (no indexer, no folder) or has reported nothing yet.
+    pub fn indexing_status(&self) -> Option<&IndexingStatus> {
+        self.indexing.status.as_ref()
+    }
+
+    /// Whether indexing has nothing to do: the coordinator is idle and has
+    /// taken every command sent to it. `false` while it is not running.
+    pub fn indexing_idle(&self) -> bool {
+        let Some(h) = &self.indexing.handle else {
+            return false;
+        };
+        self.indexing
+            .status
+            .as_ref()
+            .is_some_and(|s| s.phase == Phase::Idle && s.queued == 0 && s.commands >= h.sent.get())
+            && !h.shared.overflow.load(Ordering::Relaxed)
+    }
+
+    /// Power Save Mode: background indexing pauses (the status says so)
+    /// until it is turned off.
+    pub fn power_save(&self) -> bool {
+        self.indexing.power_save
+    }
+
+    pub fn set_power_save(&mut self, on: bool) {
+        if self.indexing.power_save == on {
+            return;
+        }
+        self.indexing.power_save = on;
+        self.indexing.update_signals(|s| s.power_save = on);
+        self.mark(Invalidation::Indexing);
+    }
+
+    /// Pause or resume indexing (the status bar item's action).
+    pub fn set_indexing_paused(&mut self, paused: bool) {
+        if self.indexing.paused == paused {
+            return;
+        }
+        self.indexing.paused = paused;
+        self.indexing.update_signals(|s| s.paused = paused);
+        self.mark(Invalidation::Indexing);
+    }
+
+    pub fn indexing_paused(&self) -> bool {
+        self.indexing.paused
+    }
+
+    /// Input in an editor: background indexing yields at once and stays
+    /// slow while the person types. An atomic store and a clock reading;
+    /// nothing when the coordinator is not running.
+    pub(crate) fn indexing_note_input(&mut self, now: Instant) {
+        if let Some(h) = &self.indexing.handle {
+            h.shared.input_seq.fetch_add(1, Ordering::Relaxed);
+            h.shared
+                .signals
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .last_input = Some(now);
+        }
+    }
+
+    /// Paths the watcher reported changed.
+    pub(crate) fn indexing_files_changed(&mut self, paths: &[PathBuf]) {
+        if let Some(h) = &self.indexing.handle
+            && !paths.is_empty()
+        {
+            h.send(Command::Changed(paths.to_vec()));
+        }
+    }
+
+    /// The watcher lost events: reconcile every folder.
+    pub(crate) fn indexing_rescan(&mut self) {
+        if let Some(h) = &self.indexing.handle {
+            h.send(Command::Rescan);
+        }
+    }
+
+    /// An indexer's outputs are stale everywhere (its toolchain or
+    /// configuration changed): reindex what it reads.
+    pub fn invalidate_indexer(&mut self, id: &str) {
+        if let Some(h) = &self.indexing.handle {
+            for root in &h.roots {
+                h.send(Command::Reconcile {
+                    folder: root.clone(),
+                    priority: Priority::Background,
+                    force: [id.to_owned()].into(),
+                });
+            }
+        }
+    }
+
+    /// The editor the person works in and the documents on screen: indexed
+    /// first. The frontend calls this when the active editor changes.
+    pub fn set_indexing_focus(&mut self, active: Option<&Path>, visible: &[PathBuf]) {
+        let active = active.map(Path::to_path_buf);
+        if active == self.indexing.active {
+            return;
+        }
+        self.indexing.active = active.clone();
+        if let Some(h) = &self.indexing.handle {
+            if !visible.is_empty() {
+                h.send(Command::Prioritise(visible.to_vec(), Priority::Visible));
+            }
+            if let Some(path) = active {
+                h.send(Command::Prioritise(vec![path], Priority::Active));
+            }
+        }
+    }
+
+    /// Ask for a folder to be reconciled at `priority` (open projects at
+    /// [`Priority::Project`], their dependencies at
+    /// [`Priority::Dependency`], a folder a query waits for at
+    /// [`Priority::Interactive`]).
+    pub fn prioritise_indexing(&mut self, folder: &Path, priority: Priority) {
+        if let Some(h) = &self.indexing.handle {
+            h.send(Command::Reconcile {
+                folder: folder.to_path_buf(),
+                priority,
+                force: Default::default(),
+            });
+        }
+    }
+
+    /// A reader over the open store with this session's unsaved buffers
+    /// laid over it; `None` until the coordinator runs.
+    pub fn index_reader(&self) -> Option<IndexReader> {
+        let h = self.indexing.handle.as_ref()?;
+        let store = self.index_store()?;
+        let overlays = self
+            .documents()
+            .filter(|d| d.is_dirty() && !d.untitled)
+            .map(|d| (d.path.clone(), d.text.text().to_string()))
+            .collect();
+        Some(IndexReader {
+            store,
+            indexers: self.indexing.indexers.clone(),
+            roots: h.roots.clone(),
+            overlays,
+        })
+    }
+
+    /// Start the coordinator when there is something to index, and keep
+    /// it told about the active document and competing work. Bounded
+    /// bookkeeping; nothing at all without a registered indexer.
+    pub(crate) fn indexing_tick(&mut self) {
+        if self.indexing.indexers.is_empty() {
+            return;
+        }
+        let roots: Vec<PathBuf> = self
+            .roots()
+            .iter()
+            .map(|r| r.root().to_path_buf())
+            .collect();
+        if self.indexing.handle.is_none() {
+            if roots.is_empty() {
+                return;
+            }
+            let Some(store) = self.index_store() else {
+                self.request_index_store();
+                return;
+            };
+            let exclusions = self.exclusions().clone();
+            let filter: Filter = Arc::new(move |path: &Path, is_dir: bool| {
+                exclusions.visits(Consumer::Scan, path, is_dir)
+            });
+            self.indexing.start(roots, store, filter);
+        }
+        // Builds, tests and debug sessions Sorite runs (language servers'
+        // own indexing is not observable yet).
+        let competing = (self.running_task_count()
+            + self
+                .debug_sessions()
+                .iter()
+                .filter(|d| d.state.is_live())
+                .count()) as u32;
+        if let Some(h) = &self.indexing.handle {
+            let mut signals = h.shared.signals.lock().unwrap_or_else(|e| e.into_inner());
+            if signals.competing != competing {
+                signals.competing = competing;
+                drop(signals);
+                h.send(Command::Wake);
+            }
+        }
+        self.indexing_progress(Instant::now());
+    }
+
+    /// A run that lasts past [`PROGRESS_AFTER`] reports through one
+    /// background notification (never shown over the editor), updated at
+    /// most every [`PROGRESS_EVERY`] and finished when the queue drains.
+    fn indexing_progress(&mut self, now: Instant) {
+        use crate::notifications as n;
+        let status = self.indexing.status.clone();
+        let busy = status.as_ref().is_some_and(|s| s.busy());
+        if !busy {
+            self.indexing.busy_since = None;
+            if let Some((id, _)) = self.indexing.progress.take() {
+                let (level, text) = match &status {
+                    Some(s) if s.incomplete() => (
+                        n::NotificationLevel::Warning,
+                        format!(
+                            "Indexed {} files. The index is incomplete:\n{}",
+                            s.indexed,
+                            s.limit_lines().join("\n")
+                        ),
+                    ),
+                    Some(s) => (
+                        n::NotificationLevel::Success,
+                        format!("Indexed {} files.", s.indexed),
+                    ),
+                    None => (n::NotificationLevel::Info, "Indexing stopped.".into()),
+                };
+                self.finish_notification(id, level, &text);
+            }
+            return;
+        }
+        let Some(status) = status else { return };
+        let since = *self.indexing.busy_since.get_or_insert(now);
+        match self.indexing.progress {
+            None if now.saturating_duration_since(since) >= PROGRESS_AFTER => {
+                let mut spec = n::NotificationSpec::new(
+                    n::NotificationLevel::Info,
+                    n::NotificationSource::Subsystem("index"),
+                    "Indexing",
+                    status.progress_text(),
+                );
+                spec.progress = Some(n::NotificationProgress {
+                    fraction: None,
+                    cancellable: false,
+                    steps: Vec::new(),
+                });
+                spec.key = Some("index:progress".into());
+                let id = self.notify(spec);
+                self.indexing.progress = Some((id, now));
+            }
+            Some((id, at)) if now.saturating_duration_since(at) >= PROGRESS_EVERY => {
+                self.notification_progress(id, None, Some(&status.progress_text()));
+                self.indexing.progress = Some((id, now));
+            }
+            _ => {}
+        }
+    }
+}
