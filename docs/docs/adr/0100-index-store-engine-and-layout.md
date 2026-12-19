@@ -1,6 +1,6 @@
 # 0100: Index store engine and layout
 
-- Status: Proposed (P4-003, 2026-12-18). Formal acceptance at the P4-006 owner checkpoint (indexing foundation).
+- Status: Accepted 2026-12-19 (owner, P4-006 checkpoint). Proposed (P4-003, 2026-12-18).
 - Date: 2026-12-18
 - Builds on: [0054](./0054-subsystem-ownership.md) (subsystems), [0064](./0064-unsafe-rust-exception-policy.md) (unsafe code), [0099](./0099-semantic-fact-model-and-provider-tiers.md) (facts an index will hold)
 

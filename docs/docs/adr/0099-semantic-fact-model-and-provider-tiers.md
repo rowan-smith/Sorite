@@ -1,6 +1,6 @@
 # 0099: Semantic fact model and provider tiers
 
-- Status: Proposed (P4-002, 2026-12-18). Formal acceptance at the next Phase 4 owner checkpoint.
+- Status: Accepted 2026-12-19 (owner, P4-006 checkpoint). Proposed (P4-002, 2026-12-18).
 - Date: 2026-12-18
 - Builds on: [0041](./0041-advanced-semantic-intelligence.md) (results tied to revisions), [0050](./0050-platform-contracts-crate.md) (shared contract vocabulary), [0095](./0095-in-process-language-analysers.md) (in-process analysers)
 

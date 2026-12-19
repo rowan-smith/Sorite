@@ -1,6 +1,6 @@
 # 0101: Indexing coordinator, invalidation model and adaptive budget
 
-- Status: Proposed (P4-004, 2026-12-19). Formal acceptance at the P4-006 owner checkpoint (indexing foundation).
+- Status: Accepted 2026-12-19 (owner, P4-006 checkpoint). Proposed (P4-004, 2026-12-19).
 - Date: 2026-12-19
 - Builds on: [0014](./0014-revision-safe-async-core.md) (revisions), [0031](./0031-shared-watcher-and-ignore-service.md) (watcher), [0054](./0054-subsystem-ownership.md) (subsystems), [0100](./0100-index-store-engine-and-layout.md) (index store)
 
