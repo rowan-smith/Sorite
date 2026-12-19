@@ -80,3 +80,17 @@ Direction approved, including E-02 for every supervised Windows spawn (under ADR
 - Takeover: liftable versus remaining limits reported; one transfer protocol across debugger, supervisor and run records; crash or delay injected at every boundary.
 - F7 and F9 fixes; lazy supervisors, safe Rust, bounded protocol, direct adapter transport, AI-off guarantees, advisory budgets; no new unsafe exception.
 
+
+## Implementation approval of ADR 0102 revision 2 (2026-12-19)
+
+Approved for implementation, including E-02 for every supervised Windows spawn and `signal-hook` (dependency review applies). Implementation corrections, detailed in ADR 0102 *Implementation approval*:
+
+- Separate `supervisor` and `workload` cgroups inside a delegated scope, so `cgroup.kill` never kills the supervisor.
+- Verify placement, controller limits, cleanup permissions, recursive emptiness, the `systemd-run` path, parent identity and descriptor transport.
+- Residual records: unique tree ids, file lock held by the owner, persisted takeover and cleanup state, cgroup inode check; never touch another live instance's tree, a transferred tree or a reused cgroup.
+- Atomic aggregate reservations: no oversubscription by concurrent launches.
+- Monitored limits are best-effort detection at the sampling interval.
+- Platform-supported restoration; inherited limits that cannot be lifted are reported.
+- Generation checks in the supervisor stop stale cleanup, including commands already in flight.
+
+Then: independent soundness review of E-02, adversarial lifecycle tests, extended CI on all three systems, performance and AI-off measurements, and the final AG-012 acceptance. Test-build only; no Stage C; no adapter widening.
