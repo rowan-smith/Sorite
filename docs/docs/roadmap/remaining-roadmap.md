@@ -172,7 +172,7 @@ Confirmed decisions that the plan preserves: Rust-first shared core; language-in
 | Formal acceptance of ADRs 0055, 0056 and 0057 (direction approved 2026-12-10) | 013E checkpoint |
 | The seven licensing questions (SDK, runtime, grammars, redistribution); no commitment made | owner or counsel, before any SDK |
 | An external AI agent or tool protocol; a remote transport | separate approval, each with its own ADR |
-| Remote development architecture; whether to build a WSL or SSH slice | P4-039 |
+| Remote development architecture; whether to build a WSL or SSH slice (remote Kubernetes API connections were decided separately on 2026-12-19 and do not wait for it: [Phase 4E](./phase-4e.md#owner-decisions)) | P4-039 |
 | Access to physical Windows, macOS and Linux machines for validation and benchmarks | 013E onward; essential for P4H-003 and P5-017 |
 | Raise the 64 MiB document limit to benchmark up to 100 MB | P4H-005 |
 | Allocator, binary transport and view-cache adoption after the experiments | P4H checkpoints |

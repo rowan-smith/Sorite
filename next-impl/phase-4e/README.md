@@ -106,7 +106,7 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
   - **Checkpoint: stop for owner review** (owner: stop for acceptance after implementation).
 - 017: Sorite OpenAPI, `sorite.openapi` (`017-openapi.md`; depends: P4E-001; P4-023; defines the API contract provider interface used by P4E-003 and P4E-016, so it is scheduled before them)
   - **Checkpoint: stop for owner review** (owner: stop for acceptance).
-- 018: Sorite Kubernetes, `sorite.kubernetes` (`018-kubernetes.md`; depends: P4E-001; DS Stages A to C; P4-023; P4-039 decision for remote clusters)
+- 018: Sorite Kubernetes, `sorite.kubernetes` (`018-kubernetes.md`; depends: P4E-001; DS Stages A to C; P4-023; remote Kubernetes API connections approved by the owner 2026-12-19, no P4-039 prerequisite)
   - **Checkpoint: stop for owner review** (owner: stop for acceptance).
 - 019: Reserved for previously proposed Terraform (not yet recorded; no implementation authorised by reservation).
 - 020: Sorite Messaging, `sorite.messaging` (`020-messaging.md`; P1; depends: P4E-001; DS Stage A; P4-007–009/012/016; optional P4E-002/007/011/025)

@@ -88,3 +88,7 @@ Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundati
 ## Amendment 2026-12-11: Docker services and Services foundations
 
 Approved by the owner on 2026-12-11 (/docs/docs/roadmap/docker-services.md; ADRs 0067, 0068, 0069; queue /next-impl/docker-services/). The decision also covers remote Docker connection kinds (SSH contexts, TCP with TLS, engines inside WSL without Docker Desktop), which ADR 0068 keeps gated until then (DS-019). A Docker connection's execution target is independent of the workspace's target.
+
+## Amendment 2026-12-19: remote Kubernetes API connections are out of this gate
+
+The owner approved remote Kubernetes cluster connections through explicitly selected and authorised kubeconfig configurations as part of Phase 4E package P4E-018 (/next-impl/phase-4e/018-kubernetes.md, /docs/docs/roadmap/phase-4e.md#owner-decisions). Connecting to a Kubernetes API is remote service connectivity, not remote development, so it does not wait for this package. This package still gates general-purpose remote development, remote workspace hosting, remote language services, SSH infrastructure, a general remote transport and the previously gated remote Docker connections. If this package defines contracts that Kubernetes connections could later reuse, it says so; it does not retroactively gate P4E-018.

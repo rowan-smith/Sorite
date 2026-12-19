@@ -2,6 +2,17 @@
 
 **Task identifier:** P4E-018. **Phase:** Phase 4E — First-party extensions. **Priority:** P2. **Owner idea:** "Sorite Kubernetes — Extension Specification", supplied by the owner on 2026-12-19 03:43 UTC in the thread "Plan first-party extensions phase". This brings Kubernetes tooling forward from the post-Phase 5 backlog. The requirements below are the owner's specification, condensed without dropping any item; wording marked *Proposed* is the planner's.
 
+## Owner decision 2026-12-19: remote Kubernetes API connections approved
+
+Decided by the owner on 2026-12-19 04:01 UTC in the thread "Plan first-party extensions phase" (message `cmsg_01AYJaKXm7FVygk5jomo2sHpXoVziLhNcPHnnPDB1xCg6Q`).
+
+- **Approved:** remote Kubernetes cluster connections through explicitly selected and authorised kubeconfig configurations, as part of this package. Local, remote, self-hosted and managed clusters through supported authentication mechanisms.
+- **Remote service connectivity is not remote development.** Connecting to a Kubernetes API is not hosting a remote workspace, running remote language services or a general-purpose remote transport.
+- **Requirements:** explicit connection approval and verification of the effective cluster identity; kubeconfig provenance validation and separate approval for executable credential plugins; TLS certificate validation and Kubernetes RBAC enforcement; separate permissions for resource inspection, logs, terminals, port forwarding and mutations; additional safeguards for production and unclassified clusters; no automatic cluster connections, credential execution or deployment operations; bounded watches, connection limits, cancellation and resource reclamation; reuse of the approved Services infrastructure and credential management contracts; no agent-driven cluster mutations.
+- **Scope of the approval:** Kubernetes API connectivity and the operations this package scopes. It does **not** authorise general-purpose remote development, remote workspace hosting, SSH infrastructure or the previously gated remote Docker connections, which stay with P4-039.
+- **P4-039** is removed as a prerequisite for ordinary remote Kubernetes API connections and kept for capabilities that genuinely depend on the remote development architecture.
+- The owner acceptance checkpoint at the end of this package is preserved.
+
 ## Objective
 
 Kubernetes manifest intelligence, cluster exploration and controlled development workflows.
@@ -20,7 +31,7 @@ Kubernetes manifest intelligence, cluster exploration and controlled development
 - Shared YAML schema engine (P4-023) for manifests; CRD schemas registered through it.
 - Credential store (ADR 0091); AI isolation (ADR 0092) and agentic rules (no agent mutation).
 - Sorite Architecture (P4E-002) for relationship projections; Observability (P4E-011) may consume pod logs through host contracts.
-- **Remote connections:** the Docker services approval keeps remote connection kinds gated by P4-039. Kubernetes clusters are usually remote by nature. **Owner decision:** whether this specification authorises remote cluster connections (through the person's kubeconfig and `kubectl`/API, not a Sorite remote transport), or whether remote clusters wait for P4-039 and only local clusters (kind, k3d, minikube, Docker Desktop) are supported first.
+- **Remote connections:** decided by the owner on 2026-12-19 (see "Owner decision 2026-12-19" below): remote Kubernetes API connections are approved in this package and do not wait for P4-039.
 - *Proposed:* clusters are reached through the official Kubernetes API with a reviewed Rust client (for example `kube-rs`) or through `kubectl` under process supervision; decided in slice 1 with licence, maintenance and credential-plugin handling compared. Helm and Kustomize through their CLIs.
 
 ## Owner requirements
@@ -78,7 +89,7 @@ Lazy discovery, paginated listings, bounded watches; disconnected watches, stale
 
 ## Dependencies and prerequisites
 
-P4E-001; DS Stages A to C (Services foundations, permissions, brokered execution); P4-023; credential store; P4-039 decision for remote clusters (see above); P4E-002 for architecture projections (optional at runtime).
+P4E-001; DS Stages A to C (Services foundations, permissions, brokered execution); P4-023; credential store; P4-039 is **not** a prerequisite for Kubernetes API connections (owner decision 2026-12-19), only for capabilities that genuinely need the remote development architecture; P4E-002 for architecture projections (optional at runtime).
 
 ## Required automated and manual tests (owner)
 
@@ -105,6 +116,5 @@ Cluster provisioning; general-purpose cloud administration; automatic GitOps rec
 
 ## Open owner decisions
 
-- Remote clusters before P4-039 (see context).
 - Client: Kubernetes API library or `kubectl`.
 - Default enablement.

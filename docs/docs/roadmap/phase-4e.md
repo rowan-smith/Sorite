@@ -44,7 +44,7 @@ The owner supplies extension ideas over time. Each idea becomes one package in t
 | P4E-015 | Sorite EF Core (`sorite.dotnet.efcore`): discovery, Migration Manager, safe migration operations with SQL preview, model explorer, ER diagrams, schema comparison, scaffolding (checkpoint) | 2026-12-19 | Planned; database-connected parts need database tooling approval (P4-028/029) |
 | P4E-016 | Sorite ASP.NET Core (`sorite.dotnet.aspnet`): endpoint discovery and explorer, request generation, framework intelligence, OpenAPI association, approved runtime discovery (checkpoint) | 2026-12-19 | Planned |
 | P4E-017 | Sorite OpenAPI (`sorite.openapi`): OpenAPI 3.0 to 3.2 intelligence, API Explorer, request generation, contract comparison, framework provider interface, code generation, contract validation (checkpoint) | 2026-12-19 | Planned; open decisions: mock servers, generator catalogue |
-| P4E-018 | Sorite Kubernetes (`sorite.kubernetes`): connections, resource explorer, manifest intelligence, logs, terminals, port forwarding, reviewed operations, Helm and Kustomize (checkpoint) | 2026-12-19 | Planned; open decision: remote clusters before P4-039 |
+| P4E-018 | Sorite Kubernetes (`sorite.kubernetes`): connections, resource explorer, manifest intelligence, logs, terminals, port forwarding, reviewed operations, Helm and Kustomize (checkpoint) | 2026-12-19 | Planned; remote cluster connections approved 2026-12-19 (below) |
 | P4E-020 | Sorite Messaging (`sorite.messaging`): Broker and Zenoh exploration, safe inspection, reviewed publishing/query/replay, message-flow and source navigation (P1) | 2026-12-19 | Planned; proposed scope; see package for open decisions; proposed checkpoint |
 | P4E-021 | Sorite CI/CD (`sorite.cicd`): Pipeline intelligence, run/job graphs, logs/artifacts, failure-to-source navigation and reviewed actions (P1) | 2026-12-19 | Planned; proposed scope; see package for open decisions; proposed checkpoint |
 | P4E-022 | Sorite Localization (`sorite.localization`): Translation tables, locale/fallback comparison, placeholder validation, navigation and reviewed key refactoring (P2) | 2026-12-19 | Planned; proposed scope; see package for open decisions |
@@ -71,6 +71,10 @@ P4E-019 is reserved for the previously proposed Terraform package; not counted a
 | P4E-900 | Every extension against the exit criteria in `/next-impl/phase-4e/README.md`; end of Phase 4E |
 
 The owner may add checkpoints as the queue grows; P4E-001 proposes them once the packages are known.
+
+## Owner decisions
+
+**2026-12-19: remote Kubernetes API connections (P4E-018).** The owner approved remote Kubernetes cluster connections through explicitly selected and authorised kubeconfig configurations, for local, remote, self-hosted and managed clusters. Connecting to a Kubernetes API is remote *service connectivity*, not remote *development*: it does not host a remote workspace, run remote language services or provide a general-purpose remote transport. Required: explicit connection approval and effective cluster identity verification; kubeconfig provenance validation and separate approval for credential plugins; TLS validation and RBAC enforcement; separate permissions for inspection, logs, terminals, port forwarding and mutations; extra safeguards for production and unclassified clusters; no automatic connections, credential execution or deployments; bounded watches, connection limits, cancellation and reclamation; reuse of Services and credential contracts; no agent-driven mutations. P4-039 is no longer a prerequisite for ordinary Kubernetes API connections; it still gates remote development, remote workspace hosting, SSH infrastructure and remote Docker connections. P4E-018 keeps its owner acceptance checkpoint.
 
 ## Open owner decisions
 
