@@ -638,7 +638,7 @@ fn cmake_configure_evaluates_the_project_model_only_when_trusted() {
             "cmake_minimum_required(VERSION 3.16)\nproject(model C)\n\
              file(TOUCH \"{}\")\n\
              add_subdirectory(lib)\n\
-             if(UNIX)\n  add_executable(tool app/main.c)\n  target_link_libraries(tool PRIVATE core)\nendif()\n",
+             if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.14)\n  add_executable(tool app/main.c)\n  target_link_libraries(tool PRIVATE core)\nendif()\n",
             sentinel.display().to_string().replace('\\', "/")
         ),
     );
