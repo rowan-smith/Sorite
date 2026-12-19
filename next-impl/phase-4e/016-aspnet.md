@@ -94,3 +94,7 @@ Automatic API execution; autonomous authentication changes; production applicati
 ## Open owner decisions
 
 - None beyond the general ones (resolved by P4E-017 on 2026-12-19).
+
+## Integration amendment — Dependency Injection Explorer (2026-12-19)
+
+Owner selected cross-framework DI Explorer (P4E-061). *Proposed:* ASP.NET remains authoritative for its provider-specific registration/lifetime/navigation facts and inspections on P4-020; 061 supplies common inspector/graph projection through host contract using Architecture renderer. Reuse P4-020/021 rather than duplicate analysis or registrations. ASP.NET remains useful with 061 disabled. Evaluated/runtime inspection still requires explicit execution consent; no service instantiation automatically.

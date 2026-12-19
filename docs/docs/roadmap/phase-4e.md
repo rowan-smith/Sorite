@@ -73,6 +73,30 @@ The owner supplies extension ideas over time. Each idea becomes one package in t
 | P4E-045 | Sorite CSS Explorer (`sorite.css-explorer`): Selectors, variables, design tokens and stylesheet relationships (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
 | P4E-046 | Sorite Accessibility Lens (`sorite.accessibility-lens`): Inline accessibility and contrast inspections (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
 | P4E-047 | Sorite Game Development Tools (`sorite.game-development`): Game project and asset inspection, local run/debug workflows (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions; proposed checkpoint |
+| P4E-048 | Sorite Error Lens (`sorite.error-lens`): Inline diagnostic messages, severity and quick fixes (P1, proposed) | 2026-12-19 | Planned; see package for decisions |
+| P4E-049 | Sorite Coverage Lens (`sorite.coverage-lens`): Line and branch coverage overlays and associated tests (P1, proposed) | 2026-12-19 | Planned; see package for decisions |
+| P4E-050 | Sorite Unicode Inspector (`sorite.unicode-inspector`): Invisible characters, suspicious code points and encoding inspection (P1, proposed) | 2026-12-19 | Planned; see package for decisions |
+| P4E-051 | Sorite Smart Paste (`sorite.smart-paste`): Context-aware indentation, escaping and format transformations (P2, proposed) | 2026-12-19 | Planned; see package for decisions |
+| P4E-052 | Sorite Rainbow CSV (`sorite.rainbow-csv`): Column colours, CSV navigation, alignment and validation (P2, proposed) | 2026-12-19 | Planned; see package for decisions |
+| P4E-053 | Sorite Network Detective (`sorite.network-detective`): DNS, TCP, TLS, proxy, port and connection diagnostics (P1, proposed) | 2026-12-19 | Planned; see package for decisions; proposed checkpoint |
+| P4E-054 | Sorite Build Detective (`sorite.build-detective`): Build reports, timing, cache and incremental rebuild investigation (P1, proposed) | 2026-12-19 | Planned; see package for decisions |
+| P4E-055 | Sorite Crash Lab (`sorite.crash-lab`): Post-mortem dumps, symbol matching and source navigation (P1, proposed) | 2026-12-19 | Planned; see package for decisions; proposed checkpoint |
+| P4E-056 | Sorite Memory Layout Explorer (`sorite.memory-layout`): Compiler-backed size, alignment, padding and ABI layouts (P2, proposed) | 2026-12-19 | Planned; see package for decisions |
+| P4E-057 | Sorite Generated Code Explorer (`sorite.generated-code`): Macro expansions, source-generator output and origin navigation (P1, proposed) | 2026-12-19 | Planned; see package for decisions |
+| P4E-058 | Sorite Hex Editor (`sorite.hex-editor`): Generic byte editing, search, offsets and binary diff (P2, proposed) | 2026-12-19 | Planned; see package for decisions; proposed checkpoint |
+| P4E-059 | Sorite JSON Schema Studio (`sorite.json-schema`): Schema authoring, references, validation and sample generation (P1, proposed) | 2026-12-19 | Planned; see package for decisions |
+| P4E-060 | Sorite Cucumber / Gherkin (`sorite.gherkin`): Feature files, step definitions, examples and BDD testing (P1, proposed) | 2026-12-19 | Planned; see package for decisions |
+| P4E-061 | Sorite Dependency Injection Explorer (`sorite.injection`): Cross-framework registrations, lifetimes and dependency graphs (P1, proposed) | 2026-12-19 | Planned; see package for decisions; proposed checkpoint |
+| P4E-062 | Sorite Cron Studio (`sorite.cron`): Dialect-aware schedule validation and timezone-aware previews (P2, proposed) | 2026-12-19 | Planned; see package for decisions |
+| P4E-063 | Sorite Email Preview (`sorite.email-preview`): HTML/text email templates and local SMTP capture (P2, proposed) | 2026-12-19 | Planned; see package for decisions; proposed checkpoint |
+| P4E-064 | Sorite Service Mocking (`sorite.service-mocking`): Local HTTP mocks, scenarios and contract-derived fixtures (P2, proposed) | 2026-12-19 | Planned; see package for decisions; proposed checkpoint |
+| P4E-065 | Sorite Snapshot Testing (`sorite.snapshot-testing`): Golden-file, structured and visual snapshot review (P2, proposed) | 2026-12-19 | Planned; see package for decisions |
+| P4E-066 | Sorite Angular Explorer (`sorite.angular`): Components, templates, directives, services, routes and schematics (P2, proposed) | 2026-12-19 | Planned; see package for decisions; proposed checkpoint |
+| P4E-067 | Sorite Vue Explorer (`sorite.vue`): Single-file components, props, emits, composables, slots and previews (P2, proposed) | 2026-12-19 | Planned; see package for decisions; proposed checkpoint |
+| P4E-068 | Sorite Blazor Explorer (`sorite.blazor`): Razor components, parameters, routes and component relationships (P2, proposed) | 2026-12-19 | Planned; see package for decisions; proposed checkpoint |
+| P4E-069 | Sorite Spring Boot (`sorite.java.spring`): Beans, injection, endpoints, configuration and application workflows (P2, proposed) | 2026-12-19 | Planned; see package for decisions; proposed checkpoint |
+| P4E-070 | Sorite Django (`sorite.python.django`): Models, URL routing, templates, migrations and management commands (P2, proposed) | 2026-12-19 | Planned; see package for decisions; proposed checkpoint |
+| P4E-071 | Sorite Aspire (`sorite.dotnet.aspire`): Distributed application topology, resources, health, traces and local orchestration (P2, proposed) | 2026-12-19 | Planned; see package for decisions; proposed checkpoint |
 | P4E-900 | Phase 4E acceptance (checkpoint) | Queue scaffolding | Planned |
 
 P4E-019 is reserved for the previously proposed Terraform package; not counted as a planned extension until its specification is recorded.
@@ -94,6 +118,18 @@ P4E-019 is reserved for the previously proposed Terraform package; not counted a
 | P4E-031 | React Explorer: proposed contract/execution and validation review (confirm at P4E-001) |
 | P4E-039 | Project Scaffolder and File Templates: proposed contract/execution and validation review (confirm at P4E-001) |
 | P4E-047 | Game Development Tools: proposed contract/execution and validation review (confirm at P4E-001) |
+| P4E-053 | Network Detective: proposed contract/execution and validation review (confirm at P4E-001) |
+| P4E-055 | Crash Lab: proposed contract/execution and validation review (confirm at P4E-001) |
+| P4E-058 | Hex Editor: proposed contract/execution and validation review (confirm at P4E-001) |
+| P4E-061 | Dependency Injection Explorer: proposed contract/execution and validation review (confirm at P4E-001) |
+| P4E-063 | Email Preview: proposed contract/execution and validation review (confirm at P4E-001) |
+| P4E-064 | Service Mocking: proposed contract/execution and validation review (confirm at P4E-001) |
+| P4E-066 | Angular Explorer: proposed contract/execution and validation review (confirm at P4E-001) |
+| P4E-067 | Vue Explorer: proposed contract/execution and validation review (confirm at P4E-001) |
+| P4E-068 | Blazor Explorer: proposed contract/execution and validation review (confirm at P4E-001) |
+| P4E-069 | Spring Boot: proposed contract/execution and validation review (confirm at P4E-001) |
+| P4E-070 | Django: proposed contract/execution and validation review (confirm at P4E-001) |
+| P4E-071 | Aspire: proposed contract/execution and validation review (confirm at P4E-001) |
 | P4E-900 | Every extension against the exit criteria in `/next-impl/phase-4e/README.md`; end of Phase 4E |
 
 The owner may add checkpoints as the queue grows; P4E-001 proposes them once the packages are known.

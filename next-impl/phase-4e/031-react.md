@@ -86,3 +86,7 @@ No duplicate core/language engine, new runtime, general-purpose remote developme
 Enabled; supported React/Storybook versions, preview isolation and runtime bridge choice; owner review before executable preview/runtime slice.
 
 **Proposed checkpoint:** review shared contracts and/or execution/security evidence with owner before dependent slices proceed; confirm at P4E-001.
+
+## Integration amendment — shared component exploration (2026-12-19)
+
+Owner selected Angular, Vue and Blazor explorers (P4E-066–068). *Proposed:* establish smallest neutral component/preview presentation contract as part of this package's initial slice, with static/observed provenance, typed props, source locations and explicit preview lifecycle. React remains provider-specific; other frameworks contribute through their language providers and consume common host presentation/preview infrastructure. No direct extension dependencies, no automatic launch and no mandatory React activation for other frameworks. Review contract before dependents use it. Existing preview/security gates unchanged.

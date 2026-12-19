@@ -81,3 +81,7 @@ A collection of useful structured-data utilities without needing external websit
 ## Open owner decisions
 
 - Optional extras (HTML entities, BLAKE3, binary formats later).
+
+## Integration amendment — Rainbow CSV, Smart Paste and JSON Schema Studio (2026-12-19)
+
+Owner selected P4E-051, 052 and 059 and requested reuse. *Proposed ownership:* Data Tools retains structured conversion, CSV table/filter and fixture generation; expose only the needed dialect/record offsets, conversion and fixture capabilities through reviewed shared host contracts. Rainbow CSV owns editor projection, Smart Paste consumes conversion capabilities, Schema Studio consumes fixture generation and shared schema validation. No duplicate parsing or validation engines, no direct extension dependencies. Data Tools remains usable when any consumer is disabled.

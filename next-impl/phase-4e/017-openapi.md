@@ -107,3 +107,7 @@ Separate HTTP execution engine; automatic deployment; automatic API requests; un
 
 - Mock servers (loopback, supervised): approve for the first delivery or later.
 - Which generators are in the reviewed catalogue.
+
+## Integration amendment — Service Mocking and JSON Schema Studio (2026-12-19)
+
+Owner selected Service Mocking (P4E-064) and JSON Schema Studio (P4E-059) and requested consolidation. *Proposed ownership amendment:* P4E-017 retains API contract interface, OpenAPI validation, contract tests and fixture generation; 064 owns the sole supervised local mock runtime, declarative mock scenarios and lifecycle, consuming 017 contract data via host. Earlier optional mock-server work in this package is fulfilled through that integration, not a separate listener. Existing explicit owner approval before live mock execution remains required; this selection authorises planning only. 059 provides general JSON Schema authoring UI on the shared schema engine; 017 remains OpenAPI dialect owner. No hard dependency from 017 to later packages; offline contract slices may finish before 064/059. Review ownership at P4E-001.

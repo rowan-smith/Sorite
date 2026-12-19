@@ -73,3 +73,7 @@ An advanced testing investigation experience built over the existing testing inf
 
 - Mutation tools in the first delivery (proposed: cargo-mutants, Stryker.NET, PIT).
 - CI result import as a later package.
+
+## Integration amendment — Coverage Lens (2026-12-19)
+
+Owner selected Coverage Lens (P4E-049) and requested consolidation. *Proposed ownership:* Test Lab retains test coverage comparison, investigation and run selection; the shared coverage editor decoration projection is delivered by 049 using P4-024 facts, not a duplicate overlay engine. Test Lab may request that projection through the host; when Lens disabled, comparison remains available without its decoration. No direct extension dependency. Schedule required common coverage contract before either consumer; review at P4E-001.

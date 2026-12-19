@@ -146,6 +146,42 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 - 046: Sorite Accessibility Lens, `sorite.accessibility-lens` (`046-accessibility-lens.md`; P2; depends: P4E-001; P4-016/021/023; optional P4E-027/031/045; existing test/preview services)
 - 047: Sorite Game Development Tools, `sorite.game-development` (`047-game-development.md`; P2; depends: P4E-001; P4-007–009/023/026/037; P4E-039; optional P4E-037/038; existing toolchain/run services)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
+- 048: Sorite Error Lens, `sorite.error-lens` (`048-error-lens.md`; P1; depends: P4E-001; P4-016/023; ADR 0073)
+- 049: Sorite Coverage Lens, `sorite.coverage-lens` (`049-coverage-lens.md`; P1; depends: P4E-001; P4-024/023; ADR 0073; P4E-014 shared coverage comparison)
+- 050: Sorite Unicode Inspector, `sorite.unicode-inspector` (`050-unicode-inspector.md`; P1; depends: P4E-001; P4-023; P4-016; ADR 0073; P4E-007 optional)
+- 051: Sorite Smart Paste, `sorite.smart-paste` (`051-smart-paste.md`; P2; depends: P4E-001; P4-023/013; native clipboard; optional P4E-007/043)
+- 052: Sorite Rainbow CSV, `sorite.rainbow-csv` (`052-rainbow-csv.md`; P2; depends: P4E-001; P4-023; ADR 0073; P4E-007 CSV parsing contract)
+- 053: Sorite Network Detective, `sorite.network-detective` (`053-network-detective.md`; P1; depends: P4E-001; DS Stage A; P4E-042; ADR 0091; existing HTTP client and process supervision)
+  - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
+- 054: Sorite Build Detective, `sorite.build-detective` (`054-build-detective.md`; P1; depends: P4E-001; P4-007–009/025/037; P4E-021 optional; existing task/toolchain and artifact services)
+- 055: Sorite Crash Lab, `sorite.crash-lab` (`055-crash-lab.md`; P1; depends: P4E-001; P4-012/026; P4E-012; existing debugger/artifact/toolchain services; AG gates unchanged)
+  - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
+- 056: Sorite Memory Layout Explorer, `sorite.memory-layout` (`056-memory-layout.md`; P2; depends: P4E-001; P4-002/012/022/025/026; P4E-012 optional; AG-014 evidence)
+- 057: Sorite Generated Code Explorer, `sorite.generated-code` (`057-generated-code.md`; P1; depends: P4E-001; P4-012/022/026; AG-014; existing compiler listing and generated source providers)
+- 058: Sorite Hex Editor, `sorite.hex-editor` (`058-hex-editor.md`; P2; depends: P4E-001; P4-013/023; existing ide-artifacts; P4E-012; document and diff services)
+  - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
+- 059: Sorite JSON Schema Studio, `sorite.json-schema` (`059-json-schema.md`; P1; depends: P4E-001; P4-023 schema engine; P4E-007; P4E-017; P4-013)
+- 060: Sorite Cucumber / Gherkin, `sorite.gherkin` (`060-gherkin.md`; P1; depends: P4E-001; P4-011/013/016/024; existing test runners; P4E-039 optional)
+- 061: Sorite Dependency Injection Explorer, `sorite.injection` (`061-dependency-injection.md`; P1; depends: P4E-001; P4-020/021; P4E-002/016; optional P4E-066/069 contributions)
+  - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
+- 062: Sorite Cron Studio, `sorite.cron` (`062-cron-studio.md`; P2; depends: P4E-001; P4-023/016; P4E-040 optional; existing schema providers)
+- 063: Sorite Email Preview, `sorite.email-preview` (`063-email-preview.md`; P2; depends: P4E-001; NF-021; P4E-007/039; DS Stage A; optional P4E-046)
+  - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
+- 064: Sorite Service Mocking, `sorite.service-mocking` (`064-service-mocking.md`; P2; depends: P4E-001; DS Stage A; P4E-017 contract provider; P4E-003 HTTP client; P4E-007 fixtures)
+  - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
+- 065: Sorite Snapshot Testing, `sorite.snapshot-testing` (`065-snapshot-testing.md`; P2; depends: P4E-001; P4-013/024; P4E-014; optional P4E-007/037)
+- 066: Sorite Angular Explorer, `sorite.angular` (`066-angular.md`; P2; depends: P4E-001; P4-021/023; P4E-031 shared preview/component contracts; P4E-039; optional P4E-061/045/046)
+  - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
+- 067: Sorite Vue Explorer, `sorite.vue` (`067-vue.md`; P2; depends: P4E-001; P4-021/023; P4E-031 shared preview/component contracts; P4E-039; optional P4E-045/046)
+  - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
+- 068: Sorite Blazor Explorer, `sorite.blazor` (`068-blazor.md`; P2; depends: P4E-001; P4-020/023; P4E-031 shared preview/component contracts; P4E-039; optional P4E-016/061)
+  - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
+- 069: Sorite Spring Boot, `sorite.java.spring` (`069-spring-boot.md`; P2; depends: P4E-001; P4-021/037; P4E-061 DI projection; P4E-017 API contract; P4E-039; optional P4E-006/024)
+  - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
+- 070: Sorite Django, `sorite.python.django` (`070-django.md`; P2; depends: P4E-001; P4-022/037; P4E-039; P4E-017 API contract optional; P4-028/029 gated for DB)
+  - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
+- 071: Sorite Aspire, `sorite.dotnet.aspire` (`071-aspire.md`; P2; depends: P4E-001; P4-020/037/038; DS Stage A–C; P4E-011; optional P4E-002/003/016/020/024)
+  - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 900: Phase 4E acceptance (`900-acceptance.md`; depends: every other Phase 4E package complete or deferred by the owner)
   - **Checkpoint: stop for owner review.** End of Phase 4E. Phase 5 does not start without the owner's approval.
 
@@ -154,6 +190,8 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 Numbers record the order ideas arrived. P4E-001 sets the execution order from the dependencies stated in each package (for example P4E-017 before P4E-003 and P4E-016); until then, take the lowest-numbered package whose dependencies are met.
 
 The editor/productivity batch P4E-027–047 covers all 25 owner-selected ideas. React includes Render Inspector; Project Scaffolder includes File Templates; Literal Hints includes HTTP, timestamp and unit hints. P4E-033 and P4E-035 extend existing extension identities. Schedule shared scaffolding contract (039) before dependent framework slices (030, 031, 047); optional cross-extension integrations never create circular hard prerequisites. P4E-001 should prioritise low-risk vertical slices early, confirm proposed checkpoints, and resolve remaining contract gaps.
+
+The P4E-048–071 batch covers the 24 owner-selected extensions. P4E-049 is the shared editor coverage projection (P4E-014 remains the comparison/investigation surface); P4E-052 uses P4E-007's CSV parser via a shared contract; P4E-058 extends the existing byte/artifact viewer, not a separate binary parser. P4E-059 uses the existing schema engine. P4E-061 projects Phase 4 DI facts and P4E-002 graph components; framework-specific providers remain authoritative. P4E-064 owns local mock runtime lifecycle; P4E-017 retains API contracts and fixtures. Existing live mock-server approval remains required. P4E-031 establishes shared preview/component presentation contracts for 066–068; 039 provides scaffolding; 061 consumes optional framework facts without circular prerequisites. Schedule contract slices before consumers. P4E-001 should propose staged delivery (small editor/local tools, common contracts, framework tooling, advanced investigation and effectful services), confirm checkpoints and preserve all existing acceptance gates.
 
 ## Identifiers
 

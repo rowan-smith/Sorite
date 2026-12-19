@@ -83,3 +83,7 @@ Explore native binaries in depth: structure, symbols, size attribution, disassem
 
 - Confirm the base scope (the message seemed to continue an earlier description).
 - Bloaty and other external tools in the reviewed catalogue for managed install.
+
+## Integration amendment — Hex Editor, Memory Layout and Crash Lab (2026-12-19)
+
+Owner selected P4E-055, 056 and 058. *Proposed:* preserve existing ide-artifacts and this package's structured executable inspection, size and disassembly views. Share byte viewing/diff contract with generic Hex Editor (058 owns reviewed byte editing, no second artifact parser). Layout and Crash Lab consume compiler/debug-info/artifact identities and mappings, no second debugger or symbol engine. No hard dependency on later UI extensions; structured artifact read-only workflows remain available when Hex Editor is disabled.
