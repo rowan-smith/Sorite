@@ -21,6 +21,18 @@ name = "ide-gui-parent"
 path = "src/bin/gui_parent.rs"
 test = false
 
+[[bin]]
+# The agent process supervisor (ADR 0102), for tests.
+name = "ide-process-supervisor"
+path = "src/bin/supervisor.rs"
+test = false
+
+[[bin]]
+# A stand-in for Sorite that the containment tests kill.
+name = "ide-contained-parent"
+path = "src/bin/contained_parent.rs"
+test = false
+
 [dependencies]
 ide-contracts.workspace = true
 regex.workspace = true
@@ -40,7 +52,8 @@ ide-process = { path = ".", features = ["outbound"] }
 tempfile.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-rustix = { workspace = true, features = ["process"] }
+rustix = { workspace = true, features = ["process", "net", "event", "stdio", "time"] }
+signal-hook.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 win32job.workspace = true

@@ -40,6 +40,7 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    ide_core::containment::use_test_supervisor();
     let dir = tempfile::tempdir().unwrap();
     let root = ide_core::workspace::canonicalize(dir.path())
         .unwrap()

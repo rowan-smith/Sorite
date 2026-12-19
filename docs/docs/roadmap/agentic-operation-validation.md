@@ -899,7 +899,7 @@ A separate read-only review of `f1574a31` (access rule, DAP allow-list, adapter 
 
 ### Containment proposal {#ag-012-containment-proposal}
 
-[ADR 0102](../adr/0102-agent-process-containment.md), proposed. Revision 1 (`57f67445`) was approved in direction by the owner on 2026-12-19, including E-02 for every supervised Windows spawn, with design amendments; **revision 2 applies them and awaits review before implementation.**
+[ADR 0102](../adr/0102-agent-process-containment.md). Revision 1 (`57f67445`) was approved in direction by the owner on 2026-12-19, including E-02 for every supervised Windows spawn, with design amendments; revision 2 (`6c067957`) applies them and was approved for implementation the same day.
 
 | Gap | Revision 2 | Residual (stated) |
 |---|---|---|
@@ -920,5 +920,18 @@ Not a sandbox. One new dependency (`signal-hook`, safe API); no new `unsafe` exc
 | F7: route endpoint not checked per call | Real but not reachable today: requests carry an empty endpoint and an endpoint change already ends the session through `agent_route_changed`. A missed hook would leave the check copying the charter's own value. | Requests carry the resolved endpoint; `evaluate` compares provider, model and endpoint on every call and ends the session on a mismatch. |
 | F9: run record keeps the agent holder after takeover | Person actions only (Run view stop, `rerun_last`), so not an agent path, but the person's transferred session can be stopped by acting on "the agent's run". | Takeover moves the run record to the person in the same step and generation; `rerun_last` stops only runs of the same holder. |
 
-**Status: proposal awaiting owner review. No containment code has been written.**
+F7 note found while fixing it: `agent_route_changed` had no production caller, only tests. The AI host now calls it whenever a run's configured route or endpoint drifts from the one its requests go to (`AgentRun::route_drift`, checked before each step).
+
+### Implementation (in progress) {#ag-012-implementation}
+
+The owner approved revision 2 for implementation on 2026-12-19 with implementation corrections, recorded in ADR 0102 *Implementation approval*.
+
+| Slice | Commit | Evidence |
+|---|---|---|
+| Implementation requirements recorded | `220038a4` | ADR 0102, queue file |
+| F7: endpoint checked on every call | `54c30790` | `agent_access::every_call_is_checked_against_the_charters_endpoint` (other endpoint, no endpoint) |
+| F9: run record follows takeover; Rerun stops only the person's runs | `54c30790` | `agent_debug::the_run_record_follows_a_takeover_and_rerun_last_never_stops_an_agents_run` |
+| Supervisor process (Linux, macOS): protocol, descriptor transport, caught signals, subreaper cleanup, health, takeover generations | this slice | `ide-process/tests/contained.rs`: 16 tests (Sorite killed with plain and escaped trees; escaped, double-forked and fork-storm descendants; root exit takes leftovers; killed and hung supervisor; takeover and stale generations over a raw socket; handed-over tree outlives Sorite; control socket never reaches the tree; refusal without a supervisor program); protocol unit tests; every agent debugger suite in `ide-core` runs under the supervisor |
+| Linux cgroups, limits and reservations, residual records, Windows E-02, core takeover report | next | |
+
 

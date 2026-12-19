@@ -355,6 +355,14 @@ fn merged_output_keeps_the_order_the_child_wrote() {
 #[test]
 fn terminate_held_ends_exactly_the_holders_trees() {
     use ide_process::Holder;
+    // Agent-held trees start under their supervisor (ADR 0102).
+    #[cfg(unix)]
+    ide_process::contained::set_supervisor_program(Some(
+        ide_process::contained::SupervisorProgram {
+            program: env!("CARGO_BIN_EXE_ide-process-supervisor").into(),
+            args: Vec::new(),
+        },
+    ));
     let supervisor = Supervisor::new();
     let person = supervisor.spawn(spec(&["sleep"]), None).unwrap();
     let agent = Holder::AgentSession(7);

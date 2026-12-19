@@ -209,6 +209,9 @@ tempfile = "3.27"
 redb = "5.0"
 rustix = { version = "1.1", features = ["fs", "std"] }
 win32job = "2.1"
+# Safe signal handling through a self-pipe for the agent process supervisor
+# (ADR 0102); no default features.
+signal-hook = { version = "0.4", default-features = false }
 portable-pty = "0.9"
 vt100 = "0.18"
 egui_kittest = { version = "0.38", default-features = false, features = ["eframe"] }

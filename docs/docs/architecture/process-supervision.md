@@ -37,6 +37,27 @@ sequenceDiagram
 
 Every tree also has a holder: the person (the default, and every process today) or an agent session ([ADR 0076](../adr/0076-bounded-agent-sessions.md)). `Supervisor::held(holder)` lists a holder's live trees and `Supervisor::terminate_held(holder, grace)` asks each of them to stop and kills it after the grace period, without waiting. Trees of any other holder are untouched, and nothing is chosen by process id or name. The holder sits beside `Owner`, which still names the provider operation.
 
+## Agent-held trees: a supervisor each (Linux and macOS)
+
+An agent-held tree never starts directly ([ADR 0102](../adr/0102-agent-process-containment.md)). `Supervisor::spawn` starts a small supervisor process (the application itself as `sorite --process-supervisor`), passes it the tree's stdin, stdout and stderr pipes over a socket pair, and the supervisor starts the root with them. Protocol traffic still goes directly between Sorite and the adapter. Without a configured supervisor program an agent-held start is refused, never run directly.
+
+```mermaid
+flowchart LR
+  S[Sorite] -- control socket --> V[Supervisor]
+  S <-- stdio pipes --> A[Adapter tree]
+  V -- starts, removes --> A
+```
+
+| Event | What happens |
+|---|---|
+| Stop, deadline, shutdown, holder terminated | Sorite asks the supervisor; it signals the root's group, waits the grace, kills the group, then (Linux, as subreaper) kills and reaps every orphan it adopted, in rounds, until none is left or 50 rounds / 5 s pass. What remains is reported as residual |
+| The root exits | The rest of an agent tree goes with it |
+| Sorite dies | The supervisor reads end of file (and, on Linux, gets its parent-death signal, caught through a self-pipe); it removes the tree and exits |
+| The supervisor dies or stops answering | Sorite notices its exit, or a missing acknowledgement within 2 s, kills it and ends the tree's handle; the tree may be left (reported) |
+| Takeover | `ProcessHandle::hand_over_to_person` moves the supervisor to the next generation in one step: older stop requests, even ones already sent, are refused; it restores the soft core-dump limit and from then on leaves the tree running when Sorite goes away, like the person's other trees |
+
+Nothing of this exists until the first agent-held tree starts: no thread, no process. Windows uses job objects and, once E-02 is approved, a suspended start for every supervised spawn.
+
 ## Platforms
 
 | Platform | Tree ownership | Notes |

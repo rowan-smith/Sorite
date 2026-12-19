@@ -298,6 +298,26 @@ fn install_panic_hint() {
 
 fn main() -> std::process::ExitCode {
     let process_start = Instant::now();
+    // The agent process supervisor (ADR 0102) is this executable started
+    // with one argument: nothing else of the application runs in it.
+    #[cfg(unix)]
+    {
+        let mut argv = std::env::args_os().skip(1);
+        if argv.next().as_deref() == Some(std::ffi::OsStr::new("--process-supervisor"))
+            && argv.next().is_none()
+        {
+            let code = ide_core::containment::supervisor_main();
+            return std::process::ExitCode::from(u8::try_from(code).unwrap_or(1));
+        }
+        if let Ok(program) = std::env::current_exe() {
+            ide_core::containment::set_supervisor_program(Some(
+                ide_core::containment::SupervisorProgram {
+                    program,
+                    args: vec!["--process-supervisor".into()],
+                },
+            ));
+        }
+    }
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let mut args = match parse_args() {
         Ok(args) => args,

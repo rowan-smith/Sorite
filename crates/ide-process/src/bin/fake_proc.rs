@@ -16,6 +16,16 @@
 //!   `exit:<code>`, `copy:<from>=><to>` and `cat:<file>` (the file to
 //!   stdout), in order.
 //! - `flood <bytes>`: write `<bytes>` of 80-byte lines to stdout and stderr.
+//! - `escape` (Unix): start a grandchild that leaves the process group
+//!   with `setsid`, print `pids <self> <grandchild>`, sleep.
+//! - `double-fork` (Unix): start a child that starts a `setsid`
+//!   grandchild and exits at once; the grandchild prints `orphan <pid>`.
+//!   Print `pid <self>`, sleep.
+//! - `fork-loop <n>` (Unix): start `n` children in groups of their own,
+//!   print `forked <n>`, sleep.
+//! - `fds` (Linux): print `fd:<n>:<target>` for every open descriptor.
+//! - `setsid-sleep` (Unix): leave the session and group, print
+//!   `orphan <pid>` when asked (`setsid-sleep say`), sleep.
 
 use std::io::Write;
 use std::time::Duration;
@@ -132,9 +142,108 @@ fn main() {
                 left = left.saturating_sub(line.len());
             }
         }
+        #[cfg(unix)]
+        "escape" | "double-fork" | "fork-loop" | "setsid-sleep" => unix_modes(mode, &args),
+        // `fork-and-exit [wait]`: start a `setsid` grandchild and exit; with
+        // `wait`, pass on its `orphan <pid>` line first.
+        "fork-and-exit" => {
+            let exe = std::env::current_exe().expect("own path");
+            let wait = args.get(1).is_some_and(|a| a == "wait");
+            let mut command = std::process::Command::new(exe);
+            command
+                .args(["setsid-sleep", "say"])
+                .stdin(std::process::Stdio::null());
+            if wait {
+                command.stdout(std::process::Stdio::piped());
+            }
+            #[allow(clippy::zombie_processes)]
+            if let Ok(mut child) = command.spawn()
+                && wait
+                && let Some(out) = child.stdout.take()
+            {
+                use std::io::BufRead;
+                let mut line = String::new();
+                let _ = std::io::BufReader::new(out).read_line(&mut line);
+                print!("{line}");
+                let _ = std::io::stdout().flush();
+            }
+        }
+        "fds" => {
+            if let Ok(dir) = std::fs::read_dir("/proc/self/fd") {
+                for entry in dir.flatten() {
+                    let target = std::fs::read_link(entry.path())
+                        .map(|t| t.display().to_string())
+                        .unwrap_or_default();
+                    println!("fd:{}:{target}", entry.file_name().to_string_lossy());
+                }
+            }
+        }
         other => {
             eprintln!("unknown mode {other}");
             std::process::exit(2);
         }
+    }
+}
+
+#[cfg(unix)]
+fn unix_modes(mode: &str, args: &[String]) {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let exe = std::env::current_exe().expect("own path");
+    match mode {
+        "escape" => {
+            #[allow(clippy::zombie_processes)]
+            let child = Command::new(&exe)
+                .arg("setsid-sleep")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("spawn");
+            println!("pids {} {}", std::process::id(), child.id());
+            std::io::stdout().flush().expect("flush");
+            sleep_forever()
+        }
+        "double-fork" => {
+            println!("pid {}", std::process::id());
+            std::io::stdout().flush().expect("flush");
+            // The middle process exits at once; its child is an orphan.
+            let mut middle = Command::new(&exe)
+                .args(["fork-and-exit"])
+                .stdin(Stdio::null())
+                .spawn()
+                .expect("spawn");
+            let _ = middle.wait();
+            sleep_forever()
+        }
+        "fork-loop" => {
+            let n: usize = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(8);
+            let mut started = 0;
+            for _ in 0..n {
+                #[allow(clippy::zombie_processes)]
+                let spawned = Command::new(&exe)
+                    .arg("sleep")
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .process_group(0)
+                    .spawn();
+                if spawned.is_ok() {
+                    started += 1;
+                }
+            }
+            println!("forked {started}");
+            std::io::stdout().flush().expect("flush");
+            sleep_forever()
+        }
+        "setsid-sleep" => {
+            let _ = rustix::process::setsid();
+            if args.get(1).is_some_and(|a| a == "say") {
+                println!("orphan {}", std::process::id());
+                std::io::stdout().flush().expect("flush");
+            }
+            sleep_forever()
+        }
+        _ => unreachable!(),
     }
 }

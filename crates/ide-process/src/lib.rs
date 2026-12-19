@@ -25,6 +25,8 @@
 //! The supervisor does not decide *whether* something may run: callers
 //! check workspace trust before calling [`Supervisor::spawn`].
 
+#[cfg(unix)]
+pub mod contained;
 pub mod framing;
 pub mod identity;
 #[cfg(feature = "outbound")]
@@ -269,7 +271,11 @@ struct State {
     /// Reason recorded by the first kill request.
     kill_reason: Option<ExitReason>,
     /// Force kill at this instant (after a graceful terminate or deadline).
+    /// For a contained tree: kill the supervisor itself, unless the stop
+    /// request has not been sent yet.
     kill_at: Option<Instant>,
+    /// A contained tree's stop request went to its supervisor.
+    stop_sent: bool,
     report: Option<ExitReport>,
 }
 
@@ -287,6 +293,10 @@ struct Shared {
     tree: platform::Tree,
     stderr: Arc<Mutex<output::Tail>>,
     waker: Option<Waker>,
+    /// The supervisor of a contained tree (ADR 0102); `tree` is then the
+    /// supervisor process, and the root is the supervisor's child.
+    #[cfg(unix)]
+    control: Option<Arc<contained::Control>>,
 }
 
 impl std::fmt::Debug for Shared {
@@ -309,7 +319,7 @@ impl Shared {
     fn kill(&self, reason: ExitReason) {
         let mut state = lock(&self.state);
         state.kill_reason.get_or_insert(reason);
-        if !state.reaped {
+        if !state.reaped && !self.stop_contained(&mut state, Duration::ZERO) {
             self.tree.kill();
         }
         self.changed.notify_all();
@@ -322,10 +332,53 @@ impl Shared {
             return;
         }
         state.kill_reason.get_or_insert(ExitReason::Killed);
+        if self.stop_contained(&mut state, grace) {
+            self.changed.notify_all();
+            return;
+        }
         self.tree.terminate();
         let at = Instant::now() + grace;
         state.kill_at = Some(state.kill_at.map_or(at, |t| t.min(at)));
         self.changed.notify_all();
+    }
+
+    /// A contained tree: ask its supervisor to remove it, and kill the
+    /// supervisor itself if cleanup has not finished in time. `false` for
+    /// a tree without a supervisor, or when the request could not be sent
+    /// (then the caller kills the supervisor at once).
+    #[cfg(unix)]
+    fn stop_contained(&self, state: &mut State, grace: Duration) -> bool {
+        let Some(control) = &self.control else {
+            return false;
+        };
+        if state.stop_sent {
+            return true;
+        }
+        if let Err(err) = control.terminate(grace) {
+            log::warn!(
+                "process {}: supervisor stop request failed: {err}",
+                self.pid
+            );
+            return false;
+        }
+        state.stop_sent = true;
+        let at = Instant::now() + grace + contained::ACK_WITHIN + contained::CLEANUP_WITHIN;
+        state.kill_at = Some(state.kill_at.map_or(at, |t| t.min(at)));
+        true
+    }
+
+    #[cfg(not(unix))]
+    fn stop_contained(&self, _state: &mut State, _grace: Duration) -> bool {
+        false
+    }
+
+    /// Kill a contained tree's supervisor (it stopped answering).
+    #[cfg(unix)]
+    fn kill_supervisor(&self) {
+        let state = lock(&self.state);
+        if !state.reaped {
+            self.tree.kill();
+        }
     }
 }
 
@@ -421,6 +474,22 @@ pub struct Supervisor {
     next_id: Arc<AtomicU64>,
 }
 
+/// A process just started, before it is registered.
+struct Started {
+    child: std::process::Child,
+    tree: platform::Tree,
+    /// The root's pid (for a contained tree, not the supervisor's).
+    pid: u32,
+    stdin: Option<ChildStdin>,
+    stdout: Option<ChildStdout>,
+    stderr: Option<ChildStderr>,
+    merged: Option<std::io::PipeReader>,
+    executable: String,
+    started_at: Instant,
+    #[cfg(unix)]
+    control: Option<Arc<contained::Control>>,
+}
+
 impl Supervisor {
     pub fn new() -> Self {
         Self::default()
@@ -455,6 +524,12 @@ impl Supervisor {
         };
         #[cfg(not(windows))]
         let resolved: Option<PathBuf> = None;
+        // Agent-held trees start under a supervisor of their own (ADR
+        // 0102), never directly: without one they are refused.
+        #[cfg(unix)]
+        if spec.holder != Holder::Person {
+            return self.spawn_contained(spec, waker, program);
+        }
         let mut command = Command::new(resolved.as_deref().unwrap_or(&spec.program));
         command.args(&spec.args).current_dir(&spec.cwd);
         command.env_clear();
@@ -534,11 +609,193 @@ impl Supervisor {
         };
 
         let stdin = child.stdin.take();
-        let mut stdout = child.stdout.take();
-        let mut stderr = child.stderr.take();
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let pid = child.id();
+        Ok(self.finish_spawn(
+            &spec,
+            waker,
+            Started {
+                child,
+                tree,
+                pid,
+                stdin,
+                stdout,
+                stderr,
+                merged,
+                executable,
+                started_at,
+                #[cfg(unix)]
+                control: None,
+            },
+        ))
+    }
+
+    /// Start an agent-held tree under its own supervisor process: the
+    /// tree's stdio are pipes created here and passed to the supervisor,
+    /// which starts the root with them.
+    #[cfg(unix)]
+    fn spawn_contained(
+        &self,
+        spec: ProcessSpec,
+        waker: Option<Arc<dyn Fn() + Send + Sync>>,
+        program: String,
+    ) -> Result<ProcessHandle, SpawnError> {
+        use std::os::fd::OwnedFd;
+        let executable = stats::executable_name(&spec.program);
+        let fail = |source: std::io::Error| {
+            stats::could_not_start(&spec.owner.provider, &executable, &source);
+            SpawnError::Containment {
+                program: program.clone(),
+                message: source.to_string(),
+            }
+        };
+        let io = |source: std::io::Error| SpawnError::Spawn {
+            program: program.clone(),
+            source,
+        };
+        let null_in = || std::fs::File::open("/dev/null").map(OwnedFd::from);
+        let null_out = || {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/null")
+                .map(OwnedFd::from)
+        };
+        let (child_stdin, stdin) = match spec.stdin {
+            Input::Null => (null_in().map_err(io)?, None),
+            Input::Piped => {
+                let (r, w) = std::io::pipe().map_err(io)?;
+                (OwnedFd::from(r), Some(ChildStdin::from(OwnedFd::from(w))))
+            }
+        };
+        let mut merged = None;
+        let (child_stdout, stdout, child_stderr, stderr) = if spec.stderr == ErrorMode::Merged {
+            if spec.stdout != OutputMode::Piped {
+                return Err(io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "merged stderr needs piped stdout",
+                )));
+            }
+            let (r, w) = std::io::pipe().map_err(io)?;
+            let copy = w.try_clone().map_err(io)?;
+            merged = Some(r);
+            (OwnedFd::from(copy), None, OwnedFd::from(w), None)
+        } else {
+            let (child_out, out) = match spec.stdout {
+                OutputMode::Null => (null_out().map_err(io)?, None),
+                OutputMode::Piped | OutputMode::Capture { .. } => {
+                    let (r, w) = std::io::pipe().map_err(io)?;
+                    (OwnedFd::from(w), Some(ChildStdout::from(OwnedFd::from(r))))
+                }
+            };
+            let (r, w) = std::io::pipe().map_err(io)?;
+            (
+                child_out,
+                out,
+                OwnedFd::from(w),
+                Some(ChildStderr::from(OwnedFd::from(r))),
+            )
+        };
+        let env = {
+            let mut env =
+                output::filtered_env(spec.env_policy, &spec.inherit_prefixes, std::env::vars_os());
+            for (k, v) in &spec.env {
+                env.retain(|(name, _)| name != k);
+                env.push((k.clone(), v.clone()));
+            }
+            env
+        };
+        let tree_id = contained::tree_id();
+        let started_at = Instant::now();
+        let launch = contained::launch(&tree_id, 1).map_err(fail)?;
+        let request = contained::StartRequest {
+            program: spec.program.clone(),
+            args: spec.args.clone(),
+            cwd: spec.cwd.clone(),
+            env,
+        };
+        let stdio = contained::Stdio3 {
+            stdin: child_stdin,
+            stdout: child_stdout,
+            stderr: child_stderr,
+        };
+        let (mut child, control) = match launch.start(&request, stdio, 1) {
+            Ok(started) => started,
+            Err((mut child, err)) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                stats::could_not_start(&spec.owner.provider, &executable, &err);
+                return Err(if err.kind() == std::io::ErrorKind::NotFound {
+                    SpawnError::NotFound { program }
+                } else {
+                    SpawnError::Spawn {
+                        program,
+                        source: err,
+                    }
+                });
+            }
+        };
+        let tree = match platform::Tree::adopt(&child) {
+            Ok(tree) => tree,
+            Err(err) => {
+                // The supervisor removes the tree when its socket closes.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(fail(err));
+            }
+        };
+        let control = Arc::new(control);
+        let pid = control.root.0;
+        let handle = self.finish_spawn(
+            &spec,
+            waker,
+            Started {
+                child,
+                tree,
+                pid,
+                stdin,
+                stdout,
+                stderr,
+                merged,
+                executable,
+                started_at,
+                control: Some(Arc::clone(&control)),
+            },
+        );
+        let weak = Arc::downgrade(&handle.shared);
+        control.run_reader(Box::new(move || {
+            if let Some(shared) = weak.upgrade() {
+                shared.kill_supervisor();
+            }
+        }));
+        Ok(handle)
+    }
+
+    /// The common part of a start: output readers, the registry, the
+    /// watchdog and the monitor that reaps the process (for a contained
+    /// tree, its supervisor) and publishes the report.
+    fn finish_spawn(
+        &self,
+        spec: &ProcessSpec,
+        waker: Option<Arc<dyn Fn() + Send + Sync>>,
+        started: Started,
+    ) -> ProcessHandle {
+        let Started {
+            mut child,
+            tree,
+            pid,
+            stdin,
+            mut stdout,
+            mut stderr,
+            merged,
+            executable,
+            started_at,
+            #[cfg(unix)]
+            control,
+        } = started;
         let stderr_tail = Arc::new(Mutex::new(output::Tail::default()));
         let shared = Arc::new(Shared {
-            pid: child.id(),
+            pid,
             serial: TREE_SERIAL.fetch_add(1, Ordering::Relaxed),
             owner: spec.owner.clone(),
             holder: Mutex::new(spec.holder),
@@ -546,12 +803,15 @@ impl Supervisor {
                 reaped: false,
                 kill_reason: None,
                 kill_at: spec.deadline.map(|d| Instant::now() + d),
+                stop_sent: false,
                 report: None,
             }),
             changed: Condvar::new(),
             tree,
             stderr: Arc::clone(&stderr_tail),
             waker,
+            #[cfg(unix)]
+            control: control.clone(),
         });
 
         // Readers: always drain, never grow without bound.
@@ -597,7 +857,29 @@ impl Supervisor {
             let shared = Arc::clone(&shared);
             let registry = Arc::clone(&self.registry);
             spawn_thread("proc-monitor", move || {
-                let status = platform::wait_then_reap(&mut child, &shared);
+                #[allow(unused_mut)]
+                let mut status = platform::wait_then_reap(&mut child, &shared);
+                // A contained tree reports its root's exit, not the
+                // supervisor's.
+                #[cfg(unix)]
+                if let Some(control) = &shared.control {
+                    use std::os::unix::process::ExitStatusExt;
+                    status = control
+                        .root_status()
+                        .and_then(|(code, signal)| contained::raw_status(code, signal))
+                        .map(std::process::ExitStatus::from_raw);
+                    if let Some(why) = control.failure() {
+                        log::warn!("process {}: containment: {why}", shared.pid);
+                    }
+                    match control.residual() {
+                        Some(left) if !left.is_empty() => log::warn!(
+                            "process {}: {} process(es) may still be running after cleanup",
+                            shared.pid,
+                            left.len()
+                        ),
+                        _ => {}
+                    }
+                }
                 // Pipe readers finish once every writer is gone; an escaped
                 // descendant could hold one open, so do not wait forever.
                 let deadline = Instant::now() + Duration::from_millis(500);
@@ -647,13 +929,13 @@ impl Supervisor {
             });
         }
 
-        Ok(ProcessHandle {
+        ProcessHandle {
             shared,
             stdin,
             stdout,
             stderr,
             merged,
-        })
+        }
     }
 
     /// Processes that have not been reaped yet.
@@ -775,8 +1057,14 @@ fn watchdog(shared: &Shared) {
                 if state.kill_reason.is_none() {
                     state.kill_reason = Some(ExitReason::DeadlineExceeded);
                 }
-                shared.tree.kill();
                 state.kill_at = None;
+                // A contained tree's deadline first asks its supervisor
+                // (which sets a new `kill_at` for the supervisor itself);
+                // once that has passed too, the supervisor is killed.
+                let asked = !state.stop_sent && shared.stop_contained(&mut state, Duration::ZERO);
+                if !asked {
+                    shared.tree.kill();
+                }
             }
             Some(at) => {
                 let wait = at.saturating_duration_since(Instant::now());
@@ -840,8 +1128,89 @@ impl ProcessHandle {
 
     /// Hand the tree to `holder` (the person taking over an agent
     /// session's tree). Termination by the old holder no longer reaches it.
+    /// A contained tree is handed over through its supervisor
+    /// ([`hand_over_to_person`](Self::hand_over_to_person)); if that
+    /// fails the tree is removed and stays with its holder.
     pub fn set_holder(&self, holder: Holder) {
-        *lock(&self.shared.holder) = holder;
+        if holder == Holder::Person
+            && self.is_contained()
+            && let Err(why) = self.hand_over_to_person()
+        {
+            log::warn!("process {}: hand-over failed: {why}", self.shared.pid);
+        }
+        if holder != Holder::Person || !self.is_contained() {
+            *lock(&self.shared.holder) = holder;
+        }
+    }
+
+    /// The supervisor process of a contained tree.
+    pub fn supervisor_pid(&self) -> Option<u32> {
+        #[cfg(unix)]
+        if let Some(control) = &self.shared.control {
+            return Some(control.supervisor_pid);
+        }
+        None
+    }
+
+    /// Whether the tree runs under a supervisor of its own (ADR 0102).
+    pub fn is_contained(&self) -> bool {
+        #[cfg(unix)]
+        {
+            self.shared.control.is_some()
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    }
+
+    /// What the supervisor of a contained tree set up (one line per
+    /// limit, with its tier); empty otherwise.
+    pub fn containment_notes(&self) -> Vec<String> {
+        #[cfg(unix)]
+        if let Some(control) = &self.shared.control {
+            return control.notes.clone();
+        }
+        Vec::new()
+    }
+
+    /// Takeover of a contained tree (ADR 0102 section 7, steps 3 and 4):
+    /// the supervisor moves to the next generation, lifts what it can and
+    /// from then on leaves the tree running when Sorite goes away; older
+    /// stop requests, even ones already sent, are refused. Waits up to 2 s
+    /// for the acknowledgement; without it the supervisor is killed, the
+    /// tree is removed and an error returned. On success the holder is the
+    /// person and the limits that remain are returned. A tree without a
+    /// supervisor just changes holder.
+    pub fn hand_over_to_person(&self) -> Result<Vec<String>, String> {
+        #[cfg(unix)]
+        if let Some(control) = &self.shared.control {
+            if self.holder() == Holder::Person {
+                return Err("the tree is already the person's".into());
+            }
+            return match control.transfer() {
+                Ok(remaining) => {
+                    *lock(&self.shared.holder) = Holder::Person;
+                    Ok(remaining)
+                }
+                Err(why) => {
+                    self.kill();
+                    Err(why)
+                }
+            };
+        }
+        *lock(&self.shared.holder) = Holder::Person;
+        Ok(Vec::new())
+    }
+
+    /// Processes a contained tree's cleanup could not confirm gone (pid
+    /// and start time), once cleanup has finished.
+    pub fn residual(&self) -> Option<Vec<(u32, u64)>> {
+        #[cfg(unix)]
+        if let Some(control) = &self.shared.control {
+            return control.residual();
+        }
+        None
     }
 
     pub fn take_stdin(&mut self) -> Option<ChildStdin> {
