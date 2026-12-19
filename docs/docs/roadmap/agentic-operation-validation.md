@@ -890,3 +890,36 @@ A separate read-only review of `f1574a31` (access rule, DAP allow-list, adapter 
 - Test names in the injection corpus wait for test runs in agent sessions (AG-013).
 - A version is confirmed by running the installation's own `lldb`. A trusted folder's toolchain override can choose both the adapter and that `lldb`; that is within what trust already allows (it can run any program there), so the policy treats it as the person's choice.
 - macOS: no lldb-dap is verified (Xcode's prints an Apple version, and Homebrew's was not tested), so agents cannot debug there.
+
+## AG-012: Checkpoint B, containment follow-up {#ag-012}
+
+### Owner answer (2026-12-19) {#ag-012-answer}
+
+"Accept after closing containment gaps": the AG-011 security architecture is approved and the provisional D9 budgets are kept, but the test-only restriction stays and Stage C does not start. Before implementation, a process containment proposal with ADR amendments is reviewed; after implementation, adversarial process-lifecycle tests and extended CI, then the final AG-012 acceptance. E-02 stays under ADR 0064 (implementation and independent soundness review); any other `unsafe` needs separate approval. F7 and F9 are resolved or assessed. The adapter policy is not widened.
+
+### Containment proposal {#ag-012-containment-proposal}
+
+[ADR 0102](../adr/0102-agent-process-containment.md) (proposed). In short:
+
+| Gap | Proposed closure | Residual |
+|---|---|---|
+| Linux crash orphans | Supervisor process per agent-held tree; socket end-of-file plus its own parent-death signal | Supervisor and Sorite dying together |
+| Linux escaped descendants | Supervisor is a child subreaper; kills group, then every child it has | None known while the supervisor lives |
+| macOS crash orphans | Supervisor; socket end-of-file | As Linux |
+| macOS escaped descendants | Descendant walk (E-06, read-only) while the tree lives; start-time check before each signal | Microseconds between check and signal |
+| Windows start window | E-02 as approved in principle, for every supervised spawn | Suspended stray if Sorite dies during creation (executes nothing) |
+| CPU, memory, processes | Charter limits (provisional: 4 GiB, 64 processes, 2 cores, 30 min CPU), each shown as enforced by the system, enforced by Sorite or unavailable | Windows kernel memory and process limits unavailable without an upstream safe API or a separate exception; CPU rate unavailable on macOS and on Linux without cgroups |
+| Takeover | `Transfer` acknowledged before control passes; limits lifted; released, not killed, if Sorite dies | None known |
+| PID reuse, late operations | Signals only to unreaped own children (Linux), start-time checks (macOS), handles (Windows); generation on every supervisor command | macOS window above |
+
+No new `unsafe` and no new dependency are proposed. Nothing is started while AI is off or no agent tree exists.
+
+### F7 and F9 {#ag-012-f7-f9}
+
+| Finding | Assessment | Proposed fix (with the implementation) |
+|---|---|---|
+| F7: route endpoint not checked per call | Real but not reachable today: requests carry an empty endpoint and an endpoint change already ends the session through `agent_route_changed`. A missed hook would leave the check copying the charter's own value. | Requests carry the resolved endpoint; `evaluate` compares provider, model and endpoint on every call and ends the session on a mismatch. |
+| F9: run record keeps the agent holder after takeover | Person actions only (Run view stop, `rerun_last`), so not an agent path, but the person's transferred session can be stopped by acting on "the agent's run". | Takeover moves the run record to the person in the same step and generation; `rerun_last` stops only runs of the same holder. |
+
+**Status: proposal awaiting owner review. No containment code has been written.**
+

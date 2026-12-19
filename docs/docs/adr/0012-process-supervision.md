@@ -35,3 +35,7 @@ Language servers were started with `std::process::Command` and stopped with `Chi
 ## Amendment (hardening 007): terminal sessions
 
 Terminals are spawned by `portable-pty` in a new session rather than by the supervisor, because the pseudo-terminal needs `setsid` and a controlling terminal. They are owned by `ide_process::session::SessionTree` under the same rule (signal only while the leader is unreaped): the shell's group is killed on close, and once the shell has exited the rest of the session is removed before it is reaped (all of it on Linux through `/proc` and pidfds; the leader's group elsewhere), on Windows through a kill-on-close job. Tests: `crates/ide-terminal/tests/pty.rs`. A Windows suspended start was investigated and not adopted: it needs `unsafe` Win32 calls (now register entry E-02, approved in principle, UP-004; the gap stays open until it ships).
+
+## Proposed amendment (2026-12-19)
+
+[ADR 0102](./0102-agent-process-containment.md) proposes that agent-held trees run under a supervisor process per tree on Linux and macOS (crash cleanup, escaped descendants) and that every supervised spawn on Windows uses the E-02 suspended start. Proposed, for owner review; nothing changes until it is accepted.

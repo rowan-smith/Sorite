@@ -67,3 +67,7 @@ The owner accepted this ADR as proposed on 2026-12-18 at the AG-006 checkpoint, 
 - The guarantees with AI turned off (no resources used, no functionality reachable) stay intact.
 
 Evidence: [AG-006](../roadmap/agentic-operation-validation.md#ag-006).
+
+## Proposed amendment: containment before normal sessions (2026-12-19)
+
+At AG-012 the owner chose to accept agentic debugging only after the process containment gaps are closed. [ADR 0102](./0102-agent-process-containment.md) proposes how; until it is accepted, implemented, tested adversarially and accepted again at AG-012, agent debugger access stays test-build only and Stage C does not start.

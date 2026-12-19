@@ -63,3 +63,9 @@ Plan: /docs/docs/roadmap/agentic-operation.md. Specification: /docs/docs/archite
 ## Completion
 
 Run the checks the CI strategy selects for the changed crates, record commands, outcomes and limitations in the ledger section for this package, update canonical documentation, and delete this file in the same commit (`agentic(AG-012): ...`).
+
+
+## Owner answer 2026-12-19: accept after closing containment gaps
+
+Keep this file open. Order: (1) containment proposal, ADR 0102 (proposed), reviewed by the owner before any implementation; (2) implement as approved: supervisors (Linux, macOS), E-02 (Windows, under ADR 0064 with an independent soundness review), limits, cleanup paths, takeover transfer, F7 and F9 fixes; (3) adversarial process-lifecycle tests and extended CI on three systems; (4) stop for the final AG-012 acceptance; only then remove the test-only switch (same commit) and ask about Stage C. No widening of the adapter inspection policy. Ledger: /docs/docs/roadmap/agentic-operation-validation.md#ag-012.
+
