@@ -69,3 +69,14 @@ Run the checks the CI strategy selects for the changed crates, record commands, 
 
 Keep this file open. Order: (1) containment proposal, ADR 0102 (proposed), reviewed by the owner before any implementation; (2) implement as approved: supervisors (Linux, macOS), E-02 (Windows, under ADR 0064 with an independent soundness review), limits, cleanup paths, takeover transfer, F7 and F9 fixes; (3) adversarial process-lifecycle tests and extended CI on three systems; (4) stop for the final AG-012 acceptance; only then remove the test-only switch (same commit) and ask about Stage C. No widening of the adapter inspection policy. Ledger: /docs/docs/roadmap/agentic-operation-validation.md#ag-012.
 
+## Owner review of ADR 0102 revision 1 (2026-12-19)
+
+Direction approved, including E-02 for every supervised Windows spawn (under ADR 0064 and UP-004, independent soundness review and final owner approval). Requirements added for the implementation, all reflected in ADR 0102 revision 2, which is reviewed again before any code:
+
+- Linux: parent-death signal caught and run through cleanup; control socket and received descriptors close-on-exec and never inherited (tested via /proc fd lists); iterative subreaper cleanup with a bound; bounded health detection (exit, 2 s acknowledgement), recovery and residual records; kernel-backed cleanup through verified cgroups independent of the supervisor.
+- macOS: no claim of complete containment; missed-descendant and check-to-signal races documented; normal-session agentic debugging stays unavailable on macOS until separately accepted.
+- Windows: agent launches fail closed without E-02 and never fall back to spawn-then-assign; suspended-creation window and portable-pty residuals recorded.
+- Limits: provisional 4 GiB, 64 processes, 2 cores, 30 min CPU; machine-aware effective budgets, settings, aggregate across agent sessions; kernel-enforced, monitored or unavailable; affinity is not a quota; exited descendants' CPU counted; cgroup placement and limits read back; never called a sandbox.
+- Takeover: liftable versus remaining limits reported; one transfer protocol across debugger, supervisor and run records; crash or delay injected at every boundary.
+- F7 and F9 fixes; lazy supervisors, safe Rust, bounded protocol, direct adapter transport, AI-off guarantees, advisory budgets; no new unsafe exception.
+

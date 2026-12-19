@@ -899,20 +899,19 @@ A separate read-only review of `f1574a31` (access rule, DAP allow-list, adapter 
 
 ### Containment proposal {#ag-012-containment-proposal}
 
-[ADR 0102](../adr/0102-agent-process-containment.md) (proposed). In short:
+[ADR 0102](../adr/0102-agent-process-containment.md), proposed. Revision 1 (`57f67445`) was approved in direction by the owner on 2026-12-19, including E-02 for every supervised Windows spawn, with design amendments; **revision 2 applies them and awaits review before implementation.**
 
-| Gap | Proposed closure | Residual |
+| Gap | Revision 2 | Residual (stated) |
 |---|---|---|
-| Linux crash orphans | Supervisor process per agent-held tree; socket end-of-file plus its own parent-death signal | Supervisor and Sorite dying together |
-| Linux escaped descendants | Supervisor is a child subreaper; kills group, then every child it has | None known while the supervisor lives |
-| macOS crash orphans | Supervisor; socket end-of-file | As Linux |
-| macOS escaped descendants | Descendant walk (E-06, read-only) while the tree lives; start-time check before each signal | Microseconds between check and signal |
-| Windows start window | E-02 as approved in principle, for every supervised spawn | Suspended stray if Sorite dies during creation (executes nothing) |
-| CPU, memory, processes | Charter limits (provisional: 4 GiB, 64 processes, 2 cores, 30 min CPU), each shown as enforced by the system, enforced by Sorite or unavailable | Windows kernel memory and process limits unavailable without an upstream safe API or a separate exception; CPU rate unavailable on macOS and on Linux without cgroups |
-| Takeover | `Transfer` acknowledged before control passes; limits lifted; released, not killed, if Sorite dies | None known |
-| PID reuse, late operations | Signals only to unreaped own children (Linux), start-time checks (macOS), handles (Windows); generation on every supervisor command | macOS window above |
+| Linux crash orphans | Supervisor per agent tree; socket end-of-file; own parent-death signal caught and run through cleanup; no descriptor leaks | Supervisor and Sorite dying together without a verified cgroup |
+| Linux escaped descendants | Subreaper; iterative cleanup (group, then every child, until none or 50 rounds / 5 s); `cgroup.kill` with a verified cgroup, usable without the supervisor | Fork storm past the bound without a cgroup (reported) |
+| macOS | Crash cleanup of the group; escaped descendants best effort (500 ms walk) | Missed descendants between walks; check-to-signal window. **No complete containment; no normal-session agentic debugging on macOS until separately accepted** |
+| Windows | E-02 for every supervised spawn; agent launches fail closed, never downgraded | Suspended stray if Sorite dies during creation; `portable-pty` terminals; break-away granted by another job |
+| Supervisor failure | Detected by exit or a 2 s acknowledgement deadline; session ends; residual records shown in the Agents view; new agent debugging refused until resolved | Unsignalable leftovers without a cgroup |
+| Limits | 4 GiB, 64 processes, 2 cores, 30 min CPU (provisional), machine-aware, configurable, aggregate; each shown as kernel-enforced (read back), monitored or unavailable; affinity reported as placement, not quota; exited descendants' CPU counted | Windows kernel memory, process and CPU-rate limits unavailable; CPU rate unavailable on macOS and on Linux without cgroups; some exited-process CPU lost on macOS |
+| Takeover | One protocol: generation, reconcile, `Transfer`, acknowledgement, one step for debug session, run record and cleanup ownership; liftable limits lifted and remaining ones reported; failure tested at every boundary | Soft rlimits on processes created during the transfer; Windows affinity to be verified |
 
-No new `unsafe` and no new dependency are proposed. Nothing is started while AI is off or no agent tree exists.
+Not a sandbox. One new dependency (`signal-hook`, safe API); no new `unsafe` exception.
 
 ### F7 and F9 {#ag-012-f7-f9}
 

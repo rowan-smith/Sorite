@@ -4,27 +4,32 @@ title: "ADR 0102: Agent process containment"
 
 # ADR 0102: Agent process containment
 
-- Status: **Proposed** (AG-012 follow-up, 2026-12-19). For owner review before any implementation. Amends [ADR 0012](./0012-process-supervision.md) and [ADR 0077](./0077-controlled-agentic-debugging.md); uses register entry E-02 of [ADR 0064](./0064-unsafe-rust-exception-policy.md) as already approved in principle and asks for **no new `unsafe`**.
-- Owner brief: AG-012 answer of 2026-12-19, "Accept after closing containment gaps" ([ledger](../roadmap/agentic-operation-validation.md#ag-012-containment-proposal)).
+- Status: **Proposed, revision 2** (2026-12-19). Revision 1 was reviewed by the owner on 2026-12-19: direction approved, including E-02 for every supervised Windows spawn, subject to the design amendments this revision applies ([owner review](#owner-review-2026-12-19)). For owner review again before any implementation.
+- Amends [ADR 0012](./0012-process-supervision.md) and [ADR 0077](./0077-controlled-agentic-debugging.md). Uses register entry E-02 of [ADR 0064](./0064-unsafe-rust-exception-policy.md) within its approved scope and asks for **no new `unsafe` exception**.
+- Ledger: [AG-012](../roadmap/agentic-operation-validation.md#ag-012).
+
+:::warning[Not a sandbox]
+
+Everything here is about **lifetime and resource use**: agent-owned processes end when they should and cannot use unbounded memory, processes or CPU where the platform can enforce it. It does not isolate what those processes can read, write or reach. Process supervision and resource limits are never described as a security sandbox.
+
+:::
 
 ## Context
 
-AG-011 left three containment gaps for agent-owned processes (debug adapters and the programs they launch; agent tasks and tests stay out until AG-013):
+AG-011 left these gaps for agent-owned processes (debug adapters and the programs they launch; agent tasks and tests stay out until AG-013):
 
 | Gap | Today |
 |---|---|
 | Linux and macOS: Sorite crashes or is killed | The agent's process group is tied to nothing: an adapter and its debuggee keep running |
 | Linux and macOS: a descendant leaves the process group (`setsid`, double fork) | Not tracked; survives every cleanup |
 | Windows: a child starts a grandchild before job assignment | The grandchild escapes the kill-on-close job (E-02 not implemented) |
-| All platforms: CPU, memory, process count | No limit; the charter's budgets bound what the agent asks, not what the program uses |
-
-The owner asked for a proposal covering crash and lifecycle cleanup on each platform, E-02, enforced versus advisory limits, every cleanup trigger, preservation of person-owned resources, PID reuse and late-operation races, and bounded overhead with nothing running while AI is off.
+| All platforms: CPU, memory, process count | No limit |
 
 ## Decision (proposed)
 
-### 1. One supervisor process per agent-held tree (Linux, macOS)
+### 1. A supervisor process per agent-held tree (Linux, macOS)
 
-An agent-held tree is no longer a direct child of Sorite. Sorite starts a small **supervisor process**, and the supervisor starts the adapter. The supervisor is Sorite's own executable started again with a hidden first argument (`sorite --process-supervisor`), handled before any window, allocator tuning or session code runs, so no new binary is packaged.
+Sorite does not start an agent-held adapter itself. It starts a small **supervisor process**, and the supervisor starts the adapter. The supervisor is Sorite's own executable started again with a hidden first argument (`sorite --process-supervisor`), handled before any window, allocator or session code runs; no new binary is packaged.
 
 ```mermaid
 flowchart LR
@@ -33,83 +38,152 @@ flowchart LR
   A --> D[Debuggee]
   A -. setsid / double fork .-> E[Escaped descendant]
   E -. reparented on Linux .-> V
-  S -- adapter stdio, passed over the socket --> A
+  S -- adapter stdio, passed once over the socket --> A
 ```
 
-- **Why a process.** Only a process that outlives Sorite can clean up after Sorite dies. A parent-death signal set in each child would need `pre_exec` (`unsafe`, like the unapproved E-04), covers only the direct child, and fires when the spawning *thread* exits.
-- **Why one per tree.** Everything the supervisor inherits belongs to that tree, so cleanup never has to guess which tree an orphan came from, and a tree the person takes over can be released on its own. The number of supervisors is bounded by the existing global limit (one live agent-owned debug session, D9) and, from AG-013, by the agent concurrency limits.
-- **Channel.** Sorite creates a Unix socket pair; one end is the supervisor's stdin. The supervisor spawns the adapter with pipes and sends the Sorite-side pipe ends back over the socket (`SCM_RIGHTS` through `rustix`, safe), so DAP traffic goes straight between Sorite and the adapter with no copying through the supervisor. Messages are length-prefixed, bounded (64 KiB), versioned, and every command carries the tree id and Sorite's generation for it.
-- **Everything safe Rust.** `rustix` offers `set_child_subreaper`, `set_parent_process_death_signal` (for the calling process), `getppid`, `waitid`, `kill_process_group` and `sendmsg`/`recvmsg` with ancillary file descriptors as safe functions; `std` covers spawning. No `unsafe` and no new dependency (rustix is already used by `ide-process`).
+- **Why a process.** Only a process that outlives Sorite can clean up after Sorite dies. A parent-death signal set in each child would need `pre_exec` (`unsafe`), covers only the direct child and follows the spawning thread.
+- **Why one per tree.** Everything the supervisor inherits belongs to one tree, so an orphan is never attributed to the wrong tree, and a tree the person takes over is released on its own. The count is bounded by the global limit of one live agent-owned debug session (D9) and, from AG-013, the agent concurrency limits.
+- **Lazy.** Started with the first agent-held tree and gone with it; nothing at start-up and nothing at all while AI is off.
+- **Direct transport.** The supervisor spawns the adapter with pipes and passes Sorite's ends once over the control socket (`SCM_RIGHTS`); DAP traffic then flows between Sorite and the adapter without the supervisor.
+- **Bounded protocol.** Length-prefixed, versioned messages of at most 64 KiB; at most 16 commands outstanding; every command carries the tree id and Sorite's generation for it, and the supervisor refuses older generations.
+- **Safe Rust.** `std` spawns; `rustix` (already used) gives `set_child_subreaper`, `set_parent_process_death_signal`, `getppid`, `waitid`, `waitpid`, `kill_process`, `kill_process_group`, `fcntl_dupfd_cloexec`, `dup2_stdin`, `sendmsg`/`recvmsg` with ancillary descriptors and `prlimit`, all safe functions. One new dependency: `signal-hook` (its safe self-pipe API; its registry crate, `signal-hook-registry`, is already in the lockfile), for handling signals in the cleanup loop (section 2). No new `unsafe` in Sorite.
 
 ### 2. Linux
 
-| Concern | Mechanism |
-|---|---|
-| Sorite dies (crash, `SIGKILL`, OOM kill) | Primary: the control socket reads end-of-file. Secondary: the supervisor sets its own parent-death signal (`SIGTERM`) at start, then checks `getppid()` against the expected parent and exits if they differ (closes the race where Sorite died before the call). The supervisor is spawned from a long-lived Sorite thread, because the signal follows the spawning thread. |
-| Descendants | The supervisor is a **child subreaper**, so a descendant that leaves the group by `setsid` or double fork is reparented to it instead of to init. On cleanup it kills the tree's process group, then every remaining child it has (direct or reparented), then reaps. |
-| PID reuse | Everything the supervisor signals is its own child (direct or reparented) and not yet reaped, so its pid cannot be reused; the root is held as an unreaped zombie (`waitid(WNOWAIT)`) exactly as `ide-process` does today. Nothing is signalled by a pid read from elsewhere. |
-| Supervisor fails | Sorite sees the socket close or the supervisor exit. It ends the agent session (`EndReason::Containment`), refuses new agent debugging until a supervisor starts cleanly, and reports **containment degraded**. The adapter and debuggee were reparented to init and cannot be signalled safely by Sorite (not its children); Sorite records their pids and start times in the audit for the person. Residual risk, stated. |
-| Both die at once | (Machine reset, a kill of Sorite's whole process group by the person.) Not covered; stated. |
+**Descriptors never leak.** The supervisor's stdin is its end of the socket pair. Before anything else it moves the socket to a new close-on-exec descriptor (`fcntl_dupfd_cloexec`) and puts `/dev/null` on stdin, stdout and stderr (`dup2_stdin` and friends), so no process it starts can inherit the socket. Descriptors it receives are received with `MSG_CMSG_CLOEXEC`; the adapter-side pipe ends it creates are closed in the supervisor as soon as they are sent. In Sorite, `std` creates the socket pair close-on-exec, so no other child of Sorite (a language server, a task) holds Sorite's end and delays end-of-file. A test reads `/proc/<pid>/fd` of every descendant of a forking adapter and of Sorite's other children and fails if the socket's inode appears.
 
-### 3. macOS
+**Sorite dies.** Primary: the control socket reads end-of-file. Secondary: the supervisor sets its own parent-death signal to `SIGTERM` at start, then compares `getppid()` with the parent Sorite named in its first message and runs cleanup if they differ (Sorite died before the call). Sorite spawns supervisors from one long-lived thread, because the signal follows the spawning thread. `SIGTERM`, `SIGINT` and `SIGHUP` are **caught** through `signal-hook`'s self-pipe, never left to their default action: the handler only writes a byte; the main loop, which already waits on the socket and the pipe with `poll`, runs the cleanup path and exits. `SIGKILL` of the supervisor cannot be caught and is covered under *supervisor failure*.
 
-| Concern | Mechanism |
-|---|---|
-| Sorite dies | The control socket reads end-of-file (no parent-death signal on macOS). |
-| Descendants | No subreaper exists. The supervisor walks its descendants with `proc_listchildpids` (already approved read-only under E-06) every 500 ms **while the tree is alive**, remembering each pid with its start time. On cleanup it kills the process group, then each remembered descendant after re-checking the start time. |
-| PID reuse | Children of the supervisor are safe as on Linux. Remembered grandchildren are re-identified by start time immediately before the signal; a window of microseconds between the check and the signal remains (macOS has no pidfd). Stated. |
-| Supervisor fails | As on Linux. |
+**Cleanup is iterative.** The supervisor is a child subreaper, so descendants that leave the group by `setsid` or double fork are reparented to it when their parent dies.
 
-### 4. Windows: E-02 and the job object
+1. `SIGTERM` to the tree's process group (when the cleanup is graceful), wait the grace, then `SIGKILL` to the group.
+2. Repeat until it has no children or a bound is reached (50 rounds or 5 s): list its children (every `/proc/<pid>/status` whose `PPid` is the supervisor), `SIGKILL` each, reap whatever has exited with `waitpid(WNOHANG)`. Killing a child reparents that child's children to the supervisor, so the next round finds them; children that appear during a round are found in the next.
+3. Every signalled process is the supervisor's own child and not yet reaped, so its pid cannot have been reused. Nothing is signalled by a pid read from anywhere else.
+4. If the bound is reached (a fork storm faster than the loop), the remaining pids, with start times, are reported as residual (below). With a verified cgroup (section 5) the supervisor writes `1` to `cgroup.kill` first, which the kernel applies to every member including new forks, so the loop only reaps.
 
-No supervisor process: a kill-on-close job is kernel supervision, closed when Sorite exits for any reason (crash and forced termination included), which AG-011 already verified on CI.
+**Kernel-backed cleanup independent of the supervisor.** When the tree runs in a verified cgroup (section 5), the cgroup outlives both processes: Sorite (on supervisor failure) or the next Sorite (after both died) writes `cgroup.kill` in that scope and confirms `cgroup.procs` is empty. Without a verified cgroup no such path exists, and that is reported.
 
-- **E-02 as approved in principle**, unchanged scope: spawn with `CREATE_SUSPENDED` added to the caller's flags (`CREATE_NO_WINDOW` preserved), assign to the job, find the single thread with `CreateToolhelp32Snapshot`/`Thread32First`/`Thread32Next`, check it belongs to the child's pid and is the only one, `OpenThread(THREAD_SUSPEND_RESUME)`, `ResumeThread` and require that it returns 1 (suspended exactly once), `CloseHandle`. Only the register's listed operations, in `ide-sys`, behind `spawn_in_job(&mut Command) -> io::Result<(Child, Job)>`.
-- **Failure cleanup:** any failure before resume kills the suspended child (`Child::kill`), which never ran an instruction of its own, and returns the error; the old spawn-then-assign path stays compiled and tested as the fallback the register names, used only when E-02 is not built (it is never a silent downgrade at run time: a failed suspended start is an error).
-- **Nested jobs:** Sorite may already run inside a job (Windows Terminal, CI runners). Windows 8 and later nest jobs; the test suite runs inside the GitHub runner's job, and a test creates an outer job explicitly. The job never sets `JOB_OBJECT_LIMIT_BREAKAWAY_OK` or `SILENT_BREAKAWAY_OK`.
-- **Sorite dies during creation:** between `CreateProcess` and job assignment the child is suspended and executes nothing; if Sorite dies in that window the suspended process stays until logoff. A test covers the window; the residual is documented (std's stable API cannot set `PROC_THREAD_ATTRIBUTE_JOB_LIST`, which would close it; adopted when that stabilises).
-- **Scope:** E-02 applies to every process `ide-process` spawns, as the register entry intends (npm shims for language servers hit the same window), not only agent trees. Terminals (`portable-pty`) keep the gap as the register already records.
-- E-02 becomes **Approved** only after implementation, the UP-004 validation list and an independent soundness review (ADR 0064). Nothing here widens its operations.
+**Health, failure and residual resources.**
 
-### 5. Limits: enforced, monitored, unavailable
+| Event | Detection | Bound | Response |
+|---|---|---|---|
+| Supervisor exits or crashes | Sorite is its parent: the monitor thread's `waitid` returns; the socket reads end-of-file | Immediate | End the agent session (`EndReason::Containment`); kernel cleanup if a verified cgroup exists; otherwise residual report |
+| Supervisor hangs | Every command needs an acknowledgement within 2 s; no heartbeat polling | 2 s per command | Sorite kills the supervisor (its own unreaped child), then as above |
+| Cleanup bound reached | Supervisor reports it | 5 s | Residual report |
 
-Each agent-held tree gets limits from the charter (new budgets with provisional defaults, like D9): **memory 4 GiB, 64 processes, CPU 2 cores and 30 minutes of CPU time per session.** Every limit is reported in the session view as *enforced by the system*, *enforced by Sorite* (monitored, then the tree is stopped on breach) or *unavailable*, per platform and per machine.
+A **residual record** is written to the cache folder when a tree starts (supervisor pid and start time, root pid and start time, cgroup path if verified) and removed when cleanup confirms the tree is gone. Records that remain (after a failure, or found when AI is next turned on or the next agent tree starts; never at application start while AI is off) are shown in the Agents view as *processes that may still be running*, with pids and start times. Records with a verified cgroup are cleaned through `cgroup.kill` and then cleared. New agent debugging is refused while an unconfirmed record exists, until it is confirmed gone or the person dismisses it.
+
+### 3. macOS (no complete containment)
+
+| Concern | Mechanism | Guarantee |
+|---|---|---|
+| Sorite dies | The control socket reads end-of-file; caught signals and the descriptor rules as on Linux | Cleanup runs while the supervisor lives |
+| Descendants in the group | Process group signals | Complete for processes still in the group |
+| Descendants that leave the group | Walked with `proc_listchildpids` (approved read-only under E-06) every 500 ms while the tree lives, remembering each pid with its start time; on cleanup each remembered process is re-checked by start time and signalled | **Not complete** |
+| Supervisor fails | As on Linux, without any kernel-backed path | Residual report only |
+
+Stated races, not closed:
+
+- **Missed descendants.** A process that forks, leaves the group and has its parent exit between two walks is reparented to `launchd` and is never seen. macOS has no subreaper.
+- **Check-to-signal.** Between the start-time check and the signal, a remembered process can exit and its pid be reused; the window is microseconds, and macOS has no pidfd to close it.
+
+So macOS provides **crash cleanup of the group and best-effort cleanup of escaped descendants**, never complete process-tree containment. **Agentic debugging in normal sessions stays unavailable on macOS** until its adapter policy and its containment are accepted separately by the owner; tests continue to run there.
+
+### 4. Windows: E-02 for every supervised spawn
+
+No supervisor process: a kill-on-close job is kernel supervision and closes when Sorite exits for any reason (crash and forced termination included).
+
+- **Scope (approved for implementation 2026-12-19):** every process `ide-process` spawns uses the E-02 suspended start: `CREATE_SUSPENDED` added to the caller's flags (`CREATE_NO_WINDOW` preserved), assignment to the job, the single thread found with `CreateToolhelp32Snapshot`/`Thread32First`/`Thread32Next` and checked to belong to the child's pid and be its only thread, `OpenThread(THREAD_SUSPEND_RESUME)`, `ResumeThread` required to return 1, `CloseHandle`. Only these register operations, in `ide-sys`, behind `spawn_in_job(&mut Command) -> io::Result<(Child, Job)>`.
+- **Failure cleanup:** any failure before resume kills the suspended child, which has executed nothing of its own, and returns the error.
+- **Agent launches fail closed.** An agent-held launch requires the E-02 path: if it is not built in, or fails at run time, the launch is refused with the reason, and **never falls back to spawn-then-assign**. Person launches use the E-02 path when it is built in; the register's compiled spawn-then-assign fallback remains for builds without it, and is never chosen at run time after an E-02 failure.
+- **Approval stays with ADR 0064:** E-02 becomes *Approved* only after implementation, the UP-004 validation list (thread identity, flag preservation, suspension counts, nested jobs, failure cleanup, parent dying during creation), an independent soundness review and the owner's final approval. Until then it is not enabled in product builds, so product builds refuse agent launches on Windows (agent debugging is test-build only anyway).
+- **Nested jobs:** jobs nest on Windows 8 and later; tests run inside the GitHub runner's job and inside an explicit outer job. The job never sets `JOB_OBJECT_LIMIT_BREAKAWAY_OK` or `SILENT_BREAKAWAY_OK`.
+- **Residuals recorded:** (1) if Sorite dies between process creation and job assignment, the suspended child stays until logoff; it executes nothing, and a test covers the window (stable `std` cannot set `PROC_THREAD_ATTRIBUTE_JOB_LIST`, which would close it). (2) Terminals spawned by `portable-pty` keep the start window, as the register records. (3) A descendant that another job lets break away is outside the job.
+
+### 5. Limits
+
+**Budgets.** Provisional defaults: **4 GiB memory, 64 processes, 2 CPU cores, 30 minutes of CPU time**. The **effective** budget is the smaller of the configured value and a machine share: memory at most a quarter of physical memory, cores at most half the logical processors (at least one). The person may set them in settings (`[ai.agent.limits]`: `memory_mib`, `processes`, `cpu_cores`, `cpu_minutes`), clamped to hard maxima (memory: half of physical memory; processes: 512; cores: all; CPU time: 8 hours); a setting can tighten or loosen, never remove a limit. **Budgets are aggregate across every concurrent agent session**: one pool for all agent-held trees, not a pool each.
+
+**Every limit is shown with its tier, per platform and per machine:**
+
+- *Kernel-enforced*: the operating system refuses or stops the excess; verified by reading the effective value back.
+- *Monitored*: Sorite measures and stops the trees when the pool is exceeded, at most one sample (1 s) late.
+- *Unavailable*: shown as such, never implied.
 
 | Limit | Linux | macOS | Windows |
 |---|---|---|---|
-| Memory | System: cgroup v2 `memory.max` when a delegated user cgroup exists (the supervisor is started inside a transient scope with `systemd-run --user --scope -p MemoryMax=… -p TasksMax=… -p CPUQuota=…`, a plain process start). Otherwise Sorite: the supervisor sums the tree's resident memory from `/proc` every second and stops the tree on breach. | Sorite: E-06 accounting every second, stop on breach. | Sorite: job accounting (`query_process_id_list`, per-process memory counters) every second, stop on breach. A kernel job memory limit needs `JOB_OBJECT_LIMIT_JOB_MEMORY`, which the safe `win32job` crate does not expose: **unavailable** unless that safe API is added upstream (preferred) or a new exception is approved separately. |
-| Processes | System: cgroup `pids.max` (same scope). Otherwise Sorite: count of the supervisor's descendants. | Sorite: descendant count from the walk above. | Sorite: job process list count. Kernel `ACTIVE_PROCESS` limit: as memory (upstream or separate approval). |
-| CPU rate | System: cgroup `cpu.max`. Otherwise **unavailable** (only reported). | **Unavailable** (reported). Below-normal priority is applied (`setpriority`, safe). | System: job affinity to two cores and below-normal priority class (`win32job`, safe). |
-| CPU time | System per process: `RLIMIT_CPU` set by the supervisor on itself before spawning (inherited). Sorite: tree total from `/proc`. | Same as Linux, with E-06 for the total. | Sorite: job accounting total CPU time. |
-| Core dumps | `RLIMIT_CORE` 0 (system). | `RLIMIT_CORE` 0 (system). | Not applicable. |
+| Memory | Kernel: cgroup v2 `memory.max` on the tree's scope, when verified (below); else monitored (resident memory from `/proc`) | Monitored (E-06) | Monitored (job memory counters). Kernel job memory limit: **unavailable** (the safe `win32job` API does not expose it; upstream preferred, or a separate exception) |
+| Processes | Kernel: `pids.max`, when verified; else monitored (descendant count) | Monitored (descendant count; misses escaped descendants, section 3) | Monitored (job process list). Kernel active-process limit: **unavailable** (as memory) |
+| CPU rate (cores) | Kernel: `cpu.max` quota, when verified; else **unavailable** | **Unavailable** | **Unavailable** as a quota. Job affinity to the effective number of cores is applied and reported as *CPU placement*, which restricts which processors run the tree, not how much time it gets |
+| CPU time, aggregate | Kernel accounting, monitored total: `cpu.stat` `usage_usec` (includes exited processes), when verified; else `/proc` live times plus the supervisor's `cutime`/`cstime` from `/proc/self/stat` (descendants it reaped, with what they reaped); a process reaped by an ancestor that is itself never reaped is lost (stated) | Monitored: live times (E-06) plus each process's last sample before it exited; up to 1 s per exited process and escaped descendants are lost (stated) | Monitored: job accounting `TotalUserTime` and `TotalKernelTime`, which include every process that ever ran in the job |
+| Core dumps | `RLIMIT_CORE` soft 0 | `RLIMIT_CORE` soft 0 | Not applicable |
 
-Monitoring runs on the supervisor (Linux, macOS) or on one Sorite worker thread for all agent jobs (Windows), at one sample a second, **only while an agent-held tree is alive**; a breach stops the tree through the normal cleanup path and ends the session with `EndReason::Limit(kind)`.
+**Aggregate and per tree.** The pool is enforced in two layers. Sorite monitors the aggregate over all agent trees on every platform. On Linux each tree's supervisor also runs in its own transient scope whose kernel limits equal the pool's remaining share when the tree starts; with the global limit of one live agent-owned debug session (D9) the per-tree cap and the pool coincide today. A per-tree scope (not one shared slice limit) is what lets a transferred tree have its limits lifted (section 7) without lifting them for other agent trees.
 
-### 6. Every end runs one cleanup path
+**Verified cgroups only.** The scope is created with `systemd-run --user --scope --slice=sorite-agents.slice -p MemoryMax=… -p TasksMax=… -p CPUQuota=… -- sorite --process-supervisor` (a plain process start). Success of that command is not trusted: the supervisor reads `/proc/self/cgroup`, checks it is in the expected scope, checks the scope's `cgroup.controllers` lists `memory`, `pids` and `cpu`, and reads back its `memory.max`, `pids.max` and `cpu.max`. Only values read back as requested are reported as kernel-enforced; anything else falls back to monitored or unavailable, and the reason is shown.
+
+No priority or `nice` change is applied on Linux or macOS: raising priority again needs privileges, so it could not be lifted at takeover.
+
+### 6. One cleanup path
 
 | Trigger | What happens |
 |---|---|
-| Completion, cancellation, expiry, permission revocation, AI turned off | Existing `agent_cleanup` (AG-011) first ends DAP politely, then sends `Terminate(tree, generation, grace)`; the supervisor sends `SIGTERM` to the group, waits the grace, then `SIGKILL` to the group and every remaining child (Linux, macOS); Windows closes the job. |
-| Adapter crash | The supervisor sees its root exit, kills what is left of the tree, reports, and exits; Sorite's existing adapter-crash path ends the session. |
-| Sorite crash or forced termination | Section 2 and 3 (end-of-file, parent-death signal) or the job closing (Windows). |
-| Supervisor crash | Section 2 (containment degraded). |
-| Limit breach | Section 5. |
+| Completion, cancellation, expiry, permission revocation, AI turned off | `agent_cleanup` (AG-011) ends DAP politely, then `Terminate(tree, generation, grace)`: section 2 cleanup (Linux, macOS) or job close (Windows) |
+| Adapter crash | The supervisor sees its root exit, runs cleanup, reports, exits; the existing adapter-crash path ends the session |
+| Sorite crash or forced termination | End-of-file or caught parent-death signal (Linux), end-of-file (macOS), job close (Windows) |
+| Supervisor failure or hang | Section 2 health table |
+| Limit exceeded | Monitored: Sorite stops the trees through this path and ends the sessions with `EndReason::Limit(kind)`. Kernel: the kernel acts (for example the OOM killer inside the cgroup); the supervisor reports it |
 
-### 7. Person-owned resources and takeover
+### 7. Takeover
 
-- Person-held processes never run under an agent supervisor and are never signalled by one: cleanup addresses only trees the supervisor started, by holder, never by pid or name (ADR 0076, unchanged).
-- **Takeover** keeps the existing order (generation bump, reconcile the debugger's actual state) and adds one step before the person is given control: `Transfer(tree, new generation)` to the supervisor, acknowledged. From then on the supervisor treats the tree as the person's: limits are lifted (cgroup scope limits set to `max`; Windows job limits cleared with `set_extended_limit_info`, kill-on-close kept), no agent cleanup touches it, and if Sorite dies the supervisor **releases** the tree instead of killing it, so a transferred session behaves exactly like any other person-owned session on that platform. The supervisor then lives only as long as that tree (one small process). Breakpoints and session state move as today (AG-007, AG-010).
-- Any command whose generation is older than the supervisor's current one is refused and logged (late operations after takeover, expiry or revocation cannot touch the tree).
+**What can be lifted after start, and what remains:**
+
+| Limit | Liftable? | How, and what may remain |
+|---|---|---|
+| cgroup memory, processes, CPU quota | Yes | `systemctl --user set-property <scope> MemoryMax=infinity TasksMax=infinity CPUQuota=` (runtime only), then read back; reported if the read-back differs |
+| Monitored limits | Yes | Monitoring stops for the tree |
+| `RLIMIT_CORE`, soft only | Yes, mostly | Only soft values are lowered (hard limits untouched), so the supervisor can raise them again with `prlimit` on each live process of the tree, repeated until no new process appears; a process created during the transfer may keep the lowered soft limit and is reported |
+| Windows job affinity | To verify | Cleared with `set_extended_limit_info` (kill-on-close kept); whether running processes return to all processors is verified in implementation, and reported as remaining if they do not |
+| Kill-on-close (Windows) | No | Kept; it matches person-owned processes, which are in kill-on-close jobs too |
+
+The takeover result lists every limit that remains on the transferred session.
+
+**One transfer protocol across debugger, supervisor and run records:**
+
+```mermaid
+sequenceDiagram
+  participant P as Person
+  participant C as Sorite core
+  participant V as Supervisor (Linux, macOS)
+  P->>C: Take over
+  C->>C: 1. generation G to G+1: agent operations of G refused
+  C->>C: 2. reconcile debugger state (AG-007, AG-010)
+  C->>V: 3. Transfer(tree, G+1)
+  V->>V: lift limits, mark released-on-exit
+  V-->>C: 4. Ack(G+1, remaining limits)
+  C->>C: 5. one owner-thread step: debug session holder, run record holder (F9), cleanup ownership = person
+  C-->>P: 6. control, with remaining limits
+```
+
+| Failure at | Result |
+|---|---|
+| Sorite dies before 3 | Supervisor still agent mode: kills the tree. The person never had control |
+| Sorite dies after 3, before 5 | Supervisor released the tree if it acted on 3, otherwise kills it. Either way the person never had control; recorded in the residual record |
+| Supervisor dies or no acknowledgement within 2 s | Takeover fails with the reason; the session ends as containment failure; residual handling as section 2 |
+| Cleanup racing takeover | Cleanup carries generation G and is refused after step 1; step 1 is refused if cleanup already started |
+| Any command after 5 with generation G | Refused and logged |
+
+On Windows steps 3 and 4 are the job limit change and its read-back. Tests inject a crash or delay at every numbered boundary (test-build fault hooks).
 
 ### 8. Costs and AI off
 
-- Nothing is created at start-up, and nothing at all while AI is off or no agent session holds a process: the supervisor is started with the first agent-held tree and exits with it. No polling on Linux and Windows except the one-second limit sample while a tree is alive; macOS adds the 500 ms descendant walk in the same window.
-- Budget to verify on implementation (advisory): supervisor resident memory under 4 MiB, start under 20 ms, sampling under 1% of one core. Measured and recorded with environment; no CI gate.
+- Nothing created at start-up, nothing while AI is off or no agent tree is live; residual records are read only when AI is turned on or an agent tree starts.
+- Advisory budgets, verified on implementation and recorded with environment, never a CI gate: supervisor resident memory under 4 MiB, start under 20 ms, monitoring under 1% of one core while a tree lives.
 
-### 9. AG-011 findings F7 and F9
+### 9. AG-011 findings F7 and F9 (kept)
 
-- **F7, route endpoint per call:** fix. Agent requests carry the endpoint the AI host resolved for that request; `evaluate` compares provider, model **and endpoint** with the charter on every call instead of copying the charter's endpoint, and refuses and ends the session on a mismatch (`Revocation::RouteChanged`). The existing route-change hook stays as the early path.
-- **F9, run record after takeover:** fix. Takeover sets the run session's holder to the person in the same step as the debug session (same generation), so the Run view's stop and `rerun_last` act on the person's run; `rerun_last` stops only runs whose holder matches the caller.
+- **F7:** agent requests carry the endpoint the AI host resolved for that request; `evaluate` compares provider, model and endpoint with the charter on every call and ends the session on a mismatch. The route-change hook stays as the early path.
+- **F9:** takeover step 5 moves the run record to the person in the same step and generation as the debug session; `rerun_last` stops only runs of the same holder.
 
 ### 10. Not changed
 
@@ -117,19 +191,25 @@ The adapter-specific, fail-closed inspection policy stays exactly as accepted at
 
 ## Alternatives considered
 
-- **Parent-death signal per child via `pre_exec`.** Needs `unsafe` (an E-04-like exception), covers the direct child only and follows the spawning thread. Rejected.
-- **One shared supervisor for all agent trees.** Fewer processes, but reparented orphans cannot be attributed to a tree, so releasing a transferred tree while killing another becomes guesswork. Rejected for per-tree supervisors, which the global limits keep few.
-- **Sorite as subreaper, no supervisor.** Catches escapes while Sorite lives, but nothing survives Sorite to clean up after a crash, and Sorite would reap every orphan of every tool it runs. Rejected.
-- **Kernel job limits on Windows now.** Needs `SetInformationJobObject` with classes `win32job` does not wrap: new `unsafe`. Not proposed; upstreaming a safe API is preferred.
-- **Containers or sandboxes (namespaces, App Sandbox, AppContainer).** Real isolation, but much larger scope, platform-specific privileges and effects on debugging. Out of scope; containment here is about lifetime and resources, not confidentiality.
+- **Parent-death signal per child via `pre_exec`.** Needs `unsafe`, covers the direct child only, follows the spawning thread. Rejected.
+- **One shared supervisor.** Orphans cannot be attributed to a tree, so releasing one tree while killing another is guesswork. Rejected.
+- **Sorite as subreaper, no supervisor.** Nothing survives Sorite to clean up after a crash. Rejected.
+- **Handling signals with a hand-written handler.** Needs `unsafe` registration. Rejected for `signal-hook`'s safe API.
+- **Kernel job memory, process and CPU-rate limits on Windows now.** Need `SetInformationJobObject` classes `win32job` does not wrap: new `unsafe`. Not proposed.
+- **Containers or sandboxes.** Isolation is a different goal with much larger scope. Out of scope.
 
 ## Consequences
 
-- Closes the Linux and macOS crash-orphan gap and the Linux escape gap; narrows the macOS escape gap to the start-time check window; closes the Windows start window once E-02 is approved.
-- Limits are honest per platform; some are unavailable and say so.
-- One extra process per live agent tree; a new protocol between Sorite and the supervisor (versioned, bounded) and an adapter transport that receives its pipes from the supervisor.
-- Residual risks: supervisor and Sorite dying together; supervisor crash leaves the tree unsignalable by Sorite; macOS check-to-signal window; Windows suspended stray if Sorite dies during creation; descendants that deliberately break away on Windows with breakaway rights granted by another job.
+- Linux: crash cleanup and escaped-descendant cleanup while the supervisor lives; kernel-backed cleanup independent of the supervisor where a verified cgroup exists.
+- macOS: crash cleanup of the group, best-effort for escaped descendants, two stated races; no normal-session agentic debugging until separately accepted.
+- Windows: start window closed for every supervised spawn once E-02 is approved; agent launches fail closed without it.
+- Limits are honest per platform and machine; several are unavailable and say so.
+- One extra process per live agent tree on Linux and macOS; a versioned protocol; one new dependency (`signal-hook`).
 
 ## Validation (on implementation)
 
-Adversarial lifecycle tests on all three systems (extended CI): Sorite killed with `SIGKILL` and through the Windows equivalent during launch, while stopped at a breakpoint and while the debuggee forks; supervisor killed; debuggee that double-forks, calls `setsid`, forks in a loop up to the process limit, allocates past the memory limit and spins on CPU; cancellation, expiry, revocation and AI off during each; takeover racing a cleanup and a late command after takeover; pid reuse pressure (fork storm while cleanup runs); nested Windows job; E-02 validation list (thread identity, flag preservation, suspension count, failure cleanup, parent dying during creation). Plus the overhead measurement in section 8 and the AI-off baseline (nothing started).
+Adversarial lifecycle tests on all three systems in the extended tier: Sorite killed (`SIGKILL`, Windows termination) during launch, while stopped and while the debuggee forks; supervisor killed and hung; descendants that double-fork, `setsid`, fork in a loop past the process limit, allocate past the memory limit, spin on CPU, and exit after using CPU (aggregate accounting); descriptor-leak checks; cancellation, expiry, revocation and AI off during each; crash or delay at every transfer boundary; late commands after takeover; pid reuse pressure; nested Windows job; the E-02 validation list; cgroup verification when placement fails or a controller is missing; residual records after each failure. Plus the overhead budgets and the AI-off baseline.
+
+## Owner review (2026-12-19) {#owner-review-2026-12-19}
+
+Revision 1 was approved in direction, including E-02 for every supervised Windows spawn, with these amendments, all applied above: Linux parent-death signal through cleanup, no descriptor leaks, iterative subreaper cleanup, bounded health detection with recovery and residual reporting, kernel-backed cleanup independent of the supervisor (section 2); macOS guarantees corrected, both races documented, no claim of complete containment, normal-session agentic debugging unavailable on macOS until separately accepted (section 3); E-02 under ADR 0064 and UP-004 with fail-closed agent launches and no silent downgrade, residual window and `portable-pty` recorded (section 4); machine-aware, configurable, aggregate budgets with tiers, affinity distinct from quota, CPU of exited descendants, verified cgroup placement, not a sandbox (section 5); liftable versus remaining limits and one consistent transfer protocol tested at every boundary (section 7); F7 and F9 kept (section 9); lazy architecture, safe Rust, bounded protocol, direct transport, AI-off guarantees and advisory budgets kept, no new `unsafe` exception (sections 1 and 8).

@@ -70,4 +70,4 @@ Evidence: [AG-006](../roadmap/agentic-operation-validation.md#ag-006).
 
 ## Proposed amendment: containment before normal sessions (2026-12-19)
 
-At AG-012 the owner chose to accept agentic debugging only after the process containment gaps are closed. [ADR 0102](./0102-agent-process-containment.md) proposes how; until it is accepted, implemented, tested adversarially and accepted again at AG-012, agent debugger access stays test-build only and Stage C does not start.
+At AG-012 the owner chose to accept agentic debugging only after the process containment gaps are closed. [ADR 0102](./0102-agent-process-containment.md) proposes how; until it is accepted, implemented, tested adversarially and accepted again at AG-012, agent debugger access stays test-build only and Stage C does not start. On macOS, agentic debugging in normal sessions stays unavailable until its adapter policy and containment are accepted separately (owner, 2026-12-19).
