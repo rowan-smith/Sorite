@@ -39,5 +39,7 @@ status sorite.status.schema Right 80
 status sorite.status.saved Right 90
 status sorite.status.revision Right 100
 status sorite.status.sync Right 110
-status sorite.status.activity Right 120
-status sorite.status.ai Right 130
+status sorite.status.indexing Right 120
+status sorite.status.power_save Right 130
+status sorite.status.activity Right 140
+status sorite.status.ai Right 150
