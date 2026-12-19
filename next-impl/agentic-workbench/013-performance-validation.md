@@ -8,7 +8,7 @@ Measure the assessment's scenarios across the whole process tree and fix regress
 
 ## Relevant architectural context
 
-Plan: /docs/docs/roadmap/agentic-workbench.md. Specification: /docs/docs/architecture/platform/agentic-workbench.md. Assessment: /docs/docs/roadmap/agentic-workbench-assessment.md. ADRs 0080, 0081, 0082 (accepted in principle 2026-12-12; formal acceptance at AW-010). Owner decision: /docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12 (D1 to D11 as recommended, D5 conversations persisted by default). Builds on the approved agentic operation plan (ADRs 0076, 0077; /next-impl/agentic/), ADRs 0044, 0051 to 0056, 0058, 0071, 0072, 0074, 0078 and the unified UI rules (/docs/docs/roadmap/unified-ui.md#rules).
+Plan: /docs/docs/roadmap/agentic-workbench.md. Specification: /docs/docs/architecture/platform/agentic-workbench.md. Assessment: /docs/docs/roadmap/agentic-workbench-assessment.md. ADRs 0080, 0081, 0082 (accepted by the owner at AW-010, 2026-12-19). Owner decision: /docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12 (D1 to D11 as recommended, D5 conversations persisted by default). Builds on the approved agentic operation plan (ADRs 0076, 0077; /next-impl/agentic/), ADRs 0044, 0051 to 0056, 0058, 0071, 0072, 0074, 0078 and the unified UI rules (/docs/docs/roadmap/unified-ui.md#rules).
 
 ## Dependencies and prerequisites
 
@@ -23,6 +23,7 @@ Plan: /docs/docs/roadmap/agentic-workbench.md. Specification: /docs/docs/archite
 - All scenarios of assessment section 5 recorded with conditions.
 - Disabled-is-dead and enable/disable cycle results.
 - Fixes for regressions found, each with a regression test.
+- Owner condition at AW-010 (2026-12-19): measure conversation persistence (write and load cost, file sizes at the bounds), owner-thread latency while runs and persistence are active, streaming overhead, and resource reclamation after runs end and after Sorite AI is turned off. Fix any significant interaction latency caused by synchronous persistence (move the write off the owner thread or bound it), with a regression test.
 
 ## Architectural and integration requirements
 

@@ -1,6 +1,6 @@
 # 0080: Workspace tab types and generic workbench surface contributions
 
-- Status: **Accepted in principle** by the owner on 2026-12-12 (plan approved as recommended, decisions D1 to D11); formal acceptance at AW-010. Before: Proposed (2026-12-12). Decisions 1 to 3 implemented in AW-002 and 4 to 6 in AW-003 (2026-12-18, [notes](#implementation-notes-aw-002), [notes](#implementation-notes-aw-003)).
+- Status: **Accepted** by the owner on 2026-12-19 at the AW-010 checkpoint ([ledger](../roadmap/agentic-workbench-validation.md#aw-010)), including all previously approved decisions and security requirements. Before: accepted in principle (2026-12-12, decisions D1 to D11), proposed (2026-12-12). Decisions 1 to 3 implemented in AW-002 and 4 to 6 in AW-003 ([notes](#implementation-notes-aw-002), [notes](#implementation-notes-aw-003)).
 - Date: 2026-12-12
 - Builds on [0044](./0044-native-workbench-and-editor.md) (native workbench), [0051](./0051-contribution-registries.md) (contribution registries), [0052](./0052-core-invalidation-events.md) (invalidations), [0055](./0055-extension-platform.md) (extension platform), [0071](./0071-first-party-functionality-as-bundled-extensions.md) and [0072](./0072-extension-deactivation-enablement-and-resource-attribution.md); specification: [Unified agentic workbench, section 6](../architecture/platform/agentic-workbench.md#6-shared-contribution-mechanisms-adr-0080); plan: [Agentic workbench plan](../roadmap/agentic-workbench.md)
 

@@ -1,6 +1,6 @@
 # 0082: Sorite AI as a bundled first-party extension
 
-- Status: **Accepted in principle** by the owner on 2026-12-12 (plan approved as recommended, decisions D1 to D11); formal acceptance at AW-010. Before: Proposed (2026-12-12). Nothing is implemented.
+- Status: **Accepted** by the owner on 2026-12-19 at the AW-010 checkpoint ([ledger](../roadmap/agentic-workbench-validation.md#aw-010)), including all previously approved decisions and security requirements. Before: accepted in principle (2026-12-12, decisions D1 to D11), proposed (2026-12-12). Implemented in AW-004 and AW-009.
 - Date: 2026-12-12
 - Builds on [0056](./0056-ai-platform-and-interoperability.md), [0069](./0069-hosting-first-party-executable-providers.md), [0070](./0070-extension-metadata-classification-and-discovery.md), [0071](./0071-first-party-functionality-as-bundled-extensions.md), [0072](./0072-extension-deactivation-enablement-and-resource-attribution.md), [0074](./0074-declarative-extension-settings.md), [0078](./0078-extension-source-layout.md), [0080](./0080-workbench-tab-types-and-generic-surface-contributions.md) and [0081](./0081-conversations-agent-runs-and-execution-authority.md); specification: [Unified agentic workbench, section 7](../architecture/platform/agentic-workbench.md#7-extension-boundary-adr-0082)
 

@@ -2,7 +2,7 @@
 
 Requested by the owner on 2026-12-12 ("Proposal: Unified Agentic Workbench"); **approved on 2026-12-12 as recommended**, decisions D1 to D11 included (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12). Nothing in this queue starts before its placement in Phase 4 (points marked "AW" in `../phase-4/README.md`). No change to accepted access policies, no extension runtime, no frontend architecture change, no change to running queues.
 
-Plan: /docs/docs/roadmap/agentic-workbench.md. Specification: /docs/docs/architecture/platform/agentic-workbench.md. Assessment: /docs/docs/roadmap/agentic-workbench-assessment.md. ADRs 0080, 0081, 0082 (accepted in principle; formal acceptance at AW-010). Builds on the approved agentic operation queue (`../agentic/`, ADRs 0076 and 0077): the AI debugger-control exclusion stays until AG-006 and agentic debugging reaches normal sessions only after AG-012.
+Plan: /docs/docs/roadmap/agentic-workbench.md. Specification: /docs/docs/architecture/platform/agentic-workbench.md. Assessment: /docs/docs/roadmap/agentic-workbench-assessment.md. ADRs 0080, 0081, 0082 (accepted by the owner at AW-010, 2026-12-19). Builds on the approved agentic operation queue (`../agentic/`, ADRs 0076 and 0077): the AI debugger-control exclusion stays until AG-006 and agentic debugging reaches normal sessions only after AG-012.
 
 ## Worker protocol
 
@@ -18,7 +18,6 @@ Plan: /docs/docs/roadmap/agentic-workbench.md. Specification: /docs/docs/archite
 Stage A — generic workbench mechanisms (no AI)
 
 Stage B — conversations, runs and views
-- 010 Checkpoint A (STOP)
 
 Stage C — integration and validation
 - 011 Engineering integration and provenance

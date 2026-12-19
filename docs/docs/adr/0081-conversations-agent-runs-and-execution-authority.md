@@ -1,6 +1,6 @@
 # 0081: Conversations, agent runs and execution authority
 
-- Status: **Accepted in principle** by the owner on 2026-12-12 (plan approved as recommended, decisions D1 to D11); formal acceptance at AW-010. Before: Proposed (2026-12-12). Nothing is implemented.
+- Status: **Accepted** by the owner on 2026-12-19 at the AW-010 checkpoint ([ledger](../roadmap/agentic-workbench-validation.md#aw-010)), including all previously approved decisions and security requirements. Before: accepted in principle (2026-12-12, decisions D1 to D11), proposed (2026-12-12). Implemented in AW-005 to AW-009.
 - Date: 2026-12-12
 - Builds on [0026](./0026-ai-tools-and-agent.md) (AI tools and agent), [0053](./0053-caller-identity-and-access-classes.md), [0054](./0054-subsystem-ownership.md), [0056](./0056-ai-platform-and-interoperability.md), [0058](./0058-unified-proposals.md) and [0076](./0076-bounded-agent-sessions.md) (bounded agent sessions, accepted in principle); specification: [Unified agentic workbench, sections 3 and 4](../architecture/platform/agentic-workbench.md#3-entities-and-terms)
 

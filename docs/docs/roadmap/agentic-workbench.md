@@ -7,7 +7,7 @@ sidebar_label: Agentic workbench plan
 
 :::caution[Status: approved 2026-12-12, not implemented]
 
-Requested by the owner on 2026-12-12 ("Proposal: Unified Agentic Workbench") and **approved the same day as recommended**, decisions D1 to D11 included ([owner decision](#owner-decision-2026-12-12)). ADRs 0080 to 0082 are accepted in principle, with formal acceptance at AW-010. Nothing is implemented; the queue starts at its Phase 4 placement. No change to accepted access policies, no extension runtime, no frontend architecture change and no change to running queues. The amendments of section 6 are applied.
+Requested by the owner on 2026-12-12 ("Proposal: Unified Agentic Workbench") and **approved the same day as recommended**, decisions D1 to D11 included ([owner decision](#owner-decision-2026-12-12)). ADRs 0080 to 0082 were accepted in principle, then formally accepted at AW-010 on 2026-12-19 ([checkpoint](./agentic-workbench-validation.md#aw-010)). AW-001 to AW-010 are done ([ledger](./agentic-workbench-validation.md)). No change to accepted access policies, no extension runtime, no frontend architecture change and no change to running queues. The amendments of section 6 are applied.
 
 :::
 
@@ -194,7 +194,7 @@ The owner approved the plan **as recommended** (decision card, 2026-12-12 04:10 
 | D1 | Placement option A: Phase 4, interleaved with the AG queue (section 4); no change to Phase 3, 036, NF-020 or NF-022 |
 | D2 | The left window is titled **Sessions**; its items are conversations; ADR 0076 records are shown as authorisations |
 | D3 | NF-020's AI Assistant view is replaced at AW-009: chat moves to conversation tabs, the agent tab becomes the Agents window; NF-020 components are reused |
-| D4 | ADRs 0080, 0081 and 0082 accepted in principle; formal acceptance at AW-010 |
+| D4 | ADRs 0080, 0081 and 0082 accepted in principle; formally accepted at AW-010 (2026-12-19) |
 | D5 | **Conversations are persisted by default** in private local per-user storage, with a one-click off switch, per-conversation delete and export, and retention of archived conversations for 90 days after their last activity. This replaces today's opt-in `[ai] keep_history` default for the new conversation store (AW-005); the setting remains the off switch |
 | D6 | 2 live agent runs per workspace, 4 in total, 1 delegated child per run, one state-changing run per root |
 | D7 | Worktree isolation evaluated in AW-012 only; implementation needs a separate approval |

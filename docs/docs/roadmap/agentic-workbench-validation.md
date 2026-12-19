@@ -7,7 +7,7 @@ sidebar_label: Agentic workbench validation
 
 :::info[In progress]
 
-Evidence for the [unified agentic workbench queue](./agentic-workbench.md) (`/next-impl/agentic-workbench/`, AW-001 to AW-014), which runs in Phase 4 beside the [agentic operation queue](./agentic-operation-validation.md). Performance figures are advisory and never a gate (AGENTS.md). AW-004 to AW-009 followed the owner's acceptance of ADRs 0076 and 0077 (2026-12-18); AW-010 is the first owner stop.
+Evidence for the [unified agentic workbench queue](./agentic-workbench.md) (`/next-impl/agentic-workbench/`, AW-001 to AW-014), which runs in Phase 4 beside the [agentic operation queue](./agentic-operation-validation.md). Performance figures are advisory and never a gate (AGENTS.md). AW-004 to AW-009 followed the owner's acceptance of ADRs 0076 and 0077 (2026-12-18); The owner accepted AW-010 and ADRs 0080 to 0082 on 2026-12-19.
 
 :::
 
@@ -19,7 +19,7 @@ Evidence for the [unified agentic workbench queue](./agentic-workbench.md) (`/ne
 | AW-002 | Workspace tab type contract and contributed tabs | Done ([below](#aw-002)) |
 | AW-003 | Subject contexts, view badges and structured progress | Done ([below](#aw-003)) |
 | AW-004 to AW-009 | Conversations, runs and views | Done ([AW-004](#aw-004) to [AW-009](#aw-009)) |
-| AW-010 | Checkpoint A (STOP) | Waiting for the owner ([below](#aw-010)) |
+| AW-010 | Checkpoint A (STOP) | Accepted by the owner 2026-12-19 ([below](#aw-010)) |
 | AW-011 to AW-014 | Integration, evaluation, performance, final checkpoint | After the P4-034 checkpoint and AG-019 |
 
 ## AW-001: Reconcile the baseline {#aw-001}
@@ -607,5 +607,14 @@ Not measured at this checkpoint; AW-013 measures. By construction: nothing is ac
 
 ### Owner decision
 
-Pending.
+2026-12-19: the owner formally accepted ADRs 0080, 0081 and 0082, including all previously approved decisions and security requirements, and approved AG-010 and AG-011 (stop for explicit acceptance at AG-012) and the indexing work through P4-006 and its checkpoint. Conditions:
+
+- The shared workbench stays generic and independent of AI-specific functionality.
+- Turning Sorite AI off releases its resources and keeps all non-AI functionality.
+- Conversation persistence never restores execution authority.
+- Concurrent agent execution stays bounded and ownership-aware.
+- AW-013 measures conversation persistence, owner-thread latency, streaming overhead and resource reclamation (added to its task file); significant interaction latency from synchronous persistence is fixed.
+- Agentic debugger access stays test-only until the owner accepts AG-012.
+
+All outstanding limitations and verification requirements are carried forward. No scope expansion or frontend migration is authorised.
 
