@@ -31,6 +31,8 @@ The owner supplies extension ideas over time. Each idea becomes one package in t
 | P4E-002 | Sorite Architecture (`sorite.architecture`): dependency graphs, architecture intelligence, boundary rules, metrics, export | 2026-12-19 | Planned; open decisions: overlap with P4-031, new category |
 | P4E-003 | Sorite API Studio (`sorite.api`): REST, GraphQL, gRPC and WebSocket clients, OpenAPI, collections, contract tests, Generate API Request from C# endpoints | 2026-12-19 | Planned; open decisions: fold in the HTTP client, private-network HTTP |
 | P4E-004 | Sorite Code Health (`sorite.code-health`): dashboard of unused code, complexity, duplication, coverage and hotspots from Git history | 2026-12-19 | Planned; open decisions: complexity and duplication sources |
+| P4E-005 | Sorite Security (`sorite.security`): security and supply-chain analysis built on established scanners and the existing dependency audits | 2026-12-19 | Planned; open decisions: first areas, tool catalogue |
+| P4E-006 | Sorite Dev Environments (`sorite.environments`): environments, `.env` and configuration hierarchies, comparison, missing variables, credential references, run configuration integration | 2026-12-19 | Planned; open decisions: shared model with API Studio |
 | P4E-900 | Phase 4E acceptance (checkpoint) | Queue scaffolding | Planned |
 
 ## Checkpoints

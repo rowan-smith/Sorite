@@ -90,6 +90,8 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 - 002: Sorite Architecture, `sorite.architecture` (`002-architecture.md`; depends: P4E-001; P4-007 to P4-009, P4-012, P4-016, P4-024, P4-025, P4-030 to P4-032; AW-001 to AW-003)
 - 003: Sorite API Studio, `sorite.api` (`003-api-studio.md`; depends: P4E-001; P4-015, P4-020 to P4-023)
 - 004: Sorite Code Health, `sorite.code-health` (`004-code-health.md`; depends: P4E-001; P4-016, P4-017, P4-024, P4-025, P4-032; shares metrics with P4E-002)
+- 005: Sorite Security, `sorite.security` (`005-security.md`; depends: P4E-001; Phase 3 029 audits (ADR 0086); P4-016)
+- 006: Sorite Dev Environments, `sorite.environments` (`006-dev-environments.md`; depends: P4E-001; run configurations (ADR 0063); DS queue for container services; P4E-003 for the shared environment model)
 - 900: Phase 4E acceptance (`900-acceptance.md`; depends: every other Phase 4E package complete or deferred by the owner)
   - **Checkpoint: stop for owner review.** End of Phase 4E. Phase 5 does not start without the owner's approval.
 
