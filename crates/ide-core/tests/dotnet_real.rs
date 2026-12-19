@@ -1146,8 +1146,18 @@ fn symbol_search_answers_from_syntax_then_csharp_ls_replaces_it() {
         .open_file(&f.root.join("src/Shop.Core/Pricing.cs"))
         .unwrap();
     poll_for(&mut ide, "the server", |ide| {
+        let status = ide.language_status(doc).semantic;
+        // A start that fails (for example csharp-ls missing the start
+        // limit) says why instead of waiting out the deadline.
+        if let SemanticStatus::Service {
+            state: ServiceState::Failed { message },
+            ..
+        } = &status
+        {
+            panic!("csharp-ls did not start: {message}");
+        }
         matches!(
-            ide.language_status(doc).semantic,
+            status,
             SemanticStatus::Service {
                 state: ServiceState::Running,
                 ..

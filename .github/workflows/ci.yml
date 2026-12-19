@@ -932,14 +932,16 @@ jobs:
         if: ${{ !cancelled() && matrix.slice == 'langs' }}
         shell: bash
         run: |
-          # Windows: the csharp-ls test runs on its own after the others
+          # Windows: the csharp-ls tests run on their own after the others
           # (owner decision 2026-12-17, MV-3). Beside parallel .NET builds
           # csharp-ls missed Sorite's unchanged 60 s start limit on the
           # 4-core runner; alone it starts in about 13 s. This is a known
-          # limitation (P4H-010), not verification under contention.
+          # limitation (P4H-010), not verification under contention. The
+          # symbol search test starts csharp-ls too and hit the same limit
+          # once P4-008 added MSBuild evaluations to the parallel set.
           if [ "$RUNNER_OS" = Windows ]; then
-            cargo test --locked -p ide-core --test dotnet_real -- --ignored --skip csharp_ls_serves_the_solution
-            cargo test --locked -p ide-core --test dotnet_real -- --ignored --exact csharp_ls_serves_the_solution
+            cargo test --locked -p ide-core --test dotnet_real -- --ignored --skip csharp_ls
+            cargo test --locked -p ide-core --test dotnet_real -- --ignored --test-threads=1 csharp_ls
           else
             cargo test --locked -p ide-core --test dotnet_real -- --ignored
           fi
