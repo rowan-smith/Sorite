@@ -238,18 +238,27 @@ mod imp {
         pub(crate) fn agent_usage(&self) -> crate::budget::Usage {
             use ide_sys::process_metrics::Process;
             let mut usage = crate::budget::Usage::default();
-            let guard = crate::lock(&self.job);
-            let Some(job) = guard.as_ref() else {
-                return usage;
+            // The job's lock is held only for each query, never while
+            // members are opened, so a kill never waits for a sample.
+            let list = || {
+                crate::lock(&self.job)
+                    .as_ref()
+                    .map(|job| job.query_process_id_list())
             };
-            if let Ok(info) = job.query_basic_and_io_accounting_info() {
-                let cpu = info.total_user_time + info.total_kernel_time;
-                usage.cpu_usec = u64::try_from(cpu.as_micros()).ok();
-                usage.processes = Some(u64::from(info.active_processes));
+            {
+                let guard = crate::lock(&self.job);
+                let Some(job) = guard.as_ref() else {
+                    return usage;
+                };
+                if let Ok(info) = job.query_basic_and_io_accounting_info() {
+                    let cpu = info.total_user_time + info.total_kernel_time;
+                    usage.cpu_usec = u64::try_from(cpu.as_micros()).ok();
+                    usage.processes = Some(u64::from(info.active_processes));
+                }
             }
             // Beyond 1,024 members the list query fails: memory is then
             // unavailable for this sample, never a partial sum.
-            if let Ok(before) = job.query_process_id_list() {
+            if let Some(Ok(before)) = list() {
                 let opened: Vec<(usize, Process)> = before
                     .into_iter()
                     .filter_map(|pid| {
@@ -257,7 +266,7 @@ mod imp {
                         Some((pid, p))
                     })
                     .collect();
-                if let Ok(after) = job.query_process_id_list() {
+                if let Some(Ok(after)) = list() {
                     let mut kib = 0u64;
                     for (pid, p) in &opened {
                         if !after.contains(pid) {

@@ -443,7 +443,8 @@ fn windows_agent_trees_are_sampled_and_stopped_over_their_limit() {
         report.status.contains("process limit exceeded"),
         "{report:?}"
     );
-    // The share is back: the same holder can start again.
+    // The share is back: another agent session can start now (the pool
+    // allows one holder at a time).
     let again = supervisor
         .spawn(spec(&["sleep"]).held_by(Holder::AgentSession(4)), None)
         .unwrap();

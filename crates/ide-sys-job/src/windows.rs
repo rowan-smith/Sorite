@@ -15,7 +15,7 @@
 //!   function, zero-initialised, with `dwSize` set to its exact size
 //!   before each call as the API requires. Every field is a plain
 //!   integer, so any contents written are valid. An entry whose reported
-//!   size does not cover the owner process id is not read.
+//!   size does not cover the owner process id fails the start.
 //! - **Thread identity.** A process created with `CREATE_SUSPENDED` has
 //!   exactly one thread, suspended once, and runs nothing until it is
 //!   resumed. The snapshot is filtered by the child's pid, which cannot be
@@ -175,9 +175,14 @@ fn only_thread(pid: u32) -> io::Result<u32> {
                 "too many threads on the system to confirm the new process has only one",
             ));
         }
-        if entry.dwSize as usize >= needed {
-            entries.push((entry.th32OwnerProcessID, entry.th32ThreadID));
+        // An entry that does not cover the owner id could hide a thread of
+        // the child: fail closed.
+        if (entry.dwSize as usize) < needed {
+            return Err(io::Error::other(
+                "a thread snapshot entry was too short to confirm the new process has only one thread",
+            ));
         }
+        entries.push((entry.th32OwnerProcessID, entry.th32ThreadID));
         entry.dwSize = size_of::<THREADENTRY32>() as u32;
         // SAFETY: as for Thread32First.
         more = unsafe { Thread32Next(snapshot.0, &mut entry) } != 0;

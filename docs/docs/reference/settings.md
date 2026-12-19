@@ -20,6 +20,56 @@ the workspace or a language.
 
 ## AI Assistance
 
+### Agent processes: CPU cores
+
+`ai.agent.limits.cpu_cores`
+
+CPU rate in cores, enforced by the kernel where available (Linux cgroups); otherwise unavailable and reported so.
+
+- **Type:** number (0.1 to …)
+- **Default:** `2`
+- **Scopes:** application
+
+### Agent processes: CPU minutes
+
+`ai.agent.limits.cpu_minutes`
+
+CPU time in minutes, including processes that already exited where the system counts them.
+
+- **Type:** integer (1 to 480)
+- **Default:** `30`
+- **Scopes:** application
+
+### Agent processes: memory (MiB)
+
+`ai.agent.limits.memory_mib`
+
+Resident memory in MiB (at most half of physical memory).
+
+- **Type:** integer (1 to …)
+- **Default:** `4096`
+- **Scopes:** application
+
+### Agent processes: process count
+
+`ai.agent.limits.processes`
+
+Live processes.
+
+- **Type:** integer (1 to 512)
+- **Default:** `64`
+- **Scopes:** application
+
+### Agent processes: sampling interval (ms)
+
+`ai.agent.limits.sample_ms`
+
+How often usage is sampled for the monitored limits. Detection is best effort at this interval: usage between two samples is not seen.
+
+- **Type:** integer (100 to 60000)
+- **Default:** `1000`
+- **Scopes:** application
+
 ### Cost per agent run
 
 `ai.budgets.agent_cost`
