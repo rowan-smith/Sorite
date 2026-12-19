@@ -377,6 +377,10 @@ def plan(
         "docs": tier in ("fast", "extended") and scope["docs"],
         "web": tier != "none" and scope["web"],
         "preview_host": tier != "none" and scope["preview_host"],
+        # Kernel enforcement of agent tree limits in a real systemd user
+        # session (ADR 0102, AG-012): whenever process containment may
+        # have changed.
+        "kernel_cgroup": rust and "ide-process" in selected,
     }
     result["required_jobs"] = required_jobs(result)
     return result
@@ -415,6 +419,8 @@ def required_jobs(flags: dict) -> list[str]:
             jobs += [f"WebView candidate ({os})" for os in OTHER_OS]
     if flags.get("preview_host"):
         jobs.append("Preview host (Linux)")
+    if flags.get("kernel_cgroup"):
+        jobs.append("Kernel cgroup limits (Linux, systemd)")
     return jobs
 
 

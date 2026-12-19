@@ -8,7 +8,10 @@
 //! <args>...`: run the tree to its end, then report whether the
 //! supervisor spawner thread ended (printing `spawner gone` or
 //! `spawner stayed`) and exit. With `IDE_TEST_RECORDS`
-//! set, residual records are kept in that folder.
+//! set, residual records are kept in that folder. `IDE_TEST_LIMITS`
+//! (`processes=N,memory_mib=M,cpu_millicores=C,sample_ms=S`, any subset)
+//! configures the agent pool. The tree's containment notes go to stderr
+//! as one `notes: a | b` line.
 
 fn main() {
     #[cfg(unix)]
@@ -47,10 +50,28 @@ fn unix_main() {
         .held_by(Holder::AgentSession(1));
     spec.stdout = OutputMode::Piped;
     let mut supervisor = Supervisor::new();
+    if let Ok(limits) = std::env::var("IDE_TEST_LIMITS") {
+        let mut configured = ide_process::budget::Configured::default();
+        for pair in limits.split(',') {
+            let (key, value) = pair.split_once('=').expect("key=value");
+            let value: u64 = value.parse().expect("number");
+            match key {
+                "processes" => configured.processes = Some(value),
+                "memory_mib" => configured.memory_bytes = Some(value << 20),
+                "cpu_millicores" => configured.cpu_millicores = Some(value),
+                "sample_ms" => configured.sample_ms = Some(value),
+                other => panic!("unknown limit {other}"),
+            }
+        }
+        let pool = ide_process::budget::Pool::new(1);
+        pool.configure(configured);
+        supervisor = supervisor.with_agent_pool(pool);
+    }
     if let Some(dir) = std::env::var_os("IDE_TEST_RECORDS") {
         supervisor = supervisor.with_record_dir(dir.into());
     }
     let mut handle = supervisor.spawn(spec, None).expect("start");
+    eprintln!("notes: {}", handle.containment_notes().join(" | "));
     let mut lines = BufReader::new(handle.take_stdout().expect("stdout")).lines();
     let first = lines.next().and_then(Result::ok).unwrap_or_default();
     if idle {

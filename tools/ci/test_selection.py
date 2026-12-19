@@ -134,6 +134,12 @@ class Impact(unittest.TestCase):
         self.assertTrue(p["preview_host"] and p["web"], "the patched Wry is shared")
         self.assertFalse(plan("push", ["crates/ide-text/src/lib.rs"], ref="refs/heads/x")["preview_host"])
 
+    def test_process_containment_changes_select_the_kernel_cgroup_job(self):
+        p = plan("push", ["crates/ide-process/src/contained/cgroup.rs"], ref="refs/heads/x")
+        self.assertTrue(p["kernel_cgroup"])
+        self.assertIn("Kernel cgroup limits (Linux, systemd)", p["required_jobs"])
+        self.assertFalse(plan("push", ["crates/ide-text/src/lib.rs"], ref="refs/heads/x")["kernel_cgroup"])
+
     def test_shared_structure_vectors_select_the_candidate_and_their_crate(self):
         p = plan("push", ["crates/ide-workbench/tests/data/structure-vectors.json"], ref="refs/heads/x")
         self.assertTrue(p["web"])
@@ -259,7 +265,8 @@ class Required(unittest.TestCase):
             for n in names
         ]
         every = ci.required_jobs({k: True for k in ("rust", "other_os", "platform_lint", "real_toolchains",
-                                                     "dependencies", "docs", "web", "preview_host")})
+                                                     "dependencies", "docs", "web", "preview_host",
+                                                     "kernel_cgroup")})
         for job in every:
             matched = [p for p in patterns if p.match(job)]
             self.assertTrue(matched, f"{job!r} is not a job name in ci.yml")

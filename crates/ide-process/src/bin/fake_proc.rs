@@ -26,6 +26,11 @@
 //! - `fds` (Linux): print `fd:<n>:<target>` for every open descriptor.
 //! - `setsid-sleep` (Unix): leave the session and group, print
 //!   `orphan <pid>` when asked (`setsid-sleep say`), sleep.
+//! - `alloc <mib>`: start a grandchild that allocates and touches `<mib>`
+//!   MiB and then sleeps (`alloc-now <mib>`), print `pids <self>
+//!   <grandchild>`, sleep. The root stays small, so a memory limit
+//!   stops the grandchild while the tree lives on to be inspected.
+//! - `spin <threads>`: busy-loop on `<threads>` threads, print `spinning`.
 
 use std::io::Write;
 use std::time::Duration;
@@ -33,6 +38,13 @@ use std::time::Duration;
 fn sleep_forever() -> ! {
     loop {
         std::thread::sleep(Duration::from_secs(3600));
+    }
+}
+
+fn spin_forever() -> ! {
+    let mut x: u64 = 0;
+    loop {
+        x = std::hint::black_box(x.wrapping_mul(6364136223846793005).wrapping_add(1));
     }
 }
 
@@ -126,6 +138,39 @@ fn main() {
                     _ => {}
                 }
             }
+        }
+        "alloc" => {
+            let exe = std::env::current_exe().expect("own path");
+            #[allow(clippy::zombie_processes)]
+            let child = std::process::Command::new(exe)
+                .args(["alloc-now", args.get(1).map_or("64", String::as_str)])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("spawn grandchild");
+            println!("pids {} {}", std::process::id(), child.id());
+            std::io::stdout().flush().expect("flush");
+            sleep_forever()
+        }
+        "alloc-now" => {
+            let mib: usize = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(64);
+            let mut kept: Vec<Vec<u8>> = Vec::with_capacity(mib);
+            for _ in 0..mib {
+                // Non-zero bytes: every page is touched and resident.
+                kept.push(vec![0x5a; 1 << 20]);
+            }
+            std::hint::black_box(&kept);
+            sleep_forever()
+        }
+        "spin" => {
+            let threads: usize = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(2);
+            for _ in 1..threads {
+                std::thread::spawn(spin_forever);
+            }
+            println!("spinning");
+            std::io::stdout().flush().expect("flush");
+            spin_forever()
         }
         "flood" => {
             let bytes: usize = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(1 << 20);

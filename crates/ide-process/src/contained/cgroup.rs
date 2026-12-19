@@ -184,6 +184,29 @@ pub fn setup(
             .cpu_millicores
             .map(|m| format!("{} {CPU_PERIOD_US}", m * CPU_PERIOD_US / 1000)),
     );
+    let has_memory = enabled.split_whitespace().any(|e| e == "memory");
+    // Without a swap limit a tree over memory.max is swapped out rather
+    // than stopped: the memory limit would bound RAM only. Swap is
+    // limited to none where the kernel accounts it (the file exists).
+    if limits.memory_bytes.is_some() && has_memory {
+        let p = cgroup.workload.join("memory.swap.max");
+        if p.exists() {
+            match write(&p, "0").and_then(|()| read(&p)) {
+                Ok(back) if back.trim() == "0" => setup
+                    .notes
+                    .push("memory swap: kernel (memory.swap.max 0, read back)".into()),
+                Ok(back) => setup.notes.push(format!(
+                    "memory swap: not limited (memory.swap.max read back {})",
+                    back.trim()
+                )),
+                Err(e) => setup.notes.push(format!("memory swap: not limited ({e})")),
+            }
+        } else {
+            setup
+                .notes
+                .push("memory swap: not accounted by this kernel".into());
+        }
+    }
     Ok((cgroup, setup))
 }
 
@@ -251,6 +274,7 @@ impl Cgroup {
         let mut remaining = Vec::new();
         for (name, file, value) in [
             ("memory", "memory.max", "max"),
+            ("memory swap", "memory.swap.max", "max"),
             ("processes", "pids.max", "max"),
             ("CPU rate", "cpu.max", "max"),
         ] {
