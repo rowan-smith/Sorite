@@ -31,6 +31,7 @@ use super::wire;
 /// How long the first message may take.
 const HELLO_WITHIN: Duration = Duration::from_secs(2);
 /// Iterative cleanup bound (ADR 0102 section 2).
+#[cfg(target_os = "linux")]
 const CLEANUP_ROUNDS: usize = 50;
 const CLEANUP_WITHIN: Duration = Duration::from_secs(5);
 /// Grace when Sorite is gone or the supervisor is signalled.
