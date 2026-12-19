@@ -52,6 +52,27 @@ The owner supplies extension ideas over time. Each idea becomes one package in t
 | P4E-024 | Sorite Request Journey (`sorite.request-journey`): Evidence-aware static/observed request graphs, spans, database/message links and latency/source navigation (P2) | 2026-12-19 | Planned; proposed scope; see package for open decisions |
 | P4E-025 | Sorite Protobuf (`sorite.protobuf`): Proto schema intelligence, descriptor navigation, compatibility and reviewed protoc/Buf code generation (P2) | 2026-12-19 | Planned; proposed scope; see package for open decisions |
 | P4E-026 | Sorite Package Publisher (`sorite.package-publisher`): Package metadata, build/pack, artifact review and explicitly approved exact-artifact registry publication (P2) | 2026-12-19 | Planned; proposed scope; see package for open decisions; proposed checkpoint |
+| P4E-027 | Sorite Colour Preview (`sorite.colour-preview`): Gutter and inline colour swatches, picker, palette and contrast (P1) | 2026-12-19 | Planned; proposed scope; see package for decisions |
+| P4E-028 | Sorite Debug Insights (`sorite.debug-insights`): Inline recorded execution timings, counts, branches and allocations (P1) | 2026-12-19 | Planned; proposed scope; see package for decisions; proposed checkpoint |
+| P4E-029 | Sorite Gitignore Generator (`sorite.gitignore`): Project-aware ignore files and pattern explanations (P1) | 2026-12-19 | Planned; proposed scope; see package for decisions |
+| P4E-030 | Sorite Minecraft Development (`sorite.java.minecraft`): Version-aware Minecraft Java plugin/mod project setup and local test servers (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions; proposed checkpoint |
+| P4E-031 | Sorite React Explorer (`sorite.react`): Component explorer, isolated preview and runtime render inspector (P1) | 2026-12-19 | Planned; proposed scope; see package for decisions; proposed checkpoint |
+| P4E-032 | Sorite Icon Preview (`sorite.icon-preview`): Inline SVG and supported icon-library previews (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
+| P4E-033 | Sorite Indent Guides (`sorite.rainbow-indents`): Extend Rainbow Indents with semantic scope-aware guides (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
+| P4E-034 | Sorite Git Lens (`sorite.git-lens`): Inline blame, revision context and symbol history (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
+| P4E-035 | Sorite TODO Explorer (`sorite.todo-highlights`): Extend existing TODO Highlights into comment and task explorer (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
+| P4E-036 | Sorite Bookmarks Plus (`sorite.bookmarks-plus`): Named bookmarks, groups and workspace navigation (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
+| P4E-037 | Sorite Image Inspector (`sorite.image-inspector`): Image dimensions, metadata, transparency and asset previews (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
+| P4E-038 | Sorite Font Inspector (`sorite.font-inspector`): Font previews, glyph exploration and missing-glyph diagnostics (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
+| P4E-039 | Sorite Project Scaffolder and File Templates (`sorite.scaffolding`): Framework-aware project wizard and contextual file templates (P1) | 2026-12-19 | Planned; proposed scope; see package for decisions; proposed checkpoint |
+| P4E-040 | Sorite Literal Hints (`sorite.literal-hints`): HTTP status, timestamp and unit hints (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
+| P4E-041 | Sorite Dependency Version Lens (`sorite.dependency-version-lens`): Inline declared/resolved/latest and advisory hints (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
+| P4E-042 | Sorite Resource Monitor Plus (`sorite.resource-monitor`): Detailed developer process, CPU/RAM, socket and port diagnostics (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
+| P4E-043 | Sorite Clipboard History (`sorite.clipboard-history`): Local bounded clipboard history and reviewed paste (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
+| P4E-044 | Sorite Scratchpad (`sorite.scratchpad`): Temporary code, JSON, SQL and HTTP documents (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
+| P4E-045 | Sorite CSS Explorer (`sorite.css-explorer`): Selectors, variables, design tokens and stylesheet relationships (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
+| P4E-046 | Sorite Accessibility Lens (`sorite.accessibility-lens`): Inline accessibility and contrast inspections (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
+| P4E-047 | Sorite Game Development Tools (`sorite.game-development`): Game project and asset inspection, local run/debug workflows (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions; proposed checkpoint |
 | P4E-900 | Phase 4E acceptance (checkpoint) | Queue scaffolding | Planned |
 
 P4E-019 is reserved for the previously proposed Terraform package; not counted as a planned extension until its specification is recorded.
@@ -68,6 +89,11 @@ P4E-019 is reserved for the previously proposed Terraform package; not counted a
 | P4E-021 | CI/CD: proposed external effects/security/contract review (confirm at P4E-001) |
 | P4E-023 | Query Profiler: proposed external effects/security/contract review (confirm at P4E-001) |
 | P4E-026 | Package Publisher: proposed external effects/security/contract review (confirm at P4E-001) |
+| P4E-028 | Debug Insights: proposed contract/execution and validation review (confirm at P4E-001) |
+| P4E-030 | Minecraft Development: proposed contract/execution and validation review (confirm at P4E-001) |
+| P4E-031 | React Explorer: proposed contract/execution and validation review (confirm at P4E-001) |
+| P4E-039 | Project Scaffolder and File Templates: proposed contract/execution and validation review (confirm at P4E-001) |
+| P4E-047 | Game Development Tools: proposed contract/execution and validation review (confirm at P4E-001) |
 | P4E-900 | Every extension against the exit criteria in `/next-impl/phase-4e/README.md`; end of Phase 4E |
 
 The owner may add checkpoints as the queue grows; P4E-001 proposes them once the packages are known.

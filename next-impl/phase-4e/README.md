@@ -120,12 +120,40 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 - 025: Sorite Protobuf, `sorite.protobuf` (`025-protobuf.md`; P2; depends: P4E-001; P4-007–009/013/014/023/030; optional P4E-003/020 consumers)
 - 026: Sorite Package Publisher, `sorite.package-publisher` (`026-package-publisher.md`; P2; depends: P4E-001; P4-007–009/024/037; ADR 0091; optional P4E-005/008)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
+- 027: Sorite Colour Preview, `sorite.colour-preview` (`027-colour-preview.md`; P1; depends: P4E-001; P4-023; ADR 0073; EM-016; optional P4E-045/046)
+- 028: Sorite Debug Insights, `sorite.debug-insights` (`028-debug-insights.md`; P1; depends: P4E-001; P4-025/026/027; AG production gates; ADR 0073; optional P4E-011)
+  - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
+- 029: Sorite Gitignore Generator, `sorite.gitignore` (`029-gitignore.md`; P1; depends: P4E-001; P4-007–009/013/023; EM-009)
+- 030: Sorite Minecraft Development, `sorite.java.minecraft` (`030-minecraft.md`; P2; depends: P4E-001; P4-009/021/037; P4E-039 scaffolding contract; ADR 0063; optional DS local services)
+  - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
+- 031: Sorite React Explorer, `sorite.react` (`031-react.md`; P1; depends: P4E-001; P4-021/023/025/026; P4E-039 scaffolding; optional P4E-002/044/046)
+  - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
+- 032: Sorite Icon Preview, `sorite.icon-preview` (`032-icon-preview.md`; P2; depends: P4E-001; P4-023; ADR 0073; NF-021; optional P4E-037)
+- 033: Sorite Indent Guides, extends `sorite.rainbow-indents` (`033-indent-guides.md`; P2; depends: P4E-001; ADR 0073; EM-005B/016; P4-023)
+- 034: Sorite Git Lens, `sorite.git-lens` (`034-git-lens.md`; P2; depends: P4E-001; EM-009; P4-032; P4-023; ADR 0073)
+- 035: Sorite TODO Explorer, extends `sorite.todo-highlights` (`035-todo-explorer.md`; P2; depends: P4E-001; P4-004–006/023; ADR 0073; EM-016)
+- 036: Sorite Bookmarks Plus, `sorite.bookmarks-plus` (`036-bookmarks-plus.md`; P2; depends: P4E-001; P4-010/023/032; existing bookmark and session state if delivered)
+- 037: Sorite Image Inspector, `sorite.image-inspector` (`037-image-inspector.md`; P2; depends: P4E-001; NF-021; P4-023; shared asset decoder contract)
+- 038: Sorite Font Inspector, `sorite.font-inspector` (`038-font-inspector.md`; P2; depends: P4E-001; NF-021; P4-023; shared asset decoder/rendering)
+- 039: Sorite Project Scaffolder and File Templates, `sorite.scaffolding` (`039-scaffolding.md`; P1; depends: P4E-001; P4-007–009/013/020–023/037; existing project creation and live templates)
+  - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
+- 040: Sorite Literal Hints, `sorite.literal-hints` (`040-literal-hints.md`; P2; depends: P4E-001; P4-002/023; ADR 0073; optional P4E-016/017)
+- 041: Sorite Dependency Version Lens, `sorite.dependency-version-lens` (`041-dependency-version-lens.md`; P2; depends: P4E-001; P4-007–009/030; Phase 3 audits ADR 0086; optional P4E-005/010)
+- 042: Sorite Resource Monitor Plus, `sorite.resource-monitor` (`042-resource-monitor.md`; P2; depends: P4E-001; Phase 3 030; P4H-010; EM-015; P4-010; DS shared services)
+- 043: Sorite Clipboard History, `sorite.clipboard-history` (`043-clipboard-history.md`; P2; depends: P4E-001; P4-023; ADR 0091/0092; native clipboard service)
+- 044: Sorite Scratchpad, `sorite.scratchpad` (`044-scratchpad.md`; P2; depends: P4E-001; P4-010/023; NF-021; optional P4E-003/007; P4-028/029 gated for SQL)
+- 045: Sorite CSS Explorer, `sorite.css-explorer` (`045-css-explorer.md`; P2; depends: P4E-001; P4-021/023; optional P4E-027/031; existing CSS language services)
+- 046: Sorite Accessibility Lens, `sorite.accessibility-lens` (`046-accessibility-lens.md`; P2; depends: P4E-001; P4-016/021/023; optional P4E-027/031/045; existing test/preview services)
+- 047: Sorite Game Development Tools, `sorite.game-development` (`047-game-development.md`; P2; depends: P4E-001; P4-007–009/023/026/037; P4E-039; optional P4E-037/038; existing toolchain/run services)
+  - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 900: Phase 4E acceptance (`900-acceptance.md`; depends: every other Phase 4E package complete or deferred by the owner)
   - **Checkpoint: stop for owner review.** End of Phase 4E. Phase 5 does not start without the owner's approval.
 
 ## Execution order
 
 Numbers record the order ideas arrived. P4E-001 sets the execution order from the dependencies stated in each package (for example P4E-017 before P4E-003 and P4E-016); until then, take the lowest-numbered package whose dependencies are met.
+
+The editor/productivity batch P4E-027–047 covers all 25 owner-selected ideas. React includes Render Inspector; Project Scaffolder includes File Templates; Literal Hints includes HTTP, timestamp and unit hints. P4E-033 and P4E-035 extend existing extension identities. Schedule shared scaffolding contract (039) before dependent framework slices (030, 031, 047); optional cross-extension integrations never create circular hard prerequisites. P4E-001 should prioritise low-risk vertical slices early, confirm proposed checkpoints, and resolve remaining contract gaps.
 
 ## Identifiers
 
