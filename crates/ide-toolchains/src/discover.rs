@@ -683,7 +683,18 @@ impl Run<'_> {
                         note = Some("not run: its folder has no execution permission".into());
                         continue;
                     }
-                    if let Some(text) = self.run_program(executable, &rule.args)
+                    let program = match &rule.program {
+                        None => executable.to_path_buf(),
+                        Some(name) => match sibling(executable, name) {
+                            Some(p) => p,
+                            None => continue,
+                        },
+                    };
+                    if program != executable && !(self.options.may_run)(&program) {
+                        note = Some("not run: its folder has no execution permission".into());
+                        continue;
+                    }
+                    if let Some(text) = self.run_program(&program, &rule.args)
                         && let Some(v) = capture(&text)
                     {
                         return (Some(v), Some(VersionSource::Command), None);
@@ -944,6 +955,21 @@ pub const KINDS: &[ToolKind] = &[
     ToolKind::VcsClient,
     ToolKind::Decompiler,
 ];
+
+/// `name` beside the link-free form of `executable` (with the platform's
+/// executable suffix), if it is a file there: the same installation's
+/// other program (`/usr/bin/lldb-dap-18` resolves to
+/// `/usr/lib/llvm-18/bin/lldb-dap`, whose sibling is `lldb`).
+fn sibling(executable: &Path, name: &str) -> Option<PathBuf> {
+    if name.is_empty() || name.contains(['/', '\\']) || name.contains("..") {
+        return None;
+    }
+    let real = std::fs::canonicalize(executable).ok()?;
+    let candidate = real
+        .parent()?
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    candidate.is_file().then_some(candidate)
+}
 
 #[cfg(test)]
 mod tests {

@@ -242,9 +242,9 @@ runs:
           # by tools/ci/dap_scopes_repro.py). Unpacked by the step above;
           # its folder goes first on PATH, ahead of the image's LLVM.
           # Only lldb's files go on PATH (not LLVM 22's Clang).
-          # The folder name carries the major version: the toolchain probe
-          # reads it from the path (native-debug.toml), and agent inspection
-          # admits only verified lldb-dap versions (AG-011).
+          # lldb.exe sits beside lldb-dap.exe: the toolchain probe confirms
+          # lldb-dap's version from `lldb --version` there (native-debug.toml);
+          # agent inspection admits only confirmed, verified versions (AG-011).
           lldb_dir="$RUNNER_TEMP/lldb-dap-22"
           mkdir -p "$lldb_dir/bin"
           cp "$(cygpath -u "$LLVM_22")"/bin/lldb* "$(cygpath -u "$LLVM_22")/bin/liblldb.dll" "$lldb_dir/bin/"

@@ -150,7 +150,16 @@ impl Ide {
                 None => installation.origin.describe(),
             };
             tools.push(&installation.tool, installation.executable.clone(), label);
-            if let Some(v) = &installation.version {
+            // Only a version the binary or its metadata confirmed: a version
+            // read from path text can be anything a folder is named
+            // (AG-011 review F1), so it never reaches the agent policy.
+            let confirmed = matches!(
+                installation.version_source,
+                Some(
+                    ide_toolchains::VersionSource::Command | ide_toolchains::VersionSource::File(_)
+                )
+            );
+            if let (Some(v), true) = (&installation.version, confirmed) {
                 tools.set_version(&installation.tool, &installation.executable, v.to_string());
             }
         }

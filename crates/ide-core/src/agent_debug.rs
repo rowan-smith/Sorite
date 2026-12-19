@@ -378,9 +378,15 @@ impl Ide {
             });
             return Err(refused(why));
         };
-        self.with_agent_sessions(|a, _| a.own(session, OwnedResource::DebugSession(debug)))
-            .unwrap_or(Err(AgentRefusal::NoSession))
-            .map_err(|r| agent_refusal_error(&r))?;
+        let owned = self
+            .with_agent_sessions(|a, _| a.own(session, OwnedResource::DebugSession(debug)))
+            .unwrap_or(Err(AgentRefusal::NoSession));
+        if let Err(refusal) = owned {
+            // Not in the ledger means nothing would clean it up in time:
+            // stop it now and free the agent debug slot (AG-011 review F8).
+            self.debug_stop_session(debug);
+            return Err(agent_refusal_error(&refusal));
+        }
         Ok(debug)
     }
 
@@ -472,6 +478,7 @@ impl Ide {
             }
             BreakpointAt::Function { name } => {
                 let name = name.trim().to_owned();
+                agent_function_name(&name).map_err(refused)?;
                 FunctionBreakpoint {
                     name: name.clone(),
                     condition: None,
@@ -533,7 +540,19 @@ impl Ide {
             })
             .flatten()
             .ok_or_else(|| agent_refusal_error(&AgentRefusal::NoSession))?;
-        self.with_agent_sessions(|a, _| a.own(session, OwnedResource::Breakpoint(id)));
+        let owned = self
+            .with_agent_sessions(|a, _| a.own(session, OwnedResource::Breakpoint(id)))
+            .unwrap_or(Err(AgentRefusal::NoSession));
+        if let Err(refusal) = owned {
+            // Unowned would outlive cleanup: take it back before it is sent
+            // (AG-011 review F8).
+            self.with_agent_sessions(|a, _| {
+                if let Some(layer) = a.layer_mut(session) {
+                    layer.set.retain(|b| b.id != id);
+                }
+            });
+            return Err(agent_refusal_error(&refusal));
+        }
         self.resend_agent_breakpoints(session, at.path().map(Path::to_path_buf));
         Ok(id)
     }
@@ -894,5 +913,61 @@ impl Ide {
         };
         add_layer(&mut held, kept.set.iter());
         held
+    }
+}
+
+/// An agent's function breakpoint names a symbol and nothing else: some
+/// debuggers read other forms as code (gdb's `*EXPR` linespec evaluates an
+/// expression), so only identifier characters and the separators of
+/// qualified and generic names pass (AG-011 review F4).
+pub(crate) fn agent_function_name(name: &str) -> Result<(), &'static str> {
+    const MAX: usize = 256;
+    let mut chars = name.chars();
+    let first_ok = chars
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || matches!(c, '_' | '~' | ':'));
+    let rest_ok = chars
+        .all(|c| c.is_alphanumeric() || matches!(c, '_' | ':' | '.' | '$' | '<' | '>' | ',' | '~'));
+    if name.len() <= MAX && first_ok && rest_ok {
+        Ok(())
+    } else {
+        Err(
+            "an agent function breakpoint names a function: letters, digits, `_`, `::`, `.`, `$`, `~` and `<>,` only",
+        )
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::agent_function_name;
+
+    #[test]
+    fn agent_function_names_are_symbols_only() {
+        for ok in [
+            "main",
+            "calc::divide",
+            "Widget::~Widget",
+            "Vec<i32>::push",
+            "Program.Main",
+            "_start",
+            "größe",
+        ] {
+            assert!(agent_function_name(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "*0x401000",
+            "*main+4",
+            "foo()",
+            "a b",
+            "f && g",
+            "x=1",
+            "",
+            "'f'",
+            "f;g",
+            "-f",
+            "$(rm)",
+        ] {
+            assert!(agent_function_name(bad).is_err(), "{bad}");
+        }
     }
 }

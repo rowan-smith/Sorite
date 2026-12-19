@@ -539,6 +539,14 @@ impl Access<'_> {
             _ => None,
         });
         let Some(caller) = agent else {
+            // A binding means "this call is the agent's": without the agent
+            // as caller it would skip every agent check (AG-011 review F5).
+            if cx.agent_session().is_some() {
+                return Err(denied(
+                    "an agent session binding is made only for the agent's own calls",
+                    None,
+                ));
+            }
             return Ok(AgentGate::Unchanged);
         };
         let Some(binding) = cx.agent_session() else {

@@ -144,6 +144,11 @@ pub struct VersionRule {
     /// For `command`: the arguments.
     #[serde(default)]
     pub args: Vec<String>,
+    /// For `command`: run this program from the folder of the tool's
+    /// resolved (link-free) executable instead of the tool itself, for
+    /// tools that print no version (lldb-dap: `lldb --version`).
+    #[serde(default)]
+    pub program: Option<String>,
     /// Regular expression; the first group is the version.
     pub pattern: String,
 }

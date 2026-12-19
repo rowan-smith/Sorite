@@ -100,6 +100,21 @@ impl Default for Limits {
     }
 }
 
+/// What an agent-held session adds to `initialize`. lldb-dap would source
+/// the person's `~/.lldbinit`, whose formatters may evaluate expressions in
+/// the program when a value is shown, which the agent inspection policy
+/// was not verified with (AG-011 review F2). Both spellings are sent: the
+/// original (`sourceInitFile`, LLVM 18 to 20) and the later
+/// `$__lldb_sourceInitFile`; adapters ignore names they do not know.
+pub fn agent_initialize_arguments(adapter_id: &str, arguments: &mut Value) {
+    if adapter_id == "lldb-dap"
+        && let Some(object) = arguments.as_object_mut()
+    {
+        object.insert("sourceInitFile".into(), Value::Bool(false));
+        object.insert("$__lldb_sourceInitFile".into(), Value::Bool(false));
+    }
+}
+
 /// `launch` starts the program; `attach` connects to a running one, which
 /// stopping detaches from rather than ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -838,6 +853,10 @@ impl Session {
             "supportsMemoryEvent": false,
             "supportsArgsCanBeInterpretedByShell": false,
         });
+        let mut arguments = arguments;
+        if matches!(spec.holder, ide_process::Holder::AgentSession(_)) {
+            agent_initialize_arguments(&spec.adapter_id, &mut arguments);
+        }
         session.send("initialize", arguments, Pending::Initialize)?;
         Ok(session)
     }

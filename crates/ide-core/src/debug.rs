@@ -1216,6 +1216,25 @@ impl Ide {
         self.debug_artifact_options(run, target, LaunchOptions::default())
     }
 
+    /// [`Ide::debug_artifact`] for a session `holder` answers for, with
+    /// extra adapter variables (real-adapter fixtures isolate `HOME`). Test
+    /// builds only (amendment 2).
+    #[cfg(any(test, feature = "testing"))]
+    pub fn debug_artifact_held(
+        &mut self,
+        run: super::tasks::RunId,
+        target: &str,
+        holder: Holder,
+        adapter_env: &[(&str, &str)],
+    ) -> Result<u64, String> {
+        let mut plan = self.debug_launch_plan_with(run, target, LaunchOptions::default())?;
+        for (name, value) in adapter_env {
+            plan.adapter.env.insert((*name).into(), (*value).into());
+        }
+        let project = self.tasks.run_project(run);
+        self.start_debugging_masked(plan, target, Vec::new(), project.as_deref(), holder)
+    }
+
     /// [`Ide::debug_artifact`] as a run configuration describes it.
     pub(crate) fn debug_artifact_options(
         &mut self,

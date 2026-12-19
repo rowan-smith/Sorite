@@ -37,6 +37,14 @@ origin = "system"
 roots = ["${ProgramFiles}/LLVM"]
 os = ["windows"]
 
+# lldb-dap prints no version; the same installation's lldb does. Only a
+# version confirmed this way reaches the agent inspection policy (AG-011).
+[[tool.version]]
+from = "command"
+program = "lldb"
+args = ["--version"]
+pattern = 'lldb version ([0-9]+(?:\.[0-9]+)*)'
+
 [[tool.version]]
 from = "path"
 pattern = '(?:llvm-|llvm@|llvm/|lldb-dap-)([0-9]+)'

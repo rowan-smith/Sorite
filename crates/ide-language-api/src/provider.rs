@@ -349,8 +349,10 @@ pub struct ResolvedTool {
     pub path: PathBuf,
     /// For people: version and where it came from, e.g. `3.12.1, pyenv`.
     pub label: String,
-    /// The version the host's probe read, when it read one (contract
-    /// 3.16): what a provider reports as [`LaunchPlan::adapter_version`].
+    /// The version the host's probe confirmed from the installation itself
+    /// (the tool's or a sibling's output, or a metadata file; never path
+    /// text), when it did (contract 3.16): what a provider reports as
+    /// [`LaunchPlan::adapter_version`].
     pub version: Option<String>,
 }
 

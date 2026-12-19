@@ -775,13 +775,16 @@ Not measured. Nothing is created, drawn or polled without an agent session; the 
 
 ## AG-011: Security review and adversarial validation {#ag-011}
 
-**In progress.** Real-adapter verification, the flooding adapter test and the measurements are done; the independent review is running and its findings are folded in here before the package closes.
+**In progress.** Real-adapter verification, the flooding adapter test, the measurements and the [independent review](#ag-011-review) are done, and the review's findings are fixed or recorded; the package closes once the extended CI run on the fixes is green.
 
 ### What changed
 
-- **Adapter versions reach the policy.** `ResolvedTool.version` (provider contract 3.16) carries the toolchain probe's version; the Rust and C++ providers report the lldb-dap (or gdb) version and the .NET provider the netcoredbg version as `LaunchPlan.adapter_version`. Python, Java and JavaScript report none, so they stay refused.
-- **Product policy table.** Two entries, both `lldb-dap`, for `threads`, `stackTrace`, `scopes` and `variables` only: versions 18.x (Linux CI, Ubuntu `lldb-18`) and 22.x (Windows CI, pinned LLVM 22.1.8). `evaluate`, `source`, `loadedSources` and `disassemble` stay unverified and refused. An lldb-dap the probe cannot date (Xcode's on macOS, a bare `lldb-dap` on PATH) is refused. Each entry names its test.
-- **Windows CI.** The lldb-dap folder is now `lldb-dap-22`, so the probe reads its version from the path (`native-debug.toml`).
+- **Adapter versions reach the policy, confirmed.** `ResolvedTool.version` (provider contract 3.16) carries a version the toolchain probe confirmed from the installation itself: the tool's own output, a sibling program's (lldb-dap prints none, so the probe runs `lldb --version` from the link-free folder of the same installation; probe rule field `program`), or a metadata file. A version read from path text never reaches it. The Rust and C++ providers report the lldb-dap (or gdb) version and the .NET provider the netcoredbg version as `LaunchPlan.adapter_version`. Python, Java and JavaScript report none, so they stay refused.
+- **Product policy table.** Two entries, both `lldb-dap`, for `threads`, `stackTrace`, `scopes` and `variables` only, each keyed by the system it was verified on: 18.x on Linux (Ubuntu `lldb-18`) and 22.x on Windows (pinned LLVM 22.1.8). `evaluate`, `source`, `loadedSources` and `disassemble` stay unverified and refused. An lldb-dap the probe cannot date (Xcode's on macOS, a bare `lldb-dap` on PATH) is refused. Each entry names its test.
+- **Agent-held lldb-dap never reads init files.** `initialize` for an agent-held lldb-dap carries `sourceInitFile: false` (and the later spelling `$__lldb_sourceInitFile`), so the person's `~/.lldbinit` formatters cannot run program code during agent reads. The person's own sessions are unchanged.
+- **Agent function breakpoints name symbols only** (letters, digits, `_`, `::`, `.`, `$`, `~`, `<>,`): forms some debuggers evaluate, such as gdb's `*EXPR`, are refused.
+- **Hardening from the review:** a call carrying an agent session binding without the agent as caller is refused; `approve_agent_charter` is test-build only like the request; a launch or breakpoint the ledger cannot take is stopped or withdrawn at once.
+- **Windows CI.** The lldb-dap folder is `lldb-dap-22`, beside its `lldb.exe`.
 - **Fake adapter.** A program line `flood N` prints N 256-byte output events.
 
 ### Real adapters (mandatory test 17) {#ag-011-adapters}
@@ -790,14 +793,14 @@ Each fixture holds an object whose getter (method, property, formatter) writes a
 
 | Adapter | Test (`ide-core/tests/debug_real.rs`, ignored, real-toolchain CI) | Result | Policy |
 |---|---|---|---|
-| lldb-dap 18 (Linux) | `lldb_dap_inspection_never_runs_a_getter_in_rust`, `…_in_cpp` | Getter never ran (local VM and Linux CI) | Admitted, reads only |
-| lldb-dap 22.1.8 (Windows) | Same tests | Windows CI (extended run) | Admitted, reads only, once the run is green |
+| lldb-dap 18 (Linux) | `lldb_dap_inspection_never_runs_a_getter_in_rust`, `…_in_cpp`, `lldb_dap_agent_sessions_never_source_the_persons_lldbinit` | Getter never ran; a `~/.lldbinit` Python summary that calls the getter runs in the person's session (control) and not in the agent-held one (local VM; Linux CI) | Admitted on Linux, reads only |
+| lldb-dap 22.1.8 (Windows) | Getter tests (the init-file fixture is Linux only: Windows locates `.lldbinit` from the profile folder, not `HOME`) | Windows CI (extended run) | Admitted on Windows, reads only, once the run is green |
 | Xcode lldb-dap (macOS) | Same tests | Version unknown | Refused |
 | debugpy 1.8.22 | `debugpy_inspection_is_refused_unless_it_runs_no_getter` | Extended CI run; refused whatever it shows (debugpy and netcoredbg are expected to evaluate properties when expanded) | Refused |
 | netcoredbg 3.1.3 | `netcoredbg_inspection_is_refused_unless_it_runs_no_getter` | Extended CI run; refused whatever it shows (debugpy and netcoredbg are expected to evaluate properties when expanded) | Refused |
 | java-debug, js-debug | None | No version reported | Refused |
 
-Unit test `agent_observe::tests::only_verified_lldb_dap_versions_are_admitted` pins the table: 18.x and 22.x admitted for the four reads; no version, 17, 19, 20.1.8 and 23 refused; every other adapter refused.
+Unit test `agent_observe::tests::only_verified_lldb_dap_versions_are_admitted` pins the table on each system: the version verified there admitted for the four reads; no version, 17, 19, 20.1.8, 23 and the other system's version refused; every other adapter refused.
 
 ### Mandatory tests 1 to 18
 
@@ -846,6 +849,23 @@ The native app's idle memory with AI off was not re-measured here (no room on th
 
 No CPU-time or memory limit is applied to agent process trees on any platform; the charter's budgets (operations, stops, launches, output) bound what the agent can make the program do, not what the program itself uses. For the owner at AG-012: crash orphans on Linux and macOS and the Windows start window are the remaining containment gaps; closing them needs a parent-death signal or a supervisor process (Linux and macOS) and E-02 (Windows), each a separate decision.
 
+### Independent review {#ag-011-review}
+
+A separate read-only review of `f1574a31` (access rule, DAP allow-list, adapter policy, sessions, cleanup, takeover, release gate). It found no way for request data, model output or adapter messages to set caller, session, generation or class; no agent path to a person's session or to program code (`evaluate`, `setVariable`, memory and attach are refused in `Session::send` for any agent holder); no route for a release build to reach agent debugger access (`release_features.py` passes); and no defect in cleanup, takeover or races.
+
+| # | Finding | Outcome |
+|---|---|---|
+| F1 (P1) | The policy version came from unanchored path text: any folder named `llvm-18` or `lldb-dap-18` dated whatever lldb-dap it held | Fixed: only versions confirmed from the installation reach the policy (sibling `lldb --version`, metadata file or the tool's own output) |
+| F2 (P2) | The getter fixtures miss the realistic vector: `~/.lldbinit` formatters that evaluate expressions | Fixed: agent-held lldb-dap starts without init files; a real fixture shows the vector runs in a person's session and not in an agent's |
+| F3 (P2) | The policy was keyed by version only, not by system | Fixed: each entry names the system it was verified on; macOS has none |
+| F4 (P2) | Function breakpoint names were free text (gdb's `*EXPR` evaluates) | Fixed: symbol characters only |
+| F5 (P3) | A binding without the agent as caller skipped the agent checks (no call site) | Fixed and tested (`forged_replayed_and_lost_contexts_are_refused`) |
+| F6 (P3) | `approve_agent_charter` was not test-gated | Fixed |
+| F7 (P3) | The route endpoint is not checked per call; only a route change ends the session | Recorded for AG-012: requests carry no endpoint today, and endpoint changes already end the session |
+| F8 (P3) | A launch or breakpoint the ledger refused stayed live | Fixed: stopped or withdrawn at once |
+| F9 (P3) | After a takeover the run record keeps the agent holder, so the Run view's stop or rerun can end the person's session | Recorded for AG-012 (person actions only; consistency, not an agent path) |
+| F10 (P3, test builds) | The test adapter policy admits any version of `adapterID` "fake" | Recorded: test builds only, by design |
+
 ### Checks
 
 | Command | Result |
@@ -861,3 +881,5 @@ No CPU-time or memory limit is applied to agent process trees on any platform; t
 - debugpy, netcoredbg, java-debug, js-debug and Xcode's lldb-dap stay refused for agents: agentic debugging, once accepted, covers Rust and C/C++ with lldb-dap on Linux and Windows only.
 - Running the real fixtures locally needs the debuggee built with debug information; `CARGO_PROFILE_DEV_DEBUG=line-tables-only` hides locals (the fixtures then fail rather than pass).
 - Test names in the injection corpus wait for test runs in agent sessions (AG-013).
+- A version is confirmed by running the installation's own `lldb`. A trusted folder's toolchain override can choose both the adapter and that `lldb`; that is within what trust already allows (it can run any program there), so the policy treats it as the person's choice.
+- macOS: no lldb-dap is verified (Xcode's prints an Apple version, and Homebrew's was not tested), so agents cannot debug there.

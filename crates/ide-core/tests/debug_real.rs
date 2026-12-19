@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
-use ide_core::debug::{Children, SessionState, SourceMatch};
+use ide_core::debug::{Children, Holder, SessionState, SourceMatch};
 use ide_core::languages::provider::OutputStream;
 use ide_core::tasks::{RunId, RunState, TaskId};
 use ide_core::{Ide, IdeOptions, ProjectsState};
@@ -1130,4 +1130,76 @@ class Widget
         "{what}: the policy admits an adapter whose inspection ran a getter"
     );
     f.ide.debug_stop();
+}
+
+/// AG-011 review F2: lldb-dap sources the person's `~/.lldbinit`, whose
+/// formatters can evaluate expressions in the program when a value is
+/// shown. The control (a person's session) shows the vector is real; an
+/// agent-held session starts lldb-dap without init files, so the same
+/// inspection runs nothing. Linux only: there `HOME` locates the init file
+/// and lldb-dap 18 is verified (Windows reads the profile folder, macOS
+/// has no verified lldb-dap).
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires a C++ compiler, CMake and lldb-dap with Python"]
+fn lldb_dap_agent_sessions_never_source_the_persons_lldbinit() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let marker = base.join("getter-ran");
+    let home = base.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join(".lldbinit"),
+        "type summary add Widget --python-script \"valobj.EvaluateExpression('get()'); return 'from lldbinit'\"\n",
+    )
+    .unwrap();
+    let home_text = home.to_string_lossy().into_owned();
+    let source = format!("#define MARKER {}\n{CPP_GETTER}", literal(&marker));
+    let mut f = fixture(&[
+        (
+            "CMakeLists.txt",
+            "cmake_minimum_required(VERSION 3.21)\nproject(getter CXX)\nadd_executable(getter main.cpp)\n",
+        ),
+        ("main.cpp", &source),
+    ]);
+    run_task(&mut f.ide, "cmake:configure:Debug");
+    let build = run_task(&mut f.ide, "cmake:build:Debug");
+    let main = f.root.join("main.cpp");
+    f.ide.toggle_breakpoint(&main, 15).unwrap();
+    let env = [("HOME", home_text.as_str())];
+    for holder in [Holder::Person, Holder::AgentSession(1)] {
+        let _ = std::fs::remove_file(&marker);
+        let id = f
+            .ide
+            .debug_artifact_held(build, "getter", holder, &env)
+            .unwrap();
+        wait(&mut f.ide, "the stop", Duration::from_secs(60), |ide| {
+            ide.debug_session_by_id(id)
+                .is_some_and(|s| *s.state() == SessionState::Stopped)
+        });
+        f.ide.debug_focus(id).unwrap();
+        wait(
+            &mut f.ide,
+            "the breakpoint",
+            Duration::from_secs(60),
+            |ide| paused_at(ide, &main, 15),
+        );
+        assert_inspected(&inspect_like_an_agent(&mut f.ide), &["w", "size"]);
+        let ran = marker.exists();
+        eprintln!("AG-011 lldbinit fixture: {holder:?}: getter ran: {ran}");
+        match holder {
+            Holder::Person => assert!(
+                ran,
+                "control: the person's lldbinit formatter did not run (lldb without Python?)"
+            ),
+            Holder::AgentSession(_) => {
+                assert!(!ran, "an agent-held lldb-dap sourced the person's lldbinit")
+            }
+        }
+        f.ide.debug_stop();
+        wait(&mut f.ide, "the end", Duration::from_secs(30), |ide| {
+            ide.debug_session_by_id(id)
+                .is_none_or(|s| !s.state().is_live())
+        });
+    }
 }

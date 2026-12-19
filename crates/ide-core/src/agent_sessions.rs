@@ -1720,6 +1720,11 @@ impl Ide {
     /// is off, and when a folder it names closed or changed permission
     /// since the draft was made. The subsystem exists only from here on.
     pub fn approve_agent_charter(&mut self, draft: CharterDraft) -> Result<AgentSessionId, String> {
+        // Like the request: product builds start no agent session until the
+        // owner accepts agentic debugging (AG-012; AG-011 review F6).
+        if !crate::access::AGENT_TEST_BUILD {
+            return Err("agent sessions are not available in this build".into());
+        }
         if !self.ai_enabled() {
             return Err("AI is switched off".into());
         }

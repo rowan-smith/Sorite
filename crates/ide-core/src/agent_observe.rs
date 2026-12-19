@@ -69,6 +69,9 @@ pub struct AdapterPolicy {
     /// The `adapterID` the provider sends.
     pub adapter_id: &'static str,
     pub versions: Versions,
+    /// The operating systems (`std::env::consts::OS`) the test verified it
+    /// on; empty means every one (the test adapter only).
+    pub os: &'static [&'static str],
     pub requests: &'static [&'static str],
     /// The test that verified it.
     pub verified_by: &'static str,
@@ -85,6 +88,7 @@ const PRODUCT_POLICIES: &[AdapterPolicy] = &[
             at_least: "18",
             below: "19",
         },
+        os: &["linux"],
         requests: LLDB_DAP_REQUESTS,
         verified_by: "debug_real::lldb_dap_inspection_never_runs_a_getter_in_rust and _in_cpp (Linux, LLVM 18)",
     },
@@ -94,6 +98,7 @@ const PRODUCT_POLICIES: &[AdapterPolicy] = &[
             at_least: "22",
             below: "23",
         },
+        os: &["windows"],
         requests: LLDB_DAP_REQUESTS,
         verified_by: "debug_real::lldb_dap_inspection_never_runs_a_getter_in_rust and _in_cpp (Windows, LLVM 22)",
     },
@@ -110,6 +115,7 @@ const TEST_POLICIES: &[AdapterPolicy] = &[
     AdapterPolicy {
         adapter_id: "fake",
         versions: Versions::Any,
+        os: &[],
         requests: INSPECTION_REQUESTS,
         verified_by: "agent_observe::a_getter_is_never_evaluated_by_any_allowed_request",
     },
@@ -119,6 +125,7 @@ const TEST_POLICIES: &[AdapterPolicy] = &[
             at_least: "1.2",
             below: "2",
         },
+        os: &[],
         requests: &["threads", "stackTrace", "scopes", "variables"],
         verified_by: "agent_observe::unknown_adapters_versions_and_requests_are_refused",
     },
@@ -174,14 +181,17 @@ pub fn verified_adapter(
     let mut known = false;
     for policy in adapter_policies().filter(|p| p.adapter_id == adapter_id) {
         known = true;
-        if policy.versions.covers(version) {
+        if policy.versions.covers(version)
+            && (policy.os.is_empty() || policy.os.contains(&std::env::consts::OS))
+        {
             return Ok(policy);
         }
     }
     let version = version.unwrap_or("an unknown version");
     Err(if known {
         format!(
-            "agents cannot debug with `{adapter_id}` {version}: that version's inspection is not verified"
+            "agents cannot debug with `{adapter_id}` {version} on {}: that version's inspection is not verified there",
+            std::env::consts::OS
         )
     } else {
         format!(
@@ -1265,11 +1275,17 @@ mod tests {
     use super::*;
 
     /// AG-011: the product table admits only the lldb-dap versions the
-    /// real-adapter fixtures verified, for reads only; every other adapter
-    /// and an undated lldb-dap fail closed.
+    /// real-adapter fixtures verified, on the system they verified them
+    /// on, for reads only; every other adapter, system and an undated
+    /// lldb-dap fail closed (macOS has no verified entry).
     #[test]
     fn only_verified_lldb_dap_versions_are_admitted() {
-        for version in ["18", "18.1.8", "22", "22.1.8"] {
+        let here: &[&str] = match std::env::consts::OS {
+            "linux" => &["18", "18.1.3"],
+            "windows" => &["22", "22.1.8"],
+            _ => &[],
+        };
+        for version in here {
             let policy = verified_adapter("lldb-dap", Some(version)).unwrap();
             assert_eq!(policy.requests, LLDB_DAP_REQUESTS);
             assert!(policy.verified_by.starts_with("debug_real::"));
@@ -1277,7 +1293,18 @@ mod tests {
                 assert!(!policy.requests.contains(&request), "{request}");
             }
         }
-        for version in [None, Some("17"), Some("19"), Some("20.1.8"), Some("23")] {
+        let elsewhere = match std::env::consts::OS {
+            "linux" => "22.1.8",
+            _ => "18.1.3",
+        };
+        for version in [
+            None,
+            Some("17"),
+            Some("19"),
+            Some("20.1.8"),
+            Some("23"),
+            Some(elsewhere),
+        ] {
             assert!(
                 verified_adapter("lldb-dap", version).is_err(),
                 "{version:?}"

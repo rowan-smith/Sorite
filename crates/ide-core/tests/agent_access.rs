@@ -439,6 +439,15 @@ fn forged_replayed_and_lost_contexts_are_refused() {
     // A run with no session keeps today's rule.
     f.ide.check(&outside(RUN + 5), read).unwrap();
 
+    // A binding on a call that is not the agent's (the person's caller
+    // carrying an agent session): refused, never a way around the agent
+    // checks (AG-011 review F5).
+    let person = ide_core::access::user().in_agent_session(mine);
+    let r = reason(f.ide.check(&person, read));
+    assert!(r.contains("only for the agent's own calls"), "{r}");
+    let r = reason(f.ide.agent_call(&person, read, "read"));
+    assert!(r.contains("only for the agent's own calls"), "{r}");
+
     // An agent operation outside any session.
     let op = Request::new(AccessClass::Privileged(Privilege::DebuggerControl))
         .agent_operation(OperationClass::DebugObserve);
