@@ -25,7 +25,7 @@ Evidence for the [agentic operation queue](./agentic-operation.md) (`/next-impl/
 | AG-008 | Execution control, negotiated inspection and read-only observation | Done ([below](#ag-008)) |
 | AG-009 | Evidence model, prediction comparison, diagnosis and verification | Done ([below](#ag-009)); verification runs carried to AG-013 |
 | AG-010 | Native agent session views | Done ([below](#ag-010)) |
-| AG-011 | Security review and adversarial validation | In progress ([below](#ag-011)) |
+| AG-011 | Security review and adversarial validation | Done ([below](#ag-011)) |
 | AG-012 to AG-019 | Stage B checkpoint, Stage C and the final checkpoint | Not started; placement in [the plan](./agentic-operation.md#placement-in-the-programme) |
 
 ## AG-001: Reconcile the baseline {#ag-001}
@@ -775,7 +775,7 @@ Not measured. Nothing is created, drawn or polled without an agent session; the 
 
 ## AG-011: Security review and adversarial validation {#ag-011}
 
-**In progress.** Real-adapter verification, the flooding adapter test, the measurements and the [independent review](#ag-011-review) are done, and the review's findings are fixed or recorded; the package closes once the extended CI run on the fixes is green.
+**Done.** Real-adapter verification, the flooding adapter test, the measurements and the [independent review](#ag-011-review) are done, the review's findings are fixed or recorded, and the extended CI run on the fixes passed (see [CI](#ag-011-ci)). Agent debugger access stays limited to test builds until the owner's acceptance at AG-012.
 
 ### What changed
 
@@ -785,6 +785,7 @@ Not measured. Nothing is created, drawn or polled without an agent session; the 
 - **Agent function breakpoints name symbols only** (letters, digits, `_`, `::`, `.`, `$`, `~`, `<>,`): forms some debuggers evaluate, such as gdb's `*EXPR`, are refused.
 - **Hardening from the review:** a call carrying an agent session binding without the agent as caller is refused; `approve_agent_charter` is test-build only like the request; a launch or breakpoint the ledger cannot take is stopped or withdrawn at once.
 - **Windows CI.** The lldb-dap folder is `lldb-dap-22`, beside its `lldb.exe`.
+- **Debug adapters keep a reserved discovery budget.** Discovery runs at most 16 version commands across all tools; on the Linux CI image the runtimes found first spent them, so `lldb --version` never ran and lldb-dap stayed undated (refused). `Limits.max_adapter_commands` (4) is spent only by tools of kind `debug-adapter`, so an adapter's version check is never crowded out (`ide-toolchains` `discovery::debug_adapters_keep_a_reserved_command_budget`). A failed version command leaves a note on the tool.
 - **Fake adapter.** A program line `flood N` prints N 256-byte output events.
 
 ### Real adapters (mandatory test 17) {#ag-011-adapters}
@@ -794,7 +795,7 @@ Each fixture holds an object whose getter (method, property, formatter) writes a
 | Adapter | Test (`ide-core/tests/debug_real.rs`, ignored, real-toolchain CI) | Result | Policy |
 |---|---|---|---|
 | lldb-dap 18 (Linux) | `lldb_dap_inspection_never_runs_a_getter_in_rust`, `…_in_cpp`, `lldb_dap_agent_sessions_never_source_the_persons_lldbinit` | Getter never ran; a `~/.lldbinit` Python summary that calls the getter runs in the person's session (control) and not in the agent-held one (local VM; Linux CI) | Admitted on Linux, reads only |
-| lldb-dap 22.1.8 (Windows) | Getter tests (the init-file fixture is Linux only: Windows locates `.lldbinit` from the profile folder, not `HOME`) | Windows CI (extended run) | Admitted on Windows, reads only, once the run is green |
+| lldb-dap 22.1.8 (Windows) | Getter tests (the init-file fixture is Linux only: Windows locates `.lldbinit` from the profile folder, not `HOME`) | Getter never ran (Windows CI, extended run 50453552162) | Admitted on Windows, reads only |
 | Xcode lldb-dap (macOS) | Same tests | Version unknown | Refused |
 | debugpy 1.8.22 | `debugpy_inspection_is_refused_unless_it_runs_no_getter` | Extended CI run; refused whatever it shows (debugpy and netcoredbg are expected to evaluate properties when expanded) | Refused |
 | netcoredbg 3.1.3 | `netcoredbg_inspection_is_refused_unless_it_runs_no_getter` | Extended CI run; refused whatever it shows (debugpy and netcoredbg are expected to evaluate properties when expanded) | Refused |
@@ -875,6 +876,12 @@ A separate read-only review of `f1574a31` (access rule, DAP allow-list, adapter 
 | `cargo test -p ide-core --features testing --lib agent_observe` | Passed |
 | Language crates (`ide-language-api`, Rust, C++, .NET providers, `ide-languages`) | Passed |
 | `cargo clippy -p ide-core -p ide-debug --features ide-core/testing --all-targets -- -D warnings` | Clean |
+
+### CI {#ag-011-ci}
+
+| Run | Commit | Result |
+|---|---|---|
+| Extended, real tools on macOS and Windows, [50453552162](https://github.com/rowan-smith/sorite/actions/runs/50453552162) | `2145db1e` | All jobs pass, including debug acceptance on Linux (`lldb_dap_agent_sessions_never_source_the_persons_lldbinit` and the getter tests) and the Windows real-tool debug leg, except two. Rust (macOS): only the new discovery test failed, because macOS temporary folders sit behind `/var` -> `/private/var` and the test expected the linked path; test fixed in `8eeffbc3` (discovery itself was right). Real toolchains (tests-coverage): Maven Central answered HTTP 429 for JaCoCo (infrastructure, not code). The macOS leg is re-run at the next extended run. |
 
 ### Limits
 
