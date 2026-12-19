@@ -703,6 +703,12 @@ The owner approved the direction of ADRs 0099, 0100 and 0101 subject to these fo
 | Windows `an_extensions_commands_join_the_toolbar_explorer_and_tab_menus` ("main.rs is open") | The test waited a fixed 4 frames for an asynchronous open; with the coordinator also reading files the Windows runner needed more. Indexing does not share the file-open pool (it has its own thread). | The test waits for the open, as the other tests in that file do. |
 | macOS `nothing_runs_without_an_indexer` | The test's session now had a standard indexer (the symbol index); whether its store opened within 20 polls was a race that macOS lost. | The test turns the symbol index off, which is what "without an indexer" now means; `symbol_index.rs` covers the default-on path. |
 
+**Rerun: extended run [50474443122](https://github.com/rowan-smith/sorite/actions/runs/50474443122) on `ee382d0c`** (extended tier, real toolchains on all three systems, dev builds): every job green except one Windows test.
+
+| Failure | Root cause | Fix |
+|---|---|---|
+| Windows `the_workbench_activates_on_first_use_only_and_never_with_ai_off` (activation 62 ms, budget 50 ms) | Not related to indexing (the test opens no folder). The first activation of the AI workbench wrote the conversation store's "history moved" marker durably on the owner thread, even when there was no earlier history to move: folder creation, a temporary file flushed to disk, a rename and a folder flush. A disk flush on the Windows runner costs tens of milliseconds. | The marker is written only when earlier history was actually moved (a one-time step); otherwise activation reads and writes nothing. The test now also checks that activation wrote no file. Budget unchanged. Synchronous persistence on the owner thread is measured in full at AW-013 as the owner required. |
+
 **Symbol de-duplication** was revised to the conservative rule in the decisions above. The view is recomputed from every row that arrived (`SymbolSearch.sources`), so the result does not depend on which source answered first; each regression test checks both orders.
 
 **Interaction while indexing** (native app, release build, Xvfb with software rendering, one fresh configuration per run, so the index builds from empty while the measurement runs; `sorite --perf-startup` and `--perf-typing 200` on a file inside the folder; 3 runs each):

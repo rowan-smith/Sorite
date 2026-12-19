@@ -626,27 +626,31 @@ impl ConversationStore {
         if state.is_some_and(|s| s.migrated_history) {
             return;
         }
-        if let Some(legacy) = legacy.filter(|c| !c.is_empty()) {
-            let title = legacy
-                .turns()
-                .next()
-                .map_or_else(|| "Earlier chat".to_owned(), |t| clean_title(&t.question));
-            let Ok(id) = self.create(&format!("Earlier chat: {title}"), workspace, now) else {
+        // Nothing to move: no marker either. Writing it durably (a flushed
+        // temporary file and a rename) on the owner thread is what made
+        // the first activation slow on Windows (P4-006 checkpoint run).
+        let Some(legacy) = legacy.filter(|c| !c.is_empty()) else {
+            return;
+        };
+        let title = legacy
+            .turns()
+            .next()
+            .map_or_else(|| "Earlier chat".to_owned(), |t| clean_title(&t.question));
+        let Ok(id) = self.create(&format!("Earlier chat: {title}"), workspace, now) else {
+            return;
+        };
+        for turn in legacy.turns() {
+            let ok = self
+                .append(&id, TurnKind::Prompt, &turn.question, now)
+                .is_ok()
+                && self
+                    .append(&id, TurnKind::Answer, &turn.answer, now)
+                    .is_ok();
+            if !ok {
+                // Keep the marker unwritten: the move is tried again,
+                // into a fresh conversation, next time.
+                let _ = self.delete(&id);
                 return;
-            };
-            for turn in legacy.turns() {
-                let ok = self
-                    .append(&id, TurnKind::Prompt, &turn.question, now)
-                    .is_ok()
-                    && self
-                        .append(&id, TurnKind::Answer, &turn.answer, now)
-                        .is_ok();
-                if !ok {
-                    // Keep the marker unwritten: the move is tried again,
-                    // into a fresh conversation, next time.
-                    let _ = self.delete(&id);
-                    return;
-                }
             }
         }
         let file = StoreFile {
