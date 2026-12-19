@@ -336,7 +336,16 @@ mod tests {
             .arg("30")
             .spawn()
             .unwrap();
-        let target = super::inspect(child.id(), &supervisor).unwrap();
+        // Right after spawn the child may not have run `exec` yet and
+        // still carries the test binary's name; wait (bounded) for it.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let target = loop {
+            let target = super::inspect(child.id(), &supervisor).unwrap();
+            if target.name == "sleep" || std::time::Instant::now() > deadline {
+                break target;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
         assert_eq!(target.name, "sleep");
         assert!(!target.started.is_empty());
         assert_eq!(super::inspect_again(&target, &supervisor).unwrap(), target);

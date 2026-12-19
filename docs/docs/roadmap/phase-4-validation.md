@@ -1017,6 +1017,7 @@ Place: shell persistence (U4). Restored tabs use the shared tab strip and the ex
 | Session-level | `cargo test -p ide-core --features testing --test workspace_session --test subsystems --test foundations --test semantics --test languages` | Pass: 4, 5, 1, 21, 8 |
 | Language services | `cargo test -p ide-languages` | Pass (lsp_lifecycle 25, including the new test) |
 | Desktop | `cargo test -p sorite-desktop --bin sorite` | 257 passed, 8 ignored |
+| Core | `cargo test -p ide-core --features testing --no-fail-fast` | 998 passed, 1 failed under full-suite load: `attach::tests::an_own_process_is_read_and_a_reused_number_is_noticed` read the child's name before it ran `exec` (a race in the test, unchanged since Phase 3); the test now waits up to 5 s for the exec, and passes |
 | Workspace build | `cargo check --workspace --all-targets --locked` | Pass |
 | Lints | `cargo fmt --all -- --check`; `cargo clippy -p ide-core --features testing --all-targets -- -D warnings`; `cargo clippy -p ide-languages -p ide-workbench -p sorite-desktop --all-targets -- -D warnings` | Pass |
 | Docs | `npm run build` in `docs/` | Pass |
