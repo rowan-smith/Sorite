@@ -7,7 +7,7 @@ sidebar_label: Agentic workbench validation
 
 :::info[In progress]
 
-Evidence for the [unified agentic workbench queue](./agentic-workbench.md) (`/next-impl/agentic-workbench/`, AW-001 to AW-014), which runs in Phase 4 beside the [agentic operation queue](./agentic-operation-validation.md). Performance figures are advisory and never a gate (AGENTS.md). AW-004 to AW-009 wait for the owner's acceptance at AG-006.
+Evidence for the [unified agentic workbench queue](./agentic-workbench.md) (`/next-impl/agentic-workbench/`, AW-001 to AW-014), which runs in Phase 4 beside the [agentic operation queue](./agentic-operation-validation.md). Performance figures are advisory and never a gate (AGENTS.md). AW-004 to AW-009 followed the owner's acceptance of ADRs 0076 and 0077 (2026-12-18); AW-010 is the first owner stop.
 
 :::
 
@@ -18,8 +18,8 @@ Evidence for the [unified agentic workbench queue](./agentic-workbench.md) (`/ne
 | AW-001 | Reconcile the baseline | Done ([below](#aw-001)) |
 | AW-002 | Workspace tab type contract and contributed tabs | Done ([below](#aw-002)) |
 | AW-003 | Subject contexts, view badges and structured progress | Done ([below](#aw-003)) |
-| AW-004 to AW-009 | Conversations, runs and views | Wait for AG-006 acceptance |
-| AW-010 | Checkpoint A (STOP) | Before P4-033 |
+| AW-004 to AW-009 | Conversations, runs and views | Done ([AW-004](#aw-004) to [AW-009](#aw-009)) |
+| AW-010 | Checkpoint A (STOP) | Waiting for the owner ([below](#aw-010)) |
 | AW-011 to AW-014 | Integration, evaluation, performance, final checkpoint | After the P4-034 checkpoint and AG-019 |
 
 ## AW-001: Reconcile the baseline {#aw-001}
@@ -544,3 +544,68 @@ Not measured. The Agents window reads run state only when drawn after an `ai`, `
 - The run set keeps 8 live and 16 ended runs (AW-006), below the specification's 50; the window bound is 50.
 - One chat at a time: its attachments and options are shared by all conversation tabs.
 - Fixed after the AW-009 commit: a run stopped while it waited for the person (plan, task or review) left the AI session idle, and its summary was not written to the conversation until something else happened. The core now writes pending summaries on every poll (an empty queue costs nothing). `agent_runs::a_conversation_run_gets_a_summary_and_resuming_starts_a_new_run_without_authority` now waits for the plan approval state; it had passed only when the run was stopped mid-request, and failed on CI (Linux) when timing differed.
+
+## AW-010: Checkpoint A, functional agentic workbench {#aw-010}
+
+Date 2026-12-19. Owner stop. The owner is asked to formally accept ADRs [0080](../adr/0080-workbench-tab-types-and-generic-surface-contributions.md), [0081](../adr/0081-conversations-agent-runs-and-execution-authority.md) and [0082](../adr/0082-sorite-ai-bundled-extension.md) (accepted in principle 2026-12-12).
+
+### What the workbench does now
+
+| Package | Delivered |
+|---|---|
+| [AW-002](#aw-002) | Generic workspace tab types; extensions contribute tabs through the same contract as built-in ones |
+| [AW-003](#aw-003) | Subject contexts (access checked before the subject is read), view badges, structured progress steps |
+| [AW-004](#aw-004) | Sorite AI's views and commands come from a bundled first-party contribution, activated lazily on first use; nothing runs while AI is off |
+| [AW-005](#aw-005) | Conversation store: bounded, persisted by default (D5), closed and released when AI is turned off |
+| [AW-006](#aw-006) | Bounded run set (8 live, 16 ended) with one writer, lifecycle ownership and run summaries written into the conversation |
+| [AW-007](#aw-007) | Sessions window: list, open, rename, export, delete (with confirmation) |
+| [AW-008](#aw-008) | Conversation tab: transcript, model choice, history consent before earlier turns are sent |
+| [AW-009](#aw-009) | Agents window with run cards and controls; chat answers in conversations; the native `ai` view is retired and stored layouts are migrated |
+
+Screenshots (native app, shop example, both themes): [Sessions](pathname:///img/docs/guides/ai/sessions-dark.png), [conversation](pathname:///img/docs/guides/ai/conversation-dark.png), [Agents](pathname:///img/docs/guides/ai/agents-dark.png), [chat](pathname:///img/docs/guides/ai/chat-dark.png), [setup dialog](pathname:///img/docs/guides/ai/no-provider-dark.png). User guide: [AI](../guides/ai.md).
+
+### Fixes found while preparing the checkpoint
+
+| Commit | Fix |
+|---|---|
+| `708e4caf` | A run stopped while waiting for approval got its summary only after later activity ([AW-009 limits](#aw-009)) |
+| `9997b7cd` | Real-toolchain desktop acceptance flows follow the new containers (Problems badge in the tab name, agent runs through a conversation) |
+| `b04e962e` | Windows: agent breakpoint paths were canonicalised to the `\\?\` form and never matched ([agentic operation ledger](./agentic-operation-validation.md)) |
+| `9940ad66` | Windows: run-configuration programs are joined in native separator form; agent stop polling in tests no longer spends the operations budget on slow runners; the C# acceptance test clears a notification lying over the failing-test row, as a person would |
+
+### Checks
+
+| Check | Result |
+|---|---|
+| Local: fmt, workspace clippy, `ide-core` testing clippy, full `ide-core` suite, desktop suite, session host | Clean, passed |
+| Local: C# desktop acceptance with .NET 10 and csharp-ls 0.28.0 | Passed through the test step; the debugging step needs netcoredbg, not installed here |
+| CI push run [50420448231](https://github.com/rowan-smith/sorite/actions/runs/50420448231) on `9940ad66` | Success |
+| CI extended run [50420451502](https://github.com/rowan-smith/sorite/actions/runs/50420451502) on `9940ad66`, attempt 1 | All jobs passed on Linux, Windows and macOS (Rust, native workflows, real toolchains, debug and WebView acceptance) except one Linux test in `ide-languages` |
+| Attempt 2 (failed jobs, then the 8 dev builds) | Running (recorded when it finishes) |
+
+The Linux failure, `declared_lsp::crash_loops_stop_at_the_restart_limit_and_idle_servers_stop` (no process spawned), is in a file unchanged since `main` and passed 5 of 5 times locally. It looks like the Linux "text file busy" race: the test copies the fake server and runs it while another test thread forks. Recorded as a flake; not changed in this checkpoint.
+
+### Platforms
+
+| Platform | Evidence |
+|---|---|
+| Linux x86_64 | Local VM (X11 under Xvfb) and CI |
+| Windows x64, macOS arm64 | CI runners (extended tier) |
+| macOS x64, Wayland, physical machines, screen readers, IME | Not exercised; deferred to FINAL-000 (ADR 0098) |
+
+### Performance
+
+Not measured at this checkpoint; AW-013 measures. By construction: nothing is activated, opened or polled while AI is off or the views are unused (AW-004 tests); the Agents and Sessions windows read state only when drawn after an invalidation and show at most 50 rows; agent work runs in the AI host, not on the UI or session owner thread (F-2).
+
+### Open limitations carried forward
+
+- Conversation tab restoration with the layout: P4-010.
+- Streaming per agent step, not per token; references to symbols, diagnostics, tests and changes in prompts: not done ([limitations](./limitations.md#extensions-profiles-ai)).
+- Per-run CPU and memory shown as unavailable (runs have no processes of their own); tasks and tests stay out of agent runs until AG-013.
+- Run audit and history view: AG-010. One chat at a time shares attachments and options across conversation tabs.
+- Agentic debugging stays limited to test builds until AG-011 and the owner's AG-012 acceptance.
+
+### Owner decision
+
+Pending.
+
