@@ -1117,6 +1117,10 @@ jobs:
         with:
           tools: ' ra dotnet python node java cpp debug '
       - uses: Swatinem/rust-cache@v2
+        # Saved when a test fails too: the build took 15 to 18 minutes
+        # cold, and a failed run used to leave the next one cold.
+        with:
+          cache-on-failure: true
       - name: Build the native tests
         run: cargo test --locked -p sorite-desktop --no-run
       - name: Rust, .NET and Python through the native workbench
@@ -1268,7 +1272,11 @@ jobs:
         # panel page reaches nothing, nothing kept between hosts.
         run: cargo test --locked -- --ignored --nocapture
       - name: Reclamation and open time in the native workbench (engineering evidence, not hardware)
-        if: runner.os != 'Linux'
+        # A manual run with dev builds takes this measurement in the native
+        # dev build jobs instead, on the release build they make anyway:
+        # building it here as well took 15 to 20 minutes of a macOS and a
+        # Windows runner (ci-strategy.md#ci-time).
+        if: runner.os != 'Linux' && !(github.event_name == 'workflow_dispatch' && inputs.dev_builds)
         # The workbench opens and closes a Markdown preview 100 times;
         # the tool samples the process tree before, while open and 30 s
         # after cycles 1, 20 and 100. A hosted runner is a virtual
@@ -1285,7 +1293,7 @@ jobs:
           SORITE_PREVIEW_HOST="$PWD/apps/preview-host/target/release/sorite-preview-host$exe" \
             "$py" tools/perf/preview_reclamation.py "target/release/sorite$exe" | tee "$RUNNER_TEMP/preview-reclamation.json"
       - uses: actions/upload-artifact@v4
-        if: runner.os != 'Linux' && always()
+        if: runner.os != 'Linux' && always() && !(github.event_name == 'workflow_dispatch' && inputs.dev_builds)
         with:
           name: preview-reclamation-${{ runner.os }}
           path: ${{ runner.temp }}/preview-reclamation.json
@@ -1444,19 +1452,21 @@ jobs:
     # Experimental, unsigned builds of the WebView workbench for testing on
     # real hardware. Built in a manual run with dev_builds ticked (at each
     # checkpoint), or after a push whose head commit message ends with
-    # [dev-build] and that affected either desktop frontend, once its CI
-    # result passes. Not after every push: eight archives per push took the
-    # macOS runners and the cache space the test jobs need
-    # (ci-strategy.md#ci-time). The archives are this run's
-    # artifacts (14 days): no release, no tag, no signing credentials, not
-    # part of CI result. See docs/docs/development/web-dev-builds.md.
+    # [dev-build] and that affected either desktop frontend. Not after
+    # every push: eight archives per push took the macOS runners and the
+    # cache space the test jobs need (ci-strategy.md#ci-time). They start
+    # with the tests instead of after CI result: waiting added about 24
+    # minutes to every checkpoint, and a re-run of failed test jobs re-ran
+    # them too (Dec 2026). Use the archives of a run whose CI result
+    # passed. The archives are this run's artifacts (14 days): no release,
+    # no tag, no signing credentials, not part of CI result. See
+    # docs/docs/development/web-dev-builds.md.
     name: WebView dev build (${{ matrix.target }})
-    needs: [plan, result]
+    needs: plan
     if: >-
-      always() && needs.result.result == 'success' &&
-      ((github.event_name == 'push' && endsWith(github.event.head_commit.message, '[dev-build]') &&
-        (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' sorite-desktop '))) ||
-       (github.event_name == 'workflow_dispatch' && inputs.dev_builds))
+      (github.event_name == 'push' && endsWith(github.event.head_commit.message, '[dev-build]') &&
+       (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' sorite-desktop '))) ||
+      (github.event_name == 'workflow_dispatch' && inputs.dev_builds)
     strategy:
       fail-fast: false
       matrix:
@@ -1566,16 +1576,19 @@ jobs:
   native-dev-builds:
     # Experimental, unsigned builds of the native workbench (ADR 0044),
     # beside the WebView builds and on the same rules: in a manual run with
-    # dev_builds ticked, or after a [dev-build] push whose CI result passed
-    # and that affected either desktop frontend. Run artifacts only (14 days): no release, no
-    # tag, no signing. See docs/docs/development/native-benchmarks.md.
+    # dev_builds ticked, or after a [dev-build] push that affected either
+    # desktop frontend, started with the tests (use the archives of a run
+    # whose CI result passed). In a manual run, the macOS (Apple Silicon)
+    # and Windows legs also take the preview reclamation measurement from
+    # the Preview host jobs, on the release build they already made. Run
+    # artifacts only (14 days): no release, no tag, no signing. See
+    # docs/docs/development/native-benchmarks.md.
     name: Native dev build (${{ matrix.target }})
-    needs: [plan, result]
+    needs: plan
     if: >-
-      always() && needs.result.result == 'success' &&
-      ((github.event_name == 'push' && endsWith(github.event.head_commit.message, '[dev-build]') &&
-        (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' sorite-desktop '))) ||
-       (github.event_name == 'workflow_dispatch' && inputs.dev_builds))
+      (github.event_name == 'push' && endsWith(github.event.head_commit.message, '[dev-build]') &&
+       (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' sorite-desktop '))) ||
+      (github.event_name == 'workflow_dispatch' && inputs.dev_builds)
     strategy:
       fail-fast: false
       matrix:
@@ -1652,6 +1665,28 @@ jobs:
           path: ${{ runner.temp }}/dev-build/*
           retention-days: 14
           if-no-files-found: error
+      - name: Reclamation and open time in the native workbench (engineering evidence, not hardware)
+        # Moved here from the Preview host jobs for manual runs with dev
+        # builds (see that step). Same binaries, built for this target. A
+        # failed measurement fails this job.
+        id: reclamation
+        if: >-
+          github.event_name == 'workflow_dispatch' && steps.smoke.outputs.result == 'passed' &&
+          (matrix.target == 'aarch64-apple-darwin' || matrix.target == 'x86_64-pc-windows-msvc')
+        run: |
+          py="$(command -v python3 || command -v python)"
+          "$py" -m venv "$RUNNER_TEMP/venv"
+          if [ "$RUNNER_OS" = Windows ]; then py="$RUNNER_TEMP/venv/Scripts/python.exe"; else py="$RUNNER_TEMP/venv/bin/python"; fi
+          "$py" -m pip install --quiet psutil
+          exe="${{ contains(matrix.target, 'windows') && '.exe' || '' }}"
+          SORITE_PREVIEW_HOST="$PWD/apps/preview-host/target/${{ matrix.target }}/release/sorite-preview-host$exe" \
+            "$py" tools/perf/preview_reclamation.py "$BIN" | tee "$RUNNER_TEMP/preview-reclamation.json"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.reclamation.outcome != 'skipped' }}
+        with:
+          name: preview-reclamation-${{ runner.os }}
+          path: ${{ runner.temp }}/preview-reclamation.json
+          if-no-files-found: ignore
       - name: A failed smoke test fails the job (the archive is still uploaded)
         if: steps.smoke.outputs.result == 'failed'
         run: exit 1

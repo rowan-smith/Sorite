@@ -14,12 +14,12 @@ Windows SmartScreen and macOS Gatekeeper will warn about these binaries. Run one
 
 ## Getting a build
 
-Builds are made at each checkpoint by a manual run with `dev_builds` ticked (below), and after a push whose head commit message ends with `[dev-build]`, once its **CI result** passes and when the push affects either desktop frontend (the plan's `web` scope or `sorite-desktop` package). Both frontends are built from the same commit. Other pushes get no builds: eight archives after every push held up the test jobs ([CI time](../testing/ci-strategy.md#ci-time)).
+Builds are made at each checkpoint by a manual run with `dev_builds` ticked (below), and after a push whose head commit message ends with `[dev-build]` when the push affects either desktop frontend (the plan's `web` scope or `sorite-desktop` package). Both frontends are built from the same commit. The builds start with the test jobs rather than after **CI result**, so use the archives of a run whose **CI result** passed. Other pushes get no builds: eight archives after every push held up the test jobs ([CI time](../testing/ci-strategy.md#ci-time)).
 
-1. Open the run in **Actions** and wait for the **WebView dev build** and **Native dev build** jobs, which start once **CI result** has passed.
+1. Open the run in **Actions** and wait for the **WebView dev build** and **Native dev build** jobs, which run beside the test jobs. Use them only if that run's **CI result** passed.
 2. Download the artifact for your platform from the run's summary page. Artifacts are kept for 14 days.
 
-For a build of any commit, open **Actions > CI > Run workflow**, pick the branch and tick **Also build experimental, unsigned WebView and native archives**. Any tier works; `fast` is quickest. The builds start once that run's **CI result** passes. From the command line: `gh api -X POST repos/<owner>/<repo>/actions/workflows/ci.yml/dispatches -f ref=<branch> -f 'inputs[tier]=fast' -F 'inputs[dev_builds]=true'`.
+For a build of any commit, open **Actions > CI > Run workflow**, pick the branch and tick **Also build experimental, unsigned WebView and native archives**. Any tier works; `fast` is quickest. The builds run beside that run's tests; use them if its **CI result** passes. From the command line: `gh api -X POST repos/<owner>/<repo>/actions/workflows/ci.yml/dispatches -f ref=<branch> -f 'inputs[tier]=fast' -F 'inputs[dev_builds]=true'`.
 
 | Artifact | For | Smoke test in CI |
 |---|---|---|
@@ -41,7 +41,7 @@ The README's source is `apps/desktop-web/dev-build/README.md`; `scripts/package_
 
 - No signing keys or other secrets: the workflow has read-only access to the repository contents.
 - No tag, GitHub release or upload anywhere other than the run's own artifacts.
-- It runs after **CI result**, so validation is not slowed down, and **CI result** does not depend on it. A newer push to the same branch cancels an older run, builds included (except on `main`).
+- **CI result** does not depend on the builds. They run beside the tests: waiting for **CI result** added about 24 minutes to each checkpoint run, and a re-run of failed test jobs re-ran the builds too. Re-running only the failed jobs of a run keeps builds that passed. In a manual run with dev builds, the macOS (Apple Silicon) and Windows **Native dev build** jobs also take the preview reclamation measurement (`tools/perf/preview_reclamation.py`) on their release builds, instead of the **Preview host** jobs building the workbench again; a failed measurement fails that job.
 
 ## Using a build to measure
 

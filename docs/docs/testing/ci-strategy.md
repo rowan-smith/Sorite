@@ -196,6 +196,13 @@ What the workflow does about it:
 - **Rust (Linux)**, **Rust (macOS/Windows)** and the **WebView candidate** jobs build tests with `line-tables-only` debug info (file and line in panics and backtraces are kept). The Real toolchains legs, which debug real programs, keep full debug info.
 - The Real toolchains legs and the .NET SDK jobs share one Rust cache, which the `core` leg saves.
 - Dev builds cache the Cargo registry only, and run at checkpoints or on request rather than after every push.
+
+Checkpoint runs (19 December 2026). A green manual run with dev builds took about 64 minutes: about 40 of tests, then 24 of dev builds that waited for **CI result**. Each failure cost a re-run of the failed jobs (about 25 minutes for a Rust job on macOS or Windows) plus the dev builds again.
+
+- Dev builds start with the tests instead of after **CI result**. Re-running only the failed jobs keeps dev builds that passed. Use the archives of a run whose **CI result** passed.
+- In a manual run with dev builds, the preview reclamation measurement runs in the macOS (Apple Silicon) and Windows **Native dev build** jobs, on the release build they make anyway. The **Preview host** jobs used to build the workbench in release mode a second time, 15 to 20 minutes of a macOS and a Windows runner.
+- **Native workflows** (manual, macOS and Windows) saves its Rust cache when a test fails too, so a failed run no longer leaves the next one cold (15 to 18 minutes of build).
+- Re-run only the failed jobs (**Re-run failed jobs**, or `gh api -X POST repos/<owner>/<repo>/actions/runs/<run>/rerun-failed-jobs`), never the whole run.
 - Lockfile and test-tier changes select only the packages they affect (see [How packages are selected](#how-packages-are-selected)). On the last 150 commits of the Phase 3 branch this cut the commits that tested every package from 53 to 33.
 
 No test, assertion or tier changed. The real-toolchain, other-platform and performance coverage is the same; it runs when a manual or scheduled run asks for it.

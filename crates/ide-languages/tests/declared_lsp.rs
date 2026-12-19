@@ -228,14 +228,18 @@ fn crash_loops_stop_at_the_restart_limit_and_idle_servers_stop() {
     manager
         .open_document(&key(&root), &config, u, "fakelang", 0, || doc.text())
         .unwrap();
-    wait_for(&mut manager, &doc, |e| match e {
+    let message = wait_for(&mut manager, &doc, |e| match e {
         ManagerEvent::StateChanged {
-            state: ServiceState::Failed { .. },
+            state: ServiceState::Failed { message },
             ..
-        } => Some(()),
+        } => Some(message.clone()),
         _ => None,
     });
-    assert_eq!(manager.spawn_count(), 2, "one start and one restart");
+    assert_eq!(
+        manager.spawn_count(),
+        2,
+        "one start and one restart; failed with: {message}"
+    );
 
     let mut manager = LanguageServiceManager::new(policy(200, 3), || {});
     let doc = Document::from_text("fn a() {}\n");

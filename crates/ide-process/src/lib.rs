@@ -383,6 +383,30 @@ pub fn current_memory() -> ProcessMemory {
     }
 }
 
+/// `Command::spawn`, retried a few times while the executable is busy.
+///
+/// On Unix, exec fails with ETXTBSY while any process still holds the
+/// file open for writing. A tool that was just installed or copied can
+/// hit this when another thread forks between the copy and its close:
+/// the forked child holds the writer until its own exec. That window is
+/// short, so a bounded retry (under 0.2 s in all) starts the program
+/// instead of reporting a failure the person cannot act on.
+fn spawn_retrying_busy(command: &mut Command) -> std::io::Result<std::process::Child> {
+    const DELAYS_MS: [u64; 5] = [5, 10, 20, 40, 80];
+    let mut delays = DELAYS_MS.iter();
+    loop {
+        match command.spawn() {
+            Err(err) if err.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                match delays.next() {
+                    Some(ms) => thread::sleep(Duration::from_millis(*ms)),
+                    None => return Err(err),
+                }
+            }
+            other => return other,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct Registry {
     live: HashMap<u64, Arc<Shared>>,
@@ -479,7 +503,7 @@ impl Supervisor {
 
         let executable = stats::executable_name(resolved.as_deref().unwrap_or(&spec.program));
         let started_at = Instant::now();
-        let mut child = command.spawn().map_err(|source| {
+        let mut child = spawn_retrying_busy(&mut command).map_err(|source| {
             stats::could_not_start(&spec.owner.provider, &executable, &source);
             if source.kind() == std::io::ErrorKind::NotFound {
                 SpawnError::NotFound {
@@ -936,5 +960,44 @@ mod shim_tests {
         let relative = std::ffi::OsString::from("b");
         assert_eq!(windows_shim(Path::new("server"), Some(&relative)), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod busy_tests {
+    use super::spawn_retrying_busy;
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+    use std::time::Duration;
+
+    fn script(dir: &std::path::Path) -> (std::path::PathBuf, std::fs::File) {
+        let path = dir.join("tool.sh");
+        let mut file = std::fs::File::create(&path).unwrap();
+        file.write_all(b"#!/bin/sh\nexit 0\n").unwrap();
+        file.flush().unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (path, file)
+    }
+
+    #[test]
+    fn a_program_busy_for_a_moment_still_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, writer) = script(dir.path());
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(25));
+            drop(writer);
+        });
+        let mut child = spawn_retrying_busy(&mut Command::new(&path)).expect("started");
+        assert!(child.wait().unwrap().success());
+        closer.join().unwrap();
+    }
+
+    #[test]
+    fn a_program_that_stays_busy_reports_the_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, _writer) = script(dir.path());
+        let err = spawn_retrying_busy(&mut Command::new(&path)).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::ExecutableFileBusy);
     }
 }
