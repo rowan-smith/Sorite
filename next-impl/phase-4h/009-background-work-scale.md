@@ -90,3 +90,7 @@ The owner deferred the outstanding advisory measurements of Phase 3 039 to the P
 ## Amendment 2026-12-17: language-server start under contention (MV-3)
 
 Background builds, indexing and restores must stay within a bounded concurrency budget, so a starting language server is not starved. P4H-010 (amendment of the same date) owns the startup priority, the adaptive initialisation and the contention benchmark. This package provides the bounded background scheduling they rely on.
+
+## Amendment 2026-12-19: adaptive indexing measurement and tuning (owner)
+
+Comprehensive measurement and tuning of the adaptive, resource-aware indexing architecture established in P4-004 (see its 2026-12-19 amendment): CPU, memory pressure, interaction, battery and thermal inputs, priority order, idle versus interactive throughput, hysteresis and fairness (no oscillation, no starvation), and coordination with language services, builds, tests and debugging. Advisory numbers recorded with environment; no numeric CI gate.

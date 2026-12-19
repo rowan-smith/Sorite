@@ -99,3 +99,14 @@ Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundati
 ## Amendment 2026-12-18: P4-001 reconciliation
 
 Phase 3 provides the bounded background pool and scan limits (`ide-core` `background.rs`), the watcher with overflow handling (003) and per-service idle unloading (030). The P4-001 baseline found 160 ms of idle CPU per 10 s on the polyglot corpus entry (Apache Arrow) in a restricted session; find its cause here, since the coordinator must add no idle cost.
+
+## Amendment 2026-12-19: adaptive, resource-aware indexing (owner)
+
+The owner made adaptive, resource-aware indexing a standing architectural requirement (2026-12-19, thread "Implement Sorite Phase 4"). P4-004 establishes the architecture; comprehensive measurement and tuning happen in P4H-009.
+
+- The indexing coordinator adjusts scheduling, concurrency, batching and cache budgets to available CPU, memory pressure, user interaction, battery state, thermal pressure where the platform reports it, and competing development workloads.
+- Priority order: active documents, relevant projects, dependencies, interactive queries. Background throughput rises when idle and falls during latency-sensitive interaction.
+- Bounded scheduling, backpressure, hysteresis and fairness guarantees: no resource oscillation and no indefinite starvation of any queue.
+- Coordinate resource use with language services, builds, testing and debugging where observable and controllable.
+- Semantic correctness, freshness guarantees, cancellation and progressive intelligence are preserved. Adaptation never silently compromises completeness or correctness: a reduced or deferred result says so.
+- No constant resource polling (sample on events and coarse timers only while work is queued) and no unnecessary complexity. Record the design in an ADR (proposed) with the P4-004 delivery.
