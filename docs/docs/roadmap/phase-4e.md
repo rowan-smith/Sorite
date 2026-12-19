@@ -41,12 +41,14 @@ The owner supplies extension ideas over time. Each idea becomes one package in t
 | P4E-012 | Sorite Binary Explorer (`sorite.binary-explorer`): symbols, size attribution, disassembly navigation, build-to-build comparison | 2026-12-19 | Planned; open decision: confirm base scope |
 | P4E-013 | Sorite Diagrams (`sorite.diagrams`): authored Mermaid, PlantUML, Graphviz, sequence, ER and C4 diagrams with live preview and export | 2026-12-19 | Planned; open decision: renderer routes |
 | P4E-014 | Sorite Test Lab (`sorite.test-lab`): flaky tests, performance and coverage comparisons, dependencies, parameterised tests, mutation testing, impact | 2026-12-19 | Planned; open decision: first mutation tools |
+| P4E-015 | Sorite EF Core (`sorite.dotnet.efcore`): discovery, Migration Manager, safe migration operations with SQL preview, model explorer, ER diagrams, schema comparison, scaffolding (checkpoint) | 2026-12-19 | Planned; database-connected parts need database tooling approval (P4-028/029) |
 | P4E-900 | Phase 4E acceptance (checkpoint) | Queue scaffolding | Planned |
 
 ## Checkpoints
 
 | After package | Reviewed |
 |---|---|
+| P4E-015 | EF Core extension after validation (owner request) |
 | P4E-900 | Every extension against the exit criteria in `/next-impl/phase-4e/README.md`; end of Phase 4E |
 
 The owner may add checkpoints as the queue grows; P4E-001 proposes them once the packages are known.

@@ -100,6 +100,8 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 - 012: Sorite Binary Explorer, `sorite.binary-explorer` (`012-binary-explorer.md`; depends: P4E-001; Phase 3 artifact inspection; P4-025 for hotspot overlay)
 - 013: Sorite Diagrams, `sorite.diagrams` (`013-diagrams.md`; depends: P4E-001; NF-021 preview host; P4E-002 rendering components)
 - 014: Sorite Test Lab, `sorite.test-lab` (`014-test-lab.md`; depends: P4E-001; P4-024, P4-030; P4E-002 graph components)
+- 015: Sorite EF Core, `sorite.dotnet.efcore` (`015-efcore.md`; depends: P4E-001; P4-020, P4-007 to P4-009; P4-028/029 and DS Stage A for database-connected slices; P4E-002 for diagrams)
+  - **Checkpoint: stop for owner review** (owner: stop for acceptance after validation).
 - 900: Phase 4E acceptance (`900-acceptance.md`; depends: every other Phase 4E package complete or deferred by the owner)
   - **Checkpoint: stop for owner review.** End of Phase 4E. Phase 5 does not start without the owner's approval.
 
