@@ -51,13 +51,19 @@ fn the_catalogue_lists_categories_kinds_and_scopes() {
     assert!(editor.contains(&"editor.tab_size"), "{editor:?}");
     // Approvals and extension enablement are shown with the command
     // that changes them, never edited here; AI sharing is not listed,
-    // only the budgets the host enforces (036).
+    // only the budgets the host enforces (036) and the agent process
+    // limits Sorite enforces (ADR 0102, AG-012).
     let sources = all.iter().find(|d| d.key == "toolchains.sources").unwrap();
     assert!(matches!(sources.editable, Editable::ReadOnly { .. }));
-    assert!(
+    assert!(all.iter().filter(|d| d.key.starts_with("ai")).all(
+        |d| (d.key.starts_with("ai.budgets.") || d.key.starts_with("ai.agent.limits."))
+            && d.category == SettingCategory::Ai
+    ));
+    assert_eq!(
         all.iter()
-            .filter(|d| d.key.starts_with("ai"))
-            .all(|d| d.key.starts_with("ai.budgets.") && d.category == SettingCategory::Ai)
+            .filter(|d| d.key.starts_with("ai.agent.limits."))
+            .count(),
+        5
     );
     assert_eq!(
         all.iter()
