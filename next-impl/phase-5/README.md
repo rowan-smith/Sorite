@@ -23,7 +23,7 @@ Canonical requirements: /docs/docs/roadmap/phase-5.md. Evidence ledger: /docs/do
 
 ## Order
 
-- 001: Reconciliation, UX audit and the Architect reference (`001-reconciliation-architect-reference.md`; depends: Phase 4H accepted by the owner (P4H-017). The Architect design artefacts, or the owner's confirmation that none are needed)
+- 001: Reconciliation, UX audit and the Architect reference (`001-reconciliation-architect-reference.md`; depends: Phase 4E accepted by the owner (P4E-900) or skipped by the owner (amendment 2026-12-19). The Architect design artefacts, or the owner's confirmation that none are needed)
 - 002: Design tokens, Architect themes and shared components (`002-design-tokens-themes-components.md`; depends: P5-001)
 - 003: Visual and functional UI regression infrastructure (`003-visual-regression-testing.md`; depends: P5-002)
 - 004: Top toolbar and application menu (`004-toolbar-hamburger-menu.md`; depends: P5-002, P5-003)
@@ -61,3 +61,7 @@ Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md). The uni
 ## Amendment 2026-12-17: verification policy and frontend roles (ADR 0098)
 
 Standing owner decisions ([ADR 0098](/docs/docs/adr/0098-verification-policy-and-frontend-roles.md)). No package in this queue stays open solely because owner-run, manual hardware or physical-machine evidence is unavailable. Such checks (hardware performance, manual accessibility and screen readers, input methods, GPU, scaling, HiDPI and multi-monitor, physical install and launch, manual OS integration, owner-run kit items) are deferred, not waived, to the final Phase 5 production qualification checkpoint (FINAL-000, `next-impl/phase-5-final/000-deferred-owner-hardware-verification.md`); a package lists any such item there and closes on its automated evidence. Automated correctness, security, integration and applicable CI verification remain mandatory and are not weakened. The native frontend is the default desktop IDE; the WebView frontend is the foundation for the future browser and cloud IDE. No public release is authorised.
+
+## Amendment 2026-12-19: Phase 4E precedes Phase 5
+
+Requested by the owner on 2026-12-19. Phase 4E (first-party extensions, `../phase-4e/`) now sits between Phase 4H and Phase 5. Wherever this queue says Phase 5 starts after the owner accepts Phase 4H (P4H-017), read: after the owner accepts Phase 4E (P4E-900), or after the owner decides to skip Phase 4E. The polish packages include the views that Phase 4E extensions deliver.

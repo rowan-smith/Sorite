@@ -24,7 +24,8 @@ The work queue is `/next-impl/`. Each package there is a self-contained task. Ta
 flowchart LR
   P3[Phase 3 remaining<br/>012 to 039 plus 013A to 013E] --> P4[Phase 4<br/>43 packages]
   P4 --> P4H[Phase 4H<br/>17 packages]
-  P4H --> P5[Phase 5 Architect<br/>20 packages]
+  P4H --> P4E[Phase 4E<br/>first-party extensions]
+  P4E --> P5[Phase 5 Architect<br/>20 packages]
   P5 --> F[Final acceptance]
 ```
 
@@ -34,12 +35,13 @@ flowchart LR
 | 1A | Phase 3A, platform foundations (approved 2026-12-10) | Shared contract types, registries used by first-party features, core events, one access model, subsystem ownership, manifest format 4, AI registries and the interoperability seam. No user-facing feature | `platform-foundations/`, interleaved with Phase 3 in three stages | [Phase 3A](./phase-3a.md) |
 | 2 | Phase 4 | Indexing, project model, solution-wide navigation and refactoring, inspections, frameworks, differentiation, AI, extensions, reliability | `phase-4/` | [Phase 4](./phase-4.md) |
 | 3 | Phase 4H | Measured performance work, security and reliability hardening, distribution and rendering assessments | `phase-4h/` | [Phase 4H](./phase-4h.md) |
-| 4 | Phase 5 | Architect design system and UI and UX maturity | `phase-5/` | [Phase 5](./phase-5.md) |
-| 5 | Final | Integrated acceptance and daily-driver readiness | `phase-5-final/` | this page |
+| 4 | Phase 4E, first-party extensions (owner request 2026-12-19) | Optional capabilities that Sorite builds and ships itself as bundled extensions on the approved extension platform; packages added as the owner supplies ideas | `phase-4e/` | [Phase 4E](./phase-4e.md) |
+| 5 | Phase 5 | Architect design system and UI and UX maturity | `phase-5/` | [Phase 5](./phase-5.md) |
+| 6 | Final | Integrated acceptance and daily-driver readiness | `phase-5-final/` | this page |
 
 **Phase 3 (with 3A, the unified UI and the native frontend migration) was accepted by the owner on 2026-12-18** at revision `29b47db9` ([acceptance](./phase-3-acceptance.md#owner-final-acceptance), [Phase 4 handoff](./phase-4-handoff.md)). The owner squash-merged Phase 3 into `main` (`b2cf944c`) and authorised Phase 4 on 2026-12-18; it runs on its own branch ([Phase 4 ledger](./phase-4-validation.md)).
 
-Each phase starts only after the owner accepts the one before it. Phase 3A is the exception: it runs inside Phase 3, executed by the Phase 3 queue owner (Stage A before 013D, Stage B directly after 013E, Stage C before 018).
+Each phase starts only after the owner accepts the one before it: Phase 4E after Phase 4H (P4H-017), Phase 5 after Phase 4E (P4E-900). Phase 3A is the exception: it runs inside Phase 3, executed by the Phase 3 queue owner (Stage A before 013D, Stage B directly after 013E, Stage C before 018).
 
 ## State of the repository at planning time
 
@@ -98,7 +100,8 @@ flowchart TD
   N --> X[P4-016 to 034 inspections, frameworks, tools, AI]
   X --> H[P4-040 to 043 reliability, security, acceptance]
   H --> PH[Phase 4H]
-  PH --> A[Phase 5]
+  PH --> E[Phase 4E first-party extensions]
+  E --> A[Phase 5]
 ```
 
 - Toolchains block the three new language slices. Starting 014 before 013E would mean building discovery three more times and migrating it later.
@@ -106,10 +109,11 @@ flowchart TD
 - The project model blocks solution-wide navigation, refactoring, the Phase 5 Project View and impact analysis.
 - Optional work (containers, remote, database, executable extensions, architecture views) is late in Phase 4 and cannot delay the path above.
 - Phase 4H needs the complete feature set to measure; Phase 5 needs the 4H budgets to hold itself to.
+- Phase 4E (first-party extensions) comes after 4H so each extension is measured against the hardened baseline, and before Phase 5 so the polish pass covers the extensions' views. It needs extension management Stages B and C (EM-007 to EM-016) and never depends on an unapproved executable runtime.
 
 ## Mandatory review checkpoints
 
-The protocol is in `/next-impl/README.md`. Work stops at each of these until the owner approves. Every phase acceptance (039, P4-043, P4H-017, P5-020, FINAL-001) also requires the phase-end product documentation of [Phase-end product documentation](../development/product-documentation.md) (owner requirement, 2026-12-17).
+The protocol is in `/next-impl/README.md`. Work stops at each of these until the owner approves. Every phase acceptance (039, P4-043, P4H-017, P4E-900, P5-020, FINAL-001) also requires the phase-end product documentation of [Phase-end product documentation](../development/product-documentation.md) (owner requirement, 2026-12-17).
 
 | Phase | After package | Reviewed |
 |---|---|---|
@@ -125,6 +129,7 @@ The protocol is in `/next-impl/README.md`. Work stops at each of these until the
 | 4H | P4H-008 | Core efficiency experiments |
 | 4H | P4H-014 | Security and data-integrity hardening |
 | 4H | P4H-017 | Performance assessment and acceptance |
+| 4E | P4E-900 | First-party extensions acceptance (more checkpoints may be added as packages arrive) |
 | 5 | P5-005 | Design system and workbench frame |
 | 5 | P5-011 | Explorer, docks, settings, development tools |
 | 5 | P5-017 | Editor, views, onboarding, accessibility |
@@ -162,6 +167,7 @@ Confirmed decisions that the plan preserves: Rust-first shared core; language-in
 | Shell-environment import: opt-in as proposed, or on by default | 013A |
 | Which differentiation features proceed after the competitor verification | P4-001 |
 | Adopt an analysis host for one ecosystem first, and which | P4-014 |
+| Default enablement of each Phase 4E extension; whether to run Phase 4E if no extension ideas are queued | each P4E package; P4H-017 |
 | Executable extension runtime after the evaluation (written part now PF-003); separate approval required | P4-036 |
 | Formal acceptance of ADRs 0055, 0056 and 0057 (direction approved 2026-12-10) | 013E checkpoint |
 | The seven licensing questions (SDK, runtime, grammars, redistribution); no commitment made | owner or counsel, before any SDK |
@@ -197,10 +203,10 @@ Listed with reasons in the [backlog](./backlog.md#after-phase-5): embedding-base
 | Subject | Page |
 |---|---|
 | Architecture | [architecture](../architecture.md) and its sub-pages; [toolchains](../architecture/toolchains.md) (proposed) |
-| Phase requirements | [Phase 3](./phase-3.md), [Phase 4](./phase-4.md), [Phase 4H](./phase-4h.md), [Phase 5](./phase-5.md) |
+| Phase requirements | [Phase 3](./phase-3.md), [Phase 4](./phase-4.md), [Phase 4H](./phase-4h.md), [Phase 4E](./phase-4e.md), [Phase 5](./phase-5.md) |
 | Decisions | [ADR index](../adr/index.md); new ADRs take the next free number when written |
 | Order and dependencies | this page and `/next-impl/README.md` |
-| Validation ledgers | [Phase 3](./phase-3-validation.md); Phase 4, 4H and 5 ledgers are created by each phase's first package |
+| Validation ledgers | [Phase 3](./phase-3-validation.md); Phase 4, 4H, 4E and 5 ledgers are created by each phase's first package |
 | Performance baselines and method | [performance](../performance.md), [benchmarking](../development/benchmarking.md) |
 | Language compatibility | [language compatibility](./language-compatibility.md) |
 | Known limitations | [limitations](./limitations.md) |

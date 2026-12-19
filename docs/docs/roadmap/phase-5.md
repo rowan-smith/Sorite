@@ -14,7 +14,7 @@ Recorded in [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md).
 
 :::
 
-Status: planned. Requested by the owner on 2026-12-09; nothing on this page is implemented. Phase 5 starts after the owner accepts [Phase 4H](./phase-4h.md). The work queue is `/next-impl/phase-5/`.
+Status: planned. Requested by the owner on 2026-12-09; nothing on this page is implemented. Phase 5 starts after the owner accepts [Phase 4E](./phase-4e.md) (first-party extensions, which follows [Phase 4H](./phase-4h.md); amendment 2026-12-19). The work queue is `/next-impl/phase-5/`.
 
 ## Objective
 

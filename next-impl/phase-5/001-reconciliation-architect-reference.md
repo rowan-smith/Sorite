@@ -12,7 +12,7 @@ Phase 5 spec 1, 2 and 10. The spec refers to the agreed Architect V3–V3.6 desi
 
 ## Dependencies and prerequisites
 
-Phase 4H accepted by the owner (P4H-017). The Architect design artefacts, or the owner's confirmation that none are needed.
+Phase 4E accepted by the owner (P4E-900), or the owner's decision to skip Phase 4E (amendment 2026-12-19; previously Phase 4H, P4H-017). The Architect design artefacts, or the owner's confirmation that none are needed.
 
 ## Existing implementation to inspect or reuse
 

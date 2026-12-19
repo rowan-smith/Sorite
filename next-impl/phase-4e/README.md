@@ -1,0 +1,95 @@
+# Phase 4E — First-party extensions: execution queue
+
+Requested by the owner on 2026-12-19. Phase 4E is a phase of **extensions Sorite builds and ships itself as first-party support**. It sits between Phase 4H and Phase 5: it starts only after the owner accepts Phase 4H (P4H-017), and Phase 5 starts only after the owner accepts Phase 4E (P4E-900).
+
+The owner sends extension ideas over time. Each idea becomes one package file in this directory, written from the owner's own words and the template in `TEMPLATE.md`. Nothing in this queue is implemented until the phase starts; adding a package is planning, not approval to build it early.
+
+Canonical page: /docs/docs/roadmap/phase-4e.md. Evidence ledger: /docs/docs/roadmap/phase-4e-validation.md (created by P4E-001). Programme order and checkpoint protocol: /next-impl/README.md. This directory is a temporary operational queue; permanent documentation lives under /docs/docs/.
+
+## Purpose
+
+- Deliver focused, optional capabilities as bundled first-party extensions instead of growing the core: each one can be found, enabled, disabled and configured in the Extensions view like any other extension.
+- Prove the extension platform from the inside. Every package uses the approved contracts; where a contract is missing, the package records the gap and proposes the smallest contract change rather than reaching into the core.
+- Keep the core small and the resource budgets of Phase 4H intact: an extension that is disabled or unused costs nothing measurable.
+
+## How packages build on the approved extension platform
+
+Every package in this queue follows these accepted decisions. A package that cannot meet one stops and asks the owner.
+
+| Decision | What it means here |
+|---|---|
+| [ADR 0055](/docs/docs/adr/0055-extension-platform.md) and Phase 3A contracts | Extensions talk to the host only through the published contracts, registries, events, access model and presentation registries. No cross-boundary host callbacks or handles, explicit size limits, bounded streams, typed errors |
+| [ADR 0070](/docs/docs/adr/0070-extension-metadata-classification-and-discovery.md) | Format 5 manifest with full metadata and categories; trust (bundled, official, verified) is derived from provenance, never declared |
+| [ADR 0071](/docs/docs/adr/0071-first-party-functionality-as-bundled-extensions.md) | First-party features are bundled extensions in the one registry, shown in the one Extensions view. No separate manager |
+| [ADR 0072](/docs/docs/adr/0072-extension-deactivation-enablement-and-resource-attribution.md) | Disabled means dead: no registrations, processes, watchers, timers, tasks or caches. Global and workspace enablement, honest resource attribution (shared or unavailable rather than a fabricated number) |
+| [ADR 0073](/docs/docs/adr/0073-editor-decoration-providers-and-nesting-colour-roles.md) | Editor decorations go through `sorite.decorations` providers and colour roles; omit output when uncertain; shared decoration budget |
+| [ADR 0074](/docs/docs/adr/0074-declarative-extension-settings.md) | Settings are declared in the manifest and shown by the shared settings component; no custom extension UI and no second settings framework; no credentials in ordinary settings |
+| [ADR 0078](/docs/docs/adr/0078-extension-source-layout.md) | Source lives in `/extensions/<category>/<name>/` (manifest, crate, fixtures, tests); the dependency boundary test applies; one workspace, one lockfile |
+| [ADR 0065](/docs/docs/adr/0065-appearance-packs-and-semantic-icons.md) | Colours and icons come from appearance roles and icon packs, never hard-coded |
+| Credential store (ADR 0091) and AI isolation (ADR 0092) | Secrets only through the credential service; anything that calls an AI provider follows the AI isolation rules and the AI-off guarantees |
+
+### The bundled, compiled-in pattern
+
+Until the owner approves an executable extension runtime, every Phase 4E extension uses the pattern already proven by `sorite.rainbow-brackets`, `sorite.rainbow-indents` (`/extensions/editor/rainbow/`) and `sorite.ai`:
+
+- a format 5 manifest and a Rust crate under `/extensions/<category>/<name>/`, statically linked into the product and registered at the composition root;
+- contributions (commands, views, settings, decorations, providers, tool windows) registered through the host registries, activated lazily on first use, and removed completely on disable;
+- views built natively on the unified UI components (ADR 0044, /docs/docs/roadmap/unified-ui.md); the WebView frontend receives what the shared core provides and is never restyled;
+- enabled or disabled by default as the package states, with the owner's decision recorded when it is not obvious.
+
+**No executable extension runtime** (WASM, dynamic libraries, supervised subprocess extensions or a JavaScript host) is chosen, prototyped or depended on in this queue without the owner's separate approval after P4-036. A package that would only make sense with such a runtime is written as conditional and waits, as EM-017 and DS-023 do. Marketplace, signing, remote transport and external AI protocols stay separately gated.
+
+## Entry criteria
+
+- The owner has accepted Phase 4H (P4H-017) and authorised Phase 4E.
+- Extension management Stages B and C (EM-007 to EM-016) are complete, so format 5, enablement scopes, the disable contract, diagnostics and resource attribution exist.
+- At least one owner-supplied package is in this directory besides P4E-001 and P4E-900. If none has arrived when Phase 4H is accepted, the owner decides whether to run 4E or skip to Phase 5.
+
+## Exit criteria
+
+- Every package is complete or explicitly deferred or dropped by the owner.
+- Every extension is listed in the Extensions view with complete format 5 metadata, can be enabled and disabled globally and per workspace, and passes the disable-is-dead test (no residual registrations, processes, watchers, timers, tasks or caches).
+- The ADR 0078 boundary test passes: no extension depends on the core or on another extension.
+- Resource cost of each extension, disabled and enabled, is measured against the Phase 4H baseline with environment recorded; no regression is carried without the owner's acceptance.
+- Full CI, including the extended tier on Linux, macOS and Windows, is green at the acceptance commit; automated security review of each extension's data flows is recorded.
+- **Product documentation with real screenshots is complete for every extension delivered**, as [Phase-end product documentation](/docs/docs/development/product-documentation.md) requires of every phase: a workflow-organised page per extension (what and why, where, how, shortcuts, configuration, examples, support, limits) with real screenshots of the native app from the automated screenshot harness, light and dark, populated states, nothing fabricated. The acceptance trace says so.
+- Owner-run and physical-hardware checks are listed in FINAL-000 (ADR 0098), not waited on.
+
+## Worker protocol
+
+1. Read AGENTS.md, /.skills/README.md, this README and **only the lowest remaining numbered file** in this directory, then the ADRs above and the skills the file names.
+2. Check the file's dependencies against the ledgers and the code. The repository is the source of truth: reuse what exists, do not repeat delivered work, and do not assume planned work was delivered.
+3. Implement the smallest cohesive slice that meets every requirement in the file, with error paths, tests, the extension's product documentation page and its screenshots. Record significant decisions as proposed ADRs using the next free ADR number at the time of writing.
+4. Run the checks below and record exact commands and real outcomes in the ledger. Never invent a result. Never weaken a test or a security control to pass.
+5. Commit as `phase4e(NNN): …` and delete the completed file and its line below in the same commit. A blocked package keeps its file with a blocker note; stop work that depends on it and tell the owner.
+6. Stop at every checkpoint marked below and wait for the owner. No merge to main, force push, tag, release, signing or publication.
+
+## Checks
+
+- Rust: `cargo fmt --all -- --check`; `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` for affected crates (flags as CI uses them); the ADR 0078 extension boundary test.
+- Each extension: activation, deactivation (disable-is-dead), workspace enablement, settings round trip and AI-off tests where relevant.
+- Native views: the native UI test harness, light and dark; the docs screenshot harness (/docs/docs/development/product-documentation.md).
+- Classify new test targets in `tools/ci/test-tiers.toml`; real tools and other operating systems run in the extended tier at checkpoints.
+- Docs: `cd docs && npm ci && npm run build`. Never commit generated output.
+- Performance numbers are advisory and are never a CI, merge or release gate. Deterministic resource-safety checks may gate.
+
+## Checkpoint protocol
+
+The programme protocol in /next-impl/README.md applies. In addition, at each checkpoint here record per extension: default enablement, disabled and enabled resource cost against the Phase 4H baseline, the disable-is-dead evidence, any contract gaps found and how they were resolved, and the documentation pages and screenshots delivered. When a package adds or changes a contract in a shared crate, the checkpoint reviews it before another package builds on it. The owner may add a checkpoint after any package when the queue grows.
+
+## Adding a package (for whoever records an owner idea)
+
+1. Copy `TEMPLATE.md` to the next free number (`002-<slug>.md`, `003-<slug>.md`, …; 900 stays last). Numbers follow the order ideas arrive unless the owner orders them.
+2. Fill it from the owner's words. Quote or link the owner's message; mark everything you inferred as a proposal. Name the extension id (`sorite.<name>`), category and directory, default enablement, dependencies on other packages, and any open owner decisions.
+3. Add a line under "Order" below and a row on /docs/docs/roadmap/phase-4e.md.
+4. Planning commits touch only this directory and the roadmap page (`phase4e(plan): …`).
+
+## Order
+
+- 001: Phase 4E baseline and first-party extension conventions (`001-baseline-conventions.md`; depends: Phase 4H accepted by the owner (P4H-017); EM-016)
+- 900: Phase 4E acceptance (`900-acceptance.md`; depends: every other Phase 4E package complete or deferred by the owner)
+  - **Checkpoint: stop for owner review.** End of Phase 4E. Phase 5 does not start without the owner's approval.
+
+## Identifiers
+
+Prefix P4E, unique across queues. Owner extension packages take 002 to 899 in arrival order; 900 is always the acceptance package.

@@ -1,0 +1,46 @@
+---
+title: Phase 4E — First-party extensions
+---
+
+# Sorite — Phase 4E: first-party extensions
+
+Status: planned. Requested by the owner on 2026-12-19; nothing on this page is implemented. Phase 4E runs between [Phase 4H](./phase-4h.md) and [Phase 5](./phase-5.md): it starts after the owner accepts Phase 4H (P4H-017), and Phase 5 starts after the owner accepts Phase 4E (P4E-900). The work queue is `/next-impl/phase-4e/`.
+
+## Objective
+
+Build focused, optional capabilities as **first-party extensions that Sorite ships itself**, rather than growing the core. Each extension appears in the Extensions view, can be enabled or disabled globally and per workspace, is configured through declared settings, and costs nothing measurable while disabled or unused.
+
+The owner supplies extension ideas over time. Each idea becomes one package in the queue; the table below lists them as they arrive.
+
+## Rules
+
+- Extensions use only the approved platform: [ADR 0055](../adr/0055-extension-platform.md) and the Phase 3A contracts, format 5 metadata ([ADR 0070](../adr/0070-extension-metadata-classification-and-discovery.md)), bundled first-party extensions in the one registry ([ADR 0071](../adr/0071-first-party-functionality-as-bundled-extensions.md)), disable-is-dead and honest attribution ([ADR 0072](../adr/0072-extension-deactivation-enablement-and-resource-attribution.md)), decoration providers ([ADR 0073](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md)), declarative settings ([ADR 0074](../adr/0074-declarative-extension-settings.md)) and the source layout with its boundary test ([ADR 0078](../adr/0078-extension-source-layout.md)).
+- **Bundled, compiled-in pattern only**, as `sorite.rainbow-brackets`, `sorite.rainbow-indents` and `sorite.ai` already do: a format 5 manifest and a Rust crate under `/extensions/<category>/<name>/`, statically linked, registered at the composition root, activated lazily.
+- **No executable extension runtime** is chosen or depended on without the owner's separate approval after P4-036. A package that needs one is conditional and waits. Marketplace, signing, remote transport and external AI protocols stay separately gated.
+- Views are native, on the unified UI components ([unified UI](./unified-ui.md)).
+- A missing contract is recorded and proposed as the smallest change to the shared crate that owns it, never bypassed.
+- Measurements against the Phase 4H baseline are advisory and never a CI gate.
+- **Product documentation with real screenshots is a completion requirement**, as for every phase ([Phase-end product documentation](../development/product-documentation.md)).
+- Owner-run and physical-hardware checks are deferred to FINAL-000 ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)).
+
+## Packages
+
+| Package | Extension | Owner idea | Status |
+|---|---|---|---|
+| P4E-001 | Baseline, contract gap review, conventions | Queue scaffolding | Planned |
+| P4E-900 | Phase 4E acceptance (checkpoint) | Queue scaffolding | Planned |
+
+## Checkpoints
+
+| After package | Reviewed |
+|---|---|
+| P4E-900 | Every extension against the exit criteria in `/next-impl/phase-4e/README.md`; end of Phase 4E |
+
+The owner may add checkpoints as the queue grows; P4E-001 proposes them once the packages are known.
+
+## Open owner decisions
+
+| Decision | Needed by |
+|---|---|
+| Default enablement of each extension where the package leaves it open | each package |
+| Whether to run Phase 4E or go straight to Phase 5 if no extension ideas are queued when Phase 4H is accepted | P4H-017 |

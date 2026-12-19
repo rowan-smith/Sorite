@@ -56,8 +56,9 @@ One sequential order covers all remaining work. Finish each queue before the nex
 | 1A | `platform-foundations/` | PF-001 to PF-016 with PF-006A (Phase 3A) | interleaved with Phase 3: see below |
 | 2 | `phase-4/` | P4-001 to P4-043 | **authorised 2026-12-18** after Phase 3 was squash-merged into `main` (`b2cf944c`). Start from /docs/docs/roadmap/phase-4-handoff.md; owner brief in `phase-4/README.md` (amendment 2026-12-18) |
 | 3 | `phase-4h/` | P4H-001 to P4H-017 | owner accepts Phase 4 (P4-043) |
-| 4 | `phase-5/` | P5-001 to P5-020 | owner accepts Phase 4H (P4H-017) |
-| 5 | `phase-5-final/` | FINAL-001 | owner accepts Phase 5 (P5-020) |
+| 4 | `phase-4e/` | P4E-001, owner extension packages P4E-002 onward, P4E-900 | owner accepts Phase 4H (P4H-017); see "First-party extensions queue" below |
+| 5 | `phase-5/` | P5-001 to P5-020 | owner accepts Phase 4E (P4E-900) |
+| 6 | `phase-5-final/` | FINAL-001 | owner accepts Phase 5 (P5-020) |
 
 ### Platform Foundations queue, Phase 3A (owner approval 2026-12-10)
 
@@ -93,7 +94,7 @@ The owner asked for the unified interface (/docs/docs/roadmap/unified-ui.md, pro
 - The interface is built natively only (ADR 0044); the frozen WebView workbench is not restyled.
 - Database tooling stays gated (P4-028, P4-029): no Database entry exists before the owner approves and the capability is delivered.
 
-Identifiers are unique across queues: Phase 3 keeps its bare numbers (inserted packages take a letter suffix, as 004A–004K did in Phase 2.5); later queues use the prefixes P4, P4H, P5 and FINAL; Phase 3A uses PF. The Phase 2.5 file `014-integration-handoff.md` was closed as superseded on 2026-12-10. The native frontend queue uses the prefix NF. The unified UI queue uses the prefix UI.
+Identifiers are unique across queues: Phase 3 keeps its bare numbers (inserted packages take a letter suffix, as 004A–004K did in Phase 2.5); later queues use the prefixes P4, P4H, P4E, P5 and FINAL; Phase 3A uses PF. The Phase 2.5 file `014-integration-handoff.md` was closed as superseded on 2026-12-10. The native frontend queue uses the prefix NF. The unified UI queue uses the prefix UI.
 
 ### Docker services queue (owner approval 2026-12-11)
 
@@ -108,6 +109,10 @@ Identifiers are unique across queues: Phase 3 keeps its bare numbers (inserted p
 `agentic/` holds AG-001 to AG-019 for agent sessions and controlled agentic debugging (/docs/docs/roadmap/agentic-operation.md; ADR 0076 accepted in principle, ADR 0077 direction accepted in principle, both formally decided at AG-006). It is worked **inside Phase 4** by the Phase 4 queue owner at the points marked "AG" in `phase-4/README.md`: Stages A and B after P4-001 and before P4-026, P4-027, P4-033 and P4-034; Stage C after P4-034, with AG-016 after DS-016 and AG-018 only if database tooling is approved. Phase 3 036 is unchanged. AG-002's session-addressed debugger refactor may land earlier in Phase 3 only with the Phase 3 queue owner's agreement and without agent access or a security policy change. The AI debugger-control exclusion stays in force until AG-006, and agentic debugging reaches normal sessions only after AG-012. Identifiers use the prefix AG; commits `agentic(AG-NNN): …`.
 
 `agentic-workbench/` holds AW-001 to AW-014 for the unified agentic workbench: generic tab types and surface contributions, persistent conversations, the Sessions and Agents tool windows and conversation tabs, and Sorite AI as a bundled extension (/docs/docs/roadmap/agentic-workbench.md; ADRs 0080 to 0082 accepted in principle 2026-12-12, formally at AW-010). It is worked **inside Phase 4** by the Phase 4 queue owner at the points marked "AW" in `phase-4/README.md`, building on the AG queue and never changing its gates. Identifiers use the prefix AW; commits `workbench(AW-NNN): …`.
+
+### First-party extensions queue, Phase 4E (owner request 2026-12-19)
+
+`phase-4e/` holds Phase 4E: extensions that Sorite builds and ships itself as first-party support, between Phase 4H and Phase 5. The owner supplies extension ideas over time and each becomes one package (P4E-002 onward, from `phase-4e/TEMPLATE.md`); P4E-001 opens the phase and P4E-900 closes it with the owner's acceptance. Every package uses the approved extension platform (ADRs 0055, 0070 to 0074, 0078) and the bundled, compiled-in pattern of `sorite.rainbow-brackets` and `sorite.ai`. No executable extension runtime is chosen or depended on without the owner's separate approval after P4-036. Product documentation with real screenshots is a completion requirement. Adding a package is planning only and does not interrupt the Phase 4, 4H or other queues. Identifiers use the prefix P4E; commits `phase4e(NNN): …`, planning commits `phase4e(plan): …`.
 
 ### Checkpoint protocol
 
@@ -143,6 +148,7 @@ Do not continue until the owner approves. No critical correctness, security or d
 - P4H-008: Core efficiency experiments (001–008): review of evidence, adopted and rejected changes, and regression results before the wider-system packages.
 - P4H-014: System-level hardening (009–014): security and data-integrity findings resolved or explicitly accepted by the owner.
 - P4H-017: End of Phase 4H. Phase 5 does not start without the owner's approval.
+- P4E-900: End of Phase 4E (first-party extensions); more checkpoints may be added as packages arrive. Phase 5 does not start without the owner's approval.
 - P5-005: Design system and workbench frame (001–005): visual direction, accessibility of the shared components and regression infrastructure confirmed by the owner before the views are rebuilt on them.
 - P5-011: Explorer, docks, settings and development tools (006–011): workflow review on the corpus and owner review of any proposed design deviations.
 - P5-017: Editor, views, onboarding and accessibility (012–017): cross-platform evidence and remaining accessibility gaps reviewed with the owner.

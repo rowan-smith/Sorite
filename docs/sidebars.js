@@ -209,6 +209,7 @@ module.exports = {
         'roadmap/agentic-workbench-validation',
         'roadmap/language-extensions-inspectors',
         'roadmap/phase-4h',
+        'roadmap/phase-4e',
         'roadmap/phase-5',
         'roadmap/unified-ui',
         'roadmap/unified-ui-inventory',
