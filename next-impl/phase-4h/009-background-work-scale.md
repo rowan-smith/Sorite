@@ -98,3 +98,14 @@ Comprehensive measurement and tuning of the adaptive, resource-aware indexing ar
 ## Carried from P4-005 (2026-12-19): index store size and the text index default
 
 The text index (P4-005) is opt-in because its store file measured 1.2 to 5.7 times the source; on the largest entry the live entries were about 60% of the source and the rest was free pages left by the build's many small writes (a compacted copy was 43% smaller). Decide when and how the store compacts (redb compaction needs exclusive access, so it fits a coordinator restart or close), reduce postings size where cheap (forward entries, block encoding), measure again on the corpus including the manually fetched large entries, and revisit the `search.text_index` default with those numbers. Also time Quick Open from complete listings against the walk on the large entries (P4-005 tested the path but did not time it).
+
+## Carried from P4-006 (owner, 2026-12-19): symbol index and the indexing foundation
+
+The owner approved the direction of ADRs 0099 to 0101 at the P4-006 checkpoint and asked that these carried requirements stay with this package (ledger /docs/docs/roadmap/phase-4-validation.md#p4-006-follow-ups):
+
+- **Store compaction** (above), now also for the symbol index (0.2 to 0.33 KiB a declaration including free pages).
+- **Cross-platform resource signals**: memory pressure, battery and thermal readings exist on Linux only (P4-004); Windows and macOS readings, or a recorded reason why not.
+- **Adaptive worker and cache tuning**: the coordinator's constants (quiet window, dwell, batch sizes) and the symbol lookup's bounds (20,000 matches, 2,000 results), measured on the corpus.
+- **Large-workspace lookup scalability**: a symbol lookup reads every stored declaration (25 to 30 ms for 83,000 on the VM). Measure on the manually fetched large entries and add a name-ordered family if a workspace with hundreds of thousands of declarations misses the interaction budget.
+- **Memory reclamation**: closing a store returns memory to the allocator but not to the system on glibc (ADR 0100); measure resident size over open, index, close cycles.
+- **Measured interaction latency**: first frame and typing while the symbol index builds on the large entries, native app, compared with the index off (P4-006 recorded a VM spot check).

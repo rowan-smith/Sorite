@@ -57,13 +57,13 @@ The indexing item stays hidden while there is nothing to say.
 
 | Status bar | Meaning | Click |
 |---|---|---|
-| (nothing) | Indexes are up to date. | |
-| **Indexing…** | Files are waiting to be indexed. Hover for how many and, when it is slower than usual, why. | Pauses indexing |
+| (nothing) | Indexes are up to date, or a short run (under 3 seconds, such as opening a small folder) is in progress. | |
+| **Indexing…** | A run has lasted more than 3 seconds and files are waiting to be indexed. Hover for how many and, when it is slower than usual, why. | Pauses indexing |
 | **Indexing paused** | You paused it, Power Save Mode is on, or memory is critically low. | Resumes |
 | **Index incomplete** | A limit was reached, so some files are not indexed. Hover for which limit and example files. | Pauses indexing |
 | **Index not saved** | The index could not be written (another window holds it, or the disk is full). | |
 
-A run that takes longer than a few seconds also shows its progress in the Notifications tool window. It never pops up over the editor.
+A run that takes longer than 3 seconds also shows its progress in the Notifications tool window. It never pops up over the editor.
 
 **Pause or Resume Indexing** in the command palette does the same as clicking the item, for this session.
 

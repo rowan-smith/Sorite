@@ -18,8 +18,8 @@
 //! same file within [`SAME_PLACE_LINES`] lines, the server's result
 //! replaces the approximate one.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -35,9 +35,10 @@ use super::{Ide, IdeEvent};
 /// Most results kept for one query, over all servers.
 pub const MAX_SYMBOL_RESULTS: usize = 5_000;
 
-/// A server result and an approximate one with the same name in the same
-/// file at most this many lines apart are the same symbol (servers may
-/// report the start of a declaration's attributes or comments).
+/// A server result and an approximate one for the same name in the same
+/// file may be one symbol when at most this many lines apart (servers may
+/// report the start of a declaration's attributes or comments); see
+/// `same_symbol` for the other conditions.
 pub const SAME_PLACE_LINES: u32 = 3;
 
 /// The `server` of results from the symbol index.
@@ -106,6 +107,9 @@ pub struct SymbolSearch {
     pub index_pending: bool,
     /// The symbol index answered (its results may be none).
     pub index_used: bool,
+    /// Every row as it arrived, from every source; `items` is the view
+    /// with paired syntax rows left out.
+    pub sources: Vec<SymbolItem>,
 }
 
 impl SymbolSearch {
@@ -674,10 +678,6 @@ fn find_references(
     Ok((items, truncated, stale))
 }
 
-/// Add `found` to the search: an approximate result and a surer one for
-/// the same name in the same file within [`SAME_PLACE_LINES`] lines are
-/// one symbol, and the surer one stays. Workspace files first, then by
-/// name and place; at most [`MAX_SYMBOL_RESULTS`].
 /// The bare name of a symbol as some servers decorate it: csharp-ls
 /// reports `decimal Pricing.WithVat(decimal net)` for `WithVat`. The part
 /// before any parameter list, after the last space, `.` or `::`.
@@ -686,34 +686,158 @@ fn base_name(name: &str) -> &str {
     head.rsplit([' ', '.', ':']).next().unwrap_or(head)
 }
 
-pub(crate) fn merge_items(search: &mut SymbolSearch, found: impl IntoIterator<Item = SymbolItem>) {
-    let line = |i: &SymbolItem| i.position.map_or(0, |p| p.line);
-    let same = |a: &SymbolItem, b: &SymbolItem| {
-        a.path == b.path
-            && line(a).abs_diff(line(b)) <= SAME_PLACE_LINES
-            && base_name(&a.name) == base_name(&b.name)
+/// The qualifier a decorated name carries before its bare name
+/// (`decimal Pricing` in `decimal Pricing.WithVat(decimal net)`), if any.
+fn name_qualifier(name: &str) -> Option<&str> {
+    let head = name.split(['(', '<']).next().unwrap_or(name).trim_end();
+    let bare = base_name(name);
+    let q = head[..head.len() - bare.len()].trim_end_matches([' ', '.', ':']);
+    (!q.is_empty()).then_some(q)
+}
+
+/// Kinds that may name the same declaration across sources: a server and
+/// the syntax can call one declaration `function` and `method`, or
+/// `field` and `property`, but never a type and a value.
+fn kind_family(kind: &str) -> &str {
+    match kind {
+        "class" | "struct" | "enum" | "interface" | "type" => "type",
+        "function" | "method" | "constructor" | "macro" => "callable",
+        "field" | "property" | "constant" | "variable" | "variant" | "event" => "value",
+        "module" => "module",
+        other => other,
+    }
+}
+
+fn identifiers(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty())
+}
+
+/// Whether two rows may describe the same declaration: one from syntax
+/// and one from a surer source (two rows of one class or one source are
+/// always kept apart), the same file, both placed, the same bare name, a
+/// compatible kind, at most [`SAME_PLACE_LINES`] apart, and containers
+/// that share a name when both are known (a server may write
+/// `impl Display for Order` where the syntax says `Order`).
+fn may_be_same(a: &SymbolItem, b: &SymbolItem) -> bool {
+    let (Some(pa), Some(pb)) = (a.position, b.position) else {
+        return false;
     };
-    for item in found {
-        if let Some(i) = search
-            .items
-            .iter()
-            .position(|old| same(old, &item) && old.confidence != item.confidence)
-        {
-            // `Confidence` orders surest first.
-            if item.confidence < search.items[i].confidence {
-                search.items[i] = item;
-            }
+    if a.is_approximate() == b.is_approximate() || a.server == b.server || a.path != b.path {
+        return false;
+    }
+    if pa.line.abs_diff(pb.line) > SAME_PLACE_LINES
+        || base_name(&a.name) != base_name(&b.name)
+        || kind_family(a.kind) != kind_family(b.kind)
+    {
+        return false;
+    }
+    let container = |i: &SymbolItem| {
+        i.container
+            .as_deref()
+            .or_else(|| name_qualifier(&i.name))
+            .map(str::to_owned)
+    };
+    match (container(a), container(b)) {
+        (Some(ca), Some(cb)) => {
+            let words: HashSet<&str> = identifiers(&ca).collect();
+            identifiers(&cb).any(|w| words.contains(w))
+        }
+        _ => true,
+    }
+}
+
+/// The rows `x` may describe that sit closest: those on its own line when
+/// there are any, else every candidate within the window.
+fn best_matches<'a>(x: &SymbolItem, others: &[&'a SymbolItem]) -> Vec<&'a SymbolItem> {
+    let candidates: Vec<&SymbolItem> = others
+        .iter()
+        .copied()
+        .filter(|o| may_be_same(x, o))
+        .collect();
+    let line = x.position.map(|p| p.line);
+    let exact: Vec<&SymbolItem> = candidates
+        .iter()
+        .copied()
+        .filter(|o| o.position.map(|p| p.line) == line)
+        .collect();
+    if exact.is_empty() { candidates } else { exact }
+}
+
+/// The rows to show for every row that arrived: a row from syntax is
+/// left out only when it and one surer row are each other's single best
+/// match ([`best_matches`]); ambiguous rows are all kept, each with its
+/// class. The result depends on the rows, not the order they came in.
+fn merged_view(sources: &[SymbolItem]) -> Vec<SymbolItem> {
+    let mut groups: HashMap<(&Path, &str), Vec<usize>> = HashMap::new();
+    for (i, item) in sources.iter().enumerate() {
+        groups
+            .entry((item.path.as_path(), base_name(&item.name)))
+            .or_default()
+            .push(i);
+    }
+    let mut hidden = vec![false; sources.len()];
+    for rows in groups.values() {
+        let (syntax, surer): (Vec<usize>, Vec<usize>) =
+            rows.iter().partition(|&&i| sources[i].is_approximate());
+        if syntax.is_empty() || surer.is_empty() {
             continue;
         }
-        if search.items.len() >= MAX_SYMBOL_RESULTS {
+        let syntax_rows: Vec<&SymbolItem> = syntax.iter().map(|&i| &sources[i]).collect();
+        let surer_rows: Vec<&SymbolItem> = surer.iter().map(|&i| &sources[i]).collect();
+        for (&i, s) in syntax.iter().zip(&syntax_rows) {
+            if let [r] = best_matches(s, &surer_rows).as_slice()
+                && let [back] = best_matches(r, &syntax_rows).as_slice()
+                && std::ptr::eq(*back, *s)
+            {
+                hidden[i] = true;
+            }
+        }
+    }
+    sources
+        .iter()
+        .zip(hidden)
+        .filter(|(_, h)| !h)
+        .map(|(i, _)| i.clone())
+        .collect()
+}
+
+/// Add `found` to the results and recompute what is shown
+/// ([`merged_view`]). Workspace files first, then by name and place; at
+/// most [`MAX_SYMBOL_RESULTS`] shown, and at most twice that kept.
+pub(crate) fn merge_items(search: &mut SymbolSearch, found: impl IntoIterator<Item = SymbolItem>) {
+    let line = |i: &SymbolItem| i.position.map_or(0, |p| p.line);
+    for item in found {
+        if search.sources.len() >= 2 * MAX_SYMBOL_RESULTS {
             search.truncated = true;
             break;
         }
-        search.items.push(item);
+        search.sources.push(item);
     }
-    search.items.sort_by(|a, b| {
-        (a.external, &a.name, &a.path, line(a)).cmp(&(b.external, &b.name, &b.path, line(b)))
+    let mut items = merged_view(&search.sources);
+    items.sort_by(|a, b| {
+        (
+            a.external,
+            &a.name,
+            &a.path,
+            line(a),
+            a.confidence,
+            &a.server,
+        )
+            .cmp(&(
+                b.external,
+                &b.name,
+                &b.path,
+                line(b),
+                b.confidence,
+                &b.server,
+            ))
     });
+    if items.len() > MAX_SYMBOL_RESULTS {
+        items.truncate(MAX_SYMBOL_RESULTS);
+        search.truncated = true;
+    }
+    search.items = items;
 }
 
 #[cfg(test)]
@@ -815,6 +939,190 @@ mod merge_tests {
             );
             assert_eq!(search.approximate(), 2);
         }
+    }
+
+    fn row(
+        name: &str,
+        kind: &'static str,
+        container: Option<&str>,
+        line: u32,
+        server: &str,
+        confidence: Confidence,
+    ) -> SymbolItem {
+        SymbolItem {
+            name: name.into(),
+            kind,
+            container: container.map(str::to_owned),
+            path: PathBuf::from("/w/a.cs"),
+            position: Some(Utf16Position { line, character: 4 }),
+            external: false,
+            server: server.into(),
+            confidence,
+        }
+    }
+
+    fn syntax(name: &str, kind: &'static str, container: Option<&str>, line: u32) -> SymbolItem {
+        row(
+            name,
+            kind,
+            container,
+            line,
+            SYNTAX_SOURCE,
+            Confidence::Approximate,
+        )
+    }
+
+    fn live(name: &str, kind: &'static str, container: Option<&str>, line: u32) -> SymbolItem {
+        row(name, kind, container, line, "server", Confidence::Derived)
+    }
+
+    /// Both orders of arrival; the rows as (name, line, class).
+    fn merged(a: Vec<SymbolItem>, b: Vec<SymbolItem>) -> Vec<(String, u32, Confidence)> {
+        let mut out = Vec::new();
+        for flip in [false, true] {
+            let mut search = SymbolSearch::default();
+            let (first, second) = if flip { (&b, &a) } else { (&a, &b) };
+            merge_items(&mut search, first.clone());
+            merge_items(&mut search, second.clone());
+            let mut got: Vec<_> = search
+                .items
+                .iter()
+                .map(|i| (i.name.clone(), i.position.unwrap().line, i.confidence))
+                .collect();
+            got.sort();
+            if flip {
+                assert_eq!(got, out, "the order of arrival changed the result");
+            }
+            out = got;
+        }
+        out
+    }
+
+    use Confidence::{Approximate as A, Derived as D};
+
+    #[test]
+    fn overloads_pair_by_line_and_an_unanswered_one_stays() {
+        let s = vec![
+            syntax("Add", "method", Some("Calc"), 5),
+            syntax("Add", "method", Some("Calc"), 6),
+        ];
+        // Both answered: each pairs with the row on its own line.
+        let got = merged(
+            s.clone(),
+            vec![
+                live("int Calc.Add(int a)", "method", None, 5),
+                live("int Calc.Add(int a, int b)", "method", None, 6),
+            ],
+        );
+        assert_eq!(got.iter().filter(|r| r.2 == D).count(), 2, "{got:?}");
+        assert_eq!(got.len(), 2, "{got:?}");
+        // One answered: the other overload is kept, labelled approximate.
+        let got = merged(
+            s.clone(),
+            vec![live("int Calc.Add(int a)", "method", None, 5)],
+        );
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got.contains(&("Add".into(), 6, A)), "{got:?}");
+        // Reported between them (attributes above both): ambiguous, all kept.
+        let got = merged(s, vec![live("Add", "method", Some("Calc"), 4)]);
+        assert_eq!(got.len(), 3, "{got:?}");
+    }
+
+    #[test]
+    fn adjacent_declarations_are_kept_apart() {
+        let got = merged(
+            vec![
+                syntax("Total", "property", Some("Cart"), 3),
+                syntax("Tax", "property", Some("Cart"), 4),
+            ],
+            vec![live("Total", "property", Some("Cart"), 3)],
+        );
+        assert_eq!(
+            got,
+            [("Tax".into(), 4, A), ("Total".into(), 3, D)],
+            "{got:?}"
+        );
+    }
+
+    #[test]
+    fn different_containers_are_different_symbols() {
+        let s = vec![
+            syntax("Total", "method", Some("Cart"), 10),
+            syntax("Total", "method", Some("Order"), 12),
+        ];
+        // Within the window of both, but only Order's container matches.
+        let got = merged(s.clone(), vec![live("Total", "method", Some("Order"), 11)]);
+        assert_eq!(
+            got,
+            [("Total".into(), 10, A), ("Total".into(), 11, D)],
+            "{got:?}"
+        );
+        // A server naming the container its own way still shares the name.
+        let got = merged(
+            s,
+            vec![live("Total", "method", Some("impl Display for Cart"), 10)],
+        );
+        assert!(got.contains(&("Total".into(), 10, D)), "{got:?}");
+        assert!(got.contains(&("Total".into(), 12, A)), "{got:?}");
+        // A decorated name's qualifier counts as its container.
+        let got = merged(
+            vec![syntax("Total", "method", Some("Cart"), 10)],
+            vec![live("decimal Order.Total()", "method", None, 10)],
+        );
+        assert_eq!(got.len(), 2, "different qualifier: {got:?}");
+    }
+
+    #[test]
+    fn different_kinds_are_different_symbols() {
+        // A class and a property of the same name on neighbouring lines.
+        let got = merged(
+            vec![syntax("Item", "class", None, 3)],
+            vec![live("Item", "property", Some("Basket"), 4)],
+        );
+        assert_eq!(got, [("Item".into(), 3, A), ("Item".into(), 4, D)]);
+        // Function and method are one family (servers differ).
+        let got = merged(
+            vec![syntax("run", "method", None, 7)],
+            vec![live("run", "function", None, 7)],
+        );
+        assert_eq!(got, [("run".into(), 7, D)]);
+    }
+
+    #[test]
+    fn conflicting_surer_sources_are_all_kept() {
+        let authoritative = row(
+            "Order",
+            "class",
+            None,
+            8,
+            "sorite.rust/analysis",
+            Confidence::Authoritative,
+        );
+        let derived = live("Order", "class", None, 8);
+        // Two surer sources never replace each other.
+        let got = merged(vec![authoritative.clone()], vec![derived.clone()]);
+        assert_eq!(got.len(), 2, "{got:?}");
+        // A syntax row both describe is ambiguous between them: kept.
+        let mut search = SymbolSearch::default();
+        merge_items(&mut search, [authoritative, derived]);
+        merge_items(&mut search, [syntax("Order", "class", None, 8)]);
+        assert_eq!(search.items.len(), 3, "{:?}", search.items);
+        assert_eq!(search.approximate(), 1);
+    }
+
+    #[test]
+    fn a_row_without_a_place_or_from_the_same_source_never_merges() {
+        let mut unplaced = live("Order", "class", None, 8);
+        unplaced.position = None;
+        let mut search = SymbolSearch::default();
+        merge_items(&mut search, [syntax("Order", "class", None, 8)]);
+        merge_items(&mut search, [unplaced]);
+        assert_eq!(search.items.len(), 2);
+        let got = merged(
+            vec![syntax("Order", "class", None, 8)],
+            vec![syntax("Order", "class", None, 9)],
+        );
+        assert_eq!(got.len(), 2, "two syntax rows stay two: {got:?}");
     }
 
     #[test]

@@ -321,7 +321,10 @@ fn an_extensions_commands_join_the_toolbar_explorer_and_tab_menus() {
     assert!(refused.is_empty(), "{refused:?}");
     let main = ws.root.join("src/main.rs");
     h.state_mut().open_file(&main);
-    frames(&mut h, 4);
+    // Opening reads the file on a worker; how many frames that takes
+    // depends on the machine (a Windows runner took more than 4).
+    wait_until(&mut h, "main.rs to open", |app| app.active().is_some());
+    frames(&mut h, 2);
     let doc = h.state().active().expect("main.rs is open");
     let text = |h: &Harness<'static, SoriteApp>| {
         h.state().ide.document(doc).unwrap().text.text().to_string()

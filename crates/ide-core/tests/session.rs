@@ -981,9 +981,14 @@ fn failed_grant_is_not_trusted_but_failed_revoke_still_stops_servers() {
     poll_until(&mut ide, |ide, _| !ide.service_pids().is_empty());
     let auth = ide.authorize(Permission::WorkspaceExecution).unwrap();
 
-    // Make the trust file unwritable by replacing its folder with a file.
-    fs::remove_dir_all(&f.config).unwrap();
-    fs::write(&f.config, "").unwrap();
+    // Make the trust file unwritable: its lock file becomes a folder, so
+    // the read-modify-write cannot start. (Not by deleting the whole
+    // configuration folder: it also holds the workspace's index store,
+    // which the indexing coordinator keeps open, and Windows refuses to
+    // delete an open file.)
+    let lock = f.config.join("trust.lock");
+    let _ = fs::remove_file(&lock);
+    fs::create_dir(&lock).unwrap();
     let err = ide.set_workspace_trust(false).unwrap_err();
     assert!(err.contains("restart"), "{err}");
     assert!(!ws_trusted(&ide), "revocation applied");

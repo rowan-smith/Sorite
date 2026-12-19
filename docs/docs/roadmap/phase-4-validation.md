@@ -620,7 +620,7 @@ All on the development VM (Linux x86_64, 4 cores, Rust 1.97.0), 2026-12-19. Wind
 - **Never more authority than it has.** Syntax rows are `Approximate`, server rows `Derived`, exported facts keep their declared class (never `Textual` in an export). The palette labels approximate rows one by one.
 - **Generations decide freshness.** Exported facts carry their project and provider generations; a read returns only facts matching the current ones and counts the rest as stale. An export is validated whole and replaces the previous one; a malformed export changes nothing.
 - **No indexer without grammars.** The indexer is built only when some registered language has a declaration query. An empty extension list means "every file" to the coordinator, so this guard matters (the full core suite found it).
-- **Merging decorated names.** csharp-ls names a method `decimal Pricing.WithVat(decimal net)`; rows are compared by bare name, file and a 3-line window (the live C# test found it).
+- **Merging, conservatively** (revised after the owner's checkpoint review, [follow-ups](#p4-006-follow-ups)): a syntax row is hidden only when it and one surer row are each other's single best match: same file, same bare name (csharp-ls's `decimal Pricing.WithVat(decimal net)` is `WithVat`), compatible kind, containers sharing a name, at most 3 lines apart with same-line rows preferred, different sources. Two surer rows never replace each other; anything ambiguous is shown, each row with its class.
 
 ### Measurements {#p4-006-measurements}
 
@@ -650,7 +650,7 @@ All on the development VM (Linux x86_64, 4 cores, Rust 1.97.0), 2026-12-19. Wind
 | Reference index limited to what can be justified: exported references, else labelled textual occurrences | `references_by_name_need_an_identifier_and_label_text_matches` |
 | Query API merging live answers, indexed facts and approximations, de-duplicated, each with its class | `merge_items` tests (either order, decorated names); live tests below |
 | Workspace symbol search before any server, upgraded as servers answer | `symbol_search_answers_from_syntax_then_{rust_analyzer,pyright,csharp_ls}_replaces_it` (real servers) |
-| Merge and de-duplication with conflicting sources | `surer_results_replace_approximate_ones_in_either_order`, `decorated_server_names_match_the_bare_syntax_name` |
+| Merge and de-duplication with conflicting sources | `merge_tests` in `symbols.rs`: `surer_results_replace_approximate_ones_in_either_order`, `decorated_server_names_match_the_bare_syntax_name`, `overloads_pair_by_line_and_an_unanswered_one_stays`, `adjacent_declarations_are_kept_apart`, `different_containers_are_different_symbols`, `different_kinds_are_different_symbols`, `conflicting_surer_sources_are_all_kept`, `a_row_without_a_place_or_from_the_same_source_never_merges` (each in both orders of arrival) |
 | Stale provider facts after a generation change; never shown | `provider_exports_are_merged_and_never_shown_once_stale`; malformed exports: `malformed_exports_are_refused_whole` |
 | Tag queries are data contributed by language modules | `.scm` files in `ide-languages`, keyed by grammar; extensions from the language registry |
 | No duplicate of a server's index without measured benefit | No reference occurrences stored (decision above) |
@@ -672,10 +672,10 @@ Search Everywhere (U5) gains a **Classes** category between Files and Symbols (T
 | Declarations | `cargo test -p ide-languages --test declarations` and `--lib declarations` | Pass: 10 golden, 5 unit |
 | Store | `cargo test -p ide-index-store` | Pass |
 | Symbol index, indexing, store, foundations | `cargo test -p ide-core --features testing --test symbol_index --test indexing --test index_store --test foundations --test facts` and `--lib indexing merge_tests` | Pass |
-| Core | `cargo test -p ide-core --features testing --no-fail-fast` | 959 passed, 7 failed on the first run; all 7 fixed (empty-extension guard, coordinator release on close and Invalidate Caches, foundations thread list) and re-run: pass |
+| Core | `cargo test -p ide-core --features testing --no-fail-fast` | 959 passed, 7 failed on the first run; all 7 fixed (empty-extension guard, coordinator release on close and Invalidate Caches, foundations thread list) and re-run: pass. After the checkpoint follow-ups, the whole suite again: 973 passed, 0 failed |
 | Live path | `cargo test -p ide-core --features testing --test rust_real --test python_real --test dotnet_real symbol_search_answers_from_syntax -- --ignored` with rust-analyzer, Pyright and csharp-ls | Pass (csharp-ls after the decorated-name fix) |
 | Workbench | `cargo test -p ide-workbench` | Pass |
-| Native app | `xvfb-run -a cargo test -p sorite-desktop --bin sorite` | Pass: 253 tests (2 adjusted for the default-on index) |
+| Native app | `xvfb-run -a cargo test -p sorite-desktop --bin sorite` | Pass: 253 tests (2 adjusted for the default-on index; re-run after the follow-ups) |
 | Screenshots and reference | `DOC_SHOTS=guides/toolbar/symbol-index`, `DOC_SHOTS=reference/data`, `python3 tools/docs/reference.py --write` | Pass; 2 new screenshots (not optimised: no `oxipng` here) |
 | Lints, tiers, docs | fmt, clippy (workspace and session-host), `selection.py check-tiers`, `legacy_branding.py`, `npm run build` | Pass |
 
@@ -689,6 +689,41 @@ All on the development VM (Linux x86_64, 4 cores, Rust 1.97.0), 2026-12-19. Wind
 - Find References at a position still asks the language server; references by name have no UI yet (P4-011 and later consume them).
 - No cross-project resolution (P4-011).
 
+### Checkpoint follow-ups (owner review, 2026-12-19) {#p4-006-follow-ups}
+
+The owner approved the direction of ADRs 0099, 0100 and 0101 subject to these follow-ups, kept the symbol index on by default and the text index opt-in, and asked for final P4-006 acceptance before P4-007.
+
+**Extended run [50465857385](https://github.com/rowan-smith/sorite/actions/runs/50465857385) on `ae832e4e`: every failure came from the symbol index being on by default.** No test was weakened and no security control changed.
+
+| Failure | Root cause | Fix |
+|---|---|---|
+| Windows `failed_grant_is_not_trusted_but_failed_revoke_still_stops_servers` (Access is denied) | The test made the trust file unwritable by deleting the whole configuration folder. That folder now also holds the open index store, and Windows refuses to delete an open file. | The test blocks the trust file's lock instead (its lock file becomes a folder), so the write still fails and every assertion is unchanged. |
+| Windows: six scene snapshots (shell, extensions, AI, agents, agent session, contributed view) | The status bar showed **Indexing…** for the few hundred milliseconds a small folder takes to index; on the slower Windows runner the snapshot fell inside that window. The item appearing and disappearing also shifted the other status items. | Product change: a run is announced only once it lasts 3 seconds, together with its progress notification (`Ide::indexing_reported`); short runs no longer flash in the status bar. Paused, incomplete and failed states still show at once. Scenes unchanged. |
+| macOS `a_remote_schema_downloads_only_after_the_person_agrees` | The same status item appeared between finding **Schema: download** and clicking it, so the click landed beside the item. | The same product change: the status bar no longer moves under the pointer when a folder opens. |
+| Windows `an_extensions_commands_join_the_toolbar_explorer_and_tab_menus` ("main.rs is open") | The test waited a fixed 4 frames for an asynchronous open; with the coordinator also reading files the Windows runner needed more. Indexing does not share the file-open pool (it has its own thread). | The test waits for the open, as the other tests in that file do. |
+| macOS `nothing_runs_without_an_indexer` | The test's session now had a standard indexer (the symbol index); whether its store opened within 20 polls was a race that macOS lost. | The test turns the symbol index off, which is what "without an indexer" now means; `symbol_index.rs` covers the default-on path. |
+
+**Symbol de-duplication** was revised to the conservative rule in the decisions above. The view is recomputed from every row that arrived (`SymbolSearch.sources`), so the result does not depend on which source answered first; each regression test checks both orders.
+
+**Interaction while indexing** (native app, release build, Xvfb with software rendering, one fresh configuration per run, so the index builds from empty while the measurement runs; `sorite --perf-startup` and `--perf-typing 200` on a file inside the folder; 3 runs each):
+
+| Workspace (file) | Symbol index | First usable frame | Typing UI pass p95 | Typing frame CPU p95 |
+|---|---|---|---|---|
+| polyglot-monorepo (`column_reader.cc`, 3,189 lines) | off | 158-187 ms | 2.58-2.81 ms | 4.98-5.81 ms |
+| polyglot-monorepo | on | 167-169 ms | 2.29-3.26 ms | 4.98-6.98 ms |
+| rust-large (`infer.rs`) | off | 145-148 ms (one 544 ms outlier) | 2.31-2.57 ms | 6.75-7.29 ms |
+| rust-large | on | 148-160 ms | 2.53-2.75 ms | 6.74-7.06 ms |
+
+- The first frame does not wait for indexing: the store opens on a worker and the coordinator starts after it. Typing p95 with the index building stayed within about 1 ms of the runs with it off (frame CPU at most 6.98 ms against 5.81 ms on polyglot-monorepo), far below a 16 ms frame; the coordinator yields to input. The files differ from the Phase 3 baseline's, so the absolute numbers are not comparable with it.
+- Process PSS at the first usable frame was 164-176 MiB with the index on and 169-180 MiB with it off (one on run read 329 MiB and did not repeat in three more). After 15 idle seconds on polyglot-monorepo, once the index was built: 177 MiB on, 152 MiB off (one run each); the difference is the parsers and store pages the allocator keeps. Carried to P4H-009 (memory reclamation).
+- VM figures, advisory, not hardware results (FINAL-000).
+
+**Information classes.** Rows keep their class end to end: syntax `Approximate`, servers `Derived`, exports their declared class (`Authoritative` or `Derived`, never `Textual`), name matches `Textual`. Nothing in P4-006 changes code or draws a semantic conclusion from the index; refactoring (P4-013, P4-014) must not use approximate or textual rows as proof, and stale provider facts are never returned.
+
+**Carried to P4H-009** (recorded in its queue file): store compaction; Windows and macOS resource signals; coordinator and lookup tuning; large-workspace lookup scalability (name-ordered family if needed); memory reclamation; interaction latency on the large manual entries with the index on and off.
+
+**Remaining limitations:** no analysis host exports facts yet, so authoritative declarations and stored references are exercised by tests only; syntax misses generated declarations; a lookup scans the family; references by name have no UI yet; the measurements above are one VM's.
+
 ## P4-006 checkpoint: indexing foundation {#p4-006-checkpoint}
 
 Owner review of P4-001 to P4-006 ([queue](./phase-4.md)). Decisions asked: accept [ADR 0099](../adr/0099-semantic-fact-model-and-provider-tiers.md) (semantic facts and provider tiers), [ADR 0100](../adr/0100-index-store-engine-and-layout.md) (redb index store) and [ADR 0101](../adr/0101-indexing-coordinator-and-adaptive-budget.md) (coordinator and adaptive budget), and approve P4-007 onwards.
@@ -699,4 +734,5 @@ Owner review of P4-001 to P4-006 ([queue](./phase-4.md)). Decisions asked: accep
 | Coordinator behaviour under load | One coordinator per session; yields to typing, competing builds and debug sessions, pauses in Power Save Mode and on battery or thermal pressure where the platform reports it, with hysteresis and no constant polling ([P4-004](#p4-004-measurements)). Since P4-006 it runs by default when a folder is open, because the symbol index is on. |
 | Correctness of invalidation | Stamps and content hashes for racy writes, watcher and ignore-file reconciliation, family resets on schema or indexer change, unsaved buffers always read live ([P4-005](#p4-005-trace), [P4-006](#p4-006-trace)); generations gate provider facts. Closing a folder and Invalidate Caches now stop the coordinator before releasing the store. |
 | Measured cost on the corpus | Symbol index: 0.25 KiB a declaration, 0.2-5 s first build, lookups under 30 ms up to 83,000 declarations ([above](#p4-006-measurements)). Text index: opt-in because of its 1.2-5.7x disk cost ([P4-005](#p4-005-measurements)). Coordinator idle cost: [P4-004](#p4-004-measurements). |
-| Carried | Store compaction and tuning (P4H-009); hardware measurements (FINAL-000); real provider exports (when an analysis host exists); name-ordered lookup if large workspaces need it. |
+| Carried | See [follow-ups](#p4-006-follow-ups): P4H-009 items, hardware measurements (FINAL-000), real provider exports (when an analysis host exists). |
+| Owner review | 2026-12-19: direction of ADRs 0099-0101 approved subject to the [follow-ups](#p4-006-follow-ups); final acceptance pending. |

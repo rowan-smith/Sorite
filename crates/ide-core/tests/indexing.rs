@@ -219,7 +219,12 @@ fn nothing_runs_without_an_indexer() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("work");
     write(&root, "a.txt", "1\n");
-    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    // The symbol index is a standard indexer, on by default (P4-006): turn
+    // it off so the session has none. Whether the store opened within the
+    // polls below was a race before this setting (macOS lost it).
+    let config = dir.path().join("config");
+    write(&config, "settings.toml", "[search]\nsymbol_index = false\n");
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(config)));
     ide.open_workspace(&root).unwrap();
     for _ in 0..20 {
         ide.poll(Instant::now());

@@ -356,6 +356,14 @@ impl Ide {
 
     /// Whether indexing has nothing to do: the coordinator is idle and has
     /// taken every command sent to it. `false` while it is not running.
+    /// Whether the current indexing run has lasted past [`PROGRESS_AFTER`]
+    /// and is being reported (its background notification exists). Short
+    /// runs, such as opening a small folder, are never announced, so the
+    /// status bar does not flash.
+    pub fn indexing_reported(&self) -> bool {
+        self.indexing.progress.is_some()
+    }
+
     pub fn indexing_idle(&self) -> bool {
         let Some(h) = &self.indexing.handle else {
             return false;

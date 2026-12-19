@@ -324,14 +324,15 @@ fn indexing_entry(ide: &Ide, id: &str) -> Option<Entry> {
             status.reason,
             ide_core::indexing::Reason::PowerSave | ide_core::indexing::Reason::MemoryCritical
         );
-        (
-            if paused_by {
-                "Indexing paused"
-            } else {
-                "Indexing…"
-            },
-            false,
-        )
+        if paused_by {
+            ("Indexing paused", false)
+        } else if ide.indexing_reported() {
+            ("Indexing…", false)
+        } else {
+            // A short run (a small folder opening) is not announced; the
+            // item appears with the progress notification, after 3 s.
+            return None;
+        }
     } else if status.incomplete() {
         ("Index incomplete", true)
     } else {
