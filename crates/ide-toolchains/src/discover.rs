@@ -666,7 +666,8 @@ impl Run<'_> {
                     for path in [root, executable] {
                         let text = path.to_string_lossy().replace('\\', "/");
                         if let Some(v) = capture(&text) {
-                            return (Some(v), Some(VersionSource::Path), None);
+                            // A command rule that failed first says why.
+                            return (Some(v), Some(VersionSource::Path), note);
                         }
                     }
                 }
@@ -687,21 +688,29 @@ impl Run<'_> {
                         None => executable.to_path_buf(),
                         Some(name) => match sibling(executable, name) {
                             Some(p) => p,
-                            None => continue,
+                            None => {
+                                note = Some(format!("not run: no `{name}` beside it"));
+                                continue;
+                            }
                         },
                     };
                     if program != executable && !(self.options.may_run)(&program) {
                         note = Some("not run: its folder has no execution permission".into());
                         continue;
                     }
-                    if self.stats.spawned >= self.options.limits.max_commands {
-                        note = Some("not run: this discovery's command budget is spent".into());
-                        continue;
-                    }
-                    if let Some(text) = self.run_program(&program, &rule.args)
-                        && let Some(v) = capture(&text)
-                    {
-                        return (Some(v), Some(VersionSource::Command), None);
+                    let shown = program
+                        .file_name()
+                        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                    match self.run_program_why(&program, &rule.args) {
+                        Ok(text) => match capture(&text) {
+                            Some(v) => return (Some(v), Some(VersionSource::Command), None),
+                            None => {
+                                let first: String =
+                                    text.lines().next().unwrap_or("").chars().take(80).collect();
+                                note = Some(format!("`{shown}` printed no version: {first:?}"));
+                            }
+                        },
+                        Err(why) => note = Some(format!("`{shown}` {why}")),
                     }
                 }
             }
@@ -710,19 +719,31 @@ impl Run<'_> {
     }
 
     fn run_program(&mut self, program: &Path, args: &[String]) -> Option<String> {
-        let runner = self.options.runner?;
-        if self.stats.spawned >= self.options.limits.max_commands
-            || !(self.options.may_run)(program)
-        {
-            return None;
+        self.run_program_why(program, args).ok()
+    }
+
+    /// The program's output, or why there is none.
+    fn run_program_why(&mut self, program: &Path, args: &[String]) -> Result<String, String> {
+        let runner = self.options.runner.ok_or("was not run")?;
+        if self.stats.spawned >= self.options.limits.max_commands {
+            return Err("was not run: this discovery's command budget is spent".into());
+        }
+        if !(self.options.may_run)(program) {
+            return Err("was not run: its folder has no execution permission".into());
         }
         self.stats.spawned += 1;
         match runner.run(program, args, self.options.limits.command) {
             RunOutcome::Done {
                 success: true,
                 stdout,
-            } => Some(String::from_utf8_lossy(&stdout).into_owned()),
-            _ => None,
+            } => Ok(String::from_utf8_lossy(&stdout).into_owned()),
+            RunOutcome::Done { success: false, .. } => Err("exited with an error".into()),
+            RunOutcome::TimedOut => Err(format!(
+                "timed out after {} s",
+                self.options.limits.command.timeout.as_secs_f32()
+            )),
+            RunOutcome::TooLarge => Err("printed too much".into()),
+            RunOutcome::Failed(why) => Err(format!("could not start: {why}")),
         }
     }
 
