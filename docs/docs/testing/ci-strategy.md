@@ -107,6 +107,10 @@ The opt-in tests against real tools run as eleven independent legs of **Real too
 Until 2026-12-15 this was one job, and its hosted runner was shut down mid-run five times that day, during setup or the first steps. A shutdown is recorded as an infrastructure failure, never as passed tests. With legs, only the leg that was hit needs re-running (**Re-run failed jobs**).
 :::
 
+### Kernel cgroup limits (Linux, systemd)
+
+The **Kernel cgroup limits (Linux, systemd)** job runs whenever `ide-process` is affected, and is part of **CI result**. It starts a systemd user manager for the runner account (`loginctl enable-linger`) and runs `crates/ide-process/tests/kernel_cgroup.rs` with `--include-ignored`, then the containment suites, so agent trees get their own delegated scope and the kernel enforces their memory, process and CPU limits ([ADR 0102](../adr/0102-agent-process-containment.md)). The tests fail if the session is missing rather than fall back. Each test prints an `EVIDENCE` line that the job copies to the run summary. Elsewhere those tests are ignored; the fail-closed test runs in every tier.
+
 ### Real tools on macOS and Windows (manual)
 
 The **Real tools (macOS / Windows, manual)** jobs run only in a manual run of `ci.yml` with `real_tools_other_os` ticked. One job per system and slice (`langs`, `java`, `javascript`, `cpp`, `tests-debug`) installs the same pinned tool versions where the platform has a package, through the shared action `.github/actions/real-tools` (also used by the native workflows job), runs every ecosystem's opt-in real-tool suites, and launches the desktop app on the runner's own display (review MV-3). It is not part of **CI result** and uses no secrets: a failure is evidence to record, not a gate. Debug adapters without a package for the platform are not attempted (netcoredbg on arm64 macOS, lldb-dap on Windows), and the job says so in its steps.
