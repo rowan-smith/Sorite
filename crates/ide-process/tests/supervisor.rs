@@ -363,9 +363,6 @@ fn terminate_held_ends_exactly_the_holders_trees() {
             args: Vec::new(),
         },
     ));
-    // Windows: agent-held trees need the suspended start (E-02).
-    #[cfg(windows)]
-    ide_process::set_suspended_spawner(Some(ide_sys_job::spawn_suspended));
     // A pool that two agent sessions may share (one by default).
     let supervisor = Supervisor::new().with_agent_pool(ide_process::budget::Pool::new(2));
     let person = supervisor.spawn(spec(&["sleep"]), None).unwrap();
@@ -417,7 +414,6 @@ fn terminate_held_ends_exactly_the_holders_trees() {
 fn windows_agent_trees_are_sampled_and_stopped_over_their_limit() {
     use ide_process::Holder;
     use ide_process::budget::{Configured, Pool};
-    ide_process::set_suspended_spawner(Some(ide_sys_job::spawn_suspended));
     let pool = Pool::new(1);
     pool.configure(Configured {
         processes: Some(1),
@@ -458,7 +454,6 @@ fn windows_agent_trees_are_sampled_and_stopped_over_their_limit() {
 fn windows_takeover_lifts_placement_and_reports_what_remains() {
     use ide_process::Holder;
     use ide_process::budget::{Configured, Pool};
-    ide_process::set_suspended_spawner(Some(ide_sys_job::spawn_suspended));
     let pool = Pool::new(1);
     pool.configure(Configured {
         cpu_millicores: Some(1000),

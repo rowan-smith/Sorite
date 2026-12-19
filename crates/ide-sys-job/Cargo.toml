@@ -8,12 +8,9 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-# A leaf with no workspace crates. E-02 is approved in principle only: no
-# crate may depend on this one (tools/ci/unsafe_check.py) until the owner
-# approves it after the UP-004 validation and an independent soundness
-# review. Until then only tests use it (as a dev-dependency), through
-# ide_process::set_suspended_spawner; product builds refuse agent launches
-# on Windows.
+# A leaf with no workspace crates. E-02 was approved by the owner on
+# 2026-12-19 after the UP-004 validation and an independent soundness
+# review; ide-process depends on it on Windows.
 [dependencies]
 
 [target.'cfg(windows)'.dependencies]

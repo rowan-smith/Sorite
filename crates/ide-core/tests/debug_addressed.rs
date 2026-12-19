@@ -41,10 +41,6 @@ struct Fixture {
 
 fn fixture() -> Fixture {
     ide_core::containment::use_test_supervisor();
-    // Windows: agent-held trees need the suspended start (E-02, test
-    // builds only until it is approved).
-    #[cfg(windows)]
-    ide_process::set_suspended_spawner(Some(ide_sys_job::spawn_suspended));
     let dir = tempfile::tempdir().unwrap();
     let root = ide_core::workspace::canonicalize(dir.path())
         .unwrap()

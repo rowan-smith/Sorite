@@ -82,7 +82,7 @@ Records are read only when AI is turned on or an agent session starts debugging,
 
 A tree not confirmed gone blocks agent debugging until the person confirms it (`Ide::agent_residuals`, `Ide::confirm_agent_residual`).
 
-Nothing of this exists until the first agent-held tree starts: no thread, no process. Windows uses job objects and, once E-02 is approved, a suspended start for every supervised spawn.
+Nothing of this exists until the first agent-held tree starts: no thread, no process. Windows uses job objects and a suspended start for every supervised spawn (E-02).
 
 ## Platforms
 
@@ -95,7 +95,7 @@ Nothing of this exists until the first agent-held tree starts: no thread, no pro
 :::warning[What ownership cannot cover]
 
 - A descendant that deliberately leaves the tree (a daemon that starts its own session on Unix, or breaks away from the job on Windows) is not tracked.
-- On Windows a child that starts a grandchild in the instant before it is assigned to the job could escape. The suspended start (register entry E-02 of the [unsafe exception register](../development/unsafe-exceptions.md)) closes this: it is implemented and independently reviewed, used by tests, and awaits the owner's final approval before product builds use it. Until then product builds keep the gap for the person's processes and refuse agent-held starts on Windows.
+- On Windows a child that starts a grandchild in the instant before it is assigned to the job could escape. The suspended start (register entry E-02 of the [unsafe exception register](../development/unsafe-exceptions.md), approved 2026-12-19) closes this for every supervised spawn: the child is in its job before it runs. Terminals started through `portable-pty` keep the gap, and a hostile process of the same user can still race the start (ADR 0102 section 4, residuals).
 - If waiting for the root fails, no signal is sent to its group any more: the root may already be gone and its id reused.
 - Linux runs every test against the real kernel. macOS and Windows run the full test suites in the extended CI tier, and the real language tools in a manual job ([Phase 2 hardening, task 010](../roadmap/phase-2-hardening.md)); FreeBSD is type-checked only.
 

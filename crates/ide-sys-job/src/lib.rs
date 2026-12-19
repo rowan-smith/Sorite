@@ -15,9 +15,8 @@
 //! waits for it. The command keeps `CREATE_SUSPENDED` afterwards: do not
 //! reuse it. Elsewhere than Windows it reports `Unsupported`.
 //!
-//! Approved in principle only: not depended on by any crate until the
-//! owner approves E-02; tests reach it through the test-only hook
-//! `ide_process::set_suspended_spawner` (feature `test-hooks`).
+//! Approved by the owner on 2026-12-19 (register entry E-02); `ide-process`
+//! starts every Windows process through it.
 
 #[cfg(windows)]
 mod windows;

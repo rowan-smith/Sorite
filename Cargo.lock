@@ -2182,7 +2182,6 @@ dependencies = [
  "ide-profiling",
  "ide-schemas",
  "ide-sys",
- "ide-sys-job",
  "ide-terminal",
  "ide-text",
  "ide-toolchains",

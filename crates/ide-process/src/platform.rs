@@ -9,10 +9,9 @@
 //! (daemons) leave the tree and are not tracked.
 //!
 //! Windows: the child is assigned to a job object configured to kill every
-//! member when the job is closed. Closing the job kills the tree. With the
-//! suspended start (E-02) the child is in its job before it runs; without
-//! it (the fallback, person-held processes only) a child that starts a
-//! grandchild in the instant before assignment could escape.
+//! member when the job is closed. Closing the job kills the tree. Every
+//! child starts suspended and is in its job before it runs (register entry
+//! E-02), so neither it nor a grandchild can run outside the job.
 //! Every child is created without a console window (`CREATE_NO_WINDOW`):
 //! supervised processes are never interactive.
 
@@ -160,7 +159,6 @@ mod imp {
     /// (agent trees' CPU placement, ADR 0102 section 5).
     pub(crate) fn spawn_suspended_in_job(
         command: &mut Command,
-        spawner: crate::SuspendedSpawner,
         affinity: Option<usize>,
     ) -> Result<(Child, Tree), (std::io::Error, bool)> {
         let mut info = ExtendedLimitInfo::new();
@@ -171,7 +169,7 @@ mod imp {
         let job =
             Job::create_with_limit_info(&info).map_err(|e| (std::io::Error::other(e), false))?;
         let mut started = false;
-        let mut child = spawner(command, CREATE_NO_WINDOW, &mut |child| {
+        let mut child = ide_sys_job::spawn_suspended(command, CREATE_NO_WINDOW, &mut |child| {
             started = true;
             job.assign_process(child.as_raw_handle() as isize)
                 .map_err(std::io::Error::other)

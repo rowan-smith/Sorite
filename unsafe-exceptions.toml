@@ -47,9 +47,9 @@ retired = { date = "2026-12-15", source = "Phase 3 036: secrets moved to the ope
 [[exception]]
 id = "E-02"
 title = "Suspended start before job assignment"
-status = "approved-in-principle"
-# Its own crate, so ide-sys (E-06, approved) stays usable while E-02 is
-# approved in principle only: nothing may depend on ide-sys-job until then.
+status = "approved"
+# Its own crate (kept apart from ide-sys, E-06, while E-02 was approved in
+# principle only); ide-process depends on it on Windows since approval.
 crate = "crates/ide-sys-job"
 modules = ["crates/ide-sys-job/src/windows.rs#"]
 operations = [
@@ -61,7 +61,7 @@ operations = [
     "CloseHandle",
 ]
 platforms = ["windows"]
-approved = { date = "2026-12-11", source = "ADR 0064 owner decision (in principle; UP-004 soundness review pending)" }
+approved = { date = "2026-12-19", source = "Owner final approval after UP-004 validation (Windows CI run 50506668805) and the independent soundness review of 2026-12-19; in principle since 2026-12-11 (ADR 0064)" }
 adr = "0064"
 
 [[exception]]

@@ -45,13 +45,10 @@ ureq = { workspace = true, optional = true }
 
 [features]
 outbound = ["dep:ureq"]
-# Test-only hooks: installing the suspended start (E-02) before the owner
-# approves it. Never in a product build (tools/ci/release_features.py).
-test-hooks = []
 
 [dev-dependencies]
 # The crate's own integration tests exercise the outbound client.
-ide-process = { path = ".", features = ["outbound", "test-hooks"] }
+ide-process = { path = ".", features = ["outbound"] }
 tempfile.workspace = true
 
 [target.'cfg(unix)'.dependencies]
@@ -63,13 +60,12 @@ signal-hook.workspace = true
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 ide-sys.workspace = true
 
+# E-02 (approved 2026-12-19): every Windows spawn starts suspended and is
+# in its job before it runs (ADR 0102 section 4).
 [target.'cfg(windows)'.dependencies]
 win32job.workspace = true
+ide-sys-job.workspace = true
 
 [lints]
 workspace = true
 
-# E-02 (approved in principle): tests only, never a normal dependency until
-# the owner approves it (tools/ci/unsafe_check.py).
-[target.'cfg(windows)'.dev-dependencies]
-ide-sys-job.workspace = true
