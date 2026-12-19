@@ -137,9 +137,14 @@ def run(binary: str, tmp: Path, timeout: float) -> dict:
     cfg.mkdir()
     (cfg / "trust.toml").write_text(f"trusted = [{json.dumps(str(folder.resolve()))}]\n")
     env = dict(os.environ, SORITE_CONFIG_DIR=str(cfg))
+    env.setdefault("RUST_LOG", "info")
+    # The app's log is kept and its tail printed when the run fails, so a
+    # failure on a runner says why (the preview host not starting, ...).
+    log_path = tmp / "sorite.log"
+    log_file = open(log_path, "w", encoding="utf-8", errors="replace")
     proc = subprocess.Popen(
         [binary, "--perf-workload", "preview", str(folder)],
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env,
+        stdout=subprocess.PIPE, stderr=log_file, text=True, env=env,
     )
     lines: queue.Queue = queue.Queue()
 
@@ -175,6 +180,12 @@ def run(binary: str, tmp: Path, timeout: float) -> dict:
     if proc.poll() is None:
         proc.kill()
     proc.wait()
+    log_file.close()
+    if not (report and report.get("ok")):
+        tail = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-60:]
+        print("--- sorite log (last 60 lines) ---", file=sys.stderr)
+        for line in tail:
+            print(line, file=sys.stderr)
     unread = sorted(m for m, v in marks.items() if not v["processes"] or v.get("refused"))
     out: dict = {"ok": bool(report and report.get("ok")) and bool(marks) and not unread,
                  "platform": sys.platform, "memory": METRIC, "workload": report, "marks": marks}
