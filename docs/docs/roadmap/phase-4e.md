@@ -44,6 +44,7 @@ The owner supplies extension ideas over time. Each idea becomes one package in t
 | P4E-015 | Sorite EF Core (`sorite.dotnet.efcore`): discovery, Migration Manager, safe migration operations with SQL preview, model explorer, ER diagrams, schema comparison, scaffolding (checkpoint) | 2026-12-19 | Planned; database-connected parts need database tooling approval (P4-028/029) |
 | P4E-016 | Sorite ASP.NET Core (`sorite.dotnet.aspnet`): endpoint discovery and explorer, request generation, framework intelligence, OpenAPI association, approved runtime discovery (checkpoint) | 2026-12-19 | Planned |
 | P4E-017 | Sorite OpenAPI (`sorite.openapi`): OpenAPI 3.0 to 3.2 intelligence, API Explorer, request generation, contract comparison, framework provider interface, code generation, contract validation (checkpoint) | 2026-12-19 | Planned; open decisions: mock servers, generator catalogue |
+| P4E-018 | Sorite Kubernetes (`sorite.kubernetes`): connections, resource explorer, manifest intelligence, logs, terminals, port forwarding, reviewed operations, Helm and Kustomize (checkpoint) | 2026-12-19 | Planned; open decision: remote clusters before P4-039 |
 | P4E-900 | Phase 4E acceptance (checkpoint) | Queue scaffolding | Planned |
 
 ## Checkpoints
@@ -53,6 +54,7 @@ The owner supplies extension ideas over time. Each idea becomes one package in t
 | P4E-015 | EF Core extension after validation (owner request) |
 | P4E-016 | ASP.NET Core extension after implementation (owner request) |
 | P4E-017 | OpenAPI extension (owner request) |
+| P4E-018 | Kubernetes extension (owner request) |
 | P4E-900 | Every extension against the exit criteria in `/next-impl/phase-4e/README.md`; end of Phase 4E |
 
 The owner may add checkpoints as the queue grows; P4E-001 proposes them once the packages are known.

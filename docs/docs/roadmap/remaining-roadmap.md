@@ -196,7 +196,7 @@ Confirmed decisions that the plan preserves: Rust-first shared core; language-in
 
 ## Deferred to the post-Phase 5 backlog
 
-Listed with reasons in the [backlog](./backlog.md#after-phase-5): embedding-based natural-language code search, a remote core agent for remote file editing, Kubernetes tooling, additional VCS providers, an extension marketplace, collaborative editing, visual designers, notebook support, mobile and web targets, team analytics, automatic updates and crash-report upload, additional languages, and broader database engines and data editing.
+Listed with reasons in the [backlog](./backlog.md#after-phase-5): embedding-based natural-language code search, a remote core agent for remote file editing, cloud resource tooling (Kubernetes moved to Phase 4E), additional VCS providers, an extension marketplace, collaborative editing, visual designers, notebook support, mobile and web targets, team analytics, automatic updates and crash-report upload, additional languages, and broader database engines and data editing.
 
 ## Documents kept alongside the queue
 

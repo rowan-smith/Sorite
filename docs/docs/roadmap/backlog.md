@@ -264,7 +264,7 @@ Deliberately deferred by the [remaining roadmap](./remaining-roadmap.md). The fi
 |---|---|
 | Embedding-based natural-language code search | Needs a vector index and model choice; assessed in writing in P4-019 |
 | Remote core agent (remote file editing over SSH, containers, WSL) | Changes the process, filesystem and trust model; P4-039 produces the contract and a decision first |
-| Kubernetes and cloud resource tooling | Outside the daily-driver core |
+| Cloud resource tooling (Kubernetes moved to [Phase 4E](./phase-4e.md) package P4E-018 on 2026-12-19) | Outside the daily-driver core |
 | More version control providers (Subversion, Mercurial, Perforce) | The provider contract exists; each provider is its own project |
 | Extension marketplace, publication and paid infrastructure | Needs separate approval |
 | General availability of executable extensions | Depends on the owner's decision after P4-036 |
