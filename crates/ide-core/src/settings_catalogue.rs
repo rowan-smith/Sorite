@@ -354,6 +354,37 @@ const META: &[Meta] = &[
         C::Ai,
         Live,
     ),
+    // Read at every agent debug start (ADR 0102 budgets, AG-012).
+    meta(
+        "ai.agent.limits.memory_mib",
+        "Agent processes: memory (MiB)",
+        C::Ai,
+        Live,
+    ),
+    meta(
+        "ai.agent.limits.processes",
+        "Agent processes: process count",
+        C::Ai,
+        Live,
+    ),
+    meta(
+        "ai.agent.limits.cpu_cores",
+        "Agent processes: CPU cores",
+        C::Ai,
+        Live,
+    ),
+    meta(
+        "ai.agent.limits.cpu_minutes",
+        "Agent processes: CPU minutes",
+        C::Ai,
+        Live,
+    ),
+    meta(
+        "ai.agent.limits.sample_ms",
+        "Agent processes: sampling interval (ms)",
+        C::Ai,
+        Live,
+    ),
     // Read once per session.
     meta(
         "toolchains.import_login_shell",

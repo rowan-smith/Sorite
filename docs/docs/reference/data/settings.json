@@ -1,5 +1,78 @@
 [
   {
+    "default": 2,
+    "description": "CPU rate in cores, enforced by the kernel where available (Linux cgroups); otherwise unavailable and reported so.",
+    "group": "AI Assistance",
+    "key": "ai.agent.limits.cpu_cores",
+    "min": 0.1,
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Agent processes: CPU cores",
+    "type": "number"
+  },
+  {
+    "default": 30,
+    "description": "CPU time in minutes, including processes that already exited where the system counts them.",
+    "group": "AI Assistance",
+    "key": "ai.agent.limits.cpu_minutes",
+    "max": 480,
+    "min": 1,
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Agent processes: CPU minutes",
+    "type": "integer"
+  },
+  {
+    "default": 4096,
+    "description": "Resident memory in MiB (at most half of physical memory).",
+    "group": "AI Assistance",
+    "key": "ai.agent.limits.memory_mib",
+    "min": 1,
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Agent processes: memory (MiB)",
+    "type": "integer"
+  },
+  {
+    "default": 64,
+    "description": "Live processes.",
+    "group": "AI Assistance",
+    "key": "ai.agent.limits.processes",
+    "max": 512,
+    "min": 1,
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Agent processes: process count",
+    "type": "integer"
+  },
+  {
+    "default": 1000,
+    "description": "How often usage is sampled for the monitored limits. Detection is best effort at this interval: usage between two samples is not seen.",
+    "group": "AI Assistance",
+    "key": "ai.agent.limits.sample_ms",
+    "max": 60000,
+    "min": 100,
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Agent processes: sampling interval (ms)",
+    "type": "integer"
+  },
+  {
     "default": 1.0,
     "description": "Most an agent run may cost, in the currency of the configured prices (applies only when prices are configured).",
     "group": "AI Assistance",
