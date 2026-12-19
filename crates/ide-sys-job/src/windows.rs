@@ -257,6 +257,24 @@ mod tests {
             .map_err(io::Error::other)
     }
 
+    /// A job that only watches: no kill-on-close, so whether a process it
+    /// holds is gone can be read from its member list, which (unlike a
+    /// pid) cannot come to name another process.
+    fn witness() -> Job {
+        Job::create().unwrap()
+    }
+
+    /// Whether `job` lost every member within a few seconds.
+    fn emptied(job: &Job) -> bool {
+        for _ in 0..50 {
+            if job.query_process_id_list().unwrap().is_empty() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        false
+    }
+
     fn alive(pid: u32) -> bool {
         let out = Command::new("tasklist")
             .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
@@ -390,10 +408,10 @@ mod tests {
 
     #[test]
     fn a_child_resumed_before_its_resume_is_stopped_as_a_possible_bypass() {
-        let mut pid = 0;
+        let watch = witness();
         let mut c = cmd("ping -n 10 127.0.0.1 >NUL");
         let err = spawn_suspended(&mut c, CREATE_NO_WINDOW, &mut |child| {
-            pid = child.id();
+            assign(&watch, child)?;
             // Someone else resumes it first (suspend count 1 -> 0).
             resume_only_thread(child.id())
         })
@@ -403,8 +421,7 @@ mod tests {
                 .contains("containment may have been bypassed"),
             "{err}"
         );
-        assert!(pid != 0);
-        assert!(!alive(pid), "the resumed child was killed");
+        assert!(emptied(&watch), "the resumed child was killed");
     }
 
     #[test]
@@ -425,32 +442,29 @@ mod tests {
 
     #[test]
     fn a_failed_assignment_kills_the_suspended_child() {
-        let mut pid = 0;
-        let mut c = cmd("exit 0");
+        let watch = witness();
+        let mut c = cmd("ping -n 10 127.0.0.1 >NUL");
         let err = spawn_suspended(&mut c, CREATE_NO_WINDOW, &mut |child| {
-            pid = child.id();
+            assign(&watch, child)?;
             Err(io::Error::other("no job"))
         })
         .unwrap_err();
         assert_eq!(err.to_string(), "no job");
-        assert!(pid != 0);
-        // Killed and reaped: no thread of it remains.
-        assert!(only_thread(pid).is_err());
+        assert!(emptied(&watch), "the suspended child was killed");
     }
 
     #[test]
     fn a_panic_during_assignment_kills_the_suspended_child() {
-        let mut pid = 0;
+        let watch = witness();
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut c = cmd("ping -n 10 127.0.0.1 >NUL");
             let _ = spawn_suspended(&mut c, CREATE_NO_WINDOW, &mut |child| {
-                pid = child.id();
+                assign(&watch, child).unwrap();
                 panic!("assignment panicked");
             });
         }));
         assert!(caught.is_err());
-        assert!(pid != 0);
-        assert!(!alive(pid), "the suspended child was killed");
+        assert!(emptied(&watch), "the suspended child was killed");
     }
 
     #[test]
