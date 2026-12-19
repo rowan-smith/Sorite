@@ -31,6 +31,11 @@ pub struct Limits {
     pub max_installations: usize,
     /// Programs run (version commands and locators) in one run.
     pub max_commands: usize,
+    /// Programs run on top of `max_commands`, only for debug adapters:
+    /// their versions decide which capabilities are verified (an adapter
+    /// whose version is unknown fails closed for agents, AG-011), so many
+    /// other tools on a machine must not spend the budget they need.
+    pub max_adapter_commands: usize,
     pub command: RunLimits,
     /// Bytes read from one metadata file.
     pub max_metadata_bytes: u64,
@@ -43,6 +48,7 @@ impl Default for Limits {
             max_entries_per_folder: 1024,
             max_installations: 4096,
             max_commands: 16,
+            max_adapter_commands: 4,
             command: RunLimits {
                 timeout: Duration::from_secs(3),
                 max_bytes: 64 * 1024,
@@ -102,6 +108,9 @@ struct Run<'a> {
     options: &'a Options<'a>,
     stats: Stats,
     truncated: bool,
+    /// The tool being probed is a debug adapter (see
+    /// [`Limits::max_adapter_commands`]).
+    adapter: bool,
 }
 
 /// The installation of `tool` a quick discovery of `probes` finds on
@@ -136,6 +145,7 @@ pub fn discover(probes: &[&Probes], host: &Host, options: &Options<'_>) -> Snaps
         options,
         stats: Stats::default(),
         truncated: false,
+        adapter: false,
     };
     let mut installations: Vec<Installation> = Vec::new();
     let mut diagnostics = Vec::new();
@@ -146,6 +156,7 @@ pub fn discover(probes: &[&Probes], host: &Host, options: &Options<'_>) -> Snaps
                 cancelled = true;
                 break 'sets;
             }
+            run.adapter = tool.kind == crate::ToolKind::DebugAdapter;
             let (found, searched, mut problems) =
                 run.tool(set.ecosystem(), tool, &set.patterns[index]);
             if found.is_empty() {
@@ -725,7 +736,14 @@ impl Run<'_> {
     /// The program's output, or why there is none.
     fn run_program_why(&mut self, program: &Path, args: &[String]) -> Result<String, String> {
         let runner = self.options.runner.ok_or("was not run")?;
-        if self.stats.spawned >= self.options.limits.max_commands {
+        let limits = &self.options.limits;
+        let budget = limits.max_commands
+            + if self.adapter {
+                limits.max_adapter_commands
+            } else {
+                0
+            };
+        if self.stats.spawned >= budget {
             return Err("was not run: this discovery's command budget is spent".into());
         }
         if !(self.options.may_run)(program) {

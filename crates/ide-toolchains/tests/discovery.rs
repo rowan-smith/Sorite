@@ -752,3 +752,67 @@ fn package_manager_folders_are_searched_when_path_misses_them() {
         .expect("winget link");
     assert!(!winget.shim);
 }
+
+#[cfg(unix)] // a Unix PATH of temporary folders (see `join_path`)
+#[test]
+fn debug_adapters_keep_a_reserved_command_budget() {
+    const ADAPTERS: &str = r#"
+format = 1
+ecosystem = "test"
+languages = ["test"]
+
+[[tool]]
+id = "python"
+kind = "runtime"
+executables = ["python3"]
+
+[[tool.version]]
+from = "command"
+args = ["--version"]
+pattern = 'Python ([0-9.]+)'
+
+[[tool]]
+id = "lldb-dap"
+kind = "debug-adapter"
+executables = ["lldb-dap"]
+
+[[tool.version]]
+from = "command"
+program = "lldb"
+args = ["--version"]
+pattern = 'lldb version ([0-9.]+)'
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let bins: Vec<PathBuf> = (0..3).map(|i| dir.path().join(format!("p{i}"))).collect();
+    for b in &bins {
+        tool(&b.join("python3"));
+    }
+    let llvm = dir.path().join("llvm/bin");
+    tool(&llvm.join("lldb-dap"));
+    tool(&llvm.join("lldb"));
+    let mut dirs: Vec<&Path> = bins.iter().map(PathBuf::as_path).collect();
+    dirs.push(&llvm);
+    let runner = Recorder {
+        answer: Some((llvm.join("lldb"), "lldb version 18.1.3\n".into())),
+        ..Recorder::default()
+    };
+    let probes = Probes::parse(ADAPTERS).unwrap();
+    let snap = discover(
+        &[&probes],
+        &host(&home, &[("PATH", &join_path(&dirs))]),
+        &Options {
+            runner: Some(&runner),
+            limits: Limits {
+                // The three Pythons spend the shared budget.
+                max_commands: 3,
+                max_adapter_commands: 1,
+                ..Limits::default()
+            },
+            ..Options::default()
+        },
+    );
+    let adapter = &snap.of("lldb-dap")[0];
+    assert_eq!(adapter.version.as_deref(), Some("18.1.3"));
+    assert_eq!(snap.stats.spawned, 4);
+}
