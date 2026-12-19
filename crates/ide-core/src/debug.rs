@@ -417,6 +417,12 @@ impl Ide {
         self.debug.supervisor.clone()
     }
 
+    /// The budget pool every agent-held process tree of this workbench
+    /// reserves its share from (ADR 0102 section 5).
+    pub fn agent_process_pool(&self) -> std::sync::Arc<ide_process::budget::Pool> {
+        std::sync::Arc::clone(self.debug.supervisor.agent_pool())
+    }
+
     // ---- breakpoints ---------------------------------------------------
 
     /// Breakpoints by file (1-based lines), on and off.

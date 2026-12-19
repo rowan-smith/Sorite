@@ -28,6 +28,14 @@ pub enum Command {
         parent_start: u64,
         tree: String,
         generation: u64,
+        /// Limits for the tree (0: none): memory in bytes, processes, CPU
+        /// rate in thousandths of a core.
+        memory_bytes: u64,
+        processes: u64,
+        cpu_millicores: u64,
+        /// Sorite started the supervisor in a systemd scope of its own
+        /// (Linux): set up and verify the tree's cgroups there.
+        scope: bool,
     },
     /// Start the tree's root. Carries three descriptors: the root's
     /// stdin, stdout and stderr (each a pipe end, or `/dev/null`).
@@ -57,6 +65,10 @@ pub enum Reply {
         /// What containment the supervisor could set up, one line each
         /// (tier and reason), for the person.
         notes: Vec<String>,
+        /// The verified workload cgroup (empty without one) and its inode,
+        /// for kernel cleanup if the supervisor fails.
+        cgroup: String,
+        cgroup_inode: u64,
     },
     Started {
         pid: u32,
@@ -225,6 +237,10 @@ impl Command {
                 parent_start,
                 tree,
                 generation,
+                memory_bytes,
+                processes,
+                cpu_millicores,
+                scope,
             } => {
                 let mut w = Writer::new(1);
                 w.u32(*version);
@@ -232,6 +248,10 @@ impl Command {
                 w.u64(*parent_start);
                 w.bytes(tree.as_bytes());
                 w.u64(*generation);
+                w.u64(*memory_bytes);
+                w.u64(*processes);
+                w.u64(*cpu_millicores);
+                w.0.push(u8::from(*scope));
                 w
             }
             Command::Start {
@@ -285,6 +305,14 @@ impl Command {
                 parent_start: r.u64()?,
                 tree: r.string()?,
                 generation: r.u64()?,
+                memory_bytes: r.u64()?,
+                processes: r.u64()?,
+                cpu_millicores: r.u64()?,
+                scope: match r.u8()? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(DecodeError("bad flag")),
+                },
             },
             2 => {
                 let program = r.bytes()?;
@@ -324,11 +352,15 @@ impl Reply {
                 version,
                 pid,
                 notes,
+                cgroup,
+                cgroup_inode,
             } => {
                 let mut w = Writer::new(101);
                 w.u32(*version);
                 w.u32(*pid);
                 w.strings(notes);
+                w.bytes(cgroup.as_bytes());
+                w.u64(*cgroup_inode);
                 w
             }
             Reply::Started { pid, start } => {
@@ -386,6 +418,8 @@ impl Reply {
                 version: r.u32()?,
                 pid: r.u32()?,
                 notes: r.strings()?,
+                cgroup: r.string()?,
+                cgroup_inode: r.u64()?,
             },
             102 => Reply::Started {
                 pid: r.u32()?,
@@ -455,6 +489,10 @@ mod tests {
             parent_start: 7,
             tree: "abc".into(),
             generation: 3,
+            memory_bytes: 1 << 32,
+            processes: 64,
+            cpu_millicores: 2000,
+            scope: true,
         });
         round_command(Command::Start {
             program: b"/bin/x".to_vec(),
@@ -475,6 +513,8 @@ mod tests {
             version: VERSION,
             pid: 5,
             notes: vec!["memory: monitored".into()],
+            cgroup: "/sys/fs/cgroup/x/workload".into(),
+            cgroup_inode: 9,
         });
         round_reply(Reply::Started { pid: 6, start: 99 });
         round_reply(Reply::StartFailed {

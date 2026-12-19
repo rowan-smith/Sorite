@@ -175,7 +175,12 @@ fn stopping_removes_the_root_and_its_group() {
     let report = handle.wait_timeout(Duration::from_secs(10)).expect("ends");
     assert_eq!(report.reason, ExitReason::Killed);
     assert!(gone_within(&pids, Duration::from_secs(3)), "{pids:?}");
-    assert_eq!(handle.residual(), Some(Vec::new()));
+    assert_eq!(
+        handle.residual(),
+        Some(Vec::new()),
+        "{:?}",
+        handle.containment_notes()
+    );
     // Its supervisor is gone too.
     assert!(gone_within(
         &[handle.supervisor_pid().unwrap()],
@@ -444,6 +449,10 @@ fn the_supervisor_refuses_stale_generations() {
         parent_start: 0,
         tree: "t".into(),
         generation: 1,
+        memory_bytes: 0,
+        processes: 0,
+        cpu_millicores: 0,
+        scope: false,
     });
     assert!(matches!(recv(), Reply::Ready { .. }));
     // A start without descriptors is refused.
@@ -521,6 +530,10 @@ fn supervisor_round_trip(ours: &std::os::unix::net::UnixStream) -> u32 {
                 parent_start: 0,
                 tree: "t".into(),
                 generation: 1,
+                memory_bytes: 0,
+                processes: 0,
+                cpu_millicores: 0,
+                scope: false,
             }
             .encode()
             .unwrap(),

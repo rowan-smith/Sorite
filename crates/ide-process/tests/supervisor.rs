@@ -363,18 +363,21 @@ fn terminate_held_ends_exactly_the_holders_trees() {
             args: Vec::new(),
         },
     ));
-    let supervisor = Supervisor::new();
+    // A pool that two agent sessions may share (one by default).
+    let supervisor = Supervisor::new().with_agent_pool(ide_process::budget::Pool::new(2));
     let person = supervisor.spawn(spec(&["sleep"]), None).unwrap();
     let agent = Holder::AgentSession(7);
-    let first = supervisor
-        .spawn(spec(&["sleep"]).held_by(agent), None)
-        .unwrap();
-    let second = supervisor
-        .spawn(spec(&["sleep"]).held_by(agent), None)
-        .unwrap();
+    let held = |holder| spec(&["sleep"]).held_by(holder);
+    let first = supervisor.spawn(held(agent), None).unwrap();
+    let second = supervisor.spawn(held(agent), None).unwrap();
     let other = supervisor
-        .spawn(spec(&["sleep"]).held_by(Holder::AgentSession(8)), None)
+        .spawn(held(Holder::AgentSession(8)), None)
         .unwrap();
+    // A third agent session is refused before anything starts.
+    assert!(matches!(
+        supervisor.spawn(held(Holder::AgentSession(9)), None),
+        Err(SpawnError::Containment { .. })
+    ));
     assert_eq!(person.holder(), Holder::Person);
     assert_eq!(first.holder(), agent);
     let mut held: Vec<u32> = supervisor.held(agent).into_iter().map(|(p, _)| p).collect();

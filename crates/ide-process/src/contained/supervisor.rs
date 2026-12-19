@@ -63,7 +63,14 @@ struct State {
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     core_soft: Option<u64>,
     notes: Vec<String>,
+    /// The tree's verified cgroups (Linux, in a delegated scope).
+    #[cfg(target_os = "linux")]
+    cgroup: Option<super::cgroup::Cgroup>,
 }
+
+/// Where the cgroup v2 hierarchy is mounted.
+#[cfg(target_os = "linux")]
+const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 
 /// The supervisor's entry point: stdin is its end of the control socket.
 /// Returns the process exit code.
@@ -116,6 +123,8 @@ fn run() -> io::Result<()> {
         root: None,
         core_soft: None,
         notes: Vec::new(),
+        #[cfg(target_os = "linux")]
+        cgroup: None,
     };
 
     // Hello, within a bound; then check the parent is still the one that
@@ -131,8 +140,12 @@ fn run() -> io::Result<()> {
         version,
         parent_pid,
         parent_start,
-        tree: _,
+        tree,
         generation,
+        memory_bytes,
+        processes,
+        cpu_millicores,
+        scope,
     } = Command::decode(&body).map_err(io::Error::other)?
     else {
         return Err(io::Error::other("first message was not hello"));
@@ -148,15 +161,72 @@ fn run() -> io::Result<()> {
     }
     state.generation = generation;
     state.notes.extend(core_dumps_off(&mut state.core_soft));
+    let limits = super::Limits {
+        memory_bytes: (memory_bytes > 0).then_some(memory_bytes),
+        processes: (processes > 0).then_some(processes),
+        cpu_millicores: (cpu_millicores > 0).then_some(cpu_millicores),
+    };
+    let (cgroup, cgroup_inode) = set_up_cgroup(&mut state, &tree, scope, &limits);
     reply(
         &state.socket,
         &Reply::Ready {
             version: VERSION,
             pid: std::process::id(),
             notes: state.notes.clone(),
+            cgroup,
+            cgroup_inode,
         },
     )?;
     event_loop(&mut state)
+}
+
+/// Set up the tree's cgroups when Sorite started us in a scope (Linux);
+/// otherwise, or when verification fails, say that kernel limits are
+/// unavailable and why. Returns the workload path and inode for Sorite.
+fn set_up_cgroup(
+    state: &mut State,
+    tree: &str,
+    scope: bool,
+    limits: &super::Limits,
+) -> (String, u64) {
+    #[cfg(target_os = "linux")]
+    {
+        if !scope {
+            state.notes.push(
+                "kernel limits: unavailable (no systemd user session; limits are monitored)".into(),
+            );
+            return (String::new(), 0);
+        }
+        let own = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+        match super::cgroup::setup(
+            std::path::Path::new(CGROUP_ROOT),
+            &own,
+            tree,
+            std::process::id(),
+            limits,
+        ) {
+            Ok((cgroup, setup)) => {
+                state.notes.extend(setup.notes);
+                let out = (cgroup.workload.display().to_string(), cgroup.inode);
+                state.cgroup = Some(cgroup);
+                out
+            }
+            Err(why) => {
+                state.notes.push(format!(
+                    "kernel limits: unavailable ({why}; limits are monitored)"
+                ));
+                (String::new(), 0)
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (tree, scope, limits);
+        state
+            .notes
+            .push("kernel limits: unavailable on this system (limits are monitored)".into());
+        (String::new(), 0)
+    }
 }
 
 fn reply(socket: &UnixStream, r: &Reply) -> io::Result<()> {
@@ -261,7 +331,7 @@ fn handle(state: &mut State, command: Command, fds: Vec<OwnedFd>) -> io::Result<
             if state.root.is_some() {
                 return Err(io::Error::other("second start"));
             }
-            match start(&program, &args, &cwd, &env, fds) {
+            match start_in_cgroup(state, &program, &args, &cwd, &env, fds) {
                 Ok(pid) => {
                     let raw = pid.as_raw_nonzero().get() as u32;
                     state.root = Some(Root { pid, reaped: false });
@@ -345,6 +415,43 @@ fn handle(state: &mut State, command: Command, fds: Vec<OwnedFd>) -> io::Result<
             Ok(false)
         }
     }
+}
+
+/// Start the root inside the workload cgroup when there is one: the
+/// supervisor moves itself there, starts the root and moves itself back,
+/// then checks where both are. A misplaced root is removed and the start
+/// fails.
+fn start_in_cgroup(
+    state: &mut State,
+    program: &[u8],
+    args: &[Vec<u8>],
+    cwd: &[u8],
+    env: &[(Vec<u8>, Vec<u8>)],
+    fds: Vec<OwnedFd>,
+) -> io::Result<Pid> {
+    #[cfg(target_os = "linux")]
+    if let Some(cg) = state.cgroup.clone() {
+        let me = std::process::id();
+        cg.enter_workload(me).map_err(io::Error::other)?;
+        let started = start(program, args, cwd, env, fds);
+        let left = cg.leave_workload(me);
+        let root = std::path::Path::new(CGROUP_ROOT);
+        let own = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+        let pid = started?;
+        let raw = pid.as_raw_nonzero().get() as u32;
+        let root_cg = std::fs::read_to_string(format!("/proc/{raw}/cgroup")).unwrap_or_default();
+        if left.is_err() || cg.holds(root, &own) || !cg.holds(root, &root_cg) {
+            state.root = Some(Root { pid, reaped: false });
+            let _ = cleanup(state, Duration::ZERO);
+            state.root = None;
+            return Err(io::Error::other(
+                "the program or the supervisor is not where its cgroup should be",
+            ));
+        }
+        return Ok(pid);
+    }
+    let _ = &state;
+    start(program, args, cwd, env, fds)
 }
 
 fn start(
@@ -443,6 +550,9 @@ fn lift_limits(state: &mut State) -> Vec<String> {
             remaining.push(format!(
                 "core dumps: still off for {missed} process(es) that could not be changed"
             ));
+        }
+        if let Some(cg) = &state.cgroup {
+            remaining.extend(cg.lift());
         }
     }
     #[cfg(not(target_os = "linux"))]
@@ -589,14 +699,56 @@ fn cleanup(state: &mut State, grace: Duration) -> Vec<(u32, u64)> {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
+        // An agent's tree in a verified cgroup: the kernel kills every
+        // member, forks in flight included; the supervisor is outside it.
+        #[cfg(target_os = "linux")]
+        if state.mode == Mode::Agent
+            && let Some(cg) = &state.cgroup
+        {
+            let _ = cg.kill();
+        }
         let _ = rustix::process::kill_process_group(pid, Signal::KILL);
     }
     finish_root(state);
     match state.mode {
-        Mode::Agent => chase_descendants(),
+        Mode::Agent => {
+            #[allow(unused_mut)]
+            let mut residual = chase_descendants();
+            #[cfg(target_os = "linux")]
+            if let Some(cg) = &state.cgroup {
+                residual.extend(cgroup_leftovers(cg));
+            }
+            residual
+        }
         // The person's tree is stopped like their other trees: its group.
         Mode::Released => Vec::new(),
     }
+}
+
+/// Wait (bounded) for the workload and everything below it to empty;
+/// what is still there is residual.
+#[cfg(target_os = "linux")]
+fn cgroup_leftovers(cg: &super::cgroup::Cgroup) -> Vec<(u32, u64)> {
+    let deadline = Instant::now() + CLEANUP_WITHIN;
+    while Instant::now() < deadline {
+        if cg.empty() {
+            return Vec::new();
+        }
+        let _ = cg.kill();
+        // Members killed by the kernel may be our children: reap them.
+        for pid in children() {
+            if let Some(p) = Pid::from_raw(pid as i32) {
+                let _ = rustix::process::waitpid(Some(p), WaitOptions::NOHANG);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::fs::read_to_string(cg.workload.join("cgroup.procs"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.trim().parse::<u32>().ok())
+        .map(|pid| (pid, start_time(pid).unwrap_or(0)))
+        .collect()
 }
 
 #[cfg(target_os = "linux")]

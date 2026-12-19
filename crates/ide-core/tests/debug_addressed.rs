@@ -281,6 +281,9 @@ fn a_stale_stop_is_refused_with_a_typed_error() {
 #[test]
 fn stopping_by_holder_ends_exactly_the_holders_sessions() {
     let mut f = fixture();
+    // Two agent holders at once (the agent-session layer allows one live
+    // agent debug session; this test drives the debugger directly).
+    f.ide.agent_process_pool().set_holders(2);
     let (person, _) = person_paused(&mut f);
     let agent = f
         .ide

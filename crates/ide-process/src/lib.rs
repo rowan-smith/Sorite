@@ -25,6 +25,7 @@
 //! The supervisor does not decide *whether* something may run: callers
 //! check workspace trust before calling [`Supervisor::spawn`].
 
+pub mod budget;
 #[cfg(unix)]
 pub mod contained;
 pub mod framing;
@@ -472,6 +473,9 @@ struct Registry {
 pub struct Supervisor {
     registry: Arc<Mutex<Registry>>,
     next_id: Arc<AtomicU64>,
+    /// The budget pool every agent-held tree this supervisor starts
+    /// reserves its share from (one per workbench).
+    agent_pool: Arc<budget::Pool>,
 }
 
 /// A process just started, before it is registered.
@@ -493,6 +497,18 @@ struct Started {
 impl Supervisor {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The same, with agent-held trees reserving from `pool` (shared with
+    /// other supervisors of the same workbench).
+    pub fn with_agent_pool(mut self, pool: Arc<budget::Pool>) -> Self {
+        self.agent_pool = pool;
+        self
+    }
+
+    /// The pool agent-held trees reserve from.
+    pub fn agent_pool(&self) -> &Arc<budget::Pool> {
+        &self.agent_pool
     }
 
     /// Start a process. Never blocks on the child. `waker` (if any) is
@@ -705,9 +721,19 @@ impl Supervisor {
             }
             env
         };
+        let holder_id = match spec.holder {
+            Holder::AgentSession(id) => id,
+            Holder::Person => 0,
+        };
+        let pool = &self.agent_pool;
+        // Reserved before anything starts: concurrent launches cannot
+        // together exceed the pool.
+        let reservation = pool
+            .reserve(holder_id)
+            .map_err(|m| fail(std::io::Error::other(m)))?;
         let tree_id = contained::tree_id();
         let started_at = Instant::now();
-        let launch = contained::launch(&tree_id, 1).map_err(fail)?;
+        let launch = contained::launch(&tree_id, 1, &reservation.budget.limits).map_err(fail)?;
         let request = contained::StartRequest {
             program: spec.program.clone(),
             args: spec.args.clone(),
@@ -745,6 +771,7 @@ impl Supervisor {
             }
         };
         let control = Arc::new(control);
+        control.hold(reservation);
         let pid = control.root.0;
         let handle = self.finish_spawn(
             &spec,
@@ -864,6 +891,7 @@ impl Supervisor {
                 #[cfg(unix)]
                 if let Some(control) = &shared.control {
                     use std::os::unix::process::ExitStatusExt;
+                    control.wait_settled(Duration::from_secs(2));
                     status = control
                         .root_status()
                         .and_then(|(code, signal)| contained::raw_status(code, signal))
@@ -871,6 +899,10 @@ impl Supervisor {
                     if let Some(why) = control.failure() {
                         log::warn!("process {}: containment: {why}", shared.pid);
                     }
+                    if let Some(done) = control.kernel_cleanup() {
+                        log::warn!("process {}: {done}", shared.pid);
+                    }
+                    control.release();
                     match control.residual() {
                         Some(left) if !left.is_empty() => log::warn!(
                             "process {}: {} process(es) may still be running after cleanup",

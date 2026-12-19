@@ -10,6 +10,8 @@
 //! Nothing here runs until the first agent-held tree starts: no thread, no
 //! process, no file.
 
+#[cfg(target_os = "linux")]
+pub mod cgroup;
 pub mod protocol;
 pub mod supervisor;
 mod wire;
@@ -43,6 +45,8 @@ pub struct SupervisorProgram {
 }
 
 static PROGRAM: Mutex<Option<SupervisorProgram>> = Mutex::new(None);
+
+pub use crate::budget::Limits;
 
 /// Configure the supervisor program (the application at start, tests in
 /// their fixtures). Without one, agent-held trees are refused: they never
@@ -82,6 +86,8 @@ struct Inner {
     failed: Option<String>,
     /// A stop request was sent; when cleanup must have finished.
     stopping_until: Option<Instant>,
+    /// The reader has taken its last message: what it recorded is final.
+    settled: bool,
 }
 
 /// Sorite's side of one supervisor.
@@ -96,6 +102,11 @@ pub(crate) struct Control {
     /// The root's pid and start time.
     pub root: (u32, u64),
     pub supervisor_pid: u32,
+    /// The verified workload cgroup and its inode (Linux).
+    cgroup: Option<(PathBuf, u64)>,
+    /// The tree's share of the agent budget, returned when the tree ends.
+    reservation: Mutex<Option<crate::budget::Reservation>>,
+    transferred: Mutex<bool>,
     /// Called (from the reader thread) when the supervisor must be killed
     /// because it stopped answering.
     on_hang: Mutex<Option<Box<dyn Fn() + Send>>>,
@@ -198,20 +209,114 @@ pub(crate) struct Launch {
     pub child: Child,
     socket: UnixStream,
     notes: Vec<String>,
+    cgroup: Option<(PathBuf, u64)>,
 }
 
-/// Start a supervisor for tree `tree` and wait for it to be ready.
-pub(crate) fn launch(tree: &str, generation: u64) -> io::Result<Launch> {
+/// `systemd-run` from the fixed system folders (never from `PATH`) when a
+/// systemd user manager can be reached and the unified cgroup hierarchy is
+/// mounted (Linux); `None` otherwise.
+fn systemd_scope() -> Option<(PathBuf, Vec<(OsString, OsString)>)> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    if !std::path::Path::new("/sys/fs/cgroup/cgroup.controllers").exists() {
+        return None;
+    }
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")?;
+    let dir = PathBuf::from(&runtime);
+    if !dir.is_absolute() || !(dir.join("bus").exists() || dir.join("systemd/private").exists()) {
+        return None;
+    }
+    let tool = ["/usr/bin/systemd-run", "/bin/systemd-run"]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|p| p.is_file())?;
+    let mut env = vec![(OsString::from("XDG_RUNTIME_DIR"), runtime)];
+    if let Some(bus) = std::env::var_os("DBUS_SESSION_BUS_ADDRESS") {
+        env.push(("DBUS_SESSION_BUS_ADDRESS".into(), bus));
+    }
+    Some((tool, env))
+}
+
+/// Start a supervisor for tree `tree` with `limits` and wait for it to be
+/// ready. On Linux with a systemd user manager it starts in a scope of its
+/// own (`systemd-run --scope` replaces itself with the supervisor, so the
+/// supervisor stays Sorite's child); if that fails it starts without one
+/// and says so.
+pub(crate) fn launch(tree: &str, generation: u64, limits: &Limits) -> io::Result<Launch> {
     let program = supervisor_program().ok_or_else(|| {
         io::Error::other("process containment is not available (no supervisor program)")
     })?;
+    if let Some((tool, env)) = systemd_scope() {
+        let scope = cgroup_scope_unit(tree);
+        let mut args: Vec<OsString> = [
+            "--user",
+            "--scope",
+            "--quiet",
+            "--collect",
+            "--slice=sorite-agents.slice",
+            "--property=Delegate=yes",
+        ]
+        .iter()
+        .map(OsString::from)
+        .collect();
+        args.push(format!("--unit={scope}").into());
+        args.push("--".into());
+        args.push(program.program.clone().into_os_string());
+        args.extend(program.args.iter().cloned());
+        match launch_with(&tool, &args, &env, tree, generation, limits, true) {
+            Ok(launch) => return Ok(launch),
+            Err(err) => {
+                let mut launch = launch_with(
+                    &program.program,
+                    &program.args,
+                    &[],
+                    tree,
+                    generation,
+                    limits,
+                    false,
+                )?;
+                launch.notes.retain(|n| !n.starts_with("kernel limits:"));
+                launch.notes.push(format!(
+                    "kernel limits: unavailable (systemd-run failed: {err}; limits are monitored)"
+                ));
+                return Ok(launch);
+            }
+        }
+    }
+    launch_with(
+        &program.program,
+        &program.args,
+        &[],
+        tree,
+        generation,
+        limits,
+        false,
+    )
+}
+
+/// The systemd unit name of tree `tree`'s scope (without `.scope`).
+fn cgroup_scope_unit(tree: &str) -> String {
+    format!("sorite-agent-{tree}")
+}
+
+fn launch_with(
+    program: &std::path::Path,
+    args: &[OsString],
+    env: &[(OsString, OsString)],
+    tree: &str,
+    generation: u64,
+    limits: &Limits,
+    scope: bool,
+) -> io::Result<Launch> {
     // `std` creates the pair close-on-exec: no other child of Sorite holds
     // either end and delays the supervisor's end of file.
     let (ours, theirs) = UnixStream::pair()?;
-    let mut command = Spawn::new(&program.program);
+    let mut command = Spawn::new(program);
     command
-        .args(&program.args)
+        .args(args)
         .env_clear()
+        .envs(env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::from(OwnedFd::from(theirs)))
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -226,11 +331,24 @@ pub(crate) fn launch(tree: &str, generation: u64) -> io::Result<Launch> {
                 parent_start: own_start(),
                 tree: tree.to_owned(),
                 generation,
+                memory_bytes: limits.memory_bytes.unwrap_or(0),
+                processes: limits.processes.unwrap_or(0),
+                cpu_millicores: limits.cpu_millicores.unwrap_or(0),
+                scope,
             },
             &[],
         )?;
         match recv_within(&ours, ACK_WITHIN)? {
-            Reply::Ready { version, notes, .. } if version == VERSION => Ok(notes),
+            Reply::Ready {
+                version,
+                notes,
+                cgroup,
+                cgroup_inode,
+                ..
+            } if version == VERSION => Ok((
+                notes,
+                (!cgroup.is_empty()).then(|| (PathBuf::from(cgroup), cgroup_inode)),
+            )),
             Reply::Ready { .. } => Err(io::Error::other("supervisor protocol version")),
             other => Err(io::Error::other(format!(
                 "unexpected supervisor reply {other:?}"
@@ -238,10 +356,11 @@ pub(crate) fn launch(tree: &str, generation: u64) -> io::Result<Launch> {
         }
     })();
     match ready {
-        Ok(notes) => Ok(Launch {
+        Ok((notes, cgroup)) => Ok(Launch {
             child,
             socket: ours,
             notes,
+            cgroup,
         }),
         Err(err) => {
             let _ = child.kill();
@@ -263,6 +382,7 @@ impl Launch {
             child,
             socket,
             notes,
+            cgroup,
         } = self;
         let command = Command::Start {
             program: request.program.as_os_str().as_bytes().to_vec(),
@@ -310,6 +430,9 @@ impl Launch {
                 notes,
                 root,
                 supervisor_pid,
+                cgroup,
+                reservation: Mutex::new(None),
+                transferred: Mutex::new(false),
                 on_hang: Mutex::new(None),
             },
         ))
@@ -343,50 +466,81 @@ impl Control {
         };
         let _ = socket.set_read_timeout(Some(Duration::from_millis(250)));
         crate::spawn_thread("proc-supervisor-reader", move || {
-            loop {
-                let Some(control) = weak.upgrade() else {
-                    return;
-                };
-                match wire::recv(&socket) {
-                    Ok(Some((body, fds))) => {
-                        if !fds.is_empty() {
-                            control.fail("the supervisor sent descriptors".into());
-                            return;
-                        }
-                        match Reply::decode(&body) {
-                            Ok(reply) => {
-                                if control.take(reply) {
-                                    return;
-                                }
-                            }
-                            Err(err) => {
-                                control.fail(err.to_string());
+            Self::read_replies(&weak, &socket);
+            if let Some(control) = weak.upgrade() {
+                crate::lock(&control.inner).settled = true;
+                control.changed.notify_all();
+            }
+        });
+    }
+
+    fn read_replies(weak: &Weak<Control>, socket: &UnixStream) {
+        loop {
+            let Some(control) = weak.upgrade() else {
+                return;
+            };
+            match wire::recv(socket) {
+                Ok(Some((body, fds))) => {
+                    if !fds.is_empty() {
+                        control.fail("the supervisor sent descriptors".into());
+                        return;
+                    }
+                    match Reply::decode(&body) {
+                        Ok(reply) => {
+                            if control.take(reply) {
                                 return;
                             }
                         }
-                    }
-                    Ok(None) => {
-                        control.closed();
-                        return;
-                    }
-                    Err(err)
-                        if matches!(
-                            err.kind(),
-                            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                        ) =>
-                    {
-                        if control.overdue() {
-                            control.hung();
+                        Err(err) => {
+                            control.fail(err.to_string());
+                            return;
                         }
                     }
-                    Err(err) => {
-                        control.fail(format!("supervisor connection: {err}"));
+                }
+                Ok(None) => {
+                    control.closed();
+                    return;
+                }
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    if control.overdue() {
                         control.hung();
-                        return;
                     }
                 }
+                Err(err) => {
+                    control.fail(format!("supervisor connection: {err}"));
+                    control.hung();
+                    return;
+                }
             }
-        });
+        }
+    }
+
+    /// Wait (bounded) until the reader has taken the supervisor's last
+    /// message. The supervisor process can be reaped before its final
+    /// replies are read, so the monitor waits here before it reads the
+    /// root's status and the cleanup result.
+    pub(crate) fn wait_settled(&self, within: Duration) {
+        let deadline = Instant::now() + within;
+        let mut inner = crate::lock(&self.inner);
+        while !inner.settled {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                inner
+                    .failed
+                    .get_or_insert_with(|| "the supervisor's last replies did not arrive".into());
+                return;
+            }
+            inner = self
+                .changed
+                .wait_timeout(inner, left)
+                .unwrap_or_else(|p| p.into_inner())
+                .0;
+        }
     }
 
     /// Record one reply; `true` when the supervisor has finished.
@@ -521,6 +675,10 @@ impl Control {
                 return match reply {
                     Reply::Ack { remaining, .. } => {
                         *generation = next;
+                        *crate::lock(&self.transferred) = true;
+                        // A person's tree no longer counts against the
+                        // agent budget.
+                        crate::lock(&self.reservation).take();
                         Ok(remaining)
                     }
                     Reply::Refused { why, .. } => Err(why),
@@ -558,6 +716,55 @@ impl Control {
 
     pub(crate) fn failure(&self) -> Option<String> {
         crate::lock(&self.inner).failed.clone()
+    }
+
+    pub(crate) fn hold(&self, reservation: crate::budget::Reservation) {
+        *crate::lock(&self.reservation) = Some(reservation);
+    }
+
+    /// The tree ended: its share returns to the pool.
+    pub(crate) fn release(&self) {
+        crate::lock(&self.reservation).take();
+    }
+
+    /// The supervisor ended without finishing cleanup of an agent tree:
+    /// remove the tree through its verified cgroup, independent of the
+    /// supervisor (Linux). Refused for a tree handed to the person and
+    /// for a cgroup that is no longer the one recorded. Returns what
+    /// happened, for the log and the residual report.
+    pub(crate) fn kernel_cleanup(&self) -> Option<String> {
+        if crate::lock(&self.inner).residual.is_some() || *crate::lock(&self.transferred) {
+            return None;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let (workload, inode) = self.cgroup.clone()?;
+            let base = workload.parent()?.to_path_buf();
+            let cg = cgroup::Cgroup {
+                supervisor: base.join("supervisor"),
+                base,
+                workload,
+                inode,
+            };
+            let result = cg.kill().and_then(|()| {
+                let until = Instant::now() + CLEANUP_WITHIN;
+                while Instant::now() < until {
+                    if cg.empty() {
+                        return Ok(());
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err("the cgroup did not empty".into())
+            });
+            Some(match result {
+                Ok(()) => "the tree was removed through its cgroup".into(),
+                Err(why) => format!("kernel cleanup failed: {why}"),
+            })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
     }
 }
 
