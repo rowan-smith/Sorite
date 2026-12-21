@@ -196,11 +196,21 @@ mod tests {
 
     use super::*;
 
+    /// `/w/…` as an absolute path on this platform (`C:\w\…` on
+    /// Windows, where `/w` is not absolute).
+    fn native(path: &str) -> PathBuf {
+        if cfg!(windows) && path.starts_with('/') {
+            PathBuf::from(format!("C:{}", path.replace('/', "\\")))
+        } else {
+            PathBuf::from(path)
+        }
+    }
+
     fn file(path: &str, line: u32) -> PlaceSession {
         PlaceSession {
             group: 0,
             tab: TabSession::File {
-                path: PathBuf::from(path),
+                path: native(path),
                 cursor: Some((line, 0)),
                 top_line: 0,
             },
@@ -210,7 +220,9 @@ mod tests {
     fn path_of(p: &PlaceSession) -> (String, u32) {
         match &p.tab {
             TabSession::File { path, cursor, .. } => {
-                (path.display().to_string(), cursor.unwrap().0)
+                let shown = path.display().to_string().replace('\\', "/");
+                let shown = shown.strip_prefix("C:").map(str::to_owned).unwrap_or(shown);
+                (shown, cursor.unwrap().0)
             }
             TabSession::Contributed { token, .. } => (token.clone(), 0),
         }
@@ -271,13 +283,13 @@ mod tests {
         let mut h = NavigationHistory::default();
         h.jump(Some(file("/w/src/a.rs", 3)), file("/w/src/b.rs", 40));
         h.jump(None, file("/w/c.rs", 1));
-        h.renamed(Path::new("/w/src"), Path::new("/w/lib"));
+        h.renamed(&native("/w/src"), &native("/w/lib"));
         // b.rs is gone but not reported (deleted outside): skipped.
         let available = |p: &PlaceSession| path_of(p).0 != "/w/lib/b.rs";
         let back = h.back(None, available).unwrap();
         assert_eq!(path_of(&back), ("/w/lib/a.rs".into(), 3));
         // Reported deletion: its places go and the position follows.
-        h.removed(Path::new("/w/lib/b.rs"));
+        h.removed(&native("/w/lib/b.rs"));
         assert_eq!(h.len(), 2);
         assert_eq!(path_of(h.current().unwrap()), ("/w/lib/a.rs".into(), 3));
         assert_eq!(
