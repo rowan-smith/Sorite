@@ -418,10 +418,11 @@ mod tests {
             "1"
         );
         // Recreated under the same name: never killed.
-        // (A placeholder takes the freed inode first: ordinary file
-        // systems reuse inodes at once, while cgroupfs ids never repeat.)
-        std::fs::remove_dir_all(&cg.workload).unwrap();
-        std::fs::create_dir(base.join("placeholder")).unwrap();
+        // (The old directory is moved aside rather than removed, so its
+        // inode stays taken: ordinary file systems reuse freed inodes at
+        // once, also for other tests running in parallel, while cgroupfs
+        // ids never repeat.)
+        std::fs::rename(&cg.workload, base.join("old-workload")).unwrap();
         std::fs::create_dir(&cg.workload).unwrap();
         populate(&cg.workload, "memory pids cpu");
         assert!(!cg.same());

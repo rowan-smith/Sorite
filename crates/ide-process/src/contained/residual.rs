@@ -545,7 +545,17 @@ mod tests {
             ..fields("cc", State::Agent)
         };
         drop(Record::create(dir.path(), f).unwrap());
-        let found = recover(dir.path());
+        // A process another test forks in parallel holds a copy of the
+        // record's lock until it execs, which rightly reads as a live
+        // owner (the tree is then skipped, not reported): try again briefly.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let found = loop {
+            let found = recover(dir.path());
+            if found.iter().any(|f| f.settled) || std::time::Instant::now() > until {
+                break found;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
         assert_eq!(found.len(), 1);
         assert!(
             found[0].settled && found[0].what.contains("another process"),

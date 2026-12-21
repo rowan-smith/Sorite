@@ -78,33 +78,34 @@ pub(crate) fn inspect(proc: &Path) -> Descriptors {
 
 /// Read descriptor `fd`'s flags from `proc/fdinfo/<fd>`.
 pub(crate) fn read_info(proc: &Path, fd: i32) -> Info {
-    match std::fs::read_to_string(proc.join(format!("fdinfo/{fd}"))) {
-        Ok(text) => match parse_flags(&text) {
-            Some(flags) => Info::Flags(flags),
-            None => Info::Failed(format!("descriptor {fd}: malformed fdinfo")),
-        },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            // Gone only if the descriptor is gone too; an open descriptor
-            // without fdinfo is not something to guess about.
-            match std::fs::symlink_metadata(proc.join(format!("fd/{fd}"))) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Info::Gone,
-                // The number may have been reused by a new descriptor in
-                // between (another thread): read once more.
-                Ok(_) => match std::fs::read_to_string(proc.join(format!("fdinfo/{fd}"))) {
-                    Ok(text) => parse_flags(&text).map_or_else(
-                        || Info::Failed(format!("descriptor {fd}: malformed fdinfo")),
-                        Info::Flags,
-                    ),
-                    Err(_) => {
-                        Info::Failed(format!("descriptor {fd}: open but its fdinfo is missing"))
-                    }
-                },
-                Err(e) => Info::Failed(format!("descriptor {fd}: {e}")),
+    // Another thread may close the descriptor and reuse its number while we
+    // read, so "fdinfo missing but the entry exists" is retried a bounded
+    // number of times. Only a descriptor that stays open without fdinfo is a
+    // failure; nothing here is ever guessed to be clean.
+    for _ in 0..REREADS {
+        match std::fs::read_to_string(proc.join(format!("fdinfo/{fd}"))) {
+            Ok(text) => {
+                return match parse_flags(&text) {
+                    Some(flags) => Info::Flags(flags),
+                    None => Info::Failed(format!("descriptor {fd}: malformed fdinfo")),
+                };
             }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                match std::fs::symlink_metadata(proc.join(format!("fd/{fd}"))) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Info::Gone,
+                    // The number was reused in between: read again.
+                    Ok(_) => continue,
+                    Err(e) => return Info::Failed(format!("descriptor {fd}: {e}")),
+                }
+            }
+            Err(e) => return Info::Failed(format!("descriptor {fd}: fdinfo: {e}")),
         }
-        Err(e) => Info::Failed(format!("descriptor {fd}: fdinfo: {e}")),
     }
+    Info::Failed(format!("descriptor {fd}: open but its fdinfo is missing"))
 }
+
+/// How often a descriptor whose number is being reused is read again.
+const REREADS: usize = 16;
 
 /// The `flags:` value of an `fdinfo` text (octal).
 fn parse_flags(text: &str) -> Option<u32> {
