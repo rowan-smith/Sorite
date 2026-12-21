@@ -1001,4 +1001,20 @@ Asked by the owner on 2026-12-19 before AG-012 acceptance. The kernel tier now h
 
 Kernel-tier enforcement results are in [Kernel cgroup verification](#ag-012-kernel); start-latency figures there were not measured.
 
+### E-07: descriptor sanitisation in the supervisor {#ag-012-e07}
+
+The owner approved E-07 for implementation on 2026-12-21 (register entry [E-07](../development/unsafe-exceptions.md#e-07)). The supervisor now marks every inherited descriptor from 3 up close-on-exec as its first statement (`ide-sys-fd`, one `close_range` call with `CLOSE_RANGE_CLOEXEC`). Before each workload start it checks `/proc/self` and gets one of three answers: clean, descriptors present, or not verified. It refuses on the last two and names the syscall error. `tools/ci/clean_fds.py` is removed.
+
+| Requirement | Evidence |
+|---|---|
+| 1. Tri-state verification | `contained/descriptors.rs`: `Clean`, `Present`, `Unverified`; vanished descriptors are separate from inspection failures; unit tests for no procfs, unreadable and malformed `fdinfo`, reused numbers |
+| 2. ABI | `libc::SYS_close_range`, arguments `as c_long`; builds for `i686-unknown-linux-gnu`; `unsafe_check.py` requires the syscall to name `SYS_close_range` |
+| 3. Single-threaded start | The call is the supervisor's first statement, before any thread; later descriptors are close-on-exec and checked again before each start |
+| 4. Behaviour kept | Containment, supervisor, kernel cgroup and debug acceptance suites pass with sanitisation on |
+| 5. Failure paths | seccomp `ENOSYS`, `EPERM`, `EINVAL` on the runner; unit tests above; churn test skipped before 5.11 |
+| 6. Real runner without `clean_fds.py` | Push run 50880778422 (`a29ff102`), kernel job: runner descriptors 142 and 145 inherited and never reach the tree, also under `bash` exec (up to 4095), `setsid`, `nohup`, `env -i`, `systemd-run --scope`; every invocation 1 passed |
+| 7. Overhead | Agent start 1.80 to 2.03 ms (1.91 ms before); with 100 inherited descriptors 2.28 to 2.81 ms; person start 0.35 to 0.37 ms, untouched; nothing runs with AI off |
+
+Independent review (`reviews/e-07-soundness-review.md` in the project files), sound with no P0; all P1 and P2 findings fixed in `8aefdba2`, and a recovery-test race found by the kernel job fixed in `a29ff102`. A follow-up check by the reviewer precedes the owner's final E-07 decision.
+
 
