@@ -20,6 +20,7 @@ No exception can be granted in the application, `ide-core`, language services, t
 | E-04 | Session ownership through `pre_exec` + `setsid` | none | Unix | Correctness | Candidate, **unapproved** |
 | E-05 | glibc `mallopt` / `malloc_trim` | none | Linux (glibc) | Performance | Candidate, **unapproved** |
 | E-06 | Read-only process accounting | `crates/ide-sys/src/process_metrics/macos.rs`, `crates/ide-sys/src/process_metrics/windows.rs` | macOS, Windows | Correctness (resource monitor) | **Approved** 2026-12-16 (in principle 2026-12-15) |
+| E-07 | Close-on-exec for inherited descriptors in the agent supervisor | `crates/ide-sys-fd/src/linux.rs` (proposed) | Linux | Correctness (containment) | **Proposed** 2026-12-21, awaiting owner approval |
 
 The reasoning for each is in the [limitations review](../roadmap/unsafe-exception-review.md). Statuses are defined in ADR 0064 section 9.
 
@@ -137,6 +138,74 @@ Checked on 2026-12-11 through the GitHub API (`rowan-smith/Sorite`, public, user
 | Identity separation between the owner and Claude sessions | **Not provided**: sessions use the owner's credentials |
 
 The owner has acknowledged the bypass and single-maintainer limits (2026-12-11); no extra repository administration is added to work around them.
+
+### E-07: close-on-exec for inherited descriptors (proposed) {#e-07}
+
+**Proposed 2026-12-21, at the owner's request after AG-012 acceptance. Not approved; nothing is implemented.**
+
+**The problem.** Descriptors that Sorite inherits without close-on-exec, from a launcher, a terminal or a CI runner, pass to the agent supervisor and from there to every program the supervisor starts. The AG-012 kernel cgroup job found two such pipes from GitHub's runner inside an agent's process. Today the supervisor refuses to start a tree while any exist (fail closed, `inherited_descriptors` in `contained/supervisor.rs`). That is safe, but it blocks agent debugging under any launcher that leaks descriptors. Setting close-on-exec on descriptors from 3 up, in the supervisor before it starts anything, removes them from the workload without closing anything the supervisor owns.
+
+**Safe alternatives, in ADR 0064 order:**
+
+| Alternative | Why it falls short |
+|---|---|
+| 1. Safe `std` | No API reaches a descriptor by number. `CommandExt::pre_exec` is `unsafe`, and `BorrowedFd::borrow_raw` and `OwnedFd::from_raw_fd` are `unsafe`. |
+| 2. Unstable `std` | Nothing proposed for descriptor sanitisation. |
+| 3. Dependencies already in `Cargo.lock` | `rustix` 1.1.6 (and 0.38) has no `close_range`, and its `fcntl_setfd` needs `AsFd`. `nix` 0.28 and 0.32 have no `close_range`, and their `fcntl` needs `AsFd`. `libc` has the constants and the syscall number, but only through `unsafe` `syscall`. |
+| 4. A new dependency with a safe interface | `close_fds` 0.3.2 exposes a safe `set_fds_cloexec_threadsafe`, which uses `close_range(CLOSE_RANGE_CLOEXEC)` and falls back to walking descriptors with `fcntl`. It is general-purpose (any range, any platform, keep lists), reports no error, has its own `unsafe` and fallbacks we would have to review, and shows no release in recent years. Its silent fallback cannot fail closed on its own. |
+| 5. A safe helper process | Any process the supervisor or Sorite starts inherits the same descriptors. A clean descriptor table needs a process started by someone else, such as a systemd transient service instead of a scope. That would end the supervisor being Sorite's child, which the parent-death and identity design of ADR 0102 rests on, and it needs systemd. |
+| 6. Accept the limitation | This is today's behaviour: the tree is refused with the descriptor numbers. It stays in place as the fallback, and as the verification after sanitisation. |
+
+**Proposed shape:**
+
+- **A new leaf crate, `ide-sys-fd`, compiled for Linux only.** It follows the `ide-sys-job` precedent, so that nothing else can come to depend on it by accident. Only `ide-process` may depend on it, and `unsafe_check.py` enforces that. It has one registered module, `src/linux.rs`, with one unsafe block.
+- **One safe function, with no parameters:** `ide_sys_fd::mark_inherited_close_on_exec() -> io::Result<()>`. It makes one call, `syscall(SYS_close_range, 3, u32::MAX, CLOSE_RANGE_CLOEXEC)`. There is no range argument, no flag argument and no other operation, so it is not a general descriptor API.
+- **One call site.** The first statement of the supervisor's `main` in `ide_process::contained::supervisor`, before any thread exists and before the supervisor opens or receives anything. A CI check fails on any other caller.
+- **Operation that may be approved:** `syscall` with `SYS_close_range` and exactly the arguments `(3, u32::MAX, CLOSE_RANGE_CLOEXEC)`. Nothing else.
+
+**Safety invariants (the module's `# Safety` section):**
+
+1. **The call closes nothing.** With `CLOSE_RANGE_CLOEXEC` the kernel only sets the close-on-exec flag on each open descriptor in the range. No descriptor is closed, renumbered or reused, so no `OwnedFd`, `File`, `UnixStream` or other Rust object can come to refer to a different file. The call is sound from any thread at any time, though it is made only at one point.
+2. **Raw syscall, not the glibc wrapper.** `close_range` arrived in glibc 2.34, and musl has no wrapper on every version. The arguments are plain integers. There are no pointers, buffers or lifetimes, and nothing crosses back into Rust except the return value and `errno`, read once through `io::Error::last_os_error`.
+3. **No signal or reentrancy concerns.** The call runs on the main thread before any signal handler is registered (`signal-hook` is set up later).
+
+**What is preserved:**
+
+- **The control channel.** The supervisor's socket arrives as stdin (descriptor 0, below the range). It is then moved to a close-on-exec descriptor of its own, as it is today.
+- **The debugger's pipes.** Pipes transferred over the socket arrive later with `MSG_CMSG_CLOEXEC`. They reach the adapter as its descriptors 0, 1 and 2 through `std`'s `dup2` in the child, which the call does not touch. The workload receives only 0, 1 and 2, which the existing descriptor test checks.
+- **Everything else the supervisor opens.** All of it is close-on-exec from creation (`std` and `rustix` defaults), as before.
+
+**Races:**
+
+- **No other thread.** Inherited descriptors are fixed at the supervisor's `exec`. Between `exec` and the call no other thread exists, so no descriptor can be created concurrently in the supervisor.
+- **A late descriptor without close-on-exec.** Anything created after the call without the flag would be a bug in a dependency. The existing check from `/proc/self/fdinfo` still runs immediately before every workload start, and refuses the start if anything is left.
+- **Sorite's side is not the issue.** Every descriptor Sorite creates is close-on-exec. Only inherited ones cross, and those are exactly what the call handles.
+
+**Fail closed:**
+
+- **On failure, the verification decides.** Kernels before 5.9 have no `close_range` (`ENOSYS`). 5.9 and 5.10 lack `CLOSE_RANGE_CLOEXEC` (`EINVAL`). A seccomp filter may block the call (`EPERM` or `ENOSYS`, as in older container profiles). In each case the error is kept and the `/proc/self/fdinfo` check runs as today.
+- **What happens next.** If no inherited descriptor exists, the tree starts, because there was nothing to sanitise. If any exists, the tree is refused, and the reason names the descriptors and the syscall error.
+- **Never weaker than now.** Sorite never starts a workload with an inherited descriptor and never tries a weaker fallback, such as closing descriptors.
+
+**Supported kernels:** Linux 5.11 and later for sanitisation. That covers Ubuntu 22.04 and later, Debian 12, RHEL 9 (5.14) and current Fedora and Arch. On older kernels, such as RHEL 8 (4.18) or Ubuntu 20.04 without HWE (5.4), behaviour stays as today: trees start when nothing leaked and are refused, with the reason, when something did. macOS keeps no check (residual in ADR 0102, normal sessions off). Windows does not inherit descriptors this way: handles are inherited only when marked inheritable and listed, which E-02 spawns control.
+
+**Dependencies:** `libc` as a direct dependency of the new crate, for the syscall number and constant. It is already in `Cargo.lock` (0.2.191, also a direct dependency of `ide-sys`), so no new crate enters the tree. `SYS_close_range` is 436 on every architecture `libc` lists for Linux.
+
+**Validation plan (before approval moves from proposed to approved):**
+
+| Area | Test |
+|---|---|
+| Real launchers | The CI kernel job without `clean_fds.py` (GitHub runner's leaked pipes), `systemd-run --user --scope` from a shell, a bash parent with `exec 9<>file`, and `setsid`/`nohup`/`env -i` launches. In each, the agent's process has only 0, 1 and 2, and the tree starts. |
+| High-numbered descriptors | Descriptors at 1023, 4095 and `RLIMIT_NOFILE - 1` after raising the limit (up to 1048576), plus sockets, pipes, `eventfd`, `memfd` and directory handles. All are close-on-exec after the call, and none reaches the workload. |
+| Concurrent activity | Sorite threads opening and closing descriptors while agent trees start, in a loop of 200 starts under load. No inherited descriptor reaches a workload, and no supervisor descriptor is lost. |
+| Required debugger transport | The fake DAP adapter and the real lldb-dap AG-011 fixtures run through a sanitised supervisor. Stdio and the handshake are intact, and the control socket still works for terminate, transfer and stale-generation refusal. |
+| Cleanup | Every containment suite, kernel cgroup test and residual-recovery test passes with sanitisation on. |
+| Fail closed | A seccomp filter returning `EPERM`, and a simulated `ENOSYS`/`EINVAL` (test hook in the safe wrapper's error path, not the unsafe block). With a leaked descriptor the tree is refused and names the error; without one it starts. |
+| Scope | `unsafe_check.py`: only `ide-process` depends on `ide-sys-fd`, and only `contained::supervisor` calls it. Lints at deny with `#[allow(unsafe_code)]` on the module only. Miri does not apply (a raw syscall); the review covers it instead. |
+
+**Independent soundness review:** a separate review thread reads the module, its `# Safety` section, the call site and the tests, as for E-02 and E-06. Approval moves to Approved only after that review and green extended CI including the kernel job.
+
+**Exit:** retire when `rustix` or `std` offers a safe `close_range` with `CLOSE_RANGE_CLOEXEC`, or a safe way to start a child with a clean descriptor table.
 
 ### What `CI result` checks
 

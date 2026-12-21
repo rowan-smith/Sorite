@@ -125,3 +125,15 @@ operations = [
 platforms = ["macos", "windows"]
 approved = { date = "2026-12-16", source = "Owner final approval in thread \"Implement Sorite Phase 3 queue\" (Phase 3 037 final approval, item 3): independent source review of all 18 unsafe blocks accepted; in principle since 2026-12-15 (Phase 3 030 amendment 1)" }
 adr = "0064"
+
+[[exception]]
+id = "E-07"
+title = "Close-on-exec for inherited descriptors in the agent supervisor"
+status = "candidate"
+# Proposed 2026-12-21; module crates/ide-sys-fd/src/linux.rs and the single
+# operation syscall(SYS_close_range, 3, u32::MAX, CLOSE_RANGE_CLOEXEC) are
+# named here only once approved.
+modules = []
+operations = []
+platforms = ["linux"]
+adr = "0064"
