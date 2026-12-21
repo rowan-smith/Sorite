@@ -12,8 +12,8 @@
 //! (`processes=N,memory_mib=M,cpu_millicores=C,sample_ms=S`, any subset)
 //! configures the agent pool. With `IDE_TEST_LEAK` set, a pipe is opened
 //! without close-on-exec first (as if inherited from whatever started
-//! Sorite) and the start is expected to be refused: the line printed is
-//! `refused: <why>` or `started`. The tree's containment notes go to stderr
+//! Sorite), plus copies at 1023 and 4095: the lines printed are `leaked
+//! <numbers>`, then `started` and the tree's output, or `refused: <why>`. The tree's containment notes go to stderr
 //! as one `notes: a | b` line.
 
 fn main() {
@@ -75,15 +75,42 @@ fn unix_main() {
     }
     #[cfg(target_os = "linux")]
     if std::env::var_os("IDE_TEST_LEAK").is_some() {
+        // Descriptors without close-on-exec, as if inherited from whatever
+        // started Sorite: a pipe at its natural number and copies of it at
+        // high numbers.
         let leak = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::empty()).expect("pipe");
+        let mut numbers = vec![std::os::fd::AsRawFd::as_raw_fd(&leak.0)];
+        let mut high = Vec::new();
+        for want in [1023, 4095] {
+            if let Ok(fd) = rustix::io::fcntl_dupfd_cloexec(&leak.0, want) {
+                // fcntl_dupfd_cloexec sets the flag; clear it on the copy.
+                let _ = rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::empty());
+                numbers.push(std::os::fd::AsRawFd::as_raw_fd(&fd));
+                high.push(fd);
+            }
+        }
+        println!(
+            "leaked {}",
+            numbers
+                .iter()
+                .map(i32::to_string)
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
         match supervisor.spawn(spec, None) {
-            Ok(handle) => {
+            Ok(mut handle) => {
                 println!("started");
-                handle.kill();
+                let mut out = String::new();
+                let _ = std::io::Read::read_to_string(
+                    &mut handle.take_stdout().expect("stdout"),
+                    &mut out,
+                );
+                print!("{out}");
+                let _ = handle.wait_timeout(std::time::Duration::from_secs(10));
             }
             Err(err) => println!("refused: {err}"),
         }
-        drop(leak);
+        drop((leak, high));
         return;
     }
     let mut handle = supervisor.spawn(spec, None).expect("start");

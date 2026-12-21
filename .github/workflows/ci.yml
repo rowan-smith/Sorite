@@ -768,9 +768,9 @@ jobs:
         env:
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
-        # Agent trees refuse descriptors Sorite inherited (ADR 0102): start
-        # the tests without the runner's.
-        run: python3 tools/ci/clean_fds.py cargo test --locked -p ide-core --test debug_real -- --ignored
+        # Run straight from the runner's shell, with the descriptors it
+        # leaves open: the agent supervisor marks them close-on-exec (E-07).
+        run: cargo test --locked -p ide-core --test debug_real -- --ignored
       - name: Polyglot acceptance and Java, TypeScript and C++ workflows through the desktop app
         # Each slice reports even when an earlier one failed.
         if: ${{ !cancelled() && matrix.slice == 'debug-acceptance' }}
@@ -1344,14 +1344,63 @@ jobs:
           echo "user manager controllers: $(cat /sys/fs/cgroup/user.slice/user-$uid.slice/user@$uid.service/cgroup.controllers)"
           echo "swap: $(swapon --show --noheadings | tr '\n' ' ')"
       - name: Kernel enforcement (memory, processes, CPU, descendants, cleanup, takeover, fail closed)
+        env:
+          # Straight from the runner's shell: its inherited descriptors must
+          # be there (nothing hides them) and must not reach a tree (E-07).
+          SORITE_E07_REQUIRE_INHERITED: "1"
+          SORITE_E07_EXPECT: sanitised
         run: |
           set -o pipefail
-          # Without the runner's inherited descriptors, which agent trees refuse.
-          python3 tools/ci/clean_fds.py cargo test --locked -p ide-process --test kernel_cgroup -- --include-ignored --test-threads=1 --nocapture 2>&1 | tee kernel.log
-          # With --nocapture a test's output follows its name on the same line.
-          { echo "### Kernel cgroup evidence"; echo '```'; grep -o 'EVIDENCE .*' kernel.log || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          cargo test --locked -p ide-process --test kernel_cgroup -- --include-ignored --test-threads=1 --nocapture 2>&1 | tee kernel.log
       - name: The containment suite on the kernel tier
-        run: python3 tools/ci/clean_fds.py cargo test --locked -p ide-process --test contained --test supervisor
+        env:
+          SORITE_E07_EXPECT: sanitised
+        run: cargo test --locked -p ide-process --test contained --test supervisor
+      - name: Inherited descriptors from real launchers (E-07)
+        env:
+          SORITE_E07_EXPECT: sanitised
+        run: |
+          set -o pipefail
+          bin=$(cargo test --locked -p ide-process --test kernel_cgroup --no-run --message-format=json | jq -r 'select(.executable != null and .target.name == "kernel_cgroup") | .executable')
+          contained=$(cargo test --locked -p ide-process --test contained --no-run --message-format=json | jq -r 'select(.executable != null and .target.name == "contained") | .executable')
+          run() { # launcher label, then the command prefix
+            label=$1; shift
+            echo "::group::$label"
+            SORITE_E07_LAUNCHER=$label "$@" "$bin" the_launcher_s_inherited --include-ignored --nocapture 2>&1 | tee -a kernel.log
+            SORITE_E07_LAUNCHER=$label "$@" "$contained" inherited_descriptors_never_reach --exact --nocapture 2>&1 | tail -3
+            echo "::endgroup::"
+          }
+          # A shell holding descriptors open without close-on-exec, low and high.
+          ulimit -n "$(ulimit -Hn)"
+          run bash-exec bash -c 'exec 9<>"$RUNNER_TEMP/e07-held" 200</dev/null 1023</dev/null 4095</dev/null; exec "$@"' bash
+          run setsid setsid --wait
+          run nohup nohup
+          run env-i env -i PATH="$PATH" HOME="$HOME" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" SORITE_E07_EXPECT=sanitised SORITE_E07_LAUNCHER=env-i
+          run systemd-run-scope systemd-run --user --scope --quiet
+      - name: Blocked close_range (seccomp, ENOSYS and EPERM) fails closed (E-07)
+        run: |
+          set -o pipefail
+          contained=$(cargo test --locked -p ide-process --test contained --no-run --message-format=json | jq -r 'select(.executable != null and .target.name == "contained") | .executable')
+          bin=$(cargo test --locked -p ide-process --test kernel_cgroup --no-run --message-format=json | jq -r 'select(.executable != null and .target.name == "kernel_cgroup") | .executable')
+          for errno in ENOSYS EPERM; do
+            echo "::group::close_range blocked with $errno"
+            # With inherited descriptors: refused, naming the failure.
+            systemd-run --user --wait --pipe --quiet --collect \
+              -p SystemCallFilter=~close_range -p SystemCallErrorNumber=$errno \
+              -E SORITE_E07_EXPECT=refused -E TMPDIR="$RUNNER_TEMP" \
+              "$contained" inherited_descriptors_never_reach --exact --nocapture
+            # Without any (a service starts with a clean table): the tree starts.
+            systemd-run --user --wait --pipe --quiet --collect \
+              -p SystemCallFilter=~close_range -p SystemCallErrorNumber=$errno \
+              -E SORITE_E07_LAUNCHER="seccomp-$errno" -E TMPDIR="$RUNNER_TEMP" \
+              "$bin" the_launcher_s_inherited --include-ignored --nocapture 2>&1 | tee -a kernel.log
+            echo "::endgroup::"
+          done
+      - name: Evidence summary
+        if: ${{ !cancelled() }}
+        run: |
+          # With --nocapture a test's output follows its name on the same line.
+          { echo "### Kernel cgroup and E-07 evidence"; echo '```'; grep -o 'EVIDENCE .*' kernel.log || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   web-candidate:
     # Phase 2.5 WebView candidate (ADR 0027): separate Cargo workspace and

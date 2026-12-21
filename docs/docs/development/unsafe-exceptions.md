@@ -20,7 +20,7 @@ No exception can be granted in the application, `ide-core`, language services, t
 | E-04 | Session ownership through `pre_exec` + `setsid` | none | Unix | Correctness | Candidate, **unapproved** |
 | E-05 | glibc `mallopt` / `malloc_trim` | none | Linux (glibc) | Performance | Candidate, **unapproved** |
 | E-06 | Read-only process accounting | `crates/ide-sys/src/process_metrics/macos.rs`, `crates/ide-sys/src/process_metrics/windows.rs` | macOS, Windows | Correctness (resource monitor) | **Approved** 2026-12-16 (in principle 2026-12-15) |
-| E-07 | Close-on-exec for inherited descriptors in the agent supervisor | `crates/ide-sys-fd/src/linux.rs` (proposed) | Linux | Correctness (containment) | **Proposed** 2026-12-21, awaiting owner approval |
+| E-07 | Close-on-exec for inherited descriptors in the agent supervisor | `crates/ide-sys-fd/src/linux.rs` | Linux | Correctness (containment) | Approved in principle 2026-12-21 (implementation); final acceptance after validation and independent review |
 
 The reasoning for each is in the [limitations review](../roadmap/unsafe-exception-review.md). Statuses are defined in ADR 0064 section 9.
 
@@ -141,7 +141,18 @@ The owner has acknowledged the bypass and single-maintainer limits (2026-12-11);
 
 ### E-07: close-on-exec for inherited descriptors (proposed) {#e-07}
 
-**Proposed 2026-12-21, at the owner's request after AG-012 acceptance. Not approved; nothing is implemented.**
+**Approved for implementation 2026-12-21** (owner, project chat 18:30Z), preferred over `close_fds`, with the proposed isolated crate, single Linux syscall, fixed arguments and single authorised call site. Final acceptance follows the validation below, an independent soundness review and extended CI; normal-session agentic debugging stays off until then and after, until its own decision.
+
+**Implementation (2026-12-21).**
+
+- **The crate.** `crates/ide-sys-fd`, with one unsafe block in `src/linux.rs`. It calls `libc::syscall(libc::SYS_close_range, ...)`, using `libc`'s constant for the target architecture. The arguments are passed as `c_long`, which is how `syscall(2)` reads them.
+- **The one caller.** `ide_process::contained::descriptors::sanitise` is called as the supervisor's first statement. The register's new `dependants`, `api` and `callers` keys make `unsafe_check.py` enforce that only `ide-process` depends on the crate and only that file calls it.
+- **Verification has three outcomes.** It reports *clean*, *present* (with the descriptor numbers) or *unverified*, and it never takes "unknown" for clean.
+  - It is *unverified* when the table cannot be listed, an entry is not a number, or a descriptor that is still open has unreadable, missing or malformed `fdinfo`.
+  - A descriptor whose `fdinfo` and entry have both gone is *closed*, not a failure. If the number was reused in between, it is read once more.
+  - *Present* and *unverified* both refuse the start, naming the cause and the syscall error.
+
+**Owner's implementation requirements (2026-12-21):** three-state verification (above); libc's per-architecture constant and ABI-correct argument types; the single-threaded start and close-on-exec for everything created or received later kept; control socket, debugger transport, signals, cgroups, takeover and cleanup kept; tests for unavailable procfs, permission errors, malformed metadata, unsupported kernels and blocked syscalls besides real launchers, high descriptors and concurrent starts; the GitHub runner passing without `clean_fds.py` (removed); supervisor start overhead measured, with ordinary launches and AI-off unaffected.
 
 **The problem.** Descriptors that Sorite inherits without close-on-exec, from a launcher, a terminal or a CI runner, pass to the agent supervisor and from there to every program the supervisor starts. The AG-012 kernel cgroup job found two such pipes from GitHub's runner inside an agent's process. Today the supervisor refuses to start a tree while any exist (fail closed, `inherited_descriptors` in `contained/supervisor.rs`). That is safe, but it blocks agent debugging under any launcher that leaks descriptors. Setting close-on-exec on descriptors from 3 up, in the supervisor before it starts anything, removes them from the workload without closing anything the supervisor owns.
 

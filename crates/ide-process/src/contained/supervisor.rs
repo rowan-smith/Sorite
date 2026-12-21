@@ -59,6 +59,9 @@ struct State {
     generation: u64,
     mode: Mode,
     root: Option<Root>,
+    /// The result of marking inherited descriptors close-on-exec (E-07).
+    #[cfg(target_os = "linux")]
+    sanitised: io::Result<()>,
     /// Soft `RLIMIT_CORE` before the supervisor lowered it, restored on
     /// transfer.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -90,6 +93,13 @@ pub fn main() -> i32 {
 }
 
 fn run() -> io::Result<()> {
+    // First, while this is the only thread and before anything is opened
+    // or received: descriptors inherited from Sorite (which inherited them
+    // from whatever started it) become close-on-exec (E-07). The result is
+    // kept; the check before every start decides.
+    #[cfg(target_os = "linux")]
+    let sanitised = super::descriptors::sanitise();
+
     // The socket moves to a new close-on-exec descriptor and stdin becomes
     // /dev/null, so nothing the supervisor starts can inherit the socket.
     let socket: OwnedFd = rustix::io::fcntl_dupfd_cloexec(io::stdin().as_fd(), 3)?;
@@ -125,6 +135,8 @@ fn run() -> io::Result<()> {
         generation: 0,
         mode: Mode::Agent,
         root: None,
+        #[cfg(target_os = "linux")]
+        sanitised,
         core_soft: None,
         notes: Vec::new(),
         #[cfg(target_os = "linux")]
@@ -487,39 +499,6 @@ fn handle(state: &mut State, command: Command, fds: Vec<OwnedFd>) -> io::Result<
 /// supervisor moves itself there, starts the root and moves itself back,
 /// then checks where both are. A misplaced root is removed and the start
 /// fails.
-/// Descriptors 3 and above of the process at `proc` (`/proc/self`) that
-/// are open without close-on-exec: everything the supervisor opens is
-/// close-on-exec, so these were inherited from Sorite, which inherited
-/// them from whatever started it, and every program the supervisor
-/// starts would get them. Closing a descriptor by number needs `unsafe`
-/// (not registered), so the tree is refused instead (fail closed).
-#[cfg(target_os = "linux")]
-pub(crate) fn inherited_descriptors(proc: &std::path::Path) -> Vec<i32> {
-    const O_CLOEXEC: u32 = 0o2_000_000;
-    let Ok(entries) = std::fs::read_dir(proc.join("fd")) else {
-        return Vec::new();
-    };
-    let mut leaked: Vec<i32> = entries
-        .flatten()
-        .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
-        .filter(|fd| *fd >= 3)
-        .filter(|fd| {
-            // The directory handle `read_dir` holds is gone by then (or
-            // close-on-exec): an unreadable entry is not counted.
-            std::fs::read_to_string(proc.join(format!("fdinfo/{fd}")))
-                .ok()
-                .and_then(|info| {
-                    info.lines()
-                        .find_map(|l| l.strip_prefix("flags:"))
-                        .and_then(|v| u32::from_str_radix(v.trim(), 8).ok())
-                })
-                .is_some_and(|flags| flags & O_CLOEXEC == 0)
-        })
-        .collect();
-    leaked.sort_unstable();
-    leaked
-}
-
 fn start_in_cgroup(
     state: &mut State,
     program: &[u8],
@@ -528,25 +507,14 @@ fn start_in_cgroup(
     env: &[(Vec<u8>, Vec<u8>)],
     fds: Vec<OwnedFd>,
 ) -> io::Result<Pid> {
+    // Verified before every start: nothing Sorite inherited may reach the
+    // workload, and an unverifiable table counts as unsafe (E-07).
     #[cfg(target_os = "linux")]
-    {
-        let leaked = inherited_descriptors(std::path::Path::new("/proc/self"));
-        if !leaked.is_empty() {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!(
-                    "{} open descriptor(s) without close-on-exec ({}) that Sorite inherited \
-                     from whatever started it would reach the agent's processes; start \
-                     Sorite without them",
-                    leaked.len(),
-                    leaked
-                        .iter()
-                        .map(i32::to_string)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            ));
-        }
+    if let Some(why) = super::descriptors::refusal(
+        &super::descriptors::inspect(std::path::Path::new("/proc/self")),
+        &state.sanitised,
+    ) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, why));
     }
     #[cfg(target_os = "linux")]
     if let Some(cg) = state.cgroup.clone() {
@@ -980,44 +948,5 @@ pub fn start_time(pid: u32) -> Option<u64> {
     {
         let _ = pid;
         None
-    }
-}
-
-#[cfg(all(test, target_os = "linux"))]
-mod tests {
-    use super::inherited_descriptors;
-
-    #[test]
-    fn descriptors_without_close_on_exec_from_3_up_are_reported() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("fd")).unwrap();
-        std::fs::create_dir(dir.path().join("fdinfo")).unwrap();
-        for (fd, flags) in [
-            (0, "02"),
-            (2, "02"),
-            (3, "02000002"),
-            (7, "02"),
-            (142, "0"),
-            (9, "02004000"),
-        ] {
-            std::fs::write(dir.path().join(format!("fd/{fd}")), "").unwrap();
-            std::fs::write(
-                dir.path().join(format!("fdinfo/{fd}")),
-                format!("pos:\t0\nflags:\t{flags}\nmnt_id:\t15\n"),
-            )
-            .unwrap();
-        }
-        // Listed but gone by the time its fdinfo is read: not counted.
-        std::fs::write(dir.path().join("fd/11"), "").unwrap();
-        assert_eq!(inherited_descriptors(dir.path()), vec![7, 142]);
-    }
-
-    #[test]
-    fn this_test_process_reports_a_pipe_opened_without_close_on_exec() {
-        let before = inherited_descriptors(std::path::Path::new("/proc/self"));
-        let (r, _w) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::empty()).unwrap();
-        let raw = std::os::fd::AsRawFd::as_raw_fd(&r);
-        let after = inherited_descriptors(std::path::Path::new("/proc/self"));
-        assert!(after.contains(&raw) && !before.contains(&raw), "{after:?}");
     }
 }

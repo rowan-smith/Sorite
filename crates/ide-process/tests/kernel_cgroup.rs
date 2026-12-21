@@ -581,6 +581,88 @@ fn takeover_lifts_the_kernel_limits_and_says_what_remains() {
     evidence("takeover", &[("remaining", remaining.join(" | "))]);
 }
 
+/// Descriptors this process (Sorite's stand-in) inherited without
+/// close-on-exec from whatever started it. Under GitHub's runner there
+/// are some; `SORITE_E07_REQUIRE_INHERITED=1` makes their presence
+/// mandatory, so the test cannot pass because a wrapper hid them.
+fn inherited_here() -> Vec<i32> {
+    let mut found: Vec<i32> = std::fs::read_dir("/proc/self/fd")
+        .unwrap()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
+        .filter(|fd| *fd >= 3)
+        .filter(|fd| {
+            std::fs::read_to_string(format!("/proc/self/fdinfo/{fd}"))
+                .ok()
+                .and_then(|i| {
+                    i.lines()
+                        .find_map(|l| l.strip_prefix("flags:"))
+                        .and_then(|v| u32::from_str_radix(v.trim(), 8).ok())
+                })
+                .is_some_and(|f| f & 0o2_000_000 == 0)
+        })
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+/// E-07 with the launcher's own descriptors: whatever started the test
+/// left open never reaches an agent tree, and the tree starts.
+#[test]
+#[ignore = "needs a systemd user session with delegated cgroup v2 controllers"]
+fn the_launcher_s_inherited_descriptors_never_reach_the_agent_tree() {
+    let inherited = inherited_here();
+    if std::env::var_os("SORITE_E07_REQUIRE_INHERITED").is_some() {
+        assert!(
+            !inherited.is_empty(),
+            "no inherited descriptors: the launcher's were hidden"
+        );
+    }
+    let s = supervisor(Configured {
+        sample_ms: NO_MONITOR,
+        ..Default::default()
+    });
+    let owner = Owner {
+        workspace: std::env::temp_dir(),
+        provider: "kernel-cgroup-test".into(),
+        operation: 1,
+    };
+    let mut spec = ProcessSpec::new(FAKE, std::env::temp_dir(), owner)
+        .args(["fds"])
+        .held_by(Holder::AgentSession(3));
+    spec.stdout = OutputMode::Piped;
+    let mut handle = s
+        .spawn(spec, None)
+        .expect("the tree starts despite inherited descriptors");
+    let mut out = String::new();
+    std::io::Read::read_to_string(&mut handle.take_stdout().unwrap(), &mut out).unwrap();
+    let _ = handle.wait_timeout(Duration::from_secs(10));
+    let reached: Vec<&str> = out
+        .lines()
+        .filter(|l| {
+            let mut parts = l.splitn(3, ':');
+            let (n, target) = (parts.nth(1).unwrap_or(""), parts.next().unwrap_or(""));
+            n.parse::<i32>().is_ok_and(|n| n >= 3)
+                && !(target.starts_with("/proc/") && target.ends_with("/fd"))
+        })
+        .collect();
+    assert!(
+        reached.is_empty(),
+        "{reached:?} (inherited here: {inherited:?})"
+    );
+    evidence(
+        "inherited_descriptors",
+        &[
+            (
+                "launcher",
+                std::env::var("SORITE_E07_LAUNCHER").unwrap_or_else(|_| "direct".into()),
+            ),
+            ("inherited_by_sorite", format!("{inherited:?}")),
+            ("reached_tree", "none".into()),
+        ],
+    );
+}
+
 /// Fail closed (runs everywhere): with no systemd user session the tree
 /// never claims kernel limits, says they are unavailable, and is still
 /// stopped by its monitored limits.

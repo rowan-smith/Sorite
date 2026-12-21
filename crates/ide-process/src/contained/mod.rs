@@ -12,6 +12,8 @@
 
 #[cfg(target_os = "linux")]
 pub mod cgroup;
+#[cfg(target_os = "linux")]
+pub(crate) mod descriptors;
 pub mod protocol;
 pub mod residual;
 pub mod supervisor;

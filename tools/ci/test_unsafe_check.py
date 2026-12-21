@@ -205,6 +205,35 @@ class BoundaryCheck(unittest.TestCase):
         self.repo.crate("app", "", extra='[dependencies]\nsys = { path = "../sys" }\n')
         self.assertOne("depends on sys, whose exception E-02 is not approved yet")
 
+    def test_listed_dependants_may_depend_on_an_entry_approved_in_principle(self):
+        self.repo.add(
+            "unsafe-exceptions.toml",
+            REGISTER.replace('operations = ["ResumeThread"]', 'operations = ["ResumeThread"]\ndependants = ["crates/app"]'),
+        )
+        self.repo.crate("sys", "", lints=EXCEPTION_LINTS)
+        self.repo.crate("app", "", extra='[dependencies]\nsys = { path = "../sys" }\n')
+        self.assertEqual(self.repo.errors(), [])
+        self.repo.crate("other", "", extra='[dependencies]\nsys = { path = "../sys" }\n')
+        self.assertOne("which exception E-02 allows only for ['crates/app']")
+
+    def test_an_entry_s_functions_may_be_called_only_from_its_callers(self):
+        self.repo.add(
+            "unsafe-exceptions.toml",
+            REGISTER.replace(
+                'operations = ["ResumeThread"]',
+                'operations = ["ResumeThread"]\ndependants = ["crates/app"]\napi = ["sanitise"]\n'
+                'callers = ["crates/app/src/supervisor.rs"]',
+            ),
+        )
+        self.repo.crate("sys", "", lints=EXCEPTION_LINTS)
+        self.repo.crate("app", "", extra='[dependencies]\nsys = { path = "../sys" }\n')
+        self.repo.add("crates/app/src/supervisor.rs", "fn main() { sys::sanitise(); }")
+        # A mention in a comment or a string is not a call.
+        self.repo.add("crates/app/src/other.rs", '// sanitise\nfn f() { let _ = "sanitise"; }')
+        self.assertEqual(self.repo.errors(), [])
+        self.repo.add("crates/app/src/other.rs", "fn f() { sys::sanitise(); }")
+        self.assertOne("crates/app/src/other.rs: calls sanitise")
+
     def test_an_entry_without_code_does_not_block_its_crate(self):
         # E-02 is approved in principle but its module is not written: the
         # crate may be depended on for an approved entry's code.

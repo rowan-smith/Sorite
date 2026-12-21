@@ -66,6 +66,11 @@ ide-sys.workspace = true
 win32job.workspace = true
 ide-sys-job.workspace = true
 
+# E-07 (approved for implementation 2026-12-21): the agent supervisor marks
+# descriptors it inherited close-on-exec before it starts anything.
+[target.'cfg(target_os = "linux")'.dependencies]
+ide-sys-fd.workspace = true
+
 [lints]
 workspace = true
 

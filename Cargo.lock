@@ -2502,6 +2502,7 @@ dependencies = [
  "ide-contracts",
  "ide-process",
  "ide-sys",
+ "ide-sys-fd",
  "ide-sys-job",
  "log",
  "regex",
@@ -2542,6 +2543,14 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ide-sys-fd"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rustix 1.1.6",
 ]
 
 [[package]]

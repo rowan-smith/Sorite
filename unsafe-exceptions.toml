@@ -129,11 +129,18 @@ adr = "0064"
 [[exception]]
 id = "E-07"
 title = "Close-on-exec for inherited descriptors in the agent supervisor"
-status = "candidate"
-# Proposed 2026-12-21; module crates/ide-sys-fd/src/linux.rs and the single
-# operation syscall(SYS_close_range, 3, u32::MAX, CLOSE_RANGE_CLOEXEC) are
-# named here only once approved.
-modules = []
-operations = []
+status = "approved-in-principle"
+crate = "crates/ide-sys-fd"
+modules = ["crates/ide-sys-fd/src/linux.rs#"]
+# syscall only with SYS_close_range (libc's constant for the target) and the
+# fixed arguments (3, c_uint::MAX, CLOSE_RANGE_CLOEXEC), each passed as
+# c_long; nothing else.
+operations = ["syscall"]
 platforms = ["linux"]
+# Only ide-process may depend on the crate, and only the agent supervisor's
+# descriptor module may call its function.
+dependants = ["crates/ide-process"]
+api = ["mark_inherited_close_on_exec"]
+callers = ["crates/ide-process/src/contained/descriptors.rs"]
+approved = { date = "2026-12-21", source = "Owner approval for implementation (thread \"Implement Sorite Phase 4\", project chat 2026-12-21 18:30Z); final acceptance after the validation plan and an independent soundness review" }
 adr = "0064"

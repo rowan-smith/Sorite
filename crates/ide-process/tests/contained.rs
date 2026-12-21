@@ -432,24 +432,119 @@ fn the_control_socket_never_reaches_the_tree() {
     assert!(!out.contains("socket:"), "{out}");
 }
 
-/// A descriptor Sorite inherited without close-on-exec would reach the
-/// tree; it cannot be closed safely by number, so the start is refused.
+/// Descriptors Sorite inherited without close-on-exec (one at its natural
+/// number, copies at 1023 and 4095) never reach the tree: the supervisor
+/// marks them close-on-exec first (E-07). Where the kernel cannot, the
+/// tree is refused instead, never started with them.
 #[cfg(target_os = "linux")]
 #[test]
-fn an_inherited_descriptor_refuses_the_agent_tree() {
+fn inherited_descriptors_never_reach_the_agent_tree() {
     let out = Command::new(PARENT)
-        .args([FAKE, "sleep"])
+        .args([FAKE, "fds"])
         .env("IDE_TEST_SUPERVISOR", SUPERVISOR)
         .env("IDE_TEST_LEAK", "1")
         .stdin(Stdio::null())
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
+    let leaked: Vec<String> = text
+        .lines()
+        .next()
+        .and_then(|l| l.strip_prefix("leaked "))
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    assert!(leaked.len() >= 2, "{text}");
+    // SORITE_E07_EXPECT=sanitised (kernel 5.11+, syscall allowed) or
+    // refused (syscall blocked or missing) makes the outcome mandatory.
+    let expect = std::env::var("SORITE_E07_EXPECT").unwrap_or_default();
+    if text.contains("refused:") {
+        assert_ne!(expect, "sanitised", "{text}");
+        assert!(text.contains("without close-on-exec"), "{text}");
+        if expect == "refused" {
+            assert!(text.contains("setting close-on-exec failed"), "{text}");
+        }
+        return;
+    }
+    assert_ne!(expect, "refused", "{text}");
     assert!(
-        text.starts_with("refused:") && text.contains("without close-on-exec"),
+        text.contains("started"),
         "{text} {}",
         String::from_utf8_lossy(&out.stderr)
     );
+    let fds: Vec<&str> = text.lines().filter(|l| l.starts_with("fd:")).collect();
+    // 0, 1, 2 and the directory handle `read_dir` itself holds.
+    assert!(fds.len() <= 4, "{fds:?}");
+    // Anything from 3 up is the tree's own directory handle, never one of
+    // the leaked pipes (which may share a number with it).
+    for line in &fds {
+        let mut parts = line.splitn(3, ':');
+        let (n, target) = (parts.nth(1).unwrap_or(""), parts.next().unwrap_or(""));
+        if n.parse::<i32>().is_ok_and(|n| n >= 3) {
+            assert!(
+                target.starts_with("/proc/") && target.ends_with("/fd"),
+                "{line} reached the tree ({leaked:?})"
+            );
+        }
+    }
+}
+
+/// Agent trees started while other threads of Sorite keep opening and
+/// closing descriptors without close-on-exec: none of those reaches a
+/// tree, and no start is refused (the supervisor marks what it inherited
+/// before it looks).
+#[cfg(target_os = "linux")]
+#[test]
+fn concurrent_descriptor_churn_never_reaches_agent_trees() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    if std::env::var("SORITE_E07_EXPECT").as_deref() == Ok("refused") {
+        return; // Without the syscall every start with churn is refused.
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    let churn: Vec<_> = (0..4)
+        .map(|_| {
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let pipe = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::empty());
+                    std::thread::yield_now();
+                    drop(pipe);
+                }
+            })
+        })
+        .collect();
+    let supervisor = Supervisor::new();
+    let mut failures = Vec::new();
+    for i in 0..60 {
+        match supervisor.spawn(agent_spec(&["fds"]), None) {
+            Ok(mut handle) => {
+                let mut out = String::new();
+                handle
+                    .take_stdout()
+                    .unwrap()
+                    .read_to_string(&mut out)
+                    .unwrap();
+                let _ = handle.wait_timeout(Duration::from_secs(10));
+                for line in out.lines() {
+                    let mut parts = line.splitn(3, ':');
+                    let (n, target) = (parts.nth(1).unwrap_or(""), parts.next().unwrap_or(""));
+                    if n.parse::<i32>().is_ok_and(|n| n >= 3)
+                        && !(target.starts_with("/proc/") && target.ends_with("/fd"))
+                    {
+                        failures.push(format!("start {i}: {line}"));
+                    }
+                }
+            }
+            Err(err) => failures.push(format!("start {i}: refused: {err}")),
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    for t in churn {
+        t.join().unwrap();
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 /// The supervisor itself, driven over a raw socket: stale generations are

@@ -399,7 +399,9 @@ def dependencies(data: dict) -> dict:
     return deps
 
 
-def check_register(root: Path, all_manifests: dict[str, dict], register: Register) -> list[str]:
+def check_register(
+    root: Path, all_manifests: dict[str, dict], register: Register, files: list[str] | None = None
+) -> list[str]:
     errors = []
     page = (root / REGISTER_PAGE).read_text() if (root / REGISTER_PAGE).exists() else ""
     names = {
@@ -417,10 +419,33 @@ def check_register(root: Path, all_manifests: dict[str, dict], register: Registe
         # is in the crate: a crate can hold an approved entry's modules next
         # to another entry that is not implemented yet.
         landed = any((root / spec.partition("#")[0]).exists() for spec in e.get("modules", []))
-        if e["status"] == "approved-in-principle" and crate in names and landed:
+        # `dependants`: the only crates that may depend on the entry's crate,
+        # whatever its status; for an entry approved in principle, the owner
+        # approved its implementation including those dependants.
+        allowed = set(e.get("dependants", []))
+        if crate in names:
             for m, d in all_manifests.items():
-                if names[crate] in dependencies(d) and str(PurePosixPath(m).parent) != crate:
+                dependant = str(PurePosixPath(m).parent)
+                if names[crate] not in dependencies(d) or dependant == crate:
+                    continue
+                if "dependants" in e and dependant not in allowed:
+                    errors.append(f"{m}: depends on {names[crate]}, which exception {e['id']} allows only for {sorted(allowed)}")
+                elif e["status"] == "approved-in-principle" and landed and dependant not in allowed:
                     errors.append(f"{m}: depends on {names[crate]}, whose exception {e['id']} is not approved yet")
+        # `api` and `callers`: the entry's safe functions may be named only in
+        # the listed files (outside the crate itself).
+        api = set(e.get("api", []))
+        if api and files is not None:
+            callers = set(e.get("callers", []))
+            for f in files:
+                if not f.endswith(".rs") or excluded(f) or (crate and f.startswith(crate + "/")) or f in callers:
+                    continue
+                path = root / f
+                if not path.exists():
+                    continue
+                named = {t.text for t in tokens(path.read_text()) if t.kind == "ident" and t.text in api}
+                for name in sorted(named):
+                    errors.append(f"{f}: calls {name} (exception {e['id']} allows it only in {sorted(callers)})")
         feature = e.get("suspend_feature")
         if e["status"] == "suspended" and feature and crate in names:
             for m, d in all_manifests.items():
@@ -442,7 +467,7 @@ def check(root: Path, files: list[str]) -> list[str]:
     errors += source_errors
     errors += check_patches(root, files, register)
     errors += check_config(root, files)
-    errors += check_register(root, all_manifests, register)
+    errors += check_register(root, all_manifests, register, files)
     if not crates:
         errors.append("no first-party crates found: the check would pass vacuously")
     if count == 0:
