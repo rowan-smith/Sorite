@@ -203,6 +203,7 @@ pub fn of_view(id: &str) -> Icon {
         "profiler" => Icon::Clock,
         "http" => Icon::External,
         "documentation" => Icon::Info,
+        "hierarchy" => Icon::Outline,
         _ => Icon::Layers,
     }
 }

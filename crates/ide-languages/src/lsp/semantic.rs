@@ -29,6 +29,9 @@ use serde_json::Value;
 pub const MAX_COMPLETION_ITEMS: usize = 2_000;
 /// Most locations kept from a definition or references answer.
 pub const MAX_LOCATIONS: usize = 5_000;
+/// Items kept from one hierarchy answer (callers, callees, supertypes or
+/// subtypes of one item).
+pub const MAX_HIERARCHY_ITEMS: usize = 1_000;
 /// Most code actions kept from one answer.
 pub const MAX_CODE_ACTIONS: usize = 200;
 /// Most symbols kept from one workspace symbol answer.
@@ -730,7 +733,11 @@ pub enum SemanticResponse {
     Lens(Box<lsp_types::CodeLens>),
     /// The item(s) at a position, for a hierarchy's second request.
     CallItems(Vec<lsp_types::CallHierarchyItem>),
+    /// Type hierarchy items: the item(s) at a position, or an item's
+    /// supertypes or subtypes.
     TypeItems(Vec<lsp_types::TypeHierarchyItem>),
+    /// An item's callers (incoming) or callees (outgoing).
+    CallEdges(Vec<CallEdge>),
     /// Changes to the previous set (apply with [`apply_token_edits`]).
     TokenEdits {
         result_id: Option<String>,
@@ -1014,51 +1021,40 @@ pub fn decode(op: SemanticOp, value: Value) -> Result<SemanticResponse, String> 
         SemanticOp::PrepareTypeHierarchy => SemanticResponse::TypeItems(
             parse::<Option<Vec<lsp_types::TypeHierarchyItem>>>(op, value)?.unwrap_or_default(),
         ),
-        // Callers: each call site in the caller's file.
+        // A hierarchy's next level: the items themselves, so a tree can
+        // ask for their own next level ([`hierarchy_locations`] flattens
+        // them into a list).
         SemanticOp::IncomingCalls => {
             let calls: Vec<lsp_types::CallHierarchyIncomingCall> =
                 parse::<Option<Vec<_>>>(op, value)?.unwrap_or_default();
-            let mut out = Vec::new();
-            for call in calls {
-                let ranges = if call.from_ranges.is_empty() {
-                    vec![call.from.selection_range]
-                } else {
-                    call.from_ranges
-                };
-                out.extend(ranges.into_iter().map(|range| Location {
-                    uri: call.from.uri.clone(),
-                    range,
-                }));
-            }
-            out.truncate(MAX_LOCATIONS);
-            SemanticResponse::Locations(out)
+            let mut edges: Vec<CallEdge> = calls
+                .into_iter()
+                .map(|c| CallEdge {
+                    item: c.from,
+                    ranges: c.from_ranges,
+                })
+                .collect();
+            edges.truncate(MAX_HIERARCHY_ITEMS);
+            SemanticResponse::CallEdges(edges)
         }
-        // Callees: where each called item is declared.
         SemanticOp::OutgoingCalls => {
             let calls: Vec<lsp_types::CallHierarchyOutgoingCall> =
                 parse::<Option<Vec<_>>>(op, value)?.unwrap_or_default();
-            let mut out: Vec<Location> = calls
+            let mut edges: Vec<CallEdge> = calls
                 .into_iter()
-                .map(|c| Location {
-                    uri: c.to.uri,
-                    range: c.to.selection_range,
+                .map(|c| CallEdge {
+                    item: c.to,
+                    ranges: c.from_ranges,
                 })
                 .collect();
-            out.truncate(MAX_LOCATIONS);
-            SemanticResponse::Locations(out)
+            edges.truncate(MAX_HIERARCHY_ITEMS);
+            SemanticResponse::CallEdges(edges)
         }
         SemanticOp::Supertypes | SemanticOp::Subtypes => {
-            let items: Vec<lsp_types::TypeHierarchyItem> =
+            let mut items: Vec<lsp_types::TypeHierarchyItem> =
                 parse::<Option<Vec<_>>>(op, value)?.unwrap_or_default();
-            let mut out: Vec<Location> = items
-                .into_iter()
-                .map(|t| Location {
-                    uri: t.uri,
-                    range: t.selection_range,
-                })
-                .collect();
-            out.truncate(MAX_LOCATIONS);
-            SemanticResponse::Locations(out)
+            items.truncate(MAX_HIERARCHY_ITEMS);
+            SemanticResponse::TypeItems(items)
         }
         SemanticOp::SemanticTokens | SemanticOp::SemanticTokensDelta => {
             let answer: Option<lsp_types::SemanticTokensFullDeltaResult> = parse(op, value)?;
@@ -1143,6 +1139,58 @@ pub fn decode(op: SemanticOp, value: Value) -> Result<SemanticResponse, String> 
 }
 
 /// Flatten every form of definition answer into locations.
+/// One caller or callee of a call hierarchy item.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CallEdge {
+    /// The caller (incoming) or the callee (outgoing).
+    pub item: lsp_types::CallHierarchyItem,
+    /// The call sites: in the caller's file for incoming calls, in the
+    /// asked item's file for outgoing calls.
+    pub ranges: Vec<lsp_types::Range>,
+}
+
+/// A hierarchy answer as a flat location list: callers are each call site
+/// in the caller's file, callees and types where they are declared. Any
+/// other answer is returned as it is.
+pub fn hierarchy_locations(op: SemanticOp, response: SemanticResponse) -> SemanticResponse {
+    let mut out: Vec<Location> = match (op, response) {
+        (SemanticOp::IncomingCalls, SemanticResponse::CallEdges(edges)) => edges
+            .into_iter()
+            .flat_map(|edge| {
+                let ranges = if edge.ranges.is_empty() {
+                    vec![edge.item.selection_range]
+                } else {
+                    edge.ranges
+                };
+                let uri = edge.item.uri;
+                ranges.into_iter().map(move |range| Location {
+                    uri: uri.clone(),
+                    range,
+                })
+            })
+            .collect(),
+        (SemanticOp::OutgoingCalls, SemanticResponse::CallEdges(edges)) => edges
+            .into_iter()
+            .map(|edge| Location {
+                uri: edge.item.uri,
+                range: edge.item.selection_range,
+            })
+            .collect(),
+        (SemanticOp::Supertypes | SemanticOp::Subtypes, SemanticResponse::TypeItems(items)) => {
+            items
+                .into_iter()
+                .map(|t| Location {
+                    uri: t.uri,
+                    range: t.selection_range,
+                })
+                .collect()
+        }
+        (_, other) => return other,
+    };
+    out.truncate(MAX_LOCATIONS);
+    SemanticResponse::Locations(out)
+}
+
 pub fn locations(response: Option<GotoDefinitionResponse>) -> Vec<Location> {
     match response {
         None => Vec::new(),

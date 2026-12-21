@@ -76,6 +76,20 @@
         "test:crates/ide-core/tests/semantics.rs::references_reach_dependent_projects_with_running_servers"
       ]
     },
+    "hierarchies": {
+      "status": "verified",
+      "summary": "Pyright: call hierarchy as a lazy tree; no type hierarchy (refused by name); source/test pairs (pricing.py, test_pricing.py).",
+      "detail": "Pyright on the development VM. Installed packages in site-packages outside the folder open read-only; a virtual environment inside it is labelled.",
+      "evidence": [
+        "test:crates/ide-core/tests/python_real.rs::pyright_call_hierarchy_and_test_pairs",
+        "test:crates/ide-core/tests/semantics.rs::hierarchy_trees_expand_level_by_level_from_the_server",
+        "test:crates/ide-core/tests/project_model.rs::generated_dependency_and_test_sources_are_told_apart",
+        "test:crates/ide-core/tests/symbol_index.rs::related_symbols_list_every_declaration_with_the_name"
+      ],
+      "platforms": [
+        "Linux x86_64 (development VM)"
+      ]
+    },
     "refactoring-inspections": {
       "status": "implemented",
       "summary": "Server code actions filtered by scope (extract, move, organise imports, fix all); inspection levels, profiles and suppressions.",

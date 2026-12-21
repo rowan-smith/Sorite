@@ -148,6 +148,36 @@ Exact results from a language server are listed apart from approximate or textua
 
 **Back** (Ctrl+Alt+Left, ⌘⌥← on macOS) returns to where you were before a jump, such as Go to Definition, a reference, a problem or a search result. **Forward** (Ctrl+Alt+Right) goes the other way. Both are in the **Go** menu and the palette. The history spans files, editor groups and tabs such as previews. Jumps within a few lines of each other count as one stop. The history keeps 100 places and is saved with the folder's session, so it is still there after a restart. When you rename a file, its places follow it. Places in files that have been deleted are skipped.
 
+### Hierarchies
+
+**Show Incoming Calls**, **Show Outgoing Calls**, **Show Supertypes** and **Show Subtypes** (in the **Go** menu, the palette and the editor's context menu) open the **Hierarchy** tool window on the right. It shows the symbol at the caret with its first level of callers, callees or types. Expand a row (click its arrow, or press **Right**) to ask the language server for the next level; nothing deeper is fetched until you open it. Double-click a row, or press **Enter**, to go to it. **Show Callees** or **Show Callers** (**Show Subtypes** or **Show Supertypes** for types) turns the same tree around without asking for the symbol again.
+
+Each row shows the symbol's kind, its file and line, and how many calls it makes when there are several. A function that calls itself is marked *recursive* and is not expanded again. A row in a library or generated file says so. The window is listed only while a hierarchy is open; **Close Hierarchy** removes it.
+
+Every level comes from the language server: Sorite does not guess calls or inheritance from the text. Where a server does not offer a hierarchy, the command says so by name. See the [language matrix](../roadmap/language-compatibility.md) for which servers offer which.
+
+:::info Limits
+A tree keeps up to 2,000 rows and 200 children per row (the row says when more were cut). Up to 8 expansions can wait for the server at once.
+:::
+
+### Go to Test or Source
+
+**Go to Test or Source** (Ctrl+Shift+T) goes from a file to its tests, or from a test file to the file it tests. Files are paired by name: `cart.go` and `cart_test.go`, `Cart.cs` and `CartTests.cs`, `cart.py` and `test_cart.py`, `cart.ts` and `cart.spec.ts`, with the same extension. One match opens; several are listed in the **References** window. Name pairs are a convention, so they are marked approximate. Tests the [test explorer](./testing.md) has found in those files, or in the file itself (such as a Rust `mod tests`), are listed too, at their lines.
+
+### Related symbols
+
+**Show Related Symbols** lists every declaration in the folder with the name at the caret: overloads, partial definitions, and the same name in other types. It reads the [symbol index](./indexing.md), matches by name, and marks every result approximate. **Find References** lists the usages.
+
+### Library and generated files
+
+Go to Definition, a hierarchy or a reference can open a file that is not your own source. A bar above the editor says what it is:
+
+- **A library outside the folder** (a Rust crate or the Rust standard library, a NuGet, Maven or Gradle package, a Python or npm package, a Go module) is **read-only**: typing does nothing and saving is refused.
+- **A package inside the folder** (`node_modules`, `.venv`) can be edited, but the bar reminds you that installing again replaces it.
+- **A generated file** (in a folder the project marks as generated) can be edited, but the bar says changes are lost when it is generated again. When the file names its input in its first lines (`// source: api.proto`), **Open Input** opens it.
+
+A language server that answers with a document of its own rather than a file (decompiled library code, for example) is not opened yet; the result list says how many such results it left out.
+
 ### Context menu
 
 Right-click in the editor, or press **Shift+F10** or the menu key, for the language commands (Go to Definition, Find References, Go to Implementations, the call and type hierarchies, Rename Symbol, the refactorings, Quick Fix, Organize Imports and the other source actions, Format Document, Format Selection and Format Embedded Code), the AI commands, and Cut, Copy, Paste, Surround With Template… and Code Lens Actions…. A right-click outside the selection moves the caret there first. The keyboard opens the menu below the caret. Commands that extensions add to the editor's context menu appear here too.

@@ -85,6 +85,16 @@
         "test:crates/ide-core/tests/semantics.rs::references_reach_dependent_projects_with_running_servers"
       ]
     },
+    "hierarchies": {
+      "status": "implemented",
+      "summary": "Lazy hierarchy trees where the server offers them, source/test pairs by name, read-only dependency caches; no real-server run yet.",
+      "detail": "Checked with the fake server. Which hierarchies Java's server advertises is still to be recorded from a real run; unsupported ones are refused by name.",
+      "evidence": [
+        "test:crates/ide-core/tests/semantics.rs::hierarchy_trees_expand_level_by_level_from_the_server",
+        "test:crates/ide-core/tests/project_model.rs::generated_dependency_and_test_sources_are_told_apart",
+        "test:crates/ide-core/tests/symbol_index.rs::related_symbols_list_every_declaration_with_the_name"
+      ]
+    },
     "refactoring-inspections": {
       "status": "implemented",
       "summary": "Server rename (reviewed before applying) and code actions through the shared scopes; inspection levels and profiles from the shared settings.",

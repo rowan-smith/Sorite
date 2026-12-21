@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 328 working, 0 partial, 0 missing.
+Totals: 330 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -155,6 +155,7 @@ Totals: 328 working, 0 partial, 0 missing.
 | Format Embedded Code | `language.formatEmbeddedCode` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | ADR 0096 |
 | Format Selection | `language.formatSelection` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Go to Implementations | `language.goToImplementations` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
+| Go to Test or Source | `language.goToTestOrSource` | palette, application menu, editor context menu, key | palette, main menu, editor menu, key | working | Go menu; Ctrl+Shift+T | P4-012 |
 | Go to Definition | `language.gotoDefinition` | palette, application menu, key, editor context menu | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
 | Move… | `language.move` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Organize Imports | `language.organizeImports` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
@@ -165,6 +166,7 @@ Totals: 328 working, 0 partial, 0 missing.
 | Restart Language Servers | `language.restartServers` | palette, application menu | palette, main menu | working | Status bar: language service item; application menu | UI-004 |
 | Show Incoming Calls | `language.showIncomingCalls` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Show Outgoing Calls | `language.showOutgoingCalls` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
+| Show Related Symbols | `language.showRelatedSymbols` | palette, application menu, editor context menu | palette, main menu, editor menu | working | Go menu; References tool window | P4-012 |
 | Language Services… | `language.showStatus` | palette, status bar | palette, main menu | working | Language Services dialog | Phase 3 035 / NF-027 |
 | Show Subtypes | `language.showSubtypes` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Show Supertypes | `language.showSupertypes` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |

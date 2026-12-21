@@ -1048,6 +1048,114 @@ fn back_and_forward_return_to_where_the_person_was() {
     assert_eq!(keys.as_deref(), Some("Ctrl+Alt+ArrowLeft"));
 }
 
+/// P4-012: a hierarchy opens as a tree in the Hierarchy tool window, its
+/// rows expand level by level from the server and open their place; a
+/// library file outside the folder says it is read-only.
+#[test]
+fn hierarchies_open_as_a_tree_and_library_files_say_they_are_read_only() {
+    let f = fixture();
+    fs::write(
+        f.root.join("src/main.rs"),
+        "fn helper() {}\nfn main() {\n    helper();\n}\nfn other() {\n    helper();\n}\n",
+    )
+    .unwrap();
+    let args = Args {
+        path: Some(f.root.clone()),
+        config: Some(f.config.clone()),
+        language_servers: vec![(
+            ide_core::languages::LanguageId::new("rust"),
+            Some(ide_core::languages::lsp::ServerConfig {
+                id: "fake-lsp".into(),
+                command: fake_server(),
+                args: vec!["--semantic".into()],
+                settings: None,
+                inherit_env: Vec::new(),
+                runtimes: Vec::new(),
+                env: Vec::new(),
+                initialization_options: None,
+                approved: None,
+                client_commands: Vec::new(),
+            }),
+        )],
+        ..Args::default()
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(move |cc| SoriteApp::new(cc, args, Instant::now()));
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    wait_until(&mut h, "the language server", |app| {
+        matches!(
+            app.ide.language_status(app.active().unwrap()).semantic,
+            ide_core::SemanticStatus::Service {
+                state: ide_core::languages::lsp::ServiceState::Running,
+                ..
+            }
+        )
+    });
+    // Not offered before a hierarchy is open.
+    assert!(!h.state().shell_view_shown("hierarchy"));
+    let doc = h.state().active().unwrap();
+    let at = active_text(h.state()).find("helper").unwrap() + 2;
+    h.state_mut()
+        .ide
+        .set_selection(doc, ide_core::text::Selection::caret(at));
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .run_command(ide_core::commands::ids::INCOMING_CALLS, &ctx);
+    wait_until(&mut h, "the first level", |app| {
+        app.ide
+            .hierarchy()
+            .is_some_and(|t| t.children(0).len() == 2)
+    });
+    frames(&mut h, 2);
+    assert!(h.state().shell_view_shown("hierarchy"));
+    h.get_by_label("Callers");
+    let row = "main, function · main.rs:2";
+    h.get_by_label(row).click();
+    h.step();
+    // Right asks the server for main's callers (it has none).
+    h.key_press(Key::ArrowRight);
+    wait_until(&mut h, "main's callers", |app| {
+        let t = app.ide.hierarchy().unwrap();
+        let main = t.children(0)[0];
+        matches!(
+            t.nodes[main].children,
+            ide_core::semantics::Children::Ready(_)
+        )
+    });
+    // Enter opens its place.
+    h.get_by_label(row).click();
+    h.step();
+    h.key_press(Key::Enter);
+    frames(&mut h, 2);
+    assert_eq!(caret(h.state()), (1, 3));
+    // Close removes the window.
+    h.get_by_label("Close Hierarchy").click();
+    frames(&mut h, 2);
+    assert!(h.state().ide.hierarchy().is_none());
+    assert!(!h.state().shell_view_shown("hierarchy"));
+
+    // A crate's source in the Cargo registry, outside the folder.
+    let crate_file = f
+        .root
+        .parent()
+        .unwrap()
+        .join("home/.cargo/registry/src/index/serde-1.0.0/src/lib.rs");
+    fs::create_dir_all(crate_file.parent().unwrap()).unwrap();
+    fs::write(&crate_file, "pub fn x() {}\n").unwrap();
+    let dep = h.state_mut().ide.open_file(&crate_file).unwrap();
+    h.state_mut().show_document(dep);
+    frames(&mut h, 2);
+    h.get_by_label("Rust crate source outside the workspace: read-only.");
+    h.get_by_label("Editor: lib.rs").type_text("y");
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "pub fn x() {}\n");
+}
+
 #[test]
 fn semantic_features_through_the_real_ui() {
     let f = fixture();

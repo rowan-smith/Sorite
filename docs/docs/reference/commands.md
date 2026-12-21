@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-258 commands.
+260 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -162,6 +162,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Format Selection |  |  | an editor has focus; an editor has focus; text is selected | `language.formatSelection` |
 | Go to Definition | F12 | F12 | an editor has focus | `language.gotoDefinition` |
 | Go to Implementations |  |  | an editor has focus | `language.goToImplementations` |
+| Go to Test or Source | Ctrl+Shift+T | ⌘⇧T | an editor has focus | `language.goToTestOrSource` |
 | Language Services… |  |  | an editor has focus | `language.showStatus` |
 | Move… |  |  | an editor has focus | `language.move` |
 | Organize Imports |  |  | an editor has focus | `language.organizeImports` |
@@ -174,6 +175,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Show Incoming Calls |  |  | an editor has focus | `language.showIncomingCalls` |
 | Show Outgoing Calls |  |  | an editor has focus | `language.showOutgoingCalls` |
 | Show Parameter Hints | Ctrl+Shift+Space | ⌘⇧Space | an editor has focus | `editor.signatureHelp` |
+| Show Related Symbols |  |  | an editor has focus | `language.showRelatedSymbols` |
 | Show Subtypes |  |  | an editor has focus | `language.showSubtypes` |
 | Show Supertypes |  |  | an editor has focus | `language.showSupertypes` |
 | Trigger Suggestions | Ctrl+Space | ⌘Space | an editor has focus | `editor.triggerSuggest` |

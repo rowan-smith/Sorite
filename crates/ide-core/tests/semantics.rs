@@ -883,6 +883,18 @@ fn servers_without_a_capability_are_not_asked() {
             f.ide.show_hierarchy(main, Hierarchy::Subtypes).unwrap_err(),
             "type hierarchy",
         ),
+        (
+            f.ide
+                .open_hierarchy(main, Hierarchy::IncomingCalls)
+                .unwrap_err(),
+            "call hierarchy",
+        ),
+        (
+            f.ide
+                .open_hierarchy(main, Hierarchy::Supertypes)
+                .unwrap_err(),
+            "type hierarchy",
+        ),
     ] {
         assert!(err.contains(what), "{what}: {err}");
     }
@@ -1487,4 +1499,97 @@ fn references_reach_dependent_projects_with_running_servers() {
     let after = f.ide.locations().unwrap();
     assert_eq!(after.searching, 0, "{after:?}");
     assert_eq!(after.items.len(), 2, "{after:?}");
+}
+
+/// P4-012: a hierarchy as a tree: the item at the caret, its first level at
+/// once, deeper levels only when expanded, recursion marked, and the other
+/// direction from the same item.
+#[test]
+fn hierarchy_trees_expand_level_by_level_from_the_server() {
+    use ide_core::semantics::{Children, Hierarchy, TreeStatus};
+    let source = "fn helper() {}\nfn main() {\n    helper();\n}\nfn other() {\n    helper();\n}\nfn rec() {\n    rec();\n}\n";
+    let mut f = fixture(&["--semantic"], &[("src/main.rs", source)]);
+    let main = open(&mut f, "src/main.rs");
+    caret_after(&mut f.ide, main, "fn hel");
+    f.ide
+        .open_hierarchy(main, Hierarchy::IncomingCalls)
+        .unwrap();
+    assert_eq!(f.ide.hierarchy().unwrap().status, TreeStatus::Preparing);
+    poll_until(&mut f.ide, "the first level", |ide, _| {
+        ide.hierarchy().is_some_and(|t| {
+            matches!(
+                t.nodes.first().map(|n| &n.children),
+                Some(Children::Ready(_))
+            )
+        })
+    });
+    let tree = f.ide.hierarchy().unwrap().clone();
+    assert_eq!(tree.nodes[0].name, "helper");
+    let names: Vec<&str> = tree
+        .children(0)
+        .iter()
+        .map(|&i| tree.nodes[i].name.as_str())
+        .collect();
+    assert_eq!(names, ["main", "other"]);
+    let main_node = tree.children(0)[0];
+    assert_eq!(tree.nodes[main_node].call_sites.len(), 1);
+    // Deeper levels wait for the person.
+    assert_eq!(tree.nodes[main_node].children, Children::Unasked);
+    f.ide.expand_hierarchy_node(main_node).unwrap();
+    assert_eq!(
+        f.ide.hierarchy().unwrap().nodes[main_node].children,
+        Children::Loading
+    );
+    poll_until(&mut f.ide, "main's callers", |ide, _| {
+        matches!(
+            ide.hierarchy().unwrap().nodes[main_node].children,
+            Children::Ready(_)
+        )
+    });
+    assert!(f.ide.hierarchy().unwrap().children(main_node).is_empty());
+
+    // Opening a node goes to its place.
+    let events = f.ide.open_hierarchy_node(main_node);
+    assert!(
+        events.iter().any(|e| matches!(e, IdeEvent::Navigate(_))),
+        "{events:?}"
+    );
+    let d = f.ide.document(main).unwrap();
+    assert_eq!(d.text.char_to_utf16(d.selection.head).line, 1);
+
+    // A function calling itself is marked, not expanded forever.
+    caret_after(&mut f.ide, main, "fn re");
+    f.ide
+        .open_hierarchy(main, Hierarchy::IncomingCalls)
+        .unwrap();
+    poll_until(&mut f.ide, "rec's callers", |ide, _| {
+        ide.hierarchy().is_some_and(|t| t.nodes.len() > 1)
+    });
+    let tree = f.ide.hierarchy().unwrap();
+    let child = tree.children(0)[0];
+    assert!(tree.nodes[child].recursive);
+    assert!(!tree.nodes[child].expandable());
+
+    // The other direction, from the same item.
+    caret_after(&mut f.ide, main, "fn ma");
+    f.ide
+        .open_hierarchy(main, Hierarchy::IncomingCalls)
+        .unwrap();
+    poll_until(&mut f.ide, "main prepared", |ide, _| {
+        ide.hierarchy()
+            .is_some_and(|t| t.status == TreeStatus::Ready && t.loading() == 0)
+    });
+    f.ide.reverse_hierarchy().unwrap();
+    poll_until(&mut f.ide, "main's callees", |ide, _| {
+        ide.hierarchy()
+            .is_some_and(|t| t.loading() == 0 && t.nodes.len() > 1)
+    });
+    let tree = f.ide.hierarchy().unwrap();
+    assert_eq!(tree.kind, Hierarchy::OutgoingCalls);
+    assert_eq!(tree.nodes[tree.children(0)[0]].name, "helper");
+
+    // Closing cancels and forgets.
+    f.ide.close_hierarchy();
+    assert!(f.ide.hierarchy().is_none());
+    assert!(f.ide.reverse_hierarchy().is_err());
 }

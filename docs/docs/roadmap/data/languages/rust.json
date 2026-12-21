@@ -78,9 +78,23 @@
     "navigation": {
       "status": "implemented",
       "summary": "Usages fan out to running servers of path-dependent crates, grouped by crate; rust-analyzer not yet run across crates.",
-      "detail": "rust-analyzer serves a Cargo workspace with one server, which answers for every member itself; crates joined only by path dependencies each have their own server and are asked through the project graph (P4-011). rust-analyzer is not installed on the development VM, so the multi-crate run with it is still to do.",
+      "detail": "rust-analyzer serves a Cargo workspace with one server, which answers for every member itself; crates joined only by path dependencies each have their own server and are asked through the project graph (P4-011). A run with rust-analyzer across separately served crates is still to do.",
       "evidence": [
         "test:crates/ide-core/tests/semantics.rs::references_reach_dependent_projects_with_running_servers"
+      ]
+    },
+    "hierarchies": {
+      "status": "verified",
+      "summary": "rust-analyzer: call hierarchy as a lazy tree across crates; type hierarchy not offered (refused by name); standard-library definitions open read-only.",
+      "detail": "rust-analyzer 1.97.0 on the development VM answers incoming and outgoing calls; it does not advertise typeHierarchyProvider. While it indexes it may answer `content modified` or fewer callers: the level can be expanded again. Source/test pairs by name (`x.rs` and `tests/x.rs`-style names such as `x_test.rs`), plus `mod tests` from the test index.",
+      "evidence": [
+        "test:crates/ide-core/tests/rust_real.rs::rust_analyzer_hierarchies_and_library_sources",
+        "test:crates/ide-core/tests/semantics.rs::hierarchy_trees_expand_level_by_level_from_the_server",
+        "test:crates/ide-core/tests/project_model.rs::generated_dependency_and_test_sources_are_told_apart",
+        "test:crates/ide-core/tests/symbol_index.rs::related_symbols_list_every_declaration_with_the_name"
+      ],
+      "platforms": [
+        "Linux x86_64 (development VM)"
       ]
     },
     "refactoring-inspections": {

@@ -773,3 +773,79 @@ fn the_environment_evaluates_the_project_model_only_when_trusted() {
         venv.defines
     );
 }
+
+/// P4-012: Pyright's call hierarchy as a tree, its type hierarchy refused
+/// by name when not advertised, and source/test pairs by name.
+#[test]
+#[ignore = "requires pyright-langserver on PATH"]
+fn pyright_call_hierarchy_and_test_pairs() {
+    use ide_core::semantics::{Hierarchy, TreeStatus};
+    let f = fixture();
+    let mut ide = ide(&f, true);
+    let doc = ide.open_file(&f.root.join("src/shop/pricing.py")).unwrap();
+    poll_for(&mut ide, "the server", |ide| {
+        matches!(
+            ide.language_status(doc).semantic,
+            SemanticStatus::Service {
+                state: ServiceState::Running,
+                ..
+            }
+        )
+    });
+    caret(&mut ide, doc, 0, 6);
+    let settled = |ide: &Ide| {
+        ide.hierarchy()
+            .is_some_and(|t| t.status != TreeStatus::Preparing && t.loading() == 0)
+    };
+    poll_for(&mut ide, "callers of with_vat", |ide| {
+        if ide.open_hierarchy(doc, Hierarchy::IncomingCalls).is_err() {
+            return false;
+        }
+        for _ in 0..100 {
+            ide.poll(Instant::now());
+            if settled(ide) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        ide.hierarchy().is_some_and(|t| {
+            t.children(0)
+                .iter()
+                .any(|&i| t.nodes[i].name == "test_adds_vat")
+        })
+    });
+    let tree = ide.hierarchy().unwrap();
+    assert_eq!(tree.nodes[0].name, "with_vat");
+    eprintln!(
+        "P4-012 pyright callers: {:?}",
+        tree.children(0)
+            .iter()
+            .map(|&i| tree.nodes[i].name.as_str())
+            .collect::<Vec<_>>()
+    );
+    match ide.open_hierarchy(doc, Hierarchy::Subtypes) {
+        Ok(()) => eprintln!("P4-012 pyright advertises a type hierarchy"),
+        Err(err) => {
+            assert!(err.contains("type hierarchy"), "{err}");
+            eprintln!("P4-012 pyright type hierarchy: {err}");
+        }
+    }
+
+    // pricing.py -> tests/test_pricing.py, and back.
+    let tests = f.root.join("tests/test_pricing.py");
+    ide.go_to_test_or_source(doc).unwrap();
+    poll_for(&mut ide, "the tests file", |ide| {
+        ide.poll(Instant::now());
+        ide.documents().any(|d| d.path == tests)
+    });
+    let test_doc = ide.documents().find(|d| d.path == tests).unwrap().id;
+    ide.go_to_test_or_source(test_doc).unwrap();
+    let mut back = false;
+    poll_for(&mut ide, "back to the source", |ide| {
+        back |= ide
+            .poll(Instant::now())
+            .iter()
+            .any(|e| matches!(e, IdeEvent::Navigate(d) if *d == doc));
+        back
+    });
+}

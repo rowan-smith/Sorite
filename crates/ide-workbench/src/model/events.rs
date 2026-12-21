@@ -16,10 +16,16 @@ use super::views::ViewSet;
 
 /// Views whose data the core does not yet mark when it changes, and why
 /// that is acceptable for now.
-pub const WITHOUT_EVENTS: &[(&str, &str)] = &[(
-    "locations",
-    "shows the result of a request it made; nothing to invalidate",
-)];
+pub const WITHOUT_EVENTS: &[(&str, &str)] = &[
+    (
+        "locations",
+        "shows the result of a request it made; nothing to invalidate",
+    ),
+    (
+        "hierarchy",
+        "shows the tree the person asked for; each answer comes with a Changed event",
+    ),
+];
 
 /// The views an invalidation affects.
 pub fn views_for(invalidation: &Invalidation) -> &'static [&'static str] {

@@ -39,7 +39,6 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - AW Stages A and B: `../agentic-workbench/` AW-001 to AW-003 (generic workbench mechanisms: tab types, subject contexts, badges, step progress) alongside AG Stage A; AW-004 to AW-009 (Sorite AI contributions, conversation store, bounded run set, Sessions window, conversation tab, Agents window) after AG-006 is accepted; AW-010 checkpoint before P4-033. P4-010 restores contributed tabs and needs AW-002. While AW-010 waits, P4-002 to P4-032 may continue
 - **Checkpoint after 006 (006 done): stop for owner review.** Indexing foundation (001–006): storage choice, coordinator behaviour under load, correctness of invalidation and measured cost on the corpus. Evidence: /docs/docs/roadmap/phase-4-validation.md#p4-006-checkpoint.
 - **Checkpoint after 010 (010 done): stop for owner review.** Project model and lifecycle (007–010): evaluated-model security, cross-platform project discovery and updated compatibility matrices. Evidence: /docs/docs/roadmap/phase-4-validation.md#p4-010-checkpoint.
-- 012: Hierarchies and related-symbol navigation (`012-hierarchies-related-navigation.md`; depends: P4-011; Phase 3 021–026)
 - 013: Refactoring transaction engine and safety (`013-refactoring-transaction-engine.md`; depends: P4-011)
 - 014: Refactoring operations by provider capability (`014-refactoring-operations.md`; depends: P4-013; P4-002 analysis-host contract)
 - 015: Cross-language relationships (`015-cross-language-relationships.md`; depends: P4-006, P4-007, P4-011)

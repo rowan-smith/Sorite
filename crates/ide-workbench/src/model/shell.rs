@@ -335,6 +335,10 @@ pub fn offered(ide: &Ide, id: &str, capability: &dyn Fn(&str) -> bool) -> bool {
     if super::views::WORKSPACE_WINDOW_VIEWS.contains(&id) {
         return ide.workspace().is_some();
     }
+    // Contextual (U11): offered while a hierarchy is open.
+    if id == super::hierarchy::HIERARCHY_VIEW {
+        return ide.hierarchy().is_some();
+    }
     let Some(view) = ide.presentation().view(id) else {
         return false;
     };

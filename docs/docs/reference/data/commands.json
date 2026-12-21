@@ -1191,6 +1191,19 @@
   },
   {
     "category": "Language",
+    "id": "language.goToTestOrSource",
+    "shortcut": {
+      "macos": "⌘⇧T",
+      "windowsLinux": "Ctrl+Shift+T"
+    },
+    "source": "built-in",
+    "title": "Go to Test or Source",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
     "id": "language.gotoDefinition",
     "shortcut": {
       "macos": "F12",
@@ -1294,6 +1307,16 @@
     "shortcut": {},
     "source": "built-in",
     "title": "Show Outgoing Calls",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.showRelatedSymbols",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Show Related Symbols",
     "when": [
       "editor"
     ]

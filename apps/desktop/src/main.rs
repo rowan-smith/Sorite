@@ -12,6 +12,7 @@ mod debug_ui;
 mod editor_host;
 mod explorer;
 mod gallery;
+mod hierarchy_ui;
 mod icons;
 mod labels;
 mod macos_menu;

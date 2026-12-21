@@ -358,6 +358,12 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
     (ids::OUTGOING_CALLS, "semantics", hierarchy),
     (ids::SUPERTYPES, "semantics", hierarchy),
     (ids::SUBTYPES, "semantics", hierarchy),
+    (ids::GO_TO_TEST, "semantics", |ide, c| {
+        ide.go_to_test_or_source(need(c)?)
+    }),
+    (ids::RELATED_SYMBOLS, "semantics", |ide, c| {
+        ide.show_related_symbols(need(c)?)
+    }),
     (ids::RENAME_SYMBOL, "semantics", |ide, c| {
         ide.prepare_rename(need(c)?)
     }),

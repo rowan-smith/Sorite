@@ -84,6 +84,7 @@ These keys belong to the controls themselves, not to commands, so they cannot be
 | Trigger Suggestions | Ctrl+Space | ⌘Space | `editor.triggerSuggest` |
 | Find References | Shift+F12 | ⇧F12 | `language.findReferences` |
 | Format Document | Alt+Shift+F | ⌥⇧F | `language.formatDocument` |
+| Go to Test or Source | Ctrl+Shift+T | ⌘⇧T | `language.goToTestOrSource` |
 | Go to Definition | F12 | F12 | `language.gotoDefinition` |
 | Quick Fix… | Ctrl+. | ⌘. | `language.quickFix` |
 | Rename Symbol… | F2 | F2 | `language.renameSymbol` |

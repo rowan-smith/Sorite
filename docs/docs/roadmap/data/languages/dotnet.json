@@ -78,6 +78,20 @@
         "Linux x86_64 (development VM)"
       ]
     },
+    "hierarchies": {
+      "status": "verified",
+      "summary": "csharp-ls: call hierarchy as a lazy tree, subtypes and supertypes; source/test pairs (Pricing.cs to PricingTests.cs).",
+      "detail": "csharp-ls 0.28.0 on the development VM. Decompiled metadata documents (`csharp:/metadata/...`) are not opened yet; the result list says how many were left out.",
+      "evidence": [
+        "test:crates/ide-core/tests/dotnet_real.rs::csharp_ls_serves_the_solution",
+        "test:crates/ide-core/tests/semantics.rs::hierarchy_trees_expand_level_by_level_from_the_server",
+        "test:crates/ide-core/tests/project_model.rs::generated_dependency_and_test_sources_are_told_apart",
+        "test:crates/ide-core/tests/symbol_index.rs::related_symbols_list_every_declaration_with_the_name"
+      ],
+      "platforms": [
+        "Linux x86_64 (development VM)"
+      ]
+    },
     "refactoring-inspections": {
       "status": "implemented",
       "summary": "Server code actions filtered by scope (extract, move, organise imports, fix all); inspection levels, profiles and suppressions.",

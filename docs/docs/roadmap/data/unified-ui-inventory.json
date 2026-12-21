@@ -720,28 +720,28 @@
    "native_entry": "palette, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
-   "note": ""
+   "note": "Opens the native Hierarchy tool window (right dock, offered while a hierarchy is open; lazy tree, P4-012)"
   },
   "language.showOutgoingCalls": {
    "native": "working",
    "native_entry": "palette, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
-   "note": ""
+   "note": "Opens the Hierarchy tool window (lazy tree, P4-012)"
   },
   "language.showSubtypes": {
    "native": "working",
    "native_entry": "palette, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
-   "note": ""
+   "note": "Opens the Hierarchy tool window (lazy tree, P4-012)"
   },
   "language.showSupertypes": {
    "native": "working",
    "native_entry": "palette, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
-   "note": ""
+   "note": "Opens the Hierarchy tool window (lazy tree, P4-012)"
   },
   "markdown.preview": {
    "native": "working",
@@ -1806,6 +1806,20 @@
    "place": "Status bar: indexing item (U17)",
    "package": "P4-004",
    "note": ""
+  },
+  "language.goToTestOrSource": {
+   "native": "working",
+   "native_entry": "palette, application menu, editor context menu, key",
+   "place": "Go menu; Ctrl+Shift+T",
+   "package": "P4-012",
+   "note": "Source and test files paired by name; test index entries added"
+  },
+  "language.showRelatedSymbols": {
+   "native": "working",
+   "native_entry": "palette, application menu, editor context menu",
+   "place": "Go menu; References tool window",
+   "package": "P4-012",
+   "note": "Declarations with the same name from the symbol index, marked approximate"
   }
  },
  "views": {

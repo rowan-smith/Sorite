@@ -255,6 +255,16 @@ Each result has a class (`Exact` from a language server, or `Approximate` or `Te
 
 Navigation history is a frontend model (`ide_workbench::model::navigation`): places (a file position or a contributed tab, with its group), bounded at 100 and saved in the workspace session (`EditorSession.history`). It follows renames, and places in deleted files are skipped.
 
+## Hierarchies and related navigation
+
+Call and type hierarchies are trees in the core (`crates/ide-core/src/hierarchy.rs`, P4-012). `Ide::open_hierarchy` asks the document's server for the item at the caret (`prepareCallHierarchy` or `prepareTypeHierarchy`), then its first level. Deeper levels are asked only by `Ide::expand_hierarchy_node`, with the node's own server item sent back unchanged. Nothing is inferred from text. The tree keeps its own request tags (as the solution-wide fan-out does), so several expansions can be in flight, bounded by `MAX_IN_FLIGHT` (8; a further expansion is refused, not queued). Bounds: `MAX_NODES` 2,000 per tree, `MAX_CHILDREN` 200 per node (the node is marked cut), `MAX_HIERARCHY_ITEMS` 1,000 per decoded answer. A node whose item (URI, position, name) is one of its ancestors is marked recursive and never expanded. An answer from a server whose generation changed, or after a permission change, is dropped and the node says why. A folder, trust or server reset closes the tree. `reverse_hierarchy` turns the tree round from the same root item.
+
+The location-list commands (`show_hierarchy`, used by the WebView workbench) still work: the decoder now returns the items (`SemanticResponse::CallEdges`, `TypeItems`) and `hierarchy_locations` flattens them for a list. The native window opens the tree instead (`ide_workbench::model::hierarchy`, the right-dock `hierarchy` view, offered only while a tree is open).
+
+**Source origins** (`crates/ide-core/src/source_origin.rs`): `Ide::source_origin(path)` classifies a path by the open roots, the project model's generated source sets, and known dependency locations (Cargo registry and git checkouts, rustup toolchains, Maven, Gradle and NuGet caches, the Go module cache, `node_modules`, `site-packages`, `dist-packages`, `.venv`). It reads no files. A dependency outside every root is read-only: `Ide::edit`, `Ide::sync_replica` (`ReplicaError::ReadOnly`) and `Ide::save` refuse. Vendored dependencies inside a root and generated sources stay editable and are labelled. `Ide::generator_input` reads the first 20 lines of an open generated document for a named input (`source: x.proto`, `Generated from x`) and returns it only when that file exists inside a root.
+
+**Source and test** (`crates/ide-core/src/related.rs`): `Ide::go_to_test_or_source` pairs files by name conventions over the folder listing that Quick Open uses (waiting for it if needed, never walking again), with the same extension, at most 200 results. Results are `Approximate`; tests the test index knows in those files, or in the file itself, are added as `Exact` at their lines. `Ide::show_related_symbols` looks up the exact name at the caret in the symbol index on a worker thread and lists every declaration as `Approximate`.
+
 ## Syntax analysis
 
 - Grammars are compiled into the binary. A grammar's highlight query is compiled the first time a file of that language opens, then cached.

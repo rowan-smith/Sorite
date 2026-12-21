@@ -50,6 +50,7 @@ DIMENSIONS = (
     ("project-build", "Project and build systems"),
     ("semantic", "Semantic capabilities"),
     ("navigation", "Solution-wide navigation"),
+    ("hierarchies", "Hierarchies and related navigation"),
     ("refactoring-inspections", "Refactoring and inspections"),
     ("debugging-testing", "Debugging and testing"),
     ("profiling-coverage", "Profiling and coverage"),

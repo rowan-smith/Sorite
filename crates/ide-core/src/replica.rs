@@ -172,6 +172,9 @@ pub enum ReplicaError {
     InvalidTxn,
     #[error("transaction was abandoned by its client")]
     Abandoned,
+    /// The document is a dependency source outside every open folder.
+    #[error("this file is read-only: {0}")]
+    ReadOnly(String),
 }
 
 /// Checked transaction id: 1 to [`MAX_TXN_ID_LEN`] ASCII letters, digits,
@@ -354,6 +357,10 @@ impl Ide {
             .documents
             .get(&id)
             .ok_or(ReplicaError::UnknownDocument)?;
+        if updates.iter().any(|u| !u.changes.is_empty()) && self.is_read_only(id) {
+            let what = self.source_origin(&doc.path).label().unwrap_or_default();
+            return Err(ReplicaError::ReadOnly(what));
+        }
         match txn.map_or(TxnStatus::Unknown, |t| doc.feed.txn(t)) {
             TxnStatus::Applied(applied) => {
                 return Ok(SyncOutcome::Duplicate {

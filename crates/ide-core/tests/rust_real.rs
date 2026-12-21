@@ -778,3 +778,121 @@ fn cargo_metadata_evaluates_the_project_model_only_when_trusted() {
         "cargo metadata built something"
     );
 }
+
+/// P4-012: rust-analyzer's call hierarchy as a tree across the two crates,
+/// its type hierarchy where it advertises one (else refused by name), and
+/// a definition in the standard library opening read-only.
+#[test]
+#[ignore = "requires cargo and rust-analyzer on PATH"]
+fn rust_analyzer_hierarchies_and_library_sources() {
+    use ide_core::semantics::{Children, Hierarchy, SourceOrigin, TreeStatus};
+    let f = fixture();
+    f.write(
+        "app/src/main.rs",
+        "fn main() {\n    let s: String = String::new();\n    println!(\"{}{s}\", twice(2));\n}\n\nfn twice(n: i32) -> i32 {\n    calc::add(n, n)\n}\n",
+    );
+    let mut ide = ide(&f, true);
+    let main = ide.open_file(&f.root.join("app/src/main.rs")).unwrap();
+    let lib = ide.open_file(&f.root.join("calc/src/lib.rs")).unwrap();
+    poll_for(&mut ide, "the server", |ide| {
+        [main, lib].iter().all(|d| {
+            matches!(
+                ide.language_status(*d).semantic,
+                SemanticStatus::Service {
+                    state: ServiceState::Running,
+                    ..
+                }
+            )
+        })
+    });
+    let settled = |ide: &Ide| {
+        ide.hierarchy()
+            .is_some_and(|t| t.status != TreeStatus::Preparing && t.loading() == 0)
+    };
+    // Callers of `add`: `twice` in the other crate; its caller `main` when
+    // expanded. While the server indexes it may answer `content modified`
+    // or with fewer callers: open the tree again until it has finished.
+    caret(&mut ide, lib, 1, 8);
+    let wait_settled = |ide: &mut Ide| {
+        for _ in 0..100 {
+            ide.poll(Instant::now());
+            if settled(ide) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let mut twice = 0;
+    poll_for(&mut ide, "callers of add, then of twice", |ide| {
+        if ide.open_hierarchy(lib, Hierarchy::IncomingCalls).is_err() {
+            return false;
+        }
+        wait_settled(ide);
+        let tree = ide.hierarchy().unwrap().clone();
+        let Some(&t) = tree
+            .children(0)
+            .iter()
+            .find(|&&i| tree.nodes[i].name == "twice")
+        else {
+            return false;
+        };
+        twice = t;
+        ide.expand_hierarchy_node(t).unwrap();
+        wait_settled(ide);
+        let tree = ide.hierarchy().unwrap();
+        tree.children(t)
+            .iter()
+            .any(|&i| tree.nodes[i].name == "main")
+    });
+    let tree = ide.hierarchy().unwrap();
+    assert_eq!(tree.nodes[twice].path, Some(f.root.join("app/src/main.rs")));
+    assert_eq!(
+        tree.nodes[twice].children.clone(),
+        Children::Ready(tree.children(twice).to_vec())
+    );
+    eprintln!(
+        "P4-012 rust-analyzer call hierarchy: {} nodes",
+        tree.nodes.len()
+    );
+
+    match ide.open_hierarchy(lib, Hierarchy::Supertypes) {
+        Ok(()) => eprintln!("P4-012 rust-analyzer advertises a type hierarchy"),
+        Err(err) => {
+            assert!(err.contains("type hierarchy"), "{err}");
+            eprintln!("P4-012 rust-analyzer type hierarchy: {err}");
+        }
+    }
+
+    // `String` is defined in the toolchain's library: read-only there.
+    caret(&mut ide, main, 1, 13);
+    let mut opened = None;
+    poll_for(&mut ide, "the library source", |ide| {
+        let _ = ide.goto_definition(main);
+        for _ in 0..40 {
+            for event in ide.poll(Instant::now()) {
+                if let IdeEvent::Navigate(doc) = event
+                    && doc != main
+                {
+                    opened = Some(doc);
+                }
+            }
+            if opened.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        opened.is_some()
+    });
+    let doc = opened.unwrap();
+    let path = ide.document(doc).unwrap().path.clone();
+    assert_eq!(
+        ide.source_origin(&path),
+        SourceOrigin::Dependency {
+            kind: "Rust toolchain source",
+            read_only: true
+        },
+        "{path:?}"
+    );
+    assert!(ide.is_read_only(doc));
+    assert!(ide.save(doc).is_err());
+}

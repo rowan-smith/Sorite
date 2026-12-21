@@ -38,6 +38,7 @@ pub mod folding;
 pub mod frames;
 pub mod frontend_commands;
 pub mod geometry;
+pub mod hierarchy;
 pub mod history;
 pub mod http_requests;
 pub mod icons;

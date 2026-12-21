@@ -60,6 +60,8 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
     "profiler",
     "http",
     "documentation",
+    // Offered while a hierarchy is open (P4-012).
+    ide_workbench::model::hierarchy::HIERARCHY_VIEW,
 ];
 
 /// A tab being dragged: its group and document.
@@ -634,6 +636,7 @@ impl SoriteApp {
             "http" => self.http_view(ui),
             "documentation" => self.documentation_view(ui),
             "outline" => self.structure_view(ui),
+            ide_workbench::model::hierarchy::HIERARCHY_VIEW => self.hierarchy_view(ui),
             "extensions" => self.extensions_view(ui),
             "vcs" => self.vcs_view(ui),
             ide_core::ai_workbench::SESSIONS_VIEW | ide_core::ai_workbench::AGENTS_VIEW => {

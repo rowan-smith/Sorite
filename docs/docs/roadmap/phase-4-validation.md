@@ -1132,3 +1132,80 @@ All on the development VM, 2026-12-21. Windows and macOS: CI runners at the chec
 - Real multi-project runs exist only for .NET (csharp-ls, development VM). rust-analyzer is not installed on the VM; the other ecosystems have no real multi-project navigation test yet.
 - History records jumps that go through navigation events (definitions, references, problems, search results, links); opening a file from the Explorer or switching tabs is not a jump.
 - The WebView workbench is frozen and has neither the grouped view nor history.
+
+## P4-012: Hierarchies and related-symbol navigation {#p4-012}
+
+**Result:** done, with the gaps listed under limits. Call and type hierarchies open as a tree in a new right-dock **Hierarchy** tool window whose levels are asked of the language server one at a time, when the person expands a row. Go to Test or Source pairs files by name and adds the tests the test index knows. Show Related Symbols lists every declaration with the name at the caret. Library sources outside the folder open read-only with a bar that says what they are; generated sources are marked, with a link to their input when the file names it. Verified with three real servers on the development VM. Architecture: [hierarchies and related navigation](../architecture/languages.md#hierarchies-and-related-navigation); guide: [hierarchies](../guides/editor.md#hierarchies), [Go to Test or Source](../guides/editor.md#go-to-test-or-source), [related symbols](../guides/editor.md#related-symbols), [library and generated files](../guides/editor.md#library-and-generated-files).
+
+**Changed files:**
+- `crates/ide-languages/src/lsp/semantic.rs`: hierarchy answers decode to items (`SemanticResponse::CallEdges`, `CallEdge`, `TypeItems` for supertypes and subtypes, `MAX_HIERARCHY_ITEMS` 1,000); `hierarchy_locations` flattens them for the location-list path.
+- `crates/ide-core/src/hierarchy.rs` (new, a child module of `semantics`): `HierarchyTree`, `HierarchyNode`, `Children`, `TreeStatus`; `Ide::open_hierarchy`, `expand_hierarchy_node`, `reverse_hierarchy`, `open_hierarchy_node`, `close_hierarchy`; own request tags, `MAX_NODES` 2,000, `MAX_CHILDREN` 200, `MAX_IN_FLIGHT` 8, recursion marking, stale-generation and permission rejection.
+- `crates/ide-core/src/source_origin.rs` (new): `SourceOrigin`, `dependency_kind`, `Ide::source_origin`, `is_read_only`, `generator_input`. `session.rs` (`edit` and `save` refuse read-only sources), `replica.rs` (`ReplicaError::ReadOnly`).
+- `crates/ide-core/src/related.rs` (new): `Ide::go_to_test_or_source`, `show_related_symbols`, `tested_name`; finished from `semantics_tick`, which now receives the poll's events.
+- `crates/ide-core/src/semantics.rs` (modules, state, routing, reset closes the tree, a clearer note for results that are server documents rather than files), `symbols.rs` (`kind_label` shared), `commands.rs`, `command_handlers.rs`, `keybindings.rs` (`language.goToTestOrSource` Ctrl+Shift+T, `language.showRelatedSymbols`).
+- `crates/ide-workbench/src/model/hierarchy.rs` (new: rows, expansion, keyboard, 2 tests), `views.rs` (the `hierarchy` view on the right dock), `shell.rs` (offered only while a tree is open), `events.rs`, `app_menu.rs` (Go menu).
+- `apps/desktop/src/hierarchy_ui.rs` (new), `app.rs` (hierarchy commands open the tree; the source-origin bar), `shell_ui.rs`, `icons.rs`, `main.rs`, `ui_tests.rs` (1 new test).
+- Tests: `crates/ide-core/tests/semantics.rs` (tree; unsupported capability), `project_model.rs` (generated, dependency, source/test), `symbol_index.rs` (related symbols), `dotnet_real.rs`, `rust_real.rs`, `python_real.rs`; fixtures `commands.txt`, `access-classes.txt`.
+- Docs: [languages](../architecture/languages.md#hierarchies-and-related-navigation), [editor guide](../guides/editor.md#hierarchies), keyboard and command references, unified UI inventory, [language compatibility](./language-compatibility.md) (new dimension "Hierarchies and related navigation").
+
+**Decisions:**
+- **A tree in the core, levels on demand.** The first level comes at once; deeper levels only when a row is expanded, so a large call graph costs nothing until it is explored. The tree keeps the server's own items and sends them back unchanged; nothing is inferred from text.
+- **The list path stays.** The WebView workbench is frozen and still calls `show_hierarchy`; the decoder returns items and the core flattens them for that list. The native window opens the tree instead.
+- **Read-only means outside the folder.** Dependency caches and toolchain sources outside every open folder are never edited or saved (`edit`, replica updates and `save` refuse). A vendored package inside the folder (`node_modules`, `.venv`) and generated sources stay editable, because people do patch them, and the bar says what they are. Classification reads paths and the project model only, so it costs nothing on the typing path.
+- **Generated sources come from provider facts.** Only source sets the project model marks generated count. The input is named only when the file names it and that file exists in an open folder; Sorite does not guess generators.
+- **Pairs by name are approximate.** Source and test files are paired by naming conventions, with the same extension, over the listing Quick Open already holds (never a second walk). Tests the test index knows are added as exact places; several places in one file go to that file.
+- **Related symbols from the symbol index.** An exact name match, marked approximate; Find References remains the usages command, rather than starting a second reference search.
+- **Owner conditions.** The tree carries the same selected-context note as P4-011 (`semantic_context`): a project whose selected configuration or variant the server does not apply says so above the tree. Nothing here changes code, so no refusal is needed yet (P4-013).
+
+### Measurements {#p4-012-measurements}
+
+Advisory, development VM (Linux x86_64, 4 vCPU, Rust 1.97.0, debug profile). No latency is claimed for hierarchy levels: each is one request to a warm server, the same path as P4-011's references (csharp-ls p50 2.7 ms there). The real-server tests finish in 3 to 9 s including server start and indexing. Bounds rather than timings protect interaction: 2,000 nodes, 200 children, 8 expansions in flight, 200 source/test results, 20 header lines read for a generator input.
+
+### Requirement trace {#p4-012-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Type hierarchy, inheritance, implementations; incoming and outgoing calls, lazily | `hierarchy_trees_expand_level_by_level_from_the_server` (fake server: first level at once, deeper on expansion, recursion, reverse, close); `csharp_ls_serves_the_solution` (callers of `WithVat`, expansion, subtypes of an interface and its supertypes back); `rust_analyzer_hierarchies_and_library_sources` (callers across two crates, two levels); `pyright_call_hierarchy_and_test_pairs` (callers including a module) |
+| Unsupported capability paths | `servers_without_a_capability_are_not_asked` (`open_hierarchy` refused by name); rust-analyzer and Pyright type hierarchy refused by name in their real tests |
+| Source and test navigation both ways, approximate where by convention | `generated_dependency_and_test_sources_are_told_apart` (both ways); csharp-ls (`Pricing.cs` to `PricingTests.cs`); Pyright (`pricing.py` to `tests/test_pricing.py` and back); `test_names_follow_the_common_conventions` |
+| External dependency sources read-only with provenance | Core test (Cargo registry: edit and save refused, label); rust-analyzer: Go to Definition on `String` opens the toolchain's `string.rs` as read-only "Rust toolchain source"; desktop test (bar shown, typing changes nothing) |
+| Generated sources with a marker and the generator input | Core test (generated source set, `source: api.proto` resolved inside the folder); desktop bar with **Open Input** |
+| Related symbols: declarations, overloads, partial definitions | `related_symbols_list_every_declaration_with_the_name` |
+| Decompiled documents | Artifact virtual documents (Phase 3 021 to 025) unchanged; language-server documents that are not files are counted and named in the result note (limits) |
+| Hierarchies are provider-backed | Every level is a server request with the server's item; no text inference in the core |
+| Registered right tool window with contextual visibility (U11) | `hierarchies_open_as_a_tree_and_library_files_say_they_are_read_only` (not offered before, shown on the command, Right expands, Enter opens, Close removes it) |
+| Bounds and overload behaviour | `MAX_NODES`, `MAX_CHILDREN` (row says "first N shown"), `MAX_IN_FLIGHT` (refused with a message), `MAX_HIERARCHY_ITEMS`, `MAX_RELATED` |
+| Nothing runs while unused | No timers; the related tick is two `Option` checks; the tree asks only on open and expansion |
+| Matrices record providers that do not advertise | [Language compatibility](./language-compatibility.md): rust-analyzer and Pyright without type hierarchy, csharp-ls with both |
+
+### Unified UI {#p4-012-unified-ui}
+
+Place: the Hierarchy tool window on the right dock, offered only while a hierarchy is open (U11), built on the shared row, focus and label components; the four hierarchy commands, Go to Test or Source and Show Related Symbols are registered commands in the Go menu, the editor context menu and the palette. Source and test lists and related symbols reuse the References tab. The source-origin bar uses the shared banner component. The inventory lists the new commands; the window view is native-only and noted on the commands.
+
+### Validation {#p4-012-validation}
+
+| Check | Command | Result |
+|---|---|---|
+| Core | `cargo test -p ide-core --features testing --no-fail-fast` | 1007 passed, 2 failed, 123 ignored; the 2 (a fixture line out of order, a trailing full stop kept in a generator input name) fixed and re-run: pass |
+| Real .NET | `dotnet_real csharp_ls_serves_the_solution -- --ignored` (SDK 10.0.405, csharp-ls 0.28.0) | Pass (4 runs; see limits for the first) |
+| Real Rust | `rust_real rust_analyzer_hierarchies_and_library_sources -- --ignored` (rust-analyzer 1.97.0, installed for this package with `rustup component add rust-analyzer`) | Pass |
+| Real Python | `python_real pyright_call_hierarchy_and_test_pairs -- --ignored` (Pyright on PATH) | Pass |
+| Desktop | `cargo test -p sorite-desktop --bin sorite` | 259 passed, 1 failed, 8 ignored. The failure, `merge_requests_are_read_when_asked_and_a_comment_is_sent_once_as_shown` (no node labelled "Comment"), is in a view this package does not touch and passed 3 times out of 3 when run alone; recorded as a timing failure under full-suite load |
+| Workbench and language services | `cargo test -p ide-workbench -p ide-languages` | 557 passed |
+| Fixtures | `UPDATE_COMMANDS=1`, `UPDATE_UI_INVENTORY=1`, `UPDATE_KEYBOARD_REFERENCE=1`; `access-classes.txt` and the command reference data edited by hand; `python3 tools/docs/language_matrix.py --check` | Pass |
+| Workspace build | `cargo check --workspace --all-targets --locked` | Pass |
+| Lints | `cargo fmt --all -- --check`; `cargo clippy -p ide-core --features testing --all-targets -- -D warnings`; `cargo clippy -p ide-languages -p ide-workbench -p sorite-desktop --all-targets -- -D warnings` | Pass |
+| Docs | `npm run build` in `docs/` | Pass (after fixing one broken link) |
+
+All on the development VM, 2026-12-21. Windows and macOS: CI runners at the checkpoint.
+
+### Limits {#p4-012-limits}
+
+- Language-server documents that are not files (csharp-ls `csharp:/metadata/...` decompiled sources, Eclipse JDT `jdt://` class files) are not opened; the list says how many results it left out. Decompiled artifact documents from Phase 3 still open from the artifact view.
+- Attached sources (source jars beside binary ones) are not looked up; a language server that resolves them itself works as any other file.
+- Java, JavaScript and TypeScript, and C and C++ hierarchies are checked with the fake server only; which hierarchies their servers advertise is not yet recorded from a real run.
+- While a server indexes it may answer a level with `content modified` or with fewer items. A failed level can be expanded again; a level answered too early is refreshed by opening the hierarchy again (seen with rust-analyzer).
+- Generator inputs are found only when the generated file names them in its first 20 lines; no generator configuration is read.
+- Pairs by name only cover the listed conventions and the same extension (no `src/main` to `src/test` mirroring by folder).
+- The csharp-ls source/test step failed once on its first run, then passed three times. The likely cause, seen the same way with Pyright, was that tests the test index knew in the one matching file turned the answer into a list instead of opening the file; one file now always opens. The test prints notices so a repeat would show its cause.
+- The WebView workbench keeps the location-list hierarchies and has no tree, bar or new commands.

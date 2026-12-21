@@ -639,3 +639,57 @@ fn answer_names_resolve_workspace_wide_through_the_symbol_index() {
         other => panic!("{other:?}"),
     }
 }
+
+/// P4-012: Show Related Symbols lists every declaration with the name at
+/// the caret, labelled approximate (a name match).
+#[test]
+fn related_symbols_list_every_declaration_with_the_name() {
+    use ide_core::semantics::ResultClass;
+    let f = fixture();
+    write(
+        &f.root,
+        "src/report.rs",
+        "pub fn total() -> i64 {\n    0\n}\n",
+    );
+    let mut ide = indexed(&f, "config");
+    let doc = ide.open_file(&f.root.join("src/report.rs")).unwrap();
+    let at = ide
+        .document(doc)
+        .unwrap()
+        .text
+        .text()
+        .to_string()
+        .find("total")
+        .unwrap()
+        + 2;
+    ide.set_selection(doc, ide_core::text::Selection::caret(at));
+    ide.show_related_symbols(doc).unwrap();
+    until(&mut ide, "the related symbols", |i| i.locations().is_some());
+    let list = ide.locations().unwrap();
+    assert_eq!(list.title, "2 declarations named total");
+    let mut found: Vec<(String, u32, Option<&str>)> = list
+        .items
+        .iter()
+        .map(|i| {
+            (
+                i.path.file_name().unwrap().to_string_lossy().into_owned(),
+                i.position.line,
+                i.preview.as_deref(),
+            )
+        })
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        vec![
+            ("orders.rs".to_owned(), 5, Some("method in Order")),
+            ("report.rs".to_owned(), 0, Some("function")),
+        ]
+    );
+    assert!(
+        list.items
+            .iter()
+            .all(|i| i.class == ResultClass::Approximate)
+    );
+    assert!(list.partial[0].contains("Matched by name"));
+}

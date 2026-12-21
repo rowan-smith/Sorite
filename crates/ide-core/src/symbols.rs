@@ -189,7 +189,7 @@ struct ReferenceJob {
     rx: Receiver<ReferencesAnswer>,
 }
 
-fn kind_label(kind: ide_languages::lsp::lsp_types::SymbolKind) -> &'static str {
+pub(crate) fn kind_label(kind: ide_languages::lsp::lsp_types::SymbolKind) -> &'static str {
     use ide_languages::lsp::lsp_types::SymbolKind as K;
     match kind {
         K::FILE => "file",

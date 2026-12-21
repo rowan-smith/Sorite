@@ -25,6 +25,7 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("go.quickOpen", "Ctrl+P"),
     ("go.toLine", "Ctrl+G"),
     ("go.back", "Ctrl+Alt+ArrowLeft"),
+    ("language.goToTestOrSource", "Ctrl+Shift+T"),
     ("go.forward", "Ctrl+Alt+ArrowRight"),
     ("view.commandPalette", "Ctrl+Shift+P"),
     ("view.toggleProblems", "Ctrl+Shift+M"),

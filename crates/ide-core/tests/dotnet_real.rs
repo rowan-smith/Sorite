@@ -603,6 +603,10 @@ fn csharp_ls_serves_the_solution() {
         "src/Shop.App/Program.cs",
         "using Shop.Core;\n\nvar total = Pricing.WithVat(10m);\nint wrong = \"text\";\nPricing.\nSystem.Console.WriteLine(total);\n",
     );
+    f.write(
+        "src/Shop.Core/Discounts.cs",
+        "namespace Shop.Core;\n\npublic interface IDiscount { }\n\npublic class Seasonal : IDiscount { }\n",
+    );
     let mut ide = ide(&f, true);
     discover(&mut ide);
     // The server loads restored projects.
@@ -733,6 +737,83 @@ fn csharp_ls_serves_the_solution() {
         timings[timings.len() / 2],
         timings[timings.len() * 95 / 100],
         timings.len()
+    );
+
+    // P4-012: callers of WithVat as a tree, from the server.
+    use ide_core::semantics::{Hierarchy, TreeStatus};
+    let settled = |ide: &Ide| {
+        ide.hierarchy()
+            .is_some_and(|t| t.status != TreeStatus::Preparing && t.loading() == 0)
+    };
+    caret(&mut ide, pricing, 5, 28);
+    ide.open_hierarchy(pricing, Hierarchy::IncomingCalls)
+        .unwrap();
+    poll_for(&mut ide, "the call hierarchy", |ide| settled(ide));
+    let tree = ide.hierarchy().unwrap().clone();
+    assert_eq!(tree.status, TreeStatus::Ready, "{tree:?}");
+    assert!(tree.nodes[0].name.starts_with("WithVat"), "{tree:?}");
+    let callers: Vec<&str> = tree
+        .children(0)
+        .iter()
+        .map(|&i| tree.nodes[i].name.as_str())
+        .collect();
+    assert!(callers.contains(&"AddsVat()"), "{callers:?}");
+    assert_eq!(callers.len(), 2, "{callers:?}");
+    // The test's callers: asked when expanded.
+    let adds = tree.children(0)[callers.iter().position(|c| *c == "AddsVat()").unwrap()];
+    ide.expand_hierarchy_node(adds).unwrap();
+    poll_for(&mut ide, "the test's callers", |ide| settled(ide));
+    eprintln!(
+        "P4-012 csharp-ls: AddsVat callers {:?}",
+        ide.hierarchy().unwrap().nodes[adds].children
+    );
+
+    // Types: the interface's implementation, and back.
+    let discounts = ide
+        .open_file(&f.root.join("src/Shop.Core/Discounts.cs"))
+        .unwrap();
+    caret(&mut ide, discounts, 2, 20);
+    poll_for(&mut ide, "the type hierarchy", |ide| {
+        let _ = ide.open_hierarchy(discounts, Hierarchy::Subtypes);
+        for _ in 0..40 {
+            ide.poll(Instant::now());
+            if settled(ide) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        ide.hierarchy().is_some_and(|t| {
+            t.children(0)
+                .iter()
+                .any(|&i| t.nodes[i].name.contains("Seasonal"))
+        })
+    });
+    ide.reverse_hierarchy().unwrap();
+    poll_for(&mut ide, "supertypes", |ide| settled(ide));
+    eprintln!(
+        "P4-012 csharp-ls supertypes: {:?}",
+        ide.hierarchy()
+            .map(|t| t.nodes.iter().map(|n| n.name.clone()).collect::<Vec<_>>())
+    );
+
+    // Source to test by name: Pricing.cs -> PricingTests.cs.
+    ide.go_to_test_or_source(pricing).unwrap();
+    let tests = f.root.join("tests/Shop.Tests/PricingTests.cs");
+    poll_for(&mut ide, "the tests file", |ide| {
+        for event in ide.poll(Instant::now()) {
+            if let IdeEvent::Notice(n) = event {
+                eprintln!("notice: {n:?}");
+            }
+        }
+        ide.documents().any(|d| d.path == tests)
+            || ide
+                .locations()
+                .is_some_and(|l| l.items.iter().any(|i| i.path == tests))
+    });
+    eprintln!(
+        "P4-012 csharp-ls go to test: {:?}",
+        ide.locations()
+            .map(|l| (&l.title, l.items.len(), &l.partial))
     );
 }
 

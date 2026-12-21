@@ -37,6 +37,17 @@ use crate::tickets::{Current, RequestTicket};
 #[path = "navigation.rs"]
 mod navigation;
 pub use navigation::{MAX_FANOUT_PROJECTS, MAX_FANOUT_SERVERS, SemanticContext};
+#[path = "hierarchy.rs"]
+mod hierarchy;
+pub use hierarchy::{
+    Children, HierarchyNode, HierarchyTree, MAX_CHILDREN, MAX_IN_FLIGHT, MAX_NODES, TreeStatus,
+};
+#[path = "related.rs"]
+mod related;
+pub use related::tested_name;
+#[path = "source_origin.rs"]
+mod source_origin;
+pub use source_origin::{SourceOrigin, dependency_kind};
 
 /// Most completion entries shown after filtering.
 pub const MAX_VISIBLE_COMPLETIONS: usize = 200;
@@ -542,6 +553,10 @@ pub(crate) struct SemanticState {
     /// A usages or implementations query also asked of the servers of
     /// dependent projects (P4-011).
     fanout: Option<navigation::Fanout>,
+    /// The open hierarchy tree (P4-012).
+    hierarchy: Option<hierarchy::HierarchyState>,
+    /// Source/test navigation and related-symbol lookups (P4-012).
+    related: related::RelatedState,
 }
 
 /// Results that depend on where the caret is.
@@ -776,6 +791,7 @@ impl Ide {
     /// Cancel everything outstanding and close every popup (folder, trust
     /// or server changes).
     pub(crate) fn reset_semantics(&mut self) {
+        self.close_hierarchy();
         self.clear_workspace_symbols();
         let ops: Vec<SemanticOp> = self.semantic.pending.keys().copied().collect();
         for op in ops {
@@ -1022,7 +1038,8 @@ impl Ide {
         self.semantic.completion_due.as_ref().map(|(_, at, _)| *at)
     }
 
-    pub(crate) fn semantics_tick(&mut self, now: Instant) {
+    pub(crate) fn semantics_tick(&mut self, now: Instant, events: &mut Vec<IdeEvent>) {
+        self.related_tick(events);
         if let Some((id, at, _)) = &self.semantic.completion_due
             && now >= *at
         {
@@ -3022,6 +3039,11 @@ impl Ide {
             events.push(IdeEvent::Changed);
             return;
         }
+        if self.owns_hierarchy_tag(tag) {
+            self.finish_hierarchy(tag, op, generation, result);
+            events.push(IdeEvent::Changed);
+            return;
+        }
         let Some(pending) = self.semantic.pending.get(&op) else {
             return; // cancelled or superseded
         };
@@ -3029,6 +3051,8 @@ impl Ide {
             return;
         }
         let pending = self.semantic.pending.remove(&op).expect("checked");
+        // A hierarchy level asked for a list arrives as items.
+        let result = result.map(|r| ide_languages::lsp::semantic::hierarchy_locations(op, r));
         let doc = self.documents.get(&pending.ticket.document);
         let current = Current {
             epoch: self.permission_epoch,
@@ -3218,7 +3242,7 @@ impl Ide {
                 self.label_projects(&mut items);
                 if skipped > 0 {
                     events.push(IdeEvent::Notice(Notice::Info(format!(
-                        "{skipped} result(s) are not files and are not shown"
+                        "{skipped} result(s) are documents of the language server, not files (such as decompiled library code), which Sorite does not open yet"
                     ))));
                 }
                 let (none, what) = match op {
@@ -3492,6 +3516,8 @@ impl Ide {
                     events.push(IdeEvent::Notice(Notice::Error(err)));
                 }
             }
+            // Flattened into a list above; a tree's levels never get here.
+            SemanticResponse::CallEdges(_) => {}
             SemanticResponse::TypeItems(items) => {
                 let Purpose::Hierarchy(kind) = pending.purpose else {
                     return;

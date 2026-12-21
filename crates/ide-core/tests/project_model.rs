@@ -524,3 +524,87 @@ fn evaluated_models_need_permission_and_go_stale_when_an_input_changes() {
     assert!(f.ide.evaluate_project(APP).is_err());
     assert_eq!(f.steps.load(Ordering::SeqCst), steps);
 }
+
+/// P4-012: generated sources (from the provider's source sets, with the
+/// input their header names), dependency sources (read-only outside the
+/// workspace) and source/test pairs by naming convention.
+#[test]
+fn generated_dependency_and_test_sources_are_told_apart() {
+    use ide_core::semantics::SourceOrigin;
+    let mut f = fixture();
+    f.write("lib/src/gen/api.g.m", "// source: api.proto\nthing\n");
+    f.write("lib/api.proto", "message A {}\n");
+    f.write("lib/tests/lib_test.m", "test\n");
+    let generated = f.root.join("lib/src/gen/api.g.m");
+    assert_eq!(f.ide.source_origin(&generated), SourceOrigin::Generated);
+    assert_eq!(
+        f.ide.source_origin(&f.root.join("lib/src/lib.m")),
+        SourceOrigin::Workspace
+    );
+    let doc = f.ide.open_file(&generated).unwrap();
+    assert_eq!(
+        f.ide.generator_input(doc),
+        Some(f.root.join("lib/api.proto"))
+    );
+    assert!(!f.ide.is_read_only(doc), "generated files stay editable");
+
+    // A crate in the Cargo registry, outside every open folder.
+    let registry = f
+        .root
+        .parent()
+        .unwrap()
+        .join("home/.cargo/registry/src/idx/serde/lib.rs");
+    fs::create_dir_all(registry.parent().unwrap()).unwrap();
+    fs::write(&registry, "pub fn x() {}\n").unwrap();
+    assert_eq!(
+        f.ide.source_origin(&registry),
+        SourceOrigin::Dependency {
+            kind: "Rust crate",
+            read_only: true
+        }
+    );
+    let dep = f.ide.open_file(&registry).unwrap();
+    assert!(f.ide.is_read_only(dep));
+    f.ide
+        .edit(dep, ide_core::text::EditCommand::Type("y".into()));
+    assert_eq!(
+        f.ide.document(dep).unwrap().text.text().to_string(),
+        "pub fn x() {}\n"
+    );
+    assert!(f.ide.save(dep).is_err());
+    // Vendored inside the workspace: labelled, still editable.
+    assert_eq!(
+        f.ide
+            .source_origin(&f.root.join("app/node_modules/left-pad/index.m")),
+        SourceOrigin::Dependency {
+            kind: "npm package",
+            read_only: false
+        }
+    );
+
+    // Source to test and back, by name.
+    let lib = f.ide.open_file(&f.root.join("lib/src/lib.m")).unwrap();
+    f.ide.go_to_test_or_source(lib).unwrap();
+    let test = f.root.join("lib/tests/lib_test.m");
+    wait(&mut f.ide, "the test file", |ide| {
+        ide.documents().any(|d| d.path == test)
+    });
+    let test_doc = f.ide.documents().find(|d| d.path == test).unwrap().id;
+    f.ide.go_to_test_or_source(test_doc).unwrap();
+    // The source is open: navigation reveals it.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let events = f.ide.poll(Instant::now());
+        if events
+            .iter()
+            .any(|e| matches!(e, ide_core::IdeEvent::Navigate(d) if *d == lib))
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out going back to the source"
+        );
+        f.ide.wait_for_background(Duration::from_millis(20));
+    }
+}

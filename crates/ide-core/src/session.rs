@@ -1623,6 +1623,11 @@ impl Ide {
         if !self.documents.contains_key(&id) {
             return;
         }
+        if self.is_read_only(id) {
+            // Every edit command changes text; a dependency's source is
+            // never changed here (P4-012).
+            return;
+        }
         if matches!(
             command,
             EditCommand::Type(_)
@@ -1949,6 +1954,12 @@ impl Ide {
             return Err(SaveError::Unsafe {
                 path: doc.path.clone(),
                 reason: "it has no location yet; use Save As".into(),
+            });
+        }
+        if self.source_origin(&doc.path).read_only() {
+            return Err(SaveError::Unsafe {
+                path: doc.path.clone(),
+                reason: "it is a dependency's source outside the workspace (read-only)".into(),
             });
         }
         if let Err(error) = self.target_ready(&doc.path) {
@@ -2983,7 +2994,7 @@ impl Ide {
         let done = self.through_targets(done, &mut events);
         self.apply_job_results(done, &mut events);
         self.recovery_tick(now);
-        self.semantics_tick(now);
+        self.semantics_tick(now, &mut events);
         self.subsystems_poll(now);
         self.project_model_tick();
         self.agent_sessions_tick();

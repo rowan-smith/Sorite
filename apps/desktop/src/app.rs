@@ -315,6 +315,9 @@ pub struct SoriteApp {
     waiting: ide_workbench::model::dialogs::Waiting<Dialog>,
     /// The Structure tool window (NF-014).
     pub(crate) structure: ide_workbench::model::structure::Structure,
+    pub(crate) hierarchy: ide_workbench::model::hierarchy::HierarchyView,
+    /// The input of the last generated file shown, read once per file.
+    generator_input: Option<(DocumentId, Option<PathBuf>)>,
     /// Transient notifications on screen: (notification, since).
     toasts: Vec<(u64, Instant)>,
     /// Give the centre's selected row the keyboard next frame.
@@ -481,6 +484,8 @@ impl SoriteApp {
             windows_started: Vec::new(),
             waiting: Default::default(),
             structure: ide_workbench::model::structure::Structure::new(),
+            hierarchy: Default::default(),
+            generator_input: None,
             toasts: Vec::new(),
             notifications_focus: false,
             dialog: None,
@@ -734,7 +739,7 @@ impl SoriteApp {
         self.ide.set_indexing_focus(active.as_deref(), &visible);
     }
 
-    fn show_document(&mut self, id: DocumentId) {
+    pub(crate) fn show_document(&mut self, id: DocumentId) {
         self.shell.open(id);
         self.views.entry(id).or_default().scroll_to_caret = true;
     }
@@ -1019,6 +1024,18 @@ impl SoriteApp {
                 let view = self.views.entry(doc).or_default();
                 view.scripted.push(ide_editor_view::Action::Lines(op));
                 view.request_focus = true;
+            }
+            ctx.request_repaint();
+            return;
+        }
+        if let Some(kind) = hierarchy_kind(id) {
+            // The native window shows hierarchies as a tree (P4-012).
+            match self.active() {
+                Some(doc) => match self.ide.open_hierarchy(doc, kind) {
+                    Ok(()) => self.show_view(ide_workbench::model::hierarchy::HIERARCHY_VIEW),
+                    Err(err) => self.notify(Notice::Info(err)),
+                },
+                None => self.notify(Notice::Info("Open a file first".into())),
             }
             ctx.request_repaint();
             return;
@@ -2341,6 +2358,90 @@ impl SoriteApp {
         }
     }
 
+    /// Say where the active file comes from when it is not ordinary
+    /// workspace source (P4-012): a dependency (read-only outside the
+    /// workspace) or a generated file, with its input when known.
+    fn source_origin_banner(&mut self, ui: &mut egui::Ui, active: DocumentId) {
+        use ide_core::semantics::SourceOrigin;
+        let Some(path) = self.ide.document(active).map(|d| d.path.clone()) else {
+            return;
+        };
+        let origin = self.ide.source_origin(&path);
+        let text = match &origin {
+            SourceOrigin::Workspace | SourceOrigin::Outside => return,
+            SourceOrigin::Dependency {
+                kind,
+                read_only: true,
+            } => format!("{kind} source outside the workspace: read-only."),
+            SourceOrigin::Dependency { kind, .. } => {
+                format!("{kind} inside the workspace: changes are lost when it is installed again.")
+            }
+            SourceOrigin::Generated => {
+                "Generated source: changes are lost when it is generated again.".to_owned()
+            }
+        };
+        // The input's name is read once per document.
+        if origin == SourceOrigin::Generated
+            && self
+                .generator_input
+                .as_ref()
+                .is_none_or(|(d, _)| *d != active)
+        {
+            self.generator_input = Some((active, self.ide.generator_input(active)));
+        }
+        let input = self
+            .generator_input
+            .as_ref()
+            .filter(|(d, _)| *d == active && origin == SourceOrigin::Generated)
+            .and_then(|(_, p)| p.clone());
+        let actions: &[&str] = if input.is_some() {
+            &["Open Input"]
+        } else {
+            &[]
+        };
+        if crate::components::banner(ui, &text, actions).is_some()
+            && let Some(input) = input
+        {
+            self.open_file(&input);
+        }
+    }
+
+    /// The hierarchy tree (P4-012).
+    pub(crate) fn hierarchy_view(&mut self, ui: &mut egui::Ui) {
+        use crate::hierarchy_ui::Header;
+        use ide_workbench::model::hierarchy::Go;
+        let (go, header) = crate::hierarchy_ui::show(
+            ui,
+            &mut self.hierarchy,
+            &mut self.labels,
+            self.ide.hierarchy(),
+        );
+        match go {
+            Some(Go::Expand(node)) => {
+                if let Err(err) = self.ide.expand_hierarchy_node(node) {
+                    self.notify(Notice::Info(err));
+                }
+            }
+            Some(Go::Open(node)) => {
+                let events = self.ide.open_hierarchy_node(node);
+                self.handle_ide_events(events);
+            }
+            None => {}
+        }
+        match header {
+            Some(Header::Reverse) => {
+                if let Err(err) = self.ide.reverse_hierarchy() {
+                    self.notify(Notice::Info(err));
+                }
+            }
+            Some(Header::Close) => {
+                self.ide.close_hierarchy();
+                self.hide_view(ide_workbench::model::hierarchy::HIERARCHY_VIEW);
+            }
+            None => {}
+        }
+    }
+
     /// Definitions and references from the language server.
     fn references_panel(&mut self, ui: &mut egui::Ui) {
         match crate::references_ui::show(ui, &mut self.references, &mut self.labels, &self.ide) {
@@ -2462,6 +2563,7 @@ impl SoriteApp {
                     self.open_save_as(active);
                 }
             }
+            self.source_origin_banner(ui, active);
             // Find marks belong to the active editor while the bar is open.
             for (doc, view) in self.views.iter_mut() {
                 if !self.find.open || *doc != active {
@@ -4393,4 +4495,17 @@ pub(super) struct MenuPick {
     pub(super) recent: Option<PathBuf>,
     pub(super) view: Option<&'static str>,
     pub(super) refresh: bool,
+}
+
+/// The hierarchy a command opens, if it is a hierarchy command.
+fn hierarchy_kind(id: &str) -> Option<ide_core::semantics::Hierarchy> {
+    use ide_core::commands::ids;
+    use ide_core::semantics::Hierarchy as H;
+    match id {
+        ids::INCOMING_CALLS => Some(H::IncomingCalls),
+        ids::OUTGOING_CALLS => Some(H::OutgoingCalls),
+        ids::SUPERTYPES => Some(H::Supertypes),
+        ids::SUBTYPES => Some(H::Subtypes),
+        _ => None,
+    }
 }

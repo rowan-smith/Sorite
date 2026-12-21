@@ -96,6 +96,7 @@ command language.formatDocument Command
 command language.formatEmbeddedCode Command
 command language.formatSelection Command
 command language.goToImplementations Command
+command language.goToTestOrSource Command
 command language.gotoDefinition Command
 command language.move Command
 command language.organizeImports Command
@@ -106,6 +107,7 @@ command language.renameSymbol Command
 command language.restartServers Command
 command language.showIncomingCalls Command
 command language.showOutgoingCalls Command
+command language.showRelatedSymbols Command
 command language.showStatus Command
 command language.showSubtypes Command
 command language.showSupertypes Command
