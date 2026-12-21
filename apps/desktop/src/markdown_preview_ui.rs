@@ -44,6 +44,13 @@ pub(crate) struct Tab {
 }
 
 impl Tab {
+    /// Whether the host's window is shown (for workload reports).
+    pub(crate) fn window_shown(&self) -> bool {
+        self.shown
+    }
+}
+
+impl Tab {
     pub(crate) fn new() -> Self {
         Self {
             model: Preview::new(),
@@ -279,12 +286,15 @@ impl SoriteApp {
                         wake,
                     ) {
                         Ok(host) => {
+                            log::info!("preview host started for {key:?}");
                             tab.host = Some(host);
                             self.previews.started += 1;
                         }
-                        Err(e) => tab
-                            .model
-                            .failed(format!("the preview host did not start ({e})")),
+                        Err(e) => {
+                            log::warn!("preview host did not start for {key:?}: {e}");
+                            tab.model
+                                .failed(format!("the preview host did not start ({e})"));
+                        }
                     }
                 }
             }

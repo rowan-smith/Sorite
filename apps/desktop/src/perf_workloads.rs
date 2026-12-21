@@ -709,8 +709,45 @@ impl SoriteApp {
 
     /// Start of a frame: finish the step whose result the previous frame
     /// drew, then apply the next action.
+    /// What the Markdown previews were doing, for a timeout report: the
+    /// Windows dev build sometimes never shows the first one (tracked to
+    /// P4-043), and the stage says where it stopped.
+    fn preview_state(&self) -> String {
+        let groups = &self.shell.groups;
+        let mut parts: Vec<String> = self
+            .previews
+            .tabs
+            .iter()
+            .map(|(key, tab)| {
+                let group = groups.groups.iter().position(|g| g.tabs.contains(key));
+                let active = group.is_some_and(|g| groups.groups[g].active.as_ref() == Some(key));
+                format!(
+                    "{key:?}: stage {:?}, host {}, group {group:?}, active {active}, window shown {}",
+                    tab.model.stage,
+                    tab.host.is_some(),
+                    tab.window_shown()
+                )
+            })
+            .collect();
+        if parts.is_empty() {
+            parts.push("no preview tab".into());
+        }
+        format!("{} group(s); {}", groups.groups.len(), parts.join("; "))
+    }
+
     pub(super) fn workload_before_frame(&mut self) {
         let now = Instant::now();
+        let previews = self
+            .perf
+            .workload
+            .as_ref()
+            .and_then(|w| w.current.as_ref())
+            .filter(|r| {
+                !r.drawn
+                    && matches!(r.op.until, Until::PreviewShown)
+                    && r.applied.elapsed() > TIMEOUT
+            })
+            .map(|_| self.preview_state());
         let Some(w) = self.perf.workload.as_mut() else {
             return;
         };
@@ -725,7 +762,10 @@ impl SoriteApp {
         if let Some(running) = &w.current {
             if !running.drawn {
                 if running.applied.elapsed() > TIMEOUT {
-                    w.error = Some(format!("timed out at {:?}", running.op));
+                    w.error = Some(match &previews {
+                        Some(state) => format!("timed out at {:?} ({state})", running.op),
+                        None => format!("timed out at {:?}", running.op),
+                    });
                 }
                 return;
             }

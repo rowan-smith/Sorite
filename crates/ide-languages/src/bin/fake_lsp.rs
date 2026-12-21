@@ -23,6 +23,8 @@
 //! - `--record <file>` appends every message received from the client;
 //! - `--position-encoding <kind>` announces that position encoding;
 //! - `--definition-delay-ms <n>` answers definitions after `n` ms;
+//! - `--delay <method>=<ms>` answers that method (`initialize`,
+//!   `workspace/executeCommand` or a semantic request) after `ms` ms;
 //! - `--unversioned` publishes diagnostics without a version;
 //! - a document containing `BAD_RANGE` gets a diagnostic on a line that
 //!   does not exist;
@@ -139,6 +141,9 @@ fn main() {
             Message::Request(request) => {
                 let result = match request.method.as_str() {
                     "initialize" => {
+                        if let Some(delay) = delays.get("initialize") {
+                            std::thread::sleep(*delay);
+                        }
                         let mut capabilities = json!({
                             "textDocumentSync": if full_sync { 1 } else { 2 },
                             "definitionProvider": true,

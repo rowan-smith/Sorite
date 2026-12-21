@@ -610,6 +610,26 @@ fn kind_label(kind: Option<CompletionItemKind>) -> Option<&'static str> {
     })
 }
 
+/// Queries the editor makes on its own (as the text or caret changes),
+/// as opposed to requests the person asked for.
+fn background_query(op: SemanticOp) -> bool {
+    matches!(
+        op,
+        SemanticOp::Completion
+            | SemanticOp::CompletionResolve
+            | SemanticOp::Hover
+            | SemanticOp::SignatureHelp
+            | SemanticOp::DocumentSymbols
+            | SemanticOp::DocumentHighlight
+            | SemanticOp::FoldingRanges
+            | SemanticOp::InlayHints
+            | SemanticOp::SemanticTokens
+            | SemanticOp::SemanticTokensDelta
+            | SemanticOp::CodeLens
+            | SemanticOp::CodeLensResolve
+    )
+}
+
 impl Ide {
     // ---- plumbing -------------------------------------------------------------
 
@@ -633,7 +653,16 @@ impl Ide {
                 SemanticStatus::Service { .. } => "Language server is not available".into(),
             });
         };
-        if !self.services.supports(&key, op) {
+        // While the server starts (first use, or again after an idle
+        // unload) its capabilities are unknown: the manager holds a request
+        // the person asked for and answers it, or says it is unsupported,
+        // once ready. Background queries are asked again when it is ready.
+        let starting = !background_query(op)
+            && matches!(
+                self.services.state(&key),
+                Some(ide_languages::lsp::ServiceState::Starting)
+            );
+        if !starting && !self.services.supports(&key, op) {
             return Err(format!("{} does not support {what}", key.server_id));
         }
         Ok((key, uri))
@@ -3016,22 +3045,7 @@ impl Ide {
                     session.loading = false;
                 }
                 // Background queries fail quietly; user actions say why.
-                if !matches!(
-                    op,
-                    SemanticOp::Completion
-                        | SemanticOp::CompletionResolve
-                        | SemanticOp::Hover
-                        | SemanticOp::SignatureHelp
-                        | SemanticOp::DocumentSymbols
-                        | SemanticOp::DocumentHighlight
-                        | SemanticOp::FoldingRanges
-                        | SemanticOp::InlayHints
-                        | SemanticOp::SemanticTokens
-                        | SemanticOp::SemanticTokensDelta
-                        | SemanticOp::CodeLens
-                        | SemanticOp::CodeLensResolve
-                ) || message != "cancelled"
-                {
+                if !background_query(op) || message != "cancelled" {
                     if matches!(
                         op,
                         SemanticOp::Hover

@@ -812,6 +812,33 @@ fn problems_cover_files_that_are_not_open_and_open_at_their_position() {
     assert_eq!(f.ide.caret_display(id), Some((2, 5)));
 }
 
+/// P4-010: a request the person makes while the server is still starting
+/// (first use, or again after an idle unload) is held and answered once
+/// the server is ready, instead of being refused.
+#[test]
+fn a_request_while_the_server_starts_is_answered_when_it_is_ready() {
+    let main_text = "fn helper() {}\nfn main() {\n    helper();\n}\n";
+    let mut f = fixture(
+        &["--semantic", "--delay", "initialize=500"],
+        &[("src/main.rs", main_text)],
+    );
+    let main = f.ide.open_file(&f.root.join("src/main.rs")).unwrap();
+    // The server answers `initialize` after 500 ms, so it is starting.
+    poll_until(&mut f.ide, "the server to start", |ide, _| {
+        matches!(
+            ide.language_status(main).semantic,
+            SemanticStatus::Service {
+                state: ServiceState::Starting,
+                ..
+            }
+        )
+    });
+    caret_after(&mut f.ide, main, "    help");
+    f.ide.find_references(main).unwrap();
+    poll_until(&mut f.ide, "references", |ide, _| ide.locations().is_some());
+    assert_eq!(f.ide.locations().unwrap().items.len(), 2);
+}
+
 #[test]
 fn servers_without_a_capability_are_not_asked() {
     let mut f = fixture(&[], &[("src/main.rs", MAIN)]);
