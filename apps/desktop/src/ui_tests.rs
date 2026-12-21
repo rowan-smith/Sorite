@@ -299,17 +299,26 @@ fn replace_in_files_is_reviewed_before_buffers_change() {
     );
     h.get_by_label("Replace All…").click();
     frames(&mut h, 2);
-    assert!(matches!(h.state().dialog, Some(Dialog::Review(_))));
+    // A textual change: previewed in the bottom dock (P4-013), labelled.
+    assert!(h.state().ide.refactoring().is_some());
+    assert!(h.state().shell_view_shown("refactoring"));
+    h.get_by_label_contains("matched by text, not by meaning");
     // Reject the change to util.rs, accept main.rs.
     h.get(
         egui_kittest::kittest::by()
-            .label(native("src/util.rs").as_str())
+            .label(format!("Include {}", native("src/util.rs")).as_str())
             .role(egui::accesskit::Role::CheckBox),
     )
     .click();
     frames(&mut h, 2);
-    h.get_by_label("Apply selected").click();
+    assert_eq!(h.state().ide.refactoring().unwrap().summary.files, 1);
+    // One file left: no further confirmation.
+    h.get_by_label("Apply Changes").click();
     frames(&mut h, 3);
+    assert!(
+        !matches!(h.state().dialog, Some(Dialog::ConfirmRefactoring { .. })),
+        "one file needs no confirmation"
+    );
     let app = h.state();
     let main = f.root.join("src/main.rs");
     let doc = app
@@ -1293,10 +1302,11 @@ fn semantic_features_through_the_real_ui() {
     });
     h.get_by_label_contains("unavailable: runs a server command");
     h.key_press(Key::Enter);
-    wait_until(&mut h, "the review", |app| {
-        matches!(app.dialog, Some(Dialog::Review(_)))
+    wait_until(&mut h, "the refactoring preview", |app| {
+        app.ide.refactoring().is_some()
     });
-    h.get_by_label("Apply selected").click();
+    frames(&mut h, 2);
+    h.get_by_label("Apply Changes").click();
     frames(&mut h, 2);
     assert!(active_text(h.state()).contains("let x = OK;"));
     assert!(
@@ -5237,4 +5247,122 @@ fn agent_sessions_are_chartered_shown_and_controlled_natively() {
     });
     frames(&mut h, 2);
     assert!(h.query_by_label("Agent session").is_none());
+}
+
+/// P4-013: a refactoring opens the Refactoring Preview in the bottom
+/// dock (not a dialog); its protected part is confirmed in the shared
+/// modal; it applies to the buffers only; Save Last Multi-File Change
+/// writes it as one journalled change; undo and redo work across files;
+/// Review Interrupted Changes opens with nothing interrupted.
+#[test]
+fn refactorings_are_previewed_confirmed_saved_and_redone() {
+    use ide_core::commands::ids;
+    use ide_core::transaction::{ChangeKind, ChangeTarget, EditProposal, FileChange, TextChange};
+    let f = fixture();
+    let vendored = f.root.join("node_modules/pkg/index.js");
+    fs::create_dir_all(vendored.parent().unwrap()).unwrap();
+    fs::write(&vendored, "old();\n").unwrap();
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    let file = |path: PathBuf, at: std::ops::Range<usize>| FileChange {
+        target: ChangeTarget::File {
+            path,
+            version: None,
+        },
+        edits: vec![TextChange::chars(at, "fresh").expecting("old")],
+    };
+    let proposal = EditProposal {
+        kind: ChangeKind::Semantic,
+        title: "Rename old to fresh".into(),
+        source: ide_core::transaction::ProposalSource::LanguageServer("test".into()),
+        explanation: "Rename proposed by test".into(),
+        evidence: Vec::new(),
+        resources: Vec::new(),
+        changes: vec![
+            file(f.root.join("src/main.rs"), 16..19),
+            file(f.root.join("src/util.rs"), 7..10),
+            file(vendored.clone(), 0..3),
+        ],
+    };
+    h.state_mut().review(proposal);
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none(), "a tool window, not a dialog");
+    assert!(h.state().shell_view_shown("refactoring"));
+    h.get_by_label("Semantic refactoring");
+    h.get_by_label_contains("3 file(s), 3 change(s). old to fresh");
+    h.get_by_label_contains("Needs your approval:");
+    // The diff of one file opens in the editor area.
+    h.get_all_by_label("Open Diff").next().unwrap().click();
+    frames(&mut h, 3);
+    assert!(
+        h.state()
+            .shell
+            .active_tab()
+            .and_then(|t| t.comparison())
+            .is_some(),
+        "a comparison tab"
+    );
+    // Apply: the protected file needs the shared confirmation.
+    h.get_by_label("Apply Changes").click();
+    frames(&mut h, 2);
+    assert!(matches!(
+        h.state().dialog,
+        Some(Dialog::ConfirmRefactoring { .. })
+    ));
+    h.get_by_label("Apply this refactoring?");
+    h.get_by_label("Apply Anyway").click();
+    frames(&mut h, 3);
+    assert!(h.state().ide.refactoring().is_none());
+    assert!(!h.state().shell_view_shown("refactoring"));
+    let main = f.root.join("src/main.rs");
+    assert_eq!(
+        fs::read_to_string(&main).unwrap(),
+        "fn main() {\n    old();\n}\n",
+        "applied to the buffers only"
+    );
+    // Undo and redo the whole change.
+    command(&mut h, ids::UNDO_TRANSACTION);
+    frames(&mut h, 2);
+    assert!(h.state().ide.undone_transactions().len() == 1);
+    command(&mut h, ids::REDO_TRANSACTION);
+    frames(&mut h, 2);
+    let text = |app: &SoriteApp, p: &Path| {
+        app.ide
+            .documents()
+            .find(|d| d.path == p)
+            .map(|d| d.text.text())
+    };
+    assert_eq!(
+        text(h.state(), &main).as_deref(),
+        Some("fn main() {\n    fresh();\n}\n")
+    );
+    // Save as one journalled change.
+    command(&mut h, ids::SAVE_TRANSACTION);
+    wait_until(&mut h, "the save", |app| {
+        app.ide
+            .transactions()
+            .last()
+            .is_some_and(|t| app.ide.transaction_save_report(t.id).is_some())
+    });
+    assert_eq!(
+        fs::read_to_string(&main).unwrap(),
+        "fn main() {\n    fresh();\n}\n"
+    );
+    assert_eq!(
+        fs::read_to_string(f.root.join("src/util.rs")).unwrap(),
+        "pub fn fresh() {}\n"
+    );
+    assert_eq!(fs::read_to_string(&vendored).unwrap(), "fresh();\n");
+    command(&mut h, ids::INTERRUPTED_CHANGES);
+    frames(&mut h, 2);
+    h.get_by_label("No change was interrupted.");
+    {
+        use egui_kittest::kittest::NodeT;
+        kit::assert_every_control_named(h.root().accesskit_node());
+    }
+    h.get_by_label("Later").click();
+    frames(&mut h, 2);
+    assert!(h.state().dialog.is_none());
 }

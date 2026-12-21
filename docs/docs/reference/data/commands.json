@@ -530,6 +530,14 @@
   },
   {
     "category": "Edit",
+    "id": "edit.cancelChangeSetSave",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Cancel Saving Multi-File Change",
+    "when": []
+  },
+  {
+    "category": "Edit",
     "id": "edit.copy",
     "shortcut": {},
     "source": "built-in",
@@ -586,6 +594,14 @@
   },
   {
     "category": "Edit",
+    "id": "edit.redoLastChangeSet",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Redo Last Multi-File Change",
+    "when": []
+  },
+  {
+    "category": "Edit",
     "id": "edit.replace",
     "shortcut": {
       "macos": "⌘H",
@@ -596,6 +612,22 @@
     "when": [
       "editor"
     ]
+  },
+  {
+    "category": "Edit",
+    "id": "edit.reviewInterruptedChanges",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Review Interrupted Changes…",
+    "when": []
+  },
+  {
+    "category": "Edit",
+    "id": "edit.saveLastChangeSet",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Save Last Multi-File Change",
+    "when": []
   },
   {
     "category": "Edit",

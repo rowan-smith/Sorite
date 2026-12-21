@@ -9,7 +9,8 @@
 # run_configs: the person's run configuration edits (shared run.toml,
 # private files). breakpoints: the person's breakpoints
 # (<config>/breakpoints.toml). search: the user's replace. transaction: the commit function's text
-# step. trust: the trust store. vcs_merge: the user's merge choices.
+# step and redo. transaction_save: the person's save of a multi-file change
+# (P4-013), journalled, only to files of that change. trust: the trust store. vcs_merge: the user's merge choices.
 # workspace: workspace definition files. artifacts: a private temporary
 # copy of an inspected artifact for an external tool (022); never the
 # workspace file. coverage: a coverage run's helper files (027; plain file
@@ -74,6 +75,7 @@ settings_transfer.rs disk
 # or extension operation.
 startup.rs disk
 transaction.rs text
+transaction_save.rs disk
 trust.rs disk
 vcs_merge.rs text
 workspace.rs disk

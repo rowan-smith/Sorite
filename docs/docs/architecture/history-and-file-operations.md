@@ -77,13 +77,44 @@ Servers are told the IDE supports `create`, `rename` and `delete` resource opera
 3. A journal entry is written to the recovery store, then the operations start as one resource transaction (created, then moved and copied, then deleted, unless two touch the same path). If they cannot start, the text edits are undone.
 4. If an operation fails, the rest do not run. What was done is rolled back, newest first, where it is unchanged, and the text edits are undone. Each operation is reported as applied, not applied, rolled back or not rolled back.
 
-A change interrupted by a crash is listed at the next start. The person chooses to roll it back or keep it.
+A change interrupted by a crash is listed at the next start (*Edit > Review Interrupted Changes…*). The person chooses to roll it back or keep it.
 
 An overwriting rename is refused. Proposals with file operations can only be applied after a review. Proposals from agents and extensions are submitted as data and approved by the person; see [shared contracts](./platform/shared-contracts.md#as-built-pf-008).
+
+## Refactoring transactions
+
+Refactorings (P4-013, [ADR 0105](../adr/0105-workspace-refactoring-transactions.md)) are proposals with a kind: *semantic* (a language server's rename or code action) or *textual* (replace in files). They use the engine above, with four additions.
+
+**Preview and approval.** A refactoring opens the *Refactoring Preview* in the bottom dock: the files and changes, each included or left out, the symbols renamed, the file operations, and an *Open Diff* per file that compares it with the proposed text in the editor area. Edits into ignored, excluded (such as `node_modules`) or generated files, and deletions, need an explicit *Apply Anyway* in the shared confirmation; the core refuses the commit without it. A textual change across several files is confirmed the same way.
+
+**Project selection.** While a project has an explicitly selected configuration, target or interpreter that its language server does not apply, Rename and code actions in it are refused, and a semantic proposal made before the selection is refused at preview and commit.
+
+**Undo and redo.** *Edit > Undo Last Multi-File Change* and *Redo Last Multi-File Change* work across every file of the change, as long as none was edited since.
+
+**Saving as one change.** *Edit > Save Last Multi-File Change* writes the change on a worker:
+
+```mermaid
+flowchart LR
+  P[Prepare: check each file, copy old and new into the journal] --> J[Journal flushed]
+  J --> W[Replace each file atomically if unchanged]
+  W -->|all written| D[Remove journal]
+  W -->|failure or cancel| R[Put back written files, newest first, if unchanged]
+  R --> D
+  W -.->|crash| I[Next start: roll back, complete or keep]
+```
+
+Nothing is written when a file changed on disk or cannot be read. *Cancel Saving Multi-File Change* stops before the next file and puts back what was written. After a crash, *Review Interrupted Changes…* offers **Roll Back** (every file holding the new content gets the old one), **Complete** (every file still holding the old content gets the new one) and **Keep as Is**. A file that is neither version is left and reported. Buffers are never changed by a save, a rollback or a recovery, so unsaved work is never lost.
+
+:::info
+True atomicity across files is impossible on common file systems. The guarantee is that after any failure the workspace is fully changed or brought back by one action.
+:::
+
+Bounds: 4 saves at once, 256 MiB copied per save (larger changes are refused: save file by file), 32 changes kept for undo and 32 for redo.
 
 ## Limits
 
 - History captures whole-file copies at the moments above, not every keystroke.
 - A deleted file's copy is taken just before the delete, from the buffer if open; a file deleted outside the IDE keeps only earlier copies.
+- A multi-file save is journalled but not atomic: see refactoring transactions above.
 - File operations are not atomic across steps. Explorer operations report the completed part and let you undo it. A proposal's operations roll back on failure where safe. A deletion is never undone from disk; local history keeps a copy when it is on.
 - Both frontends take copies through the shared core. The native workbench (the default desktop IDE since 2026-12-17) has its own Local History view (NF-012) and the Explorer commands; see [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md).

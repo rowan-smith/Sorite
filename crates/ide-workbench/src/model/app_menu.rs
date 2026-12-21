@@ -71,6 +71,8 @@ pub fn structure() -> Vec<Node> {
                 C(ids::UNDO),
                 C(ids::REDO),
                 C(ids::UNDO_TRANSACTION),
+                C(ids::REDO_TRANSACTION),
+                C(ids::SAVE_TRANSACTION),
                 S,
                 C(ids::FIND),
                 C(ids::REPLACE),

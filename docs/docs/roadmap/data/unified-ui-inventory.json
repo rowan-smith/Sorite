@@ -393,6 +393,34 @@
    "package": "NF-013",
    "note": ""
   },
+  "edit.cancelChangeSetSave": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Application menu (toolbar)",
+   "package": "P4-013",
+   "note": "Stops a running journalled save; files already written are put back"
+  },
+  "edit.redoLastChangeSet": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Application menu (toolbar)",
+   "package": "P4-013",
+   "note": ""
+  },
+  "edit.reviewInterruptedChanges": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Application menu (toolbar)",
+   "package": "P4-013",
+   "note": "Shared modal: roll back, complete (saves) or keep each interrupted change"
+  },
+  "edit.saveLastChangeSet": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Application menu (toolbar)",
+   "package": "P4-013",
+   "note": "Journalled: written whole or put back; recoverable after a crash"
+  },
   "edit.undoLastChangeSet": {
    "native": "working",
    "native_entry": "palette, application menu",

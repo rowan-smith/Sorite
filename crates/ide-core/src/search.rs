@@ -817,6 +817,7 @@ impl Ide {
     ) -> Result<(), String> {
         let doc = self.document(id).ok_or("the document is closed")?;
         let proposal = EditProposal {
+            kind: Default::default(),
             title: title.to_owned(),
             source: ProposalSource::User,
             explanation: String::new(),
@@ -893,6 +894,7 @@ impl Ide {
             }
         }
         Ok(EditProposal {
+            kind: crate::transaction::ChangeKind::Textual,
             title: format!("Replace \"{}\" with \"{replacement}\"", query.pattern),
             source: ProposalSource::User,
             explanation: format!(

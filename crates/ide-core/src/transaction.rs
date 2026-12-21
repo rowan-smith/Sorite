@@ -16,8 +16,9 @@
 //!    only if none of them changed since; otherwise it refuses and changes
 //!    nothing.
 //!
-//! Disk changes are per file (see [`Ide::save_transaction`]); there is no
-//! promise of atomicity across files.
+//! Writing to disk is [`Ide::save_transaction`] (`transaction_save.rs`):
+//! journalled, one atomic replace per file, rolled back on failure, and
+//! completed or reverted after a crash; never atomic across files.
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -28,7 +29,7 @@ use ide_languages::lsp::lsp_types;
 use ide_languages::lsp::uri_to_path;
 
 use super::Ide;
-use crate::documents::{DocumentId, Fingerprint, SaveError, read_document};
+use crate::documents::{DocumentId, Fingerprint, read_document};
 
 /// Journal entries kept for multi-file undo.
 const MAX_JOURNAL: usize = 32;
@@ -66,6 +67,43 @@ pub struct EditProposal {
     /// the text edits as one resource transaction. Text edits name files
     /// by where they are before these operations.
     pub resources: Vec<crate::resources::ResourceOp>,
+    /// What kind of change this is: refactorings (semantic and textual)
+    /// get the refactoring checks of P4-013.
+    pub kind: ChangeKind,
+}
+
+/// The operation type of a proposal (P4-013).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ChangeKind {
+    /// Any other change (formatting, a completion, an AI edit, restoring
+    /// local history): the ordinary checks.
+    #[default]
+    General,
+    /// A refactoring computed from the code's meaning by a language
+    /// server (rename, code actions). Refused while the project's
+    /// explicitly selected configuration, target or interpreter is not
+    /// applied by its server.
+    Semantic,
+    /// A change found by matching text, not meaning (replace all, a
+    /// textual fallback). Always labelled as textual and confirmed
+    /// separately; never presented as semantic.
+    Textual,
+}
+
+impl ChangeKind {
+    /// Whether the refactoring checks apply.
+    pub fn is_refactoring(self) -> bool {
+        self != ChangeKind::General
+    }
+
+    /// The label a preview shows.
+    pub fn label(self) -> &'static str {
+        match self {
+            ChangeKind::General => "Change",
+            ChangeKind::Semantic => "Semantic refactoring",
+            ChangeKind::Textual => "Textual change (matched by text, not by meaning)",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -176,6 +214,13 @@ pub enum Conflict {
     Unreadable { target: String, message: String },
     #[error("{0}")]
     TooLarge(String),
+    /// A semantic refactoring for a project whose selected configuration,
+    /// target or interpreter its language server does not apply.
+    #[error("{0}; a semantic change computed without it is refused")]
+    Context(String),
+    /// A refactoring step the person has not explicitly approved.
+    #[error("{0} (needs your explicit approval)")]
+    NeedsApproval(String),
 }
 
 /// Which edits of a proposal the user accepted: `(change, edit)` indices.
@@ -191,6 +236,51 @@ pub struct TransactionRecord {
     /// Documents the transaction opened or created (closed again on undo
     /// if they have no other changes).
     pub opened: Vec<DocumentId>,
+    /// What redo needs for each opened document that undo closes: where it
+    /// was, the version read, and the edits applied. Empty (and opened
+    /// documents stay open on undo) past [`MAX_REDO_BYTES`].
+    reopen: Vec<(DocumentId, Reopen)>,
+    /// Each document's revision right before the change: an older
+    /// transaction expecting it becomes undoable again once this one is
+    /// undone.
+    before: Vec<(DocumentId, Revision)>,
+}
+
+/// Inserted text kept per transaction to redo documents undo closed.
+const MAX_REDO_BYTES: usize = 4 * 1024 * 1024;
+
+/// An opened document of a transaction, as redo reopens it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Reopen {
+    path: PathBuf,
+    /// The disk version the edits apply to (`None`: a new file).
+    fingerprint: Option<Fingerprint>,
+    /// Char ranges, ascending, non-overlapping.
+    edits: Vec<(Range<usize>, String)>,
+}
+
+/// A transaction undone, that redo can apply again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UndoneRecord {
+    pub id: TransactionId,
+    pub title: String,
+    /// Documents still open, at their revision right after the undo.
+    pub documents: Vec<(DocumentId, Revision)>,
+    /// Documents undo closed, reopened by redo.
+    reopen: Vec<Reopen>,
+    /// Each document's revision right before the undo: a newer undone
+    /// transaction expecting it becomes redoable again once this one is
+    /// redone.
+    after: Vec<(DocumentId, Revision)>,
+}
+
+/// Replace every expectation of `from` for `doc` by `to`.
+fn remap(entries: &mut [(DocumentId, Revision)], doc: DocumentId, from: Revision, to: Revision) {
+    for (d, r) in entries {
+        if *d == doc && *r == from {
+            *r = to;
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -199,7 +289,13 @@ pub struct TransactionId(pub u64);
 #[derive(Debug, Default)]
 pub(crate) struct Journal {
     records: Vec<TransactionRecord>,
+    /// Undone transactions, newest last; cleared by a new transaction.
+    undone: Vec<UndoneRecord>,
     next: u64,
+    /// Journalled saves of transactions (`transaction_save.rs`).
+    pub(crate) saves: crate::transaction_save::Saves,
+    /// The refactoring being previewed (`refactoring.rs`).
+    pub(crate) preview: Option<Box<crate::refactoring::RefactoringSession>>,
 }
 
 /// A target after preflight.
@@ -266,14 +362,6 @@ pub struct EditPreview {
     /// The whole lines touched, before and after.
     pub before: String,
     pub after: String,
-}
-
-/// Result of saving every document of a transaction.
-#[derive(Debug, Default)]
-pub struct SaveReport {
-    pub saved: Vec<DocumentId>,
-    /// Documents that could not be saved; their buffers keep the changes.
-    pub failed: Vec<(DocumentId, SaveError)>,
 }
 
 impl Ide {
@@ -407,8 +495,18 @@ impl Ide {
         // From here on nothing can fail: every check is done.
         let mut documents = Vec::new();
         let mut opened = Vec::new();
+        let mut reopen = Vec::new();
+        let mut reopen_bytes = 0usize;
+        let mut before_revisions = Vec::new();
         let label = format!("Before: {}", proposal.title);
         for change in plan {
+            let loaded = match &change.resolved {
+                Resolved::Open(_) => None,
+                Resolved::Load {
+                    path, fingerprint, ..
+                } => Some((path.clone(), Some(*fingerprint))),
+                Resolved::New(path) => Some((path.clone(), None)),
+            };
             let id = match change.resolved {
                 Resolved::Open(id) => {
                     if !change.edits.is_empty() {
@@ -432,6 +530,17 @@ impl Ide {
                     id
                 }
             };
+            if let Some((path, fingerprint)) = loaded {
+                reopen_bytes += change.edits.iter().map(|(_, t)| t.len()).sum::<usize>();
+                reopen.push((
+                    id,
+                    Reopen {
+                        path,
+                        fingerprint,
+                        edits: change.edits.clone(),
+                    },
+                ));
+            }
             if change.edits.is_empty() {
                 continue;
             }
@@ -460,15 +569,22 @@ impl Ide {
             doc.selection = after.clamped(doc.text.len_chars());
             doc.preferred_column = None;
             documents.push((id, doc.revision()));
+            before_revisions.push((id, revision));
             self.after_changes(id, &applied);
+        }
+        if reopen_bytes > MAX_REDO_BYTES {
+            reopen.clear();
         }
         self.journal.next += 1;
         let id = TransactionId(self.journal.next);
+        self.journal.undone.clear();
         self.journal.records.push(TransactionRecord {
             id,
             title: proposal.title.clone(),
             documents,
             opened,
+            reopen,
+            before: before_revisions,
         });
         if self.journal.records.len() > MAX_JOURNAL {
             self.journal.records.remove(0);
@@ -503,35 +619,256 @@ impl Ide {
             return Err(conflicts);
         }
         let record = self.journal.records.remove(index);
-        for (doc, _) in &record.documents {
+        let mut after = Vec::new();
+        for (doc, revision) in &record.documents {
             self.undo(*doc);
-        }
-        for doc in record.opened {
-            if self.documents.get(&doc).is_some_and(|d| !d.is_dirty()) {
-                let _ = self.close_document(doc, false);
+            after.push((*doc, *revision));
+            let Some(now) = self.documents.get(doc).map(|d| d.revision()) else {
+                continue;
+            };
+            if let Some((_, before)) = record.before.iter().find(|(d, _)| d == doc) {
+                for older in &mut self.journal.records {
+                    remap(&mut older.documents, *doc, *before, now);
+                }
             }
+        }
+        let mut reopen = Vec::new();
+        for doc in &record.opened {
+            let Some((_, entry)) = record.reopen.iter().find(|(d, _)| d == doc) else {
+                // Too large to redo from a copy: stays open for redo.
+                continue;
+            };
+            let needed = self
+                .journal
+                .undone
+                .iter()
+                .any(|u| u.documents.iter().any(|(d, _)| d == doc));
+            if needed {
+                // A newer undone transaction redoes in this document.
+                continue;
+            }
+            let clean = self.documents.get(doc).is_some_and(|d| {
+                !d.is_dirty() || (entry.fingerprint.is_none() && d.text.len_chars() == 0)
+            });
+            if clean && self.close_document(*doc, false).is_ok() {
+                reopen.push(entry.clone());
+            }
+        }
+        let documents = record
+            .documents
+            .iter()
+            .filter_map(|(doc, _)| Some((*doc, self.documents.get(doc)?.revision())))
+            .collect();
+        self.journal.undone.push(UndoneRecord {
+            id: record.id,
+            title: record.title,
+            documents,
+            reopen,
+            after,
+        });
+        if self.journal.undone.len() > MAX_JOURNAL {
+            self.journal.undone.remove(0);
         }
         Ok(())
     }
 
-    /// Save every document a transaction touched, one file at a time. A
-    /// failure leaves that buffer unsaved and is reported; files already
-    /// written stay written (there is no cross-file atomicity).
-    pub fn save_transaction(&mut self, id: TransactionId) -> SaveReport {
-        let mut report = SaveReport::default();
-        let Some(record) = self.journal.records.iter().find(|r| r.id == id).cloned() else {
-            return report;
+    /// Undone transactions that can be redone, newest last.
+    pub fn undone_transactions(&self) -> &[UndoneRecord] {
+        &self.journal.undone
+    }
+
+    /// Apply an undone transaction again in every document it touched:
+    /// redo in documents still open, and documents undo closed are opened
+    /// again from disk and edited as before. Refuses, and changes nothing,
+    /// if any document was edited since the undo or a closed file changed
+    /// on disk (or was opened again).
+    pub fn redo_transaction(&mut self, id: TransactionId) -> Result<(), Vec<Conflict>> {
+        let Some(index) = self.journal.undone.iter().position(|r| r.id == id) else {
+            return Err(vec![Conflict::Stale(format!(
+                "undone transaction {}",
+                id.0
+            ))]);
         };
-        for (doc, _) in record.documents {
-            if !self.documents.contains_key(&doc) {
+        let record = &self.journal.undone[index];
+        let mut conflicts: Vec<Conflict> = record
+            .documents
+            .iter()
+            .filter_map(|(doc, revision)| match self.documents.get(doc) {
+                None => Some(Conflict::Closed(format!("document {}", doc.0))),
+                Some(d) if d.revision() != *revision || !d.text.can_redo() => {
+                    Some(Conflict::Stale(d.file_name()))
+                }
+                Some(_) => None,
+            })
+            .collect();
+        let mut loaded = Vec::new();
+        for entry in &record.reopen {
+            let label = entry.path.display().to_string();
+            if self.documents.values().any(|d| d.path == entry.path) {
+                conflicts.push(Conflict::Duplicate(label));
                 continue;
             }
-            match self.save(doc) {
-                Ok(()) => report.saved.push(doc),
-                Err(err) => report.failed.push((doc, err)),
+            match entry.fingerprint {
+                None => {
+                    if std::fs::symlink_metadata(&entry.path).is_ok() {
+                        conflicts.push(Conflict::Exists(label));
+                    } else {
+                        loaded.push(None);
+                    }
+                }
+                Some(expected) => match read_document(&entry.path, self.max_document_bytes) {
+                    Ok((text, fingerprint)) if fingerprint.same_content(&expected) => {
+                        loaded.push(Some((text, fingerprint)));
+                    }
+                    Ok(_) => conflicts.push(Conflict::Stale(label)),
+                    Err(err) => conflicts.push(Conflict::Unreadable {
+                        target: label,
+                        message: err.to_string(),
+                    }),
+                },
             }
         }
-        report
+        if !conflicts.is_empty() {
+            return Err(conflicts);
+        }
+        let record = self.journal.undone.remove(index);
+        let mut documents = Vec::new();
+        let mut before = Vec::new();
+        for (doc, revision) in &record.documents {
+            self.redo(*doc);
+            before.push((*doc, *revision));
+            let Some(now) = self.documents.get(doc).map(|d| d.revision()) else {
+                continue;
+            };
+            documents.push((*doc, now));
+            if let Some((_, after)) = record.after.iter().find(|(d, _)| d == doc) {
+                for newer in &mut self.journal.undone {
+                    remap(&mut newer.documents, *doc, *after, now);
+                }
+            }
+        }
+        let mut opened = Vec::new();
+        let mut reopen = Vec::new();
+        for (entry, load) in record.reopen.into_iter().zip(loaded) {
+            let doc = match load {
+                Some((text, fingerprint)) => {
+                    self.insert_document(entry.path.clone(), text, Some(fingerprint))
+                }
+                None => self.insert_new_file(entry.path.clone()),
+            };
+            opened.push(doc);
+            if !entry.edits.is_empty() {
+                let d = self.documents.get_mut(&doc).expect("inserted above");
+                let before_sel = d.selection;
+                let after_sel = map_selection(before_sel, &entry.edits);
+                let edits: Vec<Edit> = entry
+                    .edits
+                    .iter()
+                    .rev()
+                    .map(|(range, text)| Edit::replace(range.clone(), text.clone()))
+                    .collect();
+                d.text.break_undo_group();
+                let revision = d.revision();
+                if let Ok(applied) =
+                    d.text
+                        .apply(edits, before_sel, after_sel, EditGroupHint::Standalone)
+                {
+                    d.text.break_undo_group();
+                    d.selection = after_sel.clamped(d.text.len_chars());
+                    documents.push((doc, d.revision()));
+                    before.push((doc, revision));
+                    self.after_changes(doc, &applied);
+                }
+            }
+            reopen.push((doc, entry));
+        }
+        self.journal.records.push(TransactionRecord {
+            id: record.id,
+            title: record.title,
+            documents,
+            opened,
+            reopen,
+            before,
+        });
+        if self.journal.records.len() > MAX_JOURNAL {
+            self.journal.records.remove(0);
+        }
+        Ok(())
+    }
+
+    /// The whole text change `change` of a proposal would give its file
+    /// with the accepted edits, and the file's path, for a preview diff.
+    pub fn proposed_text(
+        &self,
+        proposal: &EditProposal,
+        accepted: Accepted<'_>,
+        change: usize,
+    ) -> Result<(PathBuf, String), Vec<Conflict>> {
+        let plan = self.plan(proposal, accepted)?;
+        let planned = plan
+            .iter()
+            .find(|p| p.change == change)
+            .ok_or_else(|| vec![Conflict::Stale(format!("change {change}"))])?;
+        let (path, text) = match &planned.resolved {
+            Resolved::Open(id) => {
+                let doc = self
+                    .documents
+                    .get(id)
+                    .ok_or_else(|| vec![Conflict::Closed(format!("document {}", id.0))])?;
+                (doc.path.clone(), doc.text.text())
+            }
+            Resolved::Load { path, text, .. } => (path.clone(), text.text()),
+            Resolved::New(path) => (path.clone(), String::new()),
+        };
+        // One pass: the edits are sorted and do not overlap.
+        let mut out = String::with_capacity(text.len());
+        let mut edits = planned.edits.iter().peekable();
+        let mut skip_to = 0usize;
+        for (index, ch) in text.chars().enumerate() {
+            while let Some((range, new)) = edits.peek() {
+                if range.start != index {
+                    break;
+                }
+                out.push_str(new);
+                skip_to = skip_to.max(range.end);
+                edits.next();
+            }
+            if index >= skip_to {
+                out.push(ch);
+            }
+        }
+        for (_, new) in edits {
+            out.push_str(new);
+        }
+        let text = out;
+        Ok((path, text))
+    }
+
+    /// The text each accepted edit replaces and its replacement, in
+    /// order (empty when the proposal does not plan).
+    pub(crate) fn replaced_texts(
+        &self,
+        proposal: &EditProposal,
+        accepted: Accepted<'_>,
+    ) -> Vec<(String, String)> {
+        let Ok(plan) = self.plan(proposal, accepted) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for change in &plan {
+            let text = match &change.resolved {
+                Resolved::Open(id) => match self.documents.get(id) {
+                    Some(doc) => &doc.text,
+                    None => continue,
+                },
+                Resolved::Load { text, .. } => text,
+                Resolved::New(_) => continue,
+            };
+            for (range, new) in &change.edits {
+                out.push((text.slice_to_string(range.clone()), new.clone()));
+            }
+        }
+        out
     }
 
     /// The files and lines a proposal changes, before and after, for
@@ -592,6 +929,10 @@ impl Ide {
                 text / 1024,
                 MAX_PROPOSAL_TEXT_BYTES / (1024 * 1024)
             ))]);
+        }
+        let context = self.context_conflicts(proposal);
+        if !context.is_empty() {
+            return Err(context);
         }
         let mut loaded = 0usize;
         let mut conflicts = Vec::new();
@@ -952,6 +1293,7 @@ impl Ide {
             }
         }
         Ok(EditProposal {
+            kind: ChangeKind::Semantic,
             title: title.to_owned(),
             source: ProposalSource::LanguageServer(server.to_owned()),
             explanation: String::new(),

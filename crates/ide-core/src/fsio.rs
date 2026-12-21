@@ -1071,7 +1071,7 @@ pub(crate) fn status_changed(_meta: &Metadata) -> Option<(i64, i64)> {
     None
 }
 
-fn content_hash(bytes: &[u8]) -> u64 {
+pub(crate) fn content_hash(bytes: &[u8]) -> u64 {
     // SipHash with fixed keys: stable within a process, not cryptographic.
     #[allow(deprecated)]
     let mut hasher = std::hash::SipHasher::new();

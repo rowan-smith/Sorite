@@ -44,6 +44,7 @@ fn ide(f: &Fixture) -> Ide {
 
 fn proposal(changes: Vec<FileChange>) -> EditProposal {
     EditProposal {
+        kind: Default::default(),
         title: "Rename old to new".into(),
         source: ProposalSource::User,
         explanation: "test".into(),
@@ -432,7 +433,7 @@ fn transaction_undo_refuses_after_later_edits() {
 }
 
 #[test]
-fn saving_a_transaction_reports_each_file_and_never_clobbers_new_files() {
+fn saving_a_transaction_is_all_or_nothing_and_never_clobbers_new_files() {
     let f = fixture();
     let mut ide = ide(&f);
     let new_path = f.root.join("src/new.rs");
@@ -454,9 +455,15 @@ fn saving_a_transaction_reports_each_file_and_never_clobbers_new_files() {
     let tx = ide.apply_proposal(&p, &all).unwrap();
     // Someone else creates the new file first.
     fs::write(&new_path, "theirs\n").unwrap();
-    let report = ide.save_transaction(tx);
-    assert_eq!(report.saved.len(), 1);
-    assert_eq!(report.failed.len(), 1);
+    ide.save_transaction(tx).unwrap();
+    let report = wait_saved(&mut ide, tx);
+    assert!(
+        matches!(
+            report.outcome,
+            ide_core::transaction_save::SaveOutcome::Refused(_)
+        ),
+        "{report:?}"
+    );
     assert_eq!(
         fs::read_to_string(&new_path).unwrap(),
         "theirs\n",
@@ -464,10 +471,40 @@ fn saving_a_transaction_reports_each_file_and_never_clobbers_new_files() {
     );
     assert_eq!(
         fs::read_to_string(f.root.join("src/b.rs")).unwrap(),
+        "fn b() { old(); }\n",
+        "nothing is written when one file cannot be"
+    );
+    for path in [&new_path, &f.root.join("src/b.rs")] {
+        let doc = ide.documents().find(|d| &d.path == path).unwrap();
+        assert!(doc.is_dirty(), "the unsaved buffer keeps the change");
+    }
+    // With the conflict gone, the same transaction saves whole.
+    fs::remove_file(&new_path).unwrap();
+    ide.save_transaction(tx).unwrap();
+    let report = wait_saved(&mut ide, tx);
+    assert_eq!(
+        report.outcome,
+        ide_core::transaction_save::SaveOutcome::Saved
+    );
+    assert_eq!(fs::read_to_string(&new_path).unwrap(), "new\n");
+    assert_eq!(
+        fs::read_to_string(f.root.join("src/b.rs")).unwrap(),
         "FN b() { old(); }\n"
     );
-    let new_doc = ide.documents().find(|d| d.path == new_path).unwrap();
-    assert!(new_doc.is_dirty(), "the unsaved buffer keeps the change");
+    assert!(ide.documents().all(|d| !d.is_dirty()));
+}
+
+fn wait_saved(
+    ide: &mut ide_core::Ide,
+    tx: ide_core::transaction::TransactionId,
+) -> ide_core::transaction_save::SaveReport {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while ide.transaction_saving(tx) {
+        ide.poll(std::time::Instant::now());
+        ide.wait_for_background(std::time::Duration::from_millis(10));
+        assert!(std::time::Instant::now() < deadline, "save timed out");
+    }
+    ide.transaction_save_report(tx).cloned().unwrap()
 }
 
 #[test]

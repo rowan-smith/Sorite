@@ -1441,6 +1441,7 @@ impl AiSession {
             .map(|r| r.route.to_string())
             .unwrap_or_default();
         let proposal = EditProposal {
+            kind: Default::default(),
             title: "Accept inline suggestion".into(),
             source: ProposalSource::Ai(model),
             explanation: String::new(),

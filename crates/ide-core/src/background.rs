@@ -112,6 +112,9 @@ pub(crate) enum Job {
     History(crate::session::history::HistoryJob),
     /// Run a resource transaction (or undo one), step by step.
     Resources(crate::session::resources::ResourceJob),
+    /// Write a transaction's documents as one journalled change, or
+    /// resolve an interrupted one.
+    SaveSet(crate::session::transaction_save::SaveSetJob),
     /// Copy what local history covers, then delete.
     DeleteWithHistory(
         crate::session::fileops::FileOp,
@@ -187,6 +190,7 @@ pub(crate) enum Outcome {
     AgentScanned(Result<ide_ai::tools::ToolOutput, ide_ai::tools::ToolError>),
     History(crate::session::history::HistoryOutcome),
     Resources(crate::session::resources::ResourceOutcome),
+    SaveSet(crate::session::transaction_save::SaveSetOutcome),
     /// Cancelled before it started.
     Skipped,
 }
@@ -509,6 +513,7 @@ fn run(job: Job) -> Outcome {
         Job::Recovery(job) => Outcome::FileOpDone(job.run()),
         Job::History(job) => Outcome::History(job.run()),
         Job::Resources(job) => Outcome::Resources(job.run()),
+        Job::SaveSet(job) => Outcome::SaveSet(job.run()),
         Job::DeleteWithHistory(op, capture) => {
             if let crate::session::fileops::FileOp::Delete(target) = &op {
                 capture.run(target);

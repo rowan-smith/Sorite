@@ -100,10 +100,12 @@
     "refactoring-inspections": {
       "status": "implemented",
       "summary": "Server code actions filtered by scope (extract, move, organise imports, fix all); inspection levels, profiles and suppressions.",
-      "detail": "Checked with the fake server; depth depends on the language server.",
+      "detail": "Checked with the fake server; depth depends on the language server. Every server refactoring opens the shared Refactoring Preview, applies as one undoable and redoable change, saves as one journalled change, and is refused while the project has a selected configuration its server does not apply (P4-013).",
       "evidence": [
         "test:crates/ide-core/tests/semantics.rs::refactorings_and_imports_are_the_servers_code_actions_filtered_by_scope",
-        "test:crates/ide-core/tests/semantics.rs::inspection_levels_profiles_and_suppressions_follow_the_settings"
+        "test:crates/ide-core/tests/semantics.rs::inspection_levels_profiles_and_suppressions_follow_the_settings",
+        "test:crates/ide-core/tests/refactoring.rs::a_crash_between_file_writes_is_recovered_by_one_action",
+        "test:crates/ide-core/tests/semantics.rs::semantic_refactorings_refuse_an_unapplied_selection"
       ]
     },
     "debugging-testing": {

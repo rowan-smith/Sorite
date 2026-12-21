@@ -93,9 +93,11 @@
     "refactoring-inspections": {
       "status": "partial",
       "summary": "Server rename and code actions through the shared scopes; tsc and ESLint output become problems.",
-      "detail": "Rename is not exercised by the real tests yet.",
+      "detail": "Rename is not exercised by the real tests yet. Every server refactoring opens the shared Refactoring Preview, applies as one undoable and redoable change, saves as one journalled change, and is refused while the project has a selected configuration its server does not apply (P4-013).",
       "evidence": [
-        "test:extensions/languages/javascript/src/tasks/tests.rs::tsc_and_eslint_problems"
+        "test:extensions/languages/javascript/src/tasks/tests.rs::tsc_and_eslint_problems",
+        "test:crates/ide-core/tests/refactoring.rs::a_crash_between_file_writes_is_recovered_by_one_action",
+        "test:crates/ide-core/tests/semantics.rs::semantic_refactorings_refuse_an_unapplied_selection"
       ]
     },
     "debugging-testing": {

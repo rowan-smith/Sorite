@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 330 working, 0 partial, 0 missing.
+Totals: 334 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -65,12 +65,16 @@ Totals: 330 working, 0 partial, 0 missing.
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
+| Cancel Saving Multi-File Change | `edit.cancelChangeSetSave` | palette | palette, main menu | working | Application menu (toolbar) | P4-013 |
 | Copy | `edit.copy` | palette, editor context menu, key | palette, main menu, editor menu | working | Editor: keys and context menu | NF-014 |
 | Cut | `edit.cut` | palette, editor context menu, key | palette, main menu, editor menu | working | Editor: keys and context menu | NF-014 |
 | Find | `edit.find` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
 | Paste | `edit.paste` | palette, editor context menu, key | palette, main menu, editor menu | working | Editor: keys and context menu | NF-014 |
 | Redo | `edit.redo` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
+| Redo Last Multi-File Change | `edit.redoLastChangeSet` | palette, application menu | palette, main menu | working | Application menu (toolbar) | P4-013 |
 | Replace | `edit.replace` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
+| Review Interrupted Changes… | `edit.reviewInterruptedChanges` | palette | palette, main menu | working | Application menu (toolbar) | P4-013 |
+| Save Last Multi-File Change | `edit.saveLastChangeSet` | palette, application menu | palette, main menu | working | Application menu (toolbar) | P4-013 |
 | Select All | `edit.selectAll` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
 | Undo | `edit.undo` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
 | Undo Last Multi-File Change | `edit.undoLastChangeSet` | palette, application menu | palette, main menu | working | Application menu (toolbar) | UI-005 |

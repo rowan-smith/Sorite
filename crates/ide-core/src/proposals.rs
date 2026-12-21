@@ -283,7 +283,7 @@ pub(crate) struct JournalWriter {
     map: Option<Vec<usize>>,
 }
 
-fn write_flushed(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_flushed(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
     {
         let mut file = fs::OpenOptions::new()
@@ -357,6 +357,17 @@ pub struct InterruptedChange {
     /// Each operation and its state when the session ended.
     pub ops: Vec<(String, OpOutcome)>,
     pub created: SystemTime,
+    pub kind: InterruptedKind,
+}
+
+/// What an interrupted change was doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InterruptedKind {
+    /// A proposal's file operations (create, move, copy, delete).
+    Operations,
+    /// A journalled save of a multi-file change (P4-013): its operations
+    /// are the files written.
+    Save,
 }
 
 /// What the person decides for an interrupted change.
@@ -366,6 +377,9 @@ pub enum InterruptedChoice {
     RollBack,
     /// Keep the file system as it is and forget the entry.
     Keep,
+    /// An interrupted save only: write the new content to every file that
+    /// still holds the old one.
+    Complete,
 }
 
 // ---- ordering ---------------------------------------------------------------
@@ -432,6 +446,10 @@ impl Ide {
     /// engine (and, after a review, that nothing moved since it was
     /// shown), the text edits as one transaction, then the file operations
     /// as one journalled resource transaction that rolls back on failure.
+    ///
+    /// A refactoring ([`crate::transaction::ChangeKind::is_refactoring`])
+    /// committed here carries no approvals: one that needs any is refused
+    /// (see [`Ide::commit_refactoring`]).
     pub fn commit_proposal(
         &mut self,
         approver: &CallContext,
@@ -439,9 +457,26 @@ impl Ide {
         accepted: Accepted<'_>,
         review: Review<'_>,
     ) -> Result<(TransactionId, Option<ResourceTxnId>), Vec<Conflict>> {
+        self.commit_proposal_approved(approver, proposal, accepted, review, &[])
+    }
+
+    /// [`Ide::commit_proposal`] with the person's explicit approvals of a
+    /// refactoring's protected or destructive parts.
+    pub(crate) fn commit_proposal_approved(
+        &mut self,
+        approver: &CallContext,
+        proposal: &EditProposal,
+        accepted: Accepted<'_>,
+        review: Review<'_>,
+        approvals: &[crate::refactoring::Approval],
+    ) -> Result<(TransactionId, Option<ResourceTxnId>), Vec<Conflict>> {
         let request = Request::new(AccessClass::Proposal);
         if let Err(err) = self.check(approver, request) {
             return Err(vec![Conflict::Stale(crate::access::reason(&err))]);
+        }
+        let refused = self.refactoring_conflicts(proposal, accepted, approvals);
+        if !refused.is_empty() {
+            return Err(refused);
         }
         let ops = commit_order(&proposal.resources);
         let (files, resources) = match review {
@@ -497,7 +532,7 @@ impl Ide {
     }
 
     /// The journal directory, inside the recovery store.
-    fn journal_dir(&self) -> PathBuf {
+    pub(crate) fn journal_dir(&self) -> PathBuf {
         self.recovery_dir().join("changes")
     }
 
@@ -609,10 +644,39 @@ impl Ide {
         let mut found = Vec::new();
         for entry in read.flatten().take(MAX_INTERRUPTED * 4) {
             let path = entry.path();
+            if let Some(name) = path.file_name().and_then(|n| n.to_str())
+                && let Some(json) = name.strip_suffix(".d")
+                && let Some((session, _)) = json.split_once("-save-")
+                && !path.with_file_name(json).exists()
+                && !self.recovery_session_is_live(session)
+            {
+                // Copies of a save that crashed before its entry was
+                // written: nothing in the workspace was changed.
+                let _ = fs::remove_dir_all(&path);
+                continue;
+            }
             if path.extension().and_then(|e| e.to_str()) != Some("json") {
                 continue;
             }
             let Some(journal) = read_journal(&path) else {
+                if let Some(save) = crate::transaction_save::read_save_entry(&path)
+                    && !self.recovery_session_is_live(&save.session)
+                    && let Some(key) = path.file_name().and_then(|n| n.to_str())
+                {
+                    found.push(InterruptedChange {
+                        key: key.to_owned(),
+                        title: save.title,
+                        phase: Phase::Applying,
+                        text: None,
+                        ops: save
+                            .files
+                            .into_iter()
+                            .map(|f| (format!("Write {}", f.path.display()), f.state))
+                            .collect(),
+                        created: UNIX_EPOCH + Duration::from_secs(save.created),
+                        kind: InterruptedKind::Save,
+                    });
+                }
                 continue;
             };
             if self.recovery_session_is_live(&journal.session) {
@@ -632,6 +696,7 @@ impl Ide {
                     .map(|o| (o.description, o.state))
                     .collect(),
                 created: UNIX_EPOCH + Duration::from_secs(journal.created),
+                kind: InterruptedKind::Operations,
             });
         }
         found.sort_by(|a, b| (a.created, &a.key).cmp(&(b.created, &b.key)));
@@ -662,7 +727,20 @@ impl Ide {
             return Err("that change is not interrupted (any more)".into());
         };
         let path = self.journal_dir().join(key);
+        if self.proposals.interrupted[index].kind == InterruptedKind::Save {
+            if choice == InterruptedChoice::Keep {
+                self.proposals.interrupted.remove(index);
+                crate::transaction_save::remove_entry(&path);
+            } else {
+                self.resolve_interrupted_save(&path, choice == InterruptedChoice::Complete)?;
+                self.proposals.interrupted.remove(index);
+            }
+            return Ok(None);
+        }
         match choice {
+            InterruptedChoice::Complete => Err(
+                "only an interrupted save can be completed; roll back or keep this change".into(),
+            ),
             InterruptedChoice::Keep => {
                 self.proposals.interrupted.remove(index);
                 self.remove_journal(&path, false);
@@ -1105,6 +1183,7 @@ impl Ide {
             }
         }
         Ok(EditProposal {
+            kind: Default::default(),
             title: proposal.title.clone(),
             source: ProposalSource::Caller(cx.origin().record()),
             explanation: proposal.explanation.clone(),

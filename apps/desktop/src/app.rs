@@ -158,6 +158,14 @@ enum Dialog {
     },
     Recovery,
     Review(Box<Review>),
+    /// Confirm a refactoring's protected, destructive or textual parts
+    /// (P4-013); the approvals go to the core with the commit.
+    ConfirmRefactoring {
+        reasons: Vec<String>,
+        approvals: Vec<ide_core::refactoring::Approval>,
+    },
+    /// Interrupted changes: roll back, complete (saves) or keep (P4-013).
+    InterruptedChanges,
     /// New name for the symbol the language server prepared.
     RenameSymbol {
         input: String,
@@ -896,8 +904,13 @@ impl SoriteApp {
         }
     }
 
-    /// Show a proposal for review, or say why it cannot apply.
+    /// Show a proposal for review, or say why it cannot apply. A
+    /// refactoring opens the Refactoring Preview tool window (P4-013).
     fn review(&mut self, proposal: ide_core::transaction::EditProposal) {
+        if proposal.kind.is_refactoring() {
+            self.preview_refactoring(proposal);
+            return;
+        }
         match self.ide.preview_proposal(&proposal) {
             Ok(preview) if preview.is_empty() => {
                 self.notify(Notice::Info("Nothing to change".into()));
@@ -1235,6 +1248,63 @@ impl SoriteApp {
                 },
                 None => self.notify(Notice::Info("No multi-file change to undo".into())),
             },
+            ids::REDO_TRANSACTION => match self
+                .ide
+                .undone_transactions()
+                .last()
+                .map(|t| (t.id, t.title.clone()))
+            {
+                Some((tx, title)) => match self.ide.redo_transaction(tx) {
+                    Ok(()) => self.notify(Notice::Info(format!("Redid “{title}”"))),
+                    Err(conflicts) => self.notify(Notice::Warning(format!(
+                        "Cannot redo “{title}”: {}",
+                        conflicts
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    ))),
+                },
+                None => self.notify(Notice::Info("No multi-file change to redo".into())),
+            },
+            ids::SAVE_TRANSACTION => match self
+                .ide
+                .transactions()
+                .last()
+                .map(|t| (t.id, t.title.clone()))
+            {
+                Some((tx, title)) => match self.ide.save_transaction(tx) {
+                    Ok(()) => self.notify(Notice::Info(format!("Saving “{title}” as one change…"))),
+                    Err(conflicts) => self.notify(Notice::Warning(format!(
+                        "Cannot save “{title}”: {}",
+                        conflicts
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    ))),
+                },
+                None => self.notify(Notice::Info("No multi-file change to save".into())),
+            },
+            ids::CANCEL_TRANSACTION_SAVE => {
+                let running = self
+                    .ide
+                    .transactions()
+                    .iter()
+                    .rev()
+                    .map(|t| t.id)
+                    .find(|t| self.ide.transaction_saving(*t));
+                match running {
+                    Some(tx) => {
+                        self.ide.cancel_transaction_save(tx);
+                        self.notify(Notice::Info(
+                            "Cancelling: files already written are put back".into(),
+                        ));
+                    }
+                    None => self.notify(Notice::Info("No multi-file change is being saved".into())),
+                }
+            }
+            ids::INTERRUPTED_CHANGES => self.dialog = Some(Dialog::InterruptedChanges),
             ids::RUN_TASK => {
                 self.discover_tasks();
                 if self.ide.task_configs().is_empty() {
@@ -3953,6 +4023,27 @@ impl SoriteApp {
                     next = Some(Dialog::ConfirmEvaluateProject { project, consent });
                 }
             }
+            Dialog::ConfirmRefactoring { reasons, approvals } => {
+                let mut answer = None;
+                modal.show(ctx, |ui| {
+                    answer = self.refactoring_confirm_dialog(ui, &reasons);
+                });
+                match answer {
+                    Some(true) => self.apply_refactoring_now(&approvals),
+                    Some(false) => {}
+                    None if escape => {}
+                    None => next = Some(Dialog::ConfirmRefactoring { reasons, approvals }),
+                }
+            }
+            Dialog::InterruptedChanges => {
+                let mut open = true;
+                modal.show(ctx, |ui| {
+                    open = self.interrupted_dialog(ui);
+                });
+                if open && !escape {
+                    next = Some(Dialog::InterruptedChanges);
+                }
+            }
             Dialog::Recovery => {
                 let entries = self.ide.recoverable().to_vec();
                 let mut recover = None;
@@ -4425,6 +4516,9 @@ mod notifications_ui;
 
 #[path = "history_ui.rs"]
 mod history_ui;
+
+#[path = "refactoring_ui.rs"]
+mod refactoring_ui;
 
 #[path = "vcs_ui.rs"]
 mod vcs_ui;

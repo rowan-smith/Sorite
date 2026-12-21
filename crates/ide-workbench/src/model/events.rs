@@ -39,7 +39,8 @@ pub fn views_for(invalidation: &Invalidation) -> &'static [&'static str] {
         Invalidation::Debug => &["debug"],
         Invalidation::Terminals | Invalidation::Terminal { .. } => &["terminal"],
         Invalidation::Search => &["search"],
-        Invalidation::History => &["history"],
+        // Undo history, journalled saves and the refactoring preview.
+        Invalidation::History => &["history", "refactoring"],
         // Version control badges are drawn in the Explorer until its own
         // views arrive (NF-019).
         Invalidation::Vcs | Invalidation::VcsDiff { .. } => &["explorer", "vcs"],

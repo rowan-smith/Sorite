@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-260 commands.
+264 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -72,6 +72,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 
 | Command | Windows and Linux | macOS | Available when | ID |
 |---|---|---|---|---|
+| Cancel Saving Multi-File Change |  |  | always | `edit.cancelChangeSetSave` |
 | Code Lens Actions… |  |  | an editor has focus | `editor.codeLensActions` |
 | Copy |  |  | an editor has focus | `edit.copy` |
 | Copy Line Up | Alt+Shift+Up | ⌥⇧↑ | an editor has focus | `editor.copyLineUp` |
@@ -83,7 +84,10 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Move Line Up | Alt+Up | ⌥↑ | an editor has focus | `editor.moveLineUp` |
 | Paste |  |  | an editor has focus | `edit.paste` |
 | Redo | Ctrl+Shift+Z | ⌘⇧Z | an editor has focus | `edit.redo` |
+| Redo Last Multi-File Change |  |  | always | `edit.redoLastChangeSet` |
 | Replace | Ctrl+H | ⌘H | an editor has focus | `edit.replace` |
+| Review Interrupted Changes… |  |  | always | `edit.reviewInterruptedChanges` |
+| Save Last Multi-File Change |  |  | always | `edit.saveLastChangeSet` |
 | Select All | Ctrl+A | ⌘A | an editor has focus | `edit.selectAll` |
 | Surround With Template… |  |  | an editor has focus | `editor.surroundWith` |
 | Undo | Ctrl+Z | ⌘Z | an editor has focus | `edit.undo` |

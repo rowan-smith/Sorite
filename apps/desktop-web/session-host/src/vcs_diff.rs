@@ -63,6 +63,9 @@ impl WireDiffSide {
                 revision: r.clone(),
             },
             DiffSide::LocalCopy(id) => WireDiffSide::LocalCopy { id: id.clone() },
+            // Refactoring previews (P4-013) are native only; this host
+            // never opens such a comparison. Shown as the editor's side.
+            DiffSide::Proposed(_) => WireDiffSide::Buffer,
         }
     }
 

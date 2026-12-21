@@ -48,12 +48,16 @@ command dependencies.refresh Command
 command dependencies.resolve Command
 command documentation.fetchPage Command
 command documentation.showSymbol Command
+command edit.cancelChangeSetSave Command
 command edit.copy Command
 command edit.cut Command
 command edit.find Command
 command edit.paste Command
 command edit.redo Command
+command edit.redoLastChangeSet Command
 command edit.replace Command
+command edit.reviewInterruptedChanges Command
+command edit.saveLastChangeSet Command
 command edit.selectAll Command
 command edit.undo Command
 command edit.undoLastChangeSet Command

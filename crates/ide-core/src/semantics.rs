@@ -1578,6 +1578,7 @@ impl Ide {
             .sum();
         let doc_id = session.doc;
         let proposal = EditProposal {
+            kind: Default::default(),
             title: format!("Complete `{}`", item.label),
             source: match &session.key {
                 Some(key) => ProposalSource::LanguageServer(key.server_id.clone()),
@@ -2520,6 +2521,7 @@ impl Ide {
     /// used. The target appears in [`Ide::rename_target`].
     pub fn prepare_rename(&mut self, id: DocumentId) -> Result<(), String> {
         let (key, _) = self.semantic_target(id, SemanticOp::Rename)?;
+        self.refuse_unapplied_context(id, "rename")?;
         let doc = &self.documents[&id];
         if self.services.supports(&key, SemanticOp::PrepareRename) {
             let p = doc.text.char_to_utf16(doc.selection.head);
@@ -2561,6 +2563,7 @@ impl Ide {
             return Err("The new name is empty".into());
         }
         let target = self.semantic.rename.take().ok_or("nothing to rename")?;
+        self.refuse_unapplied_context(target.doc, "rename")?;
         let doc = self
             .documents
             .get(&target.doc)
@@ -2611,6 +2614,8 @@ impl Ide {
             (self.waker)();
             return Ok(());
         }
+        self.refuse_unapplied_context(id, "offer code actions")?;
+        let doc = self.documents.get(&id).ok_or("no document")?;
         let limit = if scope.whole_document() { 500 } else { 50 };
         let start = doc.text.char_to_utf16(range.start);
         let end = doc.text.char_to_utf16(range.end);
@@ -2805,6 +2810,11 @@ impl Ide {
         };
         match self.proposal_from_lsp(&key.server_id, &action.title, edit) {
             Ok(mut proposal) => {
+                if key.root.as_os_str().is_empty() && key.server_id == "Sorite" {
+                    // The core's own fixes for structured files do not
+                    // depend on a project's configuration.
+                    proposal.kind = crate::transaction::ChangeKind::General;
+                }
                 proposal.explanation = match &action.kind {
                     Some(kind) => format!("Code action ({}) from {}", kind.as_str(), key.server_id),
                     None => format!("Code action from {}", key.server_id),
@@ -3293,6 +3303,7 @@ impl Ide {
                     }
                 } else {
                     let proposal = EditProposal {
+                        kind: Default::default(),
                         title: if op == SemanticOp::RangeFormatting {
                             "Format Selection"
                         } else {

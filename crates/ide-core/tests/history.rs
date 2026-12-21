@@ -267,8 +267,20 @@ fn renamed_files_keep_history_and_deleted_ones_can_be_recovered() {
         .apply_reviewed(&proposal, &|_, _| true, &reviewed)
         .unwrap();
     assert!(!b.exists(), "nothing written before saving");
-    let report = f.ide.save_transaction(txn);
-    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    f.ide.save_transaction(txn).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while f.ide.transaction_saving(txn) {
+        f.ide.poll(std::time::Instant::now());
+        f.ide
+            .wait_for_background(std::time::Duration::from_millis(10));
+        assert!(std::time::Instant::now() < deadline, "save timed out");
+    }
+    let report = f.ide.transaction_save_report(txn).unwrap();
+    assert_eq!(
+        report.outcome,
+        ide_core::transaction_save::SaveOutcome::Saved,
+        "{report:?}"
+    );
     assert_eq!(fs::read_to_string(&b).unwrap(), "unsaved one\n");
 
     // Clearing removes every copy of the folder's files.

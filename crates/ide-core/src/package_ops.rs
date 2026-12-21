@@ -362,6 +362,7 @@ fn proposal(label: &str, notes: &[String], changes: Vec<Changed>) -> EditProposa
         }
     }
     EditProposal {
+        kind: Default::default(),
         title: label.to_owned(),
         source: ProposalSource::User,
         explanation: "The package manager made this change in a temporary copy of the project; nothing in the project has changed yet. The copy isolated the change, but it was not a sandbox.".into(),

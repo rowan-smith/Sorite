@@ -171,6 +171,7 @@ impl Ide {
         let expansion = expand_snippet_fields(&body, &variable)
             .ok_or("the template is not valid snippet text")?;
         let proposal = EditProposal {
+            kind: Default::default(),
             title: "Insert template".into(),
             source: ProposalSource::User,
             explanation: String::new(),

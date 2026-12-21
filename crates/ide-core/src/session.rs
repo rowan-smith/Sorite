@@ -53,6 +53,12 @@ use crate::workspace::{ExpandJob, NodeId, Workspace, WorkspaceError};
 #[path = "transaction.rs"]
 pub mod transaction;
 
+#[path = "refactoring.rs"]
+pub mod refactoring;
+
+#[path = "transaction_save.rs"]
+pub mod transaction_save;
+
 #[path = "fileops.rs"]
 pub mod fileops;
 
@@ -475,6 +481,9 @@ enum PendingJob {
         mode: resources::Mode,
         epoch: u64,
     },
+    /// A journalled save of a transaction (or the resolution of an
+    /// interrupted one).
+    SaveSet(transaction_save::SavePending),
 }
 
 impl PendingJob {
@@ -492,7 +501,8 @@ impl PendingJob {
             | PendingJob::Search { .. }
             | PendingJob::AgentScan { .. }
             | PendingJob::History { .. }
-            | PendingJob::Resources { .. } => None,
+            | PendingJob::Resources { .. }
+            | PendingJob::SaveSet(_) => None,
         }
     }
 }
@@ -2094,9 +2104,11 @@ impl Ide {
 
     /// True while a background save of the document is in flight.
     pub fn is_saving(&self, id: DocumentId) -> bool {
-        self.jobs
-            .values()
-            .any(|j| matches!(j, PendingJob::Save { doc, .. } if *doc == id))
+        self.jobs.values().any(|j| match j {
+            PendingJob::Save { doc, .. } => *doc == id,
+            PendingJob::SaveSet(pending) => pending.documents().any(|d| d == id),
+            _ => false,
+        })
     }
 
     /// Save, replacing exactly the external version the user saw (for
@@ -3369,6 +3381,9 @@ impl Ide {
                 }
                 (PendingJob::Resources { id, mode, epoch }, Outcome::Resources(outcome)) => {
                     self.finish_resources(id, mode, epoch, outcome, events);
+                }
+                (PendingJob::SaveSet(pending), Outcome::SaveSet(outcome)) => {
+                    self.finish_save_set(pending, outcome, events);
                 }
 
                 (pending, _) => log::error!("mismatched background result for {pending:?}"),

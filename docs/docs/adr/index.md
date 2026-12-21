@@ -117,6 +117,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0102](./0102-agent-process-containment.md) | Agent process containment: supervisor per agent-held tree (subreaper and verified cgroups on Linux, best effort on macOS), E-02 for every Windows spawn with fail-closed agent launches, tiered limits, one cleanup and transfer protocol; not a sandbox | Accepted 2026-12-21 (containment only; normal-session agentic debugging not authorised) |
 | [0103](./0103-logical-project-model.md) | Logical project model and workspace graph: provider-filled facts (groups, source sets, references, static or evaluated origin), membership with an explicit active context, generations, one model for every consumer | Accepted 2026-12-20 |
 | [0104](./0104-project-model-evaluation-host.md) | Evaluated project models: provider-driven steps run one-shot under supervision (MSBuild `-getProperty`/`-getItem` per target framework, `cargo metadata --no-deps --offline`), execution permission and consent, staleness from the files read | Accepted 2026-12-20 |
+| [0105](./0105-workspace-refactoring-transactions.md) | Workspace refactoring transactions: semantic and textual change kinds, refusal under an unapplied project selection, host-enforced approvals, redo, journalled multi-file saves recovered by one action | Proposed |
 
 ## Template
 

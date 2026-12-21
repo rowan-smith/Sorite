@@ -178,6 +178,24 @@ Go to Definition, a hierarchy or a reference can open a file that is not your ow
 
 A language server that answers with a document of its own rather than a file (decompiled library code, for example) is not opened yet; the result list says how many such results it left out.
 
+### Refactoring preview
+
+**Rename Symbol** (F2), a quick fix or refactoring, and **Replace All…** in Find in Files never change files straight away. They open the **Refactoring Preview** in the bottom dock:
+
+1. The header says what kind of change it is: a *semantic refactoring* from the language server, or a *textual change* matched by text (check comments and strings). It counts the files and changes and lists renamed symbols (`old to fresh`).
+2. Untick a file or a single change to leave it out. **Open Diff** shows a file next to its proposed text in the editor area.
+3. **Apply Changes** edits the open editors only; nothing is saved. Edits into ignored, excluded (`node_modules`) or generated files, deletions, and textual changes across several files first ask for **Apply Anyway**.
+4. **Edit > Save Last Multi-File Change** writes every file as one change. If any file cannot be written, the files already written are put back and the editors keep the change. **Cancel Saving Multi-File Change** stops it the same way.
+5. **Edit > Undo Last Multi-File Change** and **Redo Last Multi-File Change** undo and redo the change in every file, as long as you did not edit them since.
+
+If Sorite stops while saving, the next start says so. **Edit > Review Interrupted Changes…** lets you **Roll Back** (every file as it was), **Complete** (every file with the change) or **Keep as Is**. A file someone changed since is never touched.
+
+:::note
+When a project has a selected configuration, target or interpreter (in its project settings) that its language server does not apply yet, Rename and code actions are not available in it: a change computed for the server's default could break your selection. Clear the selection to use them.
+:::
+
+Limits: up to 1000 files and 50 000 changes in one refactoring; a save copies at most 256 MiB into its journal (save larger changes file by file).
+
 ### Context menu
 
 Right-click in the editor, or press **Shift+F10** or the menu key, for the language commands (Go to Definition, Find References, Go to Implementations, the call and type hierarchies, Rename Symbol, the refactorings, Quick Fix, Organize Imports and the other source actions, Format Document, Format Selection and Format Embedded Code), the AI commands, and Cut, Copy, Paste, Surround With Template… and Code Lens Actions…. A right-click outside the selection moves the caret there first. The keyboard opens the menu below the caret. Commands that extensions add to the editor's context menu appear here too.

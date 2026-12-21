@@ -713,6 +713,12 @@ fn an_interrupted_change_is_offered_at_the_next_start() {
             f.ide = open(&config, &root);
             let changes = f.ide.interrupted_changes().to_vec();
             assert_eq!(changes.len(), 1, "{crash_at}");
+            assert!(
+                f.ide
+                    .resolve_interrupted_change(&changes[0].key, InterruptedChoice::Complete)
+                    .is_err(),
+                "only a save can be completed"
+            );
             let states: Vec<&OpOutcome> = changes[0].ops.iter().map(|(_, s)| s).collect();
             for (i, s) in states.iter().enumerate() {
                 if i < crash_at {
@@ -735,6 +741,7 @@ fn an_interrupted_change_is_offered_at_the_next_start() {
                     f.finish(rolled.unwrap());
                     assert_eq!(f.tree(), original, "{crash_at}");
                 }
+                InterruptedChoice::Complete => unreachable!("not offered"),
             }
             assert_eq!(f.journals(), 0);
             assert!(f.ide.interrupted_changes().is_empty());

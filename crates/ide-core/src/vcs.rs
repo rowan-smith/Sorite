@@ -617,6 +617,7 @@ impl Ide {
                 )
             };
         Ok(EditProposal {
+            kind: Default::default(),
             title: format!("Ignore {name}"),
             source: ProposalSource::User,
             explanation: format!("Add `{}` to {file_name}.", proposal.line),

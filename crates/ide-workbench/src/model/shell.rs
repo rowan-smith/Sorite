@@ -325,6 +325,9 @@ pub fn register_commands(ide: &mut Ide) -> Vec<RegisterError> {
     }))
 }
 
+/// The Refactoring Preview tool window (P4-013).
+pub const REFACTORING_VIEW: &str = "refactoring";
+
 /// Whether the core offers view `id` now: it is listed in the
 /// presentation registry and its conditions hold. `capability` answers
 /// for frontend capabilities (`localHistory`, `ai`, ...).
@@ -338,6 +341,10 @@ pub fn offered(ide: &Ide, id: &str, capability: &dyn Fn(&str) -> bool) -> bool {
     // Contextual (U11): offered while a hierarchy is open.
     if id == super::hierarchy::HIERARCHY_VIEW {
         return ide.hierarchy().is_some();
+    }
+    // Contextual: offered while a refactoring is previewed (P4-013).
+    if id == REFACTORING_VIEW {
+        return ide.refactoring().is_some();
     }
     let Some(view) = ide.presentation().view(id) else {
         return false;

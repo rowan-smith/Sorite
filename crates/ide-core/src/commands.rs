@@ -78,6 +78,10 @@ pub mod ids {
     pub const GO_BACK: &str = "go.back";
     pub const GO_FORWARD: &str = "go.forward";
     pub const UNDO_TRANSACTION: &str = "edit.undoLastChangeSet";
+    pub const REDO_TRANSACTION: &str = "edit.redoLastChangeSet";
+    pub const SAVE_TRANSACTION: &str = "edit.saveLastChangeSet";
+    pub const CANCEL_TRANSACTION_SAVE: &str = "edit.cancelChangeSetSave";
+    pub const INTERRUPTED_CHANGES: &str = "edit.reviewInterruptedChanges";
     pub const NEXT_TAB: &str = "app.nextTab";
     pub const PREVIOUS_TAB: &str = "app.previousTab";
     pub const TRIGGER_SUGGEST: &str = "editor.triggerSuggest";
@@ -1175,6 +1179,13 @@ impl CommandRegistry {
             (ids::UNDO, "Undo"),
             (ids::REDO, "Redo"),
             (ids::UNDO_TRANSACTION, "Undo Last Multi-File Change"),
+            (ids::REDO_TRANSACTION, "Redo Last Multi-File Change"),
+            (ids::SAVE_TRANSACTION, "Save Last Multi-File Change"),
+            (
+                ids::CANCEL_TRANSACTION_SAVE,
+                "Cancel Saving Multi-File Change",
+            ),
+            (ids::INTERRUPTED_CHANGES, "Review Interrupted Changes…"),
             (ids::SELECT_ALL, "Select All"),
             (ids::FIND, "Find"),
             (ids::REPLACE, "Replace"),

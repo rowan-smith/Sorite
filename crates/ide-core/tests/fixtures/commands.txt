@@ -10,6 +10,10 @@ file.recover | Recover Unsaved Changes… | File | other | None | None | [] | [P
 edit.undo | Undo | Edit | edit | None | Some("Ctrl+Z") | [Editor] | [Palette, MainMenu] | None | [] | refused(open a document first) | refused(open a document first)
 edit.redo | Redo | Edit | edit | None | Some("Ctrl+Shift+Z") | [Editor] | [Palette, MainMenu] | None | [] | refused(open a document first) | refused(open a document first)
 edit.undoLastChangeSet | Undo Last Multi-File Change | Edit | other | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+edit.redoLastChangeSet | Redo Last Multi-File Change | Edit | other | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+edit.saveLastChangeSet | Save Last Multi-File Change | Edit | other | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+edit.cancelChangeSetSave | Cancel Saving Multi-File Change | Edit | other | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+edit.reviewInterruptedChanges | Review Interrupted Changes… | Edit | other | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 edit.selectAll | Select All | Edit | clipboard | None | Some("Ctrl+A") | [Editor] | [Palette, MainMenu] | None | [] | refused(open a document first) | refused(open a document first)
 edit.find | Find | Edit | edit | Some("search") | Some("Ctrl+F") | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
 edit.replace | Replace | Edit | edit | None | Some("Ctrl+H") | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend

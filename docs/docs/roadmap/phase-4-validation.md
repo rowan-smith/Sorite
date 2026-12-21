@@ -1209,3 +1209,78 @@ All on the development VM, 2026-12-21. Windows and macOS: CI runners at the chec
 - Pairs by name only cover the listed conventions and the same extension (no `src/main` to `src/test` mirroring by folder).
 - The csharp-ls source/test step failed once on its first run, then passed three times. The likely cause, seen the same way with Pyright, was that tests the test index knew in the one matching file turned the answer into a list instead of opening the file; one file now always opens. The test prints notices so a repeat would show its cause.
 - The WebView workbench keeps the location-list hierarchies and has no tree, bar or new commands.
+
+## P4-013: Refactoring transaction engine and safety {#p4-013}
+
+**Result:** done, with the gaps listed under limits. Every refactoring is still one `EditProposal` through the shared commit engine (ADR 0058), now with a kind (semantic, textual or general), a native **Refactoring Preview** tab with per-file and per-change inclusion, approval checked in the host, redo, and a journalled multi-file save that rolls back on failure or cancellation and is recovered by one action after a crash. Semantic refactorings are refused while a project's explicitly selected configuration, target or interpreter is not applied by its server. Proposed [ADR 0105](../adr/0105-workspace-refactoring-transactions.md); architecture: [refactoring transactions](../architecture/history-and-file-operations.md#refactoring-transactions); guide: [refactoring preview](../guides/editor.md#refactoring-preview).
+
+**Changed files:**
+- `crates/ide-core/src/transaction.rs`: `ChangeKind` on `EditProposal` (`General`, `Semantic`, `Textual`, with labels); `Conflict::Context` and `Conflict::NeedsApproval`; context conflicts first in `plan`; records keep the revisions they started from and, bounded, what is needed to reopen documents for redo; `undo_transaction` remaps older records and keeps an `UndoneRecord`; `undone_transactions`, `redo_transaction`; `proposed_text` and `replaced_texts` for the preview diff. The old per-file `save_transaction` is replaced.
+- `crates/ide-core/src/refactoring.rs` (new): `Approval`, `RefactoringSummary` (files, edits, new files, operations, symbols, approvals), `merge_proposals` (gathers edits from several providers; mixed kinds refused), context refusal (`refuse_unapplied_context`, `context_conflicts`), `required_approvals` (ignored, excluded or generated targets, resource operations, deletions), `commit_refactoring`, `RefactoringSession` (`open_refactoring`, `set_refactoring_included`, `apply_refactoring`, `close_refactoring`).
+- `crates/ide-core/src/transaction_save.rs` (new): journalled save of a transaction on a worker (`Job::SaveSet`): versions checked, both versions copied into the private change journal and flushed before any file is replaced, each file replaced atomically only if still the prepared version, rollback newest first on failure or cancellation; `save_transaction`, `transaction_saving`, `cancel_transaction_save`, `transaction_save_report`, `recovered_saves`; recovery of interrupted save entries (roll back, complete, keep).
+- `crates/ide-core/src/proposals.rs` (`commit_proposal_approved`, `InterruptedKind`, `InterruptedChoice::Complete`, save entries in the interrupted scan, orphan copy folders of dead sessions removed), `background.rs`, `session.rs` (`PendingJob::SaveSet`; saving documents count as saving), `semantics.rs` (Rename and code actions refuse an unapplied selection; proposals marked semantic), `search.rs` (replace in files marked textual), `vcs_diff.rs` (`DiffSide::Proposed`), `fsio.rs`, `commands.rs` (Redo Last Change Set, Save Last Change Set, Cancel Change Set Save, Review Interrupted Changes), `lib.rs`, other `EditProposal` literals.
+- `crates/ide-workbench/src/model/views.rs` (the `refactoring` view, bottom dock), `shell.rs` (offered only while a refactoring is previewed), `events.rs`, `app_menu.rs` (Edit menu).
+- `apps/desktop/src/refactoring_ui.rs` (new: the preview tab, diff in the editor workspace, confirmation and interrupted-changes modals), `app.rs` (proposals that are refactorings open the preview; commands), `shell_ui.rs`, `icons.rs`, `ui_tests.rs`.
+- `apps/desktop-web/session-host/src/vcs_diff.rs`: the proposed side has no WebView equivalent (native only).
+- Tests: `crates/ide-core/tests/refactoring.rs` (new, 12 tests), `semantics.rs`, `transactions.rs`, `history.rs`, `proposals.rs`; fixtures `commands.txt`, `access-classes.txt`, `writers.txt`; `tools/ci/test-tiers.toml`.
+- Docs: ADR 0105, [history and file operations](../architecture/history-and-file-operations.md#refactoring-transactions), [editor guide](../guides/editor.md#refactoring-preview), command reference, unified UI inventory, language matrices (refactoring row).
+
+**Decisions:**
+- **No parallel mechanism.** A refactoring session is a held `EditProposal` plus inclusion choices, in the existing transaction journal (no new `Ide` field). Preview, preflight, commit and undo are the engine's; the save worker is a background job like every other save.
+- **Textual is a separate, labelled kind.** Replace in Files and other text-matched changes carry `Textual`, are labelled "Textual change (matched by text, not by meaning)" in the preview, never merge with semantic edits, and need confirmation in the modal when they touch more than one file.
+- **Selected context (owner condition).** Rename, Prepare Rename and code actions are refused with the reason when the document's project has an explicit configuration, target or interpreter selection the server does not apply; the preflight checks again, so a proposal computed earlier cannot be committed after a selection is made. Formatting and navigation are not refused; navigation keeps the P4-011 label.
+- **Approval is enforced in the host.** Ignored, excluded and generated targets, resource operations and deletions are listed in the summary; the commit must carry the matching approvals or it is refused (`Conflict::NeedsApproval`). Paths outside the roots and read-only dependency sources stay refused outright (workspace path checks reused).
+- **Redo is conservative.** Redo applies only if no touched document changed since the undo; documents the undo closed are reopened from disk and must still match the version read. Undo no longer closes a document a later redo would need.
+- **Disk: journal, then atomic replace per file.** True cross-file atomicity is impossible; the guarantee is "fully changed, or brought back by one action", and a file changed by someone else is reported, never overwritten. Nothing is replayed automatically at start; the person chooses.
+- **Buffers are never touched by disk recovery.** Unsaved changes stay in their documents whatever the save or recovery outcome.
+
+### Measurements {#p4-013-measurements}
+
+Advisory, development VM (Linux x86_64, 4 vCPU, Rust 1.97.0, debug profile). No latency figure is claimed. On the owner thread a refactoring costs the existing in-memory apply plus bookkeeping (summary, inclusion, revision remapping); every disk step (version checks, copies, replaces, rollback, recovery) runs on the save worker. Bounds: 4 journalled saves at once (more refused with a message), 256 MiB copied per save (larger refused: save file by file), 32 transactions for undo and 32 for redo, 4 MiB of reopen text per transaction, 16 save reports kept, 20 symbol lines in a summary, and the existing proposal limits (1,000 files, 50,000 edits, 16 MiB text).
+
+### Requirement trace {#p4-013-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Gather edits from several providers; overlaps and conflicts detected | `gathered_edits_merge_and_overlaps_are_refused`; `conflict_detection_matches_a_reference_model` (property test against a reference model of overlaps) |
+| Every base revision and disk stamp validated | Existing preflight plus `concurrent_external_changes_are_never_overwritten`, `a_proposed_text_is_compared_before_it_is_applied` |
+| Summary of affected files and symbols | `RefactoringSummary`; desktop `refactorings_are_previewed_confirmed_saved_and_redone` (counts and names in the tab) |
+| Per-file and per-change inclusion | Desktop test (unticking a change leaves it out); `set_refactoring_included` in the core tests |
+| Ambiguous or destructive changes need explicit approval, enforced in the host | `protected_files_and_deletions_need_explicit_approval`; desktop test (multi-file textual change confirmed in the modal) |
+| One undoable workspace transaction; redo | `undo_and_redo_round_trip_across_documents` (property test: random sequences of apply, undo and redo across documents); `transactions.rs` |
+| Atomic in memory; atomic replace per file, journal, recovery after a crash | `a_journalled_save_writes_every_file_and_removes_its_journal`, `a_failure_at_any_file_rolls_back_and_keeps_the_buffers` (failure injected at each file), `a_crash_between_file_writes_is_recovered_by_one_action` (crash injected at each file; one action restores or completes), `recovery_leaves_files_changed_after_the_crash` |
+| Unsaved changes preserved | `unsaved_buffers_are_preserved`; buffers checked in the failure and crash tests |
+| Concurrent external modification during apply | `concurrent_external_changes_are_never_overwritten` |
+| Cancellation at every phase | Preview: Cancel closes the session; commit: refused proposals change nothing; save: `cancelling_a_save_puts_back_what_it_wrote`; recovery: Later leaves the entry |
+| Textual fallbacks separate and labelled | `ChangeKind::Textual` on replace in files; label in the preview; merge refuses mixed kinds |
+| Selected project, target, configuration and interpreter honoured (owner condition) | `semantic_refactorings_refuse_an_unapplied_selection` (Rename and code actions refused while the selection is not applied; a proposal made before the selection refused at preflight; formatting still allowed) |
+| Acceptance: after any injected failure, fully changed or recoverable by one action, no unsaved change lost | The failure and crash tests above assert both states for every injection point |
+| Preview tab in the bottom dock, diffs in the editor workspace, confirmation through the shared modal (U14, U8) | Desktop test; `ui_inventory` |
+
+### Unified UI {#p4-013-unified-ui}
+
+Place: the Refactoring Preview tab on the bottom dock, offered only while a refactoring is previewed (U11), built on the shared row, checkbox, banner and label components; Open Diff shows the editor or disk version against the proposed text in the editor workspace; confirmations and interrupted changes use the shared modal (U14, U8). Save, rollback and recovery outcomes go through the notification service. Redo Last Change Set, Save Last Change Set, Cancel Change Set Save and Review Interrupted Changes are registered commands (Edit menu and palette). The inventory lists the view and commands; the preview is native only.
+
+### Validation {#p4-013-validation}
+
+| Check | Command | Result |
+|---|---|---|
+| Core | `cargo test -p ide-core --features testing --no-fail-fast` | 1022 passed, 0 failed, 123 ignored |
+| Refactoring properties | `cargo test -p ide-core --features testing --test refactoring` (400 conflict seeds, 8 undo and redo seeds; also run once locally with 20,000 and 300) | 12 passed |
+| Desktop | `cargo test -p sorite-desktop --bin sorite` | 261 passed, 0 failed, 8 ignored |
+| Workbench | `cargo test -p ide-workbench` | Pass |
+| Fixtures | `UPDATE_COMMANDS=1`, `UPDATE_UI_INVENTORY=1`; `access-classes.txt`, `writers.txt` and the command reference data edited by hand; `python3 tools/docs/language_matrix.py --check` | Pass |
+| Workspace build | `cargo check --workspace --all-targets --locked`; `cargo check --locked` in `apps/desktop-web/session-host` | Pass |
+| Lints | `cargo fmt --all -- --check` (and in the session host); `cargo clippy -p ide-core --features testing --all-targets -- -D warnings`; `cargo clippy -p ide-languages -p ide-workbench -p sorite-desktop --all-targets -- -D warnings` | Pass |
+| Docs | `npm run build` in `docs/` | Pass |
+
+All on the development VM, 2026-12-21. The Tauri shell (`src-tauri`) was not built here; it does not use the changed types. Windows and macOS: CI runners at the checkpoint.
+
+### Limits {#p4-013-limits}
+
+- True cross-file atomicity is not provided; a crash leaves a journal entry that the person resolves with one action at the next start.
+- Selections are not yet passed to language servers, so in a project with an explicit selection semantic refactorings are unavailable until the selection is cleared (refused with the reason, not run under the server's default).
+- The WebView workbench (frozen) has no preview and cannot give approvals: refactorings that need one are refused there with the reason. The confirmation for multi-file textual changes is a native modal.
+- Redo of a transaction whose closed documents carried more than 4 MiB of inserted text is not offered for those documents (they stay open after undo instead).
+- Saves larger than 256 MiB of copies are refused; save file by file.
+- No individual refactorings are added here (P4-014). Windows and macOS: CI runners at the checkpoint only.

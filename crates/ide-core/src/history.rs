@@ -1021,6 +1021,7 @@ impl Ide {
             }
         };
         Ok(EditProposal {
+            kind: Default::default(),
             title: format!("Restore {name} from local history"),
             source: ProposalSource::User,
             explanation: format!("Replace the file with the copy kept as \u{201c}{when}\u{201d}."),

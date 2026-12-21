@@ -95,6 +95,7 @@ impl Ide {
                 .map(|c| format!("The model reports: {c}")),
         );
         Ok(EditProposal {
+            kind: Default::default(),
             title: title.to_owned(),
             source: ProposalSource::Ai(model.to_owned()),
             explanation: plan.explanation.clone(),

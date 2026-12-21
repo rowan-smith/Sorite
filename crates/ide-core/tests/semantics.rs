@@ -1593,3 +1593,69 @@ fn hierarchy_trees_expand_level_by_level_from_the_server() {
     assert!(f.ide.hierarchy().is_none());
     assert!(f.ide.reverse_hierarchy().is_err());
 }
+
+/// P4-013: semantic refactorings respect the project's explicitly
+/// selected configuration. While a selection is set that the language
+/// server does not apply, Rename and code actions are refused when asked
+/// for, and a rename proposed before the selection is refused when it is
+/// previewed or committed; formatting and navigation still work.
+#[test]
+fn semantic_refactorings_refuse_an_unapplied_selection() {
+    let main_text = "fn helper() {}\nfn main() {\n    helper();\n}\n";
+    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    let mut f = fixture(
+        &["--semantic"],
+        &[("Cargo.toml", manifest), ("src/main.rs", main_text)],
+    );
+    let main = open(&mut f, "src/main.rs");
+    let app = f.ide.project_model().projects[0].id().to_owned();
+
+    // A rename proposed with no selection.
+    caret_after(&mut f.ide, main, "    help");
+    f.ide.prepare_rename(main).unwrap();
+    poll_until(&mut f.ide, "prepare rename", |ide, _| {
+        ide.rename_target().is_some()
+    });
+    f.ide.rename("assist").unwrap();
+    let events = poll_until(&mut f.ide, "rename proposal", |_, events| {
+        events.iter().any(|e| matches!(e, IdeEvent::Review(_)))
+    });
+    let proposal = events
+        .into_iter()
+        .find_map(|e| match e {
+            IdeEvent::Review(p) => Some(p),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(proposal.kind, ide_core::transaction::ChangeKind::Semantic);
+
+    // The person selects a configuration the server does not apply.
+    f.ide
+        .set_project_setting(&app, "project.configuration", Some("release"))
+        .unwrap();
+    let refused = |c: &[ide_core::transaction::Conflict]| {
+        c.iter()
+            .all(|c| matches!(c, ide_core::transaction::Conflict::Context(note) if note.contains("configuration release")))
+    };
+    assert!(refused(&f.ide.preview_proposal(&proposal).unwrap_err()));
+    assert!(refused(
+        &f.ide.apply_proposal(&proposal, &|_, _| true).unwrap_err()
+    ));
+    assert_eq!(text(&f.ide, main), main_text, "nothing changed");
+    let err = f.ide.prepare_rename(main).unwrap_err();
+    assert!(
+        err.contains("Cannot rename") && err.contains("release"),
+        "{err}"
+    );
+    let err = f.ide.request_code_actions(main).unwrap_err();
+    assert!(err.contains("Cannot offer code actions"), "{err}");
+    // Navigation still answers, labelled.
+    f.ide.find_references(main).unwrap();
+
+    // Cleared again: the same proposal commits.
+    f.ide
+        .set_project_setting(&app, "project.configuration", None)
+        .unwrap();
+    f.ide.apply_proposal(&proposal, &|_, _| true).unwrap();
+    assert!(text(&f.ide, main).contains("fn assist()"));
+}

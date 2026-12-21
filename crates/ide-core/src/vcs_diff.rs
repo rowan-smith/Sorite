@@ -46,6 +46,9 @@ pub enum DiffSide {
     /// [`crate::history::HistoryEntry::id`] gives. Needs no repository and
     /// offers no actions.
     LocalCopy(String),
+    /// The text a refactoring preview proposes for the file (P4-013),
+    /// shown before anything is applied. Offers no actions.
+    Proposed(std::sync::Arc<str>),
 }
 
 impl DiffSide {
@@ -780,6 +783,25 @@ impl Ide {
                         (snapshot, label.to_owned())
                     }
                     DiffSide::Disk => (diff::read_working(&path)?, "On disk".to_owned()),
+                    DiffSide::Proposed(text) => {
+                        let content = if text.len() > diff::MAX_CONTENT_BYTES {
+                            Content::TooLarge {
+                                size: text.len() as u64,
+                            }
+                        } else {
+                            Content::Text(text.to_string())
+                        };
+                        (
+                            Snapshot {
+                                content,
+                                token: format!(
+                                    "proposed:{}",
+                                    crate::fsio::content_hash(text.as_bytes())
+                                ),
+                            },
+                            "Proposed (not applied)".to_owned(),
+                        )
+                    }
                     DiffSide::LocalCopy(copy) => {
                         let at =
                             usize::from(matches!(left, DiffSide::LocalCopy(_)) && side == &right);
