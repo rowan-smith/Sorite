@@ -145,7 +145,11 @@ fn fixture(
 ) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir.path().join("config")).unwrap();
-    let root = dir.path().join("project");
+    // The open folder is canonical (`/private/var` on macOS), so the
+    // paths the test names must be too.
+    let root = ide_core::workspace::canonicalize(dir.path())
+        .unwrap()
+        .join("project");
     fs::create_dir_all(root.join("src")).unwrap();
     for (name, text) in files {
         fs::write(root.join(name), text).unwrap();
