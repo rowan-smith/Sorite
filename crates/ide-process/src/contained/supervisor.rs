@@ -98,7 +98,7 @@ fn run() -> io::Result<()> {
     // from whatever started it) become close-on-exec (E-07). The result is
     // kept; the check before every start decides.
     #[cfg(target_os = "linux")]
-    let sanitised = super::descriptors::sanitise();
+    let sanitised = ide_sys_fd::mark_inherited_close_on_exec();
 
     // The socket moves to a new close-on-exec descriptor and stdin becomes
     // /dev/null, so nothing the supervisor starts can inherit the socket.

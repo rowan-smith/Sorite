@@ -52,7 +52,7 @@ ide-process = { path = ".", features = ["outbound"] }
 tempfile.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-rustix = { workspace = true, features = ["process", "net", "event", "stdio", "time", "param", "pipe"] }
+rustix = { workspace = true, features = ["process", "net", "event", "stdio", "time", "param", "pipe", "fs"] }
 signal-hook.workspace = true
 
 # E-06 (approved): read-only per-process metrics for the monitored limits

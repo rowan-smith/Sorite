@@ -12,8 +12,10 @@
 //! (`processes=N,memory_mib=M,cpu_millicores=C,sample_ms=S`, any subset)
 //! configures the agent pool. With `IDE_TEST_LEAK` set, a pipe is opened
 //! without close-on-exec first (as if inherited from whatever started
-//! Sorite), plus copies at 1023 and 4095: the lines printed are `leaked
-//! <numbers>`, then `started` and the tree's output, or `refused: <why>`. The tree's containment notes go to stderr
+//! Sorite): a pipe, socket pair, eventfd, memfd and directory, plus copies
+//! of the pipe at 1023, 4095 and the raised descriptor limit minus one.
+//! The lines printed are `leaked <numbers>`, then `started` and the tree's
+//! output, or `refused: <why>`. The tree's containment notes go to stderr
 //! as one `notes: a | b` line.
 
 fn main() {
@@ -76,16 +78,59 @@ fn unix_main() {
     #[cfg(target_os = "linux")]
     if std::env::var_os("IDE_TEST_LEAK").is_some() {
         // Descriptors without close-on-exec, as if inherited from whatever
-        // started Sorite: a pipe at its natural number and copies of it at
-        // high numbers.
+        // started Sorite: a pipe, a socket pair, an eventfd, a memfd and a
+        // directory at their natural numbers, and copies of the pipe at
+        // 1023, 4095 and the last number the raised limit allows.
+        use rustix::fd::{AsRawFd, OwnedFd};
         let leak = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::empty()).expect("pipe");
-        let mut numbers = vec![std::os::fd::AsRawFd::as_raw_fd(&leak.0)];
+        let mut kept: Vec<OwnedFd> = Vec::new();
+        let (a, b) = rustix::net::socketpair(
+            rustix::net::AddressFamily::UNIX,
+            rustix::net::SocketType::STREAM,
+            rustix::net::SocketFlags::empty(),
+            None,
+        )
+        .expect("socketpair");
+        kept.extend([a, b]);
+        kept.push(
+            rustix::event::eventfd(0, rustix::event::EventfdFlags::empty()).expect("eventfd"),
+        );
+        kept.push(rustix::fs::memfd_create("e07", rustix::fs::MemfdFlags::empty()).expect("memfd"));
+        kept.push(
+            rustix::fs::open(
+                ".",
+                rustix::fs::OFlags::DIRECTORY | rustix::fs::OFlags::RDONLY,
+                rustix::fs::Mode::empty(),
+            )
+            .expect("directory"),
+        );
+        let mut numbers = vec![leak.0.as_raw_fd()];
+        numbers.extend(kept.iter().map(AsRawFd::as_raw_fd));
+        let nofile = rustix::process::getrlimit(rustix::process::Resource::Nofile);
+        let hard = nofile.maximum.unwrap_or(1 << 20).min(1 << 20);
+        let _ = rustix::process::setrlimit(
+            rustix::process::Resource::Nofile,
+            rustix::process::Rlimit {
+                current: Some(hard),
+                maximum: nofile.maximum,
+            },
+        );
+        let last = rustix::process::getrlimit(rustix::process::Resource::Nofile)
+            .current
+            .unwrap_or(4096)
+            .saturating_sub(1);
         let mut high = Vec::new();
-        for want in [1023, 4095] {
+        for want in [1023, 4095, last] {
+            let Ok(want) = i32::try_from(want) else {
+                continue;
+            };
+            if numbers.contains(&want) {
+                continue;
+            }
             if let Ok(fd) = rustix::io::fcntl_dupfd_cloexec(&leak.0, want) {
                 // fcntl_dupfd_cloexec sets the flag; clear it on the copy.
                 let _ = rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::empty());
-                numbers.push(std::os::fd::AsRawFd::as_raw_fd(&fd));
+                numbers.push(fd.as_raw_fd());
                 high.push(fd);
             }
         }
@@ -110,7 +155,7 @@ fn unix_main() {
             }
             Err(err) => println!("refused: {err}"),
         }
-        drop((leak, high));
+        drop((leak, kept, high));
         return;
     }
     let mut handle = supervisor.spawn(spec, None).expect("start");

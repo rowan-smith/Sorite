@@ -11,8 +11,10 @@ cannot see, or could be switched off from:
   examples, benches, build scripts and tools. Macro crates are scanned
   including their string literals, because the lints do not see code that
   another crate's macro expands to;
-- in a registered module, every foreign function called inside an
-  `unsafe` block is one of the entry's operations;
+- in a registered module, every function called inside an `unsafe` block
+  is one of the entry's operations, a function defined in the same file,
+  or one of a few `std` conversions (`SAFE_CALLS`), whatever its case;
+  and a raw `syscall(` names one of the entry's `syscalls` first;
 - the WebView's patches add no `unsafe`; no `.cargo/config.toml` or
   workflow lowers lints (`-A`, `--cap-lints`);
 - the register (`unsafe-exceptions.toml`) is consistent: registered files
@@ -140,6 +142,14 @@ class Module:
     file: str
     path: str  # "a::b", "" = whole file
     operations: set[str]
+    syscalls: set[str] = field(default_factory=set)
+
+
+# Calls inside an unsafe block that are neither foreign functions nor the
+# unsafe operation itself: conversions and `std::mem::zeroed` for plain
+# data out-parameters (each block still holds one unsafe operation, which
+# the compiler lints enforce).
+SAFE_CALLS = {"from", "into", "try_from", "zeroed", "size_of", "null", "null_mut", "cast"}
 
 
 @dataclass
@@ -151,7 +161,11 @@ class Register:
         for e in self.entries:
             for spec in e.get("modules", []):
                 file, _, path = spec.partition("#")
-                found.append(Module(e["id"], e["status"], file, path, set(e.get("operations", []))))
+                found.append(
+                    Module(
+                        e["id"], e["status"], file, path, set(e.get("operations", [])), set(e.get("syscalls", []))
+                    )
+                )
         return found
 
     def allowing_modules(self, file: str) -> list[Module]:
@@ -253,6 +267,8 @@ def scan_source(path: str, text: str, register: Register, scan_strings: bool = F
     toks = tokens(text)
     allowing = register.allowing_modules(path)
     errors: list[str] = []
+    # Functions this file defines (its own unsafe helpers among them).
+    own = {toks[k + 1].text for k in range(len(toks) - 1) if toks[k].text == "fn" and toks[k + 1].kind == "ident"}
     stack: list[tuple[str, int]] = []  # (module name, brace depth inside it)
     depth = 0
     unsafe_depth: list[int] = []  # depths of open unsafe blocks
@@ -334,14 +350,21 @@ def scan_source(path: str, text: str, register: Register, scan_strings: bool = F
             unsafe_depth
             and inside is not None
             and t.kind == "ident"
-            and t.text[:1].isupper()
             and i + 1 < len(toks)
             and toks[i + 1].text == "("
             and (i == 0 or toks[i - 1].text not in (".",))
-            and t.text not in inside.operations
-            and t.text not in ("Some", "Ok", "Err", "Self")
         ):
-            errors.append(f"{path}:{t.line}: `{t.text}` is not an operation of {inside.entry}")
+            if t.text not in inside.operations and t.text not in own | SAFE_CALLS | {"Some", "Ok", "Err", "Self"}:
+                errors.append(f"{path}:{t.line}: `{t.text}` is not an operation of {inside.entry}")
+            elif t.text == "syscall":
+                # The first argument's last path segment is the syscall.
+                j, first = i + 2, None
+                while j < len(toks) and toks[j].text not in (",", ")"):
+                    if toks[j].kind == "ident":
+                        first = toks[j].text
+                    j += 1
+                if first not in inside.syscalls:
+                    errors.append(f"{path}:{t.line}: syscall `{first}` is not one of {inside.entry}'s syscalls")
         i += 1
     return errors
 

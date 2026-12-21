@@ -1363,11 +1363,14 @@ jobs:
           set -o pipefail
           bin=$(cargo test --locked -p ide-process --test kernel_cgroup --no-run --message-format=json | jq -r 'select(.executable != null and .target.name == "kernel_cgroup") | .executable')
           contained=$(cargo test --locked -p ide-process --test contained --no-run --message-format=json | jq -r 'select(.executable != null and .target.name == "contained") | .executable')
+          # Each invocation must run exactly one test: a filter that matches
+          # nothing would pass with "0 passed".
+          one() { out=$("$@" 2>&1); status=$?; echo "$out" | tee -a kernel.log; [ $status -eq 0 ] && grep -q 'test result: ok. 1 passed' <<<"$out"; }
           run() { # launcher label, then the command prefix
             label=$1; shift
             echo "::group::$label"
-            SORITE_E07_LAUNCHER=$label "$@" "$bin" the_launcher_s_inherited --include-ignored --nocapture 2>&1 | tee -a kernel.log
-            SORITE_E07_LAUNCHER=$label "$@" "$contained" inherited_descriptors_never_reach --exact --nocapture 2>&1 | tail -3
+            one env SORITE_E07_LAUNCHER="$label" "$@" "$bin" the_launcher_s_inherited_descriptors_never_reach_the_agent_tree --exact --include-ignored --nocapture
+            one env SORITE_E07_LAUNCHER="$label" "$@" "$contained" inherited_descriptors_never_reach_the_agent_tree --exact --nocapture
             echo "::endgroup::"
           }
           # A shell holding descriptors open without close-on-exec, low and high.
@@ -1377,23 +1380,22 @@ jobs:
           run nohup nohup
           run env-i env -i PATH="$PATH" HOME="$HOME" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" SORITE_E07_EXPECT=sanitised SORITE_E07_LAUNCHER=env-i
           run systemd-run-scope systemd-run --user --scope --quiet
-      - name: Blocked close_range (seccomp, ENOSYS and EPERM) fails closed (E-07)
+      - name: Blocked close_range (seccomp ENOSYS, EPERM, EINVAL) fails closed (E-07)
         run: |
           set -o pipefail
           contained=$(cargo test --locked -p ide-process --test contained --no-run --message-format=json | jq -r 'select(.executable != null and .target.name == "contained") | .executable')
           bin=$(cargo test --locked -p ide-process --test kernel_cgroup --no-run --message-format=json | jq -r 'select(.executable != null and .target.name == "kernel_cgroup") | .executable')
-          for errno in ENOSYS EPERM; do
+          one() { out=$("$@" 2>&1); status=$?; echo "$out" | tee -a kernel.log; [ $status -eq 0 ] && grep -q 'test result: ok. 1 passed' <<<"$out"; }
+          # EINVAL is what kernels 5.9 and 5.10 return for CLOSE_RANGE_CLOEXEC;
+          # ENOSYS older kernels and filters; EPERM container filters.
+          declare -A code=([ENOSYS]=38 [EPERM]=1 [EINVAL]=22)
+          for errno in ENOSYS EPERM EINVAL; do
             echo "::group::close_range blocked with $errno"
-            # With inherited descriptors: refused, naming the failure.
-            systemd-run --user --wait --pipe --quiet --collect \
-              -p SystemCallFilter=~close_range -p SystemCallErrorNumber=$errno \
-              -E SORITE_E07_EXPECT=refused -E TMPDIR="$RUNNER_TEMP" \
-              "$contained" inherited_descriptors_never_reach --exact --nocapture
+            svc=(systemd-run --user --wait --pipe --quiet --collect -p SystemCallFilter=~close_range -p SystemCallErrorNumber=$errno -E TMPDIR="$RUNNER_TEMP")
+            # With inherited descriptors: refused, naming the failed call.
+            one "${svc[@]}" -E SORITE_E07_EXPECT=refused -E SORITE_E07_ERRNO="${code[$errno]}" "$contained" inherited_descriptors_never_reach_the_agent_tree --exact --nocapture
             # Without any (a service starts with a clean table): the tree starts.
-            systemd-run --user --wait --pipe --quiet --collect \
-              -p SystemCallFilter=~close_range -p SystemCallErrorNumber=$errno \
-              -E SORITE_E07_LAUNCHER="seccomp-$errno" -E TMPDIR="$RUNNER_TEMP" \
-              "$bin" the_launcher_s_inherited --include-ignored --nocapture 2>&1 | tee -a kernel.log
+            one "${svc[@]}" -E SORITE_E07_LAUNCHER="seccomp-$errno" "$bin" the_launcher_s_inherited_descriptors_never_reach_the_agent_tree --exact --include-ignored --nocapture
             echo "::endgroup::"
           done
       - name: Evidence summary

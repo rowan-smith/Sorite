@@ -637,6 +637,11 @@ fn the_launcher_s_inherited_descriptors_never_reach_the_agent_tree() {
     let mut out = String::new();
     std::io::Read::read_to_string(&mut handle.take_stdout().unwrap(), &mut out).unwrap();
     let _ = handle.wait_timeout(Duration::from_secs(10));
+    // An empty listing proves nothing: the tree must have seen 0, 1 and 2.
+    assert!(
+        (0..3).all(|n| out.lines().any(|l| l.starts_with(&format!("fd:{n}:")))),
+        "{out}"
+    );
     let reached: Vec<&str> = out
         .lines()
         .filter(|l| {

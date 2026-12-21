@@ -152,6 +152,24 @@ class BoundaryCheck(unittest.TestCase):
         self.repo.add("crates/private/src/lib.rs", PRIVATE.replace("GetAce(0)", "VirtualAlloc(0)"))
         self.assertOne("`VirtualAlloc` is not an operation of E-01")
 
+    def test_lowercase_foreign_calls_are_checked_too(self):
+        self.repo.add("crates/private/src/lib.rs", PRIVATE.replace("GetAce(0)", "libc::close_range_evil(0)"))
+        self.assertOne("`close_range_evil` is not an operation of E-01")
+        # Conversions and the file's own functions are not foreign calls.
+        self.repo.add(
+            "crates/private/src/lib.rs",
+            PRIVATE.replace("GetAce(0)", "GetAce(u32::from(helper(0)))") + "\nfn helper(x: u8) -> u8 { x }\n",
+        )
+        self.assertEqual(self.repo.errors(), [])
+
+    def test_a_raw_syscall_must_name_a_registered_syscall(self):
+        register = REGISTER.replace('operations = ["GetAce", "LocalFree"]', 'operations = ["GetAce", "syscall"]\nsyscalls = ["SYS_close_range"]')
+        self.repo.add("unsafe-exceptions.toml", register)
+        self.repo.add("crates/private/src/lib.rs", PRIVATE.replace("GetAce(0)", "libc::syscall(libc::SYS_close_range, 3, 4, 5)"))
+        self.assertEqual(self.repo.errors(), [])
+        self.repo.add("crates/private/src/lib.rs", PRIVATE.replace("GetAce(0)", "libc::syscall(libc::SYS_ptrace, 0)"))
+        self.assertOne("syscall `SYS_ptrace` is not one of E-01's syscalls")
+
     def test_crate_lints_must_resolve_to_the_policy(self):
         self.repo.crate("loose", "", lints="")
         self.assertOne("crates/loose/Cargo.toml: lint rust::unsafe_code")

@@ -139,7 +139,7 @@ Checked on 2026-12-11 through the GitHub API (`rowan-smith/Sorite`, public, user
 
 The owner has acknowledged the bypass and single-maintainer limits (2026-12-11); no extra repository administration is added to work around them.
 
-### E-07: close-on-exec for inherited descriptors (proposed) {#e-07}
+### E-07: close-on-exec for inherited descriptors (implemented, awaiting final acceptance) {#e-07}
 
 **Approved for implementation 2026-12-21** (owner, project chat 18:30Z), preferred over `close_fds`, with the proposed isolated crate, single Linux syscall, fixed arguments and single authorised call site. Final acceptance follows the validation below, an independent soundness review and extended CI; normal-session agentic debugging stays off until then and after, until its own decision.
 
@@ -171,7 +171,7 @@ The owner has acknowledged the bypass and single-maintainer limits (2026-12-11);
 
 - **A new leaf crate, `ide-sys-fd`, compiled for Linux only.** It follows the `ide-sys-job` precedent, so that nothing else can come to depend on it by accident. Only `ide-process` may depend on it, and `unsafe_check.py` enforces that. It has one registered module, `src/linux.rs`, with one unsafe block.
 - **One safe function, with no parameters:** `ide_sys_fd::mark_inherited_close_on_exec() -> io::Result<()>`. It makes one call, `syscall(SYS_close_range, 3, u32::MAX, CLOSE_RANGE_CLOEXEC)`. There is no range argument, no flag argument and no other operation, so it is not a general descriptor API.
-- **One call site.** The first statement of the supervisor's `main` in `ide_process::contained::supervisor`, before any thread exists and before the supervisor opens or receives anything. A CI check fails on any other caller.
+- **One call site.** The first statement of the supervisor's `main` in `ide_process::contained::supervisor`, before any thread exists and before the supervisor opens or receives anything. A CI check fails on any other caller: the register's `callers` names `contained/supervisor.rs`, which calls `ide_sys_fd::mark_inherited_close_on_exec` itself, with no wrapper.
 - **Operation that may be approved:** `syscall` with `SYS_close_range` and exactly the arguments `(3, u32::MAX, CLOSE_RANGE_CLOEXEC)`. Nothing else.
 
 **Safety invariants (the module's `# Safety` section):**
@@ -200,19 +200,23 @@ The owner has acknowledged the bypass and single-maintainer limits (2026-12-11);
 
 **Supported kernels:** Linux 5.11 and later for sanitisation. That covers Ubuntu 22.04 and later, Debian 12, RHEL 9 (5.14) and current Fedora and Arch. On older kernels, such as RHEL 8 (4.18) or Ubuntu 20.04 without HWE (5.4), behaviour stays as today: trees start when nothing leaked and are refused, with the reason, when something did. macOS keeps no check (residual in ADR 0102, normal sessions off). Windows does not inherit descriptors this way: handles are inherited only when marked inheritable and listed, which E-02 spawns control.
 
-**Dependencies:** `libc` as a direct dependency of the new crate, for the syscall number and constant. It is already in `Cargo.lock` (0.2.191, also a direct dependency of `ide-sys`), so no new crate enters the tree. `SYS_close_range` is 436 on every architecture `libc` lists for Linux.
+**Dependencies:** `libc` as a direct dependency of the new crate, for the syscall number and constant. It is already in `Cargo.lock` (0.2.191, also a direct dependency of `ide-sys`), so no new crate enters the tree. The syscall number is always `libc::SYS_close_range` for the target, never a literal: it is 436 on most architectures, but 4436 on mips o32, 5436 on mips64 and 436 with the x32 bit on x32. The arguments are passed as `c_long` with `as`, which keeps the bits on 32-bit targets too (the crate builds for `i686-unknown-linux-gnu`).
 
-**Validation plan (before approval moves from proposed to approved):**
+**Validation plan and where each item is covered:**
 
 | Area | Test |
 |---|---|
-| Real launchers | The CI kernel job without `clean_fds.py` (GitHub runner's leaked pipes), `systemd-run --user --scope` from a shell, a bash parent with `exec 9<>file`, and `setsid`/`nohup`/`env -i` launches. In each, the agent's process has only 0, 1 and 2, and the tree starts. |
-| High-numbered descriptors | Descriptors at 1023, 4095 and `RLIMIT_NOFILE - 1` after raising the limit (up to 1048576), plus sockets, pipes, `eventfd`, `memfd` and directory handles. All are close-on-exec after the call, and none reaches the workload. |
-| Concurrent activity | Sorite threads opening and closing descriptors while agent trees start, in a loop of 200 starts under load. No inherited descriptor reaches a workload, and no supervisor descriptor is lost. |
+| Real launchers | The CI kernel job runs straight from the runner's shell, and its inherited descriptors must be present (`SORITE_E07_REQUIRE_INHERITED`). Each test is then run again under `bash` holding descriptors 9, 200, 1023 and 4095, under `setsid`, `nohup` and `env -i`, and under `systemd-run --user --scope`. Every invocation must report exactly one passed test. The agent's process has only 0, 1 and 2 and the tree starts. |
+| High-numbered descriptors | `inherited_descriptors_never_reach_the_agent_tree` leaks a pipe, a socket pair, an `eventfd`, a `memfd` and a directory handle, plus copies of the pipe at 1023, 4095 and the descriptor limit minus one, after raising the soft limit to the hard limit (capped at 1048576). The tree must list 0, 1 and 2 and nothing inherited. |
+| Concurrent activity | `concurrent_descriptor_churn_never_reaches_agent_trees`: four threads open and close descriptors without close-on-exec while 200 agent trees start. Every tree starts, lists 0 to 2, and gets nothing else. The test is skipped on kernels before 5.11. |
 | Required debugger transport | The fake DAP adapter and the real lldb-dap AG-011 fixtures run through a sanitised supervisor. Stdio and the handshake are intact, and the control socket still works for terminate, transfer and stale-generation refusal. |
 | Cleanup | Every containment suite, kernel cgroup test and residual-recovery test passes with sanitisation on. |
-| Fail closed | A seccomp filter returning `EPERM`, and a simulated `ENOSYS`/`EINVAL` (test hook in the safe wrapper's error path, not the unsafe block). With a leaked descriptor the tree is refused and names the error; without one it starts. |
-| Scope | `unsafe_check.py`: only `ide-process` depends on `ide-sys-fd`, and only `contained::supervisor` calls it. Lints at deny with `#[allow(unsafe_code)]` on the module only. Miri does not apply (a raw syscall); the review covers it instead. |
+| Fail closed | `systemd-run --user` services with `SystemCallFilter=~close_range` return `ENOSYS`, `EPERM` and `EINVAL` (`EINVAL` is what 5.9 and 5.10 return). With leaked descriptors the tree is refused, and the reason must name the injected errno. With a clean table the tree starts. Unit tests cover no procfs, unreadable and malformed `fdinfo`, and vanished descriptors. |
+| Scope | `unsafe_check.py` checks that only `ide-process` depends on `ide-sys-fd` and only `contained/supervisor.rs` calls it. Every call inside a registered unsafe block must be a listed operation, whatever its case (this now also covers E-06 on macOS), and `syscall` must name `SYS_close_range`. Lints are at deny, with `#[allow(unsafe_code)]` on the module only. Miri does not apply (a raw syscall); the review covers it instead. |
+
+**Overhead (requirement 7).** Release build, this VM (4 vCPU, Linux 6.18), median of 20 starts, three runs. Agent start without inherited descriptors: 1.80, 2.03 and 1.90 ms, against 1.91 ms before E-07 (`dba7fae`). Agent start with 100 inherited descriptors, one at 4095: 2.81, 2.57 and 2.28 ms; the extra is the verification reading each descriptor's `fdinfo`. A person's start: 0.35 to 0.37 ms, a path E-07 does not touch. With AI off, or without an agent tree, no supervisor runs, so the call never happens.
+
+**Not passed on.** Descriptors a parent deliberately passes through the environment, such as a `make` jobserver (`MAKEFLAGS`, `CARGO_MAKEFLAGS`), become close-on-exec in agent trees. A tool that reads such a variable sees a closed descriptor, warns and goes on.
 
 **Independent soundness review:** a separate review thread reads the module, its `# Safety` section, the call site and the tests, as for E-02 and E-06. Approval moves to Approved only after that review and green extended CI including the kernel job.
 

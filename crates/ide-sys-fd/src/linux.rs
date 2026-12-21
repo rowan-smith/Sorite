@@ -12,8 +12,10 @@
 //!   the supervisor, before any thread exists.
 //! - **Arguments.** Integers only: no pointers, buffers or lifetimes.
 //!   `syscall(2)` reads every argument as a `long`, so each value is passed
-//!   as `c_long`; the kernel narrows them to the `unsigned int` parameters
-//!   of `close_range`. The syscall number is `libc::SYS_close_range` for
+//!   as `c_long` with `as`: on 64-bit targets the values are unchanged; on
+//!   32-bit targets `u32::MAX` becomes -1, the same bits, which the kernel
+//!   reads back as `~0u`. The kernel narrows each to the `unsigned int`
+//!   parameters of `close_range`. The syscall number is `libc::SYS_close_range` for
 //!   the target architecture, never a literal.
 //! - **Return and errno.** `syscall` returns `-1` with `errno` set on
 //!   failure; `errno` is read once, at once, with
@@ -43,9 +45,9 @@ pub(crate) fn mark_inherited_close_on_exec() -> io::Result<()> {
     let result = unsafe {
         libc::syscall(
             libc::SYS_close_range,
-            libc::c_long::from(FIRST),
-            libc::c_long::from(LAST),
-            libc::c_long::from(libc::CLOSE_RANGE_CLOEXEC),
+            FIRST as libc::c_long,
+            LAST as libc::c_long,
+            libc::CLOSE_RANGE_CLOEXEC as libc::c_long,
         )
     };
     if result == 0 {

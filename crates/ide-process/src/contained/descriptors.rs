@@ -4,7 +4,8 @@
 //! Descriptors Sorite inherited without close-on-exec, from a launcher, a
 //! terminal or a CI runner, pass to the supervisor and from there to every
 //! program it starts. The supervisor marks every descriptor from 3 up
-//! close-on-exec as its first step ([`sanitise`], E-07), then verifies the
+//! close-on-exec as its first step (`ide_sys_fd::mark_inherited_close_on_exec`,
+//! E-07, called directly in `supervisor::run`), then verifies the
 //! result from `/proc/self` before every workload start ([`inspect`]).
 //!
 //! The verification has three outcomes and never takes "unknown" for
@@ -139,15 +140,9 @@ pub(crate) fn classify(listed: &[i32], info: impl Fn(i32) -> Info) -> Descriptor
     }
 }
 
-/// Mark every descriptor from 3 up close-on-exec (E-07). Called once, as
-/// the supervisor's first step, before any thread exists. Its result is
-/// only recorded: [`inspect`] decides before every workload start.
-pub(crate) fn sanitise() -> std::io::Result<()> {
-    ide_sys_fd::mark_inherited_close_on_exec()
-}
-
 /// Why a workload may not start, or `None` when the table is clean.
-/// `sanitised` is the result of [`sanitise`], named in the reason.
+/// `sanitised` is the result of marking descriptors close-on-exec, named
+/// in the reason.
 pub(crate) fn refusal(found: &Descriptors, sanitised: &std::io::Result<()>) -> Option<String> {
     let after = match sanitised {
         Ok(()) => String::new(),

@@ -464,6 +464,11 @@ fn inherited_descriptors_never_reach_the_agent_tree() {
         assert!(text.contains("without close-on-exec"), "{text}");
         if expect == "refused" {
             assert!(text.contains("setting close-on-exec failed"), "{text}");
+            // SORITE_E07_ERRNO: the errno a seccomp filter injects, which
+            // the reason must name.
+            if let Ok(code) = std::env::var("SORITE_E07_ERRNO") {
+                assert!(text.contains(&format!("(os error {code})")), "{text}");
+            }
         }
         return;
     }
@@ -474,6 +479,8 @@ fn inherited_descriptors_never_reach_the_agent_tree() {
         String::from_utf8_lossy(&out.stderr)
     );
     let fds: Vec<&str> = text.lines().filter(|l| l.starts_with("fd:")).collect();
+    // An empty listing proves nothing: the tree must have seen 0, 1 and 2.
+    assert!(listed_standard_streams(&text), "{text}");
     // 0, 1, 2 and the directory handle `read_dir` itself holds.
     assert!(fds.len() <= 4, "{fds:?}");
     // Anything from 3 up is the tree's own directory handle, never one of
@@ -490,6 +497,23 @@ fn inherited_descriptors_never_reach_the_agent_tree() {
     }
 }
 
+/// Whether a `fds` listing has descriptors 0, 1 and 2 (an empty listing
+/// means the tree could not read its table, which proves nothing).
+#[cfg(target_os = "linux")]
+fn listed_standard_streams(out: &str) -> bool {
+    (0..3).all(|n| out.lines().any(|l| l.starts_with(&format!("fd:{n}:"))))
+}
+
+/// Linux 5.11 or later, where `close_range` takes `CLOSE_RANGE_CLOEXEC`.
+#[cfg(target_os = "linux")]
+fn kernel_has_close_range_cloexec() -> bool {
+    let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+    let mut parts = release.trim().split(|c: char| !c.is_ascii_digit());
+    let major: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    let minor: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    (major, minor) >= (5, 11)
+}
+
 /// Agent trees started while other threads of Sorite keep opening and
 /// closing descriptors without close-on-exec: none of those reaches a
 /// tree, and no start is refused (the supervisor marks what it inherited
@@ -499,7 +523,9 @@ fn inherited_descriptors_never_reach_the_agent_tree() {
 fn concurrent_descriptor_churn_never_reaches_agent_trees() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
-    if std::env::var("SORITE_E07_EXPECT").as_deref() == Ok("refused") {
+    if std::env::var("SORITE_E07_EXPECT").as_deref() == Ok("refused")
+        || !kernel_has_close_range_cloexec()
+    {
         return; // Without the syscall every start with churn is refused.
     }
     let stop = Arc::new(AtomicBool::new(false));
@@ -517,7 +543,7 @@ fn concurrent_descriptor_churn_never_reaches_agent_trees() {
         .collect();
     let supervisor = Supervisor::new();
     let mut failures = Vec::new();
-    for i in 0..60 {
+    for i in 0..200 {
         match supervisor.spawn(agent_spec(&["fds"]), None) {
             Ok(mut handle) => {
                 let mut out = String::new();
@@ -527,6 +553,11 @@ fn concurrent_descriptor_churn_never_reaches_agent_trees() {
                     .read_to_string(&mut out)
                     .unwrap();
                 let _ = handle.wait_timeout(Duration::from_secs(10));
+                if !listed_standard_streams(&out) {
+                    failures.push(format!(
+                        "start {i}: the tree could not list its descriptors: {out:?}"
+                    ));
+                }
                 for line in out.lines() {
                     let mut parts = line.splitn(3, ':');
                     let (n, target) = (parts.nth(1).unwrap_or(""), parts.next().unwrap_or(""));
@@ -899,6 +930,21 @@ fn measure_overhead() {
         agent_ms.push(t.elapsed().as_secs_f64() * 1000.0);
         h.wait_timeout(Duration::from_secs(10)).unwrap();
     }
+    // E-07: with 100 descriptors inherited without close-on-exec, one of
+    // them at 4095, the supervisor marks them and verifies the table.
+    let leaked: Vec<_> = (0..50)
+        .map(|_| rustix::pipe::pipe_with(rustix::pipe::PipeFlags::empty()).unwrap())
+        .collect();
+    let high = rustix::io::fcntl_dupfd_cloexec(&leaked[0].0, 4095).unwrap();
+    rustix::io::fcntl_setfd(&high, rustix::io::FdFlags::empty()).unwrap();
+    let mut inherited_ms = Vec::new();
+    for _ in 0..20 {
+        let t = Instant::now();
+        let h = supervisor.spawn(agent_spec(&["exit"]), None).unwrap();
+        inherited_ms.push(t.elapsed().as_secs_f64() * 1000.0);
+        h.wait_timeout(Duration::from_secs(10)).unwrap();
+    }
+    drop((leaked, high));
     let mut h = supervisor.spawn(agent_spec(&["tree"]), None).unwrap();
     let mut lines = BufReader::new(h.take_stdout().unwrap()).lines();
     let pids = numbers(&lines.next().unwrap().unwrap());
@@ -917,9 +963,10 @@ fn measure_overhead() {
     h.terminate(Duration::from_millis(100));
     h.wait_timeout(Duration::from_secs(10)).unwrap();
     println!(
-        "{{\"metric\":\"agent_containment\",\"person_spawn_ms_median\":{:.2},\"agent_spawn_ms_median\":{:.2},\"supervisor_rss_kib\":{rss_kib},\"proc_sample_us\":{sample_us:.1}}}",
+        "{{\"metric\":\"agent_containment\",\"person_spawn_ms_median\":{:.2},\"agent_spawn_ms_median\":{:.2},\"agent_spawn_ms_median_100_inherited\":{:.2},\"supervisor_rss_kib\":{rss_kib},\"proc_sample_us\":{sample_us:.1}}}",
         median(person_ms),
-        median(agent_ms)
+        median(agent_ms),
+        median(inherited_ms)
     );
 }
 
