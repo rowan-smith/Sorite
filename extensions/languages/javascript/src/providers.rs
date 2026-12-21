@@ -161,6 +161,9 @@ fn project_language(project: &Project) -> &'static str {
 }
 
 impl LanguageProvider for JsProjects {
+    fn relations(&self) -> Vec<std::sync::Arc<dyn ide_language_api::relations::RelationProvider>> {
+        vec![std::sync::Arc::new(crate::relations::NpmReferences)]
+    }
     fn id(&self) -> &ProviderId {
         &self.id
     }

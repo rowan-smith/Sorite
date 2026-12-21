@@ -153,7 +153,7 @@ impl Indexer for DeclarationIndexer {
     }
 }
 
-fn limits() -> DeclarationLimits {
+pub(super) fn limits() -> DeclarationLimits {
     DeclarationLimits {
         max_bytes: MAX_DECLARATION_FILE,
         // The coordinator keeps at most this many entries per file anyway.

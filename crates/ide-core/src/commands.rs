@@ -95,6 +95,7 @@ pub mod ids {
     pub const SUBTYPES: &str = "language.showSubtypes";
     pub const GO_TO_TEST: &str = "language.goToTestOrSource";
     pub const RELATED_SYMBOLS: &str = "language.showRelatedSymbols";
+    pub const CROSS_LANGUAGE: &str = "language.showCrossLanguageRelations";
     pub const RENAME_SYMBOL: &str = "language.renameSymbol";
     pub const FORMAT_DOCUMENT: &str = "language.formatDocument";
     pub const FORMAT_SELECTION: &str = "language.formatSelection";
@@ -711,6 +712,7 @@ fn builtin_group(id: &str) -> &'static str {
         | SUBTYPES
         | GO_TO_TEST
         | RELATED_SYMBOLS
+        | CROSS_LANGUAGE
         | GO_TO_LINE
         | GO_BACK
         | GO_FORWARD
@@ -842,6 +844,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::SUBTYPES,
         ids::GO_TO_TEST,
         ids::RELATED_SYMBOLS,
+        ids::CROSS_LANGUAGE,
         ids::RENAME_SYMBOL,
         ids::FORMAT_DOCUMENT,
         ids::FORMAT_SELECTION,
@@ -988,6 +991,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::SUBTYPES,
         ids::GO_TO_TEST,
         ids::RELATED_SYMBOLS,
+        ids::CROSS_LANGUAGE,
         ids::REFACTOR,
         ids::EXTRACT,
         ids::MOVE_SYMBOL,
@@ -1288,6 +1292,7 @@ impl CommandRegistry {
             (ids::SUBTYPES, "Show Subtypes"),
             (ids::GO_TO_TEST, "Go to Test or Source"),
             (ids::RELATED_SYMBOLS, "Show Related Symbols"),
+            (ids::CROSS_LANGUAGE, "Show Cross-Language Relations"),
             (ids::RENAME_SYMBOL, "Rename Symbol…"),
             (ids::FORMAT_DOCUMENT, "Format Document"),
             (ids::FORMAT_SELECTION, "Format Selection"),

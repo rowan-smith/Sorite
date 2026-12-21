@@ -545,12 +545,13 @@ fn typescript_refactorings_across_three_packages() {
         "import { total } from \"../../core/src/pricing\";\nimport { twice } from \"../../mid/src/twice\";\n\nconsole.log(total(3, 4), twice());\n",
     );
     fs::create_dir_all(f.root.join("node_modules")).unwrap();
+    let typescript = ts5.join("node_modules/typescript");
     #[cfg(unix)]
-    std::os::unix::fs::symlink(
-        ts5.join("node_modules/typescript"),
-        f.root.join("node_modules/typescript"),
-    )
-    .unwrap();
+    std::os::unix::fs::symlink(&typescript, f.root.join("node_modules/typescript")).unwrap();
+    // Elsewhere the fixture's TypeScript must be installed by hand (this
+    // test runs only where SORITE_TS5 names one).
+    #[cfg(not(unix))]
+    let _ = typescript;
     let mut ide = f.ide();
     let pricing = open(&mut ide, &f.root.join("packages/core/src/pricing.ts"));
     open(&mut ide, &f.root.join("packages/mid/src/twice.ts"));

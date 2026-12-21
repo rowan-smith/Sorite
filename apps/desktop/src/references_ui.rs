@@ -47,6 +47,9 @@ fn group_label(g: &ide_workbench::model::references::Group, projects: usize) -> 
     if g.class != ResultClass::Exact {
         text.push_str(&format!(" ({})", g.class.label()));
     }
+    if let Some(relation) = &g.relation {
+        text.push_str(&format!(" \u{b7} cross-language: {relation}"));
+    }
     text
 }
 

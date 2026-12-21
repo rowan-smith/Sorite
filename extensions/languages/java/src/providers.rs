@@ -563,6 +563,9 @@ fn build_facts(
 }
 
 impl LanguageProvider for JavaProjects {
+    fn relations(&self) -> Vec<std::sync::Arc<dyn ide_language_api::relations::RelationProvider>> {
+        vec![std::sync::Arc::new(crate::relations::MavenModules)]
+    }
     fn id(&self) -> &ProviderId {
         &self.id
     }

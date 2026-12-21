@@ -364,6 +364,9 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
     (ids::RELATED_SYMBOLS, "semantics", |ide, c| {
         ide.show_related_symbols(need(c)?)
     }),
+    (ids::CROSS_LANGUAGE, "semantics", |ide, c| {
+        ide.cross_language_relations(need(c)?)
+    }),
     (ids::RENAME_SYMBOL, "semantics", |ide, c| {
         ide.prepare_rename(need(c)?)
     }),

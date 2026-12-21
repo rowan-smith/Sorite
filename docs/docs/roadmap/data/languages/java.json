@@ -104,6 +104,15 @@
       "detail": "Per operation: Rename: partial; Move or rename files: partial; Move symbol: unsupported; Extract variable: partial; Extract constant: partial; Extract function: partial; Extract type: unsupported; Introduce parameter: partial; Inline: partial; Change signature: unsupported; Safe delete: unsupported; Organize imports: partial; Convert: partial. Safe delete needs an analysis host, not adopted. Each operation is offered only where the provider table and the running server allow it (P4-014).",
       "package": "P4-014"
     },
+    "cross-language": {
+      "status": "implemented",
+      "summary": "Maven modules link both ways; Move With References rewrites them. Generated Java links to its contract. Gradle includes are not read.",
+      "evidence": [
+        "test:crates/ide-core/tests/cross_language.rs::build_references_link_projects_both_ways"
+      ],
+      "detail": "Dogfooding corpus (P4-015): 9 Maven module edges, all reviewed correct (a small sample). Gradle settings scripts are code and are not read.",
+      "package": "P4-015"
+    },
     "refactoring-inspections": {
       "status": "implemented",
       "summary": "Server rename (reviewed before applying) and code actions through the shared scopes; inspection levels and profiles from the shared settings.",

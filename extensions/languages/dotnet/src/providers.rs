@@ -603,6 +603,9 @@ const DOTNET_MARKERS: &[RootMarker] = &[
 ];
 
 impl LanguageProvider for DotnetProjects {
+    fn relations(&self) -> Vec<std::sync::Arc<dyn ide_language_api::relations::RelationProvider>> {
+        vec![std::sync::Arc::new(crate::relations::MsBuildReferences)]
+    }
     fn id(&self) -> &ProviderId {
         &self.id
     }

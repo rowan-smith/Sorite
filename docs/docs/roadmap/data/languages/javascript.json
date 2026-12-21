@@ -103,6 +103,15 @@
         "Linux x86_64 (development VM)"
       ]
     },
+    "cross-language": {
+      "status": "partial",
+      "summary": "npm file:, link: and workspace: dependencies link to the package, for review only (no corpus sample yet). Generated TS/JS links to its contract.",
+      "evidence": [
+        "test:crates/ide-core/tests/cross_language.rs::a_reference_from_an_unmeasured_provider_is_listed_not_rewritten"
+      ],
+      "detail": "Dogfooding corpus (P4-015): no file: or link: dependencies; 4 workspace: edges, all ambiguous (several test-fixture packages share a name), so shown as approximate with the nearest package first.",
+      "package": "P4-015"
+    },
     "refactoring-inspections": {
       "status": "partial",
       "summary": "Server rename and code actions through the shared scopes; tsc and ESLint output become problems.",

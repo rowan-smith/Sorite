@@ -26,6 +26,7 @@ pub mod project_model;
 pub mod project_templates;
 pub mod provider;
 pub mod refactoring;
+pub mod relations;
 mod server;
 pub mod snapshot;
 pub mod support;

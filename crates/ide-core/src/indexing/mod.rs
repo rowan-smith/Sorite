@@ -26,6 +26,7 @@ pub mod listing;
 pub(crate) mod platform;
 pub mod postings;
 pub mod provider_facts;
+pub mod relations;
 pub mod scheduler;
 pub mod text;
 pub mod worker;
@@ -141,6 +142,8 @@ pub(crate) struct Indexing {
     /// the next one discards first (an indexer was turned off or on).
     previous: Vec<JoinHandle<()>>,
     reset: Vec<FamilySpec>,
+    /// The relation indexer while it is registered, for lookups (P4-015).
+    relations: Option<Arc<relations::RelationIndexer>>,
 }
 
 impl Indexing {
@@ -158,6 +161,7 @@ impl Indexing {
             progress: None,
             previous: Vec::new(),
             reset: Vec::new(),
+            relations: None,
         }
     }
 
@@ -519,6 +523,7 @@ impl Ide {
             indexer,
             vec![declarations::DECLARATIONS_FAMILY],
         );
+        self.relation_index_sync(on);
     }
 
     /// Language contributions changed (also once while the session
@@ -542,7 +547,9 @@ impl Ide {
             (None, None) => true,
             _ => false,
         };
+        let symbols_on = self.settings().search.symbol_index;
         if same {
+            self.relation_index_sync(symbols_on);
             return;
         }
         let wanted = wanted.map(|w| Arc::new(w) as Arc<dyn Indexer>);
@@ -551,6 +558,7 @@ impl Ide {
                 .indexers
                 .retain(|i| i.spec().id != declarations::DECLARATIONS_ID);
             self.indexing.indexers.extend(wanted);
+            self.relation_index_sync(symbols_on);
             return;
         }
         self.replace_indexer(
@@ -558,6 +566,120 @@ impl Ide {
             wanted,
             vec![declarations::DECLARATIONS_FAMILY],
         );
+        self.relation_index_sync(symbols_on);
+    }
+
+    /// Register, replace or drop the cross-language relation indexer
+    /// (P4-015): it follows the symbol index setting and the relation
+    /// providers of the contract formats and of the language providers.
+    /// Unchanged providers leave the coordinator alone.
+    pub(crate) fn relation_index_sync(&mut self, on: bool) {
+        let wanted = if on {
+            let mut providers = ide_languages::contracts::providers();
+            for p in self.providers().iter() {
+                providers.extend(p.relations());
+            }
+            relations::RelationIndexer::new(self.languages(), providers, false)
+        } else {
+            None
+        };
+        let ids = |i: &relations::RelationIndexer| -> Vec<&'static str> {
+            i.providers().iter().map(|p| p.spec().id).collect()
+        };
+        let same = match (&self.indexing.relations, &wanted) {
+            (Some(c), Some(w)) => ids(c) == ids(w) && c.spec().extensions == w.spec().extensions,
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        let wanted = wanted.map(Arc::new);
+        self.indexing.relations = wanted.clone();
+        let wanted = wanted.map(|w| w as Arc<dyn Indexer>);
+        if self.indexing.handle.is_none() && self.indexing.previous.is_empty() {
+            self.indexing
+                .indexers
+                .retain(|i| i.spec().id != relations::RELATIONS_ID);
+            self.indexing.indexers.extend(wanted);
+            return;
+        }
+        self.replace_indexer(
+            relations::RELATIONS_ID,
+            wanted,
+            vec![relations::RELATIONS_FAMILY],
+        );
+    }
+
+    /// A relation lookup for `path` at a UTF-16 position, to run on a
+    /// worker; `None` unless the relation index is registered and the path
+    /// is inside an open folder. Works before the coordinator has stored
+    /// anything: the file asked about is then read from its buffer.
+    pub(crate) fn relation_lookup(
+        &self,
+        path: &Path,
+        text: Option<String>,
+        line: u32,
+        character: u32,
+        mode: relations::LookupMode,
+    ) -> Option<relations::RelationLookup> {
+        let indexer = Arc::clone(self.indexing.relations.as_ref()?);
+        let root = self.owner_root(path)?.root().to_path_buf();
+        let rel = path
+            .strip_prefix(&root)
+            .ok()?
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        let store = self
+            .indexing
+            .handle
+            .as_ref()
+            .and_then(|_| self.index_store());
+        Some(relations::RelationLookup {
+            store,
+            roots: self
+                .roots()
+                .iter()
+                .map(|r| r.root().to_path_buf())
+                .collect(),
+            indexer,
+            path: path.to_path_buf(),
+            root,
+            rel,
+            overlay: text,
+            line,
+            character,
+            mode,
+        })
+    }
+
+    /// Whether the relation index is registered.
+    pub fn relation_index_enabled(&self) -> bool {
+        self.indexing.relations.is_some()
+    }
+
+    /// Whether a build-reference provider of the relation index reads
+    /// `path` (a manifest or project file whose move can be followed).
+    pub(crate) fn relation_build_file(&self, path: &Path) -> bool {
+        let (Some(indexer), Some(root)) = (&self.indexing.relations, self.owner_root(path)) else {
+            return false;
+        };
+        let Ok(rel) = path.strip_prefix(root.root()) else {
+            return false;
+        };
+        let rel = rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        indexer.providers().iter().any(|p| {
+            p.spec()
+                .kinds
+                .contains(&ide_languages::relations::RelationKind::BuildReference)
+                && p.spec().reads(&rel)
+        })
     }
 
     /// Put `indexer` in place of the one with `id` (or drop it), restart

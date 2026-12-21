@@ -110,6 +110,16 @@
         "Linux x86_64 (development VM)"
       ]
     },
+    "cross-language": {
+      "status": "implemented",
+      "summary": "Cargo path dependencies and workspace members link both ways and are rewritten on moves. flatc, protoc and Thrift output links to its contract.",
+      "evidence": [
+        "test:crates/ide-core/tests/cross_language.rs::build_references_link_projects_both_ways",
+        "test:crates/ide-core/tests/cross_language.rs::moving_a_project_folder_rewrites_the_build_references_to_it"
+      ],
+      "detail": "Dogfooding corpus (P4-015): 124 Cargo edges, 122 confirmed by cargo metadata, the other 2 (test fixtures Cargo refuses to parse) reviewed correct. Globs and paths built from variables are skipped. Generated declarations match contract names: approximate, navigation only.",
+      "package": "P4-015"
+    },
     "refactoring-inspections": {
       "status": "implemented",
       "summary": "Server code actions filtered by scope (extract, move, organise imports, fix all); inspection levels, profiles and suppressions.",

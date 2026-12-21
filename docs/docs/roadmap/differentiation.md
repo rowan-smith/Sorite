@@ -24,7 +24,7 @@ Ratings are low, medium or high. Cost is implementation cost on top of the found
 | Change-impact analysis before commit or refactoring | Dependency and usage views are common; a combined pre-commit impact summary across languages is less so | High | Medium | Medium | On demand | P4-030, experimental until measured |
 | API and contract change analysis | Ecosystem tools exist (semver and API-compatibility checkers, OpenAPI and protobuf diff tools); IDE integration is uneven | Medium | Medium: host existing tools | Medium | On demand | P4-030 |
 | Dependency upgrade impact | Update assistants and advisory views exist; usage-aware upgrade previews are less common | Medium | Medium | Medium | On demand | P4-030 |
-| Cross-language relationship navigation | Strong in some commercial IDEs for specific pairs (for example web frameworks, injected languages) | High for polyglot work | Medium to low per relation kind | High | Index cost | P4-015, limited to kinds with measured precision |
+| Cross-language relationship navigation | Strong in some commercial IDEs for specific pairs (for example web frameworks, injected languages) | High for polyglot work | Medium to low per relation kind | High | Index cost | P4-015, limited to kinds with measured precision; [outcome](#outcome-p4-015) |
 | Architecture and dependency visualisation with boundary rules | Diagram and architecture-rule tools exist, some as commercial editions or separate products | Medium | High for project level, medium for module level | Medium | Lazy | P4-031, priority P2 |
 | Code evolution and historical context | History, annotations and hotspot tools exist as extensions and separate services | Medium | High | Low to medium | On demand | P4-032, priority P2 |
 | Performance-aware inspections | Analyser rules exist per language; linking profiler evidence to code is less common | Medium | Medium: needs profiles | Medium | On demand | Overlay in P4-032; analyser rules through P4-016; a dedicated feature is deferred |
@@ -44,6 +44,10 @@ The strongest position is not one feature. It is a combination that the architec
 ## Not pursued
 
 Natural-language code search over embeddings, team analytics, and automatic architectural refactoring are left to the [backlog](./backlog.md#after-phase-5): each needs new infrastructure, and none is required for a dependable daily driver.
+
+## Outcome: cross-language relationships (P4-015) {#outcome-p4-015}
+
+Delivered (2026-12-21) as navigation with stated evidence, and automation only where measured. Build references (Cargo, MSBuild, Maven, CMake, npm) link projects both ways; generated code links to its protobuf, FlatBuffers or Thrift contract. On the dogfooding corpus (14 repositories) every reviewed build-reference edge was correct (Cargo: 122 of 124 confirmed by `cargo metadata`, the other 2 reviewed by hand), as were the 139 contract bindings found in Apache Arrow's generated code. Only build references are rewritten automatically, and only on a reviewed move; contract bindings stay approximate and navigation-only, and npm references stay review-only until the corpus has samples. Configuration-key bindings and FFI or P/Invoke declarations are not covered: no provider reports them reliably yet. This is narrower than the injected-language support of commercial IDEs, and is not claimed as unique; what Sorite adds is that every link says how it is known, and none is applied without evidence. Details: [validation ledger](./phase-4-validation.md#p4-015).
 
 ## Verification (2026-12-18) {#verification}
 

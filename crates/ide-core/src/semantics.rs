@@ -37,6 +37,8 @@ use crate::tickets::{Current, RequestTicket};
 #[path = "navigation.rs"]
 mod navigation;
 pub use navigation::{MAX_FANOUT_PROJECTS, MAX_FANOUT_SERVERS, SemanticContext};
+#[path = "cross_language.rs"]
+mod cross_language;
 #[path = "hierarchy.rs"]
 mod hierarchy;
 #[path = "refactor_ops.rs"]
@@ -413,6 +415,10 @@ pub struct LocationItem {
     /// The project the file belongs to (its display name), for grouping.
     pub project: Option<String>,
     pub access: Option<Access>,
+    /// A cross-language result (P4-015): the relation that links it, its
+    /// evidence and whether it is ambiguous, in words. Frontends keep these
+    /// apart from same-language results.
+    pub relation: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -573,6 +579,7 @@ pub(crate) struct SemanticState {
     related: related::RelatedState,
     /// File moves and allowlisted commands of refactorings (P4-014).
     refactor: refactor_ops::RefactorState,
+    relations: cross_language::RelationsState,
 }
 
 /// Results that depend on where the caret is.
@@ -1051,12 +1058,23 @@ impl Ide {
 
     /// When automatic completion is due, for scheduling a wakeup.
     pub(crate) fn semantics_deadline(&self) -> Option<Instant> {
-        self.semantic.completion_due.as_ref().map(|(_, at, _)| *at)
+        let completion = self.semantic.completion_due.as_ref().map(|(_, at, _)| *at);
+        // A cross-language group waiting for its References list looks
+        // again shortly (bounded: it is dropped after a minute).
+        let parked = self
+            .relations_waiting()
+            .then(|| Instant::now() + std::time::Duration::from_millis(50));
+        match (completion, parked) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     pub(crate) fn semantics_tick(&mut self, now: Instant, events: &mut Vec<IdeEvent>) {
         self.related_tick(events);
+        self.relations_tick(events);
         self.refactor_tick(now);
+        self.file_move_relations_tick(events);
         if let Some((id, at, _)) = &self.semantic.completion_due
             && now >= *at
         {
@@ -2287,6 +2305,7 @@ impl Ide {
         };
         self.send_semantic(id, request.clone(), Purpose::Plain)?;
         self.start_fanout(id, &request, self.next_tag);
+        self.start_usage_relations(id, self.next_tag);
         Ok(())
     }
 
@@ -3374,6 +3393,9 @@ impl Ide {
                             title,
                             items,
                             context,
+                            // References name their query, so the
+                            // cross-language group finds its list (P4-015).
+                            query: if op == SemanticOp::References { tag } else { 0 },
                             ..Default::default()
                         });
                     }

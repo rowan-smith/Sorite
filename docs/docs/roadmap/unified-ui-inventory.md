@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 344 working, 0 partial, 0 missing.
+Totals: 345 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -178,6 +178,7 @@ Totals: 344 working, 0 partial, 0 missing.
 | Rename Symbol… | `language.renameSymbol` | palette, application menu, key, editor context menu | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
 | Restart Language Servers | `language.restartServers` | palette, application menu | palette, main menu | working | Status bar: language service item; application menu | UI-004 |
 | Safe Delete | `language.safeDelete` | palette, editor context menu (Refactor group) | palette, main menu, editor menu | working | Editor: context menu and keys | P4-014 |
+| Show Cross-Language Relations | `language.showCrossLanguageRelations` | palette, application menu, editor context menu | palette, main menu, editor menu | working | Go menu; References tool window | P4-015 |
 | Show Incoming Calls | `language.showIncomingCalls` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Show Outgoing Calls | `language.showOutgoingCalls` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Show Related Symbols | `language.showRelatedSymbols` | palette, application menu, editor context menu | palette, main menu, editor menu | working | Go menu; References tool window | P4-012 |

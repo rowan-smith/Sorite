@@ -1425,6 +1425,16 @@
   },
   {
     "category": "Language",
+    "id": "language.showCrossLanguageRelations",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Show Cross-Language Relations",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
     "id": "language.showIncomingCalls",
     "shortcut": {},
     "source": "built-in",

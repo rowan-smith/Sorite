@@ -16,7 +16,10 @@
 //!   for review;
 //! - file and folder moves (`workspace/willRenameFiles`): the servers
 //!   whose file-operation filters match return the reference updates,
-//!   reviewed together with the move as one change.
+//!   reviewed together with the move as one change. Build references
+//!   into the moved path that the relation index resolves exactly (a
+//!   Cargo path dependency, an MSBuild `ProjectReference`, …; P4-015)
+//!   are rewritten in the same change; ambiguous ones are only listed.
 //!
 //! Bounded bookkeeping only on the owner thread: one file move and one
 //! command in flight; an edit sent while no allowlisted command runs is
@@ -24,7 +27,11 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+
+use crossbeam_channel::{Receiver, bounded};
 
 use ide_languages::lsp::lsp_types;
 use ide_languages::lsp::semantic::{SemanticOp, SemanticRequest, SemanticResponse};
@@ -33,7 +40,10 @@ use ide_languages::refactoring::{Mechanism, RefactorEntry, RefactorOp, Support};
 
 use super::ActionScope;
 use crate::documents::DocumentId;
-use crate::transaction::{ChangeKind, EditProposal};
+use crate::indexing::relations::{LookupMode, MovedReference, Rewrite, rewrite_reference};
+use crate::transaction::{
+    ChangeKind, ChangeRange, ChangeTarget, EditProposal, FileChange, TextChange,
+};
 use crate::{Ide, IdeEvent, Notice};
 
 /// How long after an allowlisted command answers its edit is still
@@ -70,6 +80,18 @@ struct FileMove {
     outstanding: Vec<(u64, ServiceKey, u64)>,
     edits: Vec<(String, lsp_types::WorkspaceEdit)>,
     errors: Vec<String>,
+    /// The build references into the moved path, being found on a worker.
+    relations: Option<RelationJob>,
+    /// What the worker found (and whether it read every anchor).
+    references: Option<(Vec<MovedReference>, bool)>,
+}
+
+type ReferencesAnswer = Result<(Vec<MovedReference>, bool), String>;
+
+#[derive(Debug)]
+struct RelationJob {
+    cancel: Arc<AtomicBool>,
+    rx: Receiver<ReferencesAnswer>,
 }
 
 /// An allowlisted server command in flight.
@@ -461,7 +483,7 @@ impl Ide {
 
     /// Whether moving `path` can update references, and why not.
     pub fn file_move_availability(&self, path: &Path) -> Result<(), String> {
-        if self.file_move_services(path).is_empty() {
+        if self.file_move_services(path).is_empty() && !self.follows_build_references(path) {
             return Err(format!(
                 "No running language server updates references when {} moves; Rename or Move To in the project tree moves it without updating references",
                 path.file_name()
@@ -475,6 +497,35 @@ impl Ide {
             ));
         }
         Ok(())
+    }
+
+    /// Whether the relation index can follow build references when
+    /// `path` moves: a folder (it may hold projects) or a build file a
+    /// build-reference provider reads.
+    fn follows_build_references(&self, path: &Path) -> bool {
+        self.relation_index_enabled() && (path.is_dir() || self.relation_build_file(path))
+    }
+
+    /// Find the build references into `moved` on a worker.
+    fn start_moved_references(&self, moved: &Path) -> Result<Option<RelationJob>, String> {
+        if !self.follows_build_references(moved) {
+            return Ok(None);
+        }
+        let Some(lookup) = self.relation_lookup(moved, None, 0, 0, LookupMode::File) else {
+            return Ok(None);
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = bounded(1);
+        let waker = Arc::clone(&self.waker);
+        let stop = Arc::clone(&cancel);
+        std::thread::Builder::new()
+            .name("moved-references".into())
+            .spawn(move || {
+                let _ = tx.send(lookup.references_into(&stop));
+                waker();
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(Some(RelationJob { cancel, rx }))
     }
 
     /// Move or rename `from` to `to` (both in the open folders) with the
@@ -521,7 +572,11 @@ impl Ide {
                 Err(e) => errors.push(format!("{}: {e}", key.server_id)),
             }
         }
-        if outstanding.is_empty() {
+        let relations = self.start_moved_references(from)?;
+        if outstanding.is_empty() && (relations.is_none() || !errors.is_empty()) {
+            if let Some(job) = relations {
+                job.cancel.store(true, Ordering::Relaxed);
+            }
             return Err(errors.join("; "));
         }
         self.semantic.refactor.file_move = Some(FileMove {
@@ -531,6 +586,8 @@ impl Ide {
             outstanding,
             edits: Vec::new(),
             errors,
+            relations,
+            references: None,
         });
         Ok(())
     }
@@ -548,7 +605,32 @@ impl Ide {
     /// Stop waiting for a move's reference updates.
     pub fn cancel_file_move(&mut self) {
         self.semantic.touched = true;
-        self.semantic.refactor.file_move = None;
+        if let Some(job) = self.semantic.refactor.file_move.take()
+            && let Some(relations) = job.relations
+        {
+            relations.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Take the build references of a waiting move when they arrive.
+    pub(crate) fn file_move_relations_tick(&mut self, events: &mut Vec<IdeEvent>) {
+        let Some(job) = self.semantic.refactor.file_move.as_mut() else {
+            return;
+        };
+        let answer = match job.relations.as_ref().map(|r| r.rx.try_recv()) {
+            None | Some(Err(crossbeam_channel::TryRecvError::Empty)) => return,
+            Some(Ok(answer)) => answer,
+            // The worker ended without answering.
+            Some(Err(crossbeam_channel::TryRecvError::Disconnected)) => {
+                Err("the relation index could not be read".into())
+            }
+        };
+        job.relations = None;
+        match answer {
+            Ok(found) => job.references = Some(found),
+            Err(e) => job.errors.push(format!("build references: {e}")),
+        }
+        self.complete_file_move(events);
     }
 
     /// A `willRenameFiles` answer: `true` when it belonged to the move.
@@ -576,8 +658,20 @@ impl Ide {
             Ok(_) => {}
             Err(e) => job.errors.push(format!("{}: {e}", key.server_id)),
         }
-        if !job.outstanding.is_empty() {
-            return true;
+        self.complete_file_move(events);
+        true
+    }
+
+    /// Review the move once every server and the relation index answered.
+    fn complete_file_move(&mut self, events: &mut Vec<IdeEvent>) {
+        if self
+            .semantic
+            .refactor
+            .file_move
+            .as_ref()
+            .is_none_or(|j| !j.outstanding.is_empty() || j.relations.is_some())
+        {
+            return;
         }
         let job = self.semantic.refactor.file_move.take().expect("checked");
         self.semantic.touched = true;
@@ -585,14 +679,14 @@ impl Ide {
             events.push(IdeEvent::Notice(Notice::Warning(
                 "The move was dropped because the folder's permissions changed".into(),
             )));
-            return true;
+            return;
         }
         if !job.errors.is_empty() {
             events.push(IdeEvent::Notice(Notice::Error(format!(
                 "The reference updates could not be computed, so nothing was moved: {}",
                 job.errors.join("; ")
             ))));
-            return true;
+            return;
         }
         match self.file_move_proposal(&job) {
             Ok(proposal) => events.push(IdeEvent::Review(Box::new(proposal))),
@@ -600,7 +694,6 @@ impl Ide {
                 "The move cannot be applied: {e}"
             )))),
         }
-        true
     }
 
     fn file_move_proposal(&self, job: &FileMove) -> Result<EditProposal, String> {
@@ -623,12 +716,24 @@ impl Ide {
                 .map_err(|c| c.to_string())?;
             parts.push(proposal);
         }
+        let (build_part, build_notes, providers) = self.build_reference_part(job, &title);
+        if let Some(mut part) = build_part {
+            // One change for the person who asked for the move: under the
+            // servers' name when they computed edits too.
+            if let Some(first) = parts.first() {
+                part.source = first.source.clone();
+            }
+            parts.push(part);
+        }
         let mut proposal = if parts.is_empty() {
             EditProposal {
                 title: title.clone(),
-                source: crate::transaction::ProposalSource::LanguageServer(
-                    servers.iter().next().cloned().unwrap_or_default(),
-                ),
+                source: match servers.iter().next() {
+                    Some(server) => {
+                        crate::transaction::ProposalSource::LanguageServer(server.clone())
+                    }
+                    None => crate::transaction::ProposalSource::User,
+                },
                 explanation: String::new(),
                 evidence: Vec::new(),
                 changes: Vec::new(),
@@ -646,11 +751,151 @@ impl Ide {
             to: job.to.clone(),
         });
         let servers: Vec<_> = servers.into_iter().collect();
-        proposal.explanation = if servers.is_empty() {
+        let mut by = Vec::new();
+        if !servers.is_empty() {
+            by.push(format!("computed by {}", servers.join(", ")));
+        }
+        if !providers.is_empty() {
+            by.push(format!(
+                "build references resolved by {}",
+                providers.into_iter().collect::<Vec<_>>().join(", ")
+            ));
+        }
+        proposal.explanation = if by.is_empty() {
             "No references needed updating".into()
         } else {
-            format!("Reference updates computed by {}", servers.join(", "))
+            format!("Reference updates {}", by.join("; "))
         };
+        proposal.evidence.extend(build_notes);
         Ok(proposal)
+    }
+
+    /// The build-reference rewrites of a move, the notes on references
+    /// left alone, and the providers that resolved the rewritten ones.
+    fn build_reference_part(
+        &self,
+        job: &FileMove,
+        title: &str,
+    ) -> (Option<EditProposal>, Vec<String>, BTreeSet<String>) {
+        let mut notes = Vec::new();
+        let mut providers = BTreeSet::new();
+        let Some((found, truncated)) = &job.references else {
+            return (None, notes, providers);
+        };
+        if *truncated {
+            notes.push(
+                "Not every build reference could be read: the relation index holds more than its limit"
+                    .into(),
+            );
+        }
+        let rel = |root: &Path, p: &Path| -> Option<String> {
+            Some(
+                p.strip_prefix(root)
+                    .ok()?
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/"),
+            )
+        };
+        let mut changes: Vec<FileChange> = Vec::new();
+        for r in found {
+            let at = format!(
+                "{}:{} {}",
+                r.source.path.display(),
+                r.source.line + 1,
+                r.source.name
+            );
+            let (Some(source), Some(target), Some(from)) = (
+                rel(&r.root, &r.source.path),
+                rel(&r.root, &r.target),
+                rel(&r.root, &job.from),
+            ) else {
+                continue;
+            };
+            let Some(to) = rel(&r.root, &job.to) else {
+                notes.push(format!(
+                    "Not updated: {at} (the move leaves its folder; update it by hand)"
+                ));
+                continue;
+            };
+            let text = match rewrite_reference(&source, &r.source.name, &target, &from, &to) {
+                Rewrite::NotAPath | Rewrite::Unchanged => continue,
+                Rewrite::Refused(why) => {
+                    notes.push(format!("Not updated: {at} ({why})"));
+                    continue;
+                }
+                Rewrite::Write(text) => text,
+            };
+            if !crate::indexing::relations::AUTOMATED_PROVIDERS.contains(&r.provider.as_str()) {
+                notes.push(format!(
+                    "Not updated: {at} ({} references are not yet measured precise enough to rewrite; update it by hand if needed)",
+                    r.provider
+                ));
+                continue;
+            }
+            if r.ambiguous {
+                notes.push(format!(
+                    "Not updated: {at} (ambiguous: several projects match; update it by hand if it means the moved one)"
+                ));
+                continue;
+            }
+            let open = self.documents.values().find(|d| d.path == r.source.path);
+            let target = match open {
+                Some(doc) if doc.is_dirty() => {
+                    notes.push(format!(
+                        "Not updated: {at} (the file has unsaved changes; save it and move again)"
+                    ));
+                    continue;
+                }
+                Some(doc) => ChangeTarget::Document {
+                    id: doc.id,
+                    revision: doc.revision(),
+                },
+                None => ChangeTarget::File {
+                    path: r.source.path.clone(),
+                    version: None,
+                },
+            };
+            let start = ide_text::Utf16Position {
+                line: r.source.line,
+                character: r.source.character,
+            };
+            let end = ide_text::Utf16Position {
+                line: r.source.line,
+                character: r.source.character + r.source.name.encode_utf16().count() as u32,
+            };
+            let edit = TextChange {
+                range: ChangeRange::Utf16(start, end),
+                new_text: text.clone(),
+                // The written reference must still be there.
+                expected: Some(r.source.name.clone()),
+            };
+            notes.push(format!(
+                "Build reference: {at} becomes {text} ({})",
+                r.evidence
+            ));
+            providers.insert(r.provider.clone());
+            match changes.iter_mut().find(|c| c.target == target) {
+                Some(c) => c.edits.push(edit),
+                None => changes.push(FileChange {
+                    target,
+                    edits: vec![edit],
+                }),
+            }
+        }
+        if changes.is_empty() {
+            return (None, notes, providers);
+        }
+        let part = EditProposal {
+            title: title.to_owned(),
+            source: crate::transaction::ProposalSource::User,
+            explanation: String::new(),
+            evidence: Vec::new(),
+            changes,
+            resources: Vec::new(),
+            kind: ChangeKind::Semantic,
+        };
+        (Some(part), notes, providers)
     }
 }

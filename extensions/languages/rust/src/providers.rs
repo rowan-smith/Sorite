@@ -457,6 +457,9 @@ impl LanguageProvider for CargoProjects {
     fn id(&self) -> &ProviderId {
         &self.id
     }
+    fn relations(&self) -> Vec<std::sync::Arc<dyn ide_language_api::relations::RelationProvider>> {
+        vec![std::sync::Arc::new(crate::relations::CargoReferences)]
+    }
     fn roles(&self) -> &[ProviderRole] {
         &[ProviderRole::Project]
     }

@@ -277,6 +277,29 @@ The catalogue (`ide_language_api::refactoring`, P4-014, ADR 0106) names thirteen
 
 Analysis hosts (Roslyn or JDT workspaces outside their language servers) are not adopted; ADR 0106 records the evaluation and leaves the first slice to an owner decision.
 
+## Cross-language relations
+
+A relation links places on two sides of a language boundary (P4-015, ADR 0107). Providers implement `ide_language_api::relations::RelationProvider`: given one file (its relative path, text and, on demand, the declarations the syntax index finds), they report **anchors**. An anchor is one end of a relation: a kind, an end (`Source` refers, `Target` is referred to), an ecosystem-prefixed key, the text and position of the name, and the evidence in words. Providers are pure: they read only the file they are given, run nothing, resolve no variables, and skip what they cannot resolve (`$(...)`, `${...}`, globs, absolute paths, paths leaving the folder). Output is bounded (4,096 anchors per file, 512 bytes per text).
+
+Kinds and providers:
+
+| Kind | Providers | Joined on | Class |
+|---|---|---|---|
+| Build reference | Cargo path dependencies and workspace members (`sorite.relations.cargo`, Rust extension), MSBuild `ProjectReference` (`.msbuild`, .NET), Maven `<module>` (`.maven`, Java), CMake `add_subdirectory` (`.cmake`, C++), npm `file:`, `link:` and `workspace:` dependencies (`.npm`, JavaScript) | The referenced folder or file, inside the same open folder; npm `workspace:` by package name | Exact; ambiguous when a key has several targets |
+| Generator input | `sorite.relations.generated` (`ide_languages::contracts`): a generated file names its input (protoc's `source:` line, flatc's `x_generated.*` with `x.fbs` beside it, Thrift's `x_types` and `x_constants`) | The contract file | Exact |
+| Contract binding | The same provider plus the protobuf, FlatBuffers and Thrift contract providers: declarations in a generated file whose names derive from a contract declaration (exact, nested `Outer_Inner` for protobuf, and the generators' suffixes such as `Builder`, `Client`, `Stub`) | Contract file and declaration name | Approximate |
+| Configuration binding | None yet: no framework provider reports typed binding sites | | |
+
+Heuristic providers (`RelationSpec::heuristic`) are excluded from the index; none ship.
+
+**Index.** `crate::indexing::relations::RelationIndexer` stores each file's anchors (family `sorite.index.relations`, schema 1) through the indexing coordinator, under the same switch as the symbol index (`search.symbol_index`). Files over 2 MiB are skipped. Lookups (`RelationLookup`) run on a worker thread and read every stored anchor (at most 500,000) plus the unsaved text of the file asked about, then join anchors with the same kind and key at opposite ends (at most 2,000 edges). Ambiguous targets are sorted nearest folder first.
+
+**Navigation.** `Ide::cross_language_relations` (command `language.showCrossLanguageRelations`) lists the relations of the anchor at the caret, or of the whole file when nothing is anchored there. `find_references` starts the same lookup for the name at the caret and adds the answer to the References list as a separate group (`LocationItem::relation`), sorted after the server's results; a group that arrives before the list waits up to 60 s for it.
+
+**Automation.** `Ide::move_with_references` also asks the index for build references whose target lies in the moved file or folder (`RelationLookup::references_into`, on a worker), and rewrites each one with `rewrite_reference`, keeping its separator style, leading `./`, trailing separator and `file:`-style scheme. A reference is rewritten only when its provider is in `AUTOMATED_PROVIDERS` (measured on the corpus: Cargo, CMake, Maven, MSBuild), it is not ambiguous, its file has no unsaved changes, and its text has no quotes, escapes or entities. Each edit carries the written text as `expected`, so a file that changed since indexing fails the preflight instead of being overwritten. Everything left alone is listed in the proposal's evidence with the reason. A folder move, or a move of a build file a provider reads, is offered when the relation index is on even if no language server takes part. Contract bindings are never edited.
+
+**Rename propagation.** Renaming across a boundary is not automated. Generated code is rewritten by its generator, so a rename belongs in the contract and is followed by regeneration, which Sorite does not run (it would execute workspace tooling). Contract bindings are name matches with derived suffixes, approximate by construction. Build references carry no symbol names. Find References lists the cross-language group so a person can review those places; any rename there is their own reviewed edit.
+
 ## Syntax analysis
 
 - Grammars are compiled into the binary. A grammar's highlight query is compiled the first time a file of that language opens, then cached.

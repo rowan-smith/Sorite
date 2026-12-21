@@ -5,6 +5,7 @@
 //! whether a workspace is trusted; callers (the core) make that decision
 //! before asking for a language server.
 
+pub mod contracts;
 pub mod declarations;
 pub mod formats;
 mod language;
@@ -25,6 +26,7 @@ pub use ide_language_api::profiling;
 pub use ide_language_api::project_model;
 pub use ide_language_api::project_templates;
 pub use ide_language_api::refactoring;
+pub use ide_language_api::relations;
 pub use ide_language_api::testing;
 pub use ide_language_api::{Capability, CapabilitySet, DocumentCapabilities, ProviderKind};
 pub use language::{

@@ -124,6 +124,9 @@ struct Found {
 }
 
 impl LanguageProvider for CppProjects {
+    fn relations(&self) -> Vec<std::sync::Arc<dyn ide_language_api::relations::RelationProvider>> {
+        vec![std::sync::Arc::new(crate::relations::CmakeSubdirectories)]
+    }
     fn id(&self) -> &ProviderId {
         &self.id
     }

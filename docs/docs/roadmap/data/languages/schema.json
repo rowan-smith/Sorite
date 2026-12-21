@@ -16,7 +16,7 @@
     "cells": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["syntax", "language-versions", "sdk-versions", "targets-runtimes", "project-build", "semantic", "navigation", "hierarchies", "refactoring-operations", "refactoring-inspections", "debugging-testing", "profiling-coverage", "package-management", "framework-intelligence", "os-architecture", "toolchain"],
+      "required": ["syntax", "language-versions", "sdk-versions", "targets-runtimes", "project-build", "semantic", "navigation", "hierarchies", "refactoring-operations", "cross-language", "refactoring-inspections", "debugging-testing", "profiling-coverage", "package-management", "framework-intelligence", "os-architecture", "toolchain"],
       "patternProperties": { "^.*$": { "$ref": "#/$defs/cell" } }
     }
   },

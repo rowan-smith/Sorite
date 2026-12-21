@@ -119,6 +119,7 @@ command language.removeUnusedImports Command
 command language.renameSymbol Command
 command language.restartServers Command
 command language.safeDelete Command
+command language.showCrossLanguageRelations Command
 command language.showIncomingCalls Command
 command language.showOutgoingCalls Command
 command language.showRelatedSymbols Command

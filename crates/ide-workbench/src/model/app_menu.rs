@@ -100,6 +100,7 @@ pub fn structure() -> Vec<Node> {
                 C(ids::INCOMING_CALLS),
                 C(ids::SUBTYPES),
                 C(ids::RELATED_SYMBOLS),
+                C(ids::CROSS_LANGUAGE),
                 C(ids::GO_BACK),
                 C(ids::GO_FORWARD),
                 C(ids::NEXT_TAB),

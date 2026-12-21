@@ -18,6 +18,7 @@ mod profiling;
 mod project_facts;
 mod providers;
 mod refactorings;
+pub mod relations;
 mod requirements;
 pub mod templates;
 mod testing;

@@ -1355,3 +1355,103 @@ All on the development VM, 2026-12-21. Windows and macOS: CI runners at the chec
 - A server that changes files itself rather than through `applyEdit` is not supported, and no such command is allowlisted.
 - Folder, namespace or package moves depend on each server's file-operation filters; csharp-ls and Pyright take no part, so Move With References is not offered there (plain rename and move stay available).
 - No cross-language automation (P4-015). The WebView workbench (frozen) gets the commands through the core but no preview. Windows and macOS: CI runners at the checkpoint only.
+
+## P4-015: Cross-language relationships {#p4-015}
+
+**Result:** done, with the gaps listed under limits. Language providers report the ends of relations (anchors) per file, and the host joins them in the index: build references between projects (Cargo, MSBuild, Maven, CMake, npm), generated files and the contract they come from (protoc, flatc, Thrift), and generated declarations and the contract declarations they derive from. **Show Cross-Language Relations** lists them both ways, and Find References adds them as a separate cross-language group. Each result carries its evidence and class: build references and generator inputs are exact, name-derived contract bindings and anything ambiguous are approximate. Precision was measured on the dogfooding corpus per kind and per provider; only build references from the measured providers (Cargo, CMake, Maven, MSBuild) are automated, and only inside Move With References, as part of the one reviewed change. Rename across a boundary is investigated and not automated. Proposed [ADR 0107](../adr/0107-cross-language-relations-from-provider-anchors.md); architecture: [cross-language relations](../architecture/languages.md#cross-language-relations); guide: [cross-language relations](../guides/editor.md#cross-language-relations); outcome in [differentiation](./differentiation.md#outcome-p4-015).
+
+**Changed files:**
+- `crates/ide-language-api/src/relations.rs` (new): `RelationKind` (build reference, generator input, contract binding, configuration binding), `End`, `Anchor`, `DeclaredName`, `FileInput` (declarations computed on demand), `RelationSpec` (with `heuristic`), `RelationProvider`, `resolve` (refuses variables, globs, absolute paths, paths leaving the folder), bounds (4,096 anchors per file, 512 bytes of text). `provider.rs`: `LanguageProvider::relations` (default none); `support.rs`: `ServerProvider::with_relations`.
+- `extensions/languages/{rust,dotnet,java,cpp,javascript}/src/relations.rs` (new): Cargo path dependencies and workspace members, MSBuild `ProjectReference` (XML comments blanked), Maven `<module>`, CMake `add_subdirectory` (line and bracket comments, quoted arguments, `${}` skipped), npm `file:`, `link:` and `workspace:` dependencies (a bounded JSON walker); wired on each Projects provider.
+- `crates/ide-languages/src/contracts.rs` (new): protobuf, FlatBuffers and Thrift contract declarations; generated files recognised by the generator's own marker plus a nameable input; derived names (exact, protobuf `Outer_Inner`, generator suffixes).
+- `crates/ide-core/src/indexing/relations.rs` (new): `RelationIndexer` (family `sorite.index.relations`, schema 1; 2 MiB per file; heuristic providers excluded), `RelationLookup` (worker; at most 500,000 anchors and 2,000 edges; unsaved buffer of the asked file; build references join within one folder; ambiguous targets nearest folder first), `references_into`, `rewrite_reference`, `AUTOMATED_PROVIDERS`, `scan_edges` (corpus measurement). `indexing/mod.rs`: `relation_index_sync` (follows `search.symbol_index` and the language set), `relation_lookup`, `relation_index_enabled`, `relation_build_file`.
+- `crates/ide-core/src/cross_language.rs` (new, under `semantics`): `cross_language_relations`, the usages group for Find References (waits up to 60 s for its list), `relation_class`, `relation_note`. `semantics.rs`: `LocationItem.relation`, the plain References list carries its query, ticks. `navigation.rs`: `fanout_add`, cross-language items sorted last. `refactor_ops.rs`: build-reference rewrites in Move With References (worker lookup, per-provider gate, ambiguity, unsaved files, escapes and moves out of the folder listed with reasons; expected text on every edit); a folder or build-file move is offered without a language server when the relation index is on.
+- `commands.rs`, `command_handlers.rs`, `app_menu.rs`: `language.showCrossLanguageRelations` in the Go menu. `ide-workbench` `references.rs` and `apps/desktop/src/references_ui.rs`: cross-language results are their own group, labelled with the relation.
+- Tests: `crates/ide-core/tests/cross_language.rs` (new, 5 tests), `relations_corpus.rs` (new, ignored, corpus measurement with a `cargo metadata` oracle), unit tests in the new modules and in `references.rs`; fixtures `commands.txt`, `access-classes.txt`; `tools/ci/test-tiers.toml`. `refactoring_real.rs`: the TypeScript fixture's symlink is Unix-only (Windows clippy failed on the unused path in run 50890442066).
+- Docs: ADR 0107, [languages architecture](../architecture/languages.md#cross-language-relations), [editor guide](../guides/editor.md#cross-language-relations), [differentiation outcome](./differentiation.md#outcome-p4-015), command reference, unified UI inventory, language matrix dimension `cross-language` (data, schema, `language_matrix.py`, generated page).
+
+**Decisions:**
+- **Anchors, not matching.** Providers read one file, run nothing and resolve nothing dynamic; the host joins by key. No heuristic matcher ships, and the index refuses heuristic providers (the package's opt-in rule holds trivially until one exists).
+- **Classes:** build references and generator inputs exact; contract bindings approximate (a name derived from a contract declaration, in a file whose generator names the contract); any key with several targets ambiguous and approximate.
+- **Threshold for automation:** no wrong edge among the edges reviewed for a provider, and a provider with corpus samples. Cargo, CMake, Maven and MSBuild meet it; npm (no `file:` or `link:` sample, 4 ambiguous `workspace:` edges) and contract bindings do not, and are review-only. Automation is a rewrite of the written path inside Move With References, never a separate action.
+- **Rename propagation (investigation):** not automated. Generated code is regenerated, not edited, and running a generator executes workspace tooling (execution permission, out of scope). Contract bindings are approximate by construction; build references carry no symbol names. Find References shows the cross-language group so the person reviews those places.
+- **Configuration bindings:** the kind exists in the contract; no framework provider reports typed binding sites yet, so none are shown.
+
+### Precision on the corpus {#p4-015-precision}
+
+Dogfooding corpus tier `ci` (14 repositories, fetched by `tools/perf/corpus.py fetch --allow-network --tier ci`), `SORITE_CORPUS=~/.cache/sorite-corpus cargo test -p ide-core --features testing --test relations_corpus -- --ignored`, development VM (Linux x86_64, 4 vCPU, debug build), 2026-12-21. Edges reviewed by hand unless stated.
+
+| Kind (provider) | Edges | Correct | Notes |
+|---|---|---|---|
+| Build reference (Cargo) | 124 | 124 | 122 confirmed by `cargo metadata --no-deps --offline` (rust-medium 28/28, rust-small 1/1, Sorite 122/124); the other 2 are Sorite test fixtures without targets that Cargo refuses to parse, reviewed correct |
+| Build reference (CMake) | 69 | 69 | |
+| Build reference (MSBuild) | 21 | 21 | Small sample |
+| Build reference (Maven) | 9 | 9 | Small sample |
+| Build reference (npm) | 4 | 1 of 4 targets | All 4 ambiguous (one `workspace:*` in a Sorite fixture, four fixture packages named `util`); shown approximate, the right one listed first |
+| Generator input | 9 | 9 | 6 flatc, 3 Thrift (Apache Arrow) |
+| Contract binding | 139 | 139 | flatc Builders, enums and Traits; Thrift classes and enums (Apache Arrow) |
+
+Recall gaps seen: forward declarations are not indexed; flatc table structs declared `struct X FLATBUFFERS_FINAL_CLASS : …` are not found by the C++ declaration query (their Builders are); the corpus has no generated protobuf output (fixtures only). Scan time per repository 0.00 to 0.26 s (Apache Arrow, 5,389 files: 0.25 s), advisory.
+
+### Measurements {#p4-015-measurements}
+
+Advisory, development VM (as above). The owner thread only hands a lookup to a worker and turns the answer into a list; the move adds one worker lookup. Anchors are produced only for files a provider reads (build files, contracts, recognised generated files); other files cost an extension check. Bounds: 4,096 anchors per file, 512 bytes per text, 2 MiB per file read, 500,000 anchors read per lookup and 2,000 edges (beyond that the list says it is incomplete), one own lookup and one usages lookup at a time (a newer one cancels the older), a parked usages group for at most 60 s. Nothing runs while no lookup or move is asked for; the index work runs in the existing coordinator under its budget (ADR 0101).
+
+### Requirement trace {#p4-015-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Relation provider contract with confidence class and evidence | `ide_language_api::relations`; every `RelationEdge` carries kind, provider, evidence, ambiguity; `relation_class`, `relation_note` |
+| Generated-binding links from generator metadata; contract files to generated code | `contracts_link_to_generated_code_and_ambiguity_is_said`; contracts unit tests; corpus: 9 generator inputs, 139 contract bindings |
+| Build-system references to targets | `build_references_link_projects_both_ways`; provider unit tests in five extensions; corpus table |
+| Configuration keys to binding sites where the framework provider reports them | Kind in the contract; no provider reports them (limit) |
+| Navigation both ways and a separate cross-language group in usages | `build_references_link_projects_both_ways` (both directions), `find_references_adds_a_separate_cross_language_group`; `cross_language_results_are_their_own_group_after_the_rest` |
+| Rename propagation investigation; automation only where precision is measured and sufficient | Decisions above, ADR 0107; `moving_a_project_folder_rewrites_the_build_references_to_it`, `a_reference_from_an_unmeasured_provider_is_listed_not_rewritten`; `a_moved_project_gets_its_references_rewritten_in_their_style` |
+| Edges stored in the index with provenance | `StoredAnchor` keeps provider and evidence per anchor (family `sorite.index.relations`) |
+| Heuristic matchers opt-in and labelled | None ship; `RelationIndexer::new(…, heuristics: false)` excludes them |
+| No work on the owner thread beyond bookkeeping; bounds stated | Worker lookups; bounds under measurements |
+| No workspace code executed; untrusted input bounded | Providers are pure text readers with per-file and per-text bounds; nothing runs |
+| No automated edit crosses a boundary without evidence | Rewrites only for measured providers, unambiguous, with expected text, reviewed in one proposal; contract bindings never edited |
+| Selected project context (owner condition) | Move With References keeps the P4-013 refusal while a selection is not applied (`file_move_availability`) |
+| Precision per kind with a threshold decision | Precision table and decisions above |
+
+### Unified UI {#p4-015-unified-ui}
+
+Place U8 asks for gutter and inline navigation affordances in the editor. Delivered: the command in the Go menu and palette, the cross-language group in the References window (labelled with the relation and its evidence), and the build-reference notes in the Refactoring Preview's evidence. **Not delivered:** a gutter or inline marker on anchored lines; carried as a limit. Native only; the frozen WebView workbench gets the command through the core and shows the list as a plain location list.
+
+### Validation {#p4-015-validation}
+
+| Check | Command | Result |
+|---|---|---|
+| Core | `cargo test -p ide-core --features testing --no-fail-fast` | 1038 passed, 0 failed, 128 ignored |
+| Cross-language | `cargo test -p ide-core --features testing --test cross_language` | 5 passed |
+| Corpus | `relations_corpus -- --ignored` with `SORITE_CORPUS` | Precision table above |
+| Languages and workbench | `cargo test -p ide-workbench -p ide-languages -p ide-language-api` and the six language extension crates | 941 passed, 0 failed, 8 ignored |
+| Desktop | `cargo test -p sorite-desktop --bin sorite` | 261 passed, 0 failed, 8 ignored |
+| Fixtures | `UPDATE_COMMANDS=1`, `UPDATE_UI_INVENTORY=1`; `access-classes.txt` and command reference data by hand; `language_matrix.py --check`; `pytest tools/docs/test_language_matrix.py` | Pass |
+| Workspace build | `cargo check --workspace --all-targets --locked`; `cargo check --locked` in the session host | Pass |
+| Lints | `cargo fmt --all -- --check`; clippy `-D warnings` on ide-core (testing), ide-languages, ide-language-api, ide-workbench, sorite-desktop and the language extensions | Pass |
+| Docs | `npm run build` in `docs/` | Pass |
+
+All on the development VM, 2026-12-21. Windows and macOS: CI runners at the checkpoint.
+
+### Limits {#p4-015-limits}
+
+- No configuration-key, FFI, P/Invoke or OpenAPI relations: no provider reports them reliably yet.
+- Gradle (scripts are code), `Directory.Build.props` imports, pyproject path dependencies and paths built from variables are not read.
+- npm references are review-only (no corpus sample for `file:` and `link:`); MSBuild and Maven automation rests on small samples (21 and 9 edges) and every rewrite is still reviewed.
+- Contract bindings miss forward declarations and flatc table structs marked `FLATBUFFERS_FINAL_CLASS`; generated protobuf output has fixture coverage only.
+- A reference into a moved folder is found from the index as last updated; a build file changed on disk since then fails the preflight (expected text) rather than being overwritten.
+- No gutter or inline affordance (U8). The WebView workbench (frozen) shows the list without groups.
+
+## P4-015 checkpoint: navigation and refactoring {#p4-015-checkpoint}
+
+Owner review of P4-011 to P4-015 ([queue](./phase-4.md)). Decisions asked: accept [ADR 0105](../adr/0105-workspace-refactoring-transactions.md) (refactoring transactions), [ADR 0106](../adr/0106-refactoring-operations-by-provider-capability.md) (refactoring operations, with the analysis-host decision) and [ADR 0107](../adr/0107-cross-language-relations-from-provider-anchors.md) (cross-language relations), and approve P4-016 onwards.
+
+| Question | Answer and evidence |
+|---|---|
+| Data safety of workspace transactions | Every refactoring is one reviewed proposal ([P4-013](#p4-013)): preflight (stale revisions, overlaps, expected text), approvals for risky targets, journalled multi-file save with rollback and interrupted-save recovery, undo and redo across files. Server edits from allowlisted commands come back for review only ([P4-014](#p4-014)); build-reference rewrites carry expected text ([P4-015](#p4-015)). |
+| Provider coverage | Real-server tests: rename across three projects with rust-analyzer, csharp-ls, Pyright and typescript-language-server; extract and inline with rust-analyzer, csharp-ls and TypeScript; hierarchies with csharp-ls, rust-analyzer and Pyright. Java and C++ tables declared, not run against real servers here. Per language in the [compatibility matrix](./language-compatibility.md) (dimensions navigation, hierarchies, refactoring operations, cross-language). |
+| Honest capability reporting | Operations offered only where table and live server allow, each disabled state with a reason; selected-context refusal (owner condition); results classed exact, approximate or textual; cross-language links say their evidence and ambiguity; automation only where measured. |
+| Extended CI | To be recorded from the checkpoint run. |
+| Owner acceptance | Pending. |

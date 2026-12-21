@@ -102,6 +102,15 @@
         "Linux x86_64 (development VM)"
       ]
     },
+    "cross-language": {
+      "status": "partial",
+      "summary": "Generated Python (protoc _pb2, Thrift) links to its contract. No build-system references: pyproject path dependencies are not read yet.",
+      "evidence": [
+        "test:crates/ide-core/tests/cross_language.rs::contracts_link_to_generated_code_and_ambiguity_is_said"
+      ],
+      "detail": "Contract bindings are name matches inside a file whose generator names the contract: approximate, navigation only.",
+      "package": "P4-015"
+    },
     "refactoring-inspections": {
       "status": "implemented",
       "summary": "Server code actions filtered by scope (extract, move, organise imports, fix all); inspection levels, profiles and suppressions.",

@@ -1912,6 +1912,13 @@
    "package": "P4-012",
    "note": "Source and test files paired by name; test index entries added"
   },
+  "language.showCrossLanguageRelations": {
+   "native": "working",
+   "native_entry": "palette, application menu, editor context menu",
+   "place": "Go menu; References tool window",
+   "package": "P4-015",
+   "note": "Generated code to its contract, build references to projects; Find References adds them as a cross-language group"
+  },
   "language.showRelatedSymbols": {
    "native": "working",
    "native_entry": "palette, application menu, editor context menu",

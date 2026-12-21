@@ -284,6 +284,18 @@ impl Ide {
         true
     }
 
+    /// Cross-language results for the fan-out whose own request was
+    /// `query` (P4-015): merged as a separate group. `false` when that
+    /// fan-out has finished.
+    pub(super) fn fanout_add(&mut self, query: u64, items: Vec<LocationItem>) -> bool {
+        let Some(fanout) = self.semantic.fanout.as_mut().filter(|f| f.primary == query) else {
+            return false;
+        };
+        merge(fanout, items);
+        self.publish_fanout();
+        true
+    }
+
     /// An answer from a dependent's server. `true` when `tag` was one.
     pub(super) fn finish_fanout(
         &mut self,
@@ -339,9 +351,22 @@ impl Ide {
         };
         let mut items = fanout.items.clone();
         self.label_projects(&mut items);
+        // Cross-language results (P4-015) come after the server's.
         items.sort_by(|a, b| {
-            (&a.project, a.class, &a.path, a.position)
-                .cmp(&(&b.project, b.class, &b.path, b.position))
+            (
+                a.relation.is_some(),
+                &a.project,
+                a.class,
+                &a.path,
+                a.position,
+            )
+                .cmp(&(
+                    b.relation.is_some(),
+                    &b.project,
+                    b.class,
+                    &b.path,
+                    b.position,
+                ))
         });
         let context = self.context_notes(&items);
         let fanout = self.semantic.fanout.as_mut().expect("checked");
@@ -421,7 +446,7 @@ fn merge(fanout: &mut Fanout, items: Vec<LocationItem>) {
             item.position.line,
             item.position.character,
         )) {
-            debug_assert_eq!(item.class, ResultClass::Exact);
+            debug_assert!(item.class == ResultClass::Exact || item.relation.is_some());
             fanout.items.push(item);
         }
     }

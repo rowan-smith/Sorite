@@ -654,6 +654,13 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
         None
     }
 
+    /// Cross-language relation providers this language contributes (its
+    /// build files' project references, for example). Each reads one file
+    /// at a time and runs nothing (P4-015).
+    fn relations(&self) -> Vec<std::sync::Arc<dyn crate::relations::RelationProvider>> {
+        Vec::new()
+    }
+
     /// The debug provider can launch one source file of a project as a
     /// program (an interpreted language), so the host offers the active
     /// file as a debug target.

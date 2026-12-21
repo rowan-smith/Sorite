@@ -52,6 +52,7 @@ DIMENSIONS = (
     ("navigation", "Solution-wide navigation"),
     ("hierarchies", "Hierarchies and related navigation"),
     ("refactoring-operations", "Refactoring operations"),
+    ("cross-language", "Cross-language relations"),
     ("refactoring-inspections", "Refactoring and inspections"),
     ("debugging-testing", "Debugging and testing"),
     ("profiling-coverage", "Profiling and coverage"),

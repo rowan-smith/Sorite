@@ -18,6 +18,9 @@ pub struct Group {
     /// Exact, approximate or textual: kept apart so a guess never sits
     /// among exact results.
     pub class: ResultClass,
+    /// The cross-language relation of its results (P4-015), shown as a
+    /// separate group after the language server's results.
+    pub relation: Option<String>,
     /// The path as shown (relative to its workspace folder).
     pub shown: String,
     /// Indexes into the list's items.
@@ -112,22 +115,23 @@ impl References {
         }
         let mut groups: Vec<Group> = Vec::new();
         for (i, item) in list.items.iter().enumerate() {
-            match groups
-                .iter_mut()
-                .find(|g| g.path == item.path && g.class == item.class)
-            {
+            match groups.iter_mut().find(|g| {
+                g.path == item.path && g.class == item.class && g.relation == item.relation
+            }) {
                 Some(g) => g.items.push(i),
                 None => groups.push(Group {
                     path: item.path.clone(),
                     project: item.project.clone(),
                     class: item.class,
+                    relation: item.relation.clone(),
                     shown: shown(&item.path),
                     items: vec![i],
                 }),
             }
         }
-        // Exact results first; the core's order within each class.
-        groups.sort_by_key(|g| g.class);
+        // Exact results first, cross-language ones last; the core's order
+        // within each.
+        groups.sort_by_key(|g| (g.relation.is_some(), g.class));
         let mut projects: Vec<&Option<String>> = list.items.iter().map(|i| &i.project).collect();
         projects.sort();
         projects.dedup();
@@ -322,6 +326,20 @@ mod tests {
         let v = r.view(&other, shown);
         assert_eq!(v.rows.len(), 5);
         assert_eq!(r.selected_index(&v), None);
+    }
+
+    #[test]
+    fn cross_language_results_are_their_own_group_after_the_rest() {
+        let mut l = list();
+        l.items[0].relation = Some("generated from (contract binding: flatc)".into());
+        let mut r = References::default();
+        let v = r.view(&l, shown);
+        // a.rs has a same-language result and a cross-language one: two
+        // groups, the cross-language one last.
+        assert_eq!(v.groups.len(), 3);
+        assert_eq!(v.groups[2].items, vec![0]);
+        assert!(v.groups[2].relation.is_some());
+        assert!(v.groups[..2].iter().all(|g| g.relation.is_none()));
     }
 
     #[test]
