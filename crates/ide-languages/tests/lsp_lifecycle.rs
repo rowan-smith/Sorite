@@ -1455,3 +1455,39 @@ fn a_stop_while_starting_is_not_undone_by_the_initialize_answer() {
     }
     assert_eq!(seen, [ServiceState::Stopped]);
 }
+
+#[test]
+fn a_server_that_does_not_finish_starting_says_what_it_last_wrote() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let config = fake_server(&[
+        "--delay",
+        "initialize=10000",
+        "--stderr",
+        "Waiting for the workspace lock",
+    ]);
+    let mut manager = LanguageServiceManager::new(
+        ResourcePolicy {
+            init_timeout: Duration::from_millis(500),
+            ..policy(60_000)
+        },
+        || {},
+    );
+    let a = Document::from_text("fn main() {}\n");
+    let ua = uri(root, "a.rs");
+    manager
+        .open_document(&key(root), &config, ua.clone(), "rust", 0, || a.text())
+        .unwrap();
+    let message = wait_for(&mut manager, &[(ua, &a)], |event| match event {
+        ManagerEvent::StateChanged {
+            state: ServiceState::Failed { message },
+            ..
+        } => Some(message.clone()),
+        _ => None,
+    });
+    assert!(
+        message.starts_with("language server did not finish initialising in time")
+            && message.ends_with("its last output: Waiting for the workspace lock"),
+        "{message}"
+    );
+}

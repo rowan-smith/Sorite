@@ -42,6 +42,10 @@ use super::semantic::{SemanticOp, SemanticRequest, SemanticResponse, TriggerChar
 use super::{ServerConfig, path_to_uri};
 use crate::{Capability, CapabilitySet};
 
+/// Lines of a server's error output quoted when it does not finish
+/// starting in time.
+const STALL_TAIL_LINES: usize = 8;
+
 /// Resource policy for language services. Values are deliberately modest;
 /// see the lazy-loading documentation for the rationale.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1812,10 +1816,22 @@ impl LanguageServiceManager {
                 }
                 ServiceState::Starting => {
                     if now.duration_since(service.started_at) > policy.init_timeout {
+                        // What the server last wrote says why (a missing
+                        // runtime, a locked index, a slow import).
+                        let tail: Vec<String> = service
+                            .client
+                            .as_ref()
+                            .map(|c| c.stderr_tail())
+                            .unwrap_or_default();
+                        let tail = tail[tail.len().saturating_sub(STALL_TAIL_LINES)..].join("\n");
                         retire(service, "the language server did not start in time", events);
-                        let state = ServiceState::Failed {
-                            message: "language server did not finish initialising in time".into(),
-                        };
+                        let mut message =
+                            String::from("language server did not finish initialising in time");
+                        if !tail.trim().is_empty() {
+                            message.push_str("; its last output: ");
+                            message.push_str(tail.trim());
+                        }
+                        let state = ServiceState::Failed { message };
                         service.state = state.clone();
                         events.push(ManagerEvent::StateChanged {
                             key: key.clone(),

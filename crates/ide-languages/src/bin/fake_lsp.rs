@@ -119,6 +119,11 @@ fn main() {
         })
         .collect();
     let _ = UNVERSIONED.set(args.iter().any(|a| a == "--unversioned"));
+    // `--stderr TEXT`: write a line to the error output first (as a server
+    // reporting why it is slow to start).
+    if let Some(text) = value_of("--stderr") {
+        eprintln!("{text}");
+    }
     let stdin = io::stdin();
     let mut reader = BufReader::new(stdin.lock());
     let mut stdout = io::stdout();
