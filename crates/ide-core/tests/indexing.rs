@@ -325,9 +325,11 @@ fn a_killed_session_resumes_without_redoing_committed_work() {
         status(ide).is_some_and(|s| s.indexed >= 40)
     });
     let committed = status(&f.ide).unwrap().indexed as usize;
-    let first_calls = f.indexer.count();
-    // The session ends mid-run (shutdown cancels at the next file).
+    // The session ends mid-run (shutdown cancels at the next file). Files
+    // keep being indexed until then, so the first session's calls are
+    // counted after it.
     f.ide.shutdown();
+    let first_calls = f.indexer.count();
     drop(std::mem::replace(
         &mut f.ide,
         Ide::new(IdeOptions::new(ConfigPaths::at(
