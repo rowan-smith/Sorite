@@ -138,8 +138,8 @@ modules = ["crates/ide-sys-fd/src/linux.rs#"]
 operations = ["syscall"]
 syscalls = ["SYS_close_range"]
 platforms = ["linux"]
-# Only ide-process may depend on the crate, and only the agent supervisor's
-# descriptor module may call its function.
+# Only ide-process may depend on the crate, and only the agent supervisor
+# (crates/ide-process/src/contained/supervisor.rs) may call its function.
 dependants = ["crates/ide-process"]
 api = ["mark_inherited_close_on_exec"]
 callers = ["crates/ide-process/src/contained/supervisor.rs"]

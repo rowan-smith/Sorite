@@ -161,6 +161,17 @@ class BoundaryCheck(unittest.TestCase):
             PRIVATE.replace("GetAce(0)", "GetAce(u32::from(helper(0)))") + "\nfn helper(x: u8) -> u8 { x }\n",
         )
         self.assertEqual(self.repo.errors(), [])
+        # A same-named local function does not hide a path-qualified foreign call.
+        self.repo.add(
+            "crates/private/src/lib.rs",
+            PRIVATE.replace("GetAce(0)", "libc::close(0)") + "\nfn close(x: u8) -> u8 { x }\n",
+        )
+        self.assertOne("`close` is not an operation of E-01")
+        self.repo.add(
+            "crates/private/src/lib.rs",
+            PRIVATE.replace("GetAce(0)", "self::close(0)") + "\nfn close(x: u8) -> u8 { x }\n",
+        )
+        self.assertEqual(self.repo.errors(), [])
 
     def test_a_raw_syscall_must_name_a_registered_syscall(self):
         register = REGISTER.replace('operations = ["GetAce", "LocalFree"]', 'operations = ["GetAce", "syscall"]\nsyscalls = ["SYS_close_range"]')

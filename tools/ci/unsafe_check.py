@@ -12,7 +12,8 @@ cannot see, or could be switched off from:
   including their string literals, because the lints do not see code that
   another crate's macro expands to;
 - in a registered module, every function called inside an `unsafe` block
-  is one of the entry's operations, a function defined in the same file,
+  is one of the entry's operations, a function defined in the same file
+  (called unqualified or through `self::`),
   or one of a few `std` conversions (`SAFE_CALLS`), whatever its case;
   and a raw `syscall(` names one of the entry's `syscalls` first;
 - the WebView's patches add no `unsafe`; no `.cargo/config.toml` or
@@ -354,7 +355,12 @@ def scan_source(path: str, text: str, register: Register, scan_strings: bool = F
             and toks[i + 1].text == "("
             and (i == 0 or toks[i - 1].text not in (".",))
         ):
-            if t.text not in inside.operations and t.text not in own | SAFE_CALLS | {"Some", "Ok", "Err", "Self"}:
+            # A path-qualified call (`libc::close(`) is foreign even when the
+            # file defines a function of the same name; only `self::` and
+            # `Self::` reach the file's own functions.
+            qualified = i >= 2 and toks[i - 1].text == ":" and toks[i - 2].text == ":"
+            local = own if not qualified or (i >= 3 and toks[i - 3].text in ("self", "Self")) else set()
+            if t.text not in inside.operations and t.text not in local | SAFE_CALLS | {"Some", "Ok", "Err", "Self"}:
                 errors.append(f"{path}:{t.line}: `{t.text}` is not an operation of {inside.entry}")
             elif t.text == "syscall":
                 # The first argument's last path segment is the syscall.
