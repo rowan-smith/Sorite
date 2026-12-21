@@ -685,6 +685,55 @@ fn csharp_ls_serves_the_solution() {
                 .caret_display(pricing)
                 .is_some_and(|(line, _)| line == 6)
     });
+
+    // P4-011: usages in three projects, from the one solution server,
+    // grouped by project; warm latency recorded (advisory).
+    caret(&mut ide, pricing, 5, 28);
+    let mut timings = Vec::new();
+    for round in 0..21 {
+        let started = Instant::now();
+        ide.find_references(pricing).unwrap();
+        // A tight loop: the latency is not rounded to a poll interval.
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !ide
+            .locations()
+            .is_some_and(|l| l.searching == 0 && l.items.len() >= 3)
+        {
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for references"
+            );
+            ide.poll(Instant::now());
+            ide.wait_for_background(Duration::from_millis(1));
+        }
+        if round > 0 {
+            timings.push(started.elapsed());
+        }
+        if round < 20 {
+            ide.close_locations();
+        }
+    }
+    let list = ide.locations().unwrap().clone();
+    let mut projects: Vec<&str> = list
+        .items
+        .iter()
+        .filter_map(|i| i.project.as_deref())
+        .collect();
+    projects.sort();
+    projects.dedup();
+    assert_eq!(
+        projects,
+        ["Shop.App", "Shop.Core", "Shop.Tests"],
+        "{list:?}"
+    );
+    assert!(list.title.ends_with("in 3 projects"), "{}", list.title);
+    timings.sort();
+    eprintln!(
+        "P4-011 find references (csharp-ls, warm, 3 projects): p50 {:?} p95 {:?} over {} runs",
+        timings[timings.len() / 2],
+        timings[timings.len() * 95 / 100],
+        timings.len()
+    );
 }
 
 /// The folder of the installation the `dotnet` on PATH belongs to, links

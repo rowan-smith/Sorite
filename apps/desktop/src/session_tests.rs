@@ -67,6 +67,7 @@ fn twenty_and_conversations(ws: &Workspace) -> EditorSession {
             },
         ],
         active_group: 0,
+        ..Default::default()
     }
 }
 

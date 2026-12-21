@@ -70,6 +70,8 @@ These keys belong to the controls themselves, not to commands, so they cannot be
 
 | Command | Windows and Linux | macOS | Id |
 |---|---|---|---|
+| Back | Ctrl+Alt+Left | ⌘⌥← | `go.back` |
+| Forward | Ctrl+Alt+Right | ⌘⌥→ | `go.forward` |
 | Go to File… | Ctrl+P | ⌘P | `go.quickOpen` |
 | Go to Line… | Ctrl+G | ⌘G | `go.toLine` |
 

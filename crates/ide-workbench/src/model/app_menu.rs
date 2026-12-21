@@ -94,6 +94,8 @@ pub fn structure() -> Vec<Node> {
                 C(ids::GO_TO_LINE),
                 C(ids::GOTO_DEFINITION),
                 C(ids::FIND_REFERENCES),
+                C(ids::GO_BACK),
+                C(ids::GO_FORWARD),
                 C(ids::NEXT_TAB),
                 C(ids::PREVIOUS_TAB),
             ],

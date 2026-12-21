@@ -102,6 +102,13 @@ pub struct ConversationTab {
     pub reads: u64,
     stale: bool,
     built: bool,
+    /// Names in the model's text being resolved across the workspace
+    /// (P4-011): the text they were asked for and the lookup.
+    symbols: Option<(String, ide_core::ai_links::SymbolLinkLookup)>,
+    /// Links from that lookup, kept apart from the outline's and files'.
+    symbol_links: Vec<AnswerLink>,
+    /// When a stale lookup was last asked again (at most every 2 s).
+    asked: Option<std::time::Instant>,
 }
 
 impl ConversationTab {
@@ -116,6 +123,7 @@ impl ConversationTab {
 
     /// Read again if something changed since the last read.
     pub fn refresh(&mut self, ide: &mut Ide, id: &ConversationId) {
+        self.poll_symbol_links(ide);
         if self.built && !self.stale {
             return;
         }
@@ -217,9 +225,52 @@ impl ConversationTab {
             });
     }
 
+    /// Take the workspace symbol links when they have arrived; ask again
+    /// (at most every 2 s) when the index or the documents changed.
+    fn poll_symbol_links(&mut self, ide: &Ide) {
+        use ide_core::ai_links::SymbolLinks;
+        let Some((text, lookup)) = &self.symbols else {
+            return;
+        };
+        match ide.answer_symbol_links(lookup) {
+            SymbolLinks::Pending => {}
+            SymbolLinks::Ready(found) => {
+                self.symbol_links = symbol_answer_links(ide, found);
+                self.symbols = None;
+                self.merge_symbol_links();
+            }
+            SymbolLinks::Stale => {
+                let now = std::time::Instant::now();
+                if self
+                    .asked
+                    .is_none_or(|t| now.duration_since(t) >= std::time::Duration::from_secs(2))
+                {
+                    let text = text.clone();
+                    self.asked = Some(now);
+                    self.symbols = ide
+                        .request_answer_symbol_links(&text)
+                        .map(|lookup| (text, lookup));
+                }
+            }
+            SymbolLinks::Failed(_) => self.symbols = None,
+        }
+    }
+
+    fn merge_symbol_links(&mut self) {
+        for link in &self.symbol_links {
+            if self.links.len() >= MAX_LINKS * 4 {
+                break;
+            }
+            if !self.links.iter().any(|l| l.label == link.label) {
+                self.links.push(link.clone());
+            }
+        }
+    }
+
     fn build(&mut self, ide: &Ide) {
         let mut text = Transcript::default();
         let mut links = Vec::new();
+        let mut model_text = String::new();
         if self.loaded_from > 0 {
             text.push(
                 &format!("{} earlier messages not shown", self.loaded_from),
@@ -247,6 +298,10 @@ impl ConversationTab {
             }
             if model {
                 collect_links(ide, &body, &mut links);
+                if model_text.len() < MAX_TURN_BYTES {
+                    model_text.push_str(&body);
+                    model_text.push('\n');
+                }
             }
         }
         if let Some(agent) = self.agent.as_ref().filter(|_| self.live) {
@@ -276,6 +331,14 @@ impl ConversationTab {
                 .map_or(0, |a| (a.len() as u64).rotate_left(13) | 1);
         self.transcript = text.stamped(self.transcript.version().wrapping_add(1) ^ version);
         self.links = links;
+        // Names the outline does not know are looked up workspace-wide.
+        if self.symbols.as_ref().is_none_or(|(t, _)| *t != model_text) {
+            self.symbols = ide
+                .request_answer_symbol_links(&model_text)
+                .map(|lookup| (model_text, lookup));
+            self.asked = Some(std::time::Instant::now());
+        }
+        self.merge_symbol_links();
     }
 
     pub fn loaded(&self) -> usize {
@@ -295,6 +358,8 @@ fn collect_links(ide: &Ide, text: &str, links: &mut Vec<AnswerLink>) {
             ide_core::ai_links::AnswerLink::Symbol { text, path, line } => {
                 (text, path, Some(line as usize))
             }
+            // Only the workspace lookup offers choices.
+            ide_core::ai_links::AnswerLink::Choice { .. } => continue,
         };
         if links.len() >= MAX_LINKS * 4 {
             return;
@@ -303,6 +368,55 @@ fn collect_links(ide: &Ide, text: &str, links: &mut Vec<AnswerLink>) {
             links.push(AnswerLink { label, path, line });
         }
     }
+}
+
+/// Workspace symbol links as the tab lists them: one declaration is a
+/// link with the name; a name declared in several places is one link per
+/// place, each saying where, so the person chooses (nothing is guessed).
+fn symbol_answer_links(ide: &Ide, found: Vec<ide_core::ai_links::AnswerLink>) -> Vec<AnswerLink> {
+    let shown = |path: &std::path::Path| match ide.owner_root(path) {
+        Some(r) => path
+            .strip_prefix(r.root())
+            .unwrap_or(path)
+            .to_string_lossy()
+            .into_owned(),
+        None => path.display().to_string(),
+    };
+    let mut out = Vec::new();
+    for link in found {
+        match link {
+            ide_core::ai_links::AnswerLink::Symbol { text, path, line } => out.push(AnswerLink {
+                label: text,
+                path,
+                line: Some(line as usize),
+            }),
+            ide_core::ai_links::AnswerLink::Choice {
+                text,
+                places,
+                truncated,
+            } => {
+                for place in places {
+                    let mut label = format!("{text} in {}:{}", shown(&place.path), place.line);
+                    if let Some(container) = &place.container {
+                        label.push_str(&format!(" ({container})"));
+                    }
+                    out.push(AnswerLink {
+                        label,
+                        path: place.path,
+                        line: Some(place.line as usize),
+                    });
+                }
+                if truncated && let Some(last) = out.last_mut() {
+                    last.label.push_str(" (more declarations are not listed)");
+                }
+            }
+            ide_core::ai_links::AnswerLink::File { .. } => {}
+        }
+        if out.len() >= MAX_LINKS * 2 {
+            break;
+        }
+    }
+    out
 }
 
 /// The open tabs' state, by conversation, and the new-conversation draft.

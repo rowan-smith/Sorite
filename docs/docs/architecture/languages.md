@@ -243,6 +243,18 @@ Each grammar for a programming language has a **declaration query** (`crates/ide
 
 Results are approximate: names are not resolved, and declarations that macros, generators or the preprocessor produce are missing. How the index is kept and merged with language servers is on the [Indexing](./indexing.md#the-symbol-index) page.
 
+## Solution-wide navigation
+
+Usages and implementations are answered across projects by one navigation service in the core (`crates/ide-core/src/navigation.rs`, P4-011). The request goes to the document's own server as before. The project graph (P4-007) then names the projects that depend on the document's project, transitively and bounded (`MAX_FANOUT_PROJECTS` 32). The same request goes to those projects' servers when they are running or starting (`MAX_FANOUT_SERVERS` 8). A server that is not running is never started for a query, and its project is listed as not searched. Answers are merged and de-duplicated by position, bounded by `MAX_RESULTS` (10,000; past that the title says the list is cut), sorted by project, class and file, and published as they arrive. The list carries:
+
+- `searching`: answers still expected;
+- `partial`: projects not searched, servers that restarted or failed, or a search stopped early;
+- `context`: projects whose explicitly selected configuration or variant (`project.configuration`, `project.variant`) the answering server does not apply. `Ide::semantic_context` reports this per project. No language server receives these selections yet, so any selection makes the project not applied. Operations that change code on the strength of such answers refuse (P4-013).
+
+Each result has a class (`Exact` from a language server, or `Approximate` or `Textual`), the project it belongs to (the build target inside a solution with several, such as a .NET solution's projects), and read or write access where the provider reports it. A newer query, an edit of the document or a permission change cancels the outstanding requests. The list it was filling then says that not every project answered. An answer for an older revision is dropped. A file with unsaved changes is not sent to the other projects' servers, which read files from disk; the list says so. A server per project multiplies memory, which is why only servers that are already running are asked; idle unloading (P4-010) applies to them as usual.
+
+Navigation history is a frontend model (`ide_workbench::model::navigation`): places (a file position or a contributed tab, with its group), bounded at 100 and saved in the workspace session (`EditorSession.history`). It follows renames, and places in deleted files are skipped.
+
 ## Syntax analysis
 
 - Grammars are compiled into the binary. A grammar's highlight query is compiled the first time a file of that language opens, then cached.

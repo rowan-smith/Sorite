@@ -81,6 +81,14 @@
         "Linux x86_64 (container, GCC 13.3, CMake 3.28, Ninja, Meson 1.3, GoogleTest 1.14, clangd 18, lldb-dap 18)"
       ]
     },
+    "navigation": {
+      "status": "implemented",
+      "summary": "Usages and implementations fan out over the project graph and are grouped by project; not yet checked with this language's real server.",
+      "detail": "The core asks the running servers of dependent projects too and never starts one for a query (P4-011). Checked with the fake server; a multi-project run with this ecosystem's real server is still to do.",
+      "evidence": [
+        "test:crates/ide-core/tests/semantics.rs::references_reach_dependent_projects_with_running_servers"
+      ]
+    },
     "refactoring-inspections": {
       "status": "partial",
       "summary": "clangd rename, formatting and code actions; clang-tidy checks a project's .clang-tidy enables become reviewable fixes.",

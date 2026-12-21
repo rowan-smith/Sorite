@@ -7,12 +7,17 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use ide_core::semantics::LocationList;
+use ide_core::semantics::{LocationList, ResultClass};
 
-/// The references of one file, in the core's order.
+/// The references of one file and class, in the core's order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
     pub path: PathBuf,
+    /// The project the file belongs to, when the list spans several.
+    pub project: Option<String>,
+    /// Exact, approximate or textual: kept apart so a guess never sits
+    /// among exact results.
+    pub class: ResultClass,
     /// The path as shown (relative to its workspace folder).
     pub shown: String,
     /// Indexes into the list's items.
@@ -31,20 +36,42 @@ pub enum Row {
 pub struct ReferencesView {
     pub title: String,
     pub count: usize,
+    /// Distinct projects among the results.
+    pub projects: usize,
     pub groups: Vec<Group>,
     pub rows: Vec<Row>,
+    /// Answers still coming.
+    pub searching: usize,
+    /// Lines on what the list is missing or does not follow (projects not
+    /// searched, selections a server does not apply).
+    pub notes: Vec<String>,
 }
 
 impl ReferencesView {
-    /// "3 references in 2 files".
+    /// "3 references in 2 files", with the projects when there are
+    /// several and the answers still coming.
     pub fn summary(&self) -> String {
         let n = self.count;
-        let f = self.groups.len();
-        format!(
+        let mut files: Vec<&Path> = self.groups.iter().map(|g| g.path.as_path()).collect();
+        files.sort();
+        files.dedup();
+        let f = files.len();
+        let mut text = format!(
             "{n} reference{} in {f} file{}",
             if n == 1 { "" } else { "s" },
             if f == 1 { "" } else { "s" }
-        )
+        );
+        if self.projects > 1 {
+            text.push_str(&format!(" and {} projects", self.projects));
+        }
+        if self.searching > 0 {
+            text.push_str(&format!(
+                ", searching {} more project{}",
+                self.searching,
+                if self.searching == 1 { "" } else { "s" }
+            ));
+        }
+        text
     }
 }
 
@@ -60,9 +87,10 @@ enum Selected {
 pub struct References {
     collapsed: HashSet<PathBuf>,
     selected: Option<Selected>,
-    /// The list the state belongs to (title and length): a new list
-    /// starts again.
-    list: Option<(String, usize)>,
+    /// The list the state belongs to (its query, or title and length for
+    /// a list that comes whole): a new list starts again, a list that is
+    /// still streaming keeps the folds and the selection.
+    list: Option<(u64, String, usize)>,
 }
 
 impl References {
@@ -72,7 +100,11 @@ impl References {
         list: &LocationList,
         mut shown: impl FnMut(&Path) -> String,
     ) -> ReferencesView {
-        let key = (list.title.clone(), list.items.len());
+        let key = if list.query != 0 {
+            (list.query, String::new(), 0)
+        } else {
+            (0, list.title.clone(), list.items.len())
+        };
         if self.list.as_ref() != Some(&key) {
             self.list = Some(key);
             self.collapsed.clear();
@@ -80,15 +112,26 @@ impl References {
         }
         let mut groups: Vec<Group> = Vec::new();
         for (i, item) in list.items.iter().enumerate() {
-            match groups.iter_mut().find(|g| g.path == item.path) {
+            match groups
+                .iter_mut()
+                .find(|g| g.path == item.path && g.class == item.class)
+            {
                 Some(g) => g.items.push(i),
                 None => groups.push(Group {
                     path: item.path.clone(),
+                    project: item.project.clone(),
+                    class: item.class,
                     shown: shown(&item.path),
                     items: vec![i],
                 }),
             }
         }
+        // Exact results first; the core's order within each class.
+        groups.sort_by_key(|g| g.class);
+        let mut projects: Vec<&Option<String>> = list.items.iter().map(|i| &i.project).collect();
+        projects.sort();
+        projects.dedup();
+        let projects = projects.len();
         let mut rows = Vec::with_capacity(list.items.len() + groups.len());
         for (gi, g) in groups.iter().enumerate() {
             let expanded = !self.collapsed.contains(&g.path);
@@ -103,8 +146,11 @@ impl References {
         ReferencesView {
             title: list.title.clone(),
             count: list.items.len(),
+            projects,
             groups,
             rows,
+            searching: list.searching,
+            notes: list.partial.iter().chain(&list.context).cloned().collect(),
         }
     }
 
@@ -187,7 +233,10 @@ impl References {
 /// A stable key for a row (its accessibility and focus id).
 pub fn row_key(row: Row, view: &ReferencesView) -> (u8, String, usize) {
     match row {
-        Row::File { group, .. } => (0, view.groups[group].shown.clone(), 0),
+        Row::File { group, .. } => {
+            let g = &view.groups[group];
+            (0, g.shown.clone(), g.class as usize)
+        }
         Row::Item { group, item } => (1, view.groups[group].shown.clone(), item),
     }
 }
@@ -204,11 +253,13 @@ mod tests {
             path: PathBuf::from(p),
             position: Utf16Position { line, character: 4 },
             preview: Some(format!("line {line}")),
+            ..Default::default()
         };
         LocationList {
             title: "References to total".into(),
             references: true,
             items: vec![at("/w/a.rs", 1), at("/w/b.rs", 7), at("/w/a.rs", 9)],
+            ..Default::default()
         }
     }
 
@@ -271,5 +322,55 @@ mod tests {
         let v = r.view(&other, shown);
         assert_eq!(v.rows.len(), 5);
         assert_eq!(r.selected_index(&v), None);
+    }
+
+    #[test]
+    fn several_projects_and_classes_are_told_apart() {
+        let mut l = list();
+        l.items[1].project = Some("app".into());
+        l.items[0].project = Some("core".into());
+        l.items[2].project = Some("core".into());
+        l.items[2].class = ResultClass::Textual;
+        l.searching = 1;
+        l.partial = vec!["tools: not searched".into()];
+        let mut r = References::default();
+        let v = r.view(&l, shown);
+        assert_eq!(
+            v.summary(),
+            "3 references in 2 files and 2 projects, searching 1 more project"
+        );
+        // The textual match in a.rs is its own group, after the exact ones.
+        assert_eq!(v.groups.len(), 3);
+        assert_eq!(v.groups[2].class, ResultClass::Textual);
+        assert_eq!(v.groups[2].items, vec![2]);
+        assert_eq!(v.groups[0].project.as_deref(), Some("core"));
+        assert_ne!(
+            row_key(v.rows[0], &v),
+            row_key(v.rows[v.rows.len() - 2], &v)
+        );
+        assert_eq!(v.notes, vec!["tools: not searched".to_owned()]);
+    }
+
+    #[test]
+    fn a_streaming_list_keeps_folds_and_selection() {
+        let mut l = list();
+        l.query = 7;
+        l.searching = 1;
+        let mut r = References::default();
+        let v = r.view(&l, shown);
+        r.toggle_file(Path::new("/w/b.rs"));
+        r.select(v.rows[1], &v);
+        l.items.push(LocationItem {
+            path: PathBuf::from("/w/c.rs"),
+            ..Default::default()
+        });
+        l.title = "4 references".into();
+        l.searching = 0;
+        let v = r.view(&l, shown);
+        assert_eq!(r.selected_row(&v), Some(Row::Item { group: 0, item: 0 }));
+        assert!(v.rows.contains(&Row::File {
+            group: 1,
+            expanded: false
+        }));
     }
 }

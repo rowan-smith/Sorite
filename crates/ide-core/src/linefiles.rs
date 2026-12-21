@@ -381,8 +381,10 @@ impl Ide {
                         character: 0,
                     },
                     preview: Some(p.display().to_string()),
+                    ..Default::default()
                 })
                 .collect(),
+            ..Default::default()
         })
     }
 
@@ -698,6 +700,7 @@ impl Ide {
                     .text
                     .line(position.line as usize)
                     .map(|l| l.to_string().trim().chars().take(200).collect()),
+                ..Default::default()
             }
         };
         let name = analysis.nodes[anchor].anchor.clone().unwrap_or_default();
@@ -707,6 +710,7 @@ impl Ide {
             title: format!("&{name}: {} uses", items.len() - 1),
             references: true,
             items,
+            ..Default::default()
         })
     }
 

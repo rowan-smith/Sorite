@@ -75,6 +75,14 @@
         "Linux x86_64 (development VM)"
       ]
     },
+    "navigation": {
+      "status": "implemented",
+      "summary": "Usages fan out to running servers of path-dependent crates, grouped by crate; rust-analyzer not yet run across crates.",
+      "detail": "rust-analyzer serves a Cargo workspace with one server, which answers for every member itself; crates joined only by path dependencies each have their own server and are asked through the project graph (P4-011). rust-analyzer is not installed on the development VM, so the multi-crate run with it is still to do.",
+      "evidence": [
+        "test:crates/ide-core/tests/semantics.rs::references_reach_dependent_projects_with_running_servers"
+      ]
+    },
     "refactoring-inspections": {
       "status": "implemented",
       "summary": "Server code actions filtered by scope (extract, move, organise imports, fix all); inspection levels, profiles and suppressions.",

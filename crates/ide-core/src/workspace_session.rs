@@ -42,6 +42,8 @@ pub const MAX_SESSION_GROUPS: usize = 8;
 pub const MAX_RESTORE_TOKEN: usize = 512;
 /// Manifests stamped per session.
 pub const MAX_MANIFEST_STAMPS: usize = 512;
+/// Places kept in the navigation history (P4-011); older ones are dropped.
+pub const MAX_HISTORY: usize = 100;
 /// Project context choices and per-project choices kept.
 const MAX_CHOICES: usize = 1024;
 
@@ -51,6 +53,24 @@ const MAX_CHOICES: usize = 1024;
 pub struct EditorSession {
     pub groups: Vec<GroupSession>,
     pub active_group: usize,
+    /// Back and forward through the places navigated to (P4-011).
+    pub history: HistorySession,
+}
+
+/// The navigation history: places oldest first and the current one.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HistorySession {
+    pub places: Vec<PlaceSession>,
+    /// Index into `places` of where the person is.
+    pub at: usize,
+}
+
+/// One place: a file position or a contributed (virtual) tab, in a group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaceSession {
+    pub group: usize,
+    pub tab: TabSession,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -297,19 +317,49 @@ fn bounded(mut s: Stored) -> Stored {
     s
 }
 
+/// A tab entry that may be kept: an absolute file, or a contributed tab
+/// with a bounded type and restore token.
+fn valid_tab(t: &TabSession) -> bool {
+    match t {
+        TabSession::File { path, .. } => path.is_absolute(),
+        TabSession::Contributed { tab_type, token } => {
+            !tab_type.is_empty()
+                && tab_type.len() <= 96
+                && token.len() <= MAX_RESTORE_TOKEN
+                && !token.chars().any(char::is_control)
+        }
+    }
+}
+
+/// The history within its bound (the newest places), with valid entries
+/// only and `at` pointing at one of them.
+pub fn bounded_history(mut h: HistorySession) -> HistorySession {
+    let mut at = h.at.min(h.places.len().saturating_sub(1));
+    let mut kept = Vec::with_capacity(h.places.len().min(MAX_HISTORY));
+    for (i, place) in h.places.drain(..).enumerate() {
+        if valid_tab(&place.tab) && place.group < MAX_SESSION_GROUPS {
+            kept.push(place);
+        } else if i < at {
+            at -= 1;
+        }
+    }
+    if kept.len() > MAX_HISTORY {
+        let cut = kept.len() - MAX_HISTORY;
+        kept.drain(..cut);
+        at = at.saturating_sub(cut);
+    }
+    HistorySession {
+        at: at.min(kept.len().saturating_sub(1)),
+        places: kept,
+    }
+}
+
 fn bounded_editors(mut e: EditorSession) -> EditorSession {
     e.groups.truncate(MAX_SESSION_GROUPS);
+    e.history = bounded_history(std::mem::take(&mut e.history));
     let mut budget = MAX_SESSION_TABS;
     for g in &mut e.groups {
-        g.tabs.retain(|t| match t {
-            TabSession::File { path, .. } => path.is_absolute(),
-            TabSession::Contributed { tab_type, token } => {
-                !tab_type.is_empty()
-                    && tab_type.len() <= 96
-                    && token.len() <= MAX_RESTORE_TOKEN
-                    && !token.chars().any(char::is_control)
-            }
-        });
+        g.tabs.retain(valid_tab);
         g.tabs.truncate(budget);
         budget -= g.tabs.len();
         g.pinned = g.pinned.min(g.tabs.len());
@@ -597,6 +647,7 @@ mod tests {
                 GroupSession::default(),
             ],
             active_group: 4,
+            ..Default::default()
         };
         let e = bounded_editors(e);
         assert_eq!(e.groups.len(), 1);

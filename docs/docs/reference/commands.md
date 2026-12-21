@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-256 commands.
+258 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -139,6 +139,8 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 
 | Command | Windows and Linux | macOS | Available when | ID |
 |---|---|---|---|---|
+| Back | Ctrl+Alt+Left | ⌘⌥← | always | `go.back` |
+| Forward | Ctrl+Alt+Right | ⌘⌥→ | always | `go.forward` |
 | Go to File… | Ctrl+P | ⌘P | a folder is open | `go.quickOpen` |
 | Go to Line… | Ctrl+G | ⌘G | an editor has focus | `go.toLine` |
 | Go to Symbol in Workspace… |  |  | a folder is open | `go.workspaceSymbol` |

@@ -5,6 +5,7 @@
 
 use eframe::egui::{self, Role, WidgetInfo};
 use ide_core::Ide;
+use ide_core::semantics::ResultClass;
 use ide_workbench::model::icons::Icon;
 use ide_workbench::model::references::{References, ReferencesView, Row, row_key};
 
@@ -34,6 +35,19 @@ fn shown(ide: &Ide, path: &std::path::Path) -> String {
             .into_owned(),
         None => path.display().to_string(),
     }
+}
+
+/// A file row's words: the project first when the list spans several,
+/// and the class when the results are not exact (they are kept apart).
+fn group_label(g: &ide_workbench::model::references::Group, projects: usize) -> String {
+    let mut text = match (&g.project, projects > 1) {
+        (Some(project), true) => format!("{project} \u{b7} {}", g.shown),
+        _ => g.shown.clone(),
+    };
+    if g.class != ResultClass::Exact {
+        text.push_str(&format!(" ({})", g.class.label()));
+    }
+    text
 }
 
 pub fn show(
@@ -70,6 +84,11 @@ pub fn show(
     let summary = view.summary();
     let r = ui.label(egui::RichText::new(&summary).color(c.muted));
     r.widget_info(|| WidgetInfo::labeled(Role::Status, true, &summary));
+    // What the list is missing or does not follow, said beside it.
+    for note in &view.notes {
+        let r = ui.label(egui::RichText::new(note).color(c.muted));
+        r.widget_info(|| WidgetInfo::labeled(Role::Status, true, note));
+    }
     if view.rows.is_empty() {
         return action;
     }
@@ -97,7 +116,7 @@ pub fn show(
                         (
                             format!(
                                 "{} {n} {}",
-                                g.shown,
+                                group_label(g, view.projects),
                                 if n == 1 { "reference" } else { "references" }
                             ),
                             1,
@@ -153,7 +172,13 @@ pub fn show(
                         let count_w = Labels::size(ui.ctx(), &count_l).x;
                         let room =
                             (r.rect.right() - x - count_w - t.spacing.m * 2.0).max(t.spacing.m);
-                        let l = labels.lay(ui.ctx(), &g.shown, c.text, room);
+                        let text = group_label(g, view.projects);
+                        let colour = if g.class == ResultClass::Exact {
+                            c.text
+                        } else {
+                            c.muted
+                        };
+                        let l = labels.lay(ui.ctx(), &text, colour, room);
                         let s = Labels::size(ui.ctx(), &l);
                         labels.paint(ui.painter(), egui::pos2(x, mid - s.y / 2.0), &l);
                         x += s.x + t.spacing.m;

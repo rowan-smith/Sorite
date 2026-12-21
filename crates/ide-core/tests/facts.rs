@@ -77,6 +77,7 @@ fn item(path: PathBuf, line: u32, character: u32) -> LocationItem {
         path,
         position: Utf16Position { line, character },
         preview: None,
+        ..Default::default()
     }
 }
 
@@ -131,6 +132,7 @@ fn every_navigation_list_maps_with_its_direction() {
             item(f.root.join("src/main.rs"), 0, 3),
             item(PathBuf::from("/usr/lib/rustlib/core/src/ops.rs"), 9, 0),
         ],
+        ..Default::default()
     };
     let main_symbol = {
         let (p, _) = f.ide.fact_place(&f.root.join("src/main.rs")).unwrap();

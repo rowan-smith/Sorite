@@ -1055,3 +1055,80 @@ Owner review of P4-007 to P4-010 ([queue](./phase-4.md)). Decisions asked: accep
 - **Evaluation consent:** explicit consent stays. Offline flags are not sandboxing and do not guarantee that no network or file system effects happen.
 - **Phase 4H:** project model rebuild costs and evaluated-model caching go to P4H-009 and P4H-011; memory-pressure unloading and resource reclamation go to P4H-010.
 - Remaining provider limitations and deferred physical verification are kept.
+
+## P4-011: Solution-wide semantic navigation {#p4-011}
+
+**Result:** done, with the gaps listed under limits. Find References and Go to Implementations reach the projects that depend on the file's project, through their language servers when those are already running. Results stream into one list grouped by project and class, and the list says which projects were not searched and which selected configurations the servers do not apply. Back and Forward move through a navigation history saved with the folder's session. Names in AI answers resolve across the workspace through the symbol index, with ambiguous names offered as a choice. Architecture: [solution-wide navigation](../architecture/languages.md#solution-wide-navigation); guide: [references across projects](../guides/editor.md#references-across-projects) and [Back and Forward](../guides/editor.md#back-and-forward).
+
+**Changed files:**
+- `crates/ide-core/src/navigation.rs` (new, a child module of `semantics`): fan-out over the project graph (`MAX_FANOUT_PROJECTS` 32, `MAX_FANOUT_SERVERS` 8, `MAX_RESULTS` 10,000), merge and de-duplication, streaming publication, cancellation and stale rejection, project labels (the build target inside a solution), `Ide::semantic_context` and `SemanticContext::note`.
+- `crates/ide-core/src/semantics.rs`: `ResultClass` (exact, approximate, textual), `Access`, `LocationItem.{class, project, access}`, `LocationList.{partial, context, searching, query}`; Find References and Go to Implementations start the fan-out; the plain list names its projects and context notes. `dependencies.rs`, `linefiles.rs`: list literals.
+- `crates/ide-core/src/ai_links.rs`: `Ide::request_answer_symbol_links` and `answer_symbol_links` (worker lookup through the symbol index, `AnswerLink::Choice`, `SymbolPlace`, `MAX_CHOICES` 20, stale refusal). `session.rs`: `waker_handle`.
+- `crates/ide-core/src/workspace_session.rs`: `EditorSession.history` (`HistorySession`, `PlaceSession`, `MAX_HISTORY` 100, `bounded_history`). `commands.rs`, `keybindings.rs`: `go.back` (Ctrl+Alt+Left) and `go.forward` (Ctrl+Alt+Right), frontend commands in the Go category.
+- `crates/ide-languages/src/bin/fake_lsp/semantic.rs`: references read an unopened file from disk, as real servers do.
+- `crates/ide-workbench/src/model/navigation.rs` (new: history model, 4 tests), `references.rs` (groups by file and class, project and searching in the summary, notes, folds and selection kept while a list streams; 2 new tests), `session.rs` and `shell.rs` (history captured and restored), `conversation.rs` (workspace symbol links in conversation tabs, one link per place for an ambiguous name), `ai.rs`, `app_menu.rs` (Back and Forward in the Go menu).
+- `apps/desktop/src/navigation_ui.rs` (new: record jumps, Back and Forward), `references_ui.rs` (project and class on file rows, notes under the summary), `app.rs` (jumps recorded on navigation events; history follows renames and deletions; reset on folder switch), `shell_ui.rs`, `ui_tests.rs` (2 new tests), `session_tests.rs`.
+- Tests: `crates/ide-core/tests/semantics.rs` (fan-out), `symbol_index.rs` (workspace links), `dotnet_real.rs` (three projects with csharp-ls and the latency measurement), `facts.rs`, `workspace_session.rs`; fixtures `commands.txt`, `access-classes.txt`.
+- Docs: [languages](../architecture/languages.md#solution-wide-navigation), [AI links](../architecture/ai.md), [lifecycle](../architecture/lifecycle.md#session-restore), [editor guide](../guides/editor.md#references-across-projects), keyboard and command references, unified UI inventory, [language compatibility](./language-compatibility.md) (new dimension "Solution-wide navigation"; `tools/docs/language_matrix.py` and the schema).
+
+**Decisions:**
+- **Ask running servers only.** The project graph names the dependents; their servers are asked only when running or starting, and a dependent whose server is not running is named as not searched. Starting servers per query would multiply memory (the package's known risk) and break instant interaction. Opening one of the project's files starts its server as usual.
+- **One server's answer is complete when it covers the solution.** csharp-ls (one server per solution) and rust-analyzer (one per Cargo workspace) answer for every member themselves. The fan-out matters where projects have their own servers (Rust crates joined only by path dependencies; any provider whose service root is a project). With no dependents, the list is the plain answer, unchanged.
+- **Selected context is reported, not assumed.** No language server receives `project.configuration` or `project.variant` yet. A project with either selection is therefore "not applied", and its results carry a note that they follow the server's default (owner condition at the P4-010 acceptance). P4-013 uses the same `Ide::semantic_context` to refuse code changes that depend on such answers.
+- **Unsaved text stays with its own server.** Other projects' servers read files from disk, so a dirty document is not sent to them; the list says so.
+- **Navigation history in the frontend model.** Places are frontend concepts (groups, contributed tabs); the core stores the bounded history with the session. Jumps within ten lines in one file are one stop, and going back from elsewhere keeps that place as a stop so Forward returns to it.
+- **AI links: a choice, never a guess.** An exact name with one declaration is a link; several are listed one link per place with its file, line and container. A qualified name keeps only declarations whose container matches. Sharing and the outbound path policy filter every place. A lookup is refused as stale when the folders, permissions, index counts or any open document changed.
+
+### Measurements {#p4-011-measurements}
+
+Advisory, development VM (Linux x86_64, 4 vCPU, Rust 1.97.0, debug profile, .NET SDK 10.0.405, csharp-ls 0.28.0). Find References on `Pricing.WithVat` in the three-project .NET fixture with a warm server, measured from the request to the complete list (20 runs after one warm-up, tight polling loop): **p50 2.7 ms, p95 5.1 ms** (`csharp_ls_serves_the_solution -- --ignored --nocapture`). A first attempt polled every 50 ms and reported about 101 ms, which measured the polling interval; the loop was replaced before recording. No other real server was measured across projects (see limits). The corpus entries of P4-001 were not used: rust-analyzer is not installed on the VM and no corpus entry has a multi-project .NET solution.
+
+### Requirement trace {#p4-011-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Fan-out decided from the project graph, merge and de-duplication | `references_reach_dependent_projects_with_running_servers` (core library and two dependents; the running one answers, merged and grouped) |
+| Results grouped by project and class; read and write access where reported | Same test (projects); `csharp_ls_serves_the_solution` (three .NET projects, "in 3 projects"); `several_projects_and_classes_are_told_apart` (workbench). `Access` is carried; no wired provider reports access yet (limits) |
+| Navigation history across documents, groups and virtual documents, persisted within a bound | `back_and_forward_across_files_groups_and_virtual_tabs`, `bounded_and_kept_with_the_session`, `back_and_forward_return_to_where_the_person_was` (desktop, saved in the session) |
+| History after file rename and deletion | `renamed_files_are_followed_and_deleted_ones_skipped_or_dropped`; desktop test (file deleted outside Sorite is skipped) |
+| Streaming, cancellation, stale rejection | Core test: an edit while answers are coming leaves nothing searching and merges no late answer; `a_streaming_list_keeps_folds_and_selection` |
+| Partial states when a provider is loading or unavailable | Core test: "tools: not searched (its language server is not running…)"; restart, failure and stop notes in `finish_fanout` and `cancel_fanout` |
+| No provider started only to answer a query | Core test asserts `services_spawned` is unchanged by the query |
+| Selected configuration labelled (owner condition) | Core test: "app: the selected configuration release is not applied…"; `semantic_context` |
+| Latency p50 and p95 for warm providers | Measurements above (csharp-ls) |
+| Multi-project fixtures per ecosystem with real providers, or gaps recorded | .NET verified on the VM; Rust, Python, Java, JavaScript and TypeScript, C and C++ recorded as implemented and not yet checked with real servers ([matrix](./language-compatibility.md)) |
+| Two providers returning overlapping results | Merge de-duplicates by position (`merge`); exercised when the document's file is open on both servers (fake server reads it from disk). No test with two real servers |
+| One navigation service; the frontend renders one result model | `navigation.rs` in the core; the References view reads `LocationList` only |
+| No work on the UI or owner thread beyond bookkeeping; bounds | Requests are asynchronous; merging is bounded by `MAX_RESULTS`; project labels cached per folder; history 100; AI link lookups on a worker, 32 names, 20 places each |
+| Nothing runs while unused | No timers; work happens only on a request or an answer |
+| AI answer links workspace-wide (amendment): ambiguous names, stale index, excluded root, `MAX_LINKS` | `answer_names_resolve_workspace_wide_through_the_symbol_index` (all four); `answer_names_link_to_declarations_across_the_folder` (desktop conversation tab) |
+| No result without its class | `LocationItem.class` is not optional; approximate and textual groups are labelled and dimmed in the view |
+
+### Unified UI {#p4-011-unified-ui}
+
+Place: usages in the References bottom-dock tab (U8), with project and class on the file rows, notes under the summary, and the summary counting projects and answers still coming; exact results come first and non-exact groups are labelled and dimmed. Back and Forward are registered commands in the Go menu and the palette with default keys (U14). Workspace symbol links appear in the conversation tab's link row. No hard-coded command path; the inventory lists `go.back` and `go.forward`.
+
+### Validation {#p4-011-validation}
+
+| Check | Command | Result |
+|---|---|---|
+| Core | `cargo test -p ide-core --features testing --no-fail-fast` | 1003 passed, 0 failed, 121 ignored |
+| Real .NET | `cargo test -p ide-core --features testing --test dotnet_real csharp_ls_serves_the_solution -- --ignored --nocapture` (SDK 10.0.405, csharp-ls 0.28.0) | Pass |
+| Desktop | `cargo test -p sorite-desktop --bin sorite` | 259 passed, 8 ignored |
+| Workbench and language services | `cargo test -p ide-workbench -p ide-languages` | 555 passed |
+| Fixtures | `UPDATE_COMMANDS=1` (commands), `UPDATE_UI_INVENTORY=1` (inventory page), `UPDATE_KEYBOARD_REFERENCE=1` (keyboard guide); `access-classes.txt` and the command reference data edited by hand (the reference generator needs a GPU adapter); `python3 tools/docs/language_matrix.py --check` | Pass |
+| Workspace build | `cargo check --workspace --all-targets --locked` | Pass |
+| Lints | `cargo fmt --all -- --check`; `cargo clippy -p ide-core --features testing --all-targets -- -D warnings`; `cargo clippy -p ide-languages -p ide-workbench -p sorite-desktop --all-targets -- -D warnings` | Pass |
+| Docs | `npm run build` in `docs/` | Pass |
+
+All on the development VM, 2026-12-21. Windows and macOS: CI runners at the checkpoint.
+
+### Limits {#p4-011-limits}
+
+- Only usages and implementations fan out. Definitions and type definitions come from the document's own server, which sees the projects it depends on; there is no Go to Type Definition command yet.
+- No provider wired here returns approximate or textual usages or read and write access, so the classes other than exact and `Access` are carried but empty in practice. Symbol search keeps its own exact and approximate separation (P4-006).
+- Selected configurations and variants are not passed to any language server; every result for a project with a selection is labelled. Passing them is provider work for later packages.
+- A file with unsaved changes is not searched in other projects.
+- Real multi-project runs exist only for .NET (csharp-ls, development VM). rust-analyzer is not installed on the VM; the other ecosystems have no real multi-project navigation test yet.
+- History records jumps that go through navigation events (definitions, references, problems, search results, links); opening a file from the Explorer or switching tabs is not a jump.
+- The WebView workbench is frozen and has neither the grouped view nor history.

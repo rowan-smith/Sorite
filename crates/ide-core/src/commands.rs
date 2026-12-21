@@ -75,6 +75,8 @@ pub mod ids {
     pub const FIND_IN_FILES: &str = "search.findInFiles";
     pub const QUICK_OPEN: &str = "go.quickOpen";
     pub const GO_TO_LINE: &str = "go.toLine";
+    pub const GO_BACK: &str = "go.back";
+    pub const GO_FORWARD: &str = "go.forward";
     pub const UNDO_TRANSACTION: &str = "edit.undoLastChangeSet";
     pub const NEXT_TAB: &str = "app.nextTab";
     pub const PREVIOUS_TAB: &str = "app.previousTab";
@@ -690,6 +692,8 @@ fn builtin_group(id: &str) -> &'static str {
         | SUPERTYPES
         | SUBTYPES
         | GO_TO_LINE
+        | GO_BACK
+        | GO_FORWARD
         | SHOW_HOVER
         | SIGNATURE_HELP
         | TRIGGER_SUGGEST
@@ -1169,6 +1173,8 @@ impl CommandRegistry {
             (ids::FIND_IN_FILES, "Find in Files"),
             (ids::QUICK_OPEN, "Go to File…"),
             (ids::GO_TO_LINE, "Go to Line…"),
+            (ids::GO_BACK, "Back"),
+            (ids::GO_FORWARD, "Forward"),
             (ids::NEXT_TAB, "Next Editor"),
             (ids::PREVIOUS_TAB, "Previous Editor"),
             (ids::TOGGLE_THEME, "Toggle Light/Dark Theme"),

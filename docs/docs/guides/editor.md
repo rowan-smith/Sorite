@@ -133,6 +133,21 @@ The **Structure** tool window on the right lists the file's symbols. Type in **F
 
 The breadcrumbs under the tabs end with the symbols around the caret, such as *impl Stock > total*. Click one to go to it.
 
+### References across projects
+
+**Find References** (Shift+F12) and **Go to Implementations** look further than the file's own project. When other projects depend on it, their language servers are asked too, as long as they are already running. A server is never started just to answer the question. The **References** tool window lists the results grouped by project and by file, as they arrive. The summary line says how many projects are still being searched. Results stay put while more arrive, so you can start reading straight away.
+
+Beside the results, the window tells you what the list does not cover:
+
+- a project that was not searched because its language server is not running (open one of its files to start it);
+- a project you chose a build configuration or target for (`project.configuration`, `project.variant`) whose language server does not apply that choice yet, so its results follow the server's default.
+
+Exact results from a language server are listed apart from approximate or textual matches, which are labelled and dimmed. A result never appears without its kind.
+
+### Back and Forward
+
+**Back** (Ctrl+Alt+Left, ⌘⌥← on macOS) returns to where you were before a jump, such as Go to Definition, a reference, a problem or a search result. **Forward** (Ctrl+Alt+Right) goes the other way. Both are in the **Go** menu and the palette. The history spans files, editor groups and tabs such as previews. Jumps within a few lines of each other count as one stop. The history keeps 100 places and is saved with the folder's session, so it is still there after a restart. When you rename a file, its places follow it. Places in files that have been deleted are skipped.
+
 ### Context menu
 
 Right-click in the editor, or press **Shift+F10** or the menu key, for the language commands (Go to Definition, Find References, Go to Implementations, the call and type hierarchies, Rename Symbol, the refactorings, Quick Fix, Organize Imports and the other source actions, Format Document, Format Selection and Format Embedded Code), the AI commands, and Cut, Copy, Paste, Surround With Template… and Code Lens Actions…. A right-click outside the selection moves the caret there first. The keyboard opens the menu below the caret. Commands that extensions add to the editor's context menu appear here too.

@@ -79,6 +79,8 @@ command file.revealInOs Command
 command file.save Command
 command file.saveAll Command
 command file.saveAs Command
+command go.back Command
+command go.forward Command
 command go.quickOpen Command
 command go.toLine Command
 command http.cancelRequests Command

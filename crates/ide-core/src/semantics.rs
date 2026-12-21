@@ -34,6 +34,10 @@ use crate::documents::{DocumentId, Severity};
 use crate::search::fuzzy_score;
 use crate::tickets::{Current, RequestTicket};
 
+#[path = "navigation.rs"]
+mod navigation;
+pub use navigation::{MAX_FANOUT_PROJECTS, MAX_FANOUT_SERVERS, SemanticContext};
+
 /// Most completion entries shown after filtering.
 pub const MAX_VISIBLE_COMPLETIONS: usize = 200;
 /// Longest hover, signature or documentation text kept, in chars.
@@ -344,21 +348,65 @@ pub struct SignatureInfo {
     pub overloads: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// How a navigation result was found (P4-011). Every result carries one,
+/// and frontends show it: an exact result comes from a language server
+/// that resolved the symbol, an approximate one from syntax (the symbol
+/// index, structured formats), a textual one from matching the name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub enum ResultClass {
+    #[default]
+    Exact,
+    Approximate,
+    Textual,
+}
+
+impl ResultClass {
+    pub fn label(self) -> &'static str {
+        match self {
+            ResultClass::Exact => "exact",
+            ResultClass::Approximate => "approximate",
+            ResultClass::Textual => "textual",
+        }
+    }
+}
+
+/// Whether a usage reads or writes the symbol, where the provider says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Access {
+    Read,
+    Write,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LocationItem {
     pub path: PathBuf,
     /// Zero-based line and UTF-16 column.
     pub position: Utf16Position,
     /// The line's text, for open documents.
     pub preview: Option<String>,
+    pub class: ResultClass,
+    /// The project the file belongs to (its display name), for grouping.
+    pub project: Option<String>,
+    pub access: Option<Access>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LocationList {
     pub title: String,
     /// References (shown in a panel) rather than definitions (a picker).
     pub references: bool,
     pub items: Vec<LocationItem>,
+    /// Parts of the answer that are missing or still coming: a project
+    /// whose server is not running, still starting or failed.
+    pub partial: Vec<String>,
+    /// Projects whose selected configuration, target or environment the
+    /// answering server does not apply (results follow its default).
+    pub context: Vec<String>,
+    /// Answers still expected (results stream in as they arrive).
+    pub searching: usize,
+    /// The query a streaming list answers (it keeps this while answers
+    /// arrive); 0 for a list that comes whole.
+    pub query: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -491,6 +539,9 @@ pub(crate) struct SemanticState {
     /// server dropped held results ([`Ide::semantic_refreshes`]). Only
     /// grows while the document is open.
     refreshes: HashMap<DocumentId, u64>,
+    /// A usages or implementations query also asked of the servers of
+    /// dependent projects (P4-011).
+    fanout: Option<navigation::Fanout>,
 }
 
 /// Results that depend on where the caret is.
@@ -710,6 +761,7 @@ impl Ide {
 
     fn cancel_semantic(&mut self, op: SemanticOp) {
         self.semantic.touched = true;
+        self.cancel_fanout(op);
         if let Some(pending) = self.semantic.pending.remove(&op) {
             self.services.cancel(&pending.key, pending.ticket.id);
             if let Purpose::Tool(call) = pending.purpose {
@@ -1950,6 +2002,7 @@ impl Ide {
             references: true,
             title,
             items,
+            ..Default::default()
         });
         Ok(())
     }
@@ -2157,13 +2210,12 @@ impl Ide {
     pub fn go_to_implementations(&mut self, id: DocumentId) -> Result<(), String> {
         let doc = self.documents.get(&id).ok_or("no document")?;
         let p = doc.text.char_to_utf16(doc.selection.head);
-        self.send_semantic(
-            id,
-            SemanticRequest::Implementation {
-                position: lsp_types::Position::new(p.line, p.character),
-            },
-            Purpose::Plain,
-        )
+        let request = SemanticRequest::Implementation {
+            position: lsp_types::Position::new(p.line, p.character),
+        };
+        self.send_semantic(id, request.clone(), Purpose::Plain)?;
+        self.start_fanout(id, &request, self.next_tag);
+        Ok(())
     }
 
     /// A call or type hierarchy list for the symbol at the caret: the
@@ -2194,14 +2246,13 @@ impl Ide {
         }
         let doc = self.documents.get(&id).ok_or("no document")?;
         let p = doc.text.char_to_utf16(doc.selection.head);
-        self.send_semantic(
-            id,
-            SemanticRequest::References {
-                position: lsp_types::Position::new(p.line, p.character),
-                include_declaration: true,
-            },
-            Purpose::Plain,
-        )
+        let request = SemanticRequest::References {
+            position: lsp_types::Position::new(p.line, p.character),
+            include_declaration: true,
+        };
+        self.send_semantic(id, request.clone(), Purpose::Plain)?;
+        self.start_fanout(id, &request, self.next_tag);
+        Ok(())
     }
 
     /// Ask the language server for the definitions (or references) of
@@ -2324,6 +2375,7 @@ impl Ide {
                     path,
                     position,
                     preview,
+                    ..Default::default()
                 })
             })
             .collect();
@@ -2966,6 +3018,10 @@ impl Ide {
             self.finish_symbols(tag, generation, result, events);
             return;
         }
+        if self.finish_fanout(tag, generation, &result) {
+            events.push(IdeEvent::Changed);
+            return;
+        }
         let Some(pending) = self.semantic.pending.get(&op) else {
             return; // cancelled or superseded
         };
@@ -3158,7 +3214,8 @@ impl Ide {
                 });
             }
             SemanticResponse::Locations(locations) => {
-                let (items, skipped) = self.location_items(locations);
+                let (mut items, skipped) = self.location_items(locations);
+                self.label_projects(&mut items);
                 if skipped > 0 {
                     events.push(IdeEvent::Notice(Notice::Info(format!(
                         "{skipped} result(s) are not files and are not shown"
@@ -3173,6 +3230,11 @@ impl Ide {
                     SemanticOp::Subtypes => ("No subtypes found", "subtypes"),
                     _ => ("No references found", "references"),
                 };
+                if self.fanout_primary(tag, items.clone()) {
+                    // Merged with the answers of dependent projects; one
+                    // implementation still navigates once all have come.
+                    return;
+                }
                 match (op, items.len()) {
                     (_, 0) => events.push(IdeEvent::Notice(Notice::Info(none.into()))),
                     (SemanticOp::Definition | SemanticOp::Implementation, 1) => {
@@ -3180,10 +3242,21 @@ impl Ide {
                         self.go_to_path(&item.path, item.position, events);
                     }
                     _ => {
+                        let context = self.context_notes(&items);
+                        let mut projects: Vec<&Option<String>> =
+                            items.iter().map(|i| &i.project).collect();
+                        projects.sort();
+                        projects.dedup();
+                        let mut title = format!("{} {what}", items.len());
+                        if projects.len() > 1 {
+                            title.push_str(&format!(" in {} projects", projects.len()));
+                        }
                         self.semantic.locations = Some(LocationList {
                             references: op != SemanticOp::Definition,
-                            title: format!("{} {what}", items.len()),
+                            title,
                             items,
+                            context,
+                            ..Default::default()
                         });
                     }
                 }

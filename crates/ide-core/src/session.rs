@@ -695,6 +695,13 @@ impl std::fmt::Debug for Ide {
 }
 
 impl Ide {
+    /// The UI waker, for a worker that answers later.
+    pub(crate) fn waker_handle(&self) -> Arc<dyn Fn() + Send + Sync> {
+        Arc::clone(&self.waker)
+    }
+}
+
+impl Ide {
     /// Build a session. Configuration problems are reported as notices and
     /// replaced by safe defaults; construction itself does not fail and does
     /// no network or process activity.

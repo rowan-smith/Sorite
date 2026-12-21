@@ -8,7 +8,8 @@
 //!   the document, and `OVERLAP_EDIT` one whose additional edit overlaps;
 //! - hover / signatureHelp: the `fn` declaration of the word (or of the call
 //!   around the caret, with the active parameter);
-//! - references: whole-word occurrences in all open documents;
+//! - references: whole-word occurrences in all open documents (the
+//!   asked file is read from disk when this server has not opened it);
 //! - formatting: removes trailing spaces (`BAD_FORMAT` adds overlapping edits);
 //! - prepareRename / rename: the word, versioned edits in every open document;
 //! - workspace/symbol: every `fn NAME` in open documents whose name
@@ -154,6 +155,15 @@ fn word_at(doc: &Document, offset: usize) -> (usize, usize) {
         end += 1;
     }
     (start, end)
+}
+
+/// The text of a `file://` URI read from disk.
+fn from_disk(uri: &str) -> Option<Document> {
+    let uri: ide_languages::lsp::lsp_types::Uri = uri.parse().ok()?;
+    let path = ide_languages::lsp::uri_to_path(&uri)?;
+    std::fs::read_to_string(path)
+        .ok()
+        .map(|t| Document::from_text(&t))
 }
 
 pub fn handle(method: &str, params: &Value, docs: &HashMap<String, Open>) -> Option<Value> {
@@ -665,7 +675,13 @@ pub fn handle(method: &str, params: &Value, docs: &HashMap<String, Open>) -> Opt
             Value::Array(out)
         }
         "textDocument/references" => {
-            let Some(Open { doc, .. }) = open else {
+            // A file this server has not opened (another project's) is
+            // read from disk, as real servers do.
+            let on_disk = match open {
+                Some(_) => None,
+                None => from_disk(uri),
+            };
+            let Some(doc) = open.map(|o| &o.doc).or(on_disk.as_ref()) else {
                 return Some(Value::Null);
             };
             let (start, end) = word_at(doc, at(doc, params));

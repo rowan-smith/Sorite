@@ -1003,6 +1003,28 @@
   },
   {
     "category": "Go",
+    "id": "go.back",
+    "shortcut": {
+      "macos": "⌘⌥←",
+      "windowsLinux": "Ctrl+Alt+Left"
+    },
+    "source": "built-in",
+    "title": "Back",
+    "when": []
+  },
+  {
+    "category": "Go",
+    "id": "go.forward",
+    "shortcut": {
+      "macos": "⌘⌥→",
+      "windowsLinux": "Ctrl+Alt+Right"
+    },
+    "source": "built-in",
+    "title": "Forward",
+    "when": []
+  },
+  {
+    "category": "Go",
     "id": "go.quickOpen",
     "shortcut": {
       "macos": "⌘P",

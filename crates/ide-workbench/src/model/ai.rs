@@ -608,6 +608,8 @@ impl AiView {
                             ide_core::ai_links::AnswerLink::Symbol { text, path, line } => {
                                 (text, path, Some(line as usize))
                             }
+                            // Only the workspace lookup offers choices.
+                            ide_core::ai_links::AnswerLink::Choice { .. } => continue,
                         };
                         let seen = links.iter().any(|l: &AnswerLink| l.label == label);
                         if !seen && links.len() < MAX_LINKS * 4 {

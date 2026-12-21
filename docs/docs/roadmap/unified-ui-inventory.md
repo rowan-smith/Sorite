@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 326 working, 0 partial, 0 missing.
+Totals: 328 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -131,6 +131,8 @@ Totals: 326 working, 0 partial, 0 missing.
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
+| Back | `go.back` | palette, application menu, key | palette, main menu, key | working | Go menu; Ctrl+Alt+Left | P4-011 |
+| Forward | `go.forward` | palette, application menu, key | palette, main menu, key | working | Go menu; Ctrl+Alt+Right | P4-011 |
 | Go to File… | `go.quickOpen` | palette, application menu, key | palette, main menu, key | working | Search Everywhere: files | UI-005 |
 | Go to Line… | `go.toLine` | palette, application menu, key | palette, main menu, key | working | Editor: keys; Search Everywhere | UI-005 |
 | Go to Symbol in Workspace… | `go.workspaceSymbol` | palette, application menu | page command (palette) | working | Search Everywhere: symbols | UI-005 |

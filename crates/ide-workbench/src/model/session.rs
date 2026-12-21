@@ -171,6 +171,7 @@ pub fn capture(
     EditorSession {
         groups,
         active_group,
+        history: shell.navigation.to_session(),
     }
 }
 
@@ -242,6 +243,7 @@ pub fn restore(
             groups.push(group);
         }
     }
+    shell.navigation = super::navigation::NavigationHistory::from_session(&session.history);
     let dropped = contributed.trim_unavailable(ide);
     for tab in &dropped {
         if let Some((_, group, session)) = saved.iter().find(|(t, _, _)| t == tab) {
@@ -338,6 +340,7 @@ mod tests {
                 },
             ],
             active_group: 0,
+            ..Default::default()
         };
         let mut shell = shell();
         let mut tabs = ContributedTabs::default();
@@ -378,6 +381,7 @@ mod tests {
                 active: Some(0),
             }],
             active_group: 0,
+            ..Default::default()
         };
         let left_out = restore(&mut shell, &ide, &mut contributed, &session);
         assert_eq!(left_out, 4);
@@ -414,6 +418,7 @@ mod tests {
                 active: Some(0),
             }],
             active_group: 0,
+            ..Default::default()
         };
         restore(&mut shell, &ide, &mut tabs, &session);
         let key = shown_restored(&shell)[0];

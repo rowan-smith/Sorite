@@ -67,6 +67,17 @@
         "Linux x86_64 (development VM)"
       ]
     },
+    "navigation": {
+      "status": "verified",
+      "summary": "csharp-ls answers usages across a solution's projects, grouped by project (three-project fixture; warm p50 2.7 ms).",
+      "evidence": [
+        "test:crates/ide-core/tests/dotnet_real.rs::csharp_ls_serves_the_solution",
+        "test:crates/ide-core/tests/semantics.rs::references_reach_dependent_projects_with_running_servers"
+      ],
+      "platforms": [
+        "Linux x86_64 (development VM)"
+      ]
+    },
     "refactoring-inspections": {
       "status": "implemented",
       "summary": "Server code actions filtered by scope (extract, move, organise imports, fix all); inspection levels, profiles and suppressions.",

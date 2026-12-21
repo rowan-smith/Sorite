@@ -538,3 +538,104 @@ fn references_by_name_need_an_identifier_and_label_text_matches() {
     ide.clear_references_by_name();
     assert!(ide.references_by_name().is_none());
 }
+
+/// P4-011: names in an AI answer resolve through the symbol index across
+/// the workspace: one declaration is a link, several are a choice, a
+/// qualifier picks by container, a folder whose sharing is off offers
+/// nothing, the answer is refused once anything it read changed, and the
+/// links are bounded.
+#[test]
+fn answer_names_resolve_workspace_wide_through_the_symbol_index() {
+    use ide_core::ai_links::{AnswerLink, MAX_LINKS, SymbolLinks};
+    let f = fixture();
+    write(
+        &f.root,
+        "src/report.rs",
+        "pub fn total() -> i64 {\n    0\n}\n",
+    );
+    let mut ide = indexed(&f, "config");
+    let resolve = |ide: &mut Ide, text: &str| -> SymbolLinks {
+        let lookup = ide.request_answer_symbol_links(text).unwrap();
+        let mut state = SymbolLinks::Pending;
+        until(ide, "the links", |i| {
+            state = i.answer_symbol_links(&lookup);
+            state != SymbolLinks::Pending
+        });
+        state
+    };
+    let SymbolLinks::Ready(links) = resolve(
+        &mut ide,
+        "Call `order_total`, then `total`, or `Order::total()`; not `Missing`.",
+    ) else {
+        panic!("not ready")
+    };
+    assert_eq!(links.len(), 3, "{links:?}");
+    assert_eq!(
+        links[0],
+        AnswerLink::Symbol {
+            text: "order_total".into(),
+            path: f.root.join("pricing/rules.py"),
+            line: 5
+        }
+    );
+    let AnswerLink::Choice {
+        text,
+        places,
+        truncated,
+    } = &links[1]
+    else {
+        panic!("{:?}", links[1])
+    };
+    assert_eq!(text, "total");
+    assert!(!truncated);
+    let mut found: Vec<(String, u32, Option<&str>)> = places
+        .iter()
+        .map(|p| {
+            (
+                p.path.file_name().unwrap().to_string_lossy().into_owned(),
+                p.line,
+                p.container.as_deref(),
+            )
+        })
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        vec![
+            ("orders.rs".to_owned(), 6, Some("Order")),
+            ("report.rs".to_owned(), 1, None),
+        ]
+    );
+    assert_eq!(
+        links[2],
+        AnswerLink::Symbol {
+            text: "Order::total()".into(),
+            path: f.root.join("src/orders.rs"),
+            line: 6
+        }
+    );
+
+    // An edit after the question: the answer is stale.
+    let lookup = ide.request_answer_symbol_links("`order_total`").unwrap();
+    let doc = ide.open_file(&f.root.join("src/report.rs")).unwrap();
+    ide.edit(doc, EditCommand::Insert("\n".into()));
+    assert_eq!(ide.answer_symbol_links(&lookup), SymbolLinks::Stale);
+
+    // Sharing off: the folder offers nothing.
+    ide.set_workspace_sharing(false).unwrap();
+    assert_eq!(
+        resolve(&mut ide, "`order_total` and `total`"),
+        SymbolLinks::Ready(Vec::new())
+    );
+    ide.set_workspace_sharing(true).unwrap();
+
+    // Bounded.
+    let many: String = (0..(MAX_LINKS + 10))
+        .map(|i| format!("`name{i}` "))
+        .collect::<String>()
+        + "`order_total`";
+    match resolve(&mut ide, &many) {
+        SymbolLinks::Ready(links) => assert!(links.len() <= MAX_LINKS),
+        other => panic!("{other:?}"),
+    }
+}

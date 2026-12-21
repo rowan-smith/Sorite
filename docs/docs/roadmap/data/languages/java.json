@@ -77,6 +77,14 @@
       ],
       "detail": "Its Java 25 runtime is a service requirement resolved apart from the project's JDK."
     },
+    "navigation": {
+      "status": "implemented",
+      "summary": "Usages and implementations fan out over the project graph and are grouped by project; not yet checked with this language's real server.",
+      "detail": "The core asks the running servers of dependent projects too and never starts one for a query (P4-011). Checked with the fake server; a multi-project run with this ecosystem's real server is still to do.",
+      "evidence": [
+        "test:crates/ide-core/tests/semantics.rs::references_reach_dependent_projects_with_running_servers"
+      ]
+    },
     "refactoring-inspections": {
       "status": "implemented",
       "summary": "Server rename (reviewed before applying) and code actions through the shared scopes; inspection levels and profiles from the shared settings.",

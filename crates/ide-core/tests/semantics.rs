@@ -49,7 +49,9 @@ fn fixture_with_settings(args: &[&str], files: &[(&str, &str)], settings: &str) 
     let root = dir.path().join("project");
     fs::create_dir_all(root.join("src")).unwrap();
     for (name, text) in files {
-        fs::write(root.join(name), text).unwrap();
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
     }
     let mut options = IdeOptions::new(ConfigPaths::at(dir.path().join("config")));
     options.server_overrides = vec![(
@@ -1381,4 +1383,108 @@ fn references_and_symbol_documentation_are_shared_as_context_within_the_policy()
         .unwrap();
     assert!(doc.text.contains("fn helper()"), "{doc:?}");
     assert_eq!(doc.revision, f.ide.document(main).unwrap().revision().0);
+}
+
+/// P4-011: Find References asks the servers of the projects that depend
+/// on the document's project too, merges their answers by project, names
+/// a dependent whose server is not running as not searched (it is never
+/// started for a query), says when a selected configuration is not
+/// applied, and goes stale on an edit.
+#[test]
+fn references_reach_dependent_projects_with_running_servers() {
+    let manifest = |name: &str, dep: bool| {
+        let deps = if dep {
+            "\n[dependencies]\ncore = { path = \"../core\" }\n"
+        } else {
+            ""
+        };
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n{deps}")
+    };
+    let dir_files = [
+        ("core/Cargo.toml", manifest("core", false)),
+        ("core/src/lib.rs", "pub fn helper() {}\n".to_owned()),
+        ("app/Cargo.toml", manifest("app", true)),
+        (
+            "app/src/main.rs",
+            "fn main() {\n    core::helper();\n}\n".to_owned(),
+        ),
+        ("tools/Cargo.toml", manifest("tools", true)),
+        (
+            "tools/src/main.rs",
+            "fn main() { core::helper(); }\n".to_owned(),
+        ),
+    ];
+    let files: Vec<(&str, &str)> = dir_files.iter().map(|(n, t)| (*n, t.as_str())).collect();
+    let mut f = fixture(&["--semantic"], &files);
+    // Opening a file discovers the projects (one server per project).
+    let spawned = |ide: &Ide| ide.services_spawned();
+    let app = open(&mut f, "app/src/main.rs");
+    let lib = open(&mut f, "core/src/lib.rs");
+    assert_eq!(f.ide.project_model().projects.len(), 3);
+    assert_ne!(f.ide.service_root_of(lib), f.ide.service_root_of(app));
+    let app_id = {
+        let model = f.ide.project_model();
+        let app = model.projects.iter().find(|p| p.name() == "app").unwrap();
+        app.id().to_owned()
+    };
+    f.ide
+        .set_project_setting(&app_id, "project.configuration", Some("release"))
+        .unwrap();
+    assert!(!f.ide.semantic_context(&app_id).applied);
+    let before = spawned(&f.ide);
+
+    caret_after(&mut f.ide, lib, "pub fn help");
+    f.ide.find_references(lib).unwrap();
+    poll_until(&mut f.ide, "every answer", |ide, _| {
+        ide.locations().is_some_and(|l| l.searching == 0)
+    });
+    let list = f.ide.locations().unwrap().clone();
+    assert_eq!(list.title, "2 references in 2 projects", "{list:?}");
+    let found: Vec<(Option<&str>, String, u32)> = list
+        .items
+        .iter()
+        .map(|i| {
+            (
+                i.project.as_deref(),
+                i.path.file_name().unwrap().to_string_lossy().into_owned(),
+                i.position.line,
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            (Some("app"), "main.rs".to_owned(), 1),
+            (Some("core"), "lib.rs".to_owned(), 0),
+        ]
+    );
+    assert!(
+        list.partial
+            .iter()
+            .any(|p| p.starts_with("tools: not searched (its language server is not running")),
+        "{:?}",
+        list.partial
+    );
+    assert!(
+        list.context
+            .iter()
+            .any(|c| c.starts_with("app: the selected configuration release is not applied")),
+        "{:?}",
+        list.context
+    );
+    // No server was started for the query.
+    assert_eq!(spawned(&f.ide), before);
+
+    // An edit while the answers are coming makes the whole query stale:
+    // no late answer is merged and nothing is left searching.
+    f.ide.find_references(lib).unwrap();
+    type_text(&mut f.ide, lib, "x");
+    let deadline = Instant::now() + Duration::from_millis(400);
+    while Instant::now() < deadline {
+        f.ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let after = f.ide.locations().unwrap();
+    assert_eq!(after.searching, 0, "{after:?}");
+    assert_eq!(after.items.len(), 2, "{after:?}");
 }

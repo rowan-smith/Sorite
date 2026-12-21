@@ -990,6 +990,64 @@ fn go_to_definition_follows_a_markdown_link() {
     });
 }
 
+/// P4-011: Back and Forward return across files to where the person
+/// was, the history is saved with the folder's session, and a deleted
+/// file's places are skipped.
+#[test]
+fn back_and_forward_return_to_where_the_person_was() {
+    let f = fixture();
+    fs::write(
+        f.root.join("README.md"),
+        "# Notes\n\nSee [the code](src/main.rs).\n",
+    )
+    .unwrap();
+    let mut h = launch(&f);
+    open_from_explorer(&mut h, &f, "README.md");
+    let id = h.state().active().unwrap();
+    let at = active_text(h.state()).find("the code").unwrap();
+    h.state_mut()
+        .ide
+        .set_selection(id, ide_core::text::Selection::caret(at));
+    h.step();
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .run_command(ide_core::commands::ids::GOTO_DEFINITION, &ctx);
+    wait_until(&mut h, "src/main.rs to open", |app| {
+        active_path(app).is_some_and(|p| p.ends_with(native("src/main.rs")))
+    });
+    h.step();
+    let back = ide_core::commands::ids::GO_BACK;
+    let forward = ide_core::commands::ids::GO_FORWARD;
+    h.state_mut().run_command(back, &ctx);
+    h.step();
+    assert!(active_path(h.state()).is_some_and(|p| p.ends_with("README.md")));
+    let readme = h.state().active().unwrap();
+    assert_eq!(h.state().ide.document(readme).unwrap().selection.head, at);
+    h.state_mut().run_command(forward, &ctx);
+    h.step();
+    assert!(active_path(h.state()).is_some_and(|p| p.ends_with(native("src/main.rs"))));
+    // Kept with the session.
+    let session = h.state().capture_session();
+    assert_eq!(session.history.places.len(), 2, "{:?}", session.history);
+    assert_eq!(session.history.at, 1);
+    // Deleted outside Sorite: Back has nowhere to go and stays put.
+    fs::remove_file(f.root.join("README.md")).unwrap();
+    h.state_mut().run_command(back, &ctx);
+    h.step();
+    assert!(active_path(h.state()).is_some_and(|p| p.ends_with(native("src/main.rs"))));
+    // The default keys are registered.
+    let keys = h
+        .state()
+        .ide
+        .commands()
+        .get(back)
+        .unwrap()
+        .meta
+        .default_shortcut
+        .clone();
+    assert_eq!(keys.as_deref(), Some("Ctrl+Alt+ArrowLeft"));
+}
+
 #[test]
 fn semantic_features_through_the_real_ui() {
     let f = fixture();
@@ -4611,6 +4669,69 @@ fn a_conversation_tab_starts_a_run_and_closing_it_stops_nothing() {
         "the run is not"
     );
     let _ = ai_workbench::CONVERSATION_TAB;
+}
+
+/// P4-011: names in an answer that the outline does not know resolve
+/// through the symbol index across the folder; a name declared twice is
+/// offered as one link per place, and a link opens at its line.
+#[test]
+fn answer_names_link_to_declarations_across_the_folder() {
+    use ide_core::conversation_store::TurnKind;
+    let ai = fake_ai(vec![]);
+    let f = fixture();
+    fs::write(
+        f.root.join("src/report.rs"),
+        "\npub fn old() -> i64 {\n    0\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("src/tax.rs"),
+        "pub fn tax_rate() -> f64 {\n    0.1\n}\n",
+    )
+    .unwrap();
+    agent_settings(&f, &ai.url);
+    let mut h = launch(&f);
+    wait_until(&mut h, "indexing", |app| {
+        app.ide.indexing_status().is_some() && app.ide.indexing_idle()
+    });
+    command(&mut h, "sorite.ai.showSessions");
+    let id = {
+        let ide = &mut h.state_mut().ide;
+        let id = ide.conversation_start("Names").unwrap();
+        ide.conversation_append(
+            &id,
+            TurnKind::Answer,
+            "Use `tax_rate`, not `old` or `missing`.",
+        )
+        .unwrap();
+        id
+    };
+    h.state_mut()
+        .open_contributed_tab(ide_core::ai_workbench::CONVERSATION_TAB, id.as_str())
+        .unwrap();
+    let labels = |app: &SoriteApp| -> Vec<String> {
+        app.conversations
+            .get(&id)
+            .map(|t| t.links.iter().map(|l| l.label.clone()).collect())
+            .unwrap_or_default()
+    };
+    wait_until(&mut h, "the workspace links", |app| labels(app).len() == 3);
+    let mut found = labels(h.state());
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            format!("old in {}:2", native("src/report.rs")),
+            format!("old in {}:1", native("src/util.rs")),
+            "tax_rate".to_owned(),
+        ]
+    );
+    h.get_by_label("tax_rate").click();
+    frames(&mut h, 2);
+    assert_eq!(
+        active_path(h.state()).as_deref(),
+        Some(f.root.join("src/tax.rs").as_path())
+    );
 }
 
 /// AW-008 (W2, W3): model text is text. An answer that imitates an

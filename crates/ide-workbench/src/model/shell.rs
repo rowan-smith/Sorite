@@ -470,6 +470,8 @@ pub struct Shell {
     pub layout_dirty: bool,
     /// File tabs restored with the session and not opened yet (P4-010).
     pub restored: super::session::RestoredFiles,
+    /// Back and forward through the places navigated to (P4-011).
+    pub navigation: super::navigation::NavigationHistory,
 }
 
 impl Shell {
@@ -483,6 +485,7 @@ impl Shell {
             palette: None,
             layout_dirty: false,
             restored: Default::default(),
+            navigation: Default::default(),
         }
     }
 

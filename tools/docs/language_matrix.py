@@ -49,6 +49,7 @@ DIMENSIONS = (
     ("targets-runtimes", "Target frameworks and runtimes"),
     ("project-build", "Project and build systems"),
     ("semantic", "Semantic capabilities"),
+    ("navigation", "Solution-wide navigation"),
     ("refactoring-inspections", "Refactoring and inspections"),
     ("debugging-testing", "Debugging and testing"),
     ("profiling-coverage", "Profiling and coverage"),

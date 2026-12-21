@@ -46,6 +46,7 @@ pub mod layouts;
 pub mod markdown_preview;
 pub mod menus;
 pub mod merge;
+pub mod navigation;
 pub mod notifications;
 pub mod output;
 pub mod palette;

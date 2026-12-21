@@ -589,6 +589,20 @@
    "package": "UI-005",
    "note": ""
   },
+  "go.back": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Go menu; Ctrl+Alt+Left",
+   "package": "P4-011",
+   "note": "Navigation history across files, groups and contributed tabs; kept with the folder's session"
+  },
+  "go.forward": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Go menu; Ctrl+Alt+Right",
+   "package": "P4-011",
+   "note": "Navigation history across files, groups and contributed tabs; kept with the folder's session"
+  },
   "go.workspaceSymbol": {
    "native": "working",
    "native_entry": "palette, application menu",

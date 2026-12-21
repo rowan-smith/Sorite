@@ -305,6 +305,9 @@ pub struct SoriteApp {
     /// The document last active in an editor group: what the chat in a
     /// conversation tab attaches from.
     last_document: Option<DocumentId>,
+    /// Where the person was at the end of the last frame: the place a
+    /// jump that arrives now leaves from (P4-011 navigation history).
+    last_place: Option<ide_core::workspace_session::PlaceSession>,
     /// New windows asked for (tests do not start processes).
     #[cfg(test)]
     windows_started: Vec<Option<PathBuf>>,
@@ -473,6 +476,7 @@ impl SoriteApp {
             conversation_texts: Default::default(),
             chat_in_tab: false,
             last_document: None,
+            last_place: None,
             #[cfg(test)]
             windows_started: Vec::new(),
             waiting: Default::default(),
@@ -625,6 +629,7 @@ impl SoriteApp {
                 self.shell.closed.clear();
                 self.views.clear();
                 self.shell.restored = Default::default();
+                self.shell.navigation = Default::default();
                 self.explorer = explorer_for(&self.shell.layout().options);
                 let editors = self.ide.restores_editor_session();
                 self.restore_folder_session(editors);
@@ -1829,6 +1834,7 @@ impl SoriteApp {
                 IdeEvent::Navigate(doc) => {
                     if !self.claim_for_comparison(doc) {
                         self.show_document(doc);
+                        self.record_jump();
                     }
                 }
                 IdeEvent::Saved(_) | IdeEvent::Changed => {}
@@ -2323,6 +2329,7 @@ impl SoriteApp {
                     // WebView workbench's reveal does: editor shortcuts
                     // such as undo then apply there.
                     self.show_document(doc);
+                    self.record_jump();
                     let group = self.shell.groups.active;
                     let view = self.views.entry(doc).or_default();
                     view.scroll_to_caret = true;
@@ -3649,7 +3656,9 @@ impl SoriteApp {
                     let result = match kind {
                         NameKind::NewFile => self.ide.create_file(&path, name).map(|_| ()),
                         NameKind::NewFolder => self.ide.create_folder(&path, name).map(|_| ()),
-                        NameKind::Rename => self.ide.rename_path(&path, name).map(|_| ()),
+                        NameKind::Rename => self.ide.rename_path(&path, name).map(|new| {
+                            self.shell.navigation.renamed(&path, &new);
+                        }),
                     };
                     match result {
                         Ok(()) => done = true,
@@ -3781,8 +3790,9 @@ impl SoriteApp {
                     });
                 });
                 if delete {
-                    if let Err(err) = self.ide.delete_path(&path, unsaved) {
-                        self.notify(Notice::Warning(err.to_string()));
+                    match self.ide.delete_path(&path, unsaved) {
+                        Ok(()) => self.shell.navigation.removed(&path),
+                        Err(err) => self.notify(Notice::Warning(err.to_string())),
                     }
                 } else if keep_open && !escape {
                     next = Some(Dialog::ConfirmDelete { path, unsaved });
@@ -4234,6 +4244,7 @@ impl eframe::App for SoriteApp {
         self.transient_notifications(&ctx);
         self.splash(&ctx);
         self.perf_hooks(&ctx, frame);
+        self.last_place = self.current_place();
 
         // Syntax and file work run in the background; their waker repaints.
     }
@@ -4331,6 +4342,8 @@ mod first_launch_ui;
 mod http_ui;
 #[path = "menus_ui.rs"]
 mod menus_ui;
+#[path = "navigation_ui.rs"]
+mod navigation_ui;
 #[path = "profiler_ui.rs"]
 mod profiler_ui;
 #[path = "resources_ui.rs"]

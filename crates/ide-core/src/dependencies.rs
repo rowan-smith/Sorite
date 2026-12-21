@@ -1463,6 +1463,7 @@ impl Ide {
                     title: format!("Dependency {name}"),
                     references: false,
                     items,
+                    ..Default::default()
                 });
                 Ok(())
             }
@@ -1482,6 +1483,7 @@ impl Ide {
                     .text
                     .line(line)
                     .map(|l| l.to_string().trim_end().to_owned()),
+                ..Default::default()
             });
         }
         let meta = std::fs::metadata(&spot.path).ok()?;
@@ -1512,6 +1514,7 @@ impl Ide {
             path: spot.path.clone(),
             position: ide_text::Utf16Position { line, character },
             preview: Some(preview),
+            ..Default::default()
         })
     }
 

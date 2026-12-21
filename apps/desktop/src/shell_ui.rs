@@ -295,6 +295,10 @@ impl SoriteApp {
 
     /// Carry out a shell command; false when it is not one.
     pub(super) fn run_shell_command(&mut self, id: &str) -> bool {
+        if id == ids::GO_BACK || id == ids::GO_FORWARD {
+            self.go_history(id == ids::GO_FORWARD);
+            return true;
+        }
         let available = self.available_views();
         let open: HashSet<PathBuf> = self.ide.documents().map(|d| d.path.clone()).collect();
         let before = self.active();

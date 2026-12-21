@@ -24,6 +24,8 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("search.findInFiles", "Ctrl+Shift+F"),
     ("go.quickOpen", "Ctrl+P"),
     ("go.toLine", "Ctrl+G"),
+    ("go.back", "Ctrl+Alt+ArrowLeft"),
+    ("go.forward", "Ctrl+Alt+ArrowRight"),
     ("view.commandPalette", "Ctrl+Shift+P"),
     ("view.toggleProblems", "Ctrl+Shift+M"),
     ("language.gotoDefinition", "F12"),

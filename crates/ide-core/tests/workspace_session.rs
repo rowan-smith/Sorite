@@ -88,6 +88,7 @@ fn arrangement(root: &Path) -> EditorSession {
             },
         ],
         active_group: 1,
+        ..Default::default()
     }
 }
 

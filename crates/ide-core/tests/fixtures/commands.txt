@@ -16,6 +16,8 @@ edit.replace | Replace | Edit | edit | None | Some("Ctrl+H") | [Editor] | [Palet
 search.findInFiles | Find in Files | Search | other | Some("search") | Some("Ctrl+Shift+F") | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
 go.quickOpen | Go to File… | Go | other | Some("search") | Some("Ctrl+P") | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
 go.toLine | Go to Line… | Go | navigate | None | Some("Ctrl+G") | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
+go.back | Back | Go | navigate | None | Some("Ctrl+Alt+ArrowLeft") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+go.forward | Forward | Go | navigate | None | Some("Ctrl+Alt+ArrowRight") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 app.nextTab | Next Editor | View | other | None | Some("Ctrl+Tab") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 app.previousTab | Previous Editor | View | other | None | Some("Ctrl+Shift+Tab") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 view.toggleTheme | Toggle Light/Dark Theme | View | other | None | None | [] | [Palette, MainMenu] | None | [] | core | core
