@@ -25,6 +25,7 @@ pub mod profiling;
 pub mod project_model;
 pub mod project_templates;
 pub mod provider;
+pub mod refactoring;
 mod server;
 pub mod snapshot;
 pub mod support;

@@ -97,6 +97,19 @@
         "Linux x86_64 (development VM)"
       ]
     },
+    "refactoring-operations": {
+      "status": "verified",
+      "summary": "rust-analyzer: rename across crates, module file moves, extract variable, constant and function, inline; more rewrites as partial.",
+      "evidence": [
+        "test:crates/ide-core/tests/refactoring_real.rs::rust_analyzer_refactorings_across_three_crates",
+        "test:crates/ide-core/tests/refactoring_ops.rs::availability_follows_the_table_and_the_running_server"
+      ],
+      "detail": "Per operation: Rename: verified; Move or rename files: verified; Move symbol: partial; Extract variable: verified; Extract constant: verified; Extract function: verified; Extract type: partial; Introduce parameter: unsupported; Inline: verified; Change signature: unsupported; Safe delete: unsupported; Organize imports: unsupported; Convert: partial. Safe delete needs an analysis host, not adopted. Each operation is offered only where the provider table and the running server allow it (P4-014).",
+      "package": "P4-014",
+      "platforms": [
+        "Linux x86_64 (development VM)"
+      ]
+    },
     "refactoring-inspections": {
       "status": "implemented",
       "summary": "Server code actions filtered by scope (extract, move, organise imports, fix all); inspection levels, profiles and suppressions.",

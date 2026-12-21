@@ -96,6 +96,9 @@ pub enum TransportEvent {
         kind: PendingKind,
         result: Result<Value, ResponseError>,
     },
+    /// The server sent an edit (`workspace/applyEdit`); it was answered
+    /// `applied: false` and is passed on for the host to review or drop.
+    ApplyEdit(lsp_types::ApplyWorkspaceEditParams),
     /// Answer to a semantic request, already decoded.
     Semantic {
         tag: u64,
@@ -717,7 +720,13 @@ fn read_loop(
                 ))) {
                     return Some(format!("could not answer a server request: {err}"));
                 }
-                RefreshKind::of_method(&request.method).map(TransportEvent::Refresh)
+                if request.method == "workspace/applyEdit" {
+                    serde_json::from_value(request.params)
+                        .ok()
+                        .map(TransportEvent::ApplyEdit)
+                } else {
+                    RefreshKind::of_method(&request.method).map(TransportEvent::Refresh)
+                }
             }
         };
         // Events not published release their reservation here.
@@ -776,6 +785,15 @@ pub(crate) fn answer_server_request(request: &Request, settings: Option<&Value>)
         | "workspace/semanticTokens/refresh"
         | "workspace/inlayHint/refresh"
         | "workspace/codeLens/refresh" => Response::new_ok(request.id.clone(), Value::Null),
+        // Never applied here: the host may show it for review (P4-014).
+        "workspace/applyEdit" => Response::new_ok(
+            request.id.clone(),
+            lsp_types::ApplyWorkspaceEditResponse {
+                applied: false,
+                failure_reason: Some("Sorite shows changes for review before applying them".into()),
+                failed_change: None,
+            },
+        ),
         _ => Response::new_err(
             request.id.clone(),
             ErrorCode::MethodNotFound as i32,

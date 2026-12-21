@@ -1284,3 +1284,74 @@ All on the development VM, 2026-12-21. The Tauri shell (`src-tauri`) was not bui
 - Redo of a transaction whose closed documents carried more than 4 MiB of inserted text is not offered for those documents (they stay open after undo instead).
 - Saves larger than 256 MiB of copies are refused; save file by file.
 - No individual refactorings are added here (P4-014). Windows and macOS: CI runners at the checkpoint only.
+
+## P4-014: Refactoring operations by provider capability {#p4-014}
+
+**Result:** done, with the gaps listed under limits. The refactoring catalogue is one list of thirteen operations; each language provider declares per operation how its server performs it (rename, `willRenameFiles`, code actions matched by kind and title, or not at all) and how well it is verified. Availability combines that table with the running server's capabilities and the selected-context rule of P4-013, and every disabled state says why. Allowlisted server commands (typescript-language-server, clangd) send their edits back through `workspace/applyEdit`, which Sorite never applies directly: the edit becomes a semantic proposal in the Refactoring Preview. Moving a file or folder updates references through `willRenameFiles`. Rename of a public symbol across three projects passes against real rust-analyzer, csharp-ls, Pyright and typescript-language-server. Analysis hosts are evaluated and deferred to an owner decision. Proposed [ADR 0106](../adr/0106-refactoring-operations-by-provider-capability.md); architecture: [refactoring operations](../architecture/languages.md#refactoring-operations); guide: [refactoring operations](../guides/editor.md#refactoring-operations).
+
+**Changed files:**
+- `crates/ide-language-api/src/refactoring.rs` (new): `RefactorOp` (13 operations, labels, keys, whole-document flag), `Mechanism`, `Support`, `RefactorEntry` (title and kind matching), `RefactorCommand` (server name and minimum version, version comparison). `provider.rs`: `LanguageProvider::refactorings`, `refactor_commands`, `server_version` (defaults: none). `support.rs`: `ServerProvider::with_refactorings`.
+- `extensions/languages/{rust,dotnet,python,javascript,java,cpp}/src/refactorings.rs` (new): one table per provider; TypeScript and clangd command allowlists; the TypeScript provider reads the installed server's version from its `package.json` (the server reports no `serverInfo`).
+- `crates/ide-languages/src/lsp/`: `client.rs` (`workspace/applyEdit` published as `TransportEvent::ApplyEdit` and answered `applied: false` with a reason), `manager.rs` (`ManagerEvent::ApplyEdit`, `serverInfo` kept, `server_info`, `code_action_kinds`, `will_rename_filters`, `did_rename_files`; client capabilities `applyEdit` and file-operation rename), `semantic.rs` (`SemanticOp::WillRenameFiles`, request and decoder). `bin/fake_lsp*`: `serverInfo`, file-operation filters, `willRenameFiles`, a `fake.refactor` command that sends `applyEdit`, scoped refactor kinds.
+- `crates/ide-core/src/refactor_ops.rs` (new, under `semantics`): `RefactorAvailability`, `refactor_availability`, `refactor`, the command run window and `applyEdit` routing (`refactor_edit_arrived`, `refactor_tick`, `refactor_unrequested_edits`), `file_move_availability`, `move_with_references`, `cancel_file_move`. `semantics.rs`: `ActionScope::Operation`, operation-scoped code action requests and filtering, allowlisted commands in `choose_code_action` and `propose_code_action`, non-allowlisted commands refused, Prepare Rename at the selection start. `session.rs`: command answers and `ApplyEdit` routed. `commands.rs`, `command_handlers.rs`: ten commands (`language.extractVariable`, `extractConstant`, `extractFunction`, `extractType`, `introduceParameter`, `inline`, `changeSignature`, `safeDelete`, `convert`, `moveWithReferences`), `refactor_op_of`.
+- `crates/ide-workbench/src/model/app_menu.rs`: `editor_context_for` adds a Refactor group with only the available operations.
+- `apps/desktop/src/app.rs`, `explorer.rs`, `menus_ui.rs`: Move With References dialog (root-relative path), explorer entry shown only where available, editor context menu from the core availability.
+- Tests: `crates/ide-core/tests/refactoring_ops.rs` (new, 7 tests), `refactoring_real.rs` (new, 4 ignored real-server tests), `semantics.rs`; `crates/ide-languages/tests/lsp_lifecycle.rs`; `ide-language-api` unit tests; fixtures `commands.txt`, `access-classes.txt`; `tools/ci/test-tiers.toml`.
+- Docs: ADR 0106, [languages architecture](../architecture/languages.md#refactoring-operations), [editor guide](../guides/editor.md#refactoring-operations), command reference, unified UI inventory, language matrix dimension `refactoring-operations` (per operation and language, with evidence; `tools/docs/language_matrix.py`, `schema.json`).
+
+**Decisions:**
+- **Tables, not guesses.** Operations are offered only where a provider table names a mechanism and the live server advertises it. Unsupported operations are never sent (asserted by counting requests at the fake server). csharp-ls code actions carry no kind, so its table matches title prefixes; rust-analyzer and JDT LS match kinds.
+- **Server commands are allowlisted per server name and version** and run only from a person's request; their `applyEdit` results are proposals (ADR 0058, 0105). Any other `applyEdit` is answered not applied, dropped and counted. A code action whose only effect is a non-allowlisted command is refused with the reason.
+- **Moves** merge every participating server's `willRenameFiles` edits with the move into one semantic proposal; reviewed and committed through P4-013, including approvals and the journalled save.
+- **Analysis hosts deferred.** csharp-ls and JDT LS already expose Roslyn and JDT refactorings as code actions; a separate host (a Roslyn workspace process for change signature and safe delete would be the first slice) is evaluated in ADR 0106 and left to the owner with its runtime, process and licence costs.
+- **Selected context (owner condition)** is the P4-013 rule applied to every operation: unavailable, with the reason, while a project's explicit selection is not applied by its server.
+
+### Measurements {#p4-014-measurements}
+
+Advisory, development VM (Linux x86_64, 4 vCPU, debug profile). No latency figure is claimed. Availability is computed from tables and cached server capabilities on the owner thread (no requests); every server request is asynchronous through the existing semantic request path. Bounds: one allowlisted command window at a time (60 s, 2 s grace after the answer; a newer command replaces the window, so a late edit from the older one is dropped), one file move in flight, the existing code action, rename and proposal limits (1,000 files, 50,000 edits), `willRenameFiles` sent only to running servers whose filters match.
+
+### Requirement trace {#p4-014-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Rename symbols, types, namespaces with reference updates | Real tests: Unicode public function renamed across three crates (rust-analyzer), a public method across three projects (csharp-ls), across three packages (Pyright, typescript-language-server) |
+| Rename and move files and folders with reference updates | `moving_a_file_updates_its_references_in_one_reviewed_change`; real: rust-analyzer module file move updates `mod`, typescript-language-server updates imports |
+| Extract variable, constant, function, type; introduce parameter; inline; change signature; safe delete; organise imports; conversions | Tables per provider; real: extract variable, function (Rust, C#, TypeScript), constant (Rust), inline (Rust, C#); change signature and safe delete unavailable with reasons (asserted) |
+| Capability table drives availability and disabled-state explanations | `availability_follows_the_table_and_the_running_server`; real tests assert reasons |
+| Server commands allowlisted per provider and version | `commands_are_allowlisted_per_server_version`, `allowlisted_commands_send_their_edit_back_for_review`; TypeScript extract through `_typescript.applyRefactoring` in the real test |
+| All results through P4-013 | Every operation ends in a semantic `EditProposal` reviewed in the preview; `edits_no_refactoring_asked_for_are_dropped` |
+| Unicode identifiers, conflicts, stale revisions | `unicode_identifiers_and_stale_answers` (a stale answer after an edit is not proposed); P4-013 preflight for conflicts |
+| Unsupported operations are not requested | Request counts at the fake server in `availability_follows_the_table_and_the_running_server` |
+| Analysis host, one ecosystem slice | Evaluated in ADR 0106; deferred to an owner decision (see limits) |
+| Matrices list every operation per language with evidence | Dimension `refactoring-operations`; `language_matrix.py --check` |
+| Selected project context honoured (owner condition) | P4-013 refusal applies through `refactor_availability` and `refactor` |
+
+### Unified UI {#p4-014-unified-ui}
+
+Place: the editor context menu's Refactor group lists only the operations available at the caret (from the core), the explorer context menu has Move With References… where a server takes part, the name dialog takes a root-relative path, and every result opens in the Refactoring Preview (U11, U14). Commands are registered in the palette with the refactor group; the inventory lists them. Native only.
+
+### Validation {#p4-014-validation}
+
+| Check | Command | Result |
+|---|---|---|
+| Core | `cargo test -p ide-core --features testing --no-fail-fast` | 1029 passed, 0 failed, 127 ignored |
+| Real servers | `cargo test -p ide-core --features testing --test refactoring_real -- --ignored` (rust-analyzer from rustup, csharp-ls 0.28.0, Pyright, typescript-language-server 6.1.0 with TypeScript 5 via `SORITE_TS5`) | 4 passed |
+| Languages | `cargo test -p ide-languages`; `cargo test -p ide-language-api`; extension crates | Pass (with workbench: 930 passed, 0 failed) |
+| Desktop | `cargo test -p sorite-desktop --bin sorite` | 261 passed, 0 failed, 8 ignored (the editor context menu keeps Rename Symbol and Organize Imports in place; only the new operations are filtered by availability) |
+| Workbench | `cargo test -p ide-workbench` | 393 passed |
+| Fixtures | `UPDATE_COMMANDS=1`, `UPDATE_UI_INVENTORY=1`; `access-classes.txt` and the command reference data edited by hand; `python3 tools/docs/language_matrix.py --check`; `pytest tools/docs/test_language_matrix.py` | Pass |
+| Workspace build | `cargo check --workspace --all-targets --locked`; `cargo check --locked` in `apps/desktop-web/session-host` | Pass |
+| Lints | `cargo fmt --all -- --check` (and in the session host); clippy with `-D warnings` on ide-core (testing), ide-languages, ide-language-api, ide-workbench, sorite-desktop and the language extension crates | Pass |
+| Docs | `npm run build` in `docs/` | Pass |
+
+All on the development VM, 2026-12-21. Windows and macOS: CI runners at the checkpoint.
+
+### Limits {#p4-014-limits}
+
+- Java (JDT LS) and C++ (clangd) tables are declared from their documented kinds and commands but not run against real servers here (not installed on the VM); they are marked partial.
+- Change signature and safe delete are unsupported in every language: no tested server offers them through LSP, and the analysis host that could is deferred (ADR 0106). Python has rename only (Pyright offers no refactoring code actions).
+- Dialog-driven server refactorings (csharp-ls extract interface or base class) run with the server's defaults.
+- `didRenameFiles` is not sent after a move is committed; servers see the move through file watching.
+- A server that changes files itself rather than through `applyEdit` is not supported, and no such command is allowlisted.
+- Folder, namespace or package moves depend on each server's file-operation filters; csharp-ls and Pyright take no part, so Move With References is not offered there (plain rename and move stay available).
+- No cross-language automation (P4-015). The WebView workbench (frozen) gets the commands through the core but no preview. Windows and macOS: CI runners at the checkpoint only.

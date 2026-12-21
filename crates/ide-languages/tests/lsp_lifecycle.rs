@@ -720,13 +720,13 @@ fn unknown_responses_are_ignored_and_server_requests_refused() {
             "{kind}: {workspace}"
         );
     }
-    // The client answers workspace/applyEdit with MethodNotFound.
+    // The client answers workspace/applyEdit without applying it.
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         manager.poll(Instant::now());
         let text = std::fs::read_to_string(&record).unwrap_or_default();
         if text.contains("\"server-1\"") {
-            assert!(text.contains("-32601"), "{text}");
+            assert!(text.contains("\"applied\":false"), "{text}");
             break;
         }
         assert!(Instant::now() < deadline, "no reply to the server request");

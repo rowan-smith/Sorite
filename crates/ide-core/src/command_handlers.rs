@@ -389,6 +389,15 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
     (ids::ORGANIZE_IMPORTS, "semantics", code_actions),
     (ids::REMOVE_UNUSED_IMPORTS, "semantics", code_actions),
     (ids::FIX_ALL, "semantics", code_actions),
+    (ids::EXTRACT_VARIABLE, "semantics", refactor_op),
+    (ids::EXTRACT_CONSTANT, "semantics", refactor_op),
+    (ids::EXTRACT_FUNCTION, "semantics", refactor_op),
+    (ids::EXTRACT_TYPE, "semantics", refactor_op),
+    (ids::INTRODUCE_PARAMETER, "semantics", refactor_op),
+    (ids::INLINE, "semantics", refactor_op),
+    (ids::CHANGE_SIGNATURE, "semantics", refactor_op),
+    (ids::SAFE_DELETE, "semantics", refactor_op),
+    (ids::CONVERT, "semantics", refactor_op),
     (ids::RESTART_SERVERS, "languages", |ide, _| {
         ide.restart_language_services();
         Ok(())
@@ -464,6 +473,14 @@ fn code_actions(ide: &mut Ide, call: &NativeCall<'_>) -> Result<(), String> {
         _ => S::FixAll,
     };
     ide.request_code_actions_in(need(call)?, scope)
+}
+
+/// One operation of the refactoring catalogue (P4-014).
+fn refactor_op(ide: &mut Ide, call: &NativeCall<'_>) -> Result<(), String> {
+    ide.refactor(
+        need(call)?,
+        crate::commands::refactor_op_of(call.id).ok_or("not a refactoring")?,
+    )
 }
 
 /// Run or debug the selected configuration.

@@ -51,6 +51,7 @@ DIMENSIONS = (
     ("semantic", "Semantic capabilities"),
     ("navigation", "Solution-wide navigation"),
     ("hierarchies", "Hierarchies and related navigation"),
+    ("refactoring-operations", "Refactoring operations"),
     ("refactoring-inspections", "Refactoring and inspections"),
     ("debugging-testing", "Debugging and testing"),
     ("profiling-coverage", "Profiling and coverage"),

@@ -90,6 +90,18 @@
         "Linux x86_64 (development VM)"
       ]
     },
+    "refactoring-operations": {
+      "status": "partial",
+      "summary": "Pyright: rename across packages only; it offers no refactoring code actions.",
+      "evidence": [
+        "test:crates/ide-core/tests/refactoring_real.rs::pyright_renames_across_three_packages"
+      ],
+      "detail": "Per operation: Rename: verified; Move or rename files: unsupported; Move symbol: unsupported; Extract variable: unsupported; Extract constant: unsupported; Extract function: unsupported; Extract type: unsupported; Introduce parameter: unsupported; Inline: unsupported; Change signature: unsupported; Safe delete: unsupported; Organize imports: unsupported; Convert: unsupported. Safe delete needs an analysis host, not adopted. Each operation is offered only where the provider table and the running server allow it (P4-014).",
+      "package": "P4-014",
+      "platforms": [
+        "Linux x86_64 (development VM)"
+      ]
+    },
     "refactoring-inspections": {
       "status": "implemented",
       "summary": "Server code actions filtered by scope (extract, move, organise imports, fix all); inspection levels, profiles and suppressions.",

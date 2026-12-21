@@ -3133,7 +3133,17 @@ impl Ide {
                     message,
                 } => self.log_language(&key.server_id, level, &message),
                 ManagerEvent::Command { tag, result, .. } => {
-                    self.debug_command_answered(tag, result);
+                    if !self.refactor_command_answered(tag, &result, &mut events) {
+                        self.debug_command_answered(tag, result);
+                    }
+                }
+                ManagerEvent::ApplyEdit {
+                    key,
+                    generation,
+                    label,
+                    edit,
+                } => {
+                    self.refactor_edit_arrived(&key, generation, label, edit, &mut events);
                 }
                 ManagerEvent::Message { key, message } => {
                     events.push(IdeEvent::Notice(Notice::Info(format!(

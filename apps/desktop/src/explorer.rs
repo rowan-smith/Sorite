@@ -230,12 +230,24 @@ fn row_menu(
         ids::DELETE_FILE,
         ids::INSPECT_ARTIFACT,
     ];
-    let groups = commands::registry_entries(
+    let mut groups = commands::registry_entries(
         ide,
         ide_core::commands::MenuLocation::ExplorerContext,
         &scene,
         &drawn,
     );
+    // Moving with reference updates appears only where a running language
+    // server can update the references (P4-014).
+    let movable = row
+        .key
+        .to_local(ide)
+        .is_some_and(|p| ide.file_move_availability(&p).is_ok());
+    if !movable {
+        for entries in &mut groups {
+            entries.retain(|e| e.id != ids::MOVE_WITH_REFERENCES);
+        }
+        groups.retain(|g| !g.is_empty());
+    }
     for entries in &groups {
         ui.separator();
         if let Some(id) = crate::components::contributed_entries(ui, entries) {

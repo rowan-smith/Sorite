@@ -927,6 +927,9 @@ pub(crate) fn jdtls_settings(project: &ProjectDescriptor) -> Value {
 }
 
 impl LanguageProvider for JdtlsSemantic {
+    fn refactorings(&self) -> &[ide_language_api::refactoring::RefactorEntry] {
+        crate::refactorings::TABLE
+    }
     fn id(&self) -> &ProviderId {
         &self.id
     }

@@ -199,6 +199,16 @@ pub enum ManagerEvent {
     },
     /// `window/showMessage` from the server.
     Message { key: ServiceKey, message: String },
+    /// The server sent an edit (`workspace/applyEdit`). It was not
+    /// applied: the client answered `applied: false`, and the host decides
+    /// whether to show it for review (only while it runs an allowlisted
+    /// refactoring command on that server).
+    ApplyEdit {
+        key: ServiceKey,
+        generation: u64,
+        label: Option<String>,
+        edit: lsp_types::WorkspaceEdit,
+    },
     /// The server asked for results of `kind` to be fetched again for
     /// every document it serves (`workspace/*/refresh`).
     Refresh {
@@ -282,6 +292,8 @@ struct Service {
     started_at: Instant,
     stop_deadline: Option<Instant>,
     capabilities: Option<ServerCapabilities>,
+    /// The `serverInfo` name and version from `initialize`, when sent.
+    server_info: Option<(String, Option<String>)>,
     /// Events from this generation's connection (bounded in count and
     /// bytes, per service so one noisy server cannot starve another). A
     /// new generation gets a new inbox, so late messages from a retired
@@ -758,6 +770,75 @@ impl LanguageServiceManager {
                 DidSaveTextDocumentParams {
                     text_document: TextDocumentIdentifier { uri: uri.clone() },
                     text: None,
+                },
+            );
+        }
+    }
+
+    /// The server's name and version as `initialize` reported them.
+    pub fn server_info(&self, key: &ServiceKey) -> Option<(&str, Option<&str>)> {
+        self.services
+            .get(key)
+            .and_then(|s| s.server_info.as_ref())
+            .map(|(name, version)| (name.as_str(), version.as_deref()))
+    }
+
+    /// The code action kinds the server advertised (`None`: it did not
+    /// say, so any kind may come).
+    pub fn code_action_kinds(&self, key: &ServiceKey) -> Option<Vec<String>> {
+        match self
+            .services
+            .get(key)?
+            .capabilities
+            .as_ref()?
+            .code_action_provider
+            .as_ref()?
+        {
+            lsp_types::CodeActionProviderCapability::Options(o) => o
+                .code_action_kinds
+                .as_ref()
+                .map(|k| k.iter().map(|k| k.as_str().to_owned()).collect()),
+            lsp_types::CodeActionProviderCapability::Simple(_) => None,
+        }
+    }
+
+    /// The filters of the server's `willRename` file operation: the files
+    /// and folders whose moves it updates references for. Empty when it
+    /// does not offer it.
+    pub fn will_rename_filters(&self, key: &ServiceKey) -> Vec<lsp_types::FileOperationFilter> {
+        self.services
+            .get(key)
+            .and_then(|s| s.capabilities.as_ref())
+            .and_then(|c| c.workspace.as_ref())
+            .and_then(|w| w.file_operations.as_ref())
+            .and_then(|f| f.will_rename.as_ref())
+            .map(|r| r.filters.clone())
+            .unwrap_or_default()
+    }
+
+    /// Tell the server files moved (`workspace/didRenameFiles`), when it
+    /// asked to be told.
+    pub fn did_rename_files(&mut self, key: &ServiceKey, files: &[(Uri, Uri)]) {
+        let Some(service) = self.services.get(key) else {
+            return;
+        };
+        let wanted = service
+            .capabilities
+            .as_ref()
+            .and_then(|c| c.workspace.as_ref())
+            .and_then(|w| w.file_operations.as_ref())
+            .is_some_and(|f| f.did_rename.is_some());
+        if let (true, Some(client)) = (wanted, &service.client) {
+            let _ = client.notify(
+                "workspace/didRenameFiles",
+                lsp_types::RenameFilesParams {
+                    files: files
+                        .iter()
+                        .map(|(old, new)| lsp_types::FileRename {
+                            old_uri: old.to_string(),
+                            new_uri: new.to_string(),
+                        })
+                        .collect(),
                 },
             );
         }
@@ -1326,6 +1407,7 @@ impl LanguageServiceManager {
                         started_at: Instant::now(),
                         stop_deadline: None,
                         capabilities: None,
+                        server_info: None,
                         inbox,
                     },
                 );
@@ -1365,6 +1447,7 @@ impl LanguageServiceManager {
             started_at: Instant::now(),
             stop_deadline: None,
             capabilities: None,
+            server_info: None,
             inbox,
         })
     }
@@ -1477,6 +1560,7 @@ impl LanguageServiceManager {
                         }
                         Ok(init) => {
                             service.capabilities = Some(init.capabilities);
+                            service.server_info = init.server_info.map(|i| (i.name, i.version));
                             if let Some(client) = &service.client {
                                 let _ = client.notify("initialized", serde_json::json!({}));
                             }
@@ -1531,6 +1615,14 @@ impl LanguageServiceManager {
                     uri: super::uri::normalize_uri(params.uri),
                     version: params.version,
                     diagnostics: params.diagnostics,
+                });
+            }
+            TransportEvent::ApplyEdit(params) => {
+                events.push(ManagerEvent::ApplyEdit {
+                    key: key.clone(),
+                    generation: service.generation,
+                    label: params.label,
+                    edit: params.edit,
                 });
             }
             TransportEvent::Refresh(kind) => {
@@ -1848,7 +1940,16 @@ fn initialize_params(
                 // apply edits on their own. File operations in an edit (a
                 // rename that moves a module, say) are reviewed with it and
                 // run as one checked, undoable resource transaction.
-                apply_edit: Some(false),
+                // `workspace/applyEdit` is answered `applied: false`; the
+                // host shows the edit for review only while it runs an
+                // allowlisted refactoring command (P4-014), which needs the
+                // capability to send it at all.
+                apply_edit: Some(true),
+                file_operations: Some(lsp_types::WorkspaceFileOperationsClientCapabilities {
+                    will_rename: Some(true),
+                    did_rename: Some(true),
+                    ..Default::default()
+                }),
                 workspace_edit: Some(WorkspaceEditClientCapabilities {
                     document_changes: Some(true),
                     resource_operations: Some(vec![

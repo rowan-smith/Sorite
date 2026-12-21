@@ -632,6 +632,28 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
         &[]
     }
 
+    /// What this provider's language server can do from the refactoring
+    /// catalogue, per operation (P4-014). Operations not listed are not
+    /// offered; the host explains that the provider has no such
+    /// operation.
+    fn refactorings(&self) -> &[crate::refactoring::RefactorEntry] {
+        &[]
+    }
+
+    /// Server commands the host may run for a refactoring code action
+    /// because they only compute an edit and send it back for review
+    /// (`workspace/applyEdit`). Every other server command is never run.
+    fn refactor_commands(&self) -> &[crate::refactoring::RefactorCommand] {
+        &[]
+    }
+
+    /// The version of this provider's language server when the server
+    /// reports none in `initialize`, read from its installation (no
+    /// process is run). Lets [`Self::refactor_commands`] stay per version.
+    fn server_version(&self) -> Option<String> {
+        None
+    }
+
     /// The debug provider can launch one source file of a project as a
     /// program (an interpreted language), so the host offers the active
     /// file as a debug target.

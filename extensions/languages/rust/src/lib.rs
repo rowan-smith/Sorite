@@ -16,6 +16,7 @@ mod predict;
 mod profiling;
 mod project_facts;
 mod providers;
+mod refactorings;
 mod requirements;
 pub mod templates;
 mod testing;
@@ -43,7 +44,8 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(predict::RustPrediction::new()),
         Arc::new(
             ServerProvider::new("sorite.rust/rust-analyzer", rust_analyzer())
-                .with_lens_commands(&["rust-analyzer.showReferences"]),
+                .with_lens_commands(&["rust-analyzer.showReferences"])
+                .with_refactorings(refactorings::TABLE),
         ),
         Arc::new(ide_language_api::embedded::LiteralsProvider::new(
             "sorite.rust/literals",

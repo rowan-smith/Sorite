@@ -704,17 +704,53 @@ impl LanguageProvider for NodeToolchain {
 #[derive(Debug)]
 pub(crate) struct TsSemantic {
     id: ProviderId,
+    /// The installed server's version, read once.
+    version: std::sync::OnceLock<Option<String>>,
 }
 
 impl TsSemantic {
     pub(crate) fn new() -> Self {
         Self {
             id: id("sorite.javascript/typescript-language-server"),
+            version: std::sync::OnceLock::new(),
         }
     }
 }
 
+/// typescript-language-server reports no `serverInfo`: its version comes
+/// from the `package.json` of the installation the command on PATH
+/// resolves to. Runs nothing.
+fn installed_server_version() -> Option<String> {
+    let path = std::env::var_os("PATH");
+    let command = ide_toolchains::find_on_path("typescript-language-server", path.as_deref())?;
+    let script = std::fs::canonicalize(command).ok()?;
+    // A link to `lib/cli.mjs` (Unix), or npm's `.cmd` launcher beside
+    // `node_modules` (Windows).
+    let manifest = if script.extension().is_some_and(|e| e == "cmd") {
+        script
+            .parent()?
+            .join("node_modules/typescript-language-server/package.json")
+    } else {
+        script.parent()?.parent()?.join("package.json")
+    };
+    let text = ide_language_api::support::read_small_file(&manifest, 64 * 1024)?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    if value["name"] != "typescript-language-server" {
+        return None;
+    }
+    value["version"].as_str().map(str::to_owned)
+}
+
 impl LanguageProvider for TsSemantic {
+    fn refactorings(&self) -> &[ide_language_api::refactoring::RefactorEntry] {
+        crate::refactorings::TABLE
+    }
+    fn refactor_commands(&self) -> &[ide_language_api::refactoring::RefactorCommand] {
+        crate::refactorings::COMMANDS
+    }
+    fn server_version(&self) -> Option<String> {
+        self.version.get_or_init(installed_server_version).clone()
+    }
     fn id(&self) -> &ProviderId {
         &self.id
     }

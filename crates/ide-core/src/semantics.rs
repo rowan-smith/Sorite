@@ -39,9 +39,12 @@ mod navigation;
 pub use navigation::{MAX_FANOUT_PROJECTS, MAX_FANOUT_SERVERS, SemanticContext};
 #[path = "hierarchy.rs"]
 mod hierarchy;
+#[path = "refactor_ops.rs"]
+mod refactor_ops;
 pub use hierarchy::{
     Children, HierarchyNode, HierarchyTree, MAX_CHILDREN, MAX_IN_FLIGHT, MAX_NODES, TreeStatus,
 };
+pub use refactor_ops::RefactorAvailability;
 #[path = "related.rs"]
 mod related;
 pub use related::tested_name;
@@ -100,6 +103,9 @@ pub enum ActionScope {
     RemoveUnusedImports,
     /// Fix everything the server can fix in the document.
     FixAll,
+    /// One operation of the refactoring catalogue (P4-014): the
+    /// provider's table says which actions belong to it.
+    Operation(ide_languages::refactoring::RefactorOp),
 }
 
 impl ActionScope {
@@ -115,15 +121,18 @@ impl ActionScope {
             // diagnostics or as an organize-imports variant.
             Self::RemoveUnusedImports => Some(&["quickfix", "source"]),
             Self::FixAll => Some(&["source.fixAll"]),
+            // Asked with the provider's kinds (`Ide::operation_kinds`).
+            Self::Operation(_) => None,
         }
     }
 
     /// Applies to the whole document, not the selection.
     pub fn whole_document(self) -> bool {
-        matches!(
-            self,
-            Self::OrganizeImports | Self::RemoveUnusedImports | Self::FixAll
-        )
+        match self {
+            Self::OrganizeImports | Self::RemoveUnusedImports | Self::FixAll => true,
+            Self::Operation(op) => op.whole_document(),
+            _ => false,
+        }
     }
 
     pub fn label(self) -> &'static str {
@@ -135,11 +144,16 @@ impl ActionScope {
             Self::OrganizeImports => "import organization",
             Self::RemoveUnusedImports => "unused imports to remove",
             Self::FixAll => "fixes for the whole file",
+            Self::Operation(op) => op.label(),
         }
     }
 
     /// Whether an action the server sent belongs to the scope.
     pub fn admits(self, action: &CodeActionOrCommand) -> bool {
+        if let Self::Operation(_) = self {
+            // Only the provider's table can say (`Ide::scope_admits`).
+            return false;
+        }
         let Some(kinds) = self.kinds() else {
             return true;
         };
@@ -557,6 +571,8 @@ pub(crate) struct SemanticState {
     hierarchy: Option<hierarchy::HierarchyState>,
     /// Source/test navigation and related-symbol lookups (P4-012).
     related: related::RelatedState,
+    /// File moves and allowlisted commands of refactorings (P4-014).
+    refactor: refactor_ops::RefactorState,
 }
 
 /// Results that depend on where the caret is.
@@ -1040,6 +1056,7 @@ impl Ide {
 
     pub(crate) fn semantics_tick(&mut self, now: Instant, events: &mut Vec<IdeEvent>) {
         self.related_tick(events);
+        self.refactor_tick(now);
         if let Some((id, at, _)) = &self.semantic.completion_due
             && now >= *at
         {
@@ -2523,8 +2540,15 @@ impl Ide {
         let (key, _) = self.semantic_target(id, SemanticOp::Rename)?;
         self.refuse_unapplied_context(id, "rename")?;
         let doc = &self.documents[&id];
+        // With a selected name, its start: the caret after it is outside
+        // the identifier for some servers (csharp-ls).
+        let at = if doc.selection.is_empty() {
+            doc.selection.head
+        } else {
+            doc.selection.range().start
+        };
         if self.services.supports(&key, SemanticOp::PrepareRename) {
-            let p = doc.text.char_to_utf16(doc.selection.head);
+            let p = doc.text.char_to_utf16(at);
             return self.send_semantic(
                 id,
                 SemanticRequest::PrepareRename {
@@ -2533,7 +2557,7 @@ impl Ide {
                 Purpose::Plain,
             );
         }
-        let range = doc.text.word_range_at(doc.selection.head);
+        let range = doc.text.word_range_at(at);
         if range.is_empty() {
             return Err("Put the caret on a symbol to rename it".into());
         }
@@ -2667,9 +2691,12 @@ impl Ide {
             SemanticRequest::CodeActions {
                 range: lsp_range,
                 diagnostics,
-                only: scope
-                    .kinds()
-                    .map(|k| k.iter().map(|k| (*k).to_owned()).collect()),
+                only: match scope {
+                    ActionScope::Operation(op) => self.operation_kinds(id, op),
+                    _ => scope
+                        .kinds()
+                        .map(|k| k.iter().map(|k| (*k).to_owned()).collect()),
+                },
             },
             if scope == ActionScope::All {
                 Purpose::Plain
@@ -2689,15 +2716,20 @@ impl Ide {
                         title: c.title.clone(),
                         kind: None,
                         preferred: false,
-                        disabled: Some("runs a server command, which Sorite does not do".into()),
+                        disabled: (!self.refactor_command_allowed(&menu.key, &c.command))
+                            .then(|| "runs a server command, which Sorite does not do".into()),
                     },
                     CodeActionOrCommand::CodeAction(a) => CodeActionItem {
                         title: a.title.clone(),
                         kind: a.kind.as_ref().map(|k| k.as_str().to_owned()),
                         preferred: a.is_preferred == Some(true),
                         disabled: a.disabled.as_ref().map(|d| d.reason.clone()).or_else(|| {
-                            (a.edit.is_none() && a.command.is_some() && a.data.is_none())
-                                .then(|| "runs a server command, which Sorite does not do".into())
+                            (a.edit.is_none()
+                                && a.data.is_none()
+                                && a.command.as_ref().is_some_and(|c| {
+                                    !self.refactor_command_allowed(&menu.key, &c.command)
+                                }))
+                            .then(|| "runs a server command, which Sorite does not do".into())
                         }),
                     },
                 })
@@ -2727,10 +2759,12 @@ impl Ide {
             .ok_or("no code actions")?;
         let action = match menu.actions.get(index).ok_or("no such action")? {
             CodeActionOrCommand::Command(c) => {
-                return Err(format!(
-                    "“{}” runs a server command, which Sorite does not do",
-                    c.title
-                ));
+                // Only a refactoring command its provider allowlists for
+                // this server version (P4-014); its edit is reviewed.
+                let c = c.clone();
+                self.run_refactor_command(&menu.key, &c.title, &c)?;
+                self.semantic.code_actions = None;
+                return Ok(Vec::new());
             }
             CodeActionOrCommand::CodeAction(a) => a.clone(),
         };
@@ -2741,6 +2775,23 @@ impl Ide {
             ));
         }
         self.semantic.code_actions = None;
+        if action.edit.is_none()
+            && action.data.is_none()
+            && let Some(command) = action
+                .command
+                .as_ref()
+                .filter(|c| self.refactor_command_allowed(&menu.key, &c.command))
+        {
+            let command = command.clone();
+            self.run_refactor_command(&menu.key, &action.title, &command)?;
+            return Ok(Vec::new());
+        }
+        if action.edit.is_none() && action.data.is_none() && action.command.is_some() {
+            return Err(format!(
+                "“{}” runs a server command, which Sorite does not do",
+                action.title
+            ));
+        }
         if action.edit.is_none()
             && self
                 .services
@@ -2769,8 +2820,19 @@ impl Ide {
         events: &mut Vec<IdeEvent>,
     ) {
         self.semantic.touched = true;
-        actions.retain(|a| scope.admits(a));
-        let usable = |a: &CodeActionOrCommand| matches!(a, CodeActionOrCommand::CodeAction(a) if a.disabled.is_none());
+        actions.retain(|a| self.scope_admits(&key, scope, a));
+        let runs = |a: &CodeActionOrCommand| match a {
+            CodeActionOrCommand::CodeAction(a) => {
+                a.disabled.is_none()
+                    && (a.edit.is_some()
+                        || a.data.is_some()
+                        || a.command
+                            .as_ref()
+                            .is_none_or(|c| self.refactor_command_allowed(&key, &c.command)))
+            }
+            CodeActionOrCommand::Command(c) => self.refactor_command_allowed(&key, &c.command),
+        };
+        let usable: Vec<bool> = actions.iter().map(runs).collect();
         if actions.is_empty() {
             events.push(IdeEvent::Notice(Notice::Info(
                 if scope == ActionScope::All {
@@ -2780,14 +2842,21 @@ impl Ide {
                 },
             )));
         } else {
-            let single = scope.whole_document() && actions.len() == 1 && usable(&actions[0]);
+            let operation = matches!(scope, ActionScope::Operation(_));
+            let usable_count = usable.iter().filter(|u| **u).count();
+            let single = if operation {
+                usable_count == 1
+            } else {
+                scope.whole_document() && actions.len() == 1 && usable[0]
+            };
+            let index = usable.iter().position(|u| *u).unwrap_or(0);
             self.semantic.code_actions = Some(CodeActionMenu {
                 doc: id,
                 key,
                 actions,
             });
             if single {
-                match self.choose_code_action(0) {
+                match self.choose_code_action(index) {
                     Ok(more) => events.extend(more),
                     Err(e) => events.push(IdeEvent::Notice(Notice::Error(e))),
                 }
@@ -2802,6 +2871,17 @@ impl Ide {
         events: &mut Vec<IdeEvent>,
     ) {
         let Some(edit) = &action.edit else {
+            if let Some(command) = action
+                .command
+                .as_ref()
+                .filter(|c| self.refactor_command_allowed(key, &c.command))
+            {
+                let command = command.clone();
+                if let Err(e) = self.run_refactor_command(key, &action.title, &command) {
+                    events.push(IdeEvent::Notice(Notice::Error(e)));
+                }
+                return;
+            }
             events.push(IdeEvent::Notice(Notice::Warning(format!(
                 "“{}” has no edit Sorite can apply",
                 action.title
@@ -3043,6 +3123,10 @@ impl Ide {
         self.semantic.touched = true;
         if op == SemanticOp::WorkspaceSymbols {
             self.finish_symbols(tag, generation, result, events);
+            return;
+        }
+        if op == SemanticOp::WillRenameFiles {
+            self.finish_file_move(tag, generation, result, events);
             return;
         }
         if self.finish_fanout(tag, generation, &result) {

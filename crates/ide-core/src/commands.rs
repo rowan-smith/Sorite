@@ -107,6 +107,18 @@ pub mod ids {
     pub const ORGANIZE_IMPORTS: &str = "language.organizeImports";
     pub const REMOVE_UNUSED_IMPORTS: &str = "language.removeUnusedImports";
     pub const FIX_ALL: &str = "language.fixAll";
+    // The refactoring catalogue (P4-014): each offered only where the
+    // document's provider can perform it.
+    pub const MOVE_WITH_REFERENCES: &str = "language.moveWithReferences";
+    pub const EXTRACT_VARIABLE: &str = "language.extractVariable";
+    pub const EXTRACT_CONSTANT: &str = "language.extractConstant";
+    pub const EXTRACT_FUNCTION: &str = "language.extractFunction";
+    pub const EXTRACT_TYPE: &str = "language.extractType";
+    pub const INTRODUCE_PARAMETER: &str = "language.introduceParameter";
+    pub const INLINE: &str = "language.inline";
+    pub const CHANGE_SIGNATURE: &str = "language.changeSignature";
+    pub const SAFE_DELETE: &str = "language.safeDelete";
+    pub const CONVERT: &str = "language.convert";
     pub const RUN_TASK: &str = "tasks.runTask";
     pub const BUILD_TASK: &str = "tasks.build";
     pub const TEST_TASK: &str = "tasks.test";
@@ -715,7 +727,17 @@ fn builtin_group(id: &str) -> &'static str {
         | QUICK_FIX
         | FIX_ALL
         | ORGANIZE_IMPORTS
-        | REMOVE_UNUSED_IMPORTS => "refactor",
+        | REMOVE_UNUSED_IMPORTS
+        | MOVE_WITH_REFERENCES
+        | EXTRACT_VARIABLE
+        | EXTRACT_CONSTANT
+        | EXTRACT_FUNCTION
+        | EXTRACT_TYPE
+        | INTRODUCE_PARAMETER
+        | INLINE
+        | CHANGE_SIGNATURE
+        | SAFE_DELETE
+        | CONVERT => "refactor",
         FORMAT_DOCUMENT | FORMAT_SELECTION | FORMAT_EMBEDDED => "format",
         TOGGLE_BREAKPOINT => "run",
         NEW_FILE | NEW_FOLDER | RENAME_FILE | DUPLICATE_FILE | DELETE_FILE | SAVE | SAVE_AS
@@ -732,6 +754,26 @@ fn builtin_group(id: &str) -> &'static str {
             _ => "other",
         },
     }
+}
+
+/// The catalogue operation a command runs.
+pub fn refactor_op_of(id: &str) -> Option<ide_languages::refactoring::RefactorOp> {
+    use ide_languages::refactoring::RefactorOp as O;
+    Some(match id {
+        ids::RENAME_SYMBOL => O::RenameSymbol,
+        ids::MOVE_WITH_REFERENCES => O::MoveFile,
+        ids::EXTRACT_VARIABLE => O::ExtractVariable,
+        ids::EXTRACT_CONSTANT => O::ExtractConstant,
+        ids::EXTRACT_FUNCTION => O::ExtractFunction,
+        ids::EXTRACT_TYPE => O::ExtractType,
+        ids::INTRODUCE_PARAMETER => O::IntroduceParameter,
+        ids::INLINE => O::Inline,
+        ids::CHANGE_SIGNATURE => O::ChangeSignature,
+        ids::SAFE_DELETE => O::SafeDelete,
+        ids::ORGANIZE_IMPORTS => O::OrganizeImports,
+        ids::CONVERT => O::Convert,
+        _ => return None,
+    })
 }
 
 /// Category of a built-in command, from its id's prefix.
@@ -811,6 +853,16 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::ORGANIZE_IMPORTS,
         ids::REMOVE_UNUSED_IMPORTS,
         ids::FIX_ALL,
+        ids::MOVE_WITH_REFERENCES,
+        ids::EXTRACT_VARIABLE,
+        ids::EXTRACT_CONSTANT,
+        ids::EXTRACT_FUNCTION,
+        ids::EXTRACT_TYPE,
+        ids::INTRODUCE_PARAMETER,
+        ids::INLINE,
+        ids::CHANGE_SIGNATURE,
+        ids::SAFE_DELETE,
+        ids::CONVERT,
         ids::TOGGLE_BREAKPOINT,
         ids::AI_INLINE_SUGGEST,
         ids::AI_EXPLAIN_SYMBOL,
@@ -942,6 +994,16 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::ORGANIZE_IMPORTS,
         ids::REMOVE_UNUSED_IMPORTS,
         ids::FIX_ALL,
+        ids::MOVE_WITH_REFERENCES,
+        ids::EXTRACT_VARIABLE,
+        ids::EXTRACT_CONSTANT,
+        ids::EXTRACT_FUNCTION,
+        ids::EXTRACT_TYPE,
+        ids::INTRODUCE_PARAMETER,
+        ids::INLINE,
+        ids::CHANGE_SIGNATURE,
+        ids::SAFE_DELETE,
+        ids::CONVERT,
         ids::FORMAT_SELECTION,
         ids::FORMAT_EMBEDDED,
         ids::EXPLAIN_SELECTION,
@@ -983,6 +1045,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::DUPLICATE_FILE,
         ids::DELETE_FILE,
         ids::INSPECT_ARTIFACT,
+        ids::MOVE_WITH_REFERENCES,
         ids::COPY_PATH,
         ids::COPY_RELATIVE_PATH,
         ids::REVEAL_IN_OS,
@@ -1117,6 +1180,16 @@ fn builtin_meta(id: &str) -> CommandMeta {
         | ids::ORGANIZE_IMPORTS
         | ids::REMOVE_UNUSED_IMPORTS
         | ids::FIX_ALL
+        | ids::MOVE_WITH_REFERENCES
+        | ids::EXTRACT_VARIABLE
+        | ids::EXTRACT_CONSTANT
+        | ids::EXTRACT_FUNCTION
+        | ids::EXTRACT_TYPE
+        | ids::INTRODUCE_PARAMETER
+        | ids::INLINE
+        | ids::CHANGE_SIGNATURE
+        | ids::SAFE_DELETE
+        | ids::CONVERT
         | ids::TRIGGER_SUGGEST
         | ids::SIGNATURE_HELP
         | ids::SHOW_HOVER
@@ -1226,6 +1299,19 @@ impl CommandRegistry {
             (ids::ORGANIZE_IMPORTS, "Organize Imports"),
             (ids::REMOVE_UNUSED_IMPORTS, "Remove Unused Imports"),
             (ids::FIX_ALL, "Fix All"),
+            (
+                ids::MOVE_WITH_REFERENCES,
+                "Move or Rename with Reference Updates…",
+            ),
+            (ids::EXTRACT_VARIABLE, "Extract Variable"),
+            (ids::EXTRACT_CONSTANT, "Extract Constant"),
+            (ids::EXTRACT_FUNCTION, "Extract Method or Function"),
+            (ids::EXTRACT_TYPE, "Extract Interface or Type"),
+            (ids::INTRODUCE_PARAMETER, "Introduce Parameter"),
+            (ids::INLINE, "Inline"),
+            (ids::CHANGE_SIGNATURE, "Change Signature"),
+            (ids::SAFE_DELETE, "Safe Delete"),
+            (ids::CONVERT, "Convert…"),
             (ids::RESTART_SERVERS, "Restart Language Servers"),
             (ids::RUN_TASK, "Run Task…"),
             (ids::BUILD_TASK, "Run Build Task"),

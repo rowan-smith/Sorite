@@ -95,6 +95,15 @@
         "test:crates/ide-core/tests/symbol_index.rs::related_symbols_list_every_declaration_with_the_name"
       ]
     },
+    "refactoring-operations": {
+      "status": "partial",
+      "summary": "JDT LS operations declared from its code action kinds; not yet run against a real server here.",
+      "evidence": [
+        "test:crates/ide-core/tests/refactoring_ops.rs::availability_follows_the_table_and_the_running_server"
+      ],
+      "detail": "Per operation: Rename: partial; Move or rename files: partial; Move symbol: unsupported; Extract variable: partial; Extract constant: partial; Extract function: partial; Extract type: unsupported; Introduce parameter: partial; Inline: partial; Change signature: unsupported; Safe delete: unsupported; Organize imports: partial; Convert: partial. Safe delete needs an analysis host, not adopted. Each operation is offered only where the provider table and the running server allow it (P4-014).",
+      "package": "P4-014"
+    },
     "refactoring-inspections": {
       "status": "implemented",
       "summary": "Server rename (reviewed before applying) and code actions through the shared scopes; inspection levels and profiles from the shared settings.",

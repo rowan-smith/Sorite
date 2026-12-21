@@ -104,6 +104,9 @@ pub enum SemanticOp {
     /// arrive without a command.
     CodeLens,
     CodeLensResolve,
+    /// `workspace/willRenameFiles`: the edits a file or folder move needs
+    /// (P4-014). Not about one document; the document is ignored.
+    WillRenameFiles,
 }
 
 /// `typeHierarchyProvider` is not a field of `ServerCapabilities` in the
@@ -141,6 +144,7 @@ impl SemanticOp {
             SemanticOp::Subtypes => "typeHierarchy/subtypes",
             SemanticOp::CodeLens => "textDocument/codeLens",
             SemanticOp::CodeLensResolve => "codeLens/resolve",
+            SemanticOp::WillRenameFiles => "workspace/willRenameFiles",
         }
     }
 
@@ -173,6 +177,7 @@ impl SemanticOp {
                 "type hierarchy"
             }
             SemanticOp::CodeLens | SemanticOp::CodeLensResolve => "code lenses",
+            SemanticOp::WillRenameFiles => "reference updates for moved files",
         }
     }
 
@@ -249,6 +254,11 @@ impl SemanticOp {
                     .as_ref()
                     .is_some_and(|e| e.get(TYPE_HIERARCHY_KEY) == Some(&Value::Bool(true)))
             }
+            SemanticOp::WillRenameFiles => caps
+                .workspace
+                .as_ref()
+                .and_then(|w| w.file_operations.as_ref())
+                .is_some_and(|f| f.will_rename.is_some()),
             SemanticOp::SemanticTokensDelta => token_options(caps).is_some_and(|o| {
                 matches!(
                     o.full,
@@ -425,6 +435,10 @@ pub enum SemanticRequest {
     Subtypes(Box<lsp_types::TypeHierarchyItem>),
     CodeLens,
     CodeLensResolve(Box<lsp_types::CodeLens>),
+    /// Files or folders about to move, as `(old, new)` URIs.
+    WillRenameFiles {
+        files: Vec<(Uri, Uri)>,
+    },
 }
 
 impl SemanticRequest {
@@ -458,6 +472,7 @@ impl SemanticRequest {
             SemanticRequest::Subtypes(_) => SemanticOp::Subtypes,
             SemanticRequest::CodeLens => SemanticOp::CodeLens,
             SemanticRequest::CodeLensResolve(_) => SemanticOp::CodeLensResolve,
+            SemanticRequest::WillRenameFiles { .. } => SemanticOp::WillRenameFiles,
         }
     }
 
@@ -674,6 +689,17 @@ impl SemanticRequest {
                     text_document: document(),
                     range: *range,
                     work_done_progress_params: Default::default(),
+                })
+            }
+            SemanticRequest::WillRenameFiles { files } => {
+                serde_json::to_value(lsp_types::RenameFilesParams {
+                    files: files
+                        .iter()
+                        .map(|(old, new)| lsp_types::FileRename {
+                            old_uri: old.to_string(),
+                            new_uri: new.to_string(),
+                        })
+                        .collect(),
                 })
             }
             SemanticRequest::WorkspaceSymbols { query } => {
@@ -991,7 +1017,9 @@ pub fn decode(op: SemanticOp, value: Value) -> Result<SemanticResponse, String> 
             SemanticResponse::TextEdits(edits)
         }
         SemanticOp::PrepareRename => SemanticResponse::PrepareRename(parse(op, value)?),
-        SemanticOp::Rename => SemanticResponse::WorkspaceEdit(parse(op, value)?),
+        SemanticOp::Rename | SemanticOp::WillRenameFiles => {
+            SemanticResponse::WorkspaceEdit(parse(op, value)?)
+        }
         SemanticOp::CodeActions => {
             let mut actions: Vec<CodeActionOrCommand> =
                 parse::<Option<Vec<CodeActionOrCommand>>>(op, value)?.unwrap_or_default();

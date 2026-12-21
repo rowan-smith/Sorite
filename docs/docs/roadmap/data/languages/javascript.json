@@ -90,6 +90,19 @@
         "test:crates/ide-core/tests/symbol_index.rs::related_symbols_list_every_declaration_with_the_name"
       ]
     },
+    "refactoring-operations": {
+      "status": "verified",
+      "summary": "typescript-language-server: rename across packages, module moves with import updates, extract constant and function through its allowlisted command.",
+      "evidence": [
+        "test:crates/ide-core/tests/refactoring_real.rs::typescript_refactorings_across_three_packages",
+        "test:crates/ide-core/tests/refactoring_ops.rs::allowlisted_commands_send_their_edit_back_for_review"
+      ],
+      "detail": "Per operation: Rename: verified; Move or rename files: verified; Move symbol: partial; Extract variable: verified; Extract constant: partial; Extract function: verified; Extract type: partial; Introduce parameter: unsupported; Inline: partial; Change signature: unsupported; Safe delete: unsupported; Organize imports: partial; Convert: partial. Safe delete needs an analysis host, not adopted. Each operation is offered only where the provider table and the running server allow it (P4-014).",
+      "package": "P4-014",
+      "platforms": [
+        "Linux x86_64 (development VM)"
+      ]
+    },
     "refactoring-inspections": {
       "status": "partial",
       "summary": "Server rename and code actions through the shared scopes; tsc and ESLint output become problems.",

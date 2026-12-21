@@ -1159,7 +1159,13 @@ fn refactorings_and_imports_are_the_servers_code_actions_filtered_by_scope() {
     });
     assert_eq!(
         titles(&f.ide),
-        ["Extract into variable", "Inline variable", "Move to module"]
+        [
+            "Extract into variable",
+            "Inline variable",
+            "Move to module",
+            "Extract into function",
+            "Extract into class"
+        ]
     );
     f.ide.close_code_actions();
     // Extract and Move narrow further (the server ignores `only`).
@@ -1169,7 +1175,15 @@ fn refactorings_and_imports_are_the_servers_code_actions_filtered_by_scope() {
     poll_until(&mut f.ide, "extractions", |ide, _| {
         ide.code_actions().is_some()
     });
-    assert_eq!(titles(&f.ide), ["Extract into variable"]);
+    // The two that only name server commands are listed, disabled.
+    assert_eq!(
+        titles(&f.ide),
+        [
+            "Extract into variable",
+            "Extract into function",
+            "Extract into class"
+        ]
+    );
     // Choosing it is a reviewed proposal, as for any code action.
     let events = f.ide.choose_code_action(0).unwrap();
     assert!(

@@ -17,6 +17,7 @@ mod predict;
 mod profiling;
 mod project_facts;
 mod providers;
+mod refactorings;
 mod requirements;
 pub mod templates;
 mod testing;
@@ -50,7 +51,10 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(providers::DotnetDebug::new()),
         Arc::new(predict::CSharpPrediction::new()),
         Arc::new(dependencies::NuGetDependencies::new()),
-        Arc::new(ServerProvider::new("sorite.csharp/csharp-ls", csharp_ls())),
+        Arc::new(
+            ServerProvider::new("sorite.csharp/csharp-ls", csharp_ls())
+                .with_refactorings(refactorings::TABLE),
+        ),
     ]
 }
 

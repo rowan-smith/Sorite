@@ -23,6 +23,7 @@ mod predict;
 mod profiling;
 mod project_facts;
 mod providers;
+mod refactorings;
 mod requirements;
 mod tasks;
 mod testing;

@@ -99,6 +99,15 @@
         "test:crates/ide-core/tests/symbol_index.rs::related_symbols_list_every_declaration_with_the_name"
       ]
     },
+    "refactoring-operations": {
+      "status": "partial",
+      "summary": "clangd tweaks declared through its allowlisted command; not yet run against a real server here.",
+      "evidence": [
+        "test:crates/ide-core/tests/refactoring_ops.rs::allowlisted_commands_send_their_edit_back_for_review"
+      ],
+      "detail": "Per operation: Rename: partial; Move or rename files: unsupported; Move symbol: unsupported; Extract variable: partial; Extract constant: unsupported; Extract function: partial; Extract type: unsupported; Introduce parameter: unsupported; Inline: unsupported; Change signature: unsupported; Safe delete: unsupported; Organize imports: unsupported; Convert: partial. Safe delete needs an analysis host, not adopted. Each operation is offered only where the provider table and the running server allow it (P4-014).",
+      "package": "P4-014"
+    },
     "refactoring-inspections": {
       "status": "partial",
       "summary": "clangd rename, formatting and code actions; clang-tidy checks a project's .clang-tidy enables become reviewable fixes.",

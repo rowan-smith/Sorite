@@ -118,6 +118,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0103](./0103-logical-project-model.md) | Logical project model and workspace graph: provider-filled facts (groups, source sets, references, static or evaluated origin), membership with an explicit active context, generations, one model for every consumer | Accepted 2026-12-20 |
 | [0104](./0104-project-model-evaluation-host.md) | Evaluated project models: provider-driven steps run one-shot under supervision (MSBuild `-getProperty`/`-getItem` per target framework, `cargo metadata --no-deps --offline`), execution permission and consent, staleness from the files read | Accepted 2026-12-20 |
 | [0105](./0105-workspace-refactoring-transactions.md) | Workspace refactoring transactions: semantic and textual change kinds, refusal under an unapplied project selection, host-enforced approvals, redo, journalled multi-file saves recovered by one action | Proposed |
+| [0106](./0106-refactoring-operations-by-provider-capability.md) | Refactoring operations by provider capability: one catalogue, a table per provider, availability from live capabilities, allowlisted server commands whose edits come back for review, `willRenameFiles` moves, analysis hosts deferred | Proposed |
 
 ## Template
 

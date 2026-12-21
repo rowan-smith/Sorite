@@ -259,6 +259,59 @@ pub fn editor_context(ide: &Ide) -> Vec<Option<String>> {
     out
 }
 
+/// [`editor_context`] for document `doc`: the refactoring catalogue's
+/// commands form their own Refactor group and appear only where the
+/// document's language provider can perform them (P4-014; U19).
+pub fn editor_context_for(
+    ide: &Ide,
+    doc: Option<ide_core::documents::DocumentId>,
+) -> Vec<Option<String>> {
+    // Rename Symbol and Organize Imports keep their places and are judged
+    // by the core when run (they work with any server that offers them);
+    // the operations added with the catalogue are listed only when available.
+    let filtered = |id: &str| {
+        id != ide_core::commands::ids::RENAME_SYMBOL
+            && id != ide_core::commands::ids::ORGANIZE_IMPORTS
+            && ide_core::commands::refactor_op_of(id).is_some()
+    };
+    let offered = |id: &str| match (ide_core::commands::refactor_op_of(id), doc) {
+        (None, _) => true,
+        (Some(ide_core::languages::refactoring::RefactorOp::MoveFile), Some(doc)) => ide
+            .document(doc)
+            .is_some_and(|d| !d.untitled && ide.file_move_availability(&d.path).is_ok()),
+        (Some(op), Some(doc)) => ide.refactor_availability(doc, op).available(),
+        (Some(_), None) => false,
+    };
+    let mut plain: Vec<Option<String>> = Vec::new();
+    let mut refactor: Vec<Option<String>> = Vec::new();
+    for entry in editor_context(ide) {
+        match entry {
+            Some(id) if filtered(&id) => {
+                if offered(&id) {
+                    refactor.push(Some(id));
+                }
+            }
+            other => plain.push(other),
+        }
+    }
+    // Drop separators left doubled or at the ends.
+    let mut out: Vec<Option<String>> = Vec::new();
+    for entry in plain {
+        if entry.is_none() && out.last().is_none_or(|l: &Option<String>| l.is_none()) {
+            continue;
+        }
+        out.push(entry);
+    }
+    while out.last().is_some_and(|l| l.is_none()) {
+        out.pop();
+    }
+    if !refactor.is_empty() {
+        out.push(None);
+        out.extend(refactor);
+    }
+    out
+}
+
 /// A command entry as a surface shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {

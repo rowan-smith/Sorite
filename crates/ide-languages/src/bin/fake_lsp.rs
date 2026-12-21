@@ -35,6 +35,7 @@
 //! - a document containing `PUBLISH_OTHER` also gets a warning published for
 //!   `other.rs` in the same folder, which the client never opened.
 //! - `workspace/executeCommand`: `fake.echo` answers its arguments;
+//!   `fake.refactor` sends its edit back as `workspace/applyEdit`;
 //!   `fake.fail` fails; `fake.startServer` starts its arguments as a child
 //!   process (a debug adapter server), waits for the loopback port it
 //!   prints and answers that port, as JDT LS does for its debugger (an
@@ -159,7 +160,7 @@ fn main() {
                         }
                         json!({
                             "capabilities": capabilities,
-                            "serverInfo": { "name": "ide-fake-lsp" }
+                            "serverInfo": { "name": "ide-fake-lsp", "version": "1.2.0" }
                         })
                     }
                     "workspace/executeCommand" => {
@@ -170,6 +171,26 @@ fn main() {
                         let arguments = params["arguments"].as_array().cloned().unwrap_or_default();
                         match params["command"].as_str().unwrap_or_default() {
                             "fake.echo" => Value::Array(arguments),
+                            // A refactoring computed by the server and sent
+                            // back as `workspace/applyEdit` (P4-014):
+                            // `[uri, range, newText]`.
+                            "fake.refactor" => {
+                                let uri = arguments
+                                    .first()
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default();
+                                let edit = json!({ "changes": { uri: [ {
+                                    "range": arguments.get(1).cloned().unwrap_or(Value::Null),
+                                    "newText": arguments.get(2).cloned().unwrap_or(json!("")),
+                                } ] } });
+                                let _ = Message::Request(lsp_server::Request::new(
+                                    "apply-1".to_owned().into(),
+                                    "workspace/applyEdit".into(),
+                                    json!({ "label": "Fake refactoring", "edit": edit }),
+                                ))
+                                .write(&mut stdout);
+                                Value::Null
+                            }
                             "fake.startServer" => match start_server(&arguments) {
                                 // An object first: answer as java-debug
                                 // after 0.53.1 does, with its token.

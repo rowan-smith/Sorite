@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 334 working, 0 partial, 0 missing.
+Totals: 344 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -152,7 +152,13 @@ Totals: 334 working, 0 partial, 0 missing.
 | Show Hover | `editor.showHover` | palette, application menu, key | palette, main menu, key | working | Editor: keys | NF-014 |
 | Show Parameter Hints | `editor.signatureHelp` | palette, application menu, key | palette, main menu, key | working | Editor: keys | NF-014 |
 | Trigger Suggestions | `editor.triggerSuggest` | palette, application menu, key | palette, main menu, key | working | Editor: keys | NF-014 |
+| Change Signature | `language.changeSignature` | palette, editor context menu (Refactor group) | palette, main menu, editor menu | working | Editor: context menu and keys | P4-014 |
+| Convert… | `language.convert` | palette, editor context menu (Refactor group) | palette, main menu, editor menu | working | Editor: context menu and keys | P4-014 |
 | Extract… | `language.extract` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
+| Extract Constant | `language.extractConstant` | palette, editor context menu (Refactor group) | palette, main menu, editor menu | working | Editor: context menu and keys | P4-014 |
+| Extract Method or Function | `language.extractFunction` | palette, editor context menu (Refactor group) | palette, main menu, editor menu | working | Editor: context menu and keys | P4-014 |
+| Extract Interface or Type | `language.extractType` | palette, editor context menu (Refactor group) | palette, main menu, editor menu | working | Editor: context menu and keys | P4-014 |
+| Extract Variable | `language.extractVariable` | palette, editor context menu (Refactor group) | palette, main menu, editor menu | working | Editor: context menu and keys | P4-014 |
 | Find References | `language.findReferences` | palette, application menu, key, editor context menu | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
 | Fix All | `language.fixAll` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Format Document | `language.formatDocument` | palette, application menu, key, editor context menu | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
@@ -161,13 +167,17 @@ Totals: 334 working, 0 partial, 0 missing.
 | Go to Implementations | `language.goToImplementations` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Go to Test or Source | `language.goToTestOrSource` | palette, application menu, editor context menu, key | palette, main menu, editor menu, key | working | Go menu; Ctrl+Shift+T | P4-012 |
 | Go to Definition | `language.gotoDefinition` | palette, application menu, key, editor context menu | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
+| Inline | `language.inline` | palette, editor context menu (Refactor group) | palette, main menu, editor menu | working | Editor: context menu and keys | P4-014 |
+| Introduce Parameter | `language.introduceParameter` | palette, editor context menu (Refactor group) | palette, main menu, editor menu | working | Editor: context menu and keys | P4-014 |
 | Move… | `language.move` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
+| Move or Rename with Reference Updates… | `language.moveWithReferences` | palette, editor context menu (Refactor group), Explorer context menu | palette, main menu, editor menu, Explorer menu | working | Editor: context menu and keys | P4-014 |
 | Organize Imports | `language.organizeImports` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Quick Fix… | `language.quickFix` | palette, application menu, key, editor context menu | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
 | Refactor… | `language.refactor` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Remove Unused Imports | `language.removeUnusedImports` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Rename Symbol… | `language.renameSymbol` | palette, application menu, key, editor context menu | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
 | Restart Language Servers | `language.restartServers` | palette, application menu | palette, main menu | working | Status bar: language service item; application menu | UI-004 |
+| Safe Delete | `language.safeDelete` | palette, editor context menu (Refactor group) | palette, main menu, editor menu | working | Editor: context menu and keys | P4-014 |
 | Show Incoming Calls | `language.showIncomingCalls` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Show Outgoing Calls | `language.showOutgoingCalls` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Show Related Symbols | `language.showRelatedSymbols` | palette, application menu, editor context menu | palette, main menu, editor menu | working | Go menu; References tool window | P4-012 |

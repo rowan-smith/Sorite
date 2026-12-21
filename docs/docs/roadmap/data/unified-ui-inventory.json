@@ -638,12 +638,54 @@
    "package": "UI-005",
    "note": ""
   },
+  "language.changeSignature": {
+   "native": "working",
+   "native_entry": "palette, editor context menu (Refactor group)",
+   "place": "Editor: context menu and keys",
+   "package": "P4-014",
+   "note": "Offered only where the document's language provider can perform it; otherwise the palette says why"
+  },
+  "language.convert": {
+   "native": "working",
+   "native_entry": "palette, editor context menu (Refactor group)",
+   "place": "Editor: context menu and keys",
+   "package": "P4-014",
+   "note": "Offered only where the document's language provider can perform it; otherwise the palette says why"
+  },
   "language.extract": {
    "native": "working",
    "native_entry": "palette, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""
+  },
+  "language.extractConstant": {
+   "native": "working",
+   "native_entry": "palette, editor context menu (Refactor group)",
+   "place": "Editor: context menu and keys",
+   "package": "P4-014",
+   "note": "Offered only where the document's language provider can perform it; otherwise the palette says why"
+  },
+  "language.extractFunction": {
+   "native": "working",
+   "native_entry": "palette, editor context menu (Refactor group)",
+   "place": "Editor: context menu and keys",
+   "package": "P4-014",
+   "note": "Offered only where the document's language provider can perform it; otherwise the palette says why"
+  },
+  "language.extractType": {
+   "native": "working",
+   "native_entry": "palette, editor context menu (Refactor group)",
+   "place": "Editor: context menu and keys",
+   "package": "P4-014",
+   "note": "Offered only where the document's language provider can perform it; otherwise the palette says why"
+  },
+  "language.extractVariable": {
+   "native": "working",
+   "native_entry": "palette, editor context menu (Refactor group)",
+   "place": "Editor: context menu and keys",
+   "package": "P4-014",
+   "note": "Offered only where the document's language provider can perform it; otherwise the palette says why"
   },
   "language.findReferences": {
    "native": "working",
@@ -694,12 +736,33 @@
    "package": "NF-014",
    "note": ""
   },
+  "language.inline": {
+   "native": "working",
+   "native_entry": "palette, editor context menu (Refactor group)",
+   "place": "Editor: context menu and keys",
+   "package": "P4-014",
+   "note": "Offered only where the document's language provider can perform it; otherwise the palette says why"
+  },
+  "language.introduceParameter": {
+   "native": "working",
+   "native_entry": "palette, editor context menu (Refactor group)",
+   "place": "Editor: context menu and keys",
+   "package": "P4-014",
+   "note": "Offered only where the document's language provider can perform it; otherwise the palette says why"
+  },
   "language.move": {
    "native": "working",
    "native_entry": "palette, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""
+  },
+  "language.moveWithReferences": {
+   "native": "working",
+   "native_entry": "palette, editor context menu (Refactor group), Explorer context menu",
+   "place": "Editor: context menu and keys",
+   "package": "P4-014",
+   "note": "Offered only where a running language server updates references for the file; the move and the updates are reviewed as one change"
   },
   "language.organizeImports": {
    "native": "working",
@@ -742,6 +805,13 @@
    "place": "Status bar: language service item; application menu",
    "package": "UI-004",
    "note": ""
+  },
+  "language.safeDelete": {
+   "native": "working",
+   "native_entry": "palette, editor context menu (Refactor group)",
+   "place": "Editor: context menu and keys",
+   "package": "P4-014",
+   "note": "Offered only where the document's language provider can perform it; otherwise the palette says why"
   },
   "language.showIncomingCalls": {
    "native": "working",

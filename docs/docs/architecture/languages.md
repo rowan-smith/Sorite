@@ -265,6 +265,18 @@ The location-list commands (`show_hierarchy`, used by the WebView workbench) sti
 
 **Source and test** (`crates/ide-core/src/related.rs`): `Ide::go_to_test_or_source` pairs files by name conventions over the folder listing that Quick Open uses (waiting for it if needed, never walking again), with the same extension, at most 200 results. Results are `Approximate`; tests the test index knows in those files, or in the file itself, are added as `Exact` at their lines. `Ide::show_related_symbols` looks up the exact name at the caret in the symbol index on a worker thread and lists every declaration as `Approximate`.
 
+## Refactoring operations
+
+The catalogue (`ide_language_api::refactoring`, P4-014, ADR 0106) names thirteen operations (`RefactorOp`). Each provider declares a table (`LanguageProvider::refactorings`, or `ServerProvider::with_refactorings`) mapping an operation to a `Mechanism` (`Rename`, `FileRename` through `workspace/willRenameFiles`, `CodeAction { kinds, titles }` matched by prefix, or `None`) with a `Support` level and a note. The tables live in `extensions/languages/*/src/refactorings.rs`, and the compatibility matrix dimension `refactoring-operations` states the same per operation.
+
+`Ide::refactor_availability(doc, op)` (`crates/ide-core/src/refactor_ops.rs`) combines the table, the running server's advertised capabilities (rename provider, code action kinds, file-operation filters) and the selected-context check of P4-013, and returns a reason when disabled. `Ide::refactor` sends rename through `prepareRename`, and every other operation as a code action request scoped to the operation (`ActionScope::Operation`): only the operation's kinds are asked, actions are kept when their kind or title matches the table, and a single match is proposed at once.
+
+**Server commands.** `LanguageProvider::refactor_commands` lists the commands a provider allows, with the server name and minimum version from `serverInfo` (or `LanguageProvider::server_version` when a server reports none; the TypeScript provider reads its installed `package.json`). An action whose only effect is a non-allowlisted command is refused. The client advertises `applyEdit` and answers every `workspace/applyEdit` with `applied: false`; the manager forwards it as `ManagerEvent::ApplyEdit`. The core proposes it for review only while an allowlisted command for that server key and generation is running (60 s, 2 s after the command's answer); anything else is dropped and counted (`Ide::refactor_unrequested_edits`).
+
+**Moves.** `Ide::move_with_references(from, to)` sends `willRenameFiles` to each running server whose filters match the path (globs with literal separators, file or folder), merges the edits, appends a `ResourceOp::Move`, and proposes one semantic change. `didRenameFiles` is not sent after the commit yet.
+
+Analysis hosts (Roslyn or JDT workspaces outside their language servers) are not adopted; ADR 0106 records the evaluation and leaves the first slice to an owner decision.
+
 ## Syntax analysis
 
 - Grammars are compiled into the binary. A grammar's highlight query is compiled the first time a file of that language opens, then cached.

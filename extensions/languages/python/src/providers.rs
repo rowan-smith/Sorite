@@ -684,6 +684,9 @@ impl PyrightSemantic {
 }
 
 impl LanguageProvider for PyrightSemantic {
+    fn refactorings(&self) -> &[ide_language_api::refactoring::RefactorEntry] {
+        crate::refactorings::TABLE
+    }
     fn id(&self) -> &ProviderId {
         &self.id
     }

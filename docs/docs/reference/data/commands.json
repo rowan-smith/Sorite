@@ -1145,10 +1145,70 @@
   },
   {
     "category": "Language",
+    "id": "language.changeSignature",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Change Signature",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.convert",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Convert…",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
     "id": "language.extract",
     "shortcut": {},
     "source": "built-in",
     "title": "Extract…",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.extractConstant",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Extract Constant",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.extractFunction",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Extract Method or Function",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.extractType",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Extract Interface or Type",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.extractVariable",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Extract Variable",
     "when": [
       "editor"
     ]
@@ -1249,10 +1309,40 @@
   },
   {
     "category": "Language",
+    "id": "language.inline",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Inline",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.introduceParameter",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Introduce Parameter",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
     "id": "language.move",
     "shortcut": {},
     "source": "built-in",
     "title": "Move…",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.moveWithReferences",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Move or Rename with Reference Updates…",
     "when": [
       "editor"
     ]
@@ -1321,6 +1411,16 @@
     "title": "Restart Language Servers",
     "when": [
       "workspace"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.safeDelete",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Safe Delete",
+    "when": [
+      "editor"
     ]
   },
   {

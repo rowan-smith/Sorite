@@ -92,6 +92,18 @@
         "Linux x86_64 (development VM)"
       ]
     },
+    "refactoring-operations": {
+      "status": "verified",
+      "summary": "csharp-ls (Roslyn): rename across projects, introduce local, extract method, inline temporary; no reference updates for file moves.",
+      "evidence": [
+        "test:crates/ide-core/tests/refactoring_real.rs::csharp_ls_refactorings_across_three_projects"
+      ],
+      "detail": "Per operation: Rename: verified; Move or rename files: unsupported; Move symbol: partial; Extract variable: verified; Extract constant: partial; Extract function: verified; Extract type: partial; Introduce parameter: partial; Inline: verified; Change signature: unsupported; Safe delete: unsupported; Organize imports: unsupported; Convert: partial. Safe delete needs an analysis host, not adopted. Each operation is offered only where the provider table and the running server allow it (P4-014).",
+      "package": "P4-014",
+      "platforms": [
+        "Linux x86_64 (development VM)"
+      ]
+    },
     "refactoring-inspections": {
       "status": "implemented",
       "summary": "Server code actions filtered by scope (extract, move, organise imports, fix all); inspection levels, profiles and suppressions.",

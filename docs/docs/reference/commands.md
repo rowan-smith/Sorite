@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-264 commands.
+274 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -157,7 +157,13 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Change Indentation… |  |  | an editor has focus | `editor.changeIndentation` |
 | Change Language Mode… |  |  | an editor has focus | `editor.changeLanguage` |
 | Change Line Endings… |  |  | an editor has focus | `editor.changeLineEndings` |
+| Change Signature |  |  | an editor has focus | `language.changeSignature` |
+| Convert… |  |  | an editor has focus | `language.convert` |
 | Download Schema |  |  | an editor has focus | `schema.download` |
+| Extract Constant |  |  | an editor has focus | `language.extractConstant` |
+| Extract Interface or Type |  |  | an editor has focus | `language.extractType` |
+| Extract Method or Function |  |  | an editor has focus | `language.extractFunction` |
+| Extract Variable |  |  | an editor has focus | `language.extractVariable` |
 | Extract… |  |  | an editor has focus | `language.extract` |
 | Find References | Shift+F12 | ⇧F12 | an editor has focus | `language.findReferences` |
 | Fix All |  |  | an editor has focus | `language.fixAll` |
@@ -167,7 +173,10 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Go to Definition | F12 | F12 | an editor has focus | `language.gotoDefinition` |
 | Go to Implementations |  |  | an editor has focus | `language.goToImplementations` |
 | Go to Test or Source | Ctrl+Shift+T | ⌘⇧T | an editor has focus | `language.goToTestOrSource` |
+| Inline |  |  | an editor has focus | `language.inline` |
+| Introduce Parameter |  |  | an editor has focus | `language.introduceParameter` |
 | Language Services… |  |  | an editor has focus | `language.showStatus` |
+| Move or Rename with Reference Updates… |  |  | an editor has focus | `language.moveWithReferences` |
 | Move… |  |  | an editor has focus | `language.move` |
 | Organize Imports |  |  | an editor has focus | `language.organizeImports` |
 | Quick Fix… | Ctrl+. | ⌘. | an editor has focus | `language.quickFix` |
@@ -175,6 +184,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Remove Unused Imports |  |  | an editor has focus | `language.removeUnusedImports` |
 | Rename Symbol… | F2 | F2 | an editor has focus | `language.renameSymbol` |
 | Restart Language Servers |  |  | a folder is open | `language.restartServers` |
+| Safe Delete |  |  | an editor has focus | `language.safeDelete` |
 | Show Hover | Ctrl+K | ⌘K | an editor has focus | `editor.showHover` |
 | Show Incoming Calls |  |  | an editor has focus | `language.showIncomingCalls` |
 | Show Outgoing Calls |  |  | an editor has focus | `language.showOutgoingCalls` |

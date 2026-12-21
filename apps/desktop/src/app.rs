@@ -248,6 +248,9 @@ enum NameKind {
     NewFile,
     NewFolder,
     Rename,
+    /// A path in the open folder to move to, with the reference updates
+    /// the language servers return (P4-014).
+    MoveWithReferences,
 }
 
 struct Perf {
@@ -866,6 +869,12 @@ impl SoriteApp {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default(),
             NameKind::NewFile | NameKind::NewFolder => String::new(),
+            NameKind::MoveWithReferences => self
+                .ide
+                .owner_root(&path)
+                .and_then(|w| path.strip_prefix(w.root()).ok())
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_default(),
         };
         self.dialog = Some(Dialog::Name { kind, path, input });
     }
@@ -1183,6 +1192,21 @@ impl SoriteApp {
             ids::NEW_FILE => {
                 let id = self.ide.new_untitled();
                 self.show_document(id);
+            }
+            ids::MOVE_WITH_REFERENCES => {
+                let Some(path) = self
+                    .active()
+                    .and_then(|d| self.ide.document(d))
+                    .filter(|d| !d.untitled)
+                    .map(|d| d.path.clone())
+                else {
+                    self.notify(Notice::Info("Open a saved file first".into()));
+                    return;
+                };
+                match self.ide.file_move_availability(&path) {
+                    Ok(()) => self.ask_name(NameKind::MoveWithReferences, path),
+                    Err(why) => self.notify(Notice::Info(why)),
+                }
             }
             ids::RENAME_FILE | ids::DELETE_FILE => {
                 let Some(path) = self
@@ -2808,7 +2832,7 @@ impl SoriteApp {
         if !menus.is_empty() {
             let keymap = self.keymap.get(&self.ide).clone();
             let scene = self.command_scene();
-            let entries = app_menu::editor_context(&self.ide);
+            let entries = app_menu::editor_context_for(&self.ide, self.active());
             let platform = Platform::current();
             // Opened from the editor area, not the pane: the editor's own
             // accessibility node holds its text, not the menu.
@@ -3792,6 +3816,7 @@ impl SoriteApp {
                     NameKind::NewFile => "New File",
                     NameKind::NewFolder => "New Folder",
                     NameKind::Rename => "Rename",
+                    NameKind::MoveWithReferences => "Move or Rename with Reference Updates",
                 };
                 modal.show(ctx, |ui| {
                     ui.heading(title);
@@ -3807,10 +3832,10 @@ impl SoriteApp {
                     let enter = ui.input(|i| i.key_pressed(Key::Enter));
                     ui.horizontal(|ui| {
                         if ui
-                            .button(if kind == NameKind::Rename {
-                                "Rename"
-                            } else {
-                                "Create"
+                            .button(match kind {
+                                NameKind::Rename => "Rename",
+                                NameKind::MoveWithReferences => "Move",
+                                _ => "Create",
                             })
                             .clicked()
                             || enter
@@ -3831,6 +3856,17 @@ impl SoriteApp {
                         NameKind::Rename => self.ide.rename_path(&path, name).map(|new| {
                             self.shell.navigation.renamed(&path, &new);
                         }),
+                        NameKind::MoveWithReferences => {
+                            match self.ide.owner_root(&path).map(|w| w.root().join(name)) {
+                                Some(target) => self
+                                    .ide
+                                    .move_with_references(&path, &target)
+                                    .map_err(ide_core::fileops::FileOpError::Io),
+                                None => Err(ide_core::fileops::FileOpError::Outside(
+                                    path.display().to_string(),
+                                )),
+                            }
+                        }
                     };
                     match result {
                         Ok(()) => done = true,

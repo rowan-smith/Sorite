@@ -274,6 +274,10 @@ impl SoriteApp {
     /// A path command on `path` (a folder when `folder`).
     fn run_on_path(&mut self, id: &str, path: &Path, folder: bool, ctx: &egui::Context) {
         match id {
+            ids::MOVE_WITH_REFERENCES => match self.ide.file_move_availability(path) {
+                Ok(()) => self.ask_name(super::NameKind::MoveWithReferences, path.to_path_buf()),
+                Err(why) => self.notify(Notice::Info(why)),
+            },
             ids::COPY_PATH | ids::RECENT_COPY_PATH => ctx.copy_text(path.display().to_string()),
             ids::COPY_RELATIVE_PATH => match fc::relative_text(&self.ide, path) {
                 Some(text) => ctx.copy_text(text),

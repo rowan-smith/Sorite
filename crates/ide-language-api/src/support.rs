@@ -30,6 +30,7 @@ pub struct ServerProvider {
     id: ProviderId,
     server: ServerConfig,
     lens_commands: &'static [&'static str],
+    refactorings: &'static [crate::refactoring::RefactorEntry],
 }
 
 impl ServerProvider {
@@ -38,6 +39,7 @@ impl ServerProvider {
             id: builtin_id(id),
             server,
             lens_commands: &[],
+            refactorings: &[],
         }
     }
 
@@ -49,7 +51,22 @@ impl ServerProvider {
     }
 }
 
+impl ServerProvider {
+    /// The provider's refactoring table
+    /// ([`LanguageProvider::refactorings`]).
+    pub fn with_refactorings(
+        mut self,
+        table: &'static [crate::refactoring::RefactorEntry],
+    ) -> Self {
+        self.refactorings = table;
+        self
+    }
+}
+
 impl LanguageProvider for ServerProvider {
+    fn refactorings(&self) -> &[crate::refactoring::RefactorEntry] {
+        self.refactorings
+    }
     fn id(&self) -> &ProviderId {
         &self.id
     }

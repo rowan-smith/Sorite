@@ -94,6 +94,10 @@ pub fn capabilities() -> Value {
         "callHierarchyProvider": true,
         "typeHierarchyProvider": true,
         "inlayHintProvider": true,
+        "workspace": { "fileOperations": {
+            "willRename": { "filters": [ { "pattern": { "glob": "**/*.rs", "matches": "file" } } ] },
+            "didRename": { "filters": [ { "pattern": { "glob": "**/*.rs", "matches": "file" } } ] },
+        } },
     })
 }
 
@@ -170,6 +174,43 @@ pub fn handle(method: &str, params: &Value, docs: &HashMap<String, Open>) -> Opt
     let uri = params["textDocument"]["uri"].as_str().unwrap_or_default();
     let open = docs.get(uri);
     Some(match method {
+        // `mod OLD;` becomes `mod NEW;` in every open document.
+        "workspace/willRenameFiles" => {
+            let stem = |u: &str| {
+                u.rsplit('/')
+                    .next()
+                    .unwrap_or_default()
+                    .trim_end_matches(".rs")
+                    .to_owned()
+            };
+            let mut changes = serde_json::Map::new();
+            for file in params["files"].as_array().into_iter().flatten() {
+                let old = stem(file["oldUri"].as_str().unwrap_or_default());
+                let new = stem(file["newUri"].as_str().unwrap_or_default());
+                let needle = format!("mod {old};");
+                let mut uris: Vec<&String> = docs.keys().collect();
+                uris.sort();
+                for u in uris {
+                    let doc = &docs[u].doc;
+                    let text = doc.text();
+                    let edits: Vec<Value> = text
+                        .match_indices(&needle)
+                        .map(|(i, _)| {
+                            let start = text[..i].chars().count() + 4;
+                            json!({ "range": range(doc, start, start + old.chars().count()), "newText": new })
+                        })
+                        .collect();
+                    if !edits.is_empty() {
+                        changes.insert(u.clone(), Value::Array(edits));
+                    }
+                }
+            }
+            if changes.is_empty() {
+                Value::Null
+            } else {
+                json!({ "changes": changes })
+            }
+        }
         "textDocument/completion" => {
             let Some(Open { doc, .. }) = open else {
                 return Some(Value::Null);
@@ -815,7 +856,10 @@ fn scoped_actions(doc: &Document, uri: &str, range: &Value, only: &[Value]) -> V
     let text = doc.text();
     let edit = |r: Value, new_text: String| json!({ "changes": { uri: [ { "range": r, "newText": new_text } ] } });
     let mut out = Vec::new();
-    if asked("refactor") || asked("refactor.extract") || asked("refactor.move") {
+    if only
+        .iter()
+        .any(|o| o.as_str().is_some_and(|k| k.starts_with("refactor")))
+    {
         out.push(
             json!({ "title": "Extract into variable", "kind": "refactor.extract.variable",
             "edit": edit(range.clone(), "extracted".into()) }),
@@ -828,6 +872,18 @@ fn scoped_actions(doc: &Document, uri: &str, range: &Value, only: &[Value]) -> V
             "edit": edit(range.clone(), "moved".into()) }));
         out.push(json!({ "title": "A quick fix", "kind": "quickfix",
             "edit": edit(range.clone(), "fixed".into()) }));
+        // Computed by a server command (allowlisted by a test provider)
+        // and by one that is not.
+        out.push(
+            json!({ "title": "Extract into function", "kind": "refactor.extract.function",
+            "command": { "title": "Extract into function", "command": "fake.refactor",
+                "arguments": [uri, range, "function_call()"] } }),
+        );
+        out.push(
+            json!({ "title": "Extract into class", "kind": "refactor.extract.class",
+            "command": { "title": "Extract into class", "command": "fake.unlisted",
+                "arguments": [uri] } }),
+        );
     }
     // Imports: the leading `use` lines.
     let lines: Vec<&str> = text.lines().collect();

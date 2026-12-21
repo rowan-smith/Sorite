@@ -196,6 +196,16 @@ When a project has a selected configuration, target or interpreter (in its proje
 
 Limits: up to 1000 files and 50 000 changes in one refactoring; a save copies at most 256 MiB into its journal (save larger changes file by file).
 
+### Refactoring operations
+
+The **Refactor** group in the editor's context menu, and these commands, name each refactoring: **Extract Variable**, **Extract Constant**, **Extract Function**, **Extract Type**, **Introduce Parameter**, **Inline**, **Change Signature**, **Safe Delete**, **Convert…**, **Rename Symbol** and **Organize Imports**. **Move With References…** (in the explorer's context menu, or for the active file) moves or renames a file or folder and updates the imports and module declarations that refer to it.
+
+Each one is shown only where the language's server can do it semantically; Sorite never guesses with text. Select the code first for extract and introduce operations. When the server offers exactly one matching change it opens straight away in the **Refactoring Preview**; when it offers several, pick one. Every result, including edits a server sends back from its own refactoring command, is reviewed in the preview before anything changes.
+
+Which operations each language supports, and with which server, is listed in the [compatibility matrix](../roadmap/language-compatibility.md) under *Refactoring operations*. Today: Rust (rust-analyzer), C# (csharp-ls) and TypeScript or JavaScript (typescript-language-server) support rename, extract and inline; Rust and TypeScript also update references when you move a file. Python (Pyright) supports rename only. Java and C++ are declared but not yet tested against their servers. **Change Signature** and **Safe Delete** are not available in any language yet.
+
+A refactoring that a server shows as a dialog (for example *Extract interface* in C#) runs with the server's default choices.
+
 ### Context menu
 
 Right-click in the editor, or press **Shift+F10** or the menu key, for the language commands (Go to Definition, Find References, Go to Implementations, the call and type hierarchies, Rename Symbol, the refactorings, Quick Fix, Organize Imports and the other source actions, Format Document, Format Selection and Format Embedded Code), the AI commands, and Cut, Copy, Paste, Surround With Template… and Code Lens Actions…. A right-click outside the selection moves the caret there first. The keyboard opens the menu below the caret. Commands that extensions add to the editor's context menu appear here too.

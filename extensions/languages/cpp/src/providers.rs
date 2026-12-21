@@ -761,6 +761,12 @@ impl Clangd {
 }
 
 impl LanguageProvider for Clangd {
+    fn refactorings(&self) -> &[ide_language_api::refactoring::RefactorEntry] {
+        crate::refactorings::TABLE
+    }
+    fn refactor_commands(&self) -> &[ide_language_api::refactoring::RefactorCommand] {
+        crate::refactorings::COMMANDS
+    }
     fn id(&self) -> &ProviderId {
         &self.id
     }
