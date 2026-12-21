@@ -533,6 +533,12 @@ fn when_sorite_and_the_supervisor_both_die_recovery_removes_the_tree_through_the
         rustix::process::Signal::KILL,
     );
     sorite.wait().unwrap();
+    // Recovery leaves a tree alone while its supervisor still lives (it may
+    // be cleaning up): wait until the killed supervisor is really gone.
+    assert!(
+        within(Duration::from_secs(5), || !alive(sup)),
+        "the supervisor survived SIGKILL"
+    );
     let found = residual::recover(dir.path());
     let gone = within(Duration::from_secs(5), || pids.iter().all(|p| !alive(*p)));
     let emptied = within(Duration::from_secs(5), || empty(&workload));
