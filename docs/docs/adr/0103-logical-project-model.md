@@ -1,6 +1,6 @@
 # 0103: Logical project model and workspace graph
 
-- Status: Proposed (P4-007, 2026-12-19)
+- Status: Accepted (owner, 2026-12-20, at the P4-010 checkpoint; proposed P4-007, 2026-12-19)
 - Date: 2026-12-19
 - Builds on: [0030](./0030-multi-root-workspaces.md) (multi-root ownership), [0052](./0052-core-invalidation-events.md) (invalidations), [0054](./0054-subsystem-ownership.md) (subsystems), [0065](./0065-appearance-packs-and-semantic-icons.md) (classification keys), [0099](./0099-semantic-fact-model-and-provider-tiers.md) (fact authority)
 

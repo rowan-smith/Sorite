@@ -109,3 +109,7 @@ The owner approved the direction of ADRs 0099 to 0101 at the P4-006 checkpoint a
 - **Large-workspace lookup scalability**: a symbol lookup reads every stored declaration (25 to 30 ms for 83,000 on the VM). Measure on the manually fetched large entries and add a name-ordered family if a workspace with hundreds of thousands of declarations misses the interaction budget.
 - **Memory reclamation**: closing a store returns memory to the allocator but not to the system on glibc (ADR 0100); measure resident size over open, index, close cycles.
 - **Measured interaction latency**: first frame and typing while the symbol index builds on the large entries, native app, compared with the index off (P4-006 recorded a VM spot check).
+
+## Amendment 2026-12-20: project model costs (owner decision at the P4-010 checkpoint)
+
+Measure and bound project model rebuild costs at scale (P4-007 measured 11.9 ms for 4,096 projects on a VM; rebuilds happen on discovery, restarts and toolchain choices), and decide whether evaluated models (ADR 0104) are cached across restarts. P4-010 does not persist them.

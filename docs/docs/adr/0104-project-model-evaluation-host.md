@@ -1,6 +1,6 @@
 # 0104: Evaluated project models and the evaluation host
 
-- Status: Proposed (P4-008, 2026-12-19)
+- Status: Accepted (owner, 2026-12-20, at the P4-010 checkpoint; proposed P4-008, 2026-12-19)
 - Date: 2026-12-19
 - Builds on: [0103](./0103-logical-project-model.md) (logical project model), [0054](./0054-subsystem-ownership.md) (subsystems), [0020](./0020-dotnet-vertical-slice.md) (.NET slice)
 

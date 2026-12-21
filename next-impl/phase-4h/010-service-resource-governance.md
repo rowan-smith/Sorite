@@ -118,3 +118,7 @@ This package must:
 - **Adaptive initialisation.** Replace the fixed initialisation limit with a policy that tells a slow start under load from a hung server. For example: progress-aware deadlines, a load-scaled grace period, and a visible "still starting" state with retry. Every limit stays bounded.
 - **Never block editing.** Language-server initialisation must never block the workbench. Editing stays available, and semantic features appear progressively as servers become ready. Add tests for this.
 - **Contention benchmark.** Add a separate resource-contention benchmark: language-server start, first diagnostics and first completion while concurrent builds, indexing and other workloads run, on each OS. Like other benchmarks it is advisory (ADR 0098), and its conditions are recorded.
+
+## Amendment 2026-12-20: memory-pressure unloading (owner decision at the P4-010 checkpoint)
+
+P4-010 unloads language services only after the idle grace, and through the resource monitor's manual Unload and Restart. Add memory-pressure unloading and reclamation of service and evaluation resources here. Requests made while a service restarts are already held and answered (P4-010).

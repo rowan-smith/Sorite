@@ -83,3 +83,7 @@ Requested by the owner on 2026-12-11; ADR 0065 accepted with conditions the same
 ## Amendment 2026-12-17: Phase 3 advisory measurements not yet taken (owner decision, review MV-7)
 
 The owner deferred the outstanding advisory measurements of Phase 3 039 to the Phase 4H packages. This package measures: cache cleanup: what is reclaimed, when, and at what cost. Advisory only, no numerical gate; VM and CI figures are labelled as such. This does not waive the physical-hardware verification, which is deferred to the end of Phase 5 (FINAL-000).
+
+## Amendment 2026-12-20: evaluated-model cache (owner decision at the P4-010 checkpoint)
+
+If evaluated project models (ADR 0104) are cached across restarts, size and evict that cache here, and invalidate it from the inputs each model names.

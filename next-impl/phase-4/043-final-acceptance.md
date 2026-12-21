@@ -90,3 +90,7 @@ Approved by the owner on 2026-12-11 (/docs/docs/roadmap/docker-services.md; ADRs
 ## Amendment 2026-12-17: physical-hardware parts deferred (ADR 0098)
 
 Standing owner decision ([ADR 0098](/docs/docs/adr/0098-verification-policy-and-frontend-roles.md)). The physical-machine and owner-run parts of this package's acceptance move to the final Phase 5 production qualification checkpoint (FINAL-000). This package closes on its automated and CI evidence (CI runners and virtual machines, labelled as such). The deferred parts are deferred, not waived.
+
+## Amendment 2026-12-20: Windows dev-build preview timeout (owner decision at the P4-010 checkpoint)
+
+The intermittent Windows native dev-build Markdown preview timeout (preview reclamation workload, first open; ledger phase-4-validation.md#p4-010-checkpoint) is a tracked reliability issue. Before P4-043 is accepted it must be resolved, or the owner must decide on it from evidence. Keep the diagnostic logging (the driver prints the app's log; the workload reports each preview tab's stage), and investigate each new occurrence. Do not raise timeouts or weaken verification to get green CI.
