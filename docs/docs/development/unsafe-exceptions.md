@@ -146,7 +146,7 @@ The owner has acknowledged the bypass and single-maintainer limits (2026-12-11);
 **Implementation (2026-12-21).**
 
 - **The crate.** `crates/ide-sys-fd`, with one unsafe block in `src/linux.rs`. It calls `libc::syscall(libc::SYS_close_range, ...)`, using `libc`'s constant for the target architecture. The arguments are passed as `c_long`, which is how `syscall(2)` reads them.
-- **The one caller.** `ide_process::contained::descriptors::sanitise` is called as the supervisor's first statement. The register's new `dependants`, `api` and `callers` keys make `unsafe_check.py` enforce that only `ide-process` depends on the crate and only that file calls it.
+- **The one caller.** `ide_process::contained::supervisor::run` calls `ide_sys_fd::mark_inherited_close_on_exec()` directly as its first statement, with no wrapper (`descriptors.rs` only verifies). The register's new `dependants`, `api` and `callers` keys make `unsafe_check.py` enforce that only `ide-process` depends on the crate and only that file calls it.
 - **Verification has three outcomes.** It reports *clean*, *present* (with the descriptor numbers) or *unverified*, and it never takes "unknown" for clean.
   - It is *unverified* when the table cannot be listed, an entry is not a number, or a descriptor that is still open has unreadable, missing or malformed `fdinfo`.
   - A descriptor whose `fdinfo` and entry have both gone is *closed*, not a failure. If the number was reused in between, it is read once more.
@@ -171,7 +171,7 @@ The owner has acknowledged the bypass and single-maintainer limits (2026-12-11);
 
 - **A new leaf crate, `ide-sys-fd`, compiled for Linux only.** It follows the `ide-sys-job` precedent, so that nothing else can come to depend on it by accident. Only `ide-process` may depend on it, and `unsafe_check.py` enforces that. It has one registered module, `src/linux.rs`, with one unsafe block.
 - **One safe function, with no parameters:** `ide_sys_fd::mark_inherited_close_on_exec() -> io::Result<()>`. It makes one call, `syscall(SYS_close_range, 3, u32::MAX, CLOSE_RANGE_CLOEXEC)`. There is no range argument, no flag argument and no other operation, so it is not a general descriptor API.
-- **One call site.** The first statement of the supervisor's `main` in `ide_process::contained::supervisor`, before any thread exists and before the supervisor opens or receives anything. A CI check fails on any other caller: the register's `callers` names `contained/supervisor.rs`, which calls `ide_sys_fd::mark_inherited_close_on_exec` itself, with no wrapper.
+- **One call site.** The first statement of `ide_process::contained::supervisor::run` (the supervisor's entry point), before any thread exists and before the supervisor opens or receives anything. A CI check fails on any other caller: the register's `callers` names `contained/supervisor.rs`, which calls `ide_sys_fd::mark_inherited_close_on_exec` itself, with no wrapper.
 - **Operation that may be approved:** `syscall` with `SYS_close_range` and exactly the arguments `(3, u32::MAX, CLOSE_RANGE_CLOEXEC)`. Nothing else.
 
 **Safety invariants (the module's `# Safety` section):**
