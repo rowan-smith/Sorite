@@ -118,9 +118,12 @@ impl SoriteApp {
             &mut self.contributed_tabs,
             &arrangement,
         );
-        if left_out > 0 {
+        let held = self.shell.restored.held();
+        if left_out > 0 || held > 0 {
             self.notify(Notice::Info(format!(
-                "{left_out} tab(s) of extensions that are off were not restored (at most {} are kept).",
+                "{} tab(s) of extensions that are off are not shown (at most {} placeholders are). \
+                 They stay in this folder's saved arrangement and come back when the extension is on.",
+                held.max(left_out),
                 ide_workbench::model::contributed_tabs::MAX_INERT_UNAVAILABLE
             )));
         }

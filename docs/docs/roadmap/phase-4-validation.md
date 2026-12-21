@@ -1050,7 +1050,7 @@ Owner review of P4-007 to P4-010 ([queue](./phase-4.md)). Decisions asked: accep
 
 - **Windows dev-build preview timeout:** an explicit tracked reliability issue. Keep the diagnostic logging, investigate the next occurrence, and resolve it or record an evidence-backed owner decision before P4-043 acceptance. Never raise timeouts or weaken verification to get green CI.
 - **Standing:** instant interaction, progressive intelligence and lazy session restoration.
-- **Contributed-tab placeholders:** review the 16-placeholder limit so that saved tab arrangements are never lost silently.
+- **Contributed-tab placeholders:** review the 16-placeholder limit so that saved tab arrangements are never lost silently. *Reviewed (P4-011 start):* the 16-placeholder limit on the strip is kept (it bounds what a window holds for extensions that are off), but the tabs over it are no longer dropped from the session. They are kept in the folder's saved arrangement, in their group, until their extension is on again, and the notice says so (`tabs_left_out_at_restore_stay_in_the_saved_arrangement`).
 - **Selected context:** semantic navigation and refactoring respect the explicitly selected project, target, build configuration and interpreter. Where evaluation does not yet honour the selected context, label the result that way and refuse unsafe semantic operations that depend on it.
 - **Evaluation consent:** explicit consent stays. Offline flags are not sandboxing and do not guarantee that no network or file system effects happen.
 - **Phase 4H:** project model rebuild costs and evaluated-model caching go to P4H-009 and P4H-011; memory-pressure unloading and resource reclamation go to P4H-010.

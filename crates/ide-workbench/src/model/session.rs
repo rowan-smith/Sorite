@@ -30,11 +30,17 @@ pub struct RestoredFile {
     pub top_line: u32,
 }
 
-/// The restored file tabs of a window, by key.
+/// The restored file tabs of a window, by key, and the saved tabs that
+/// could not be put on a strip.
 #[derive(Debug, Default)]
 pub struct RestoredFiles {
     files: BTreeMap<u64, RestoredFile>,
     next: u64,
+    /// Contributed tabs left out at restore (their extension is off or
+    /// gone, over the inert limit), with the saved group they were in.
+    /// They are written back with the session, so the arrangement is kept
+    /// until their extension returns; never shown or activated.
+    held: Vec<(usize, TabSession)>,
 }
 
 impl RestoredFiles {
@@ -55,6 +61,11 @@ impl RestoredFiles {
         self.next += 1;
         self.files.insert(key, file);
         key
+    }
+
+    /// Saved tabs kept for the session but not on any strip.
+    pub fn held(&self) -> usize {
+        self.held.len()
     }
 
     /// Forget `key` (its tab closed or was opened).
@@ -138,6 +149,25 @@ pub fn capture(
             active,
         });
     }
+    // Tabs left out at restore stay in the saved arrangement, in their
+    // group (or the last one), within the session's bound.
+    let mut room = ide_core::workspace_session::MAX_SESSION_TABS
+        .saturating_sub(groups.iter().map(|g| g.tabs.len()).sum());
+    for (group, tab) in &shell.restored.held {
+        if room == 0 {
+            break;
+        }
+        if groups.is_empty() {
+            groups.push(GroupSession {
+                tabs: Vec::new(),
+                pinned: 0,
+                active: None,
+            });
+        }
+        let at = (*group).min(groups.len() - 1);
+        groups[at].tabs.push(tab.clone());
+        room -= 1;
+    }
     EditorSession {
         groups,
         active_group,
@@ -154,7 +184,13 @@ pub fn restore(
     session: &EditorSession,
 ) -> usize {
     let mut groups: Vec<Group<TabKey>> = Vec::new();
-    for g in session.groups.iter().take(super::tabs::MAX_GROUPS) {
+    let mut saved: Vec<(super::contributed_tabs::ContributedTab, usize, TabSession)> = Vec::new();
+    for (index, g) in session
+        .groups
+        .iter()
+        .take(super::tabs::MAX_GROUPS)
+        .enumerate()
+    {
         let mut group = Group::default();
         let mut keys = Vec::new();
         for (i, tab) in g.tabs.iter().enumerate() {
@@ -170,8 +206,23 @@ pub fn restore(
                 })),
                 TabSession::Contributed { tab_type, token } => {
                     match contributed.open_restored(tab_type, token) {
-                        Some(tab) => TabKey::Contributed(tab),
-                        None => continue,
+                        Some(tab) => {
+                            saved.push((
+                                tab,
+                                index,
+                                TabSession::Contributed {
+                                    tab_type: tab_type.clone(),
+                                    token: token.clone(),
+                                },
+                            ));
+                            TabKey::Contributed(tab)
+                        }
+                        // An invalid token or more instances than a type
+                        // may have: kept in the saved arrangement anyway.
+                        None => {
+                            shell.restored.held.push((index, tab.clone()));
+                            continue;
+                        }
                     }
                 }
             };
@@ -193,6 +244,9 @@ pub fn restore(
     }
     let dropped = contributed.trim_unavailable(ide);
     for tab in &dropped {
+        if let Some((_, group, session)) = saved.iter().find(|(t, _, _)| t == tab) {
+            shell.restored.held.push((*group, session.clone()));
+        }
         for g in &mut groups {
             let key = TabKey::Contributed(*tab);
             g.tabs.retain(|k| *k != key);
@@ -299,7 +353,51 @@ mod tests {
         assert_eq!(shown_restored(&shell).len(), 1);
         let back = capture(&shell, &ide, &tabs, &());
         assert_eq!(back.groups[0], session.groups[0]);
-        assert_eq!(back.groups[1].tabs[..], session.groups[1].tabs[..16]);
+        // The four left out are written back too (P4-010 review).
+        assert_eq!(back.groups[1].tabs, session.groups[1].tabs);
+    }
+
+    #[test]
+    fn tabs_left_out_at_restore_stay_in_the_saved_arrangement() {
+        let config = tempfile::tempdir().unwrap();
+        let ide = Ide::new(ide_core::IdeOptions::new(
+            ide_core::config::ConfigPaths::at(config.path()),
+        ));
+        let mut shell = shell();
+        let mut contributed = ContributedTabs::default();
+        let extra = super::super::contributed_tabs::MAX_INERT_UNAVAILABLE + 4;
+        let session = EditorSession {
+            groups: vec![GroupSession {
+                tabs: (0..extra)
+                    .map(|i| TabSession::Contributed {
+                        tab_type: "acme.off".into(),
+                        token: format!("t{i}"),
+                    })
+                    .collect(),
+                pinned: 0,
+                active: Some(0),
+            }],
+            active_group: 0,
+        };
+        let left_out = restore(&mut shell, &ide, &mut contributed, &session);
+        assert_eq!(left_out, 4);
+        assert_eq!(shell.restored.held(), 4);
+        let shown: usize = shell.groups.groups.iter().map(|g| g.tabs.len()).sum();
+        assert_eq!(shown, extra - 4);
+        // Saving writes every tab back, the left-out ones included.
+        let saved = capture(&shell, &ide, &contributed, &());
+        let tokens: Vec<String> = saved.groups[0]
+            .tabs
+            .iter()
+            .filter_map(|t| match t {
+                TabSession::Contributed { token, .. } => Some(token.clone()),
+                TabSession::File { .. } => None,
+            })
+            .collect();
+        assert_eq!(tokens.len(), extra);
+        for i in 0..extra {
+            assert!(tokens.contains(&format!("t{i}")), "t{i} kept");
+        }
     }
 
     #[test]
