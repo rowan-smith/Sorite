@@ -922,7 +922,23 @@ Not a sandbox. One new dependency (`signal-hook`, safe API); no new `unsafe` exc
 
 F7 note found while fixing it: `agent_route_changed` had no production caller, only tests. The AI host now calls it whenever a run's configured route or endpoint drifts from the one its requests go to (`AgentRun::route_drift`, checked before each step).
 
-### Implementation (complete, awaiting final acceptance) {#ag-012-implementation}
+### Owner acceptance (2026-12-21) {#ag-012-acceptance}
+
+**Containment accepted; normal-session agentic debugging not authorised.** The owner accepted the AG-012 containment implementation and formally accepted [ADR 0102](../adr/0102-agent-process-containment.md#acceptance-2026-12-21), including the recorded platform limitations and provisional resource budgets, with extended CI run 50525898476 as the confirming automated evidence.
+
+The AG-012 checkpoint is therefore split in two:
+
+| Part | State |
+|---|---|
+| Containment of agent-held processes (ADR 0102) | **Accepted** 2026-12-21 |
+| Descriptor sanitisation (narrow Linux `close_range` exception, ADR 0064) | Proposal prepared for separate approval; until then inherited descriptors are refused (fail closed) |
+| Agentic debugging in normal sessions on supported platforms | **Not authorised.** Test builds only, decided separately once descriptor handling is resolved and verified |
+| macOS normal-session agentic debugging | Off |
+| Stage C | Separately gated |
+
+Adapter restrictions, resource limits, ownership controls, AI-off guarantees and outstanding platform limitations are unchanged.
+
+### Implementation (complete, containment accepted 2026-12-21) {#ag-012-implementation}
 
 The owner approved revision 2 for implementation on 2026-12-19 with implementation corrections, recorded in ADR 0102 *Implementation approval*.
 

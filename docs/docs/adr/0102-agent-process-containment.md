@@ -4,8 +4,8 @@ title: "ADR 0102: Agent process containment"
 
 # ADR 0102: Agent process containment
 
-- Status: **Proposed, revision 2** (2026-12-19). Revision 1 was reviewed by the owner on 2026-12-19: direction approved, including E-02 for every supervised Windows spawn, subject to the design amendments this revision applies ([owner review](#owner-review-2026-12-19)). For owner review again before any implementation.
-- Amends [ADR 0012](./0012-process-supervision.md) and [ADR 0077](./0077-controlled-agentic-debugging.md). Uses register entry E-02 of [ADR 0064](./0064-unsafe-rust-exception-policy.md) within its approved scope and asks for **no new `unsafe` exception**.
+- Status: **Accepted** (2026-12-21), with the recorded platform limitations and the provisional resource budgets ([acceptance](#acceptance-2026-12-21)). Accepting containment does **not** authorise agentic debugging in normal sessions: that stays test-build only, and Stage C stays gated, until a separate owner decision.
+- Amends [ADR 0012](./0012-process-supervision.md) and [ADR 0077](./0077-controlled-agentic-debugging.md). Uses register entry E-02 of [ADR 0064](./0064-unsafe-rust-exception-policy.md) within its approved scope and asked for no new `unsafe` exception; a narrow Linux `close_range` exception for descriptor sanitisation is proposed separately ([acceptance](#acceptance-2026-12-21)).
 - Ledger: [AG-012](../roadmap/agentic-operation-validation.md#ag-012).
 
 :::warning[Not a sandbox]
@@ -25,7 +25,7 @@ AG-011 left these gaps for agent-owned processes (debug adapters and the program
 | Windows: a child starts a grandchild before job assignment | The grandchild escapes the kill-on-close job (E-02 not implemented) |
 | All platforms: CPU, memory, process count | No limit |
 
-## Decision (proposed)
+## Decision
 
 ### 1. A supervisor process per agent-held tree (Linux, macOS)
 
@@ -231,3 +231,17 @@ Revision 2 was approved for implementation, including E-02 for every supervised 
 | Generation invalidation stops stale cleanup, including commands in flight | The supervisor is the authority: it holds the current generation and mode, and processes commands one at a time in its single loop. `Transfer(G+1)` changes both in one step; any command carrying `G` that arrives later, including one already sent before takeover, is refused and reported. Sorite also checks the generation before it sends. The kernel recovery path checks the record state under its lock (above), so it cannot kill a tree in `transferring` or `transferred` |
 
 No material architectural change and no new `unsafe` exception were needed for these. Agentic debugging stays test-build only; Stage C is not started; adapter capabilities are unchanged.
+
+## Acceptance (2026-12-21) {#acceptance-2026-12-21}
+
+The owner accepted the AG-012 containment implementation and this ADR, including the recorded platform limitations (macOS best effort with no kernel limits; Windows kernel memory, process and CPU-rate limits unavailable; the residuals listed above) and the provisional budgets (4 GiB, 64 processes, 2 cores, 30 CPU minutes, machine-aware). Extended CI run 50525898476 on `77fee971` is the confirming automated evidence, with the kernel tier verified on a real systemd Linux ([ledger](../roadmap/agentic-operation-validation.md#ag-012-kernel)).
+
+What acceptance does and does not cover:
+
+| Accepted | Not authorised by this acceptance |
+|---|---|
+| Containment of agent-held process trees: supervisor, cgroups, E-02 job objects, limits, cleanup, transfer, residual records | Agentic debugging in normal sessions on any platform (stays test-build only) |
+| The limitations and provisional budgets as recorded | macOS normal-session agentic debugging (stays off) |
+| Inherited descriptors refused, fail closed (Linux) | Stage C (stays separately gated) |
+
+Next: a narrow Linux `close_range` exception under [ADR 0064](./0064-unsafe-rust-exception-policy.md), proposed for separate approval, to sanitise inherited descriptors in the supervisor instead of refusing the tree. Once descriptor handling is resolved and verified, the owner decides separately on normal-session agentic debugging and Stage C. Adapter restrictions, resource limits, ownership controls, AI-off guarantees and the outstanding platform limitations are unchanged.

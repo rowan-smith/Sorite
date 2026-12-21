@@ -7,7 +7,7 @@ sidebar_label: Agentic operation plan
 
 :::caution[Status: approved 2026-12-12, not implemented]
 
-Requested by the owner on 2026-12-11; **approved on 2026-12-12** with placement option A, decisions D1 to D12 with clarifications, and security amendments 1 to 7 ([owner decision](#owner-decision-2026-12-12)). Nothing is implemented and no implementation begins before the approved placement (start of Phase 4). Phase 3 036 is unchanged and the current queues are not interrupted. **AI control of the debugger stays excluded** until the access-policy decision at AG-006, and agentic debugging reaches normal sessions only after AG-011 validation and the owner's acceptance at AG-012.
+Requested by the owner on 2026-12-11; **approved on 2026-12-12** with placement option A, decisions D1 to D12 with clarifications, and security amendments 1 to 7 ([owner decision](#owner-decision-2026-12-12)). Nothing is implemented and no implementation begins before the approved placement (start of Phase 4). Phase 3 036 is unchanged and the current queues are not interrupted. **AI control of the debugger stays excluded** until the access-policy decision at AG-006, and agentic debugging reaches normal sessions only after AG-011 validation, the owner's acceptance of containment at AG-012 and a **separate** owner decision authorising normal sessions. Containment was accepted on 2026-12-21; normal-session use is not yet authorised ([AG-012 acceptance](./agentic-operation-validation.md#ag-012-acceptance)).
 
 :::
 
@@ -121,7 +121,7 @@ The owner approved option A, the consolidation of the planning branch onto `clau
 **Security amendments**, applied to ADRs 0076 and 0077, the specification, the security assessment (T17 to T23, tests 11 to 18) and the packages:
 
 1. **Breakpoint expression evaluation.** Unconditional source and function breakpoints and validated numeric hit counts only; anything that evaluates expressions needs the expression-evaluation approval; the person's conditional breakpoints are considered explicitly (withheld from agent-owned sessions by default).
-2. **Policy versus feature enablement.** AG-006 is the formal architecture and access-policy decision; agentic debugging is not available in normal sessions before AG-011 validation and AG-012 acceptance; before that, controlled implementation and test paths only.
+2. **Policy versus feature enablement.** AG-006 is the formal architecture and access-policy decision; agentic debugging is not available in normal sessions before AG-011 validation, AG-012 acceptance of containment and a separate owner decision that authorises normal sessions; before that, controlled implementation and test paths only.
 3. **Authorisation.** Caller, charter, ownership and generation through nested calls; no path around the charter through existing tools such as `run_task`; fingerprints over effective execution inputs, revalidated immediately before execution.
 4. **Adapter inspection.** An explicitly verified adapter capability policy; unsafe or unknown inspection refused; unrelated capabilities never treated as guarantees.
 5. **Interruption and takeover.** Request cancellation distinct from effect cancellation; dispatched operations accounted for; state reconciled before ownership transfer; no late cleanup or stale operation on transferred resources.
