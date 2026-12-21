@@ -764,6 +764,13 @@ public class Main {
         text(&ide, main).contains("Prices.withVat(100)"),
         "nothing changes before review"
     );
+    // A method rename needs no file operations; if JDT LS sends some (seen
+    // once on Windows, run 50898607636), say which.
+    assert!(
+        proposal.resources.is_empty(),
+        "file operations in a method rename: {:?}",
+        proposal.resources
+    );
     ide.apply_proposal(&proposal, &|_, _| true).unwrap();
     assert!(text(&ide, prices).contains("withTax(int net)"));
     assert!(
