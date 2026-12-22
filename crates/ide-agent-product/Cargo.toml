@@ -1,0 +1,28 @@
+[package]
+name = "ide-agent-product"
+description = "Verification of agentic debugging in a product build: ide-core without the `testing` feature, as the released application links it (owner decision 2026-12-22). Tests only; nothing depends on it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Never add ide-core's `testing` feature here, in any section: the point of
+# this crate is a build of ide-core exactly as a product links it. Run it on
+# its own (`cargo test -p ide-agent-product`): in a workspace-wide test run
+# Cargo unifies features and the checks report that they were skipped.
+[dependencies]
+
+[dev-dependencies]
+ide-core.workspace = true
+ide-contracts.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+
+[[test]]
+name = "product"
+harness = false
+
+[lints]
+workspace = true

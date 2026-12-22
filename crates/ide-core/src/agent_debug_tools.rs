@@ -15,8 +15,8 @@ use crate::debug::{DebugTarget, Resume};
 
 /// The agent session operations as tools. Registered by the host only
 /// while an agent session is active and AI is on, and only in builds that
-/// allow agent debugging ([`crate::access::AGENT_TEST_BUILD`] until
-/// AG-012). Each handler runs the access check itself, with the
+/// allow agent debugging ([`crate::access::AGENT_DEBUG_AVAILABLE`]: Linux
+/// and Windows, and test builds). Each handler runs the access check itself, with the
 /// operation's class, against the session's charter.
 pub const AGENT_TOOLS: &[&str] = &[
     "sorite.debug_launch",
@@ -739,7 +739,7 @@ impl Ide {
     /// debugging), and remove them otherwise; the agent run is given the
     /// new set. Two registry lookups when nothing changes.
     pub(crate) fn agent_tools_sync(&mut self) {
-        let want = crate::access::AGENT_TEST_BUILD
+        let want = crate::access::AGENT_DEBUG_AVAILABLE
             && self.ai_enabled()
             && self
                 .agent_sessions

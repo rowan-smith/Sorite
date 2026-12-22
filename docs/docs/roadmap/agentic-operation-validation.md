@@ -1020,3 +1020,25 @@ Independent review (`reviews/e-07-soundness-review.md` in the project files), so
 **Final acceptance (2026-12-22).** The owner accepted E-07 conditional on a green extended run (2026-12-21 21:15Z). The confirming run found a re-read race in the verification. When another thread reused a descriptor number mid-read, the verification reported "unverified": it failed closed, but could refuse a tree for no reason. `51908bf1` re-reads a bounded number of times, and also fixes two `ide-process` test races. `39937e45` fixes an unrelated indexing test. Extended run 50928137333 on `ed6d0aaa` passed every job in E-07's scope: Rust on Linux, Windows and macOS, kernel cgroup limits, unsafe boundary check, debug acceptance, WebView candidates and preview hosts. The failures in that run are outside E-07: Windows C++ project discovery timed out, and Java JaCoCo coverage could not fetch JaCoCo. Three macOS jobs never received a runner. A re-run of that run's failed and cancelled jobs then passed, leaving only two macOS WebView dev builds that again got no runner. E-07 is **Approved** in the register. Normal-session agentic debugging and Stage C remain a separate decision.
 
 
+### Normal sessions and AG-012 closed (2026-12-22) {#ag-012-normal-sessions}
+
+The owner authorised agentic debugging in normal sessions on verified Linux and Windows configurations, and Stage C under its existing plan, placement, dependencies and security conditions. AG-012 is closed. macOS normal-session agentic debugging stays off. AG-013 to AG-019 keep their scheduled positions, and the queue stops for final acceptance at AG-019.
+
+**Change.** In `ide_core::access`, the test-build switch gating agent sessions and agent tools became `AGENT_DEBUG_AVAILABLE`. It is true on Linux and Windows (`AGENT_DEBUG_PLATFORM`) and in test builds, and is a compile-time fact. The verified adapter table, the request allow-list, the class table, charters, ownership, generations, takeover, cancellation, revocation, audit, cleanup, the D9 budgets and the aggregate limits are unchanged. Nothing was added to what an agent may do.
+
+**Product-build verification** (`crates/ide-agent-product`, ide-core without `testing`; `tools/ci/agent_product.py` runs it alone and requires the count):
+
+| Check | Linux | Windows | macOS |
+|---|---|---|---|
+| Build facts: no test build, platform switch | on | on | off |
+| Classes: only AG-007 to AG-009 classes; `tests.run` refused | allowed | allowed | none |
+| Adapter table: lldb-dap only, OS named, no evaluation, attach, memory or modification request; the test adapter, other adapters and unknown versions refused | 18.x | 22.x | none |
+| Unsupported adapter: charter approved, launch refused before anything starts | yes | yes | session refused |
+| Unauthorised: unchartered configuration, unchartered class, `tests.run` while chartered, `debug.evaluate` unknown, attach configuration | refused | refused | session refused |
+| AI off: tools removed, approval refused, launch refused, no debug session | yes | yes | yes |
+| Real lldb-dap agent session: CMake program, agent breakpoint, stop, local `doubled = 40` read, disassembly and loaded sources refused as not verified, terminate | lldb-dap 18.1.3 | lldb-dap 22 | not run |
+
+Local run (this VM, Linux): `python3 tools/ci/agent_product.py --real` gave 7 passed, with adapter lldb-dap 18.1.3, through the product's own supervisor (re-exec of the test executable, as the application re-execs itself).
+
+**CI.** Pending: the extended run on the change.
+

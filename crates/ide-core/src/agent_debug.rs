@@ -15,9 +15,11 @@
 //!   withheld unless the charter includes them. A breakpoint the person
 //!   removed cannot come back in that session (D5).
 //!
-//! Until the owner accepts agentic debugging at AG-012 the access policy
-//! allows these classes only in test builds
-//! ([`crate::access::agent_class_allowed_in`]).
+//! The access policy allows these classes on Linux and Windows (owner
+//! decision 2026-12-22) and in test builds, never in macOS product builds
+//! ([`crate::access::agent_class_allowed_in`]); the adapter, its version
+//! and each protocol request must also be verified
+//! ([`crate::agent_observe::verified_adapter`]).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

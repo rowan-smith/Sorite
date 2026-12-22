@@ -57,7 +57,7 @@ The owner approved placement option A and decisions D1 to D12 with these clarifi
 
 The owner accepted this ADR as proposed on 2026-12-18 at the AG-006 checkpoint, including every security amendment approved earlier, and approved Stage B of agentic debugging (AG-007 onward) with these conditions:
 
-- Agent debugger access stays restricted to controlled test builds until AG-011 validation and an explicit acceptance at AG-012.
+- Agent debugger access stays restricted to controlled test builds until AG-011 validation and an explicit acceptance at AG-012. (Authorised in normal sessions on Linux and Windows on 2026-12-22: [ADR 0077](./0077-controlled-agentic-debugging.md#normal-session-authorisation-2026-12-22).)
 - Production builds cannot enable the test-only access path through configuration or environment variables.
 - Every operation keeps the charter's restrictions, ownership, caller identity and generation checks.
 - Debug adapter inspection capabilities that are unknown or unverified fail closed.

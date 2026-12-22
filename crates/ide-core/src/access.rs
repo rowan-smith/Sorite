@@ -202,19 +202,34 @@ pub enum AuditOutcome {
 /// file or environment variable changes it.
 pub const AGENT_TEST_BUILD: bool = cfg!(any(test, feature = "testing"));
 
+/// Whether this build's platform is one where agentic debugging in normal
+/// sessions is authorised: Linux and Windows (owner decision 2026-12-22,
+/// after AG-011 validation, the AG-012 containment acceptance and E-07).
+/// macOS stays off (ADR 0102: no complete containment there). A
+/// compile-time fact: no setting, file or environment variable changes it.
+pub const AGENT_DEBUG_PLATFORM: bool = cfg!(any(target_os = "linux", target_os = "windows"));
+
+/// Whether agent sessions and agent debugging exist in this build: on an
+/// authorised platform, or in a controlled test build (which exercises the
+/// paths on every platform, macOS included). Which adapter, version and
+/// protocol request an agent may use is decided separately by the verified
+/// adapter table (`agent_observe::verified_adapter`), which fails closed.
+pub const AGENT_DEBUG_AVAILABLE: bool = AGENT_DEBUG_PLATFORM || AGENT_TEST_BUILD;
+
 /// Whether agents may use an operation class at all (ADR 0077), in this
 /// build. The charter, ownership, generation and budgets are still checked
 /// first, so a refusal says which of them failed.
 pub const fn agent_class_allowed(class: OperationClass) -> bool {
-    agent_class_allowed_in(class, AGENT_TEST_BUILD)
+    agent_class_allowed_in(class, AGENT_DEBUG_AVAILABLE)
 }
 
-/// The access policy for agent operation classes (owner decision at AG-006,
-/// 2026-12-18): agent debugger access exists only in controlled test builds
-/// until AG-011 validation and the owner's acceptance at AG-012, and a
-/// class is allowed there only once the package that implements it has
-/// landed. A product build (`test_build` false) allows no class.
-pub const fn agent_class_allowed_in(class: OperationClass, test_build: bool) -> bool {
+/// The access policy for agent operation classes (owner decisions at AG-006,
+/// 2026-12-18, and 2026-12-22): a debugger class is allowed where agent
+/// debugging is available (`available`: an authorised platform or a
+/// controlled test build), and only once the package that implements it has
+/// landed. Elsewhere no class is allowed. Classes of later packages stay
+/// denied until they land at their scheduled positions.
+pub const fn agent_class_allowed_in(class: OperationClass, available: bool) -> bool {
     match class {
         // AG-007: approved launches and the session's own breakpoints.
         // AG-008: execution control, reads and read-only disassembly.
@@ -226,7 +241,7 @@ pub const fn agent_class_allowed_in(class: OperationClass, test_build: bool) -> 
         | OperationClass::DebugExecution
         | OperationClass::DebugDisassembly
         | OperationClass::DebugTerminate
-        | OperationClass::PredictionCompare => test_build,
+        | OperationClass::PredictionCompare => available,
         // Test runs are tasks: out of agent sessions until AG-013.
         OperationClass::TestsRun => false,
         // A class added later is denied until it is decided.

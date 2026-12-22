@@ -5,9 +5,13 @@ sidebar_label: Agentic operation
 
 # Agentic IDE operation and controlled agentic debugging
 
-:::caution[Status: approved plan, not implemented]
+:::info[Status: Stages A and B implemented; normal sessions on Linux and Windows]
 
-Approved by the owner on 2026-12-12 (placement option A, decisions D1 to D12 with clarifications, security amendments 1 to 7: [plan, owner decision](../../roadmap/agentic-operation.md#owner-decision-2026-12-12)). ADR 0076 is accepted in principle and ADR 0077's direction is accepted in principle; formal acceptance and the access-policy decision are at AG-006, and agentic debugging reaches normal sessions only after AG-012. Proposed on 2026-12-11 with [ADR 0076](../../adr/0076-bounded-agent-sessions.md) (bounded agent sessions) and [ADR 0077](../../adr/0077-controlled-agentic-debugging.md) (controlled agentic debugging). **Nothing here is built, and nothing here is in force.** Until the AG-006 policy decision, the existing rule stands unchanged: AI cannot control the debugger ([ADR 0026](../../adr/0026-ai-tools-and-agent.md), [ADR 0056](../../adr/0056-ai-platform-and-interoperability.md), the Phase 3A decision of 2026-12-10, and `caller_rule` in `crates/ide-core/src/access.rs`). Plan, placement and owner decisions: [Agentic operation plan](../../roadmap/agentic-operation.md). Threat model: [Agentic operation security assessment](../../roadmap/agentic-operation-security.md). Queue: `/next-impl/agentic/`.
+The owner approved the plan on 2026-12-12: placement option A, decisions D1 to D12 and security amendments 1 to 7 ([plan, owner decision](../../roadmap/agentic-operation.md#owner-decision-2026-12-12)). ADRs [0076](../../adr/0076-bounded-agent-sessions.md) and [0077](../../adr/0077-controlled-agentic-debugging.md) were accepted at AG-006 (2026-12-18).
+
+Stages A and B (AG-001 to AG-012) are built. Agentic debugging has been available in normal sessions on Linux and Windows since 2026-12-22 ([authorisation](../../adr/0077-controlled-agentic-debugging.md#normal-session-authorisation-2026-12-22)). macOS product builds stay without it. Containment is [ADR 0102](../../adr/0102-agent-process-containment.md).
+
+Stage C (AG-013 to AG-019) is authorised at its scheduled positions. Evidence: [validation ledger](../../roadmap/agentic-operation-validation.md). Threat model: [security assessment](../../roadmap/agentic-operation-security.md). Queue: `/next-impl/agentic/`.
 
 :::
 
@@ -221,7 +225,7 @@ Agent breakpoints are a **separate layer** in the debugger subsystem, never in `
 - Agent breakpoints are drawn distinctly in the gutter (a role and an icon from the shared tokens, with an accessible name naming the agent session), and listed in the Breakpoints view under their own group, so the person can always see and remove them.
 - The person can remove or disable an agent breakpoint at any time; the agent sees `removed_by_user` and cannot re-add it in that session, at the same location or an equivalent one: the same resolved position after path normalisation and the adapter's line adjustment, or the same function by qualified name (owner decision D5).
 
-Implemented in AG-007 for test builds only until AG-012; evidence and limits: [AG-007 ledger](../../roadmap/agentic-operation-validation.md#ag-007).
+Implemented in AG-007; in normal sessions on Linux and Windows since 2026-12-22 (test builds before); evidence and limits: [AG-007 ledger](../../roadmap/agentic-operation-validation.md#ag-007).
 
 ### 6.4 Execution control
 
@@ -241,14 +245,14 @@ Responses and the resulting `stopped` event are reported as observed evidence wi
 - Values pass the existing outbound redaction and secret detection before any sharing preview, and the run's sharing grant for the `Debugger` sensitivity must cover them.
 - Read-only disassembly uses `debug_disassemble` for agent-owned sessions; instruction stepping is not included.
 
-Execution control (6.4) and inspection (6.5) are implemented in AG-008 for test builds only until AG-012; AG-011 verified lldb-dap 18 and 22 for reads (threads, stack, scopes, variables); every other real adapter and version is refused. Evidence and limits: [AG-008](../../roadmap/agentic-operation-validation.md#ag-008) and [AG-011](../../roadmap/agentic-operation-validation.md#ag-011-adapters).
+Execution control (6.4) and inspection (6.5) are implemented in AG-008, in normal sessions on Linux and Windows since 2026-12-22; AG-011 verified lldb-dap 18 and 22 for reads (threads, stack, scopes, variables); every other real adapter and version is refused. Evidence and limits: [AG-008](../../roadmap/agentic-operation-validation.md#ag-008) and [AG-011](../../roadmap/agentic-operation-validation.md#ag-011-adapters).
 
 ### 6.6 Prediction retrieval and comparison
 
 - `prediction.compare` returns, for a stop: Sorite's deterministic prediction for the frame (Phase 3 020, ADR 0023), the observed values at that stop, and a **core-computed comparison** per variable: `agrees`, `differs (predicted, observed)`, `predicted_unknown`, `not_observed`.
 - The model does not compute agreement; it receives the core's result. A divergence is a fact about the run, not a diagnosis.
 
-Implemented in AG-009 for test builds only (`sorite.debug_predict`, `sorite.debug_compare`); how the comparison decides each variable: [AG-009 ledger](../../roadmap/agentic-operation-validation.md#ag-009).
+Implemented in AG-009, in normal sessions on Linux and Windows since 2026-12-22 (`sorite.debug_predict`, `sorite.debug_compare`); how the comparison decides each variable: [AG-009 ledger](../../roadmap/agentic-operation-validation.md#ag-009).
 
 ### 6.7 Termination and cleanup of agent-owned sessions
 
@@ -270,7 +274,7 @@ Evidence is a typed record in the core, not prose:
 - A proposed fix is an ordinary reviewed proposal (Existing transaction engine) with the diagnosis attached. The agent cannot apply it.
 - **Verification:** after the person applies a proposal (there is no scratch copy or shadow workspace in this proposal), the agent may run approved verification tests (`tests.run`) and re-run the approved debug configuration; results are observed evidence linked to the proposal.
 
-Evidence records, diagnosis and fix proposals are implemented in AG-009 for test builds only ([ledger](../../roadmap/agentic-operation-validation.md#ag-009)); verification runs (`tests.run`) come with AG-013.
+Evidence records, diagnosis and fix proposals are implemented in AG-009, in normal sessions on Linux and Windows since 2026-12-22 ([ledger](../../roadmap/agentic-operation-validation.md#ag-009)); verification runs (`tests.run`) come with AG-013.
 
 ## 7. Ownership and cleanup
 

@@ -186,6 +186,17 @@ Delivered by package 016.
 
 <!-- language-matrix:end -->
 
+## Agentic debugging
+
+An agent session may debug only where the platform, adapter, version and protocol request are all verified ([ADR 0077](../adr/0077-controlled-agentic-debugging.md#normal-session-authorisation-2026-12-22)). Everything else is refused before it starts.
+
+| Platform | Adapter and version | Reads an agent may make | Containment | Status |
+|---|---|---|---|---|
+| Linux | lldb-dap 18.x (Rust, C, C++) | threads, stack, scopes, variables | Supervisor per tree; kernel limits with a delegating systemd user session, monitored otherwise | Verified (debug acceptance, product build) |
+| Windows | lldb-dap 22.x (Rust, C, C++) | threads, stack, scopes, variables | E-02 job object | Verified (real tools, product build) |
+| macOS | none | none | best effort only | Off |
+| Any | other adapters (debugpy, netcoredbg, js-debug, Java) or other versions | none | | Refused until verified |
+
 ## Languages served by declared adapters
 
 An extension may declare a language server or debug adapter the user installed ([declared adapters](../architecture/extensions.md#declared-adapters)). Sorite tests the mechanism with fake servers, not any particular third-party program, so every such language has one row type, whatever the extension claims:

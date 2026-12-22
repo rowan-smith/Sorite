@@ -4,7 +4,7 @@ title: "ADR 0102: Agent process containment"
 
 # ADR 0102: Agent process containment
 
-- Status: **Accepted** (2026-12-21), with the recorded platform limitations and the provisional resource budgets ([acceptance](#acceptance-2026-12-21)). Accepting containment does **not** authorise agentic debugging in normal sessions: that stays test-build only, and Stage C stays gated, until a separate owner decision.
+- Status: **Accepted** (2026-12-21), with the recorded platform limitations and the provisional resource budgets ([acceptance](#acceptance-2026-12-21)). Accepting containment did not by itself authorise agentic debugging in normal sessions. The owner authorised that separately on 2026-12-22, for Linux and Windows, together with Stage C ([ADR 0077](./0077-controlled-agentic-debugging.md#normal-session-authorisation-2026-12-22)). macOS stays off.
 - Amends [ADR 0012](./0012-process-supervision.md) and [ADR 0077](./0077-controlled-agentic-debugging.md). Uses register entry E-02 of [ADR 0064](./0064-unsafe-rust-exception-policy.md) within its approved scope and asked for no new `unsafe` exception; a narrow Linux `close_range` exception for descriptor sanitisation is proposed separately ([acceptance](#acceptance-2026-12-21)).
 - Ledger: [AG-012](../roadmap/agentic-operation-validation.md#ag-012).
 
@@ -243,5 +243,7 @@ What acceptance does and does not cover:
 | Containment of agent-held process trees: supervisor, cgroups, E-02 job objects, limits, cleanup, transfer, residual records | Agentic debugging in normal sessions on any platform (stays test-build only) |
 | The limitations and provisional budgets as recorded | macOS normal-session agentic debugging (stays off) |
 | Inherited descriptors refused, fail closed (Linux) | Stage C (stays separately gated) |
+
+**Normal sessions (2026-12-22).** Authorised on Linux and Windows after E-07 was approved; macOS normal-session agentic debugging stays off ([ADR 0077](./0077-controlled-agentic-debugging.md#normal-session-authorisation-2026-12-22)).
 
 Next: a narrow Linux `close_range` exception under [ADR 0064](./0064-unsafe-rust-exception-policy.md), [E-07](../development/unsafe-exceptions.md#e-07), to sanitise inherited descriptors in the supervisor instead of refusing the tree. It was approved on 2026-12-22 after validation, independent review and extended CI. The verification before each start still refuses the tree when sanitisation fails or anything inherited remains. Once descriptor handling is resolved and verified, the owner decides separately on normal-session agentic debugging and Stage C. Adapter restrictions, resource limits, ownership controls, AI-off guarantees and the outstanding platform limitations are unchanged.

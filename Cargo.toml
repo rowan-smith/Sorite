@@ -14,6 +14,7 @@ members = [
     "crates/ide-sys",
     "crates/ide-sys-job",
     "crates/ide-sys-fd",
+    "crates/ide-agent-product",
     "extensions/languages/rust",
     "extensions/languages/dotnet",
     "extensions/languages/python",

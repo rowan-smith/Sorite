@@ -112,7 +112,7 @@ Opening or reopening a conversation sends nothing and starts no run. Limits: [co
 
 The buttons are the same as in the run's conversation tab: **Review Plan…**, **Review Task…** or **Decline**, **Review Proposal**, **Stop** and **Revoke permission**. **Stop** ends only that run. When a run waits for you, the Agents and Sessions icons show how many are waiting. Hiding the window or closing a tab never stops a run.
 
-The window keeps up to 8 working and 16 ended runs. Builds made for testing also list agent debugging sessions here, with **Interrupt**, **Resume**, **Take Over** and **End Session**; normal builds have none.
+The window keeps up to 8 working and 16 ended runs. On Linux and Windows it also shows [agent debugging sessions](#agent-debugging), with **Interrupt**, **Resume**, **Take Over** and **End Session**.
 
 ### Conversation history and privacy
 
@@ -129,6 +129,21 @@ The agent works towards an objective you type, in steps you can see:
 5. It stops at its limits (steps, tool calls, tokens, time, files, cost) or when you press **Stop**.
 
 Start it from a conversation tab in **Agent** mode. The tab and its card in the Agents window show the objective, the state and each step. When it waits for you they offer **Review Plan…**, **Review Task…** (or **Decline**) or **Review Proposal**; **Stop** is there whenever it is working, and **Revoke permission** takes back the folder's grant.
+
+## Agent debugging
+
+On Linux and Windows an agent can debug a program to gather evidence: it launches a run configuration you allowed, sets its own breakpoints, steps, and reads threads, frames and variables. It never evaluates expressions, attaches to a running process, writes memory or changes the program. macOS does not offer it.
+
+1. The agent asks for a session. Its card in the Agents window shows **Review Session Request…**.
+2. The dialog shows what the agent says (framed as its words) and what it would get: folders, run configurations, kinds of operation and limits. Narrow anything, then approve, or press **Later** or **Decline**.
+3. While the session runs, the status bar shows "Agent session N" with **Interrupt**, **Take Over** and **End**. The agent's breakpoints are diamonds in the gutter, and its debug session is labelled "(agent session N)". Your own breakpoints and sessions are never touched.
+4. **Take Over** hands the debug session to you. **End** stops what the agent started and removes its breakpoints.
+
+**What it can debug.** Rust, C and C++ with lldb-dap: version 18 on Linux, version 22 on Windows. Any other adapter or version is refused with the reason. See the [agentic debugging matrix](../roadmap/language-compatibility.md#agentic-debugging).
+
+**Limits.** Each session has limits on minutes, operations, breakpoints, launches and stops, which you can narrow in the dialog. The agent's processes run under process limits set under `[ai.agent.limits]` (`memory_mib`, `processes`, `cpu_cores`, `cpu_minutes`). The session card says whether each limit is enforced by the kernel, monitored by Sorite or unavailable. This is resource containment, not a security sandbox: approve only configurations you would run yourself.
+
+**Turning it off.** With AI off, no agent session can start, and running ones end.
 
 ## Permissions and turning it off
 

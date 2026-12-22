@@ -29,6 +29,9 @@ use crate::workspace::RootId;
 
 /// Agent sessions alive at once (not yet closed), across every agent.
 pub const MAX_LIVE_AGENT_SESSIONS: usize = 4;
+
+/// Why no agent session starts in this build (macOS product builds).
+pub const UNAVAILABLE: &str = "agent sessions are not available on this platform: agentic debugging is authorised on Linux and Windows only";
 /// Closed sessions kept in memory for the view; older ones are only in
 /// the audit files.
 pub const MAX_CLOSED_AGENT_SESSIONS: usize = 8;
@@ -342,8 +345,9 @@ pub enum AgentRefusal {
     /// does not own.
     NotOwned,
     /// The class is in the charter, but the access policy does not let
-    /// agents use it in this build (every class in product builds until
-    /// AG-012; see `access::agent_class_allowed_in`).
+    /// agents use it in this build (every class on macOS product builds,
+    /// and classes of packages not landed yet; see
+    /// `access::agent_class_allowed_in`).
     Policy(OperationClass),
     /// The call was cancelled before it was admitted.
     Cancelled,
@@ -1722,10 +1726,10 @@ impl Ide {
     /// is off, and when a folder it names closed or changed permission
     /// since the draft was made. The subsystem exists only from here on.
     pub fn approve_agent_charter(&mut self, draft: CharterDraft) -> Result<AgentSessionId, String> {
-        // Like the request: product builds start no agent session until the
-        // owner accepts agentic debugging (AG-012; AG-011 review F6).
-        if !crate::access::AGENT_TEST_BUILD {
-            return Err("agent sessions are not available in this build".into());
+        // Like the request: only where agentic debugging is authorised
+        // (Linux and Windows, 2026-12-22; never macOS; AG-011 review F6).
+        if !crate::access::AGENT_DEBUG_AVAILABLE {
+            return Err(UNAVAILABLE.into());
         }
         if !self.ai_enabled() {
             return Err("AI is switched off".into());
@@ -1764,8 +1768,9 @@ impl Ide {
 
     /// Agent run `run` asks for an agent session (AG-010). The host builds
     /// the charter dialog's draft from the request, bound to the run's own
-    /// tool caller and route; nothing in the request names the run. Test
-    /// builds only until AG-012 (a compile-time fact, no setting). Refused
+    /// tool caller and route; nothing in the request names the run. Only
+    /// where agentic debugging is authorised (a compile-time fact, no
+    /// setting). Refused
     /// while AI is off, for an ended run, and while the run already has a
     /// live session. A newer request replaces an unanswered one.
     pub fn agent_request_charter(
@@ -1773,8 +1778,8 @@ impl Ide {
         run: ide_ai::run::RunId,
         request: &CharterRequest,
     ) -> Result<(), String> {
-        if !crate::access::AGENT_TEST_BUILD {
-            return Err("agent sessions are not available in this build".into());
+        if !crate::access::AGENT_DEBUG_AVAILABLE {
+            return Err(UNAVAILABLE.into());
         }
         if !self.ai_enabled() {
             return Err("AI is switched off".into());

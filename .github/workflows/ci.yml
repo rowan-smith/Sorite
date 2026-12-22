@@ -204,6 +204,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends fonts-dejavu-core fonts-freefont-ttf fonts-wqy-zenhei fonts-noto-color-emoji fonts-jetbrains-mono
       - name: Test (${{ needs.plan.outputs.tier }} tier)
         run: python3 tools/ci/selection.py test --tier "$TIER" --packages "$PACKAGES"
+      - name: Agentic debugging in a product build (ide-core without `testing`)
+        # Run on its own: in the workspace run Cargo unifies features.
+        if: contains(format(' {0} ', env.PACKAGES), ' ide-agent-product ')
+        run: python3 tools/ci/agent_product.py
       - name: Install runtime libraries for a headless launch
         if: needs.plan.outputs.desktop_smoke == 'true'
         run: |
@@ -295,6 +299,10 @@ jobs:
       - name: Test
         if: needs.plan.outputs.other_os_tests == 'true'
         run: cargo test --workspace --locked --no-fail-fast
+      - name: Agentic debugging in a product build (Windows on, macOS refused)
+        # Run on its own: in the workspace run Cargo unifies features.
+        if: needs.plan.outputs.other_os_tests == 'true'
+        run: python tools/ci/agent_product.py
       - name: Launch the desktop app and draw a first frame (NF-004)
         # The runner's own display, the automatic renderer (wgpu: Direct3D
         # 12 or Metal). The log line says what was chosen and why.
@@ -771,6 +779,11 @@ jobs:
         # Run straight from the runner's shell, with the descriptors it
         # leaves open: the agent supervisor marks them close-on-exec (E-07).
         run: cargo test --locked -p ide-core --test debug_real -- --ignored
+      - name: Agentic debugging in a product build with a real lldb-dap (Linux)
+        # ide-core without `testing`: the verified lldb-dap 18 drives an
+        # agent session through the product's own supervisor.
+        if: ${{ !cancelled() && matrix.slice == 'debug-acceptance' }}
+        run: python3 tools/ci/agent_product.py --real
       - name: Polyglot acceptance and Java, TypeScript and C++ workflows through the desktop app
         # Each slice reports even when an earlier one failed.
         if: ${{ !cancelled() && matrix.slice == 'debug-acceptance' }}
@@ -1007,6 +1020,13 @@ jobs:
           # lldb-dap's own protocol log, read by the diagnosis step below.
           if [ "$RUNNER_OS" = Windows ]; then export LLDBDAP_LOG="$RUNNER_TEMP/lldb-dap.log"; fi
           cargo test --locked -p ide-core --test debug_real -- --ignored --test-threads=1 $skip
+      - name: Agentic debugging in a product build with a real lldb-dap (Windows)
+        # ide-core without `testing`: the verified lldb-dap 22 drives an
+        # agent session in an E-02 job object. macOS is refused (checked in
+        # the Rust job), so nothing real runs there.
+        if: ${{ !cancelled() && matrix.slice == 'tests-debug' && runner.os == 'Windows' }}
+        shell: bash
+        run: python tools/ci/agent_product.py --real
       - name: Diagnose lldb on a Rust (MSVC) program (Windows, after a failure)
         # Evidence for MV-3: what LLDB itself says about a Rust PDB program.
         if: ${{ failure() && runner.os == 'Windows' && matrix.slice == 'tests-debug' }}

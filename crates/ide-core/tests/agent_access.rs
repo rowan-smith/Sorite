@@ -160,21 +160,23 @@ const ALL: &[&str] = &[
     "tests.run",
 ];
 
-/// The AG-006 decision: a product build allows agents no operation class;
-/// a controlled test build allows only the classes of the packages that
-/// have landed (AG-007 to AG-009); `tests.run` waits for AG-013.
+/// The access decisions (AG-006, 2026-12-18; normal sessions, 2026-12-22):
+/// where agent debugging is unavailable (macOS product builds) agents get
+/// no operation class; where it is available (Linux, Windows, test builds)
+/// only the classes of the packages that have landed (AG-007 to AG-009);
+/// `tests.run` waits for AG-013.
 #[test]
-fn product_builds_allow_agents_no_operation_class() {
+fn agents_get_only_landed_classes_and_none_where_unavailable() {
     for class in OperationClass::ALL {
         assert!(!agent_class_allowed_in(class, false), "{}", class.id());
     }
-    let in_tests: Vec<&str> = OperationClass::ALL
+    let available: Vec<&str> = OperationClass::ALL
         .into_iter()
         .filter(|c| agent_class_allowed_in(*c, true))
         .map(|c| c.id())
         .collect();
     assert_eq!(
-        in_tests,
+        available,
         [
             "debug.observe",
             "debug.observe.user",
@@ -190,6 +192,13 @@ fn product_builds_allow_agents_no_operation_class() {
         assert!(
             ide_core::access::AGENT_TEST_BUILD,
             "tests run in a test build"
+        )
+    };
+    const {
+        assert!(
+            ide_core::access::AGENT_DEBUG_PLATFORM
+                == cfg!(any(target_os = "linux", target_os = "windows")),
+            "authorised on Linux and Windows only"
         )
     };
     for class in OperationClass::ALL {
@@ -236,8 +245,8 @@ fn the_charter_rule_decides_layer_by_layer() {
             .agent_call(&cx, op(OperationClass::DebugObserve), "stack"),
     );
     assert!(r.contains("does not own"), "{r}");
-    // Everything holds: allowed in this test build (AG-008), never in a
-    // product build (checked class by class above).
+    // Everything holds: allowed here (AG-008), never where agent
+    // debugging is unavailable (checked class by class above).
     f.ide
         .agent_call(
             &cx,

@@ -1,6 +1,6 @@
 # 0077: Controlled agentic debugging (proposed replacement for the AI debugger-control exclusion)
 
-- Status: **Accepted** by the owner on 2026-12-18 at the AG-006 checkpoint, with the security amendments below and the [Stage B conditions](#formal-acceptance-ag-006-2026-12-18). In force for test builds only: agent debugger access stays out of production builds until AG-011 validation and the owner's explicit acceptance at AG-012; until then the exclusion stands in every product build. Before: direction accepted in principle (2026-12-12), proposed (2026-12-11).
+- Status: **Accepted** by the owner on 2026-12-18 at the AG-006 checkpoint, with the security amendments below and the [Stage B conditions](#formal-acceptance-ag-006-2026-12-18). **In normal sessions on Linux and Windows since 2026-12-22** ([authorisation](#normal-session-authorisation-2026-12-22)); macOS product builds stay without it. Until then it was in force for test builds only: agent debugger access stays out of production builds until AG-011 validation and the owner's explicit acceptance at AG-012; until then the exclusion stands in every product build. Before: direction accepted in principle (2026-12-12), proposed (2026-12-11).
 - Date: 2026-12-11
 - Would amend: the debugger-control exclusions in [0026](./0026-ai-tools-and-agent.md) ("no … debugger control") and [0056](./0056-ai-platform-and-interoperability.md) (owner requirement of 2026-12-10), and the Phase 3A decision "AI control of the debugger: stays excluded" ([Phase 3A](../roadmap/phase-3a.md)). Builds on [0023](./0023-predictive-debugging.md), [0053](./0053-caller-identity-and-access-classes.md), [0063](./0063-run-configurations.md), [0066](./0066-debug-adapter-transports-and-child-sessions.md) and [0076](./0076-bounded-agent-sessions.md); specification: [Agentic operation, section 6](../architecture/platform/agentic-operation.md#6-agentic-debugging)
 
@@ -71,3 +71,26 @@ Evidence: [AG-006](../roadmap/agentic-operation-validation.md#ag-006).
 ## Proposed amendment: containment before normal sessions (2026-12-19)
 
 At AG-012 the owner chose to accept agentic debugging only after the process containment gaps are closed. [ADR 0102](./0102-agent-process-containment.md) proposes how; until it is accepted, implemented, tested adversarially and accepted again at AG-012, agent debugger access stays test-build only and Stage C does not start. On macOS, agentic debugging in normal sessions stays unavailable until its adapter policy and containment are accepted separately (owner, 2026-12-19).
+
+## Normal-session authorisation (2026-12-22) {#normal-session-authorisation-2026-12-22}
+
+The owner authorised agentic debugging in normal sessions on verified Linux and Windows configurations, and Stage C under its existing plan. The authorisation followed the AG-011 validation, the AG-012 containment acceptance ([ADR 0102](./0102-agent-process-containment.md)) and the E-07 acceptance. AG-012 is closed.
+
+**What changed in the code.** The compile-time test-build switch was replaced by a platform switch. `AGENT_DEBUG_PLATFORM` is true on Linux and Windows. `AGENT_DEBUG_AVAILABLE` is that platform switch, or a test build. No setting, file or environment variable changes either.
+
+**What still decides each operation, unchanged:**
+
+| Layer | Rule |
+|---|---|
+| Platform | Linux and Windows. macOS product builds refuse every agent session ("not available on this platform") |
+| Adapter, version, OS | Only rows of the verified table: lldb-dap 18.x on Linux, lldb-dap 22.x on Windows. Any other adapter, version, OS or unknown version is refused before anything starts |
+| Protocol request | Only `threads`, `stackTrace`, `scopes` and `variables` for lldb-dap. Other reads, such as disassembly and loaded sources, are refused, not emulated |
+| Operation class | Only the classes of landed packages (AG-007 to AG-009). `tests.run` waits for AG-013; later classes wait for their packages |
+| Never | Expression or function evaluation, conditional breakpoints from the agent, attach, sensitive memory reads, runtime modification, `runInTerminal`, unrestricted shell or `run_task` |
+| Session | Explicit charter approval, ownership, generation checks, takeover, cancellation, revocation, audit and cleanup, as accepted |
+| Resources | The D9 budgets and machine-aware aggregate limits, reported as kernel-enforced, monitored or unavailable. Containment is not a security sandbox |
+| AI off | No agent session, no agent tools, no supervisor, no thread, no timer |
+
+**Verification in a product build.** `crates/ide-agent-product` links ide-core without its `testing` feature, as the released application does. On every platform it checks the build facts, the class table, the adapter table, an unsupported adapter, unauthorised operations and AI off. On Linux and Windows CI it also runs a real agent session with the verified lldb-dap. The agent launches a CMake program, stops at its own breakpoint and reads a local through the product's own containment. Unverified reads are refused, and the agent ends its session. Evidence: [ledger](../roadmap/agentic-operation-validation.md#ag-012-normal-sessions).
+
+**Not changed.** The WebView frontend has no agent session views and sets no supervisor program, so agent launches there fail closed. Stage C packages (AG-013 to AG-019) keep their scheduled positions and security requirements. Docker orchestration waits for DS-016; database tooling and remote targets keep their own approval gates.
