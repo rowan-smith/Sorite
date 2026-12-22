@@ -206,7 +206,8 @@ jobs:
         run: python3 tools/ci/selection.py test --tier "$TIER" --packages "$PACKAGES"
       - name: Agentic debugging in a product build (ide-core without `testing`)
         # Run on its own: in the workspace run Cargo unifies features.
-        if: contains(format(' {0} ', env.PACKAGES), ' ide-agent-product ')
+        # Reports even when the suite above failed.
+        if: ${{ !cancelled() && contains(format(' {0} ', env.PACKAGES), ' ide-agent-product ') }}
         run: python3 tools/ci/agent_product.py
       - name: Install runtime libraries for a headless launch
         if: needs.plan.outputs.desktop_smoke == 'true'
@@ -301,7 +302,8 @@ jobs:
         run: cargo test --workspace --locked --no-fail-fast
       - name: Agentic debugging in a product build (Windows on, macOS refused)
         # Run on its own: in the workspace run Cargo unifies features.
-        if: needs.plan.outputs.other_os_tests == 'true'
+        # Reports even when the suite above failed.
+        if: ${{ !cancelled() && needs.plan.outputs.other_os_tests == 'true' }}
         run: python tools/ci/agent_product.py
       - name: Launch the desktop app and draw a first frame (NF-004)
         # The runner's own display, the automatic renderer (wgpu: Direct3D

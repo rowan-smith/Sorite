@@ -539,7 +539,15 @@ fn when_sorite_and_the_supervisor_both_die_recovery_removes_the_tree_through_the
         within(Duration::from_secs(5), || !alive(sup)),
         "the supervisor survived SIGKILL"
     );
-    let found = residual::recover(dir.path());
+    // The kernel may still report the killed supervisor while it exits;
+    // recovery then rightly leaves the tree for its next run (every AI-on
+    // and agent start). Run it again, as Sorite would, until it settles.
+    let mut found = residual::recover(dir.path());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !found.iter().all(|r| r.settled) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+        found = residual::recover(dir.path());
+    }
     let gone = within(Duration::from_secs(5), || pids.iter().all(|p| !alive(*p)));
     let emptied = within(Duration::from_secs(5), || empty(&workload));
     kill_all(&pids);
