@@ -161,6 +161,11 @@ fn project_language(project: &Project) -> &'static str {
 }
 
 impl LanguageProvider for JsProjects {
+    fn framework_modules(
+        &self,
+    ) -> Vec<std::sync::Arc<dyn ide_language_api::frameworks::FrameworkModule>> {
+        crate::frameworks::modules()
+    }
     fn relations(&self) -> Vec<std::sync::Arc<dyn ide_language_api::relations::RelationProvider>> {
         vec![std::sync::Arc::new(crate::relations::NpmReferences)]
     }

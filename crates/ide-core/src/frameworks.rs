@@ -1,4 +1,4 @@
-//! Framework facts (P4-020, proposed ADR 0109): the host of
+//! Framework facts (P4-020 and P4-021, proposed ADR 0109): the host of
 //! [`ide_languages::frameworks`] modules.
 //!
 //! On request, for one project: the modules of every language provider
@@ -312,6 +312,10 @@ struct Active {
     module: Arc<dyn FrameworkModule>,
     detected: DetectedFramework,
     needs_facts: bool,
+    /// The units (package folders) it was detected in: it reads only
+    /// their files, so a Vue module does not read an Angular package of
+    /// the same workspace.
+    units: Vec<PathBuf>,
 }
 
 /// The folders of the project's project files (its targets' packages),
@@ -323,9 +327,20 @@ fn units_of(project: &ide_languages::provider::ProjectDescriptor) -> Vec<PathBuf
         .targets
         .iter()
         .filter_map(|t| t.package.as_ref())
-        .filter_map(|p| project.root.join(p).parent().map(Path::to_path_buf))
+        .filter_map(|p| {
+            let path = project.root.join(p);
+            // A target names its project file (.NET) or its folder.
+            if path.is_dir() {
+                Some(path)
+            } else {
+                path.parent().map(Path::to_path_buf)
+            }
+        })
         .collect();
-    units.sort_by_key(|u| std::cmp::Reverse(u.components().count()));
+    units.sort_by(|a, b| {
+        (std::cmp::Reverse(a.components().count()), a)
+            .cmp(&(std::cmp::Reverse(b.components().count()), b))
+    });
     units.dedup();
     units
 }
@@ -341,33 +356,94 @@ fn detect(
     project: &ide_languages::provider::ProjectDescriptor,
     modules: &[Arc<dyn FrameworkModule>],
 ) -> Vec<Active> {
-    let mut files: Vec<(Option<PathBuf>, Option<String>, Vec<String>)> = Vec::new();
+    // Each target's project file (as named) or, for a target naming a
+    // folder, the build files any module reads there.
+    let wanted: Vec<&str> = {
+        let mut names: Vec<&str> = modules
+            .iter()
+            .flat_map(|m| m.spec().project_files.iter().copied())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    };
+    let mut packages: Vec<(PathBuf, Vec<String>)> = Vec::new();
     for target in &project.targets {
         let Some(package) = &target.package else {
             continue;
         };
         let path = project.root.join(package);
-        if files.iter().any(|(p, _, _)| p.as_ref() == Some(&path)) {
-            continue;
+        match packages.iter_mut().find(|(p, _)| *p == path) {
+            // Several targets of one package: keep their frameworks.
+            Some((_, frameworks)) => {
+                for f in &target.frameworks {
+                    if !frameworks.contains(f) {
+                        frameworks.push(f.clone());
+                    }
+                }
+            }
+            None => packages.push((path, target.frameworks.clone())),
         }
-        let text = crate::fsio::read_bounded(&path, MAX_PROJECT_FILE)
-            .ok()
-            .and_then(|(b, _)| String::from_utf8(b).ok());
-        files.push((Some(path), text, target.frameworks.clone()));
     }
-    if files.is_empty() {
-        files.push((None, None, Vec::new()));
+    if packages.is_empty() {
+        packages.push((project.root.clone(), Vec::new()));
+    }
+    // (package, files read there as (path, text), target frameworks)
+    type Files = Vec<(PathBuf, Option<String>)>;
+    let read = |path: &Path| {
+        crate::fsio::read_bounded(path, MAX_PROJECT_FILE)
+            .ok()
+            .and_then(|(b, _)| String::from_utf8(b).ok())
+    };
+    let mut files: Vec<(Files, Vec<String>, PathBuf)> = Vec::new();
+    for (path, frameworks) in packages {
+        let unit = if path.is_dir() {
+            path.clone()
+        } else {
+            path.parent().map(Path::to_path_buf).unwrap_or_default()
+        };
+        let found: Files = if path.is_dir() {
+            wanted
+                .iter()
+                .map(|n| path.join(n))
+                .filter(|p| p.is_file())
+                .map(|p| {
+                    let text = read(&p);
+                    (p, text)
+                })
+                .collect()
+        } else {
+            let text = read(&path);
+            vec![(path, text)]
+        };
+        files.push((found, frameworks, unit));
     }
     let mut out: Vec<Active> = Vec::new();
     for module in modules {
-        for (path, text, frameworks) in &files {
+        let own = module.spec().project_files;
+        for (found, frameworks, unit) in &files {
+            // The module's build file: the first of its names present, or
+            // the target's own project file when it names none.
+            let pick = found.iter().find(|(p, _)| {
+                let name = p
+                    .file_name()
+                    .map(|n| n.to_string_lossy())
+                    .unwrap_or_default();
+                if own.is_empty() {
+                    !wanted.iter().any(|w| w.eq_ignore_ascii_case(&name))
+                } else {
+                    own.iter().any(|w| w.eq_ignore_ascii_case(&name))
+                }
+            });
+            let path = pick.map(|(p, _)| p.clone());
+            let text = pick.and_then(|(_, t)| t.as_deref());
             let name = path
                 .as_ref()
                 .and_then(|p| p.file_name())
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
             let input = ProjectInput {
-                file: text.as_deref().map(|t| (name.as_str(), t)),
+                file: text.map(|t| (name.as_str(), t)),
                 target_frameworks: frameworks,
                 facts: &project.model,
             };
@@ -380,6 +456,18 @@ fn detect(
                 continue;
             };
             let spec = module.spec();
+            // Detected in another unit already: add this one, and take
+            // its version when the first unit stated none.
+            if let Some(existing) = out.iter_mut().find(|a| a.detected.module == spec.id) {
+                existing.units.push(unit.clone());
+                existing.needs_facts &= needs_facts;
+                if existing.detected.version.is_none() && version.is_some() {
+                    existing.detected.version = version;
+                    existing.detected.evidence = evidence;
+                    existing.detected.file = path.clone();
+                }
+                continue;
+            }
             out.push(Active {
                 module: Arc::clone(module),
                 detected: DetectedFramework {
@@ -391,8 +479,8 @@ fn detect(
                     file: path.clone(),
                 },
                 needs_facts,
+                units: vec![unit.clone()],
             });
-            break;
         }
     }
     out
@@ -445,13 +533,22 @@ fn scan(
             .unwrap_or(path)
             .to_string_lossy()
             .replace('\\', "/");
-        let readers: Vec<usize> = active
+        // Files any detected module reads give declarations for links
+        // (a class library's types); only the modules detected in the
+        // file's unit read its facts.
+        let wanted: Vec<usize> = active
             .iter()
             .enumerate()
             .filter(|(_, a)| a.module.spec().reads(&rel))
             .map(|(i, _)| i)
             .collect();
-        if readers.is_empty() {
+        let own_unit = unit_of(units, path).map(|u| &units[u]);
+        let readers: Vec<usize> = wanted
+            .iter()
+            .copied()
+            .filter(|i| own_unit.is_none_or(|u| active[*i].units.contains(u)))
+            .collect();
+        if wanted.is_empty() {
             continue;
         }
         let text = match open.get(path) {
@@ -578,6 +675,53 @@ fn scan(
                     name,
                     path,
                 ),
+                FactLink::Symbol { name } => {
+                    let all: Vec<&&Decl> = by_name
+                        .get(name.as_str())
+                        .map(|v| v.iter().collect())
+                        .unwrap_or_default();
+                    let preferred: Vec<&&Decl> = all
+                        .iter()
+                        .copied()
+                        .filter(|d| d.is_type || d.callable)
+                        .collect();
+                    resolve(
+                        if preferred.is_empty() { all } else { preferred },
+                        name,
+                        path,
+                    )
+                }
+                FactLink::File { path: rel } => {
+                    // Only inside the project: no parent steps, no roots.
+                    let inside = Path::new(rel).components().all(|c| {
+                        matches!(
+                            c,
+                            std::path::Component::Normal(_) | std::path::Component::CurDir
+                        )
+                    });
+                    // A module specifier (`import('./orders.component')`)
+                    // names that file, else a file the module reads with
+                    // an extension added, else a folder's index.
+                    let exts = active[*i].module.spec().extensions;
+                    let candidates = std::iter::once(root.join(rel))
+                        .chain(exts.iter().map(|e| root.join(format!("{rel}.{e}"))))
+                        .chain(exts.iter().map(|e| root.join(format!("{rel}/index.{e}"))));
+                    let found = candidates.into_iter().find(|c| c.is_file());
+                    if inside && let Some(target) = found {
+                        let name = target
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        LinkTarget::Resolved(Place {
+                            path: target,
+                            line: 0,
+                            character: 0,
+                            name,
+                        })
+                    } else {
+                        LinkTarget::Unresolved(format!("{rel} is not a file of the project"))
+                    }
+                }
                 FactLink::Member { owner, name } => {
                     let all: Vec<&&Decl> = by_name
                         .get(name.as_str())

@@ -19,6 +19,7 @@ const SPEC: FrameworkSpec = FrameworkSpec {
     kinds: &[FactKind::Component],
     extensions: &["razor", "cshtml"],
     file_names: &[],
+    project_files: &[],
     rules: &[],
 };
 

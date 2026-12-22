@@ -29,6 +29,7 @@ const SPEC: FrameworkSpec = FrameworkSpec {
     ],
     extensions: &["cs"],
     file_names: &["launchSettings.json"],
+    project_files: &[],
     rules: &["aspnetcore/duplicate-route"],
 };
 

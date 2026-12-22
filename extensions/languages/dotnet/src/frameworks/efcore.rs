@@ -28,6 +28,7 @@ const SPEC: FrameworkSpec = FrameworkSpec {
     ],
     extensions: &["cs"],
     file_names: &[],
+    project_files: &[],
     rules: &[],
 };
 

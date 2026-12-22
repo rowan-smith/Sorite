@@ -44,3 +44,15 @@ flowchart LR
 - **Inferring frameworks from file contents alone** (a `using Microsoft.AspNetCore` anywhere). Rejected: detection must come from project facts; contents decide only the facts.
 - **Running the framework's own tools** (for example `dotnet ef migrations list`, or the app's route table at run time). Rejected for this package: it builds and runs workspace code, which needs execution permission, and is observed runtime behaviour, not static facts. It may come later as a separately labelled, consented source.
 - **Waiting for the ADR 0108 host.** Rejected: the owner allowed framework work that needs only static facts to proceed, provided convention-based facts are labelled.
+
+## Addendum (P4-021, 2026-12-22)
+
+Java and JavaScript modules needed four additions, all within provider contract 3.20 (nothing outside the framework modules uses these types yet):
+
+- `FrameworkSpec::project_files`: the build files a module reads when a target's package is a folder (`pom.xml`, `build.gradle.kts`, `build.gradle`, `package.json`). .NET modules keep reading the target's own project file.
+- `FactKind::Injection`: an injection point (a constructor parameter, an injected field, an `inject(…)` call), linked to the injected type. Which implementation the container injects is not decided.
+- `FactLink::Symbol { name }`: a declaration of any kind by name, preferring types and callables (a React component constant, an Express handler function).
+- `FactLink::File { path }`: a file of the project, relative to its root (a `.vue` component, a template, a package entry point). The host refuses `..` components and absolute paths.
+
+The host now detects per package and records each module's units (package folders); a module reads only its units' files, so modules of one ecosystem do not read each other's packages. Every package of a workspace that detects a module adds a unit, and the first stated version is shown.
+

@@ -89,3 +89,8 @@ Requested by the owner on 2026-12-11; ADR 0065 accepted with conditions the same
 Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap/language-extensions-inspectors.md) (readiness audit, owner request 2026-12-16).
 
 - Equivalent inspectors in the Python, Rust and C/C++ modules: Rust iterator pipelines and trait resolution (MIR listings already delivered), Python generators, decorators, ORM (SQLAlchemy, Django) and async, C++ template instantiation. Same certainty labels as P4-020.
+
+## Amendment (2026-12-22): carried from P4-021
+
+The contract gained `FrameworkSpec::project_files` (build files read when a package is a folder: `Cargo.toml`, `pyproject.toml`, `CMakeLists.txt` here), `FactKind::Injection`, `FactLink::Symbol` and `FactLink::File` (module specifiers resolved by the host) in P4-021 (ADR 0109 addendum). Detection is per package; a module reads only the packages it was detected in. State only the versions each fixture is built with. Still carried for all languages: framework completion sources, run-configuration types, configuration-key relations, `framework.*`/`role.*` classification keys (P4-035), Angular and Vue template intelligence (needs an HTML or Vue document language and TypeScript server forwarding), and the 2026-12-16 inspector amendments.
+

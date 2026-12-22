@@ -174,7 +174,7 @@ impl FrameworksView {
                         "Version {} is not one Sorite has checked; facts may be incomplete",
                         f.version.as_deref().unwrap_or_default()
                     )),
-                    None => Some("The version is not known; facts may be incomplete".into()),
+                    None => Some("The project does not state a version".into()),
                 };
                 FrameworkLine {
                     title,

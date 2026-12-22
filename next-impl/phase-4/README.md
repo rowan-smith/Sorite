@@ -40,7 +40,6 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - **Checkpoint after 006 (006 done): stop for owner review.** Indexing foundation (001–006): storage choice, coordinator behaviour under load, correctness of invalidation and measured cost on the corpus. Evidence: /docs/docs/roadmap/phase-4-validation.md#p4-006-checkpoint.
 - **Checkpoint after 010 (010 done): stop for owner review.** Project model and lifecycle (007–010): evaluated-model security, cross-platform project discovery and updated compatibility matrices. Evidence: /docs/docs/roadmap/phase-4-validation.md#p4-010-checkpoint.
 - **Checkpoint after 015 (015 done): stop for owner review.** Navigation and refactoring (011–015): data-safety of workspace transactions, provider coverage and honest capability reporting. Evidence: /docs/docs/roadmap/phase-4-validation.md#p4-015-checkpoint.
-- 021: Framework intelligence: Java and JavaScript or TypeScript (`021-framework-intelligence-java-js.md`; depends: P4-020, P4-009)
 - 022: Framework and build intelligence: Python, Rust, C and C++ (`022-framework-intelligence-python-rust-cpp.md`; depends: P4-020, P4-008, P4-009)
   - **Checkpoint: stop for owner review.** Inspections, search and framework intelligence (016–022): compatibility matrices fully refreshed and capability claims audited against evidence.
 - 023: Advanced editor capabilities (`023-advanced-editor-capabilities.md`; depends: P4-001, P4-013; Phase 3 012)

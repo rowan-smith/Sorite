@@ -206,10 +206,20 @@
     },
     "framework-intelligence": {
       "status": "partial",
-      "summary": "React, Next.js, Angular, Vue, Nuxt, Svelte, Vite and Express recognised from dependencies; development-server addresses noted; no framework engines.",
+      "summary": "Node.js, Express 5, React 19, Angular 22 and Vue 3 detected per package; routes, components and injection listed by convention. No template intelligence.",
+      "detail": "Show Frameworks of the Current Project reads JavaScript, TypeScript and .vue files by each framework's conventions; every fact is labelled by convention. Angular and Vue template intelligence (completion, diagnostics, navigation in templates) is unsupported: Vue language server 3 needs client-side TypeScript request forwarding and Angular's needs an HTML language and a second server. React props navigation is the TypeScript server's go to definition, not a framework fact. Fixture is an npm workspace installed with npm 10.9 on Node.js 22 and type-checked with TypeScript 6.0 and vue-tsc 3. Next.js, Nuxt, Svelte and Vite are recognised only for run tasks.",
       "evidence": [
-        "test:extensions/languages/javascript/src/providers/tests.rs::a_pnpm_workspace_is_one_project_with_its_packages_and_references",
-        "test:extensions/languages/javascript/src/debug.rs::dev_server_addresses_are_read_from_their_banners"
+        "test:crates/ide-core/tests/frameworks_jvm_js.rs::the_javascript_workspace_lists_each_frameworks_facts",
+        "test:crates/ide-core/tests/frameworks_jvm_js.rs::the_javascript_fixture_installs_and_type_checks",
+        "test:extensions/languages/javascript/src/frameworks/tests.rs::detection_reads_dependency_majors",
+        "test:extensions/languages/javascript/src/frameworks/tests.rs::express_routes_follow_receivers_and_route_chains",
+        "test:extensions/languages/javascript/src/frameworks/tests.rs::angular_components_services_injection_and_routes",
+        "test:extensions/languages/javascript/src/frameworks/tests.rs::vue_components_and_routes_are_listed",
+        "test:extensions/languages/javascript/src/debug.rs::dev_server_addresses_are_read_from_their_banners",
+        "doc:docs/docs/guides/frameworks.md#javascript-and-typescript"
+      ],
+      "platforms": [
+        "Linux x86_64 (development VM)"
       ],
       "package": "P4-021"
     },

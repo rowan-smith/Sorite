@@ -1821,3 +1821,77 @@ All on the development VM. The WebView workbench was not touched.
 - Central package versions (`Directory.Packages.props`) are not read; detection of a solution is the union of its project files; no project-reference graph for choosing among same-named declarations.
 - Not in this contract version, carried: framework completion sources, run-configuration types, configuration-key relations to `appsettings.json`, and `framework.*`/`role.*` classification keys for appearance packs (ADR 0065 amendment; publishing them needs facts without a background scan, so they wait for a lazy classification path, P4-035).
 - Windows and macOS: CI runners at the checkpoint after P4-022.
+
+## P4-021: Framework intelligence for Java and JavaScript or TypeScript {#p4-021}
+
+The Frameworks window now covers Spring Boot and Jakarta Persistence for Java, and Node.js packages, Express, React, Angular and Vue for JavaScript and TypeScript, on the ADR 0109 contract with four additions. Request mappings lead to handlers, injection points to the injected type, routes to components, and lazy routes to the files they load. Every fact is labelled *by convention*.
+
+### Changed files {#p4-021-files}
+
+- Contract: `crates/ide-language-api/src/frameworks.rs` (`FrameworkSpec::project_files`, `FactKind::Injection`, `FactLink::Symbol`, `FactLink::File`, helpers `relative_import` and `major_of`; still provider contract 3.20).
+- Core: `crates/ide-core/src/frameworks.rs` (detection per package, folder packages read through `project_files`, per-module units so a module reads only the packages it was detected in, `Symbol` and `File` resolution with module-specifier lookup and refusal of `..` and absolute paths).
+- Java: `extensions/languages/java/src/frameworks/` (new: `mod.rs`, `syntax.rs`, `spring.rs`, `jpa.rs`, `tests.rs`), `providers.rs`, `lib.rs`.
+- JavaScript: `extensions/languages/javascript/src/frameworks/` (new: `mod.rs`, `syntax.rs`, `node.rs`, `express.rs`, `react.rs`, `angular.rs`, `vue.rs`, `tests.rs`), `providers.rs`, `lib.rs`.
+- .NET modules: `project_files: &[]`. Workbench: the warning for an unstated version.
+- Tests: `crates/ide-core/tests/frameworks_jvm_js.rs` (new; Spring fixture and npm workspace fixture), `tools/ci/test-tiers.toml`.
+- Docs: `guides/frameworks.md` (Java, JavaScript and TypeScript sections, limits), ADR 0109 addendum, `architecture/languages.md#framework-modules`, Java and JavaScript matrix cells, `limitations.md`.
+
+### Decisions {#p4-021-decisions}
+
+- **Same contract, four additions** (ADR 0109 addendum): Java and JavaScript packages are folders (a Maven module, an npm workspace package), so modules name the build files they read; injection points are their own kind; links can name any declaration (a React component constant) or a file (a `.vue` component, an Angular template, a lazily loaded module).
+- **Per-package detection.** A workspace's packages each detect their frameworks; a module keeps every package it was found in as a unit and reads only those packages' files. Without it, the Vue module read the Angular package's `{ path, component }` routes and listed them twice.
+- **Links name declarations, not script files.** TypeScript ESM imports name `./orders.js` for `orders.ts`, so script imports link by symbol; files are linked for non-script imports and lazy module specifiers, which the host resolves by adding the module's extensions or an `index` file.
+- **Template intelligence evaluated, not integrated.** Vue's language server 3 (`@vue/language-server` 3.4.4) runs as a TypeScript plugin and needs the editor to forward `tsserver/request` notifications to a separate TypeScript server; Angular's (`@angular/language-server` 22.3.4) serves templates through an HTML document language and needs the TypeScript server beside it. Sorite has no HTML or Vue document language and no TypeScript server forwarding, so the gap is documented (matrix: template intelligence unsupported). Templates are read only for their file links.
+- **Spring tooling not integrated.** The Spring Tools language server (Eclipse Public License) is a separate Java process that talks to the Java language server through a JDT LS extension, so adopting it is a new server and extension mechanism; the conventions Sorite reads cover mappings, beans, injection and properties without it. Which bean the container injects (qualifiers, `@Primary`, profiles, conditions) is not decided.
+- **Versions checked = versions built.** Each module states only the versions its fixture was built with: Spring Boot 3 (3.5.16) and 4 (4.2.1), Jakarta Persistence 3, Express 5, React 19, Angular 22, Vue 3, Node.js 22. Earlier majors show the outside-the-checked-range warning rather than an unverified claim.
+
+### Requirement trace {#p4-021-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Spring: beans and injection, request mappings, configuration properties | `spring_mappings_lead_to_handlers_and_injection_to_types`; java `frameworks::tests` (`request_mappings_join_the_class_prefix_and_link_the_handler`, `beans_injection_points_and_properties_are_listed`, `duplicate_mappings_are_findings`) |
+| JPA: entity mappings, read-only | `jpa_entities_relationships_and_repositories_are_listed`; `entities_relationships_and_repositories_are_listed` |
+| React: component relationships, props navigation | Components and routes linked to components (`the_javascript_workspace_lists_each_frameworks_facts`, `react_components_and_routes_are_listed`); props navigation stays the TypeScript server's go to definition (documented, matrix partial) |
+| Angular and Vue template intelligence where redistributable | Evaluated (decision above); unsupported and documented in the guide, matrix and limitations |
+| Node: scripts, entry points, one server framework's routing | `package_scripts_and_entry_points_are_launch_profiles`, `express_routes_follow_receivers_and_route_chains`, workspace test (Express 5 routes to handlers) |
+| Prefer existing framework services | Evaluated for Vue, Angular and Spring (decisions above) |
+| One real fixture per framework with stated versions | `the_spring_fixture_builds_for_spring_boot_3_and_4` (Maven 3.9.11, JDK 21: Boot 3.5.16 and 4.2.1 compile), `the_javascript_fixture_installs_and_type_checks` (npm 10.9.9, Node.js 22.23.5: install, `tsc` build of the Express server, `tsc --noEmit` of React 19 and Angular 22, `vue-tsc` 3 of Vue 3; TypeScript 6.0) |
+| Matrix rows with status and evidence | Java and JavaScript *Framework intelligence* cells (partial), `language_matrix.py --check` |
+| Lazy, bounded, no execution, no network | Unchanged host bounds (ADR 0109); modules read text only; the real-build tests are ignored tests run by hand |
+
+### Measurement {#p4-021-measurement}
+
+`SORITE_FRAMEWORK_CORPUS=<corpus> cargo test -p ide-core --features testing --release --test frameworks measure -- --ignored --nocapture`, development VM (4 cores, Linux x86_64), 2026-12-22, two warm runs each.
+
+| Corpus | Frameworks | Facts | Links resolved | Findings | Files read | Time |
+|---|---|---|---|---|---|---|
+| Spring PetClinic (`spring-projects/spring-petclinic` at 3be767b) | Spring Boot 4, JPA 3 | 49 | 46 of 48 | 0 | 50 | 49 to 50 ms |
+| Angular RealWorld (`gothinkster/angular-realworld-example-app` at a7a19c5) | Node.js packages 20, Angular 21 | 104 | 68 of 104 | 0 | 48 | 63 to 71 ms |
+
+PetClinic: every mapping (17), entity (6) and repository links to its declaration; the 2 unresolved are `@Bean` types from libraries (`LocaleResolver`, `MySQLContainer`). RealWorld: the 36 unresolved are all Angular library types injected (`Router`, `DestroyRef`, `HttpClient`, `ActivatedRoute` and 3 others); before the module-specifier fix the 12 lazy routes were unresolved too. Child routes of a lazily loaded route file are listed without the parent's prefix (`/:username`, not `/profile/:username`). Angular 21 shows the outside-the-checked-range warning. Advisory; no CI gate.
+
+### Unified UI {#p4-021-unified-ui}
+
+Place: contributions through the language module. No new control: the generic Frameworks window gains the Injection points section and the **Go to injected type** and **Go to component** links from the fact kinds and links the modules report. Native only.
+
+### Validation {#p4-021-validation}
+
+| Check | Command | Result |
+|---|---|---|
+| Core | `cargo test -p ide-core --features testing --no-fail-fast` | 1,083 passed, 142 ignored |
+| New tests | `--test frameworks_jvm_js`; `-p ide-lang-java --lib frameworks`; `-p ide-lang-javascript --lib frameworks` | 4 passed, 2 ignored; 6 passed; 6 passed |
+| Real builds | `cargo test -p ide-core --features testing --test frameworks_jvm_js -- --include-ignored` (Maven 3.9.11, JDK 21.0.13, Node.js 22.23.5, npm 10.9.9) | 6 passed |
+| Languages and workbench | `cargo test -p ide-workbench -p ide-languages -p ide-language-api -p ide-lang-rust -p ide-lang-dotnet -p ide-lang-python -p ide-lang-javascript -p ide-lang-java -p ide-lang-cpp` | 994 passed, 8 ignored |
+| Desktop | `cargo test -p sorite-desktop --bin sorite` | 265 passed, 8 ignored |
+| Lints and docs | `cargo clippy -p ide-language-api -p ide-lang-dotnet -p ide-lang-java -p ide-lang-javascript -p ide-core -p ide-workbench -p sorite-desktop --features ide-core/testing --tests -- -D warnings`, `cargo fmt --all --check`, `tools/docs/language_matrix.py --check`, `npm run build` in `docs/` | clean; built |
+
+All on the development VM. The WebView workbench was not touched. Windows and macOS: CI runners at the checkpoint after P4-022.
+
+### Limits and carried items {#p4-021-limits}
+
+- Every fact is by convention. Spring's injection resolution (qualifiers, `@Primary`, profiles, conditional beans) is not evaluated; an interface injection links to the interface.
+- Angular and Vue template intelligence is unsupported (needs an HTML or Vue document language and TypeScript server forwarding); React props navigation is the TypeScript server's.
+- Routes of a lazily loaded route file are not prefixed with the parent route; Express routers mounted from another file are listed as mounts, not joined. Class components in React are not listed.
+- A framework found in several packages of a workspace shows the first stated version.
+- Carried for all languages (from P4-020): framework completion sources, run-configuration types, configuration-key relations, `framework.*`/`role.*` classification keys (P4-035). Carried from the 2026-12-16 amendment: Java streams, promise and async chains, serialization contracts and OpenAPI links for endpoints.
+

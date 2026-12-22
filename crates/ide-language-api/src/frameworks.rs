@@ -34,6 +34,9 @@ pub enum FactKind {
     /// A dependency-injection registration: a service and its
     /// implementation.
     Service,
+    /// A place a service is injected (a constructor parameter, an
+    /// injected field, an `inject()` call) and the type it asks for.
+    Injection,
     /// A configuration section bound to a typed options class.
     ConfigBinding,
     /// A launch profile of the project.
@@ -49,9 +52,10 @@ pub enum FactKind {
 }
 
 impl FactKind {
-    pub const ALL: [FactKind; 8] = [
+    pub const ALL: [FactKind; 9] = [
         Self::Endpoint,
         Self::Service,
+        Self::Injection,
         Self::ConfigBinding,
         Self::LaunchProfile,
         Self::Entity,
@@ -65,6 +69,7 @@ impl FactKind {
         match self {
             Self::Endpoint => "Endpoints",
             Self::Service => "Services",
+            Self::Injection => "Injection points",
             Self::ConfigBinding => "Configuration",
             Self::LaunchProfile => "Launch profiles",
             Self::Entity => "Entities",
@@ -80,9 +85,10 @@ impl FactKind {
             Self::Endpoint => "handler",
             Self::Component => "component",
             Self::Service => "implementation",
+            Self::Injection => "injected type",
             Self::ConfigBinding => "options type",
             Self::Entity => "entity class",
-            Self::DataContext => "context",
+            Self::DataContext => "entity",
             Self::Migration => "migration",
             Self::LaunchProfile => "profile",
         }
@@ -125,6 +131,15 @@ pub enum FactLink {
     Type { name: String },
     /// A method or function, by name, optionally of a type.
     Member { owner: Option<String>, name: String },
+    /// Any declaration with this name (a function component, a constant
+    /// holding one); types and functions are preferred.
+    Symbol { name: String },
+    /// Another file of the project, by its path relative to the project
+    /// root with `/` separators (an imported single-file component). When
+    /// no file has that path, it is read as a module specifier
+    /// (`./orders.component`): the path with one of the module's
+    /// extensions added, or an `index` file in that folder.
+    File { path: String },
 }
 
 /// One fact, found in one file.
@@ -170,6 +185,10 @@ pub struct FrameworkSpec {
     pub extensions: &'static [&'static str],
     /// Exact file names it reads (`launchSettings.json`).
     pub file_names: &'static [&'static str],
+    /// Build files detection reads when a project target names a folder
+    /// rather than a file (`pom.xml`, `package.json`), first found wins.
+    /// Empty when targets name the project file itself (.NET).
+    pub project_files: &'static [&'static str],
     /// Rules [`FrameworkModule::inspect`] can report.
     pub rules: &'static [&'static str],
 }
@@ -274,6 +293,39 @@ pub fn package_version(project: &ProjectInput<'_>, id: &str) -> Option<Option<St
     None
 }
 
+/// `import` (`./views/Orders.vue`, `../a`) resolved against the folder of
+/// the file at `from` (both relative to the project root, `/`
+/// separators). `None` for package imports (no leading `.`) and for paths
+/// that leave the project.
+pub fn relative_import(from: &str, import: &str) -> Option<String> {
+    if !(import.starts_with("./") || import.starts_with("../")) {
+        return None;
+    }
+    let mut parts: Vec<&str> = from.split('/').collect();
+    parts.pop();
+    for part in import.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            p => parts.push(p),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// The major version of a semver range as written in a manifest
+/// (`^19.1.0`, `~5.0`, `>=4 <6`, `21.x`): the first number.
+pub fn major_of(range: &str) -> Option<String> {
+    let start = range.find(|c: char| c.is_ascii_digit())?;
+    let digits: String = range[start..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    (!digits.is_empty()).then_some(digits)
+}
+
 /// The value of `name="…"` in an XML start tag's text.
 pub fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     let mut rest = tag;
@@ -304,6 +356,23 @@ pub fn clip(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imports_resolve_inside_the_project_only() {
+        assert_eq!(
+            relative_import("src/router/index.ts", "../views/Orders.vue").as_deref(),
+            Some("src/views/Orders.vue")
+        );
+        assert_eq!(
+            relative_import("src/main.ts", "./App.vue").as_deref(),
+            Some("src/App.vue")
+        );
+        assert_eq!(relative_import("main.ts", "../outside.ts"), None);
+        assert_eq!(relative_import("src/main.ts", "vue"), None);
+        assert_eq!(major_of("^19.1.0").as_deref(), Some("19"));
+        assert_eq!(major_of(">=4 <6").as_deref(), Some("4"));
+        assert_eq!(major_of("latest"), None);
+    }
     use crate::project_model::Variant;
 
     #[test]
@@ -361,6 +430,7 @@ mod tests {
             kinds: &[FactKind::Endpoint],
             extensions: &["cs"],
             file_names: &["launchSettings.json"],
+            project_files: &[],
             rules: &[],
         };
         assert!(spec.reads("src/Properties/launchSettings.json"));
