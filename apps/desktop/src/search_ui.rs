@@ -11,6 +11,7 @@ use ide_workbench::model::icons::Icon;
 use ide_workbench::model::search::{
     Open, Row, ScopeChoice, Search, SearchView, Status, Toggle, split_preview,
 };
+use ide_workbench::model::structural::{SaveKind, Structural, describe};
 
 use crate::components::{self, TreeKey};
 use crate::icons;
@@ -36,6 +37,16 @@ pub enum SearchAction {
     /// Save include and exclude under the typed name.
     SaveSet,
     DeleteSet(String),
+    /// Switch between text and structural search (P4-019).
+    Mode(bool),
+    StructuralRun,
+    StructuralCancel,
+    /// Review the structural replace.
+    StructuralReplace,
+    /// Run a saved query (by index).
+    UseQuery(usize),
+    SaveQuery(SaveKind),
+    DeleteQuery(String),
 }
 
 fn row_id(row: Row, view: &SearchView, hits: &[SearchHit]) -> egui::Id {
@@ -54,6 +65,31 @@ pub fn show(
     let t = style::tokens(ui.ctx());
     let c = style::colors(ui.ctx());
     let mut action = None;
+
+    // Text or structural search.
+    ui.horizontal(|ui| {
+        for (on, text, hint) in [
+            (false, "Text", "Search text in files"),
+            (
+                true,
+                "Structural",
+                "Search code by its shape, with $placeholders",
+            ),
+        ] {
+            let r = ui
+                .selectable_label(model.structural.on == on, text)
+                .on_hover_text(hint);
+            r.widget_info(|| {
+                WidgetInfo::selected(Role::Tab, true, model.structural.on == on, text)
+            });
+            if r.clicked() && model.structural.on != on {
+                action = Some(SearchAction::Mode(on));
+            }
+        }
+    });
+    if model.structural.on {
+        return show_structural(ui, model, ide).or(action);
+    }
 
     // The field and its options.
     let field = ui
@@ -545,5 +581,218 @@ pub fn show(
             }
         }
     }
+    action
+}
+
+/// The Structural mode (P4-019).
+fn show_structural(ui: &mut egui::Ui, model: &mut Search, ide: &Ide) -> Option<SearchAction> {
+    let t = style::tokens(ui.ctx());
+    let c = style::colors(ui.ctx());
+    let mut action = None;
+    let s = &mut model.structural;
+    ui.horizontal(|ui| {
+        components::icon_toggle(
+            ui,
+            if s.show_replace {
+                Icon::Down
+            } else {
+                Icon::Chevron
+            },
+            "Replace",
+            &mut s.show_replace,
+        );
+        egui::ComboBox::from_id_salt("structural-language")
+            .selected_text(s.language.clone())
+            .show_ui(ui, |ui| {
+                for name in Structural::languages() {
+                    ui.selectable_value(&mut s.language, name.to_owned(), name);
+                }
+            })
+            .response
+            .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "Pattern language"));
+    });
+    let field = ui.add(
+        egui::TextEdit::singleline(&mut s.pattern)
+            .hint_text("Pattern, e.g. $e.unwrap()")
+            .font(egui::TextStyle::Monospace)
+            .desired_width(f32::INFINITY),
+    );
+    field.widget_info(|| WidgetInfo::labeled(Role::SearchInput, true, "Structural pattern"));
+    if std::mem::take(&mut model.focus) {
+        field.request_focus();
+    }
+    if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+        action = Some(SearchAction::StructuralRun);
+    }
+    if s.show_replace {
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut s.replacement)
+                .hint_text("Replacement, e.g. $e.expect(\"why\")")
+                .font(egui::TextStyle::Monospace)
+                .desired_width(f32::INFINITY),
+        );
+        r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Structural replacement"));
+    }
+    ui.horizontal(|ui| {
+        if !s.use_server {
+            egui::ComboBox::from_id_salt("structural-scope")
+                .selected_text(model.fields.scope.label())
+                .show_ui(ui, |ui| {
+                    for choice in ScopeChoice::ALL {
+                        ui.selectable_value(&mut model.fields.scope, choice, choice.label());
+                    }
+                })
+                .response
+                .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "Search scope"));
+        }
+        let r = ui
+            .add_enabled(
+                s.server_offered,
+                egui::Checkbox::new(&mut s.use_server, "Use language server"),
+            )
+            .on_hover_text("Match by meaning with the active file's language server")
+            .on_disabled_hover_text(
+                "The active file's language server does not offer structural search",
+            );
+        r.widget_info(|| {
+            WidgetInfo::selected(
+                Role::CheckBox,
+                s.server_offered,
+                s.use_server,
+                "Use language server",
+            )
+        });
+        if !s.server_offered {
+            s.use_server = false;
+        }
+        if ui.button("Search").clicked() {
+            action = Some(SearchAction::StructuralRun);
+        }
+        if s.show_replace
+            && ui
+                .add_enabled(
+                    Structural::can_replace(ide),
+                    egui::Button::new("Replace All…"),
+                )
+                .on_hover_text("Review replacing every match")
+                .clicked()
+        {
+            action = Some(SearchAction::StructuralReplace);
+        }
+    });
+    // Saved queries.
+    ui.horizontal(|ui| {
+        if let Some(saved) = &s.saved {
+            ui.menu_button("Saved Queries", |ui| {
+                if saved.is_empty() {
+                    ui.weak("No saved queries");
+                }
+                for (i, q) in saved.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        if ui.button(&q.name).on_hover_text(describe(q)).clicked() {
+                            action = Some(SearchAction::UseQuery(i));
+                            ui.close();
+                        }
+                        if ui.small_button("Delete").clicked() {
+                            action = Some(SearchAction::DeleteQuery(q.name.clone()));
+                            ui.close();
+                        }
+                    });
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    let r = ui.add(
+                        egui::TextEdit::singleline(&mut s.symbol_query)
+                            .hint_text("Symbol name")
+                            .desired_width(t.sizes.field_narrow),
+                    );
+                    r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Symbol name"));
+                    let r = ui.add(
+                        egui::TextEdit::singleline(&mut s.symbol_kinds)
+                            .hint_text("Kinds, e.g. interface, class")
+                            .desired_width(t.sizes.field_narrow),
+                    );
+                    r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Symbol kinds"));
+                });
+                for (text, kind) in [
+                    ("Save the Pattern", SaveKind::Pattern),
+                    (
+                        "Save Implementations of the Symbol at the Caret",
+                        SaveKind::Implementations,
+                    ),
+                    ("Save Callers of the Symbol at the Caret", SaveKind::Callers),
+                    ("Save the Symbol Query", SaveKind::Symbols),
+                ] {
+                    if ui
+                        .add_enabled(!s.query_name.trim().is_empty(), egui::Button::new(text))
+                        .clicked()
+                    {
+                        action = Some(SearchAction::SaveQuery(kind));
+                        ui.close();
+                    }
+                }
+            });
+        }
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut s.query_name)
+                .hint_text("Query name")
+                .desired_width(t.sizes.field_narrow),
+        );
+        r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Query name"));
+    });
+    // Status and results.
+    let status = s.status(ide);
+    let running = !s.showing_symbols
+        && ide
+            .structural_results()
+            .is_some_and(|r| r.state == ide_core::structural_search::StructuralState::Running);
+    if !status.is_empty() {
+        ui.horizontal(|ui| {
+            if running {
+                ui.spinner();
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(100));
+            }
+            let failed = !s.showing_symbols
+                && ide.structural_results().is_some_and(|r| {
+                    matches!(
+                        r.state,
+                        ide_core::structural_search::StructuralState::Failed(_)
+                    )
+                });
+            let r = ui.label(egui::RichText::new(&status).color(if failed {
+                c.error
+            } else {
+                c.muted
+            }));
+            r.widget_info(|| WidgetInfo::labeled(Role::Status, true, &status));
+            if running && ui.small_button("Stop").clicked() {
+                action = Some(SearchAction::StructuralCancel);
+            }
+        });
+    }
+    let root = ide.workspace().map(|w| w.root().to_path_buf());
+    let rows = s.rows(ide, |p| {
+        root.as_ref()
+            .and_then(|r| p.strip_prefix(r).ok())
+            .unwrap_or(p)
+            .to_string_lossy()
+            .into_owned()
+    });
+    egui::ScrollArea::vertical()
+        .id_salt("structural-results")
+        .show_rows(ui, t.sizes.row, rows.len(), |ui, range| {
+            for row in &rows[range] {
+                let text = match &row.replacement {
+                    Some(new) => format!("{}  {}  ->  {}", row.place, row.text, new),
+                    None => format!("{}  {}", row.place, row.text),
+                };
+                let r = ui.add(egui::Button::selectable(false, &text).truncate());
+                r.widget_info(|| WidgetInfo::labeled(Role::ListItem, true, &text));
+                if r.clicked() {
+                    action = Some(SearchAction::Open(row.open.clone()));
+                }
+            }
+        });
     action
 }

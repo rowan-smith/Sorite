@@ -68,6 +68,7 @@ pub mod settings;
 pub mod shell;
 pub mod snippets;
 pub mod status;
+pub mod structural;
 pub mod structure;
 pub mod tabs;
 pub mod tasks;

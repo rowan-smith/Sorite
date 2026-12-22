@@ -103,6 +103,9 @@ pub struct SymbolSearch {
     /// Per-server failures (`server: message`).
     pub errors: Vec<String>,
     pub scope: SymbolScope,
+    /// Only symbols of these kind labels (empty: every kind), for saved
+    /// queries such as "all interfaces named like Repository" (P4-019).
+    pub kinds: Vec<String>,
     /// The symbol index is still looking.
     pub index_pending: bool,
     /// The symbol index answered (its results may be none).
@@ -219,6 +222,20 @@ impl Ide {
     /// [`IdeEvent::Changed`].
     pub fn request_workspace_symbols(&mut self, query: &str) -> Result<u64, String> {
         self.request_symbols(query, SymbolScope::All)
+    }
+
+    /// [`Ide::request_symbols`] keeping only symbols of these kind labels
+    /// (`interface`, `class`, `function`, ...).
+    pub fn request_symbols_of_kinds(
+        &mut self,
+        query: &str,
+        kinds: &[String],
+    ) -> Result<u64, String> {
+        let generation = self.request_symbols(query, SymbolScope::All)?;
+        if let Some(search) = self.symbols.search.as_mut() {
+            search.kinds = kinds.to_vec();
+        }
+        Ok(generation)
     }
 
     /// As [`Ide::request_workspace_symbols`], for `scope`. The symbol index
@@ -385,22 +402,29 @@ impl Ide {
         match answer {
             Ok(hits) => {
                 search.truncated |= hits.truncated;
-                let found = hits.items.into_iter().map(|hit| {
-                    let d = hit.declaration;
-                    SymbolItem {
-                        name: d.name,
-                        kind: d.kind.label(),
-                        container: d.container,
-                        path: hit.path,
-                        position: Some(Utf16Position {
-                            line: d.line,
-                            character: d.character,
-                        }),
-                        external: false,
-                        server: hit.source,
-                        confidence: hit.confidence,
-                    }
-                });
+                let kinds = search.kinds.clone();
+                let found = hits
+                    .items
+                    .into_iter()
+                    .filter(|hit| {
+                        kinds.is_empty() || kinds.iter().any(|k| k == hit.declaration.kind.label())
+                    })
+                    .map(|hit| {
+                        let d = hit.declaration;
+                        SymbolItem {
+                            name: d.name,
+                            kind: d.kind.label(),
+                            container: d.container,
+                            path: hit.path,
+                            position: Some(Utf16Position {
+                                line: d.line,
+                                character: d.character,
+                            }),
+                            external: false,
+                            server: hit.source,
+                            confidence: hit.confidence,
+                        }
+                    });
                 merge_items(search, found);
             }
             Err(message) => search.errors.push(format!("symbol index: {message}")),
@@ -566,6 +590,9 @@ impl Ide {
                     };
                     let kind = kind_label(symbol.kind);
                     if search.scope == SymbolScope::Types && !is_type_kind(kind) {
+                        continue;
+                    }
+                    if !search.kinds.is_empty() && !search.kinds.iter().any(|k| k == kind) {
                         continue;
                     }
                     found.push(SymbolItem {

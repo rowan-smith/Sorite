@@ -674,9 +674,13 @@ impl SearchJob {
         self.output(files, results)
     }
 
-    fn output(&self, files: Vec<PathBuf>, results: SearchResults) -> SearchOutput {
+    fn output(&self, mut files: Vec<PathBuf>, results: SearchResults) -> SearchOutput {
         match self.regex {
-            None => SearchOutput::Files(files, results.truncated, false),
+            None => {
+                // Files named by the plan are listed as named.
+                files.extend(self.plan.files.iter().cloned());
+                SearchOutput::Files(files, results.truncated, false)
+            }
             Some(_) => SearchOutput::Text(results),
         }
     }
@@ -1640,6 +1644,31 @@ impl Ide {
             None,
             None,
             Default::default(),
+        ))
+    }
+
+    /// A listing of the files of `target` (the plans and ignore rules of
+    /// Find in Files) to run on a worker (structural search, P4-019).
+    pub(crate) fn plan_listing_job(
+        &mut self,
+        target: &crate::search_targets::SearchTarget,
+        limits: SearchLimits,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<SearchJob, String> {
+        let mut query = SearchScope::default();
+        let plan = self.search_plan(target, &mut query)?;
+        let scope = ScopeFilter::compile(&query)?;
+        Ok(self.search_job(
+            None,
+            &query,
+            scope,
+            HashMap::new(),
+            None,
+            limits,
+            cancel,
+            None,
+            None,
+            plan,
         ))
     }
 

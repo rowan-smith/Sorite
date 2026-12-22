@@ -107,7 +107,14 @@ pub enum SemanticOp {
     /// `workspace/willRenameFiles`: the edits a file or folder move needs
     /// (P4-014). Not about one document; the document is ignored.
     WillRenameFiles,
+    /// `experimental/ssr`: structural search and replace by meaning, a
+    /// protocol extension (rust-analyzer's) offered by servers that set
+    /// `experimental.ssr` (P4-019).
+    StructuralReplace,
 }
+
+/// The experimental capability that offers [`SemanticOp::StructuralReplace`].
+pub const SSR_KEY: &str = "ssr";
 
 /// `typeHierarchyProvider` is not a field of `ServerCapabilities` in the
 /// LSP types used here; the manager records it under this experimental key.
@@ -145,6 +152,7 @@ impl SemanticOp {
             SemanticOp::CodeLens => "textDocument/codeLens",
             SemanticOp::CodeLensResolve => "codeLens/resolve",
             SemanticOp::WillRenameFiles => "workspace/willRenameFiles",
+            SemanticOp::StructuralReplace => "experimental/ssr",
         }
     }
 
@@ -178,6 +186,7 @@ impl SemanticOp {
             }
             SemanticOp::CodeLens | SemanticOp::CodeLensResolve => "code lenses",
             SemanticOp::WillRenameFiles => "reference updates for moved files",
+            SemanticOp::StructuralReplace => "structural search and replace",
         }
     }
 
@@ -254,6 +263,10 @@ impl SemanticOp {
                     .as_ref()
                     .is_some_and(|e| e.get(TYPE_HIERARCHY_KEY) == Some(&Value::Bool(true)))
             }
+            SemanticOp::StructuralReplace => caps
+                .experimental
+                .as_ref()
+                .is_some_and(|e| e.get(SSR_KEY) == Some(&Value::Bool(true))),
             SemanticOp::WillRenameFiles => caps
                 .workspace
                 .as_ref()
@@ -439,6 +452,12 @@ pub enum SemanticRequest {
     WillRenameFiles {
         files: Vec<(Uri, Uri)>,
     },
+    /// A structural search-and-replace rule (`pattern ==>> template`),
+    /// resolved from `position` in the document.
+    StructuralReplace {
+        query: String,
+        position: Position,
+    },
 }
 
 impl SemanticRequest {
@@ -473,6 +492,7 @@ impl SemanticRequest {
             SemanticRequest::CodeLens => SemanticOp::CodeLens,
             SemanticRequest::CodeLensResolve(_) => SemanticOp::CodeLensResolve,
             SemanticRequest::WillRenameFiles { .. } => SemanticOp::WillRenameFiles,
+            SemanticRequest::StructuralReplace { .. } => SemanticOp::StructuralReplace,
         }
     }
 
@@ -573,6 +593,13 @@ impl SemanticRequest {
                 work_done_progress_params: Default::default(),
             }),
             SemanticRequest::PrepareRename { position } => serde_json::to_value(at(position)),
+            SemanticRequest::StructuralReplace { query, position } => Ok(serde_json::json!({
+                "query": query,
+                "parseOnly": false,
+                "textDocument": document(),
+                "position": position,
+                "selections": [],
+            })),
             SemanticRequest::Rename { position, new_name } => serde_json::to_value(RenameParams {
                 text_document_position: at(position),
                 new_name: new_name.clone(),
@@ -1017,7 +1044,7 @@ pub fn decode(op: SemanticOp, value: Value) -> Result<SemanticResponse, String> 
             SemanticResponse::TextEdits(edits)
         }
         SemanticOp::PrepareRename => SemanticResponse::PrepareRename(parse(op, value)?),
-        SemanticOp::Rename | SemanticOp::WillRenameFiles => {
+        SemanticOp::Rename | SemanticOp::WillRenameFiles | SemanticOp::StructuralReplace => {
             SemanticResponse::WorkspaceEdit(parse(op, value)?)
         }
         SemanticOp::CodeActions => {

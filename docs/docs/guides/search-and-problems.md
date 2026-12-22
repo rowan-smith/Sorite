@@ -72,6 +72,42 @@ Type the replacement and choose **Replace All…**, or **Replace in This File…
 
 Replacing a phrase in 1,000 files of a 4,700-file workspace took about 0.4 s to apply and 9 ms to undo on the development VM (release build; see the [phase 4 ledger](../roadmap/phase-4-validation.md#p4-018)).
 
+### Structural search
+
+Switch the Search window to **Structural** to find code by its shape rather than its text. Pick the language, type a pattern that is code with `$name` placeholders, and press **Enter**.
+
+| Pattern | Language | Finds |
+|---|---|---|
+| `foo($a)` | Rust | Every call of `foo` with one argument |
+| `$a + $a` | Rust | An addition of something to itself (`x + x`, not `x + y`) |
+| `if $c { return $v; }` | Rust | An `if` whose body only returns |
+| `$s.unwrap()` | Rust | Every `unwrap` call |
+| `console.log($a)` | TypeScript, TSX | A one-argument `console.log` |
+| `require($m)` | JavaScript | Every `require` call |
+| `$a == None` | Python | A comparison with `None` by `==` |
+| `$l.size() == 0` | Java | A size check that could be `isEmpty()` |
+| `$e.Count() > 0` | C# | A count check that could be `Any()` |
+| `free($p)` | C | Every `free` call |
+| `delete $p` | C++ | Every `delete` expression |
+
+- `$name` stands for any one piece of syntax (an expression, a statement, a type). A name used twice must match the same text both times.
+- Whitespace and comments are ignored. Every other token must be the same, so `foo($a)` does not find `foo(1, 2)`. Comments and strings that contain the text are never matches.
+- Works for Rust, TypeScript, TSX, JavaScript, C#, Python, Java, C and C++. Fragments are read as written, or inside a function body or a class if they need one.
+- The scope list applies as in text search. Unsaved changes in open files are searched.
+- The status line says **by syntax**: matches follow the shape of the code, not what its names refer to.
+
+**Replace.** Open the replace field with the chevron, type a replacement that uses the same placeholders, such as `$s.expect("checked")`, and choose **Replace All…**. Each row shows what the match becomes. You review the change in the Refactoring preview, which labels it *Structural change (matched by syntax, not by meaning)*, and one undo reverts every file. A match inside another match is left for a second run. A file changed since the search is refused.
+
+**By meaning.** When the active file's language server offers structural search (rust-analyzer does), tick **Use language server**. The server then resolves the names, so `calc::add($a, $b)` also finds `super::add(2, 3)` when that is the same function, and not another function called `add`. The status line says **by meaning** with the server's name. With a replacement, the server's change opens for review. The box is greyed out when the server does not offer it.
+
+**Saved queries.** Type a name in **Query name**, then use the **Saved Queries** menu:
+
+- **Save the Pattern**: the current pattern and replacement.
+- **Save Implementations of the Symbol at the Caret** or **Save Callers of the Symbol at the Caret**. When run, they open in the navigation list or the Hierarchy view.
+- **Save the Symbol Query**: symbols whose names match **Symbol name**, only of the **Symbol kinds** you list (such as `interface, class`). When run, they are listed in the results; rows found from syntax are marked *(from syntax)*.
+
+Saved queries and recent patterns are kept per workspace in Sorite's private session file, never in the project. A saved Implementations or Callers query remembers where the symbol was. If the code has moved, running it asks you to save it again.
+
 ### Keys in the results
 
 | Key | Action |

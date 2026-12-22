@@ -96,6 +96,27 @@ Every scope goes through one entry point, `Ide::search_in(query, target, limits)
 
 **Context.** Each hit carries the lines before and after it, trimmed to 200 characters, so previews need no extra reads.
 
+### Structural search (P4-019)
+
+Structural search finds code by shape. There is no new parser: a pattern is parsed by the grammar's own Tree-sitter parser and confirmed by comparing trees.
+
+```mermaid
+flowchart LR
+  P["Pattern with $placeholders"] --> C["Compile: parse with the grammar, alone or in a function or class wrapper"]
+  C --> Q["Tree-sitter query (kind of the pattern's root)"]
+  L["Walk plan of the scope (Find in Files rules)"] --> W["Worker: parse each file of the grammar"]
+  Q --> W
+  W --> M["Confirm each candidate by tree comparison; bind placeholders"]
+  M --> R["Results, labelled by syntax"]
+```
+
+- **Compile** (`ide_languages::structural`). `$name` becomes an identifier, the pattern is parsed as written or inside a wrapper (function body, class, statement or value position), and the node that spans exactly the pattern becomes the query `(kind) @match`. The pattern must parse without errors. Bounds: 4 KiB pattern, depth 64, 32 placeholders.
+- **Match.** Each candidate is compared node by node: kinds and named-ness must agree, comments and other extras are skipped, leaves compare by text, and a placeholder binds any one node. A placeholder used twice must bind the same text. Per file: 1 MiB, 2,000 matches, 500 ms.
+- **Search** runs on its own worker over the scope's walk plan (the same listing as Find in Files), with unsaved open documents read from their text. At most 50,000 files and 5,000 matches. Cancelling drops the results. Nothing runs unless asked.
+- **Replace** expands the template with the captures. Outermost matches only, and each edit carries the matched text (refused if the file changed). The proposal's kind is `ChangeKind::Syntactic`, so the refactoring preview labels it and confirms multi-file changes as it does textual ones. One transaction, one undo step.
+- **By meaning.** When the server advertises `experimental.ssr` (rust-analyzer), the rule `pattern ==>> template` is sent with `experimental/ssr` from the caret. A search sends the pattern as its own template and reads the places of the returned edits. A replace goes to the reviewed proposal path as a semantic change. Servers that do not advertise it are never asked.
+- **Saved queries** (patterns, implementations or callers of a symbol, symbols of kinds) and the last 20 patterns live in the per-roots session file beside search history, at most 32 queries.
+
 ### The text index (opt-in)
 
 With **Text search index** on (`search.text_index`, off by default), the coordinator keeps a trigram index of file text, and Find in Files reads only the files that can match. The index only speeds the search up. The matcher still checks every file it reads, so results are always exactly those of a full scan.

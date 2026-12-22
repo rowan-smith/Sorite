@@ -382,6 +382,71 @@ fn search_scope_ticks_and_history_shape_the_replace() {
     h.get_by_label("History");
 }
 
+/// P4-019: the Search window's Structural mode finds calls by syntax,
+/// offers no server path without a server, reviews the replace, and
+/// saves the pattern as a query.
+#[test]
+fn structural_mode_searches_reviews_and_saves_a_query() {
+    use egui::accesskit::Role;
+    let f = fixture();
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::F);
+    frames(&mut h, 2);
+    h.get_by_role_and_label(Role::Tab, "Structural").click();
+    frames(&mut h, 2);
+    h.get_by_role_and_label(Role::ComboBox, "Pattern language");
+    h.get_by_label("Structural pattern").click();
+    frames(&mut h, 1);
+    h.get_by_label("Structural pattern").type_text("old()");
+    h.get_by_label("Replace").click();
+    frames(&mut h, 2);
+    h.get_by_label("Structural replacement").click();
+    frames(&mut h, 1);
+    h.get_by_label("Structural replacement")
+        .type_text("renewed()");
+    h.get_by_label("Structural pattern").click();
+    frames(&mut h, 1);
+    h.key_press(Key::Enter);
+    wait_until(&mut h, "the structural match", |app| {
+        app.ide.structural_results().is_some_and(|r| {
+            r.state == ide_core::structural_search::StructuralState::Done && r.hits.len() == 1
+        })
+    });
+    frames(&mut h, 2);
+    // The declaration `fn old()` is not a call: one match, in main.rs.
+    h.get_by_label_contains("1 match (by syntax)");
+    h.get_by_role_and_label(Role::ListItem, "src/main.rs:2  old()  ->  renewed()");
+    // No server here: the server path cannot be chosen.
+    assert!(!h.state().search.structural.server_offered);
+    h.get_by_label("Replace All…").click();
+    frames(&mut h, 3);
+    let session = h
+        .state()
+        .ide
+        .refactoring()
+        .expect("the replace is reviewed first");
+    assert_eq!(
+        session.summary.kind,
+        ide_core::transaction::ChangeKind::Syntactic
+    );
+    h.state_mut().ide.close_refactoring();
+    frames(&mut h, 2);
+    // Save the pattern as a query.
+    h.get_by_label("Query name").click();
+    frames(&mut h, 1);
+    h.get_by_label("Query name").type_text("Old calls");
+    h.get_by_label("Saved Queries").click();
+    frames(&mut h, 2);
+    h.get_by_label("Save the Pattern").click();
+    frames(&mut h, 2);
+    let saved = h.state_mut().ide.saved_queries();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].name, "Old calls");
+}
+
 /// NF-015: Find in Files from the keyboard: the field, Down into the
 /// grouped results, Left and Right fold a file, Enter opens the match.
 #[test]

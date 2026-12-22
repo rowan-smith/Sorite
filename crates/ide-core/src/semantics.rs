@@ -83,6 +83,8 @@ enum Purpose {
     SaveAfter,
     /// Code actions of one scope (refactorings, imports).
     Actions(ActionScope),
+    /// A structural search or replace by the server (P4-019).
+    Structural,
 }
 
 /// Which code actions to ask for. Every scope is the server's own actions
@@ -617,6 +619,8 @@ pub(crate) struct SemanticState {
     pub(crate) analysis_runs: crate::session::workspace_analysis::AnalysisState,
     /// Unused-code trust and the unreferenced-declaration scan (P4-017).
     pub(crate) unused: crate::session::unused_code::UnusedState,
+    /// Structural search and its server requests (P4-019).
+    pub(crate) structural: crate::session::structural_search::StructuralSearchState,
 }
 
 /// Results that depend on where the caret is.
@@ -761,7 +765,11 @@ impl Ide {
 
     /// The service and URI for a semantic request on `id`, or a message
     /// saying why there is none.
-    fn semantic_target(&self, id: DocumentId, op: SemanticOp) -> Result<(ServiceKey, Uri), String> {
+    pub(crate) fn semantic_target(
+        &self,
+        id: DocumentId,
+        op: SemanticOp,
+    ) -> Result<(ServiceKey, Uri), String> {
         let doc = self.documents.get(&id).ok_or("no document")?;
         let what = op.label();
         let (Some(key), Some(uri)) = (doc.service.clone(), doc.uri.clone()) else {
@@ -2635,6 +2643,26 @@ impl Ide {
         self.cancel_semantic(SemanticOp::Rename);
     }
 
+    /// Send a structural search-and-replace rule to the server of `doc`
+    /// (P4-019), from the caret.
+    pub(crate) fn send_structural(
+        &mut self,
+        doc: DocumentId,
+        query: String,
+        _replace: bool,
+    ) -> Result<(), String> {
+        let d = self.documents.get(&doc).ok_or("the document was closed")?;
+        let p = d.text.char_to_utf16(d.selection.head);
+        self.send_semantic(
+            doc,
+            SemanticRequest::StructuralReplace {
+                query,
+                position: lsp_types::Position::new(p.line, p.character),
+            },
+            Purpose::Structural,
+        )
+    }
+
     /// Ask the server to rename the prepared target; the result is proposed
     /// for review ([`IdeEvent::Review`]).
     pub fn rename(&mut self, new_name: &str) -> Result<(), String> {
@@ -3638,6 +3666,11 @@ impl Ide {
                         "This symbol cannot be renamed".into(),
                     ))),
                 }
+            }
+            SemanticResponse::WorkspaceEdit(edit)
+                if matches!(pending.purpose, Purpose::Structural) =>
+            {
+                self.structural_answer(&pending.key.server_id, edit.as_ref(), events);
             }
             SemanticResponse::WorkspaceEdit(edit) => {
                 let Some(edit) = edit else {

@@ -91,6 +91,9 @@ impl SoriteApp {
         if summary.kind == ChangeKind::Textual {
             counts.push_str(". Matched by text, not by meaning: check each change, including comments and strings");
         }
+        if summary.kind == ChangeKind::Syntactic {
+            counts.push_str(". Matched by syntax, not by meaning: check each change");
+        }
         ui.weak(counts);
         for approval in &summary.approvals {
             ui.colored_label(
@@ -221,9 +224,9 @@ impl SoriteApp {
                 .iter()
                 .map(Approval::text)
                 .collect();
-            if session.summary.kind == ChangeKind::Textual && session.summary.files > 1 {
+            if session.summary.kind.is_unresolved() && session.summary.files > 1 {
                 reasons.push(format!(
-                    "it changes {} files by matching text, not meaning",
+                    "it changes {} files by matching text or syntax, not meaning",
                     session.summary.files
                 ));
             }

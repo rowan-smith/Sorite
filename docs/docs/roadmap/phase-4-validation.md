@@ -1674,3 +1674,78 @@ All on the development VM. Windows and macOS: CI runners at the next checkpoint.
 - The watcher covers watched folders only, so a file created in an unwatched folder joins at the next search. A reported folder is listed one level deep.
 - Changed-files search is refused until version-control status is known.
 - Matches are per line (a regular expression does not span lines), and a match beyond the 400-character preview cannot be replaced from the results.
+
+## P4-019: Structural and semantic search and replace {#p4-019}
+
+The Search window gained a **Structural** mode: code patterns with `$name` placeholders matched by syntax in nine grammars, matched by meaning through rust-analyzer's structural search where the server offers it, a reviewed replace with one undo step, and saved queries.
+
+### Changed files {#p4-019-files}
+
+- Languages: `crates/ide-languages/src/structural.rs` (new: pattern compiler and tree matcher), `lsp/semantic.rs` (`SemanticOp::StructuralReplace`, `experimental/ssr` request and capability).
+- Core: `crates/ide-core/src/structural_search.rs` (new subsystem state in `SemanticState.structural`: worker search, replace proposal, server path, saved queries), `transaction.rs` (`ChangeKind::Syntactic`), `refactoring.rs` (confirmation for syntax-matched changes), `semantics.rs` (`Purpose::Structural`, `send_structural`), `search.rs` (`plan_listing_job`), `symbols.rs` (`request_symbols_of_kinds`), `workspace_session.rs` (saved queries and pattern history), `session.rs` (poll tick).
+- Workbench: `model/structural.rs` (new). Desktop: `search_ui.rs` (Text and Structural tabs, Structural mode), `app.rs`, `refactoring_ui.rs`.
+- Tests: `crates/ide-languages/tests/structural_patterns.rs` (new), `crates/ide-core/tests/structural_search.rs` (new), `rust_real.rs` (`rust_analyzer_structural_search_and_replace_by_meaning`), desktop `structural_mode_searches_reviews_and_saves_a_query`.
+- Docs: `guides/search-and-problems.md#structural-search`, `architecture/files-and-search.md`, `roadmap/limitations.md`, `roadmap/backlog.md` (P3-3 embedding search assessment), language matrix dimension *Structural search and replace*.
+
+### Decisions {#p4-019-decisions}
+
+- **No new parser.** A pattern is parsed by the grammar's Tree-sitter parser, as written or in a wrapper (function body, class, statement with `;`, or value position), and the node spanning exactly the pattern becomes a `(kind) @match` query. Candidates are confirmed by tree comparison; placeholders bind one node each, and a repeated placeholder must bind the same text.
+- **Placeholders and kinds only** (risk in the package): no list placeholders, no type constraints, no regular expressions inside patterns.
+- **Labels.** The status line says *by syntax* or *by meaning, server*; replace proposals are `ChangeKind::Syntactic` (labelled "Structural change (matched by syntax, not by meaning)", confirmed across files like textual changes) or `Semantic` for a server's replace.
+- **Server path** only where the server advertises `experimental.ssr`. A search sends the pattern as its own template and uses the returned edit places, ignoring the server's rewritten text. Edits come back through `proposal_from_lsp`, so they keep the host's revision checks and the reviewed transaction path.
+- **Saved queries** are patterns, implementations or callers of the symbol at a remembered place, or symbols of chosen kinds. They live in the per-roots session file (private), 32 queries and 20 recent patterns. Kind filtering is a new `SymbolSearch.kinds` applied to both server and symbol-index answers.
+- **Embedding search** assessed in writing only (backlog P3-3); no index, no model.
+
+### Requirement trace {#p4-019-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Structural search with code-like templates and placeholders, per grammar, labelled syntactic | `structural_patterns` (18 documented patterns on Rust, TypeScript, TSX, JavaScript, Python, Java, C#, C, C++; every supported grammar has a case), `syntax_matches_skip_comments_strings_and_other_languages`, desktop test ("1 match (by syntax)") |
+| Provider-backed semantic search and replace where advertised, labelled semantic | `rust_analyzer_structural_search_and_replace_by_meaning` (rust-analyzer: `calc::add($a, $b)` also finds `super::add(2, 3)`, not a local `add` or a comment; replace proposed as `Semantic`), `the_server_path_is_unavailable_without_a_server_that_offers_it` |
+| Structural replace through the reviewed transaction path, correctness and undo | `replace_is_reviewed_labelled_and_undone_in_one_step` (comments and strings untouched, one undo), `a_replace_after_an_external_change_is_refused`, `replacements_keep_captures_on_every_grammar`, desktop test (Refactoring preview of kind `Syntactic`) |
+| Kind-filtered symbol queries, implementations, callers as saved queries | `saved_queries_and_history_live_in_the_session_file`, `a_saved_symbol_query_keeps_only_its_kinds` |
+| Patterns compile to Tree-sitter queries or provider requests | `structural.rs` unit tests (query source), `experimental/ssr` request |
+| Scopes, unsaved text, cancellation, bad input | `scopes_and_unsaved_text_are_honoured`, `cancelling_drops_the_running_search`, `bad_patterns_and_templates_are_refused_before_searching` |
+| No owner-thread work beyond bookkeeping; bounds; nothing while unused | Compile on the owner thread (pattern at most 4 KiB); listing, parsing and matching on a worker; 50,000 files, 5,000 matches, per file 1 MiB / 2,000 matches / 500 ms; no polling unless a search runs |
+| Embedding search assessed in writing | `roadmap/backlog.md` P3-3 |
+
+### Measurement {#p4-019-measurement}
+
+`SORITE_CORPUS=~/.cache/sorite-corpus cargo test -p ide-core --features testing --release --test structural_search measure -- --ignored --nocapture`, development VM (4 cores, Linux x86_64), 2026-12-22. Whole-workspace scope, cold (no open files).
+
+| Entry | Pattern | Files parsed | Matches | Start (owner thread) | Total |
+|---|---|---|---|---|---|
+| sorite | Rust `$e.unwrap()` | 432 | 5,000 (limit reached) | 3.0 ms | 1,880 ms |
+| js-small | TypeScript `console.log($a)` | 99 | 0 | 9.5 ms | 198 ms |
+| python-medium | Python `print($a)` | 83 | 0 | 1.2 ms | 95 ms |
+| java-medium | Java `$l.size() == 0` | 665 | 0 | 0.9 ms | 954 ms |
+| dotnet-medium | C# `Console.WriteLine($a)` | 951 | 268 | 11.4 ms | 1,359 ms |
+| polyglot-monorepo | C++ `delete $p` | 2,243 | 65 | 6.8 ms | 7,126 ms |
+
+Cross-check by text: `grep` finds no `.size() == 0` in java-medium and no `print(` calls in python-medium; js-small's 19 `console.log(` occurrences are inside documentation comments, which structural search skips; 253 one-argument `Console.WriteLine(...)` lines outside `//` comments in dotnet-medium (the regular expression also counts lines whose argument contains a comma, so it is approximate). Advisory; no CI gate. The Rust row stopped at the match limit, which the status line reports.
+
+### Unified UI {#p4-019-unified-ui}
+
+Place U9, a mode of the Search tool window: **Text** and **Structural** tabs at the top; in Structural, the language list, pattern and replacement fields, the shared scope list, **Use language server** (disabled with a reason unless the active file's server offers it), **Search**, **Replace All…** (the existing Refactoring preview), **Saved Queries** with **Query name**, the status line with its *by syntax* or *by meaning* label, and result rows showing what each match becomes. Native only.
+
+### Validation {#p4-019-validation}
+
+| Check | Command | Result |
+|---|---|---|
+| Core | `cargo test -p ide-core --features testing --no-fail-fast` | 1,073 passed, 138 ignored |
+| New tests | `--test structural_search`; `-p ide-languages --test structural_patterns` | 10 passed; 3 passed |
+| Real server | `--test rust_real rust_analyzer_structural_search_and_replace_by_meaning -- --ignored` (rust-analyzer from rustup, Rust 1.97) | passed |
+| Languages and workbench | `cargo test -p ide-workbench -p ide-languages -p ide-language-api -p ide-lang-rust -p ide-lang-dotnet -p ide-lang-python -p ide-lang-javascript -p ide-lang-java -p ide-lang-cpp` | 965 passed, 8 ignored |
+| Desktop | `cargo test -p sorite-desktop --bin sorite` | 264 passed, 8 ignored |
+| Lints and docs | `cargo clippy -p ide-languages -p ide-core -p ide-workbench -p sorite-desktop --features ide-core/testing --tests -- -D warnings`, `cargo fmt --check`, `tools/docs/language_matrix.py --check`, `npm run build` in `docs/` | clean; built |
+
+All on the development VM. The WebView workbench was not touched.
+
+### Limits {#p4-019-limits}
+
+- Placeholders match single nodes; there is no placeholder for a list of arguments or statements.
+- Search by meaning is available for Rust only (rust-analyzer). csharp-ls, the TypeScript server, Pyright, JDT LS and clangd offer no structural search; C# by meaning waits for the .NET intelligence work of ADR 0108.
+- A server search covers what the server indexes (its whole workspace), not the scope list.
+- Saved Implementations and Callers queries remember a place and ask to be saved again when the symbol moves.
+- Windows and macOS: CI runners at the next checkpoint.
+

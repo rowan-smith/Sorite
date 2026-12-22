@@ -151,7 +151,16 @@ pub const MAX_SET_NAME: usize = 64;
 pub struct SearchMemory {
     pub history: Vec<SearchHistoryEntry>,
     pub sets: Vec<SearchSet>,
+    /// Saved queries (P4-019).
+    pub queries: Vec<crate::structural_search::SavedQuery>,
+    /// Recent structural patterns, newest first (P4-019).
+    pub structural: Vec<crate::structural_search::StructuralQuery>,
 }
+
+/// Saved queries kept.
+pub const MAX_SAVED_QUERIES: usize = 32;
+/// Structural patterns kept in history.
+pub const MAX_STRUCTURAL_HISTORY: usize = 20;
 
 /// One remembered search.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -206,6 +215,16 @@ fn bounded_search(mut m: SearchMemory) -> SearchMemory {
         !s.name.is_empty() && s.name.len() <= MAX_SET_NAME && small(&s.include) && small(&s.exclude)
     });
     m.sets.truncate(MAX_SEARCH_SETS);
+    m.queries
+        .retain(|q| !q.name.is_empty() && q.name.len() <= MAX_SET_NAME);
+    m.queries.truncate(MAX_SAVED_QUERIES);
+    m.structural.retain(|q| {
+        q.pattern.len() <= MAX_REMEMBERED_PATTERN
+            && q.replacement
+                .as_ref()
+                .is_none_or(|r| r.len() <= MAX_REMEMBERED_PATTERN)
+    });
+    m.structural.truncate(MAX_STRUCTURAL_HISTORY);
     m
 }
 
@@ -759,9 +778,72 @@ impl crate::Ide {
         });
     }
 
-    /// Forget the workspace's search history.
+    /// Forget the workspace's search history (text and structural).
     pub fn clear_search_history(&mut self) {
-        self.update_search_memory(|m| m.history.clear());
+        self.update_search_memory(|m| {
+            m.history.clear();
+            m.structural.clear();
+        });
+    }
+
+    /// The whole search memory of the open roots.
+    pub(crate) fn search_memory(&mut self) -> SearchMemory {
+        match self.session_file() {
+            Some(path) => self.loaded_session(&path).search.clone(),
+            None => SearchMemory::default(),
+        }
+    }
+
+    /// Recent structural patterns, newest first.
+    pub fn structural_history(&mut self) -> Vec<crate::structural_search::StructuralQuery> {
+        self.search_memory().structural
+    }
+
+    pub(crate) fn remember_structural(
+        &mut self,
+        query: &crate::structural_search::StructuralQuery,
+    ) {
+        let query = query.clone();
+        if query.pattern.len() > MAX_REMEMBERED_PATTERN
+            || query
+                .replacement
+                .as_ref()
+                .is_some_and(|r| r.len() > MAX_REMEMBERED_PATTERN)
+        {
+            return;
+        }
+        self.update_search_memory(|m| {
+            m.structural.retain(|q| *q != query);
+            m.structural.insert(0, query);
+            m.structural.truncate(MAX_STRUCTURAL_HISTORY);
+        });
+    }
+
+    pub(crate) fn save_query_entry(
+        &mut self,
+        query: crate::structural_search::SavedQuery,
+    ) -> Result<(), String> {
+        if self.session_file().is_none() {
+            return Err("Open a folder first".into());
+        }
+        let memory = self.search_memory();
+        if memory.queries.len() >= MAX_SAVED_QUERIES
+            && !memory.queries.iter().any(|q| q.name == query.name)
+        {
+            return Err(format!("At most {MAX_SAVED_QUERIES} queries are kept"));
+        }
+        self.update_search_memory(
+            |m| match m.queries.iter_mut().find(|q| q.name == query.name) {
+                Some(old) => *old = query,
+                None => m.queries.push(query),
+            },
+        );
+        Ok(())
+    }
+
+    /// Delete a saved query by name.
+    pub fn delete_saved_query(&mut self, name: &str) {
+        self.update_search_memory(|m| m.queries.retain(|q| q.name != name));
     }
 
     /// Include and exclude sets saved by name.

@@ -150,6 +150,19 @@
       ],
       "package": "P4-017"
     },
+    "structural-search": {
+      "status": "partial",
+      "summary": "C and C++ patterns matched by syntax with reviewed replace; no search by meaning (clangd offers none).",
+      "evidence": [
+        "test:crates/ide-languages/tests/structural_patterns.rs::documented_patterns_match_exactly_on_every_grammar",
+        "test:crates/ide-languages/tests/structural_patterns.rs::replacements_keep_captures_on_every_grammar",
+        "doc:docs/docs/guides/search-and-problems.md#structural-search"
+      ],
+      "platforms": [
+        "Linux x86_64 (development VM)"
+      ],
+      "package": "P4-019"
+    },
     "debugging-testing": {
       "status": "verified",
       "summary": "lldb-dap (GDB 14+ fallback) on build-reported executables; GoogleTest, CTest and Meson results; sanitizer reports at the project frame.",

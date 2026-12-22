@@ -947,3 +947,112 @@ fn workspace_analysis_runs_cargo_check_with_rule_codes() {
             .all(|x| x.code.as_deref() != Some("unused_variables"))
     );
 }
+
+#[test]
+#[ignore = "requires cargo and rust-analyzer on PATH"]
+fn rust_analyzer_structural_search_and_replace_by_meaning() {
+    use ide_core::structural_search::{MatchOrigin, StructuralQuery, StructuralState};
+    let f = fixture();
+    f.write(
+        "app/src/main.rs",
+        "fn main() {\n    let a = calc::add(1, 2);\n    let b = add(3, 4);\n    // calc::add(5, 6)\n    println!(\"{a}{b}\");\n}\n\nfn add(x: i32, y: i32) -> i32 {\n    x - y\n}\n",
+    );
+    let mut ide = ide(&f, true);
+    let main = ide.open_file(&f.root.join("app/src/main.rs")).unwrap();
+    poll_for(&mut ide, "the server", |ide| {
+        matches!(
+            ide.language_status(main).semantic,
+            SemanticStatus::Service {
+                state: ServiceState::Running,
+                ..
+            }
+        )
+    });
+    poll_for(&mut ide, "structural search to be offered", |ide| {
+        ide.semantic_structural_available(main)
+    });
+    caret(&mut ide, main, 1, 4);
+    // By meaning: `calc::add($a, $b)` names the library function, so the
+    // local `add` (another function) and the comment are not matches.
+    let search = StructuralQuery {
+        language: "rust".into(),
+        pattern: "calc::add($a, $b)".into(),
+        replacement: None,
+    };
+    let mut hits = Vec::new();
+    poll_for(&mut ide, "rust-analyzer's matches", |ide| {
+        if ide.semantic_structural(main, &search).is_err() {
+            return false;
+        }
+        for _ in 0..200 {
+            ide.poll(Instant::now());
+            if ide
+                .structural_results()
+                .is_some_and(|r| r.state != StructuralState::Running)
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let Some(r) = ide.structural_results() else {
+            return false;
+        };
+        if r.state != StructuralState::Done || r.hits.is_empty() {
+            return false;
+        }
+        hits = r.hits.clone();
+        true
+    });
+    // The same function wherever it is called, however it is named
+    // (`super::add` in the library's own test), never the local `add`
+    // or the comment.
+    let found: Vec<(String, usize, String)> = hits
+        .iter()
+        .map(|h| {
+            assert!(matches!(h.origin, MatchOrigin::Semantic { .. }));
+            (
+                h.path
+                    .strip_prefix(&f.root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+                h.line,
+                h.text.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            ("app/src/main.rs".into(), 1, "calc::add(1, 2)".into()),
+            ("calc/src/lib.rs".into(), 9, "super::add(2, 3)".into()),
+            ("calc/tests/math.rs".into(), 2, "calc::add(1, 1)".into()),
+        ]
+    );
+    assert!(hits.iter().all(|h| h.replacement.is_none()));
+    // A replace is proposed for review, labelled as the server's.
+    let replace = StructuralQuery {
+        replacement: Some("calc::add($b, $a)".into()),
+        ..search
+    };
+    ide.semantic_structural(main, &replace).unwrap();
+    let events = wait(&mut ide, "the proposal", Duration::from_secs(60), |ide| {
+        ide.structural_results()
+            .is_some_and(|r| r.state != StructuralState::Running)
+    });
+    let proposal = events
+        .into_iter()
+        .find_map(|e| match e {
+            IdeEvent::Review(p) => Some(p),
+            _ => None,
+        })
+        .expect("a proposal to review");
+    assert_eq!(proposal.kind, ide_core::transaction::ChangeKind::Semantic);
+    let edits: Vec<_> = proposal
+        .changes
+        .iter()
+        .flat_map(|c| c.edits.iter().map(|e| e.new_text.clone()))
+        .collect();
+    assert_eq!(edits.len(), 3, "{edits:?}");
+    assert!(edits.contains(&"calc::add(2, 1)".to_owned()), "{edits:?}");
+}

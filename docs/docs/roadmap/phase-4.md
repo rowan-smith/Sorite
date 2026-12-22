@@ -94,7 +94,7 @@ The status column is the [P4-001 trace](./phase-4-validation.md#p4-001-trace) of
 | P4-016 | Inspection framework, profiles and workspace-wide analysis | P1 | Give inspections one framework: profiles, severities, project overrides, suppressions, explanations, previewed and batch fixes, and incremental workspace-wide runs. | Done |
 | P4-017 | Dead code, unused declarations and unused dependency analysis | P1 | Report unused declarations, unreachable code and unused dependencies using authoritative tooling, with an honest account of what cannot be known. | Done |
 | P4-018 | Advanced search and coordinated replace | P1 | Complete workspace search: scopes, dependency search, previews, history and previewed multi-file replace. | Done |
-| P4-019 | Structural and semantic search and replace | P1 | Let users search by code structure and by meaning where a provider supports it. | Missing |
+| P4-019 | Structural and semantic search and replace | P1 | Let users search by code structure and by meaning where a provider supports it. | Done |
 | P4-020 | Framework intelligence contract and .NET frameworks | P1 | Define how framework-aware intelligence plugs in, and deliver it for representative .NET frameworks. | Missing |
 | P4-021 | Framework intelligence: Java and JavaScript or TypeScript | P1 | Deliver framework modules for Spring and JPA, and for React, Angular, Vue and Node. | Missing |
 | P4-022 | Framework and build intelligence: Python, Rust, C and C++ **(checkpoint)** | P1 | Deliver framework modules for Django, Flask and FastAPI, and build-aware intelligence for Rust and C or C++. | Missing |

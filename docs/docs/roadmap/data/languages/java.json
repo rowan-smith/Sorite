@@ -146,6 +146,19 @@
       ],
       "package": "P4-017"
     },
+    "structural-search": {
+      "status": "partial",
+      "summary": "Java patterns matched by syntax with reviewed replace; no search by meaning (JDT LS offers none through LSP).",
+      "evidence": [
+        "test:crates/ide-languages/tests/structural_patterns.rs::documented_patterns_match_exactly_on_every_grammar",
+        "test:crates/ide-languages/tests/structural_patterns.rs::replacements_keep_captures_on_every_grammar",
+        "doc:docs/docs/guides/search-and-problems.md#structural-search"
+      ],
+      "platforms": [
+        "Linux x86_64 (development VM)"
+      ],
+      "package": "P4-019"
+    },
     "debugging-testing": {
       "status": "partial",
       "summary": "JUnit results with locations; java-debug 0.53.1 refused (all interfaces); real Java debugging deferred to P4-026; JVM plans on loopback.",

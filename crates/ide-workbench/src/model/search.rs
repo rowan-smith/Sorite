@@ -343,6 +343,8 @@ pub struct Search {
     pub memory: Option<(Vec<SearchHistoryEntry>, Vec<SearchSet>)>,
     /// The name typed for saving the include and exclude fields.
     pub set_name: String,
+    /// The Structural mode (P4-019).
+    pub structural: super::structural::Structural,
     /// Builds of the view (a hidden view builds none).
     pub builds: u64,
     /// Focus the field on the next frame.

@@ -88,6 +88,10 @@ pub enum ChangeKind {
     /// textual fallback). Always labelled as textual and confirmed
     /// separately; never presented as semantic.
     Textual,
+    /// A change found by matching syntax (a structural replace, P4-019):
+    /// the shape of the code, not what its names mean. Labelled and
+    /// confirmed like a textual change.
+    Syntactic,
 }
 
 impl ChangeKind {
@@ -102,7 +106,13 @@ impl ChangeKind {
             ChangeKind::General => "Change",
             ChangeKind::Semantic => "Semantic refactoring",
             ChangeKind::Textual => "Textual change (matched by text, not by meaning)",
+            ChangeKind::Syntactic => "Structural change (matched by syntax, not by meaning)",
         }
+    }
+
+    /// Matched without the code's meaning (text or syntax).
+    pub fn is_unresolved(self) -> bool {
+        matches!(self, ChangeKind::Textual | ChangeKind::Syntactic)
     }
 }
 

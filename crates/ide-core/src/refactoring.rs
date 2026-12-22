@@ -384,7 +384,7 @@ impl RefactoringSession {
     /// or a textual change across several files.
     pub fn needs_confirmation(&self) -> bool {
         !self.summary.approvals.is_empty()
-            || (self.summary.kind == ChangeKind::Textual && self.summary.files > 1)
+            || (self.summary.kind.is_unresolved() && self.summary.files > 1)
     }
 }
 

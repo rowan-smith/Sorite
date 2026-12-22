@@ -991,6 +991,14 @@ impl SoriteApp {
             self.notify(Notice::Warning(err));
         }
         self.search.memory(&mut self.ide);
+        if self.search.structural.on {
+            self.search.structural.saved(&mut self.ide);
+            self.search.structural.server_offered =
+                ide_workbench::model::structural::Structural::server_available(
+                    &self.ide,
+                    self.active(),
+                );
+        }
         let Some(action) =
             crate::search_ui::show(ui, &mut self.search, &mut self.labels, &self.ide)
         else {
@@ -1049,6 +1057,51 @@ impl SoriteApp {
                 self.search.forget_memory();
             }
             SearchAction::Cancel => self.search.cancel(&mut self.ide),
+            SearchAction::Mode(on) => {
+                self.search.structural.on = on;
+                self.search.focus = true;
+            }
+            SearchAction::StructuralRun => {
+                let active =
+                    ide_workbench::model::search::ActiveEditor::of(&self.ide, self.active());
+                let doc = self.active();
+                let scope = self.search.fields.scope;
+                if let Err(err) = self
+                    .search
+                    .structural
+                    .run(&mut self.ide, scope, &active, doc)
+                {
+                    self.notify(Notice::Warning(err));
+                }
+            }
+            SearchAction::StructuralCancel => self.search.structural.cancel(&mut self.ide),
+            SearchAction::StructuralReplace => match self.search.structural.replace(&self.ide) {
+                Ok(proposal) => self.review(proposal),
+                Err(err) => self.notify(Notice::Warning(err)),
+            },
+            SearchAction::UseQuery(i) => {
+                let query = self
+                    .search
+                    .structural
+                    .saved
+                    .as_ref()
+                    .and_then(|q| q.get(i).cloned());
+                if let Some(query) = query
+                    && let Err(err) = self.search.structural.use_saved(&mut self.ide, &query)
+                {
+                    self.notify(Notice::Warning(err));
+                }
+            }
+            SearchAction::SaveQuery(kind) => {
+                let doc = self.active();
+                match self.search.structural.save(&mut self.ide, kind, doc) {
+                    Ok(name) => self.notify(Notice::Info(format!("Saved the query {name}"))),
+                    Err(err) => self.notify(Notice::Warning(err)),
+                }
+            }
+            SearchAction::DeleteQuery(name) => {
+                self.search.structural.delete_saved(&mut self.ide, &name);
+            }
             SearchAction::Toggle(toggle) => {
                 if let Err(err) = self.search.toggle(&mut self.ide, toggle) {
                     self.notify(Notice::Warning(err));

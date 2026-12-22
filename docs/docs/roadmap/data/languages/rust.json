@@ -156,6 +156,22 @@
       ],
       "package": "P4-017"
     },
+    "structural-search": {
+      "status": "implemented",
+      "summary": "Patterns with $placeholders matched by syntax; rust-analyzer SSR by meaning (Use language server); replace reviewed with one undo.",
+      "detail": "By meaning resolves paths (super::add matches calc::add when it is the same function). Saved queries: patterns, implementations, callers, symbols of kinds.",
+      "evidence": [
+        "test:crates/ide-languages/tests/structural_patterns.rs::documented_patterns_match_exactly_on_every_grammar",
+        "test:crates/ide-languages/tests/structural_patterns.rs::replacements_keep_captures_on_every_grammar",
+        "doc:docs/docs/guides/search-and-problems.md#structural-search",
+        "test:crates/ide-core/tests/structural_search.rs::replace_is_reviewed_labelled_and_undone_in_one_step",
+        "test:crates/ide-core/tests/rust_real.rs::rust_analyzer_structural_search_and_replace_by_meaning"
+      ],
+      "platforms": [
+        "Linux x86_64 (development VM)"
+      ],
+      "package": "P4-019"
+    },
     "debugging-testing": {
       "status": "verified",
       "summary": "One lldb-dap session: stop, inspect, step, end; cargo test results structured; predictions match the run.",

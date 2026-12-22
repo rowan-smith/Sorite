@@ -56,6 +56,7 @@ DIMENSIONS = (
     ("refactoring-inspections", "Refactoring and inspections"),
     ("inspections", "Inspections and workspace analysis"),
     ("unused-code", "Dead code and unused dependencies"),
+    ("structural-search", "Structural search and replace"),
     ("debugging-testing", "Debugging and testing"),
     ("profiling-coverage", "Profiling and coverage"),
     ("package-management", "Package management"),
