@@ -1597,7 +1597,7 @@ Place U14 puts results in the Problems dock, labelled with what the analysis can
 | Fixtures | `UPDATE_COMMANDS=1`, `UPDATE_UI_INVENTORY=1`; `access-classes.txt` and command data by hand; `language_matrix.py --check` | Pass |
 | Docs | `npm run build` in `docs/` | Built. `cargo clippy -D warnings` on the changed crates and `cargo fmt --check` are clean |
 
-All on the development VM, 2026-12-22. Windows and macOS: CI runners at the next checkpoint. cargo-machete 0.10.1 does not build with Rust 1.97 (it uses an API that is unstable there), so 0.9.1 was used.
+All on the development VM, 2026-12-22. Windows and macOS: CI runners at the next checkpoint. cargo-machete 0.10.1 does not build with Rust 1.97 (it uses an API that is unstable there), so 0.9.1 was used. **Correction (P4-022 checkpoint):** the cargo-machete slice counted above as passed had returned early: its tool check ran `cargo machete --version` from inside `cargo test`, where cargo-machete 0.9 (which treats `CARGO` without `CARGO_PKG_NAME` as subcommand mode) took the arguments for paths and failed, and without `PACKAGES_REAL_REQUIRED` a failed check skips. CI, which requires the tools, found it in run 51095880075. Sorite's own run had the same fault whenever it was started by Cargo, so the plan now runs the `cargo-machete` binary directly; the slice then passed locally with `PACKAGES_REAL_REQUIRED=1` ([P4-022 checkpoint](#p4-022-checkpoint)).
 
 ### Limits {#p4-017-limits}
 

@@ -129,14 +129,22 @@ fn wait(ide: &mut Ide, what: &str, seconds: u64, mut done: impl FnMut(&mut Ide) 
 
 /// Whether `program args` runs; when not, the slice stops (or fails in CI).
 fn have(program: &str, args: &[&str]) -> bool {
-    let ok = std::process::Command::new(program)
-        .args(args)
-        .output()
-        .is_ok_and(|o| o.status.success());
+    let out = std::process::Command::new(program).args(args).output();
+    let ok = out.as_ref().is_ok_and(|o| o.status.success());
     if !ok {
+        // What it said, so a missing tool and a failing one differ.
+        let said = match &out {
+            Ok(o) => format!(
+                "{}: {}{}",
+                o.status,
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            ),
+            Err(e) => e.to_string(),
+        };
         assert!(
             std::env::var_os("PACKAGES_REAL_REQUIRED").is_none(),
-            "`{program} {}` is needed here",
+            "`{program} {}` is needed here ({said})",
             args.join(" ")
         );
         eprintln!("`{program} {}` not available; skipped", args.join(" "));
@@ -878,7 +886,10 @@ impl Fixture {
 #[test]
 #[ignore = "real tool: cargo-machete and crates.io"]
 fn cargo_machete_reports_unused_crates_and_removing_one_keeps_the_build() {
-    if !have("cargo", &["machete", "--version"]) {
+    // The binary itself: under `cargo test` (CARGO_PKG_NAME set)
+    // cargo-machete 0.9 takes `cargo machete --version`'s arguments for
+    // paths. Sorite's own run passes a minimal environment without it.
+    if !have("cargo-machete", &["--version"]) {
         return;
     }
     let manifest = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nitoa = \"1\"\nmemchr = \"2\"\n";

@@ -50,7 +50,9 @@ fn fixture_as(id: &str, languages: &[&str], args: &[&str], files: &[(&str, &str)
     fs::create_dir_all(dir.path().join("config")).unwrap();
     // Canonical: the fake server echoes the URIs it is given (macOS
     // temporary folders are behind a link).
-    let root = dir.path().canonicalize().unwrap().join("project");
+    let root = ide_core::workspace::canonicalize(dir.path())
+        .unwrap()
+        .join("project");
     for (name, text) in files {
         let path = root.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();

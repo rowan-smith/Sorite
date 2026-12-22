@@ -10,9 +10,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use ide_language_api::packages::{
-    DependencyFinding, DependencyIssue, PackagePlan, Unavailable, UnusedReport,
-};
+use ide_language_api::packages::{DependencyFinding, DependencyIssue, PackagePlan, UnusedReport};
 use ide_language_api::prelude::{Invocation, ProviderError};
 
 use crate::providers::cargo_env;
@@ -26,20 +24,20 @@ const LIMITS: &[&str] = &[
 pub(crate) fn plan() -> PackagePlan {
     let mut p = PackagePlan::query(
         "Find unused dependencies with cargo-machete",
+        // The binary itself, not `cargo machete`: cargo-machete 0.9 decides
+        // whether it runs as a Cargo subcommand from `CARGO` without
+        // `CARGO_PKG_NAME`, so `cargo machete` started from a process Cargo
+        // launched (Sorite under `cargo run`, the tests) takes `machete`
+        // for a path. Run directly it reads the project folder either way.
         Invocation {
-            program: PathBuf::from("cargo"),
-            args: vec!["machete".into()],
+            program: PathBuf::from("cargo-machete"),
+            args: Vec::new(),
             cwd: PathBuf::new(),
             env: cargo_env(),
         },
         "cargo-machete (cargo install cargo-machete)",
     );
     p.network = false;
-    p.unavailable.push(Unavailable {
-        marker: "no such command: `machete`".into(),
-        reason: "cargo-machete is not installed: install it with cargo install cargo-machete"
-            .into(),
-    });
     p.notes
         .push("cargo-machete reads the sources only: nothing is built or run".into());
     p
@@ -185,7 +183,8 @@ Done!
         let p = plan();
         assert!(!p.network);
         assert_eq!(p.hooks, None);
-        assert_eq!(p.steps[0].args, ["machete"]);
+        assert_eq!(p.steps[0].program, PathBuf::from("cargo-machete"));
+        assert!(p.steps[0].args.is_empty());
         assert_eq!(p.check(), Ok(()));
     }
 
