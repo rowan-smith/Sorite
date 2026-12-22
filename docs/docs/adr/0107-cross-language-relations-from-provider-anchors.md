@@ -1,6 +1,6 @@
 # 0107: Cross-language relations from provider anchors
 
-- Status: Proposed (P4-015, 2026-12-21)
+- Status: Accepted (2026-12-22, owner, at the P4-015 checkpoint; proposed P4-015, 2026-12-21)
 - Date: 2026-12-21
 - Builds on: [0100](./0100-index-store-engine-and-layout.md) (index store), [0101](./0101-indexing-coordinator-and-adaptive-budget.md) (indexing coordinator), [0105](./0105-workspace-refactoring-transactions.md) (refactoring transactions), [0106](./0106-refactoring-operations-by-provider-capability.md) (refactoring operations)
 

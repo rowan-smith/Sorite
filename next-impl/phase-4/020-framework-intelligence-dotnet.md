@@ -103,3 +103,7 @@ Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap
 Source: [Language extensions and engineering inspectors, section 6a](../../docs/docs/roadmap/language-extensions-inspectors.md#6a-owner-decisions-2026-12-16).
 
 - **D-5 (investigation only):** compare extending or reusing csharp-ls, a shared Roslyn host and a dedicated helper process for compiler-backed facts (LINQ, DI, async, operation trees). The P4-002 semantic fact model stays the language-independent consumer interface. Do not load a solution, compilation state or index twice. Measure total resource use, subprocesses included. Any new executable, process boundary or workspace-code execution needs separate owner approval before implementation.
+
+## Amendment (2026-12-22): .NET intelligence architecture
+
+Owner decision at the P4-015 checkpoint: the analysis-host question of ADR 0106 and D-5 are consolidated into one proposal, [ADR 0108](../../docs/docs/adr/0108-dotnet-intelligence-architecture.md) (proposed; csharp-ls baseline measured with `crates/ide-core/tests/dotnet_baseline.rs`). Compiler-backed .NET inspectors (LINQ, DI, endpoints, EF Core, serialization, async, operation trees) wait for its staged approval; no new executable, process boundary or host is built without it. Framework work that needs only static project facts, LSP results or text-labelled-approximate detection may proceed.

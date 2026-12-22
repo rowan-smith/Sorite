@@ -1,6 +1,6 @@
 # 0105: Workspace refactoring transactions
 
-- Status: Proposed (P4-013, 2026-12-21)
+- Status: Accepted (2026-12-22, owner, at the P4-015 checkpoint; proposed P4-013, 2026-12-21)
 - Date: 2026-12-21
 - Builds on: [0016](./0016-shared-edit-transactions.md) (edit transactions), [0032](./0032-local-history-and-resource-transactions.md) (resource transactions), [0058](./0058-unified-proposals.md) (one proposal lifecycle), [0010](./0010-safe-document-persistence.md) (checked saves), [0103](./0103-logical-project-model.md) (project model)
 

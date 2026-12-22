@@ -1,6 +1,6 @@
 # 0106: Refactoring operations by provider capability
 
-- Status: Proposed (P4-014, 2026-12-21)
+- Status: Accepted (2026-12-22, owner, at the P4-015 checkpoint; proposed P4-014, 2026-12-21)
 - Date: 2026-12-21
 - Builds on: [0105](./0105-workspace-refactoring-transactions.md) (refactoring transactions), [0058](./0058-unified-proposals.md) (one proposal lifecycle), [0042](./0042-ecosystem-language-crates.md) (language crates)
 
@@ -15,7 +15,7 @@ P4-014 delivers the refactoring catalogue (rename, move, extract, inline, introd
 3. **Code actions are filtered, never guessed.** An operation asks the server only for its kinds (`only`), keeps the actions whose kind or title matches the table, and proposes the single match at once; several matches are listed. An action that would run a non-allowlisted server command is refused with that reason.
 4. **Server commands: allowlist per server name and version, edits for review.** A provider lists the commands it allows with the server name and minimum version (from `serverInfo`, or from the installed package when a server reports none). The client advertises `applyEdit` but always answers `applied: false`. While an allowlisted command it ran is in flight (60 s, plus 2 s after the answer), an edit the server sends back becomes a semantic proposal reviewed through ADR 0105. Every other `applyEdit` is dropped and counted.
 5. **File and folder moves** ask every running server whose file-operation filters match for `willRenameFiles`, merge the edits, append the move as a resource operation, and propose the whole change for review. A server that does not take part gets no request; the move is still offered as a plain move elsewhere.
-6. **Analysis hosts: not adopted now.** The package asks for a Roslyn- or JDT-based host for operations LSP cannot express. csharp-ls and JDT LS are already Roslyn and JDT based, and expose most of those operations as code actions. A separate host (for example a Roslyn workspace process for change signature and safe delete in .NET, the most likely first slice) adds a .NET runtime dependency, a new supervised process and protocol, and licence review (Roslyn is MIT). It is deferred to an owner decision with measurements; until then those operations are listed as unsupported.
+6. **Analysis hosts: not adopted now.** The package asks for a Roslyn- or JDT-based host for operations LSP cannot express. csharp-ls and JDT LS are already Roslyn and JDT based, and expose most of those operations as code actions. A separate host (for example a Roslyn workspace process for change signature and safe delete in .NET, the most likely first slice) adds a .NET runtime dependency, a new supervised process and protocol, and licence review (Roslyn is MIT). It is deferred to an owner decision with measurements; until then those operations are listed as unsupported. *Owner decision (2026-12-22):* plan a .NET analysis host, consolidated with the P4-020 Roslyn investigation (D-5) into one .NET intelligence architecture proposal ([ADR 0108](./0108-dotnet-intelligence-architecture.md), proposed); no new executable, process boundary or host is built without separate approval, and unsupported operations stay unavailable meanwhile.
 
 ## Consequences
 
