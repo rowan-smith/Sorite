@@ -1606,3 +1606,71 @@ All on the development VM, 2026-12-22. Windows and macOS: CI runners at the next
 - Unused dependencies: Cargo, Python, JavaScript and Maven only. cargo-machete can miss crates used only through macros or renamed imports; deptry maps imports through the metadata of the environment it runs in; knip runs the project's tool configuration; `dependency:analyze` misses reflection and inlined constants. A removal fails visibly when the package manager cannot remove from that table (for example a Cargo dev-dependency).
 - Dependency reports are kept with their run, so at most 8 package runs: later runs can push an old report out.
 - The dynamic-construct check is a text match per file, not per declaration, and is cached by modification time.
+
+## P4-018: Advanced search and coordinated replace {#p4-018}
+
+Find in Files gained scopes from the project model, dependency-source search on request, context previews, results that keep up with changes, private per-workspace history and named sets, and replace with per-match inclusion and case preservation, applied as one transaction.
+
+### Changed files {#p4-018-files}
+
+- Core: `crates/ide-core/src/search_targets.rs` (new: `SearchTarget`, walk plans), `search.rs` (one entry point `search_in`, plan-driven walk and named files, hit context, freshness and `refresh_search`, `ReplaceOptions`, `preserve_case`), `workspace_session.rs` (search history and sets in the session file; manifest stamps kept on memory-only writes), `project_model.rs` (`search_pattern`), `watch.rs` (changed paths reported to search), `session.rs` (refresh jobs).
+- Workbench: `model/search.rs` (`ScopeChoice`, `ActiveEditor`, ticks, history and sets). Desktop: `search_ui.rs` (scope list, History, saved sets, tick boxes, Preserve case, context on hover, update note), `app.rs`.
+- Tests: `tests/search_targets.rs` (new), `tests/search_replace_corpus.rs` (new, ignored), desktop `search_scope_ticks_and_history_shape_the_replace`.
+- Docs: `architecture/files-and-search.md`, `guides/search-and-problems.md`, `roadmap/limitations.md`.
+
+### Decisions {#p4-018-decisions}
+
+- **One entry point.** `Ide::search_in(query, target, limits)`; `search_workspace` is the workspace target. Scopes resolve to a walk plan on the owner thread from state the core holds, and the walk starts at the plan's folders, so a project search never reads another project's folders.
+- **Project scope exclusions** come from the project model (exclusions, nested default-layout projects), except folders searched as another included project's root.
+- **Dependency sources** are vendored folders in the project's root and the package folders of open dependency files, at most 64, walked without the ignore rules. Resolving every package of an ecosystem's cache needs per-ecosystem knowledge; not done (limits). Replace never edits read-only caches.
+- **Freshness is bookkeeping, refresh is asked.** The core records watcher paths (at most 256) and document revisions; the Search view asks for a refresh while it is shown, which re-reads only those files on the worker and splices their hits in place. Nothing runs while the view is hidden.
+- **History and sets** live in the existing per-roots session file in the configuration folder (private, never in the workspace), written by the session writer thread: 50 searches, 32 sets, patterns up to 1 KiB.
+- **Case preservation** maps all-upper, all-lower and capitalised matches; mixed case keeps the replacement as typed.
+- No new command: the controls live in the Search window.
+
+### Requirement trace {#p4-018-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Scopes: file, selection, project, project and dependencies, workspace, open editors, changed files, named sets | `scopes_come_from_the_project_model_and_cover_only_their_files` (two roots), `changed_files_come_from_version_control`, `history_and_sets_are_private_bounded_and_kept_per_workspace` |
+| Dependency sources and attached documents on request | Same scope test (vendored folder, refusal without dependencies); package folders of open dependency documents (`dependency_plan`) |
+| Previews with context, grouping, incremental updates | Hit `before`/`after` asserted in the scope test; `results_follow_edits_and_file_changes` (edited buffer, new file in the project joins, one outside does not) |
+| Bounded private history per workspace | History test (dedup, long pattern not kept, reopened workspace, nothing in the workspace) |
+| Replace: preview, per-match inclusion, captures, case preservation, one transaction | `replace_takes_chosen_hits_keeps_case_and_undoes_as_one_step`, `a_replace_after_an_external_change_is_refused_and_captures_expand`, `case_follows_the_replaced_text` |
+| Project scope does not walk other projects | Walk starts at the plan's folders (`WalkPlan::units`, unit test `nested_starts_are_walked_once_and_need_a_root`) |
+| Large result sets and cancellation | `large_result_sets_stop_at_the_limit_and_cancel` |
+| Replace across 1,000 files previews, applies and undoes as one step, timed | `search_replace_corpus` (below) |
+| No owner-thread work beyond bookkeeping; bounds | Plans from held state plus at most 4 vendored-folder checks per project and 8 parent checks per open dependency file; constants `MAX_REFRESH_FILES`, `MAX_DEPENDENCY_FOLDERS`, `MAX_NAMED_FILES`, history bounds |
+
+### Measurement {#p4-018-measurement}
+
+`SORITE_CORPUS=~/.cache/sorite-corpus cargo test -p ide-core --features testing --release --test search_replace_corpus -- --ignored --nocapture`, development VM (4 cores, Linux x86_64), 2026-12-22. The entry is copied to a temporary folder first.
+
+| Entry | Matching files | Replaced files | Search | Proposal | Preview | Apply | Undo |
+|---|---|---|---|---|---|---|---|
+| polyglot-monorepo | 4,731 (4,739 hits) | 1,000 | 232 ms | 25 ms | 53 ms | 406 ms | 9 ms |
+
+The 3,731 other files' hits were left out through per-match inclusion. Advisory; no CI gate.
+
+### Unified UI {#p4-018-unified-ui}
+
+Place U9, the Search tool window: a scope list beside **Search**, **History** with **Clear History**, **Saved Sets** and **Save Set** under the filter button, tick boxes on matches and **Preserve case** while the replace field is shown, the lines around a match on hover, and an update note while changed files are read again. Replace keeps the reviewed proposal path (bottom dock). Native only.
+
+### Validation {#p4-018-validation}
+
+| Check | Command | Result |
+|---|---|---|
+| Core | `cargo test -p ide-core --features testing --no-fail-fast` | 1,063 passed, 136 ignored |
+| New tests | `--test search_targets` | 8 passed |
+| Languages and workbench | `cargo test -p ide-workbench -p ide-languages -p ide-language-api -p ide-lang-rust -p ide-lang-dotnet -p ide-lang-python -p ide-lang-javascript -p ide-lang-java -p ide-lang-cpp` | 956 passed, 8 ignored |
+| Desktop | `cargo test -p sorite-desktop --bin sorite` | 263 passed, 8 ignored |
+| Docs | `npm run build` in `docs/` | Built. `cargo clippy -D warnings` (ide-core, ide-workbench, sorite-desktop; after it, `SearchJob.plan` is boxed and a type alias added, and the library and search tests were rerun: pass) and `cargo fmt --check` are clean |
+
+All on the development VM. Windows and macOS: CI runners at the next checkpoint.
+
+### Limits {#p4-018-limits}
+
+- Dependency-source search does not resolve every package in an ecosystem cache; it covers vendored folders and packages already opened.
+- The watcher covers watched folders only, so a file created in an unwatched folder joins at the next search. A reported folder is listed one level deep.
+- Changed-files search is refused until version-control status is known.
+- Matches are per line (a regular expression does not span lines), and a match beyond the 400-character preview cannot be replaced from the results.

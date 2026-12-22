@@ -130,6 +130,83 @@ struct Stored {
     contexts: Vec<(PathBuf, String)>,
     project_settings: BTreeMap<String, BTreeMap<String, String>>,
     manifests: Vec<Stamp>,
+    /// Find in Files history and saved scopes (P4-018).
+    search: SearchMemory,
+}
+
+/// Searches kept in history, newest first.
+pub const MAX_SEARCH_HISTORY: usize = 50;
+/// Named include and exclude sets kept.
+pub const MAX_SEARCH_SETS: usize = 32;
+/// Longest pattern (or glob list) remembered, in bytes; longer searches
+/// are not kept.
+pub const MAX_REMEMBERED_PATTERN: usize = 1024;
+/// Longest set name, in bytes.
+pub const MAX_SET_NAME: usize = 64;
+
+/// The private search memory of a workspace: kept in the configuration
+/// folder with the session, never in the workspace.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SearchMemory {
+    pub history: Vec<SearchHistoryEntry>,
+    pub sets: Vec<SearchSet>,
+}
+
+/// One remembered search.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SearchHistoryEntry {
+    pub pattern: String,
+    pub regex: bool,
+    pub case_sensitive: bool,
+    pub whole_word: bool,
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
+    pub include_ignored: bool,
+    pub target: crate::search_targets::SearchTarget,
+}
+
+impl SearchHistoryEntry {
+    pub fn query(&self) -> crate::search::SearchQuery {
+        crate::search::SearchQuery {
+            pattern: self.pattern.clone(),
+            regex: self.regex,
+            case_sensitive: self.case_sensitive,
+            whole_word: self.whole_word,
+            scope: crate::search::SearchScope {
+                include: self.include.clone(),
+                exclude: self.exclude.clone(),
+                include_ignored: self.include_ignored,
+            },
+        }
+    }
+}
+
+/// Include and exclude patterns saved under a name.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SearchSet {
+    pub name: String,
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
+}
+
+fn small(patterns: &[String]) -> bool {
+    patterns.len() <= crate::search::MAX_SCOPE_PATTERNS
+        && patterns.iter().map(String::len).sum::<usize>() <= MAX_REMEMBERED_PATTERN
+}
+
+fn bounded_search(mut m: SearchMemory) -> SearchMemory {
+    m.history.retain(|h| {
+        h.pattern.len() <= MAX_REMEMBERED_PATTERN && small(&h.include) && small(&h.exclude)
+    });
+    m.history.truncate(MAX_SEARCH_HISTORY);
+    m.sets.retain(|s| {
+        !s.name.is_empty() && s.name.len() <= MAX_SET_NAME && small(&s.include) && small(&s.exclude)
+    });
+    m.sets.truncate(MAX_SEARCH_SETS);
+    m
 }
 
 /// One write the writer thread carries out.
@@ -137,8 +214,9 @@ struct Stored {
 struct Job {
     path: PathBuf,
     stored: Stored,
-    /// Folders whose manifests are stamped, with the manifest names.
-    manifest_dirs: Vec<PathBuf>,
+    /// Folders whose manifests are stamped, with the manifest names
+    /// (`None`: keep the stamps as they are).
+    manifest_dirs: Option<Vec<PathBuf>>,
     markers: Vec<ide_languages::provider::RootMarker>,
 }
 
@@ -230,7 +308,9 @@ fn write_loop(shared: Arc<Shared>) {
         let Some(mut job) = job else {
             return;
         };
-        job.stored.manifests = manifests(&job.manifest_dirs, &job.markers);
+        if let Some(dirs) = &job.manifest_dirs {
+            job.stored.manifests = manifests(dirs, &job.markers);
+        }
         let result = serde_json::to_vec_pretty(&job.stored)
             .map_err(|e| e.to_string())
             .and_then(|bytes| {
@@ -314,6 +394,7 @@ fn bounded(mut s: Stored) -> Stored {
         s.project_settings.remove(&last);
     }
     s.manifests.truncate(MAX_MANIFEST_STAMPS);
+    s.search = bounded_search(s.search);
     s
 }
 
@@ -587,7 +668,28 @@ impl crate::Ide {
             contexts,
             project_settings: self.project_model.project_settings().clone(),
             manifests: Vec::new(),
+            search: self.loaded_session(&path).search.clone(),
         };
+        self.post_session(path, stored, Some(manifest_dirs), markers);
+    }
+
+    /// The stored session of the open roots, read (bounded) on first use.
+    fn loaded_session(&mut self, path: &Path) -> &Stored {
+        let roots = self.workspace_session.roots.clone();
+        &self
+            .workspace_session
+            .loaded
+            .get_or_insert_with(|| read(path, &roots))
+            .0
+    }
+
+    fn post_session(
+        &mut self,
+        path: PathBuf,
+        stored: Stored,
+        manifest_dirs: Option<Vec<PathBuf>>,
+        markers: Vec<ide_languages::provider::RootMarker>,
+    ) {
         // A later restore in this run sees what was stored.
         self.workspace_session.loaded = Some((stored.clone(), None));
         self.workspace_session.post(Job {
@@ -596,6 +698,116 @@ impl crate::Ide {
             manifest_dirs,
             markers,
         });
+    }
+
+    /// Change the search memory and write the session (manifest stamps
+    /// are kept as they were read).
+    fn update_search_memory(&mut self, change: impl FnOnce(&mut SearchMemory)) {
+        let Some(path) = self.session_file() else {
+            return;
+        };
+        let mut stored = self.loaded_session(&path).clone();
+        let before = stored.search.clone();
+        change(&mut stored.search);
+        stored.search = bounded_search(stored.search);
+        if stored.search == before {
+            return;
+        }
+        stored.version = SESSION_VERSION;
+        stored.roots = self.workspace_session.roots.clone();
+        self.post_session(path, stored, None, Vec::new());
+        self.mark(crate::invalidations::Invalidation::Search);
+    }
+
+    /// The workspace's search history, newest first (private: kept in the
+    /// configuration folder).
+    pub fn search_history(&mut self) -> Vec<SearchHistoryEntry> {
+        match self.session_file() {
+            Some(path) => self.loaded_session(&path).search.history.clone(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Remember a search (newest first, duplicates moved to the front).
+    /// Long patterns are not kept.
+    pub(crate) fn remember_search(
+        &mut self,
+        query: &crate::search::SearchQuery,
+        target: &crate::search_targets::SearchTarget,
+    ) {
+        let entry = SearchHistoryEntry {
+            pattern: query.pattern.clone(),
+            regex: query.regex,
+            case_sensitive: query.case_sensitive,
+            whole_word: query.whole_word,
+            include: query.scope.include.clone(),
+            exclude: query.scope.exclude.clone(),
+            include_ignored: query.scope.include_ignored,
+            target: target.clone(),
+        };
+        if entry.pattern.len() > MAX_REMEMBERED_PATTERN
+            || !small(&entry.include)
+            || !small(&entry.exclude)
+        {
+            return;
+        }
+        self.update_search_memory(|m| {
+            m.history
+                .retain(|h| h.pattern != entry.pattern || h.target != entry.target);
+            m.history.insert(0, entry);
+            m.history.truncate(MAX_SEARCH_HISTORY);
+        });
+    }
+
+    /// Forget the workspace's search history.
+    pub fn clear_search_history(&mut self) {
+        self.update_search_memory(|m| m.history.clear());
+    }
+
+    /// Include and exclude sets saved by name.
+    pub fn search_sets(&mut self) -> Vec<SearchSet> {
+        match self.session_file() {
+            Some(path) => self.loaded_session(&path).search.sets.clone(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Save (or replace) a named include and exclude set.
+    pub fn save_search_set(&mut self, set: SearchSet) -> Result<(), String> {
+        let name = set.name.trim().to_owned();
+        if name.is_empty() || name.len() > MAX_SET_NAME {
+            return Err(format!("A set needs a name of 1 to {MAX_SET_NAME} bytes"));
+        }
+        if !small(&set.include) || !small(&set.exclude) {
+            return Err("The set has too many or too long patterns".into());
+        }
+        crate::search::ScopeFilter::compile(&crate::search::SearchScope {
+            include: set.include.clone(),
+            exclude: set.exclude.clone(),
+            include_ignored: false,
+        })?;
+        if self.session_file().is_none() {
+            return Err("Open a folder first".into());
+        }
+        let full = {
+            let path = self.session_file().unwrap_or_default();
+            let sets = &self.loaded_session(&path).search.sets;
+            sets.len() >= MAX_SEARCH_SETS && !sets.iter().any(|s| s.name == name)
+        };
+        if full {
+            return Err(format!("At most {MAX_SEARCH_SETS} sets are kept"));
+        }
+        let set = SearchSet { name, ..set };
+        self.update_search_memory(|m| match m.sets.iter_mut().find(|s| s.name == set.name) {
+            Some(old) => *old = set,
+            None => m.sets.push(set),
+        });
+        Ok(())
+    }
+
+    /// Delete a named set.
+    pub fn delete_search_set(&mut self, name: &str) {
+        self.update_search_memory(|m| m.sets.retain(|s| s.name != name));
     }
 
     /// Whether opening a folder restores its editors (`startup.mode =

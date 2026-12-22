@@ -75,6 +75,27 @@ A full event queue, too many changed paths, or the platform reporting lost event
 - *Search ignored files* also searches Git-ignored and excluded folders.
 - Hits stream to the page while the search runs and stop at the result limit.
 
+### Scopes, freshness and replace (P4-018)
+
+Every scope goes through one entry point, `Ide::search_in(query, target, limits)`. A `SearchTarget` resolves, on the owner thread and from state the core already holds, to a walk plan: the folders to walk, files to read as named, and dependency folders. The walk itself runs on the scan worker as before.
+
+| Target | Plan |
+|---|---|
+| Workspace | Every root (the ignore rules apply) |
+| Project, project and dependencies | The project model's source folders (references followed transitively), with exclusions and nested default-layout projects added to the exclude patterns unless they are searched too. The walk starts at those folders, so other projects are never read. |
+| File, selection | One file; a selection keeps only matches wholly inside it |
+| Open editors | The open documents' files |
+| Changed files | Version-control status (untracked folders are walked); refused, with status started, until it is known |
+| Dependency sources | Vendored folders in the project's root and the package folders of open dependency files (at most 64), walked without the ignore rules. Read-only caches stay read-only: replace skips them. |
+
+**Freshness.** While results are shown, the core keeps bookkeeping only: paths the watcher reports (at most 256, beyond that a full search is needed) and the open documents' revisions. `search_freshness` reports what changed. `refresh_search`, called by the Search view while it is shown, re-reads only those files on the worker, through the original plan and patterns, and splices their hits in place. A reported folder is listed one level deep. Nothing runs while the view is hidden.
+
+**History and sets.** Up to 50 searches and 32 named include/exclude sets are kept per set of roots, in the session file in the configuration folder (written by the session writer thread, never in the workspace).
+
+**Replace** builds one proposal from the hits: each edit carries the matched text, so a file changed since the search is refused. Hits can be left out by path, line and column, and *preserve case* maps all-upper, all-lower and capitalised matches. Applied, the proposal is one transaction and one undo step.
+
+**Context.** Each hit carries the lines before and after it, trimmed to 200 characters, so previews need no extra reads.
+
 ### The text index (opt-in)
 
 With **Text search index** on (`search.text_index`, off by default), the coordinator keeps a trigram index of file text, and Find in Files reads only the files that can match. The index only speeds the search up. The matcher still checks every file it reads, so results are always exactly those of a full scan.

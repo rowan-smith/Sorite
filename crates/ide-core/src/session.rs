@@ -70,6 +70,8 @@ pub mod roots;
 
 #[path = "search.rs"]
 pub mod search;
+#[path = "search_targets.rs"]
+pub mod search_targets;
 
 #[path = "watch.rs"]
 pub mod watch;
@@ -473,6 +475,8 @@ enum PendingJob {
         epoch: u64,
         /// Text searches: which one (older ones are dropped).
         generation: Option<u64>,
+        /// A refresh of files that changed after the search (P4-018).
+        refresh: bool,
     },
     /// An agent tool's listing or search, for this call, started under
     /// this permission epoch.
@@ -3391,8 +3395,19 @@ impl Ide {
                 (PendingJob::FileOp { epoch, op }, Outcome::FileOpDone(result)) => {
                     self.finish_file_op(epoch, op, result, events);
                 }
-                (PendingJob::Search { epoch, generation }, Outcome::Searched(output)) => {
-                    self.finish_search(epoch, generation, output, events);
+                (
+                    PendingJob::Search {
+                        epoch,
+                        generation,
+                        refresh,
+                    },
+                    Outcome::Searched(output),
+                ) => {
+                    if refresh {
+                        self.finish_search_refresh(epoch, generation, output, events);
+                    } else {
+                        self.finish_search(epoch, generation, output, events);
+                    }
                 }
                 (PendingJob::Recovery { key, write }, Outcome::FileOpDone(result)) => {
                     self.finish_recovery_job(key, write, result);

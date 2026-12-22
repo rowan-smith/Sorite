@@ -40,7 +40,6 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - **Checkpoint after 006 (006 done): stop for owner review.** Indexing foundation (001–006): storage choice, coordinator behaviour under load, correctness of invalidation and measured cost on the corpus. Evidence: /docs/docs/roadmap/phase-4-validation.md#p4-006-checkpoint.
 - **Checkpoint after 010 (010 done): stop for owner review.** Project model and lifecycle (007–010): evaluated-model security, cross-platform project discovery and updated compatibility matrices. Evidence: /docs/docs/roadmap/phase-4-validation.md#p4-010-checkpoint.
 - **Checkpoint after 015 (015 done): stop for owner review.** Navigation and refactoring (011–015): data-safety of workspace transactions, provider coverage and honest capability reporting. Evidence: /docs/docs/roadmap/phase-4-validation.md#p4-015-checkpoint.
-- 018: Advanced search and coordinated replace (`018-advanced-search-replace.md`; depends: P4-005, P4-007, P4-013)
 - 019: Structural and semantic search and replace (`019-structural-semantic-search.md`; depends: P4-018, P4-006)
 - 020: Framework intelligence contract and .NET frameworks (`020-framework-intelligence-dotnet.md`; depends: P4-008, P4-011, P4-016)
 - 021: Framework intelligence: Java and JavaScript or TypeScript (`021-framework-intelligence-java-js.md`; depends: P4-020, P4-009)

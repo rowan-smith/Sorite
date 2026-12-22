@@ -8,7 +8,9 @@ use eframe::egui::{self, Key, Modifiers, Role, WidgetInfo};
 use ide_core::Ide;
 use ide_core::search::SearchHit;
 use ide_workbench::model::icons::Icon;
-use ide_workbench::model::search::{Open, Row, Search, SearchView, Status, Toggle, split_preview};
+use ide_workbench::model::search::{
+    Open, Row, ScopeChoice, Search, SearchView, Status, Toggle, split_preview,
+};
 
 use crate::components::{self, TreeKey};
 use crate::icons;
@@ -24,6 +26,16 @@ pub enum SearchAction {
     Open(Open),
     /// Review replacing every hit, or those of one file.
     Replace(Option<PathBuf>),
+    /// Re-read the files that changed since the results (P4-018).
+    Refresh,
+    /// Fill the fields from a history entry (by index).
+    UseHistory(usize),
+    ClearHistory,
+    /// Fill include and exclude from a saved set (by index).
+    UseSet(usize),
+    /// Save include and exclude under the typed name.
+    SaveSet,
+    DeleteSet(String),
 }
 
 fn row_id(row: Row, view: &SearchView, hits: &[SearchHit]) -> egui::Id {
@@ -109,18 +121,63 @@ pub fn show(
             "Files to include or exclude",
             &mut model.fields.show_scope,
         );
+        let before = model.fields.scope;
+        egui::ComboBox::from_id_salt("search-scope")
+            .selected_text(model.fields.scope.label())
+            .show_ui(ui, |ui| {
+                for choice in ScopeChoice::ALL {
+                    ui.selectable_value(&mut model.fields.scope, choice, choice.label());
+                }
+            })
+            .response
+            .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "Search scope"));
+        if model.fields.scope != before
+            && !matches!(ide.search_state(), ide_core::search::SearchState::Idle)
+            && !model.fields.pattern.is_empty()
+        {
+            action = Some(SearchAction::Run);
+        }
+        if let Some((history, _)) = &model.memory {
+            ui.menu_button("History", |ui| {
+                if history.is_empty() {
+                    ui.weak("No searches yet");
+                }
+                for (i, entry) in history.iter().enumerate().take(20) {
+                    let text = format!("{}  ({})", entry.pattern, entry.target.label());
+                    if ui.button(text).clicked() {
+                        action = Some(SearchAction::UseHistory(i));
+                        ui.close();
+                    }
+                }
+                if !history.is_empty() {
+                    ui.separator();
+                    if ui.button("Clear History").clicked() {
+                        action = Some(SearchAction::ClearHistory);
+                        ui.close();
+                    }
+                }
+            });
+        }
         if ui.button("Search").clicked() {
             action = Some(SearchAction::Run);
         }
         if model.fields.show_replace {
             let done = matches!(ide.search_state(), ide_core::search::SearchState::Done(r) if !r.hits.is_empty());
+            let left_out = model.excluded_count();
+            let label = if left_out == 0 {
+                "Replace All…".to_owned()
+            } else {
+                format!("Replace ({left_out} left out)…")
+            };
             if ui
-                .add_enabled(done, egui::Button::new("Replace All…"))
-                .on_hover_text("Review replacing every match")
+                .add_enabled(done, egui::Button::new(label))
+                .on_hover_text("Review replacing every ticked match")
                 .clicked()
             {
                 action = Some(SearchAction::Replace(None));
             }
+            ui.checkbox(&mut model.fields.preserve_case, "Preserve case")
+                .on_hover_text("Replacements take the case of the text they replace");
         }
     });
     if model.fields.show_scope {
@@ -150,6 +207,44 @@ pub fn show(
         if ui.checkbox(&mut ignored, "Search ignored files").changed() {
             action = Some(SearchAction::Toggle(Toggle::IncludeIgnored));
         }
+        // Saved include and exclude sets.
+        ui.horizontal(|ui| {
+            if let Some((_, sets)) = &model.memory {
+                ui.menu_button("Saved Sets", |ui| {
+                    if sets.is_empty() {
+                        ui.weak("No saved sets");
+                    }
+                    for (i, set) in sets.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            if ui.button(&set.name).clicked() {
+                                action = Some(SearchAction::UseSet(i));
+                                ui.close();
+                            }
+                            if ui.small_button("Delete").clicked() {
+                                action = Some(SearchAction::DeleteSet(set.name.clone()));
+                                ui.close();
+                            }
+                        });
+                    }
+                });
+            }
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut model.set_name)
+                    .hint_text("Set name")
+                    .desired_width(t.sizes.field_narrow),
+            );
+            r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Set name"));
+            if ui
+                .add_enabled(
+                    !model.set_name.trim().is_empty(),
+                    egui::Button::new("Save Set"),
+                )
+                .on_hover_text("Save these include and exclude patterns under the name")
+                .clicked()
+            {
+                action = Some(SearchAction::SaveSet);
+            }
+        });
     }
 
     let hits = Search::hits(ide);
@@ -184,11 +279,30 @@ pub fn show(
             r.widget_info(|| WidgetInfo::labeled(Role::Alert, true, message));
         }
     }
-    if view.stale {
+    if ide.search_refreshing() {
         ui.horizontal(|ui| {
-            ui.colored_label(c.warning, "Files changed since this search.");
-            if ui.small_button("Search Again").clicked() {
-                action = Some(SearchAction::Run);
+            ui.spinner();
+            ui.weak("Updating changed files…");
+        });
+    } else if view.stale {
+        ui.horizontal(|ui| match ide.search_freshness() {
+            ide_core::search::SearchFreshness::Changed(n) => {
+                ui.colored_label(
+                    c.warning,
+                    format!(
+                        "{n} {} changed since this search.",
+                        if n == 1 { "file" } else { "files" }
+                    ),
+                );
+                if ui.small_button("Update").clicked() {
+                    action = Some(SearchAction::Refresh);
+                }
+            }
+            _ => {
+                ui.colored_label(c.warning, "Many files changed since this search.");
+                if ui.small_button("Search Again").clicked() {
+                    action = Some(SearchAction::Run);
+                }
             }
         });
     }
@@ -299,6 +413,45 @@ pub fn show(
                     Row::Hit { hit, .. } => {
                         let h = &hits[hit];
                         let mut x = r.rect.left() + t.spacing.s + icon + t.sizes.indent;
+                        if replace_shown {
+                            // Tick to take part in a replace.
+                            let at = egui::Rect::from_min_size(
+                                egui::pos2(x - icon - t.spacing.s, mid - icon / 2.0),
+                                egui::vec2(icon, icon),
+                            );
+                            let included = model.is_included(h);
+                            ui.painter().rect_stroke(
+                                at.shrink(2.0),
+                                style::radius(t.shape.radius),
+                                egui::Stroke::new(1.0, c.muted),
+                                egui::StrokeKind::Inside,
+                            );
+                            if included {
+                                ui.painter().rect_filled(at.shrink(4.0), 1.0, c.accent);
+                            }
+                            let tick =
+                                ui.interact(at, r.response.id.with("tick"), egui::Sense::CLICK);
+                            tick.widget_info(|| {
+                                WidgetInfo::selected(
+                                    Role::CheckBox,
+                                    true,
+                                    included,
+                                    "Include in replace",
+                                )
+                            });
+                            if tick.clicked() {
+                                model.toggle_hit(h);
+                            }
+                        }
+                        let context: Vec<&str> = [
+                            h.before.as_deref(),
+                            Some(h.preview.as_str()),
+                            h.after.as_deref(),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .collect();
+                        r.response.clone().on_hover_text(context.join("\n"));
                         let line = format!("{}", h.line + 1);
                         let l = labels.lay(ui.ctx(), &line, c.muted, row_h * 4.0);
                         let s = Labels::size(ui.ctx(), &l);

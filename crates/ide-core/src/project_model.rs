@@ -832,18 +832,7 @@ impl crate::Ide {
     pub fn project_search_scope(&self, id: &str) -> Option<crate::search::SearchScope> {
         let model = self.project_model.model();
         let project = model.project(id)?;
-        let labelled = self.roots.len() > 1;
-        let pattern = |path: &Path| -> Option<String> {
-            let root = self.owner_root(path)?;
-            let rel = path.strip_prefix(root.root()).ok()?;
-            let rel = rel.to_string_lossy().replace('\\', "/");
-            Some(match (labelled, rel.is_empty()) {
-                (true, true) => root.label().to_owned(),
-                (true, false) => format!("{}/{rel}", root.label()),
-                (false, true) => String::new(),
-                (false, false) => rel,
-            })
-        };
+        let pattern = |path: &Path| self.search_pattern(path);
         let mut scope = crate::search::SearchScope::default();
         for set in &project.source_sets {
             let p = pattern(&set.path)?;
@@ -871,6 +860,22 @@ impl crate::Ide {
         scope.include.truncate(crate::search::MAX_SCOPE_PATTERNS);
         scope.exclude.truncate(crate::search::MAX_SCOPE_PATTERNS);
         Some(scope)
+    }
+
+    /// A folder as a search scope pattern: relative to the root that owns
+    /// it, after the root's label when several are open (empty for a
+    /// whole single root). `None` outside the open folders.
+    pub(crate) fn search_pattern(&self, path: &Path) -> Option<String> {
+        let labelled = self.roots.len() > 1;
+        let root = self.owner_root(path)?;
+        let rel = path.strip_prefix(root.root()).ok()?;
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        Some(match (labelled, rel.is_empty()) {
+            (true, true) => root.label().to_owned(),
+            (true, false) => format!("{}/{rel}", root.label()),
+            (false, true) => String::new(),
+            (false, false) => rel,
+        })
     }
 
     /// Explicit active-context choices, for session persistence.

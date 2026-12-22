@@ -17,9 +17,13 @@ use ide_core::Ide;
 
 use super::resources::Resources;
 use ide_core::documents::DocumentId;
-use ide_core::search::{SearchHit, SearchLimits, SearchQuery, SearchScope, SearchState};
+use ide_core::search::{
+    ReplaceOptions, SearchFreshness, SearchHit, SearchLimits, SearchQuery, SearchScope, SearchState,
+};
+use ide_core::search_targets::SearchTarget;
 use ide_core::targets::TargetState;
 use ide_core::transaction::{ChangeTarget, EditProposal};
+use ide_core::workspace_session::{SearchHistoryEntry, SearchSet};
 
 /// Comma- or newline-separated glob patterns, trimmed, empty ones dropped
 /// (`parseGlobs`).
@@ -56,6 +60,113 @@ pub struct Fields {
     pub show_scope: bool,
     /// The replace field is shown.
     pub show_replace: bool,
+    /// Which files the search covers (P4-018).
+    pub scope: ScopeChoice,
+    /// Replacements take the case of the text they replace.
+    pub preserve_case: bool,
+}
+
+/// The scopes the person can pick (P4-018); resolved against the active
+/// editor when the search starts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ScopeChoice {
+    #[default]
+    Workspace,
+    Project,
+    ProjectWithDependencies,
+    CurrentFile,
+    Selection,
+    OpenEditors,
+    ChangedFiles,
+    DependencySources,
+}
+
+impl ScopeChoice {
+    pub const ALL: [ScopeChoice; 8] = [
+        ScopeChoice::Workspace,
+        ScopeChoice::Project,
+        ScopeChoice::ProjectWithDependencies,
+        ScopeChoice::CurrentFile,
+        ScopeChoice::Selection,
+        ScopeChoice::OpenEditors,
+        ScopeChoice::ChangedFiles,
+        ScopeChoice::DependencySources,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ScopeChoice::Workspace => "Workspace",
+            ScopeChoice::Project => "Project",
+            ScopeChoice::ProjectWithDependencies => "Project and dependencies",
+            ScopeChoice::CurrentFile => "Current file",
+            ScopeChoice::Selection => "Selection",
+            ScopeChoice::OpenEditors => "Open editors",
+            ScopeChoice::ChangedFiles => "Changed files",
+            ScopeChoice::DependencySources => "Dependency sources",
+        }
+    }
+
+    /// The core target, from the active editor's file and selection
+    /// (zero-based line and column in characters).
+    pub fn target(self, ide: &Ide, active: &ActiveEditor) -> Result<SearchTarget, String> {
+        let file = || {
+            active
+                .file
+                .clone()
+                .ok_or_else(|| "Open a file first".to_owned())
+        };
+        let project = || -> Result<String, String> {
+            let path = file().map_err(|_| "Open a file of the project first".to_owned())?;
+            ide.project_context_for(&path)
+                .map(|p| p.id.clone())
+                .ok_or_else(|| "The current file belongs to no project".to_owned())
+        };
+        Ok(match self {
+            ScopeChoice::Workspace => SearchTarget::Workspace,
+            ScopeChoice::Project => SearchTarget::Project { id: project()? },
+            ScopeChoice::ProjectWithDependencies => {
+                SearchTarget::ProjectWithDependencies { id: project()? }
+            }
+            ScopeChoice::CurrentFile => SearchTarget::File { path: file()? },
+            ScopeChoice::Selection => {
+                let path = file()?;
+                let (start, end) = active
+                    .selection
+                    .filter(|(a, b)| a != b)
+                    .ok_or("Select some text first")?;
+                SearchTarget::Selection { path, start, end }
+            }
+            ScopeChoice::OpenEditors => SearchTarget::OpenEditors,
+            ScopeChoice::ChangedFiles => SearchTarget::ChangedFiles,
+            ScopeChoice::DependencySources => SearchTarget::DependencySources { id: project()? },
+        })
+    }
+}
+
+/// The active editor, for scopes that depend on it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ActiveEditor {
+    pub file: Option<PathBuf>,
+    /// Zero-based (line, column) of the selection's start and end.
+    pub selection: Option<((usize, usize), (usize, usize))>,
+}
+
+impl ActiveEditor {
+    /// The active document's file and selection.
+    pub fn of(ide: &Ide, doc: Option<DocumentId>) -> Self {
+        let Some(doc) = doc.and_then(|d| ide.document(d)) else {
+            return Self::default();
+        };
+        let range = doc.selection.range();
+        let at = |c: usize| {
+            let p = doc.text.char_to_position(c);
+            (p.line, p.column)
+        };
+        Self {
+            file: Some(doc.path.clone()),
+            selection: (!range.is_empty()).then(|| (at(range.start), at(range.end))),
+        }
+    }
 }
 
 impl Fields {
@@ -225,8 +336,13 @@ pub struct Search {
     selected: Option<(PathBuf, Option<(usize, usize)>)>,
     /// The query of the results shown (for replace).
     asked: Option<SearchQuery>,
-    /// Open documents and their revisions when the search started.
-    revisions: Vec<(DocumentId, ide_core::text::Revision)>,
+    /// Hits left out of a replace, by path, line and first column.
+    excluded: HashSet<(PathBuf, usize, usize)>,
+    /// The workspace's search history and saved sets, read when the
+    /// window first needs them and again after they change.
+    pub memory: Option<(Vec<SearchHistoryEntry>, Vec<SearchSet>)>,
+    /// The name typed for saving the include and exclude fields.
+    pub set_name: String,
     /// Builds of the view (a hidden view builds none).
     pub builds: u64,
     /// Focus the field on the next frame.
@@ -236,16 +352,101 @@ pub struct Search {
 impl Search {
     /// Search for the fields' pattern (cancels a running search).
     pub fn run(&mut self, ide: &mut Ide) -> Result<(), String> {
+        self.run_in(ide, &ActiveEditor::default())
+    }
+
+    /// Search the chosen scope, resolved against the active editor.
+    pub fn run_in(&mut self, ide: &mut Ide, active: &ActiveEditor) -> Result<(), String> {
         let query = self.fields.query();
         if query.pattern.is_empty() {
             return Ok(());
         }
-        ide.search_workspace(&query, SearchLimits::default())?;
+        let target = self.fields.scope.target(ide, active)?;
+        ide.search_in(&query, &target, SearchLimits::default())?;
+        self.memory = None;
         self.asked = Some(query);
-        self.revisions = revisions(ide);
+        self.excluded.clear();
         self.collapsed.clear();
         self.selected = None;
         Ok(())
+    }
+
+    /// Re-read files changed since the results (the view asks while it is
+    /// shown).
+    pub fn refresh(&mut self, ide: &mut Ide) -> Result<(), String> {
+        ide.refresh_search()
+    }
+
+    /// The workspace's search history and saved sets (read once, until
+    /// [`Search::forget_memory`]).
+    pub fn memory(&mut self, ide: &mut Ide) -> &(Vec<SearchHistoryEntry>, Vec<SearchSet>) {
+        self.memory
+            .get_or_insert_with(|| (ide.search_history(), ide.search_sets()))
+    }
+
+    /// Read the history and sets again next time (they changed).
+    pub fn forget_memory(&mut self) {
+        self.memory = None;
+    }
+
+    /// Fill the fields from a history entry (the scope stays as chosen
+    /// when the entry's target was the workspace or another file's).
+    pub fn use_history(&mut self, entry: &SearchHistoryEntry) {
+        let f = &mut self.fields;
+        f.pattern = entry.pattern.clone();
+        f.regex = entry.regex;
+        f.case_sensitive = entry.case_sensitive;
+        f.whole_word = entry.whole_word;
+        f.include = entry.include.join(", ");
+        f.exclude = entry.exclude.join(", ");
+        f.include_ignored = entry.include_ignored;
+        f.show_scope |= !entry.include.is_empty() || !entry.exclude.is_empty();
+        f.scope = match &entry.target {
+            SearchTarget::Workspace => ScopeChoice::Workspace,
+            SearchTarget::Project { .. } => ScopeChoice::Project,
+            SearchTarget::ProjectWithDependencies { .. } => ScopeChoice::ProjectWithDependencies,
+            SearchTarget::File { .. } => ScopeChoice::CurrentFile,
+            SearchTarget::Selection { .. } => ScopeChoice::Selection,
+            SearchTarget::OpenEditors => ScopeChoice::OpenEditors,
+            SearchTarget::ChangedFiles => ScopeChoice::ChangedFiles,
+            SearchTarget::DependencySources { .. } => ScopeChoice::DependencySources,
+        };
+    }
+
+    /// Fill the include and exclude fields from a saved set.
+    pub fn use_set(&mut self, set: &SearchSet) {
+        self.fields.include = set.include.join(", ");
+        self.fields.exclude = set.exclude.join(", ");
+        self.fields.show_scope = true;
+    }
+
+    /// Save the include and exclude fields under `name`.
+    pub fn save_set(&self, ide: &mut Ide, name: &str) -> Result<(), String> {
+        ide.save_search_set(SearchSet {
+            name: name.to_owned(),
+            include: parse_globs(&self.fields.include),
+            exclude: parse_globs(&self.fields.exclude),
+        })
+    }
+
+    /// Whether a hit takes part in a replace.
+    pub fn is_included(&self, hit: &SearchHit) -> bool {
+        !self
+            .excluded
+            .contains(&(hit.path.clone(), hit.line, hit.columns.start))
+    }
+
+    /// Leave a hit out of a replace, or take it back in.
+    pub fn toggle_hit(&mut self, hit: &SearchHit) {
+        let key = (hit.path.clone(), hit.line, hit.columns.start);
+        if !self.excluded.remove(&key) {
+            self.excluded.insert(key);
+        }
+    }
+
+    /// Hits left out of a replace.
+    pub fn excluded_count(&self) -> usize {
+        self.excluded.len()
     }
 
     /// Search for `pattern` (Search Everywhere's hand-over, or the
@@ -309,7 +510,8 @@ impl Search {
         resources.set_roots(Resources::local_roots(ide));
         let groups = group_hits(hits, |p| shown_path(&mut resources, ide, p));
         let rows = self.rows(&groups, hits);
-        let stale = matches!(status, Status::Done { .. }) && revisions(ide) != self.revisions;
+        let freshness = ide.search_freshness();
+        let stale = matches!(status, Status::Done { .. }) && freshness != SearchFreshness::Current;
         let disconnected = ide
             .roots()
             .iter()
@@ -429,7 +631,12 @@ impl Search {
     /// (`only`: the hits in that file).
     pub fn replace(&self, ide: &Ide, only: Option<&Path>) -> Result<EditProposal, String> {
         let query = self.asked.as_ref().ok_or("search first")?;
-        let mut proposal = ide.proposal_from_search(query, &self.fields.replacement)?;
+        let options = ReplaceOptions {
+            preserve_case: self.fields.preserve_case,
+            excluded: self.excluded.clone(),
+        };
+        let mut proposal =
+            ide.proposal_from_search_with(query, &self.fields.replacement, &options)?;
         if let Some(path) = only {
             proposal.changes.retain(|c| match &c.target {
                 ChangeTarget::Document { id, .. } => {
@@ -470,12 +677,6 @@ pub fn row_key(
     }
 }
 
-fn revisions(ide: &Ide) -> Vec<(DocumentId, ide_core::text::Revision)> {
-    let mut all: Vec<_> = ide.documents().map(|d| (d.id, d.revision())).collect();
-    all.sort_by_key(|(id, _)| *id);
-    all
-}
-
 /// A path as lists show it: relative to its root, after the root's
 /// label when several are open ([`Resources::label`]).
 pub fn shown_path(resources: &mut Resources, ide: &Ide, path: &Path) -> String {
@@ -513,6 +714,8 @@ mod tests {
             line,
             columns,
             preview: preview.into(),
+            before: None,
+            after: None,
         }
     }
 

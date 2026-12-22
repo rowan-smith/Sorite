@@ -981,6 +981,16 @@ impl SoriteApp {
             ui.weak("Open a folder to search its files.");
             return;
         }
+        // Shown: keep the results current (files edited or changed on disk
+        // are read again in the background) and the history at hand.
+        if matches!(
+            self.ide.search_freshness(),
+            ide_core::search::SearchFreshness::Changed(_)
+        ) && let Err(err) = self.search.refresh(&mut self.ide)
+        {
+            self.notify(Notice::Warning(err));
+        }
+        self.search.memory(&mut self.ide);
         let Some(action) =
             crate::search_ui::show(ui, &mut self.search, &mut self.labels, &self.ide)
         else {
@@ -988,9 +998,55 @@ impl SoriteApp {
         };
         match action {
             SearchAction::Run => {
-                if let Err(err) = self.search.run(&mut self.ide) {
+                let active =
+                    ide_workbench::model::search::ActiveEditor::of(&self.ide, self.active());
+                if let Err(err) = self.search.run_in(&mut self.ide, &active) {
                     self.notify(Notice::Warning(err));
                 }
+            }
+            SearchAction::Refresh => {
+                if let Err(err) = self.search.refresh(&mut self.ide) {
+                    self.notify(Notice::Warning(err));
+                }
+            }
+            SearchAction::UseHistory(i) => {
+                let entry = self
+                    .search
+                    .memory
+                    .as_ref()
+                    .and_then(|(h, _)| h.get(i).cloned());
+                if let Some(entry) = entry {
+                    self.search.use_history(&entry);
+                }
+            }
+            SearchAction::ClearHistory => {
+                self.ide.clear_search_history();
+                self.search.forget_memory();
+            }
+            SearchAction::UseSet(i) => {
+                let set = self
+                    .search
+                    .memory
+                    .as_ref()
+                    .and_then(|(_, s)| s.get(i).cloned());
+                if let Some(set) = set {
+                    self.search.use_set(&set);
+                }
+            }
+            SearchAction::SaveSet => {
+                let name = self.search.set_name.trim().to_owned();
+                match self.search.save_set(&mut self.ide, &name) {
+                    Ok(()) => {
+                        self.search.set_name.clear();
+                        self.search.forget_memory();
+                        self.notify(Notice::Info(format!("Saved the set {name}")));
+                    }
+                    Err(err) => self.notify(Notice::Warning(err)),
+                }
+            }
+            SearchAction::DeleteSet(name) => {
+                self.ide.delete_search_set(&name);
+                self.search.forget_memory();
             }
             SearchAction::Cancel => self.search.cancel(&mut self.ide),
             SearchAction::Toggle(toggle) => {

@@ -266,7 +266,14 @@ pub struct SearchHit {
     pub columns: Range<usize>,
     /// The line, trimmed to a bounded length for display.
     pub preview: String,
+    /// The lines before and after, trimmed to [`MAX_CONTEXT_CHARS`]
+    /// (P4-018); `None` at the start or end of the file.
+    pub before: Option<String>,
+    pub after: Option<String>,
 }
+
+/// Characters kept of a context line.
+pub const MAX_CONTEXT_CHARS: usize = 200;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SearchResults {
@@ -317,6 +324,8 @@ pub struct SearchJob {
     /// For a file listing: the index store whose folder listings answer
     /// instead of a walk, when they are complete.
     listing: Option<Arc<ide_index_store::IndexStore>>,
+    /// Which files the search covers (P4-018).
+    plan: Box<crate::search_targets::WalkPlan>,
 }
 
 #[derive(Debug)]
@@ -349,8 +358,46 @@ impl SearchJob {
                 return SearchOutput::Files(files, truncated, true);
             }
         }
+        if let Some(paths) = &self.plan.refresh {
+            // A folder the watcher reported (files created or removed in
+            // it) is read again file by file, without descending.
+            let mut files = Vec::new();
+            for path in paths {
+                match std::fs::symlink_metadata(path) {
+                    Ok(meta) if meta.is_dir() => {
+                        if let Ok(entries) = std::fs::read_dir(path) {
+                            let mut children: Vec<PathBuf> = entries
+                                .take(MAX_REFRESH_FOLDER_ENTRIES)
+                                .filter_map(Result::ok)
+                                .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+                                .map(|e| e.path())
+                                .collect();
+                            children.sort();
+                            files.extend(children);
+                        }
+                    }
+                    _ => files.push(path.clone()),
+                }
+            }
+            return SearchOutput::Text(self.search_files(&files, true));
+        }
         let mut output = self.walk();
         if let SearchOutput::Text(results) = &mut output {
+            if !results.cancelled && !self.plan.files.is_empty() {
+                let named = self.search_files(&self.plan.files, false);
+                let left = self.limits.max_matches.saturating_sub(results.hits.len());
+                let full = named.hits.len() > left;
+                results.hits.extend(named.hits.into_iter().take(left));
+                results.files_searched += named.files_searched;
+                results.cancelled |= named.cancelled;
+                if full && results.truncated.is_none() {
+                    results.truncated =
+                        Some(format!("stopped after {} matches", self.limits.max_matches));
+                }
+                if results.truncated.is_none() {
+                    results.truncated = named.truncated;
+                }
+            }
             self.search_unvisited_documents(results);
         }
         output
@@ -379,6 +426,7 @@ impl SearchJob {
             };
             if !self.exclusions.visits(self.consumer, path, false)
                 || !self.in_scope(index, root, path, false)
+                || !self.plan.walks(path)
             {
                 continue;
             }
@@ -432,13 +480,17 @@ impl SearchJob {
             crate::indexing::text::TextPrefilter::build(&q.store, &q.roots, &q.trigrams)
         });
         results.index_used = prefilter.is_some();
-        for (index, root) in self.roots.iter().enumerate() {
-            // Roots inside this one are walked as themselves.
-            let nested: Vec<&PathBuf> = self
-                .roots
-                .iter()
-                .filter(|r| *r != root && r.starts_with(root))
-                .collect();
+        for unit in self.plan.units(&self.roots) {
+            let (index, root) = (unit.root_index, &unit.root);
+            // Roots inside the walked folder are walked as themselves.
+            let nested: Vec<&PathBuf> = match index {
+                Some(_) => self
+                    .roots
+                    .iter()
+                    .filter(|r| *r != root && r.starts_with(&unit.start))
+                    .collect(),
+                None => Vec::new(),
+            };
             let reader = match WorkspaceFs::open(root) {
                 Ok(reader) => reader,
                 Err(err) => {
@@ -446,30 +498,35 @@ impl SearchJob {
                     continue;
                 }
             };
-            let stop = reader.walk(
-                &RelPath::default(),
-                &budget,
-                &cancelled,
-                &mut |rel, kind| {
-                    let name = rel
-                        .file_name()
-                        .map(|n| n.to_string_lossy())
-                        .unwrap_or_default();
-                    let path = reader.join(rel);
+            let start = match reader.relative(&unit.start) {
+                Ok(start) => start,
+                Err(err) => {
+                    results.truncated = Some(format!("the folder cannot be read: {err}"));
+                    continue;
+                }
+            };
+            let stop = reader.walk(&start, &budget, &cancelled, &mut |rel, kind| {
+                let name = rel
+                    .file_name()
+                    .map(|n| n.to_string_lossy())
+                    .unwrap_or_default();
+                let path = reader.join(rel);
+                let Some(index) = index else {
+                    // A dependency folder (read-only, outside the
+                    // ignore rules): only version-control metadata is
+                    // skipped, and the person's include and exclude
+                    // patterns apply from the folder.
+                    let relative = slash(path.strip_prefix(root).unwrap_or(&path));
                     if kind == EntryKind::Dir {
-                        return if self.exclusions.is_excluded_name(name.as_ref())
-                            || (!nested.is_empty() && nested.contains(&&path))
-                            || !self.exclusions.visits(self.consumer, &path, true)
-                            || !self.in_scope(index, root, &path, true)
+                        return if matches!(name.as_ref(), ".git" | ".hg" | ".svn")
+                            || !self.scope.enters(&relative, None)
                         {
                             Visit::Skip
                         } else {
                             Visit::Continue
                         };
                     }
-                    if !self.exclusions.visits(self.consumer, &path, false)
-                        || !self.in_scope(index, root, &path, false)
-                    {
+                    if !self.scope.accepts(&relative, None) {
                         return Visit::Continue;
                     }
                     seen_files += 1;
@@ -478,59 +535,66 @@ impl SearchJob {
                             Some(format!("stopped after {} files", self.limits.max_files));
                         return Visit::Stop;
                     }
-                    match &self.regex {
-                        None => files.push(reader.join(rel)),
-                        Some(regex) => {
-                            if let Some(rope) = self.open.get(&path) {
-                                // Searched as edited.
-                                self.visited
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .insert(path.clone());
-                                let before = results.hits.len();
-                                let full =
-                                    self.search_text(&path, &rope.to_string(), regex, &mut results);
-                                if let Some(progress) = &self.progress {
-                                    progress.publish(&results.hits[before..], seen_files);
-                                }
-                                if full {
-                                    if !results.cancelled {
-                                        limit_reason = Some(format!(
-                                            "stopped after {} matches",
-                                            self.limits.max_matches
-                                        ));
-                                    }
-                                    return Visit::Stop;
-                                }
-                                return Visit::Continue;
-                            }
-                            // Only files read from disk: an edited buffer
-                            // was searched above. A name that is not UTF-8
-                            // is always read (index keys are UTF-8).
-                            if let Some(filter) = &prefilter
-                                && path.to_str().is_some()
-                                && filter.skips(root, &rel.display(), &path)
-                            {
-                                results.files_skipped += 1;
-                                return Visit::Continue;
-                            }
-                            if bytes_read >= self.limits.max_total_bytes {
-                                limit_reason = Some(format!(
-                                    "stopped after reading {} MiB",
-                                    self.limits.max_total_bytes / (1024 * 1024)
-                                ));
-                                return Visit::Stop;
-                            }
-                            let left = self.limits.max_total_bytes - bytes_read;
+                    let Some(regex) = &self.regex else {
+                        files.push(path);
+                        return Visit::Continue;
+                    };
+                    if bytes_read >= self.limits.max_total_bytes {
+                        limit_reason = Some(format!(
+                            "stopped after reading {} MiB",
+                            self.limits.max_total_bytes / (1024 * 1024)
+                        ));
+                        return Visit::Stop;
+                    }
+                    let left = self.limits.max_total_bytes - bytes_read;
+                    let before = results.hits.len();
+                    let full =
+                        self.search_file(&reader, rel, regex, left, &mut bytes_read, &mut results);
+                    if let Some(progress) = &self.progress {
+                        progress.publish(&results.hits[before..], seen_files);
+                    }
+                    if full {
+                        if !results.cancelled {
+                            limit_reason =
+                                Some(format!("stopped after {} matches", self.limits.max_matches));
+                        }
+                        return Visit::Stop;
+                    }
+                    return Visit::Continue;
+                };
+                if kind == EntryKind::Dir {
+                    return if self.exclusions.is_excluded_name(name.as_ref())
+                        || (!nested.is_empty() && nested.contains(&&path))
+                        || !self.exclusions.visits(self.consumer, &path, true)
+                        || !self.in_scope(index, root, &path, true)
+                    {
+                        Visit::Skip
+                    } else {
+                        Visit::Continue
+                    };
+                }
+                if !self.exclusions.visits(self.consumer, &path, false)
+                    || !self.in_scope(index, root, &path, false)
+                {
+                    return Visit::Continue;
+                }
+                seen_files += 1;
+                if seen_files > self.limits.max_files {
+                    limit_reason = Some(format!("stopped after {} files", self.limits.max_files));
+                    return Visit::Stop;
+                }
+                match &self.regex {
+                    None => files.push(reader.join(rel)),
+                    Some(regex) => {
+                        if let Some(rope) = self.open.get(&path) {
+                            // Searched as edited.
+                            self.visited
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .insert(path.clone());
                             let before = results.hits.len();
-                            let full = self.search_file(
-                                &reader,
-                                rel,
-                                regex,
-                                left,
-                                &mut bytes_read,
-                                &mut results,
-                            );
+                            let full =
+                                self.search_text(&path, &rope.to_string(), regex, &mut results);
                             if let Some(progress) = &self.progress {
                                 progress.publish(&results.hits[before..], seen_files);
                             }
@@ -543,11 +607,51 @@ impl SearchJob {
                                 }
                                 return Visit::Stop;
                             }
+                            return Visit::Continue;
+                        }
+                        // Only files read from disk: an edited buffer
+                        // was searched above. A name that is not UTF-8
+                        // is always read (index keys are UTF-8).
+                        if let Some(filter) = &prefilter
+                            && path.to_str().is_some()
+                            && filter.skips(root, &rel.display(), &path)
+                        {
+                            results.files_skipped += 1;
+                            return Visit::Continue;
+                        }
+                        if bytes_read >= self.limits.max_total_bytes {
+                            limit_reason = Some(format!(
+                                "stopped after reading {} MiB",
+                                self.limits.max_total_bytes / (1024 * 1024)
+                            ));
+                            return Visit::Stop;
+                        }
+                        let left = self.limits.max_total_bytes - bytes_read;
+                        let before = results.hits.len();
+                        let full = self.search_file(
+                            &reader,
+                            rel,
+                            regex,
+                            left,
+                            &mut bytes_read,
+                            &mut results,
+                        );
+                        if let Some(progress) = &self.progress {
+                            progress.publish(&results.hits[before..], seen_files);
+                        }
+                        if full {
+                            if !results.cancelled {
+                                limit_reason = Some(format!(
+                                    "stopped after {} matches",
+                                    self.limits.max_matches
+                                ));
+                            }
+                            return Visit::Stop;
                         }
                     }
-                    Visit::Continue
-                },
-            );
+                }
+                Visit::Continue
+            });
             match stop {
                 Ok(Some(WalkStop::Cancelled)) => results.cancelled = true,
                 Ok(Some(WalkStop::Depth)) => {
@@ -624,7 +728,13 @@ impl SearchJob {
         if text.len() as u64 > self.limits.max_file_bytes {
             return false;
         }
-        for (line_no, line) in text.lines().enumerate() {
+        let context = |line: Option<&str>| {
+            line.map(|l| l.chars().take(MAX_CONTEXT_CHARS).collect::<String>())
+        };
+        let selection = self.plan.selection_of(path);
+        let mut previous: Option<&str> = None;
+        let mut lines = text.lines().enumerate().peekable();
+        while let Some((line_no, line)) = lines.next() {
             // Checked on every line, matching or not.
             if line_no % 256 == 0 && cancelled() {
                 results.cancelled = true;
@@ -637,18 +747,130 @@ impl SearchJob {
                 }
                 let start = line[..m.start()].chars().count();
                 let len = m.as_str().chars().count();
+                if let Some((from, to)) = selection
+                    && ((line_no, start) < from || (line_no, start + len) > to)
+                {
+                    continue;
+                }
                 results.hits.push(SearchHit {
                     path: path.to_path_buf(),
                     line: line_no,
                     columns: start..start + len,
                     preview: line.chars().take(400).collect(),
+                    before: context(previous),
+                    after: context(lines.peek().map(|(_, l)| *l)),
                 });
                 if results.hits.len() >= self.limits.max_matches {
                     return true;
                 }
             }
+            previous = Some(line);
         }
         false
+    }
+
+    /// Search files named by the plan (open editors, changed files, one
+    /// file, or the files a refresh re-reads). A refresh admits only the
+    /// files the original search covered.
+    fn search_files(&self, paths: &[PathBuf], refresh: bool) -> SearchResults {
+        let mut results = SearchResults::default();
+        let Some(regex) = &self.regex else {
+            return results;
+        };
+        let cancelled = || self.cancel.load(Ordering::Relaxed);
+        let mut readers: HashMap<PathBuf, Option<WorkspaceFs>> = HashMap::new();
+        let mut bytes_read = 0u64;
+        for path in paths.iter().take(self.limits.max_files) {
+            if cancelled() {
+                results.cancelled = true;
+                break;
+            }
+            if refresh && !self.admits(path) {
+                continue;
+            }
+            self.visited
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(path.clone());
+            let before = results.hits.len();
+            let full = if let Some(rope) = self.open.get(path) {
+                results.files_searched += 1;
+                self.search_text(path, &rope.to_string(), regex, &mut results)
+            } else {
+                // Read through the root that owns the file, or (a
+                // dependency's file) through its own folder; links are
+                // never followed either way.
+                let base = match self.owner_of(path) {
+                    Some((_, root)) => root.clone(),
+                    None => match path.parent() {
+                        Some(parent) => parent.to_path_buf(),
+                        None => continue,
+                    },
+                };
+                let reader = readers
+                    .entry(base.clone())
+                    .or_insert_with(|| {
+                        crate::workspace::canonicalize(&base)
+                            .ok()
+                            .and_then(|b| WorkspaceFs::open(&b).ok())
+                    })
+                    .as_ref();
+                let Some(reader) = reader else {
+                    continue;
+                };
+                let Ok(rel) = reader.relative(path) else {
+                    continue;
+                };
+                if bytes_read >= self.limits.max_total_bytes {
+                    results.truncated = Some(format!(
+                        "stopped after reading {} MiB",
+                        self.limits.max_total_bytes / (1024 * 1024)
+                    ));
+                    break;
+                }
+                let left = self.limits.max_total_bytes - bytes_read;
+                results.files_searched += 1;
+                // Report hits under the path as named.
+                let mut found = SearchResults::default();
+                let full = self.search_file(reader, &rel, regex, left, &mut bytes_read, &mut found);
+                for mut hit in found.hits {
+                    hit.path = path.clone();
+                    results.hits.push(hit);
+                }
+                results.cancelled |= found.cancelled;
+                full
+            };
+            let full = full || results.hits.len() >= self.limits.max_matches;
+            results.hits.truncate(self.limits.max_matches);
+            if let Some(progress) = &self.progress {
+                progress.publish(&results.hits[before..], results.files_searched);
+            }
+            if full {
+                if !results.cancelled {
+                    results.truncated =
+                        Some(format!("stopped after {} matches", self.limits.max_matches));
+                }
+                break;
+            }
+        }
+        results
+    }
+
+    /// Whether the search covers `path`: its plan, the ignore rules and
+    /// the person's include and exclude patterns.
+    fn admits(&self, path: &Path) -> bool {
+        if self.plan.files.iter().any(|f| f == path) {
+            return true;
+        }
+        if self.plan.in_dependencies(path) {
+            return true;
+        }
+        let Some((index, root)) = self.owner_of(path) else {
+            return false;
+        };
+        self.plan.walks(path)
+            && self.exclusions.visits(self.consumer, path, false)
+            && self.in_scope(index, root, path, false)
     }
 }
 
@@ -852,11 +1074,32 @@ impl Ide {
         query: &SearchQuery,
         replacement: &str,
     ) -> Result<EditProposal, String> {
+        self.proposal_from_search_with(query, replacement, &ReplaceOptions::default())
+    }
+
+    /// [`Ide::proposal_from_search`] with options: hits left out, and case
+    /// preservation (P4-018). Applied, the proposal is one workspace
+    /// transaction and one undo step.
+    pub fn proposal_from_search_with(
+        &self,
+        query: &SearchQuery,
+        replacement: &str,
+        options: &ReplaceOptions,
+    ) -> Result<EditProposal, String> {
         let SearchState::Done(results) = &self.search.state else {
             return Err("search first".into());
         };
         let mut changes: Vec<FileChange> = Vec::new();
         for hit in &results.hits {
+            if options
+                .excluded
+                .contains(&(hit.path.clone(), hit.line, hit.columns.start))
+            {
+                continue;
+            }
+            if self.source_origin(&hit.path).read_only() {
+                continue; // a dependency cache is never edited
+            }
             let found: String = hit
                 .preview
                 .chars()
@@ -866,7 +1109,10 @@ impl Ide {
             if found.chars().count() != hit.columns.len() {
                 continue; // beyond the stored preview; not replaceable here
             }
-            let new_text = expand(query, &found, replacement)?;
+            let mut new_text = expand(query, &found, replacement)?;
+            if options.preserve_case {
+                new_text = preserve_case(&found, &new_text);
+            }
             let edit = TextChange {
                 range: super::transaction::ChangeRange::LineColumns {
                     line: hit.line,
@@ -915,11 +1161,222 @@ impl Ide {
         query: &SearchQuery,
         limits: SearchLimits,
     ) -> Result<(), String> {
+        self.search_in(
+            query,
+            &crate::search_targets::SearchTarget::Workspace,
+            limits,
+        )
+    }
+
+    /// Search `target` (P4-018): the one entry point behind every scope.
+    /// A project scope walks only the project's folders. The query is
+    /// remembered in the workspace's private search history.
+    pub fn search_in(
+        &mut self,
+        query: &SearchQuery,
+        target: &crate::search_targets::SearchTarget,
+        limits: SearchLimits,
+    ) -> Result<(), String> {
         let regex = query.compile()?;
-        let scope = ScopeFilter::compile(&query.scope)?;
+        let mut user_scope = query.scope.clone();
+        let plan = self.search_plan(target, &mut user_scope)?;
+        let scope = ScopeFilter::compile(&user_scope)?;
         let index = self.text_query(query);
-        self.start_walk(Some(regex), &query.scope, scope, limits, index)
-            .map_err(|e| e.to_string())
+        self.start_walk(Some(regex), &user_scope, scope, limits, index, plan)
+            .map_err(|e| e.to_string())?;
+        self.search.asked = Some(Asked {
+            query: query.clone(),
+            target: target.clone(),
+            limits,
+            revisions: self.document_revisions(),
+        });
+        self.search.changed.clear();
+        self.search.overflow = false;
+        self.search.refreshing = None;
+        self.remember_search(query, target);
+        Ok(())
+    }
+
+    /// The target of the shown (or running) results.
+    pub fn search_target(&self) -> Option<&crate::search_targets::SearchTarget> {
+        self.search.asked.as_ref().map(|a| &a.target)
+    }
+
+    fn document_revisions(&self) -> HashMap<PathBuf, ide_text::Revision> {
+        self.documents
+            .values()
+            .map(|d| (d.path.clone(), d.revision()))
+            .collect()
+    }
+
+    /// Files the watcher reported changed: kept for a refresh while
+    /// results are shown (bookkeeping only; nothing is read).
+    pub(crate) fn search_paths_changed(&mut self, paths: &[PathBuf], rescan: bool) {
+        if self.search.asked.is_none() || self.search.overflow {
+            return;
+        }
+        if rescan {
+            self.search.overflow = true;
+            self.mark(crate::invalidations::Invalidation::Search);
+            return;
+        }
+        let before = self.search.changed.len();
+        for path in paths {
+            self.search.changed.insert(path.clone());
+            if self.search.changed.len() > MAX_REFRESH_FILES {
+                self.search.changed.clear();
+                self.search.overflow = true;
+                break;
+            }
+        }
+        if self.search.overflow || self.search.changed.len() != before {
+            self.mark(crate::invalidations::Invalidation::Search);
+        }
+    }
+
+    /// Files changed or edited since the results: reported, then
+    /// [`Ide::refresh_search`] re-reads only them.
+    fn search_stale_paths(&self) -> Option<Vec<PathBuf>> {
+        let asked = self.search.asked.as_ref()?;
+        if self.search.overflow {
+            return None;
+        }
+        let mut paths: HashSet<PathBuf> = self.search.changed.clone();
+        for doc in self.documents.values() {
+            match asked.revisions.get(&doc.path) {
+                Some(rev) if *rev == doc.revision() => {}
+                // Opened since: only its unsaved edits are new.
+                None if !doc.is_dirty() => {}
+                _ => {
+                    paths.insert(doc.path.clone());
+                }
+            }
+        }
+        let mut paths: Vec<PathBuf> = paths.into_iter().collect();
+        paths.sort();
+        Some(paths)
+    }
+
+    /// Whether the shown results still match the files.
+    pub fn search_freshness(&self) -> SearchFreshness {
+        if !matches!(self.search.state, SearchState::Done(_)) || self.search.asked.is_none() {
+            return SearchFreshness::Current;
+        }
+        match self.search_stale_paths() {
+            None => SearchFreshness::TooMany,
+            Some(p) if p.len() > MAX_REFRESH_FILES => SearchFreshness::TooMany,
+            Some(p) if p.is_empty() => SearchFreshness::Current,
+            Some(p) => SearchFreshness::Changed(p.len()),
+        }
+    }
+
+    /// Whether a refresh is reading changed files.
+    pub fn search_refreshing(&self) -> bool {
+        self.search.refreshing.is_some()
+    }
+
+    /// Bring the shown results up to date: re-read the files that changed
+    /// in the background and replace their hits, or search again when
+    /// too many changed. Asked by the Search view while it is shown, so
+    /// nothing runs while it is hidden.
+    pub fn refresh_search(&mut self) -> Result<(), String> {
+        if self.search.refreshing.is_some() || !matches!(self.search.state, SearchState::Done(_)) {
+            return Ok(());
+        }
+        let Some(asked) = self.search.asked.clone() else {
+            return Ok(());
+        };
+        let paths = match self.search_stale_paths() {
+            Some(p) if p.len() <= MAX_REFRESH_FILES => p,
+            _ => return self.search_in(&asked.query, &asked.target, asked.limits),
+        };
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let regex = asked.query.compile()?;
+        let mut user_scope = asked.query.scope.clone();
+        let mut plan = self.search_plan(&asked.target, &mut user_scope)?;
+        plan.refresh = Some(paths.clone());
+        let scope = ScopeFilter::compile(&user_scope)?;
+        let open = self
+            .documents
+            .values()
+            .filter(|d| d.is_dirty())
+            .map(|d| (d.path.clone(), d.text.rope().clone()))
+            .collect();
+        let job = self.search_job(
+            Some(regex),
+            &user_scope,
+            scope,
+            open,
+            None,
+            asked.limits,
+            Arc::new(AtomicBool::new(false)),
+            None,
+            None,
+            plan,
+        );
+        let id = self
+            .background
+            .submit(Job::Search(job))
+            .map_err(|e| e.to_string())?;
+        self.jobs.insert(
+            id,
+            PendingJob::Search {
+                epoch: self.workspace_epoch,
+                generation: Some(self.search.generation),
+                refresh: true,
+            },
+        );
+        for path in &paths {
+            self.search.changed.remove(path);
+        }
+        self.search.refreshing = Some((paths, self.document_revisions()));
+        self.mark(crate::invalidations::Invalidation::Search);
+        Ok(())
+    }
+
+    pub(super) fn finish_search_refresh(
+        &mut self,
+        epoch: u64,
+        generation: Option<u64>,
+        output: SearchOutput,
+        events: &mut Vec<IdeEvent>,
+    ) {
+        if epoch != self.workspace_epoch || generation != Some(self.search.generation) {
+            return;
+        }
+        let Some((paths, revisions)) = self.search.refreshing.take() else {
+            return;
+        };
+        let SearchOutput::Text(fresh) = output else {
+            return;
+        };
+        let SearchState::Done(results) = &mut self.search.state else {
+            return;
+        };
+        let limit = self
+            .search
+            .asked
+            .as_ref()
+            .map_or(SearchLimits::default().max_matches, |a| {
+                a.limits.max_matches
+            });
+        splice_hits(&mut results.hits, &paths, fresh.hits, limit);
+        if let Some(asked) = &mut self.search.asked {
+            for path in &paths {
+                match revisions.get(path) {
+                    Some(rev) => {
+                        asked.revisions.insert(path.clone(), *rev);
+                    }
+                    None => {
+                        asked.revisions.remove(path);
+                    }
+                }
+            }
+        }
+        self.mark(crate::invalidations::Invalidation::Search);
+        events.push(IdeEvent::Changed);
     }
 
     /// Stop the running search; its partial results are dropped.
@@ -991,6 +1448,7 @@ impl Ide {
             ScopeFilter::default(),
             SearchLimits::default(),
             None,
+            Default::default(),
         );
         if result.is_err() {
             self.search.listing = false;
@@ -1134,6 +1592,7 @@ impl Ide {
         cancel: Arc<AtomicBool>,
         index: Option<crate::indexing::text::TextQuery>,
         listing: Option<Arc<ide_index_store::IndexStore>>,
+        plan: crate::search_targets::WalkPlan,
     ) -> SearchJob {
         SearchJob {
             roots: self
@@ -1155,6 +1614,7 @@ impl Ide {
             cancel,
             index,
             listing,
+            plan: Box::new(plan),
         }
     }
 
@@ -1179,6 +1639,7 @@ impl Ide {
             cancel,
             None,
             None,
+            Default::default(),
         ))
     }
 
@@ -1218,9 +1679,11 @@ impl Ide {
             cancel,
             index,
             None,
+            Default::default(),
         ))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn start_walk(
         &mut self,
         regex: Option<Regex>,
@@ -1228,6 +1691,7 @@ impl Ide {
         scope: ScopeFilter,
         limits: SearchLimits,
         index: Option<crate::indexing::text::TextQuery>,
+        plan: crate::search_targets::WalkPlan,
     ) -> Result<(), Busy> {
         let listing = if regex.is_none() {
             self.index_listing_store()
@@ -1260,6 +1724,7 @@ impl Ide {
             Arc::clone(&cancel),
             index,
             listing,
+            plan,
         );
         let id = self.background.submit(Job::Search(job))?;
         let generation = text.then(|| {
@@ -1277,6 +1742,7 @@ impl Ide {
             PendingJob::Search {
                 epoch: self.workspace_epoch,
                 generation,
+                refresh: false,
             },
         );
         Ok(())
@@ -1317,6 +1783,67 @@ impl Ide {
     }
 }
 
+/// Replace the hits of `paths` with `fresh` (their new hits): each file's
+/// hits take the place of its old ones, or go at the end for a file that
+/// had none. At most `limit` hits are kept.
+fn splice_hits(hits: &mut Vec<SearchHit>, paths: &[PathBuf], fresh: Vec<SearchHit>, limit: usize) {
+    let refreshed: HashSet<&PathBuf> = paths.iter().collect();
+    let mut by_path: HashMap<PathBuf, Vec<SearchHit>> = HashMap::new();
+    for hit in fresh {
+        by_path.entry(hit.path.clone()).or_default().push(hit);
+    }
+    let covered = |path: &PathBuf| {
+        refreshed.contains(path)
+            || path
+                .parent()
+                .is_some_and(|p| refreshed.contains(&p.to_path_buf()))
+    };
+    let mut out = Vec::with_capacity(hits.len());
+    for hit in hits.drain(..) {
+        if covered(&hit.path) {
+            if let Some(new) = by_path.remove(&hit.path) {
+                out.extend(new);
+            }
+        } else {
+            out.push(hit);
+        }
+    }
+    let mut rest: Vec<(PathBuf, Vec<SearchHit>)> = by_path.into_iter().collect();
+    rest.sort_by(|a, b| a.0.cmp(&b.0));
+    for (_, new) in rest {
+        out.extend(new);
+    }
+    out.truncate(limit);
+    *hits = out;
+}
+
+/// `replacement` in the case of `found`: all upper, all lower, or a
+/// capital first letter; anything else (mixed case) is left as typed.
+pub fn preserve_case(found: &str, replacement: &str) -> String {
+    let letters: Vec<char> = found.chars().filter(|c| c.is_alphabetic()).collect();
+    if letters.is_empty() {
+        return replacement.to_owned();
+    }
+    let upper = letters.iter().all(|c| c.is_uppercase());
+    let lower = letters.iter().all(|c| c.is_lowercase());
+    if upper && letters.len() > 1 {
+        return replacement.to_uppercase();
+    }
+    if lower {
+        return replacement.to_lowercase();
+    }
+    let first_upper = letters[0].is_uppercase();
+    let rest_lower = letters[1..].iter().all(|c| c.is_lowercase());
+    if first_upper && (rest_lower || upper) {
+        let mut chars = replacement.chars();
+        return match chars.next() {
+            Some(c) => c.to_uppercase().chain(chars).collect(),
+            None => String::new(),
+        };
+    }
+    replacement.to_owned()
+}
+
 /// The replacement text for one match: `$1`-style groups in regex mode.
 fn expand(query: &SearchQuery, found: &str, replacement: &str) -> Result<String, String> {
     if !query.regex {
@@ -1343,6 +1870,54 @@ pub(crate) struct SearchStateHolder {
     generation: u64,
     progress: Option<Arc<SearchProgress>>,
     progress_seen: usize,
+    /// What the shown results answer (P4-018), for refreshes and replace.
+    asked: Option<Asked>,
+    /// Files the watcher reported changed since the results (bounded by
+    /// [`MAX_REFRESH_FILES`]; beyond it `overflow`).
+    changed: HashSet<PathBuf>,
+    /// Too many files changed to refresh one by one: search again.
+    overflow: bool,
+    /// The files a running refresh reads, and the document revisions it
+    /// saw.
+    refreshing: Option<(Vec<PathBuf>, HashMap<PathBuf, ide_text::Revision>)>,
+}
+
+/// The search the shown results answer.
+#[derive(Debug, Clone)]
+struct Asked {
+    query: SearchQuery,
+    target: crate::search_targets::SearchTarget,
+    limits: SearchLimits,
+    /// Open documents' revisions when the results were last brought up to
+    /// date.
+    revisions: HashMap<PathBuf, ide_text::Revision>,
+}
+
+/// Changed files a refresh reads one by one; more searches again.
+pub const MAX_REFRESH_FILES: usize = 256;
+/// Entries of a reported folder a refresh looks at.
+const MAX_REFRESH_FOLDER_ENTRIES: usize = 1024;
+
+/// How current the shown results are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchFreshness {
+    /// No results, or nothing changed since.
+    Current,
+    /// This many files changed or were edited since: a refresh re-reads
+    /// only them.
+    Changed(usize),
+    /// So many files changed that a refresh searches again.
+    TooMany,
+}
+
+/// Replace options (P4-018).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReplaceOptions {
+    /// Give each replacement the case of the text it replaces (all upper,
+    /// all lower, or a capital first letter).
+    pub preserve_case: bool,
+    /// Hits left out, by path, line and first column.
+    pub excluded: HashSet<(PathBuf, usize, usize)>,
 }
 
 /// `/`-separated relative path.
@@ -1422,6 +1997,7 @@ mod tests {
             cancel: Arc::new(AtomicBool::new(false)),
             index: None,
             listing: None,
+            plan: Default::default(),
         };
         let SearchOutput::Text(results) = job.run() else {
             panic!("text search")

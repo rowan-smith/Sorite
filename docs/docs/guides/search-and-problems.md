@@ -20,10 +20,39 @@ Open it from the second button of the left bar, or with **Ctrl+Shift+F** (**Alt+
 | Control | What it does |
 |---|---|
 | **Aa**, **W**, **.\*** | Match case, whole word, regular expression. Changing one searches again. |
-| Filter button | Shows *Files to include* and *Files to exclude* (globs separated by commas, such as `*.rs, src/**`) and *Search ignored files*. |
-| Chevron before the field | Shows the replace field and **Replace All…**. |
+| Scope list | Which files to search (see below). Changing it searches again. |
+| **History** | Your recent searches in this workspace. Choosing one fills the fields. **Clear History** forgets them. |
+| Filter button | Shows *Files to include* and *Files to exclude* (globs separated by commas, such as `*.rs, src/**`), *Search ignored files*, and saved sets. |
+| Chevron before the field | Shows the replace field, **Replace All…** and **Preserve case**. |
 
-Open files are searched as edited, including unsaved changes. When a file changes after the search, a note offers **Search Again**.
+Open files are searched as edited, including unsaved changes. Hover over a result to see the lines around it.
+
+### Scopes
+
+| Scope | Searches |
+|---|---|
+| Workspace | Every open folder (the default). |
+| Project | The source folders of the current file's project, without its excluded folders. Other projects' folders are not read. |
+| Project and dependencies | The project and the workspace projects it references. |
+| Current file | The active editor's file. |
+| Selection | Only matches inside the active editor's selection. |
+| Open editors | The files open in editors. |
+| Changed files | Files version control reports as changed or untracked. The first search after opening a folder may ask you to try again while the repository is read. |
+| Dependency sources | Vendored dependency folders in the project (`node_modules`, `.venv`, `venv`, `vendor`) and the packages of dependency files you have opened, for example with Go to Definition. Only when you choose it. |
+
+The project scopes follow the current file. If it belongs to several projects, the project chosen in the status bar is used.
+
+**Saved sets.** Type include and exclude patterns, a name, and choose **Save Set**. **Saved Sets** fills the fields from a set later. Up to 32 sets are kept.
+
+History and sets are kept per workspace in Sorite's configuration folder, never in the workspace itself. Up to 50 searches are kept. A pattern longer than 1 KiB is searched but not remembered.
+
+### Results that keep up
+
+When a file changes after the search, the results update while the Search window is shown. An edit in an open file, or a change on disk the watcher sees, causes only that file to be read again. When more than 256 files change at once, the note offers **Search Again** instead. While the window is hidden, nothing is read.
+
+:::note
+The watcher sees changes only in folders Sorite watches: folders open in the Explorer, the folders of open files, and `.sorite`. A file created in a folder you have never expanded joins the results at the next search.
+:::
 
 ### Faster search in large folders
 
@@ -36,6 +65,12 @@ The index is off by default. It takes disk space about the size of your source o
 ### Replace
 
 Type the replacement and choose **Replace All…**, or **Replace in This File…** from a file row's menu (right-click or **Shift+F10**). Nothing changes until you accept the change in the review dialog. A file that changed since the search is refused rather than edited blindly. With a regular expression, `$1` inserts a group.
+
+- **Leave matches out.** With the replace field shown, each match has a tick box. Clear it to keep that match. The button then says how many are left out.
+- **Preserve case.** The replacement takes the case of each match: `NEEDLE` becomes `PIN`, `Needle` becomes `Pin`, and `needle` becomes `pin`. Mixed case, such as `nEEdle`, gets the replacement as typed.
+- **One step.** The accepted change is one transaction: **Undo Last Multi-File Change** (in the command search) restores every file at once. Files in read-only dependency caches are never changed.
+
+Replacing a phrase in 1,000 files of a 4,700-file workspace took about 0.4 s to apply and 9 ms to undo on the development VM (release build; see the [phase 4 ledger](../roadmap/phase-4-validation.md#p4-018)).
 
 ### Keys in the results
 

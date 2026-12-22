@@ -338,6 +338,50 @@ fn replace_in_files_is_reviewed_before_buffers_change() {
     );
 }
 
+/// P4-018: the Search window's scope, per-match inclusion in a replace,
+/// and history.
+#[test]
+fn search_scope_ticks_and_history_shape_the_replace() {
+    use egui::accesskit::Role;
+    let f = fixture();
+    let mut h = launch(&f);
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::F);
+    frames(&mut h, 2);
+    h.get_by_role_and_label(Role::ComboBox, "Search scope");
+    h.state_mut().search.fields.scope = ide_workbench::model::search::ScopeChoice::CurrentFile;
+    h.get_by_label("Search in files").type_text("old");
+    h.key_press(Key::Enter);
+    wait_until(
+        &mut h,
+        "results in the current file only",
+        |app| matches!(app.ide.search_state(), ide_core::search::SearchState::Done(r) if r.hits.len() == 1),
+    );
+    assert!(matches!(
+        h.state().ide.search_target(),
+        Some(ide_core::search_targets::SearchTarget::File { path }) if path.ends_with("main.rs")
+    ));
+    // Replace: the match can be left out.
+    h.get_by_label("Replace").click();
+    frames(&mut h, 2);
+    h.get_by_role_and_label(Role::CheckBox, "Include in replace")
+        .click();
+    frames(&mut h, 2);
+    assert_eq!(h.state().search.excluded_count(), 1);
+    h.get_by_label("Replace (1 left out)…");
+    h.get_by_label("Preserve case");
+    // The search is in the workspace's history.
+    let history = &h
+        .state()
+        .search
+        .memory
+        .as_ref()
+        .expect("read while shown")
+        .0;
+    assert_eq!(history[0].pattern, "old");
+    h.get_by_label("History");
+}
+
 /// NF-015: Find in Files from the keyboard: the field, Down into the
 /// grouped results, Left and Right fold a file, Enter opens the match.
 #[test]
