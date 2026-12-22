@@ -21,6 +21,7 @@ use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 
 mod debug;
 mod dependencies;
+mod inspections;
 mod model;
 mod msvc;
 mod packages;

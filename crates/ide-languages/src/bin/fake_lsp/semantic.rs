@@ -899,6 +899,33 @@ fn scoped_actions(doc: &Document, uri: &str, range: &Value, only: &[Value]) -> V
             "edit": edit(block.clone(), new_text) }),
         );
     }
+    // Batch safe fixes (P4-016): in a document marked `SAFE_FIXES`, each
+    // `ERROR` gets a preferred fix; the first also gets an overlapping
+    // preferred fix, a preferred fix that also runs a command, and one
+    // that is not preferred.
+    if asked("quickfix") && text.contains("SAFE_FIXES") {
+        for (n, (start, _)) in text.match_indices("ERROR").enumerate() {
+            let s = doc.char_to_utf16(doc.byte_to_char(start));
+            let e = doc.char_to_utf16(doc.byte_to_char(start) + 5);
+            let r = json!({ "start": { "line": s.line, "character": s.character },
+                "end": { "line": e.line, "character": e.character } });
+            out.push(
+                json!({ "title": format!("Replace ERROR {n} with OK"), "kind": "quickfix",
+                "isPreferred": true, "edit": edit(r.clone(), "OK".into()) }),
+            );
+            if n == 0 {
+                out.push(
+                    json!({ "title": "Replace ERROR 0 with NO", "kind": "quickfix",
+                    "isPreferred": true, "edit": edit(r.clone(), "NO".into()) }),
+                );
+                out.push(json!({ "title": "Fix with a command", "kind": "quickfix",
+                    "isPreferred": true, "edit": edit(r.clone(), "CMD".into()),
+                    "command": { "title": "x", "command": "fake.fix", "arguments": [] } }));
+                out.push(json!({ "title": "Not preferred", "kind": "quickfix",
+                    "edit": edit(r, "MAYBE".into()) }));
+            }
+        }
+    }
     if asked("quickfix") && uses > 0 {
         let kept: String = lines[..uses]
             .iter()

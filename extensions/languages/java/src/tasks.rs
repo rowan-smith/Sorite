@@ -138,6 +138,11 @@ impl LanguageProvider for JavaTasks {
         &[("JAVA_HOME", "java")]
     }
 
+    /// javac's lints and Error Prone run in the compile step.
+    fn workspace_analysis_action(&self) -> Option<TaskAction> {
+        Some(TaskAction::Build)
+    }
+
     fn tasks(&self, project: &ProjectDescriptor) -> Result<Vec<TaskDescriptor>, ProviderError> {
         let task = |id: String, label: String, target: Option<String>, action| TaskDescriptor {
             id,
@@ -600,6 +605,8 @@ fn maven_problem(line: &str) -> Option<TaskDiagnostic> {
         _ => path,
     };
     Some(TaskDiagnostic {
+        source: None,
+        code: None,
         path: PathBuf::from(format!("{path}.java")),
         line: line_no.trim().parse().ok()?,
         column: column.trim().parse().ok(),
@@ -614,6 +621,8 @@ fn javac_problem(line: &str) -> Option<TaskDiagnostic> {
     let (number, rest) = rest.split_once(": ")?;
     let (severity, message) = severity_prefix(rest, &["error: ", "warning: "])?;
     Some(TaskDiagnostic {
+        source: None,
+        code: None,
         path: PathBuf::from(format!("{}.java", path.trim())),
         line: number.trim().parse().ok()?,
         column: None,
@@ -675,6 +684,8 @@ impl OutputParser for JavaParser {
             && let Some((path, number)) = self.frame(trimmed)
         {
             out.push(ParsedItem::Diagnostic(TaskDiagnostic {
+                source: None,
+                code: None,
                 path,
                 line: number,
                 column: None,
@@ -688,6 +699,8 @@ impl OutputParser for JavaParser {
         self.flush(out);
         for message in std::mem::take(&mut self.guidance) {
             out.push(ParsedItem::Diagnostic(TaskDiagnostic {
+                source: None,
+                code: None,
                 path: PathBuf::new(),
                 line: 0,
                 column: None,

@@ -1133,6 +1133,11 @@ impl LanguageProvider for DotnetTasks {
     ) -> Result<ide_language_api::testing::CoverageSetup, ProviderError> {
         Ok(crate::testing::coverage(folder))
     }
+    /// Roslyn analysers run inside an MSBuild build.
+    fn workspace_analysis_action(&self) -> Option<TaskAction> {
+        Some(TaskAction::Build)
+    }
+
     fn tasks(&self, project: &ProjectDescriptor) -> Result<Vec<TaskDescriptor>, ProviderError> {
         let task = |id: String, label: String, target: Option<String>, action| TaskDescriptor {
             id,
@@ -1520,6 +1525,8 @@ pub(crate) fn msbuild_diagnostic(line: &str) -> Option<TaskDiagnostic> {
         return None;
     }
     Some(TaskDiagnostic {
+        source: Some("msbuild".to_owned()),
+        code: Some(code.to_owned()),
         path: PathBuf::from(path),
         line: line_no,
         column,

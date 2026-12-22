@@ -32,6 +32,7 @@ pub struct ServerProvider {
     lens_commands: &'static [&'static str],
     refactorings: &'static [crate::refactoring::RefactorEntry],
     relations: Vec<std::sync::Arc<dyn crate::relations::RelationProvider>>,
+    inspections: &'static [crate::inspections::InspectionFamily],
 }
 
 impl ServerProvider {
@@ -42,6 +43,7 @@ impl ServerProvider {
             lens_commands: &[],
             refactorings: &[],
             relations: Vec::new(),
+            inspections: &[],
         }
     }
 
@@ -64,6 +66,15 @@ impl ServerProvider {
         self
     }
 
+    /// Inspection families ([`LanguageProvider::inspections`]).
+    pub fn with_inspections(
+        mut self,
+        families: &'static [crate::inspections::InspectionFamily],
+    ) -> Self {
+        self.inspections = families;
+        self
+    }
+
     /// Cross-language relation providers ([`LanguageProvider::relations`]).
     pub fn with_relations(
         mut self,
@@ -77,6 +88,9 @@ impl ServerProvider {
 impl LanguageProvider for ServerProvider {
     fn refactorings(&self) -> &[crate::refactoring::RefactorEntry] {
         self.refactorings
+    }
+    fn inspections(&self) -> &[crate::inspections::InspectionFamily] {
+        self.inspections
     }
     fn relations(&self) -> Vec<std::sync::Arc<dyn crate::relations::RelationProvider>> {
         self.relations.clone()

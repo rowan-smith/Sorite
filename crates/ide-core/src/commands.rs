@@ -108,6 +108,8 @@ pub mod ids {
     pub const ORGANIZE_IMPORTS: &str = "language.organizeImports";
     pub const REMOVE_UNUSED_IMPORTS: &str = "language.removeUnusedImports";
     pub const FIX_ALL: &str = "language.fixAll";
+    /// The preferred quick fixes of the file as one reviewed change (P4-016).
+    pub const APPLY_SAFE_FIXES: &str = "language.applySafeFixes";
     // The refactoring catalogue (P4-014): each offered only where the
     // document's provider can perform it.
     pub const MOVE_WITH_REFERENCES: &str = "language.moveWithReferences";
@@ -198,6 +200,10 @@ pub mod ids {
     /// Pause or resume indexing for this session (P4-004; the indexing
     /// status item's action).
     pub const PAUSE_INDEXING: &str = "workspace.pauseIndexing";
+    // Explicit workspace-wide analysis (P4-016).
+    pub const ANALYZE_WORKSPACE: &str = "workspace.analyze";
+    pub const ANALYZE_CHANGED: &str = "workspace.analyzeChanged";
+    pub const CANCEL_ANALYSIS: &str = "workspace.cancelAnalysis";
     /// Read every project's dependency graph from its manifests and
     /// lockfiles (Phase 3 028; runs nothing).
     pub const DEPENDENCIES_REFRESH: &str = "dependencies.refresh";
@@ -728,6 +734,7 @@ fn builtin_group(id: &str) -> &'static str {
         | MOVE_SYMBOL
         | QUICK_FIX
         | FIX_ALL
+        | APPLY_SAFE_FIXES
         | ORGANIZE_IMPORTS
         | REMOVE_UNUSED_IMPORTS
         | MOVE_WITH_REFERENCES
@@ -856,6 +863,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::ORGANIZE_IMPORTS,
         ids::REMOVE_UNUSED_IMPORTS,
         ids::FIX_ALL,
+        ids::APPLY_SAFE_FIXES,
         ids::MOVE_WITH_REFERENCES,
         ids::EXTRACT_VARIABLE,
         ids::EXTRACT_CONSTANT,
@@ -901,6 +909,8 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::TEST_TOGGLE_CONTINUOUS,
         ids::TEST_PAUSE_CONTINUOUS,
         ids::PAUSE_INDEXING,
+        // Stopping a run starts nothing.
+        ids::CANCEL_ANALYSIS,
         // Reading manifests and lockfiles runs nothing.
         ids::DEPENDENCIES_REFRESH,
         ids::DEPENDENCIES_CANCEL,
@@ -930,6 +940,9 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::RUN_TASK,
         ids::BUILD_TASK,
         ids::TEST_TASK,
+        // Run each project's analysis task.
+        ids::ANALYZE_WORKSPACE,
+        ids::ANALYZE_CHANGED,
         ids::NEW_TERMINAL,
         ids::DEBUG_START,
         ids::RUN_SELECTED,
@@ -998,6 +1011,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::ORGANIZE_IMPORTS,
         ids::REMOVE_UNUSED_IMPORTS,
         ids::FIX_ALL,
+        ids::APPLY_SAFE_FIXES,
         ids::MOVE_WITH_REFERENCES,
         ids::EXTRACT_VARIABLE,
         ids::EXTRACT_CONSTANT,
@@ -1140,6 +1154,9 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::RUN_TASK
         | ids::BUILD_TASK
         | ids::TEST_TASK
+        | ids::ANALYZE_WORKSPACE
+        | ids::ANALYZE_CHANGED
+        | ids::CANCEL_ANALYSIS
         | ids::CONFIGURE_TASKS
         | ids::RUN_SELECTED
         | ids::RUN_RERUN => {
@@ -1184,6 +1201,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         | ids::ORGANIZE_IMPORTS
         | ids::REMOVE_UNUSED_IMPORTS
         | ids::FIX_ALL
+        | ids::APPLY_SAFE_FIXES
         | ids::MOVE_WITH_REFERENCES
         | ids::EXTRACT_VARIABLE
         | ids::EXTRACT_CONSTANT
@@ -1304,6 +1322,7 @@ impl CommandRegistry {
             (ids::ORGANIZE_IMPORTS, "Organize Imports"),
             (ids::REMOVE_UNUSED_IMPORTS, "Remove Unused Imports"),
             (ids::FIX_ALL, "Fix All"),
+            (ids::APPLY_SAFE_FIXES, "Apply Safe Fixes"),
             (
                 ids::MOVE_WITH_REFERENCES,
                 "Move or Rename with Reference Updates…",
@@ -1368,6 +1387,9 @@ impl CommandRegistry {
             ),
             (ids::TOGGLE_POWER_SAVE, "Power Save Mode"),
             (ids::PAUSE_INDEXING, "Pause or Resume Indexing"),
+            (ids::ANALYZE_WORKSPACE, "Analyze Workspace"),
+            (ids::ANALYZE_CHANGED, "Analyze Changed Projects"),
+            (ids::CANCEL_ANALYSIS, "Stop Workspace Analysis"),
             (ids::DEPENDENCIES_REFRESH, "Refresh Dependencies"),
             (ids::DEPENDENCIES_RESOLVE, "Resolve Dependency Graph"),
             (ids::PROJECT_EVALUATE_MODEL, "Evaluate Project Model"),

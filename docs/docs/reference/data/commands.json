@@ -1238,6 +1238,16 @@
   },
   {
     "category": "Language",
+    "id": "language.applySafeFixes",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Apply Safe Fixes",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
     "id": "language.formatDocument",
     "shortcut": {
       "macos": "⌥⇧F",
@@ -2687,6 +2697,38 @@
     "shortcut": {},
     "source": "built-in",
     "title": "Pause or Resume Indexing",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "workspace.analyze",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Analyze Workspace",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "workspace.analyzeChanged",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Analyze Changed Projects",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "workspace.cancelAnalysis",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Stop Workspace Analysis",
     "when": [
       "workspace"
     ]

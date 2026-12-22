@@ -18,6 +18,7 @@ pub mod syntax_service;
 pub use ide_language_api::analysis;
 pub use ide_language_api::dependencies;
 pub use ide_language_api::embedded;
+pub use ide_language_api::inspections;
 pub use ide_language_api::packages;
 /// The provider contract and its models live in `ide-language-api`
 /// (ADR 0042) and are re-exported here.

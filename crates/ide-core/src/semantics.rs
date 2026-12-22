@@ -105,6 +105,10 @@ pub enum ActionScope {
     RemoveUnusedImports,
     /// Fix everything the server can fix in the document.
     FixAll,
+    /// Every quick fix in the document the server marks as preferred (the
+    /// LSP's mark for fixes safe to apply without choosing), with an edit
+    /// and no server command, as one reviewed change (P4-016).
+    SafeFixes,
     /// One operation of the refactoring catalogue (P4-014): the
     /// provider's table says which actions belong to it.
     Operation(ide_languages::refactoring::RefactorOp),
@@ -123,6 +127,7 @@ impl ActionScope {
             // diagnostics or as an organize-imports variant.
             Self::RemoveUnusedImports => Some(&["quickfix", "source"]),
             Self::FixAll => Some(&["source.fixAll"]),
+            Self::SafeFixes => Some(&["quickfix"]),
             // Asked with the provider's kinds (`Ide::operation_kinds`).
             Self::Operation(_) => None,
         }
@@ -131,7 +136,9 @@ impl ActionScope {
     /// Applies to the whole document, not the selection.
     pub fn whole_document(self) -> bool {
         match self {
-            Self::OrganizeImports | Self::RemoveUnusedImports | Self::FixAll => true,
+            Self::OrganizeImports | Self::RemoveUnusedImports | Self::FixAll | Self::SafeFixes => {
+                true
+            }
             Self::Operation(op) => op.whole_document(),
             _ => false,
         }
@@ -146,6 +153,7 @@ impl ActionScope {
             Self::OrganizeImports => "import organization",
             Self::RemoveUnusedImports => "unused imports to remove",
             Self::FixAll => "fixes for the whole file",
+            Self::SafeFixes => "safe fixes for the whole file",
             Self::Operation(op) => op.label(),
         }
     }
@@ -169,6 +177,13 @@ impl ActionScope {
         if self == Self::RemoveUnusedImports {
             let title = a.title.to_lowercase();
             return kind_ok && title.contains("unused") && title.contains("import");
+        }
+        if self == Self::SafeFixes {
+            return kind_ok
+                && a.is_preferred == Some(true)
+                && a.edit.is_some()
+                && a.command.is_none()
+                && a.disabled.is_none();
         }
         kind_ok
     }
@@ -472,6 +487,18 @@ pub struct Problem {
     pub code: Option<String>,
     /// Zero-based line and UTF-16 column.
     pub position: Utf16Position,
+    /// How sure the tool is, from its language module's description;
+    /// `None` when no module describes the tool (P4-016).
+    pub certainty: Option<ide_languages::inspections::Certainty>,
+}
+
+impl Problem {
+    /// The stable rule id: `source/code`, else the code or the source.
+    pub fn rule_id(&self) -> Option<String> {
+        crate::inspections::rule_names(self.source.as_deref(), self.code.as_deref())
+            .into_iter()
+            .next()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -580,6 +607,10 @@ pub(crate) struct SemanticState {
     /// File moves and allowlisted commands of refactorings (P4-014).
     refactor: refactor_ops::RefactorState,
     relations: cross_language::RelationsState,
+    /// Folder inspection profiles, read lazily (P4-016).
+    pub(crate) folder_profiles: crate::session::inspection_registry::FolderProfiles,
+    /// Explicit workspace-wide analysis runs (P4-016).
+    pub(crate) analysis_runs: crate::session::workspace_analysis::AnalysisState,
 }
 
 /// Results that depend on where the caret is.
@@ -2840,6 +2871,10 @@ impl Ide {
     ) {
         self.semantic.touched = true;
         actions.retain(|a| self.scope_admits(&key, scope, a));
+        if scope == ActionScope::SafeFixes {
+            self.propose_safe_fixes(&key, actions, events);
+            return;
+        }
         let runs = |a: &CodeActionOrCommand| match a {
             CodeActionOrCommand::CodeAction(a) => {
                 a.disabled.is_none()
@@ -2880,6 +2915,91 @@ impl Ide {
                     Err(e) => events.push(IdeEvent::Notice(Notice::Error(e))),
                 }
             }
+        }
+    }
+
+    /// The preferred quick fixes of a document as one reviewed change. A
+    /// fix whose edits overlap an earlier fix's is left out (and said so):
+    /// the preview never holds edits that conflict.
+    fn propose_safe_fixes(
+        &mut self,
+        key: &ServiceKey,
+        actions: Vec<CodeActionOrCommand>,
+        events: &mut Vec<IdeEvent>,
+    ) {
+        use crate::transaction::ChangeRange;
+        fn overlap(a: &ChangeRange, b: &ChangeRange) -> bool {
+            match (a, b) {
+                (ChangeRange::Chars(x), ChangeRange::Chars(y)) => {
+                    x.start < y.end && y.start < x.end || x.start == y.start
+                }
+                (ChangeRange::Utf16(xs, xe), ChangeRange::Utf16(ys, ye)) => {
+                    xs < ye && ys < xe || xs == ys
+                }
+                // Mixed units cannot be compared here: treated as overlapping.
+                _ => true,
+            }
+        }
+        let mut parts: Vec<crate::transaction::EditProposal> = Vec::new();
+        let mut left_out: Vec<String> = Vec::new();
+        for action in actions {
+            let CodeActionOrCommand::CodeAction(action) = action else {
+                continue;
+            };
+            let Some(edit) = &action.edit else { continue };
+            let Ok(mut proposal) = self.proposal_from_lsp(&key.server_id, &action.title, edit)
+            else {
+                left_out.push(action.title.clone());
+                continue;
+            };
+            if !proposal.resources.is_empty() {
+                // A file operation is never part of a batch of safe fixes.
+                left_out.push(action.title.clone());
+                continue;
+            }
+            let clashes = proposal.changes.iter().any(|c| {
+                parts.iter().flat_map(|p| p.changes.iter()).any(|o| {
+                    o.target == c.target
+                        && c.edits
+                            .iter()
+                            .any(|e| o.edits.iter().any(|f| overlap(&e.range, &f.range)))
+                })
+            });
+            if clashes {
+                left_out.push(action.title.clone());
+                continue;
+            }
+            proposal.explanation = format!("{} (from {})", action.title, key.server_id);
+            proposal.evidence = action
+                .diagnostics
+                .iter()
+                .flatten()
+                .map(|d| d.message.clone())
+                .collect();
+            parts.push(proposal);
+        }
+        if parts.is_empty() {
+            events.push(IdeEvent::Notice(Notice::Info(
+                "No safe fixes in this file".into(),
+            )));
+            return;
+        }
+        let count = parts.len();
+        match crate::refactoring::merge_proposals(&format!("Apply {count} safe fixes"), parts) {
+            Ok(mut merged) => {
+                merged.explanation = format!(
+                    "{count} fixes {} marks as preferred, each from its diagnostic",
+                    key.server_id
+                );
+                if !left_out.is_empty() {
+                    merged.evidence.push(format!(
+                        "Left out because they overlap another fix or change files: {}",
+                        left_out.join("; ")
+                    ));
+                }
+                events.push(IdeEvent::Review(Box::new(merged)));
+            }
+            Err(e) => events.push(IdeEvent::Notice(Notice::Error(e))),
         }
     }
 
@@ -3005,7 +3125,7 @@ impl Ide {
 
     /// Choose the active inspection profile (empty: none).
     pub fn set_inspection_profile(&mut self, profile: &str) -> Result<(), String> {
-        if !profile.is_empty() && !self.settings.inspections.profiles.contains_key(profile) {
+        if !profile.is_empty() && !self.inspection_profile_names().iter().any(|n| n == profile) {
             return Err(format!("no inspection profile `{profile}`"));
         }
         self.settings.inspections.profile = profile.to_owned();
@@ -3044,6 +3164,10 @@ impl Ide {
     /// other files use what the server last published.
     pub fn problems(&self) -> Vec<ProblemFile> {
         let mut files: Vec<ProblemFile> = Vec::new();
+        let families = self.inspection_families();
+        let certainty = |source: Option<&str>, code: Option<&str>| {
+            ide_languages::inspections::family_of(&families, source, code).map(|f| f.certainty)
+        };
         for doc in self.documents.values() {
             if doc.diagnostics.is_empty() {
                 continue;
@@ -3057,6 +3181,7 @@ impl Ide {
                     source: d.source.clone(),
                     code: d.code.clone(),
                     position: doc.text.char_to_utf16(d.range.start),
+                    certainty: certainty(d.source.as_deref(), d.code.as_deref()),
                 })
                 .collect();
             files.push(ProblemFile {
@@ -3065,7 +3190,6 @@ impl Ide {
                 problems,
             });
         }
-        let inspections = crate::inspections::Inspections::new(&self.settings.inspections);
         for (path, stored) in &self.semantic.diagnostics.files {
             if self
                 .documents
@@ -3074,6 +3198,7 @@ impl Ide {
             {
                 continue;
             }
+            let inspections = self.inspections_for(path);
             files.push(ProblemFile {
                 path: path.clone(),
                 open: None,
@@ -3095,6 +3220,7 @@ impl Ide {
                             )?,
                             message: d.message.clone(),
                             source: d.source.clone(),
+                            certainty: certainty(d.source.as_deref(), code.as_deref()),
                             code,
                             position: to_utf16(d.range.start),
                         })

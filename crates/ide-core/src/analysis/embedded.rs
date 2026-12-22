@@ -392,7 +392,7 @@ impl Ide {
         let Some(set) = host.set.as_ref().filter(|s| s.revision == revision) else {
             return Vec::new();
         };
-        let inspections = crate::inspections::Inspections::new(&self.settings.inspections);
+        let inspections = self.inspections_for(&doc.path);
         let mut out = Vec::new();
         for (index, result) in &host.results {
             if result.stamp.revision != revision {

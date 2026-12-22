@@ -26,6 +26,8 @@
 //! - `--delay <method>=<ms>` answers that method (`initialize`,
 //!   `workspace/executeCommand` or a semantic request) after `ms` ms;
 //! - `--unversioned` publishes diagnostics without a version;
+//! - `DIAG[source|code]` in a document publishes a warning from that
+//!   source with that code at the marker;
 //! - a document containing `BAD_RANGE` gets a diagnostic on a line that
 //!   does not exist;
 //! - `--semantic` advertises and answers completion, hover, signature help,
@@ -513,6 +515,27 @@ fn publish(stdout: &mut io::Stdout, documents: &HashMap<String, Open>, uri: &str
             "source": "fake-lint",
             "code": 42,
             "message": "lint warning",
+        }));
+    }
+    // `DIAG[source|code]`: a warning from that tool with that code at the
+    // marker (inspection registry and suppression tests).
+    for (byte, _) in text.match_indices("DIAG[") {
+        let rest = &text[byte + 5..];
+        let Some(end) = rest.find(']') else { continue };
+        let Some((source, code)) = rest[..end].split_once('|') else {
+            continue;
+        };
+        let start = doc.char_to_utf16(doc.byte_to_char(byte));
+        let stop = doc.char_to_utf16(doc.byte_to_char(byte + 5 + end + 1));
+        diagnostics.push(json!({
+            "range": {
+                "start": { "line": start.line, "character": start.character },
+                "end": { "line": stop.line, "character": stop.character },
+            },
+            "severity": 2,
+            "source": source,
+            "code": code,
+            "message": format!("{source} {code}"),
         }));
     }
     if text.contains("LOG_NOW") {

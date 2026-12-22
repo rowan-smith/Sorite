@@ -12,6 +12,7 @@ use ide_language_api::support::ServerProvider;
 
 pub mod assembly;
 mod dependencies;
+mod inspections;
 mod packages;
 mod predict;
 mod profiling;
@@ -54,7 +55,8 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(dependencies::NuGetDependencies::new()),
         Arc::new(
             ServerProvider::new("sorite.csharp/csharp-ls", csharp_ls())
-                .with_refactorings(refactorings::TABLE),
+                .with_refactorings(refactorings::TABLE)
+                .with_inspections(inspections::FAMILIES),
         ),
     ]
 }

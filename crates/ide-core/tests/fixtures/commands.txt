@@ -55,6 +55,7 @@ language.move | Move… | Language | refactor | None | None | [Editor] | [Palett
 language.organizeImports | Organize Imports | Language | refactor | None | None | [Editor] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
 language.removeUnusedImports | Remove Unused Imports | Language | refactor | None | None | [Editor] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
 language.fixAll | Fix All | Language | refactor | None | None | [Editor] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
+language.applySafeFixes | Apply Safe Fixes | Language | refactor | None | None | [Editor] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
 language.moveWithReferences | Move or Rename with Reference Updates… | Language | refactor | None | None | [Editor] | [Palette, MainMenu, EditorContext, ExplorerContext] | None | ["sorite.language.semantic"] | frontend | frontend
 language.extractVariable | Extract Variable | Language | refactor | None | None | [Editor] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
 language.extractConstant | Extract Constant | Language | refactor | None | None | [Editor] | [Palette, MainMenu, EditorContext] | None | ["sorite.language.semantic"] | refused(open a document first) | refused(open a document first)
@@ -110,6 +111,9 @@ test.toggleContinuous | Toggle Continuous Testing (Experimental) | Run | run | N
 test.pauseContinuous | Pause or Resume Continuous Testing | Run | run | None | None | [Workspace] | [Palette, MainMenu] | None | ["sorite.language.tests"] | core | core
 app.togglePowerSave | Power Save Mode | View | other | None | None | [] | [Palette, MainMenu] | None | [] | core | core
 workspace.pauseIndexing | Pause or Resume Indexing | Workspace | other | None | None | [Workspace] | [Palette, MainMenu] | None | [] | core | -
+workspace.analyze | Analyze Workspace | Workspace | other | None | None | [Workspace, Trusted] | [Palette, MainMenu] | Trusted | ["sorite.language.tasks"] | refused(no workspace is open) | -
+workspace.analyzeChanged | Analyze Changed Projects | Workspace | other | None | None | [Workspace, Trusted] | [Palette, MainMenu] | Trusted | ["sorite.language.tasks"] | refused(no workspace is open) | -
+workspace.cancelAnalysis | Stop Workspace Analysis | Workspace | other | None | None | [Workspace] | [Palette, MainMenu] | None | ["sorite.language.tasks"] | core | -
 dependencies.refresh | Refresh Dependencies | Workspace | other | None | None | [Workspace] | [Palette, MainMenu] | None | ["sorite.language.dependencies"] | refused(no project has a dependencies provider) | refused(no project has a dependencies provider)
 dependencies.resolve | Resolve Dependency Graph | Workspace | other | None | None | [Workspace, Trusted] | [Palette, MainMenu] | Trusted | ["sorite.language.dependencies"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
 project.evaluateModel | Evaluate Project Model | File | other | None | None | [Workspace, Trusted] | [Palette, MainMenu] | Trusted | [] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)

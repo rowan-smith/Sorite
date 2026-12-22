@@ -445,3 +445,17 @@ fn test_reports_become_results_and_are_removed() {
     let syntax = parse_jest(r#"{"testResults":[{"name":"/w/x.test.js","status":"failed","message":"SyntaxError","assertionResults":[]}]}"#).unwrap();
     assert_eq!(syntax[0].outcome, TestOutcome::Failed);
 }
+
+/// A workspace analysis runs only reading checks: never a `format` or
+/// `lint:fix` script (P4-016).
+#[test]
+fn only_checking_scripts_are_analysis_tasks() {
+    let t = JsTasks::new();
+    let check = TaskAction::Check;
+    assert!(t.is_analysis_task("script:.:lint", check));
+    assert!(t.is_analysis_task("script:packages/web:typecheck", check));
+    assert!(t.is_analysis_task("tsc:check:packages/web", check));
+    assert!(!t.is_analysis_task("script:.:format", check));
+    assert!(!t.is_analysis_task("script:.:lint:fix", check));
+    assert!(!t.is_analysis_task("script:.:build", TaskAction::Build));
+}

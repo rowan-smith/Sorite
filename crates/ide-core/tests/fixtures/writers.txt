@@ -43,10 +43,13 @@ credentials.rs disk
 fileops.rs disk
 fsio.rs disk
 history.rs disk
+# inspection_registry.rs exports the person's inspection profile to a new
+# file they chose (create_new, never overwriting); P4-016.
 # http_client.rs exports one HTTP exchange (secrets masked) to a new file
 # the person picked (034); it never replaces a file and is not an agent or
 # extension operation.
 http_client.rs disk
+inspection_registry.rs disk
 linefiles.rs text
 # package_ops.rs writes only into its own temporary copy of a project, to
 # preview a package manager's change; the project changes through a reviewed

@@ -701,6 +701,13 @@
    "package": "NF-014",
    "note": ""
   },
+  "language.applySafeFixes": {
+   "native": "working",
+   "native_entry": "palette, editor context menu",
+   "place": "Editor: context menu and keys",
+   "package": "P4-016",
+   "note": "Preferred quick fixes as one reviewed change"
+  },
   "language.formatDocument": {
    "native": "working",
    "native_entry": "palette, application menu, key, editor context menu",
@@ -1903,6 +1910,27 @@
    "native_entry": "palette, indexing status bar item",
    "place": "Status bar: indexing item (U17)",
    "package": "P4-004",
+   "note": ""
+  },
+  "workspace.analyze": {
+   "native": "working",
+   "native_entry": "palette, Problems panel Inspections tab",
+   "place": "Problems dock: Inspections tab (U14)",
+   "package": "P4-016",
+   "note": ""
+  },
+  "workspace.analyzeChanged": {
+   "native": "working",
+   "native_entry": "palette, Problems panel Inspections tab",
+   "place": "Problems dock: Inspections tab (U14)",
+   "package": "P4-016",
+   "note": ""
+  },
+  "workspace.cancelAnalysis": {
+   "native": "working",
+   "native_entry": "palette, Problems panel Inspections tab",
+   "place": "Problems dock: Inspections tab (U14)",
+   "package": "P4-016",
    "note": ""
   },
   "language.goToTestOrSource": {

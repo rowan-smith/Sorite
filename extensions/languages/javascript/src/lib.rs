@@ -19,6 +19,7 @@ use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 pub mod debug;
 mod dependencies;
 pub mod generated;
+mod inspections;
 mod model;
 mod packages;
 mod predict;

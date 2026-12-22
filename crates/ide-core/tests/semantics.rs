@@ -43,6 +43,15 @@ fn fixture(args: &[&str], files: &[(&str, &str)]) -> Fixture {
 }
 
 fn fixture_with_settings(args: &[&str], files: &[(&str, &str)], settings: &str) -> Fixture {
+    fixture_with_options(args, files, settings, |_| {})
+}
+
+fn fixture_with_options(
+    args: &[&str],
+    files: &[(&str, &str)],
+    settings: &str,
+    tweak: impl FnOnce(&mut IdeOptions),
+) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir.path().join("config")).unwrap();
     fs::write(dir.path().join("config").join("settings.toml"), settings).unwrap();
@@ -69,6 +78,7 @@ fn fixture_with_settings(args: &[&str], files: &[(&str, &str)], settings: &str) 
             client_commands: Vec::new(),
         }),
     )];
+    tweak(&mut options);
     let mut ide = Ide::new(options);
     ide.open_workspace(&root).unwrap();
     ide.set_workspace_trust(true).unwrap();
@@ -1306,6 +1316,237 @@ fn inspection_levels_profiles_and_suppressions_follow_the_settings() {
     // Profiles: unknown ones are refused.
     assert!(f.ide.set_inspection_profile("strict").is_err());
     f.ide.set_inspection_profile("").unwrap();
+}
+
+/// A folder's `.sorite/inspections.toml` layers over the user's
+/// settings: one change alters the editor and the Problems list alike,
+/// is read again when the file changes, and the registry names every
+/// rule with its level (P4-016).
+#[test]
+fn folder_inspection_profiles_layer_over_the_user_settings() {
+    use ide_core::inspections::Level;
+    let mut f = fixture_with_options(
+        &["--semantic"],
+        &[
+            ("src/main.rs", "fn main() {}\n// ERROR LINT PUBLISH_OTHER\n"),
+            ("src/other.rs", "fn x() {\n    oops();\n}\n"),
+            (
+                ".sorite/inspections.toml",
+                "[rules]\n\"fake-lint/42\" = \"error\"\n[projects.\"src/deep\"]\n\"fake-lint/42\" = \"off\"\n",
+            ),
+        ],
+        "",
+        |o| {
+            o.watch.native = false;
+            o.watch.poll_interval = std::time::Duration::from_millis(50);
+            o.watch.debounce = std::time::Duration::from_millis(10);
+        },
+    );
+    let main = open(&mut f, "src/main.rs");
+    let lint = |ide: &Ide| -> Option<Severity> {
+        ide.document(main)?
+            .diagnostics
+            .iter()
+            .find(|d| d.code.as_deref() == Some("42"))
+            .map(|d| d.severity)
+    };
+    poll_until(&mut f.ide, "diagnostics", |ide, _| lint(ide).is_some());
+    assert_eq!(
+        lint(&f.ide),
+        Some(Severity::Error),
+        "the folder's rule applies"
+    );
+    let in_problems = |ide: &Ide| -> Option<Severity> {
+        ide.problems()
+            .iter()
+            .flat_map(|p| p.problems.iter())
+            .find(|p| p.code.as_deref() == Some("42"))
+            .map(|p| p.severity)
+    };
+    assert_eq!(in_problems(&f.ide), Some(Severity::Error));
+    let problem = f
+        .ide
+        .problems()
+        .iter()
+        .flat_map(|p| p.problems.clone())
+        .find(|p| p.code.as_deref() == Some("42"))
+        .unwrap();
+    assert_eq!(problem.rule_id().as_deref(), Some("fake-lint/42"));
+    assert_eq!(
+        problem.certainty, None,
+        "no module describes the fake tools"
+    );
+
+    // The registry lists the rule with the level that applies.
+    let registry = f.ide.inspection_registry();
+    let row = registry
+        .iter()
+        .find(|r| r.info.id == "fake-lint/42")
+        .unwrap();
+    assert_eq!(row.findings, 1);
+    assert_eq!(row.level, Some(Level::Error));
+    // The language modules describe real tools.
+    let clippy = f
+        .ide
+        .inspection_info(Some("clippy"), Some("clippy::needless_return"), None);
+    assert_eq!(
+        clippy.certainty,
+        Some(ide_core::languages::inspections::Certainty::Confirmed)
+    );
+    assert!(clippy.docs.unwrap().ends_with("#needless_return"));
+    let ra = f
+        .ide
+        .inspection_info(Some("rust-analyzer"), Some("unlinked-file"), None);
+    assert_eq!(
+        ra.certainty,
+        Some(ide_core::languages::inspections::Certainty::Heuristic)
+    );
+
+    // Export, then import as a named user profile.
+    f.ide
+        .set_inspection_level("fake-lsp", Some(Level::Hint))
+        .unwrap();
+    let exported = f._dir.path().join("exported.toml");
+    f.ide.export_inspection_profile(&exported).unwrap();
+    assert!(
+        f.ide.export_inspection_profile(&exported).is_err(),
+        "never overwrites"
+    );
+    let text = fs::read_to_string(&exported).unwrap();
+    assert!(text.contains("fake-lsp"), "{text}");
+    let folder_file = f.root.join(".sorite/inspections.toml");
+    assert_eq!(
+        f.ide
+            .import_inspection_profile(&folder_file, "shared")
+            .unwrap(),
+        1
+    );
+    assert!(
+        f.ide
+            .inspection_profile_names()
+            .contains(&"shared".to_owned())
+    );
+    f.ide.set_inspection_level("fake-lsp", None).unwrap();
+
+    // Editing the folder file is picked up by the watcher.
+    fs::write(&folder_file, "[rules]\n\"fake-lint/42\" = \"hint\"\n").unwrap();
+    poll_until(&mut f.ide, "the new folder rule", |ide, _| {
+        lint(ide) == Some(Severity::Hint)
+    });
+    assert_eq!(in_problems(&f.ide), Some(Severity::Hint));
+    // An invalid file is reported and not used.
+    fs::write(&folder_file, "[rules]\nx = \"loud\"\n").unwrap();
+    poll_until(&mut f.ide, "the invalid file", |ide, _| {
+        lint(ide) == Some(Severity::Warning)
+    });
+    let root = f.ide.roots()[0].root().to_path_buf();
+    assert!(f.ide.inspection_file_issue(&root).is_some());
+}
+
+/// In-source suppressions are written the way each tool defines, as a
+/// reviewed edit, and refused where the place is not plain code (P4-016).
+#[test]
+fn suppressions_are_written_the_tools_way_as_reviewed_edits() {
+    use ide_core::inspection_registry::SuppressRefusal;
+    let source = "fn main() {\n    let a = 1; DIAG[Ruff|E501]\n    let b = 2;\n    DIAG[eslint|no-unused-vars];\n    DIAG[csharp|CS0168];\n    let c = 3;\n    DIAG[clippy|clippy::needless_return];\n    let s = \"x\nDIAG[Ruff|F401] y\nz\";\n    foo(1,\n        DIAG[clippy|clippy::other]);\n    DIAG[rust-analyzer|unlinked-file];\n    DIAG[clippy|bad code];\n}\n";
+    let mut f = fixture(&["--semantic"], &[("src/main.rs", source)]);
+    let main = open(&mut f, "src/main.rs");
+    let find = |ide: &Ide, code: &str| -> Option<usize> {
+        ide.document(main)?
+            .diagnostics
+            .iter()
+            .position(|d| d.code.as_deref() == Some(code))
+    };
+    poll_until(&mut f.ide, "diagnostics", |ide, _| {
+        find(ide, "unlinked-file").is_some()
+    });
+    let attempt = |f: &mut Fixture, code: &str| -> Result<(), SuppressRefusal> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            poll_until(&mut f.ide, "the finding", |ide, _| {
+                find(ide, code).is_some()
+            });
+            let index = find(&f.ide, code).unwrap();
+            match f.ide.suppression_edit(main, index) {
+                Err(SuppressRefusal::NotReady) if Instant::now() < deadline => {
+                    f.ide.poll(Instant::now());
+                    f.ide.wait_for_background(Duration::from_millis(20));
+                }
+                Err(e) => return Err(e),
+                Ok(_) => {
+                    f.ide.propose_suppression(main, index).unwrap();
+                    let preview = f.ide.refactoring().unwrap();
+                    assert!(preview.proposal.title.starts_with("Suppress "));
+                    f.ide.apply_refactoring(&[]).unwrap();
+                    return Ok(());
+                }
+            }
+        }
+    };
+    attempt(&mut f, "E501").unwrap();
+    attempt(&mut f, "no-unused-vars").unwrap();
+    attempt(&mut f, "CS0168").unwrap();
+    attempt(&mut f, "clippy::needless_return").unwrap();
+    assert!(
+        matches!(attempt(&mut f, "F401"), Err(SuppressRefusal::Unsafe(_))),
+        "inside a string"
+    );
+    assert!(
+        matches!(
+            attempt(&mut f, "clippy::other"),
+            Err(SuppressRefusal::Unsafe(_))
+        ),
+        "not the start of a statement"
+    );
+    assert_eq!(
+        attempt(&mut f, "unlinked-file"),
+        Err(SuppressRefusal::NoForm),
+        "rust-analyzer's own diagnostics have no attribute"
+    );
+    assert!(
+        matches!(attempt(&mut f, "bad code"), Err(SuppressRefusal::Unsafe(_))),
+        "codes that could break the attribute are not written"
+    );
+    let text = f.ide.document(main).unwrap().text.text();
+    assert_eq!(
+        text,
+        "fn main() {\n    let a = 1; DIAG[Ruff|E501]  # noqa: E501\n    let b = 2;\n    // eslint-disable-next-line no-unused-vars\n    DIAG[eslint|no-unused-vars];\n    #pragma warning disable CS0168\n    DIAG[csharp|CS0168];\n    #pragma warning restore CS0168\n    let c = 3;\n    #[allow(clippy::needless_return)]\n    DIAG[clippy|clippy::needless_return];\n    let s = \"x\nDIAG[Ruff|F401] y\nz\";\n    foo(1,\n        DIAG[clippy|clippy::other]);\n    DIAG[rust-analyzer|unlinked-file];\n    DIAG[clippy|bad code];\n}\n"
+    );
+}
+
+/// The preferred quick fixes of a file come as one reviewed change; a fix
+/// that overlaps another, runs a command or is not preferred is left
+/// out, and the change applies as one transaction (P4-016).
+#[test]
+fn safe_fixes_are_batched_without_conflicts() {
+    use ide_core::semantics::ActionScope;
+    let source = "fn main() {} // SAFE_FIXES\nlet a = ERROR;\nlet b = ERROR;\n";
+    let mut f = fixture(&["--semantic"], &[("src/main.rs", source)]);
+    let main = open(&mut f, "src/main.rs");
+    f.ide
+        .request_code_actions_in(main, ActionScope::SafeFixes)
+        .unwrap();
+    let events = poll_until(&mut f.ide, "safe fixes", |_, events| {
+        events.iter().any(|e| matches!(e, IdeEvent::Review(_)))
+    });
+    let Some(IdeEvent::Review(proposal)) = events.iter().find(|e| matches!(e, IdeEvent::Review(_)))
+    else {
+        unreachable!()
+    };
+    assert_eq!(proposal.title, "Apply 2 safe fixes");
+    assert_eq!(proposal.changes.len(), 1);
+    assert_eq!(proposal.changes[0].edits.len(), 2);
+    let notes = proposal.evidence.join("\n");
+    assert!(notes.contains("Replace ERROR 0 with NO"), "{notes}");
+    assert!(
+        !notes.contains("Fix with a command") && !notes.contains("Not preferred"),
+        "never candidates: {notes}"
+    );
+    f.ide.apply_proposal(proposal, &|_, _| true).unwrap();
+    assert_eq!(
+        f.ide.document(main).unwrap().text.text(),
+        "fn main() {} // SAFE_FIXES\nlet a = OK;\nlet b = OK;\n"
+    );
 }
 
 /// A server that is still indexing answers hints, lenses and tokens with

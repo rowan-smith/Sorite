@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-275 commands.
+279 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -154,6 +154,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 
 | Command | Windows and Linux | macOS | Available when | ID |
 |---|---|---|---|---|
+| Apply Safe Fixes |  |  | an editor has focus | `language.applySafeFixes` |
 | Change Indentation… |  |  | an editor has focus | `editor.changeIndentation` |
 | Change Language Mode… |  |  | an editor has focus | `editor.changeLanguage` |
 | Change Line Endings… |  |  | an editor has focus | `editor.changeLineEndings` |
@@ -342,6 +343,8 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Add Folder to Workspace… |  |  | a folder is open | `workspace.addFolder` |
 | Add Package… |  |  | a folder is open | `packages.add` |
 | Allow Sharing This Folder with AI |  |  | a folder is open | `workspace.allowSharing` |
+| Analyze Changed Projects |  |  | a folder is open; the folder is trusted | `workspace.analyzeChanged` |
+| Analyze Workspace |  |  | a folder is open; the folder is trusted | `workspace.analyze` |
 | Audit Packages for Vulnerabilities |  |  | a folder is open | `packages.audit` |
 | Cancel Dependency Resolution |  |  | a folder is open | `dependencies.cancel` |
 | Cancel Package Operations |  |  | a folder is open | `packages.cancel` |
@@ -356,6 +359,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Restrict This Workspace |  |  | a folder is open | `workspace.restrict` |
 | Save Workspace As… |  |  | a folder is open | `workspace.saveAs` |
 | Search Packages… |  |  | a folder is open | `packages.search` |
+| Stop Workspace Analysis |  |  | a folder is open | `workspace.cancelAnalysis` |
 | Switch Branch… |  |  | a folder is open | `vcs.switchBranch` |
 | Switch Project… |  |  | always | `workspace.selectProject` |
 | Trust This Workspace |  |  | a folder is open | `workspace.trust` |

@@ -93,6 +93,7 @@ command http.copyAsCurl Command
 command http.exportExchange Command
 command http.selectEnvironment Command
 command http.sendRequest Command
+command language.applySafeFixes Command
 command language.changeSignature Command
 command language.convert Command
 command language.extract Command
@@ -206,6 +207,9 @@ command view.toggleProblems Command
 command view.toggleTasks Command
 command view.toggleTheme Command
 command workspace.allowSharing Command
+command workspace.analyze Command
+command workspace.analyzeChanged Command
+command workspace.cancelAnalysis Command
 command workspace.denySharing Command
 command workspace.pauseIndexing Command
 command workspace.restrict Command

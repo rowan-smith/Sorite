@@ -139,6 +139,24 @@ impl LanguageProvider for JsTasks {
         Ok(crate::testing::coverage(folder))
     }
 
+    /// Only checking scripts and `tsc --noEmit`: a `format` script is a
+    /// check task too, but it rewrites files.
+    fn is_analysis_task(&self, task: &str, action: TaskAction) -> bool {
+        if action != TaskAction::Check {
+            return false;
+        }
+        if task.starts_with("tsc:check:") {
+            return true;
+        }
+        // `script:<package folder>:<script>`; exact names only, so
+        // `lint:fix` (which rewrites files) is never run.
+        let script = task
+            .strip_prefix("script:")
+            .and_then(|t| t.split_once(':'))
+            .map(|(_, s)| s);
+        matches!(script, Some("lint" | "typecheck" | "type-check" | "check"))
+    }
+
     fn tasks(&self, project: &ProjectDescriptor) -> Result<Vec<TaskDescriptor>, ProviderError> {
         let task = |id: String, label: String, target: Option<String>, action| TaskDescriptor {
             id,
@@ -490,6 +508,8 @@ impl OutputParser for JsParser {
             .or_else(|| self.tsc_pretty.captures(line))
         {
             out.push(ParsedItem::Diagnostic(TaskDiagnostic {
+                source: None,
+                code: None,
                 path: self.path(&c[1]),
                 line: c[2].parse().unwrap_or(1),
                 column: c[3].parse().ok(),
@@ -512,6 +532,8 @@ impl OutputParser for JsParser {
                 .map(|r| format!(" ({})", r.as_str()))
                 .unwrap_or_default();
             out.push(ParsedItem::Diagnostic(TaskDiagnostic {
+                source: None,
+                code: None,
                 path: file.clone(),
                 line: c[1].parse().unwrap_or(1),
                 column: c[2].parse().ok(),
@@ -546,6 +568,8 @@ impl OutputParser for JsParser {
                 column = Some(original.column);
             }
             out.push(ParsedItem::Diagnostic(TaskDiagnostic {
+                source: None,
+                code: None,
                 path,
                 line: line_no,
                 column,
@@ -559,6 +583,8 @@ impl OutputParser for JsParser {
         {
             self.dev_server = false;
             out.push(ParsedItem::Diagnostic(TaskDiagnostic {
+                source: None,
+                code: None,
                 path: self.cwd.join("package.json"),
                 line: 1,
                 column: None,

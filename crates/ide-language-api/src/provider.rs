@@ -60,6 +60,10 @@ use crate::task::{TaskAction, TaskPlan};
 /// can report it. 3.17 added the logical project model's facts
 /// ([`ProjectDescriptor::model`], [`crate::project_model`], P4-007) and
 /// evaluated models ([`LanguageProvider::evaluation_step`], P4-008).
+/// 3.18 added inspection families ([`LanguageProvider::inspections`],
+/// [`crate::inspections`]) with in-source suppression forms, and the tool
+/// and rule code of a task diagnostic ([`crate::task::TaskDiagnostic`]),
+/// P4-016.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -68,7 +72,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 17);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 18);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
@@ -661,6 +665,12 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
         Vec::new()
     }
 
+    /// The families of findings this language's tools report: source,
+    /// kind of tool, certainty, category and documentation (P4-016).
+    fn inspections(&self) -> &[crate::inspections::InspectionFamily] {
+        &[]
+    }
+
     /// The debug provider can launch one source file of a project as a
     /// program (an interpreted language), so the host offers the active
     /// file as a debug target.
@@ -743,6 +753,25 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
 
     fn tasks(&self, _project: &ProjectDescriptor) -> Result<Vec<TaskDescriptor>, ProviderError> {
         Err(ProviderError::unsupported(self.id(), ProviderRole::Tasks))
+    }
+
+    /// The task action whose first project-wide task (no target) runs the
+    /// ecosystem's analysers over a whole project, for an explicit
+    /// workspace-wide analysis (P4-016): `Check` where a check command
+    /// exists, `Build` where the compiler runs the analysers (Roslyn
+    /// analysers in an MSBuild build, javac and Error Prone), `None`
+    /// where no task reports analyser findings. Contract 3.18.
+    fn workspace_analysis_action(&self) -> Option<crate::task::TaskAction> {
+        Some(crate::task::TaskAction::Check)
+    }
+
+    /// Whether task `task` (of [`LanguageProvider::tasks`]) only reads and
+    /// reports, so a workspace analysis may run it: by default any task of
+    /// [`LanguageProvider::workspace_analysis_action`]. A provider whose
+    /// tasks of that action can also change files (a `format` script)
+    /// narrows it. Contract 3.18.
+    fn is_analysis_task(&self, _task: &str, action: crate::task::TaskAction) -> bool {
+        self.workspace_analysis_action() == Some(action)
     }
 
     /// The command for `task` and the parser for its output. The host still

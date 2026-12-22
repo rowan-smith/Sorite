@@ -5,10 +5,12 @@
 
 use eframe::egui::{self, Role, WidgetInfo};
 use ide_core::Ide;
+use ide_core::commands::ids;
 use ide_core::documents::Severity;
 use ide_workbench::model::icons::Icon;
 use ide_workbench::model::problems::{
-    self as model, Grouping, InspectionAction, Open, Problems, ProblemsView, Row,
+    self as model, Grouping, InspectionAction, InspectionsView, Open, Problems, ProblemsTab,
+    ProblemsView, Row,
 };
 
 use crate::components::{self, TreeKey};
@@ -23,6 +25,10 @@ pub enum ProblemsAction {
     QuickFix(Open),
     Inspection(InspectionAction),
     Profile(String),
+    /// A command of the Inspections tab (analyze, analyze changed, stop).
+    Command(&'static str),
+    ExportProfile,
+    ImportProfile,
 }
 
 fn row_id(row: Row, view: &ProblemsView) -> egui::Id {
@@ -44,6 +50,20 @@ pub fn show(
     labels: &mut Labels,
     ide: &Ide,
 ) -> Option<ProblemsAction> {
+    ui.horizontal(|ui| {
+        for (tab, label, name) in [
+            (ProblemsTab::Problems, "Problems", "Problems tab"),
+            (ProblemsTab::Inspections, "Inspections", "Inspections tab"),
+        ] {
+            let mut on = model.tab == tab;
+            if components::text_toggle(ui, label, name, &mut on).clicked() {
+                model.tab = tab;
+            }
+        }
+    });
+    if model.tab == ProblemsTab::Inspections {
+        return inspections(ui, model, labels, ide);
+    }
     let t = style::tokens(ui.ctx());
     let c = style::colors(ui.ctx());
     let mut action = None;
@@ -256,6 +276,16 @@ pub fn show(
                                 action = Some(ProblemsAction::Open(open.clone()));
                                 ui.close();
                             }
+                            // Only while the menu is open (it asks the
+                            // language modules).
+                            if let Some(choice) = &model::source_suppression(ide, file, p) {
+                                ui.separator();
+                                if ui.button(&choice.label).clicked() {
+                                    action =
+                                        Some(ProblemsAction::Inspection(choice.action.clone()));
+                                    ui.close();
+                                }
+                            }
                             for (i, choice) in choices.iter().enumerate() {
                                 if i == 0 || i == 2 {
                                     ui.separator();
@@ -317,5 +347,155 @@ pub fn show(
             }
         }
     }
+    action
+}
+
+/// The Inspections tab (P4-016, U14): the explicit workspace analysis and
+/// the rules Sorite knows, with their level and documentation. Built only
+/// while drawn; rows are bounded by the model.
+fn inspections(
+    ui: &mut egui::Ui,
+    model: &mut Problems,
+    labels: &mut Labels,
+    ide: &Ide,
+) -> Option<ProblemsAction> {
+    let t = style::tokens(ui.ctx());
+    let c = style::colors(ui.ctx());
+    let mut action = None;
+    let view = InspectionsView::of(ide, model.page);
+    ui.horizontal(|ui| {
+        let trusted = ide.roots().iter().all(|r| r.trust().is_trusted());
+        let can_start = trusted && !view.running && !ide.roots().is_empty();
+        if ui
+            .add_enabled(can_start, egui::Button::new("Analyze Workspace"))
+            .on_disabled_hover_text("Runs project tasks: needs a trusted folder")
+            .clicked()
+        {
+            action = Some(ProblemsAction::Command(ids::ANALYZE_WORKSPACE));
+        }
+        if ui
+            .add_enabled(
+                can_start && !view.units.is_empty(),
+                egui::Button::new("Analyze Changed"),
+            )
+            .clicked()
+        {
+            action = Some(ProblemsAction::Command(ids::ANALYZE_CHANGED));
+        }
+        if ui
+            .add_enabled(view.running, egui::Button::new("Stop"))
+            .clicked()
+        {
+            action = Some(ProblemsAction::Command(ids::CANCEL_ANALYSIS));
+        }
+        ui.separator();
+        if ui.button("Export Profile…").clicked() {
+            action = Some(ProblemsAction::ExportProfile);
+        }
+        if ui.button("Import Profile…").clicked() {
+            action = Some(ProblemsAction::ImportProfile);
+        }
+    });
+    let summary = view.summary();
+    ui.weak(&summary)
+        .widget_info(|| WidgetInfo::labeled(Role::Status, true, &summary));
+    for u in view
+        .units
+        .iter()
+        .filter(|u| matches!(u.state, ide_core::workspace_analysis::UnitState::Failed(_)))
+    {
+        if let ide_core::workspace_analysis::UnitState::Failed(why) = &u.state {
+            ui.colored_label(c.warning, format!("{}: {why}", u.label));
+        }
+    }
+    egui::ScrollArea::vertical()
+        .id_salt("inspections-scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            if !view.findings.findings.is_empty() {
+                ui.strong("Findings");
+                for f in &view.findings.findings {
+                    let (glyph, color) = look(ui.ctx(), f.severity);
+                    let (message, detail) = model::finding_text(f);
+                    let r = ui.horizontal(|ui| {
+                        let (rect, _) = ui.allocate_exact_size(
+                            egui::vec2(t.sizes.icon, t.sizes.icon),
+                            egui::Sense::hover(),
+                        );
+                        icons::paint(ui.painter(), rect, glyph, color);
+                        let room = ui.available_width();
+                        let l = labels.lay(ui.ctx(), &message, c.text, room * 0.6);
+                        let size = Labels::size(ui.ctx(), &l);
+                        let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                        labels.paint(ui.painter(), at.min, &l);
+                        ui.weak(&detail);
+                    });
+                    let open = model::finding_open(f);
+                    let row = r.response.interact(egui::Sense::click());
+                    row.widget_info(|| {
+                        WidgetInfo::labeled(Role::Button, true, format!("{message} {detail}"))
+                    });
+                    if row.clicked()
+                        && let Some(open) = open
+                    {
+                        action = Some(ProblemsAction::Open(open));
+                    }
+                }
+                let pages = view.findings.total.div_ceil(model::INSPECTIONS_SHOWN);
+                if pages > 1 {
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(model.page > 0, egui::Button::new("Previous"))
+                            .clicked()
+                        {
+                            model.page -= 1;
+                        }
+                        ui.weak(format!("Page {} of {pages}", model.page + 1));
+                        if ui
+                            .add_enabled(model.page + 1 < pages, egui::Button::new("Next"))
+                            .clicked()
+                        {
+                            model.page += 1;
+                        }
+                    });
+                }
+                ui.separator();
+            }
+            ui.strong("Rules");
+            if view.rules.is_empty() {
+                ui.weak("No rules have reported findings or been configured.");
+            }
+            egui::Grid::new("inspection-rules")
+                .striped(true)
+                .num_columns(5)
+                .show(ui, |ui| {
+                    for r in &view.rules {
+                        ui.label(&r.info.id);
+                        ui.weak(r.info.category.as_deref().unwrap_or("Unknown tool"));
+                        ui.weak(match r.info.certainty {
+                            Some(c) => c.label(),
+                            None => "Not described",
+                        });
+                        ui.weak(match r.level {
+                            Some(l) => l.label(),
+                            None => "Tool's severity",
+                        });
+                        ui.horizontal(|ui| {
+                            ui.weak(format!("{} found", r.findings));
+                            if let Some(url) = &r.info.docs
+                                && ui.link("Docs").clicked()
+                            {
+                                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                            }
+                        });
+                        if let Some(text) = &r.info.explanation {
+                            ui.end_row();
+                            ui.label("");
+                            ui.weak(text);
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
     action
 }

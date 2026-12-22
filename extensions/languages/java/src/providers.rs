@@ -933,6 +933,9 @@ impl LanguageProvider for JdtlsSemantic {
     fn refactorings(&self) -> &[ide_language_api::refactoring::RefactorEntry] {
         crate::refactorings::TABLE
     }
+    fn inspections(&self) -> &[ide_language_api::inspections::InspectionFamily] {
+        crate::inspections::FAMILIES
+    }
     fn id(&self) -> &ProviderId {
         &self.id
     }

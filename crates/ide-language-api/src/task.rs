@@ -68,6 +68,11 @@ pub struct TaskDiagnostic {
     pub column: Option<u32>,
     pub severity: TaskSeverity,
     pub message: String,
+    /// The tool that reported it (`rustc`, `clippy`), when the output
+    /// says (P4-016, contract 3.17).
+    pub source: Option<String>,
+    /// The rule code (`E0308`, `CS0103`), when the output says.
+    pub code: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

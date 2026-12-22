@@ -526,10 +526,10 @@ impl Ide {
         format: Format,
         analysis: &Analysis,
     ) -> bool {
-        let inspections = crate::inspections::Inspections::new(&self.settings.inspections);
         let Some(path) = self.documents.get(&id).map(|d| d.path.clone()) else {
             return false;
         };
+        let inspections = self.inspections_for(&path);
         let relative = match self.owner_root(&path) {
             Some(w) => path.strip_prefix(w.root()).unwrap_or(&path).to_path_buf(),
             None => path,

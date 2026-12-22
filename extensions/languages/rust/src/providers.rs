@@ -1012,6 +1012,15 @@ fn compiler_message(value: &Value) -> Option<ParsedItem> {
         None => (PathBuf::new(), 0, None),
     };
     Some(ParsedItem::Diagnostic(TaskDiagnostic {
+        source: Some(
+            if code.is_some_and(|c| c.starts_with("clippy::")) {
+                "clippy"
+            } else {
+                "rustc"
+            }
+            .to_owned(),
+        ),
+        code: code.map(str::to_owned),
         path,
         line,
         column,

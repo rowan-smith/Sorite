@@ -687,6 +687,9 @@ impl LanguageProvider for PyrightSemantic {
     fn refactorings(&self) -> &[ide_language_api::refactoring::RefactorEntry] {
         crate::refactorings::TABLE
     }
+    fn inspections(&self) -> &[ide_language_api::inspections::InspectionFamily] {
+        crate::inspections::FAMILIES
+    }
     fn id(&self) -> &ProviderId {
         &self.id
     }
@@ -815,6 +818,11 @@ impl LanguageProvider for PythonTasks {
     ) -> Result<ide_language_api::testing::CoverageSetup, ProviderError> {
         Ok(crate::testing::coverage(folder))
     }
+    /// No task reports analyser findings yet (Pyright and Ruff report through the language server).
+    fn workspace_analysis_action(&self) -> Option<TaskAction> {
+        None
+    }
+
     fn tasks(&self, project: &ProjectDescriptor) -> Result<Vec<TaskDescriptor>, ProviderError> {
         let task = |id: String, label: String, target: Option<String>, action| TaskDescriptor {
             id,
@@ -1043,6 +1051,8 @@ impl OutputParser for PythonParser {
                 self.in_traceback = false;
                 if let Some((path, number)) = self.frame.take() {
                     out.push(ParsedItem::Diagnostic(TaskDiagnostic {
+                        source: None,
+                        code: None,
                         path,
                         line: number,
                         column: None,
@@ -1057,6 +1067,8 @@ impl OutputParser for PythonParser {
     fn finish(&mut self, out: &mut Vec<ParsedItem>) {
         if let Some(module) = self.missing_module.take() {
             out.push(ParsedItem::Diagnostic(TaskDiagnostic {
+                source: None,
+                code: None,
                 path: PathBuf::new(),
                 line: 0,
                 column: None,

@@ -16,6 +16,7 @@ use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 pub mod bytecode;
 pub mod debug;
 mod dependencies;
+mod inspections;
 pub mod jvm;
 mod model;
 mod packages;

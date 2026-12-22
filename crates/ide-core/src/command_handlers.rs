@@ -184,6 +184,18 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
         ide.set_power_save(!on);
         Ok(())
     }),
+    (ids::ANALYZE_WORKSPACE, "workspace_analysis", |ide, _| {
+        ide.start_workspace_analysis(crate::workspace_analysis::AnalysisScope::All)
+            .map(drop)
+    }),
+    (ids::ANALYZE_CHANGED, "workspace_analysis", |ide, _| {
+        ide.start_workspace_analysis(crate::workspace_analysis::AnalysisScope::Changed)
+            .map(drop)
+    }),
+    (ids::CANCEL_ANALYSIS, "workspace_analysis", |ide, _| {
+        ide.cancel_workspace_analysis();
+        Ok(())
+    }),
     (ids::PAUSE_INDEXING, "indexing", |ide, _| {
         let paused = ide.indexing_paused();
         ide.set_indexing_paused(!paused);
@@ -392,6 +404,7 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
     (ids::ORGANIZE_IMPORTS, "semantics", code_actions),
     (ids::REMOVE_UNUSED_IMPORTS, "semantics", code_actions),
     (ids::FIX_ALL, "semantics", code_actions),
+    (ids::APPLY_SAFE_FIXES, "semantics", code_actions),
     (ids::EXTRACT_VARIABLE, "semantics", refactor_op),
     (ids::EXTRACT_CONSTANT, "semantics", refactor_op),
     (ids::EXTRACT_FUNCTION, "semantics", refactor_op),
@@ -473,6 +486,7 @@ fn code_actions(ide: &mut Ide, call: &NativeCall<'_>) -> Result<(), String> {
         ids::MOVE_SYMBOL => S::Move,
         ids::ORGANIZE_IMPORTS => S::OrganizeImports,
         ids::REMOVE_UNUSED_IMPORTS => S::RemoveUnusedImports,
+        ids::APPLY_SAFE_FIXES => S::SafeFixes,
         _ => S::FixAll,
     };
     ide.request_code_actions_in(need(call)?, scope)

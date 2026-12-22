@@ -22,6 +22,7 @@ module.exports = {
         'guides/editor',
         'guides/project-tool-window',
         'guides/search-and-problems',
+        'guides/inspections',
         'guides/welcome-and-projects',
         'guides/tasks',
         'guides/debugging',

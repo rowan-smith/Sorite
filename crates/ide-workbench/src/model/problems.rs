@@ -48,6 +48,33 @@ pub enum InspectionAction {
     Suppress { rule: String, path: String },
     /// Set the rule's level; `None` uses the server's severity.
     Level { rule: String, level: Option<Level> },
+    /// Write the tool's own suppression into the source, after review
+    /// (P4-016); offered for open files whose tool defines one.
+    SuppressInSource {
+        path: PathBuf,
+        position: Utf16Position,
+        source: Option<String>,
+        code: Option<String>,
+    },
+}
+
+/// The in-source suppression choice for a problem, when the tool defines
+/// one and the file is open.
+pub fn source_suppression(ide: &Ide, file: &ProblemFile, p: &Problem) -> Option<Choice> {
+    file.open?;
+    let info = ide.inspection_info(p.source.as_deref(), p.code.as_deref(), None);
+    if !info.suppress_in_source {
+        return None;
+    }
+    Some(Choice {
+        label: format!("Suppress “{}” Here in the Source…", info.id),
+        action: InspectionAction::SuppressInSource {
+            path: file.path.clone(),
+            position: p.position,
+            source: p.source.clone(),
+            code: p.code.clone(),
+        },
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,13 +125,31 @@ pub fn apply(ide: &mut Ide, action: &InspectionAction) -> Result<(), String> {
     match action {
         InspectionAction::Suppress { rule, path } => ide.suppress_inspection(rule, path),
         InspectionAction::Level { rule, level } => ide.set_inspection_level(rule, *level),
+        InspectionAction::SuppressInSource {
+            path,
+            position,
+            source,
+            code,
+        } => {
+            let proposal = ide
+                .suppression_edit_at(path, *position, source.as_deref(), code.as_deref())
+                .map_err(|e| e.to_string())?;
+            ide.open_refactoring(proposal).map_err(|c| {
+                c.iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            })
+        }
     }
 }
 
 /// The inspection profiles and the active one (empty: none).
 pub fn profiles(ide: &Ide) -> (Vec<String>, String) {
-    let s = &ide.settings().inspections;
-    (s.profiles.keys().cloned().collect(), s.profile.clone())
+    (
+        ide.inspection_profile_names(),
+        ide.settings().inspections.profile.clone(),
+    )
 }
 
 /// How problems are grouped.
@@ -313,9 +358,130 @@ pub struct Open {
 
 pub type Key = (PathBuf, u32, u32, String);
 
+/// Which tab of the Problems dock is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ProblemsTab {
+    #[default]
+    Problems,
+    /// Workspace analysis and the rule registry (P4-016, U14).
+    Inspections,
+}
+
+/// Findings and rules the Inspections tab shows at most.
+pub const INSPECTIONS_SHOWN: usize = 200;
+
+/// What the Inspections tab shows; built only while it is drawn.
+#[derive(Debug, Clone)]
+pub struct InspectionsView {
+    pub units: Vec<ide_core::workspace_analysis::UnitStatus>,
+    pub running: bool,
+    pub findings: ide_core::workspace_analysis::AnalysisPage,
+    pub rules: Vec<ide_core::inspection_registry::RegistryEntry>,
+}
+
+impl InspectionsView {
+    pub fn of(ide: &Ide, page: usize) -> Self {
+        let mut rules = ide.inspection_registry();
+        rules.truncate(INSPECTIONS_SHOWN);
+        Self {
+            units: ide.workspace_analysis_status(),
+            running: ide.workspace_analysis_running(),
+            findings: ide.workspace_analysis_page(
+                None,
+                page * INSPECTIONS_SHOWN,
+                INSPECTIONS_SHOWN,
+            ),
+            rules,
+        }
+    }
+
+    /// One line on the run: what ran, what is stale.
+    pub fn summary(&self) -> String {
+        if self.units.is_empty() {
+            return "No workspace analysis yet. Analyze Workspace runs each project's check or build task, which runs its tools.".into();
+        }
+        use ide_core::workspace_analysis::UnitState;
+        let running = self
+            .units
+            .iter()
+            .filter(|u| u.state == UnitState::Running)
+            .count();
+        let failed = self
+            .units
+            .iter()
+            .filter(|u| matches!(u.state, UnitState::Failed(_)))
+            .count();
+        let cancelled = self
+            .units
+            .iter()
+            .filter(|u| u.state == UnitState::Cancelled)
+            .count();
+        let stale = self.units.iter().filter(|u| u.stale).count();
+        let mut parts = vec![format!(
+            "{} findings in {} projects",
+            self.findings.total,
+            self.units.len()
+        )];
+        if running > 0 {
+            parts.push(format!("{running} running"));
+        }
+        if failed > 0 {
+            parts.push(format!("{failed} failed"));
+        }
+        if cancelled > 0 {
+            parts.push(format!("{cancelled} stopped"));
+        }
+        if stale > 0 {
+            parts.push(format!("{stale} changed since"));
+        }
+        let dropped: usize = self.units.iter().map(|u| u.dropped).sum();
+        if dropped > 0 {
+            parts.push(format!("{dropped} not kept (limit)"));
+        }
+        parts.join(", ")
+    }
+}
+
+/// A finding's row text: message, then certainty, rule and place.
+pub fn finding_text(f: &ide_core::workspace_analysis::AnalysisFinding) -> (String, String) {
+    let message = f.message.lines().next().unwrap_or_default().to_owned();
+    let mut detail = String::new();
+    if f.certainty == Some(ide_core::languages::inspections::Certainty::Heuristic) {
+        detail.push_str("Heuristic · ");
+    }
+    if let Some(rule) = rule_of(f.source.as_deref(), f.code.as_deref()) {
+        detail.push_str(&rule);
+        detail.push(' ');
+    }
+    if let Some(path) = &f.path {
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        detail.push_str(&format!("{name}:{}", f.line));
+    }
+    (message, detail)
+}
+
+/// Where a finding opens (tools count columns in characters; this is the
+/// nearest position).
+pub fn finding_open(f: &ide_core::workspace_analysis::AnalysisFinding) -> Option<Open> {
+    let path = f.path.clone()?;
+    Some(Open {
+        path,
+        position: Utf16Position {
+            line: f.line.saturating_sub(1),
+            character: f.column.unwrap_or(1).saturating_sub(1),
+        },
+    })
+}
+
 /// Problems' state: grouping, filter, collapsed groups, selection.
 #[derive(Debug, Default)]
 pub struct Problems {
+    pub tab: ProblemsTab,
+    /// The Inspections tab's findings page.
+    pub page: usize,
     pub grouping: Grouping,
     pub filter: Filter,
     collapsed: HashSet<String>,
@@ -504,6 +670,10 @@ pub fn severity_label(s: Severity) -> &'static str {
 pub fn row_text(p: &Problem) -> (String, String) {
     let message = p.message.lines().next().unwrap_or_default().to_owned();
     let mut detail = String::new();
+    // Heuristic findings are marked (P4-016); confirmed ones are not.
+    if p.certainty == Some(ide_core::languages::inspections::Certainty::Heuristic) {
+        detail.push_str("Heuristic · ");
+    }
     if let Some(rule) = [p.source.as_deref(), p.code.as_deref()]
         .into_iter()
         .flatten()
@@ -538,6 +708,7 @@ mod tests {
             source: source.map(Into::into),
             code: code.map(Into::into),
             position: Utf16Position { line, character: 2 },
+            certainty: None,
         }
     }
 

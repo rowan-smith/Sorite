@@ -583,6 +583,8 @@ impl OutputParser for FakeParser {
                 let line = parts.next()?.parse().ok()?;
                 let path = parts.next()?;
                 Some(TaskDiagnostic {
+                    source: None,
+                    code: None,
                     path: path.into(),
                     line,
                     column: Some(column),

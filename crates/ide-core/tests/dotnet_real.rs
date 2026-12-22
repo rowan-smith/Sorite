@@ -1448,3 +1448,62 @@ fn msbuild_evaluates_each_target_framework_only_when_trusted() {
         );
     }
 }
+
+/// Workspace analysis builds each project with MSBuild, which runs the
+/// compiler and Roslyn analysers: their findings arrive with the rule
+/// code, are confirmed, and follow the inspection settings (P4-016).
+#[test]
+#[ignore = "requires the .NET SDK on PATH"]
+fn workspace_analysis_builds_with_the_roslyn_rule_codes() {
+    use ide_core::documents::Severity;
+    use ide_core::inspections::Level;
+    use ide_core::workspace_analysis::{AnalysisScope, UnitState};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("lib");
+    fs::create_dir_all(&root).unwrap();
+    let f = Fixture {
+        root: ide_core::workspace::canonicalize(&root).unwrap(),
+        config: dir.path().join("config"),
+        dir,
+    };
+    f.write("Lib.csproj", CORE);
+    f.write(
+        "Lib.cs",
+        "namespace Lib;\n\npublic static class Calc\n{\n    public static int Zero()\n    {\n        int unused;\n        return 0;\n    }\n}\n",
+    );
+    let mut ide = ide(&f, true);
+    discover(&mut ide);
+    assert_eq!(ide.start_workspace_analysis(AnalysisScope::All).unwrap(), 1);
+    wait(&mut ide, "the analysis", Duration::from_secs(300), |ide| {
+        !ide.workspace_analysis_running()
+    });
+    let status = ide.workspace_analysis_status();
+    assert!(
+        matches!(status[0].state, UnitState::Done { success: true, .. }),
+        "{status:?}"
+    );
+    let page = ide.workspace_analysis_page(None, 0, 100);
+    let unused = page
+        .findings
+        .iter()
+        .find(|x| x.code.as_deref() == Some("CS0168"))
+        .unwrap_or_else(|| panic!("{page:?}"));
+    assert_eq!(unused.severity, Severity::Warning);
+    assert_eq!(unused.line, 7);
+    assert_eq!(
+        unused.certainty,
+        Some(ide_core::languages::inspections::Certainty::Confirmed)
+    );
+    assert_eq!(
+        unused.path.as_deref(),
+        Some(f.root.join("Lib.cs").as_path())
+    );
+    ide.set_inspection_level("CS0168", Some(Level::Error))
+        .unwrap();
+    let page = ide.workspace_analysis_page(None, 0, 100);
+    assert!(
+        page.findings
+            .iter()
+            .any(|x| x.code.as_deref() == Some("CS0168") && x.severity == Severity::Error)
+    );
+}

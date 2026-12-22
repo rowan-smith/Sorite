@@ -131,6 +131,16 @@
         "test:crates/ide-core/tests/semantics.rs::semantic_refactorings_refuse_an_unapplied_selection"
       ]
     },
+    "inspections": {
+      "status": "implemented",
+      "summary": "rustc, Clippy and rust-analyzer findings with certainty and docs; #[allow] suppressions; workspace analysis with cargo check.",
+      "detail": "rust-analyzer's own diagnostics are heuristic. An attribute is offered only where the finding starts a statement or item; rustc errors cannot be allowed.",
+      "evidence": [
+        "test:crates/ide-core/tests/rust_real.rs::workspace_analysis_runs_cargo_check_with_rule_codes",
+        "test:crates/ide-core/tests/semantics.rs::suppressions_are_written_the_tools_way_as_reviewed_edits"
+      ],
+      "package": "P4-016"
+    },
     "debugging-testing": {
       "status": "verified",
       "summary": "One lldb-dap session: stop, inspect, step, end; cargo test results structured; predictions match the run.",

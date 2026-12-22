@@ -524,6 +524,25 @@ impl Ide {
                     manifests.push(input.clone());
                 }
             }
+            // Sorite's own folder files (run configurations, inspection
+            // profiles, toolchain overrides) are edited in place too; at
+            // most 32 stamps.
+            if dir.file_name().is_some_and(|n| n == ".sorite")
+                && let Ok(entries) = std::fs::read_dir(&dir)
+            {
+                let mut files: Vec<PathBuf> = entries
+                    .flatten()
+                    .take(32)
+                    .map(|e| e.path())
+                    .filter(|p| p.is_file())
+                    .collect();
+                files.sort();
+                for file in files {
+                    if !manifests.contains(&file) {
+                        manifests.push(file);
+                    }
+                }
+            }
             let mut set = std::collections::hash_map::DefaultHasher::new();
             for m in &manifests {
                 crate::exclusions::stamp(m).hash(&mut h);
@@ -627,6 +646,8 @@ impl Ide {
         self.toolchains_paths_changed(&changed);
         self.requirements_paths_changed(&changed);
         self.run_configs_paths_changed(&changed, rescan);
+        self.inspection_paths_changed(&changed, rescan);
+        self.workspace_analysis_paths_changed(&changed);
         self.project_model_paths_changed(&changed);
         for path in &changed {
             self.coverage_file_changed(path);

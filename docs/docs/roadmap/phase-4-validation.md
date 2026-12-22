@@ -1463,3 +1463,81 @@ Owner review of P4-011 to P4-015 ([queue](./phase-4.md)). Decisions asked: accep
 - **Windows C++ discovery timeout:** `cpp_real` `meson_and_make_projects_build_test_and_run` timed out at project discovery on Windows once (50928137333 attempt 1) and passed on the re-run and in the two runs before. Intermittent verification item: investigate the next occurrence; no timeout raised.
 - **JDT LS rename with file operations:** on Windows (50898607636) JDT LS once answered a method rename with file operations; the direct apply was refused as designed. Cause not established. The test names the operations if it recurs (ed6d0aa); investigate then.
 - **.NET intelligence architecture:** proposal ([ADR 0108](../adr/0108-dotnet-intelligence-architecture.md)) for review; until a host is approved, Change Signature and Safe Delete stay unavailable rather than approximated.
+
+## P4-016: Inspection framework, profiles and workspace-wide analysis {#p4-016}
+
+**Result:** done, with the gaps listed under limits. Language modules describe the families of findings their tools report (kind of tool, certainty, category, explanation, documentation address, in-source suppression form); Sorite keeps hosting the tools rather than analysing code itself. Findings carry a stable rule id (`source/code`) and a confirmed or heuristic certainty, shown in Problems. Inspection settings now layer a folder's shared `.sorite/inspections.toml` (rules, profiles of the active name, project-folder rules, suppressions) over the user's, with import and export. Suppressions are written the tool's own way as reviewed edits; the preferred quick fixes of a file apply as one reviewed change; and an explicit, cancellable workspace-wide analysis runs each project's analysis task through the task runner, with paged results and re-runs of changed projects only. Guide: [Inspections](../guides/inspections.md).
+
+**Changed files:**
+- `crates/ide-language-api/src/inspections.rs` (new): `SourceKind`, `Certainty`, `InspectionFamily` (sources and code prefixes, both required when both are given; `docs_for` takes plain codes only and the bare name of a qualified `tool::code`), `SuppressForm` (`LineEnd`, `LineBefore`, `Around`, `AttributeBefore`; `render` refuses codes that are not plain identifiers), `family_of`. `provider.rs`: `LanguageProvider::inspections`, `workspace_analysis_action` (default `Check`), `is_analysis_task`; contract 3.18. `task.rs`: `TaskDiagnostic.source` and `.code`. `support.rs`: `ServerProvider::with_inspections`.
+- `extensions/languages/{rust,dotnet,python,javascript,java,cpp}/src/inspections.rs` (new): the families of rustc (errors and lints), Clippy, rust-analyzer, Roslyn CS/CA/IDE/VSTHRD, Pyright, Ruff, mypy, TypeScript, ESLint, javac, Error Prone, clang, clang-tidy, clangd. Rust and .NET task parsers fill the tool and rule code; .NET, Java and C++ analyse with their build, Python has no analysis task, JavaScript runs only `lint`, `typecheck`, `check` scripts and `tsc --noEmit`.
+- `crates/ide-core/src/inspections.rs`: `WorkspaceInspections` (bounded load: 64 KiB, plain file, unknown fields refused), `Inspections::layered`, `level`, project-folder rules deepest first, `Level::label`.
+- `crates/ide-core/src/inspection_registry.rs` (new, under `session`): lazy folder profiles in `SemanticState` (read once per folder, cleared by the watcher), `inspections_for`, `inspection_file_issue`, `inspection_families`, `inspection_info`, `inspection_registry` (at most 2,000 rows), export (never overwrites) and import as a named profile, `inspection_profile_names`, `suppression_edit`, `suppression_edit_at`, `propose_suppression`.
+- `crates/ide-core/src/workspace_analysis.rs` (new, under `session`, state in `SemanticState`): `workspace_analysis_tasks`, `start_workspace_analysis` (`All` or `Changed`; 256 projects per run), `cancel_workspace_analysis`, `workspace_analysis_tick` (returns at once without a run), `workspace_analysis_paths_changed` (stale only for changes after the run started), `workspace_analysis_status`, `workspace_analysis_page` (500 per page; settings applied when read), `clear_workspace_analysis`.
+- `semantics.rs`: `Problem.certainty` and `rule_id`; `ActionScope::SafeFixes` and `propose_safe_fixes`; `set_inspection_profile` accepts folder profiles. The five places that applied the user's settings now use `inspections_for` (`analysis.rs`, `analysis/embedded.rs`, `supporting.rs`, `session.rs`, `semantics.rs`). `watch.rs`: inspection and analysis hooks; polled `.sorite` folders stamp their files (at most 32), so in-place edits of run, inspection and toolchain files are seen while polling.
+- Commands `language.applySafeFixes`, `workspace.analyze`, `workspace.analyzeChanged`, `workspace.cancelAnalysis` (`commands.rs`, `command_handlers.rs`).
+- `ide-workbench` `model/problems.rs`: `ProblemsTab`, `InspectionsView`, `finding_text`, `finding_open`, `source_suppression`, `InspectionAction::SuppressInSource`, Heuristic marker in rows, folder profiles in the profile list. `apps/desktop`: Inspections tab (`problems_ui.rs`), source suppression in the problem menu (reviewed through the change review dialog), profile export and import (`app.rs`).
+- Fake LSP: `DIAG[source|code]` diagnostics and `SAFE_FIXES` quick fixes.
+- Tests: `crates/ide-core/tests/workspace_analysis.rs` (new, 4 tests), `semantics.rs` (folder profiles, suppressions, safe fixes), `rust_real.rs` and `dotnet_real.rs` (real analysers), unit tests in `inspections.rs` (core and contract), JavaScript `only_checking_scripts_are_analysis_tasks`, desktop `the_inspections_tab_lists_rules_and_offers_analysis`; fixtures `commands.txt`, `access-classes.txt`; `tools/ci/test-tiers.toml`.
+- Docs: [Inspections guide](../guides/inspections.md) (new), [Search and Problems](../guides/search-and-problems.md#problems), command reference, unified UI inventory, language matrix dimension `inspections`.
+
+**Decisions:**
+- **Families, not a rule database.** Tools own their rules; modules describe the families (what kind of tool, how certain, where documented). The registry lists the rules actually seen or configured. Explanations are per family; a rule's own text is the tool's message and its documentation link.
+- **Certainty** comes from the family: compiler and analysers working on the compiled program are confirmed; rust-analyzer's and clangd's own diagnostics are heuristic; an undescribed tool is shown unclassified rather than guessed.
+- **Precedence** (most specific first): project folder, folder profile of the active name, folder rules, user profile, user rules, tool severity. Suppressions are the union. Settings apply when findings are read, so editor, Problems and workspace results agree.
+- **Suppressions** are inserted only where the highlighting of the current revision shows the place is plain code; anything uncertain is refused, never approximated. They are ordinary reviewed changes (one undo step), not refactorings.
+- **Batch fixes** are the LSP's preferred quick fixes with an edit and no command; overlapping fixes and fixes with file operations are left out and listed, so the review never holds conflicting edits.
+- **Workspace analysis** reuses the task runner (execution permission, supervision, cancellation, output bounds) and each ecosystem's own analysis command. Never automatic; stale projects are only marked.
+
+### Measurements {#p4-016-measurements}
+
+Advisory, development VM (Linux x86_64, 4 vCPU, debug build), 2026-12-22. Reading a page of 6 findings, the registry, and an inspection family lookup are bookkeeping on the owner thread (no I/O except one lazy read of a folder file per folder, at most 64 KiB). The analysis itself is the tools' own run: `cargo check` on the two-crate fixture and an MSBuild build of a one-project library (3.4 s including discovery). Bounds: 2,000 findings per project, 500 per page, 256 projects per run, 2,000 registry rows, 64 KiB folder file, 32 stamped `.sorite` files per polled folder.
+
+### Requirement trace {#p4-016-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Registry with stable ids, categories, default severity, explanation, source kind | `inspection_registry`, `inspection_info`; `folder_inspection_profiles_layer_over_the_user_settings` |
+| Profiles at user, workspace and project level with inheritance, import and export | `the_most_specific_layer_wins`, `folder_files_are_bounded_and_checked`, `folder_inspection_profiles_layer_over_the_user_settings` |
+| Suppression by the language's mechanism as a reviewed edit | `suppressions_are_written_the_tools_way_as_reviewed_edits` (Ruff, ESLint, C# pragma, Clippy attribute; refusals in strings, mid-expression, unsafe codes, tools without a form) |
+| Explicit, cancellable workspace-wide analysis; incremental re-analysis | `workspace_analysis.rs` (4 tests); `workspace_analysis_runs_cargo_check_with_rule_codes`, `workspace_analysis_builds_with_the_roslyn_rule_codes` |
+| Fix preview, single and batch application through the refactoring engine; batch limited to safe fixes | `safe_fixes_are_batched_without_conflicts` (conflicting fix left out); single fixes unchanged (`choose_code_action`) |
+| Findings carry a certainty | `Problem.certainty`, `AnalysisFinding.certainty`; real Rust and .NET tests assert Confirmed; `inspection_info` for rust-analyzer is Heuristic |
+| Host existing analysers, no Sorite analyser | Families only; analysis runs each ecosystem's task |
+| Results bounded per project and paged | `MAX_FINDINGS_PER_PROJECT`, `MAX_PAGE`; paging asserted |
+| One profile change alters editor, Problems and workspace run consistently | `folder_inspection_profiles_layer_over_the_user_settings`, `projects_are_analysed_with_the_current_settings_and_paged` |
+| Heuristic findings visibly distinct | "Heuristic ·" in Problems rows and findings (`row_text`, `finding_text`) |
+| No workspace code without execution permission | `an_untrusted_folder_runs_nothing`; task runner checks; commands in the trusted list |
+| Nothing runs or polls while unused | `workspace_analysis_tick` returns without a run; folder files read lazily; `the_inspections_tab_lists_rules_and_offers_analysis` asserts nothing runs |
+| Real analysers per ecosystem | Rust (cargo check) and .NET (MSBuild, Roslyn) real; others listed under limits |
+
+### Unified UI {#p4-016-unified-ui}
+
+Place U14 asks for an Inspections tab in the Problems dock and U16 for inspection profiles as a settings page. Delivered: the **Inspections** tab (analysis toolbar, findings with paging, rules with certainty, level and documentation), the in-source suppression in the problem menu (through the shared change review), Apply Safe Fixes in the editor menu and palette, and folder profiles in the Problems profile list. **Not delivered:** a profiles page under Settings > Editor with language pages (U16), grouping the Inspections findings by project, and a batch-fix preview with per-fix toggles beyond the shared review; carried as limits. Native only; the frozen WebView workbench reaches the commands through the core.
+
+### Validation {#p4-016-validation}
+
+| Check | Command | Result |
+|---|---|---|
+| Core | `cargo test -p ide-core --features testing --no-fail-fast` | 1047 passed, 131 ignored (needs real tools or `--ignored`); one failure on the first run (`proposals` writers list did not name `inspection_registry.rs`, which exports a profile to a new file) fixed and re-run: 10 passed |
+| Workspace analysis | `cargo test -p ide-core --features testing --test workspace_analysis` | 4 passed |
+| Semantics | `cargo test -p ide-core --features testing --test semantics` | 28 passed |
+| Real Rust | `--test rust_real workspace_analysis -- --ignored` (cargo 1.97.0 on PATH) | 1 passed |
+| Real .NET | `--test dotnet_real workspace_analysis -- --ignored` (.NET SDK 10.0.405) | 1 passed |
+| Languages and workbench | `cargo test -p ide-workbench -p ide-languages -p ide-language-api` and the language extension crates | 988 passed, 8 ignored |
+| Desktop | `cargo test -p sorite-desktop --bin sorite` | 262 passed, 8 ignored (first run: the shell scene snapshots lacked the new Problems and Inspections tab toggles; regenerated with `UPDATE_SNAPSHOTS=1`, reviewed, re-run green) |
+| Fixtures | `UPDATE_COMMANDS=1`, `UPDATE_UI_INVENTORY=1`; `access-classes.txt` and command reference data by hand; `language_matrix.py --check` | Pass |
+| Workspace build | `cargo check --workspace --tests`; `cargo check --tests` in the session host | Pass |
+| Docs | `npm run build` in `docs/` | built (one existing CSS minimizer warning) |
+
+All on the development VM, 2026-12-22. Windows and macOS: CI runners at the next checkpoint.
+
+### Limits {#p4-016-limits}
+
+- Real analysers verified for Rust and .NET only; Python has no analysis task (Pyright and Ruff report open files through the server), and the JavaScript, Java and C++ analysis paths are exercised with the fake provider only. Gradle's `build` also runs the tests.
+- **Analyze Changed** sees changes only in folders Sorite watches (open files' folders, expanded folders); changes elsewhere need **Analyze Workspace**.
+- A .NET folder with several solutions is analysed through its first solution only.
+- Findings positions use the tool's character columns, opened at the nearest position.
+- No Java suppression (`@SuppressWarnings` needs a declaration); Rust attributes only at a statement or item start; no in-source suppression in JSX.
+- Clippy is not part of `cargo check`; its findings come from rust-analyzer's check command when configured.
+- U16 profiles settings page, project grouping of findings and per-fix batch toggles are not delivered.

@@ -54,6 +54,7 @@ DIMENSIONS = (
     ("refactoring-operations", "Refactoring operations"),
     ("cross-language", "Cross-language relations"),
     ("refactoring-inspections", "Refactoring and inspections"),
+    ("inspections", "Inspections and workspace analysis"),
     ("debugging-testing", "Debugging and testing"),
     ("profiling-coverage", "Profiling and coverage"),
     ("package-management", "Package management"),

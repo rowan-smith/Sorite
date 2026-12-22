@@ -2186,6 +2186,25 @@ impl SoriteApp {
                     None => self.notify(Notice::Warning("The file could not be opened".into())),
                 }
             }
+            ProblemsAction::Inspection(
+                ide_workbench::model::problems::InspectionAction::SuppressInSource {
+                    path,
+                    position,
+                    source,
+                    code,
+                },
+            ) => {
+                // A reviewed edit: shown before anything changes (P4-016).
+                match self.ide.suppression_edit_at(
+                    &path,
+                    position,
+                    source.as_deref(),
+                    code.as_deref(),
+                ) {
+                    Ok(proposal) => self.review(proposal),
+                    Err(err) => self.notify(Notice::Warning(format!("Not suppressed: {err}"))),
+                }
+            }
             ProblemsAction::Inspection(choice) => {
                 if let Err(err) = ide_workbench::model::problems::apply(&mut self.ide, &choice) {
                     self.notify(Notice::Warning(err));
@@ -2194,6 +2213,42 @@ impl SoriteApp {
             ProblemsAction::Profile(profile) => {
                 if let Err(err) = self.ide.set_inspection_profile(&profile) {
                     self.notify(Notice::Warning(err));
+                }
+            }
+            ProblemsAction::Command(id) => {
+                let ctx = ui.ctx().clone();
+                self.run_command(id, &ctx);
+            }
+            ProblemsAction::ExportProfile => {
+                let Some(file) = rfd::FileDialog::new()
+                    .set_file_name("inspections.toml")
+                    .save_file()
+                else {
+                    return;
+                };
+                match self.ide.export_inspection_profile(&file) {
+                    Ok(()) => self.notify(Notice::Info(format!(
+                        "Inspection settings exported to {}",
+                        file.display()
+                    ))),
+                    Err(err) => self.notify(Notice::Error(err)),
+                }
+            }
+            ProblemsAction::ImportProfile => {
+                let Some(file) = rfd::FileDialog::new()
+                    .add_filter("Inspection profile", &["toml"])
+                    .pick_file()
+                else {
+                    return;
+                };
+                let name = file
+                    .file_stem()
+                    .map_or_else(|| "imported".into(), |s| s.to_string_lossy().into_owned());
+                match self.ide.import_inspection_profile(&file, &name) {
+                    Ok(n) => self.notify(Notice::Info(format!(
+                        "Imported {n} rules as the profile “{name}”"
+                    ))),
+                    Err(err) => self.notify(Notice::Error(err)),
                 }
             }
         }

@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 345 working, 0 partial, 0 missing.
+Totals: 349 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -152,6 +152,7 @@ Totals: 345 working, 0 partial, 0 missing.
 | Show Hover | `editor.showHover` | palette, application menu, key | palette, main menu, key | working | Editor: keys | NF-014 |
 | Show Parameter Hints | `editor.signatureHelp` | palette, application menu, key | palette, main menu, key | working | Editor: keys | NF-014 |
 | Trigger Suggestions | `editor.triggerSuggest` | palette, application menu, key | palette, main menu, key | working | Editor: keys | NF-014 |
+| Apply Safe Fixes | `language.applySafeFixes` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | P4-016 |
 | Change Signature | `language.changeSignature` | palette, editor context menu (Refactor group) | palette, main menu, editor menu | working | Editor: context menu and keys | P4-014 |
 | Convert… | `language.convert` | palette, editor context menu (Refactor group) | palette, main menu, editor menu | working | Editor: context menu and keys | P4-014 |
 | Extract… | `language.extract` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
@@ -352,6 +353,9 @@ Totals: 345 working, 0 partial, 0 missing.
 | Switch Branch… | `vcs.switchBranch` | palette, status bar | palette, main menu | working | Opens the toolbar branch selector | Phase 3 035 / NF-027 |
 | Add Folder to Workspace… | `workspace.addFolder` | palette | page command (palette) | working | Application menu; project selector | UI-005 |
 | Allow Sharing This Folder with AI | `workspace.allowSharing` | palette, application menu | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
+| Analyze Workspace | `workspace.analyze` | palette, Problems panel Inspections tab | palette, main menu | working | Problems dock: Inspections tab (U14) | P4-016 |
+| Analyze Changed Projects | `workspace.analyzeChanged` | palette, Problems panel Inspections tab | palette, main menu | working | Problems dock: Inspections tab (U14) | P4-016 |
+| Stop Workspace Analysis | `workspace.cancelAnalysis` | palette, Problems panel Inspections tab | palette, main menu | working | Problems dock: Inspections tab (U14) | P4-016 |
 | Turn Off Sharing This Folder with AI | `workspace.denySharing` | palette, application menu | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
 | Open Workspace… | `workspace.openFile` | palette | page command (palette) | working | Application menu; project selector | UI-005 |
 | Pause or Resume Indexing | `workspace.pauseIndexing` | palette, indexing status bar item | palette, main menu | working | Status bar: indexing item (U17) | P4-004 |

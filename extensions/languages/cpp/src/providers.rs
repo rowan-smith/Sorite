@@ -767,6 +767,9 @@ impl LanguageProvider for Clangd {
     fn refactorings(&self) -> &[ide_language_api::refactoring::RefactorEntry] {
         crate::refactorings::TABLE
     }
+    fn inspections(&self) -> &[ide_language_api::inspections::InspectionFamily] {
+        crate::inspections::FAMILIES
+    }
     fn refactor_commands(&self) -> &[ide_language_api::refactoring::RefactorCommand] {
         crate::refactorings::COMMANDS
     }

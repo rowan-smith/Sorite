@@ -1167,7 +1167,7 @@ impl Ide {
             return Vec::new();
         };
         let source = self.analysis.docs[&id].source.clone();
-        let inspections = crate::inspections::Inspections::new(&self.settings.inspections);
+        let inspections = self.inspections_for(&doc.path);
         let relative = match self.owner_root(&doc.path) {
             Some(w) => doc
                 .path

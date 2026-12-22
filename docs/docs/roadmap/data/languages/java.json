@@ -123,6 +123,15 @@
         "test:crates/ide-core/tests/semantics.rs::semantic_refactorings_refuse_an_unapplied_selection"
       ]
     },
+    "inspections": {
+      "status": "partial",
+      "summary": "javac and Error Prone families; no in-source suppression; workspace analysis with mvn compile or gradle build.",
+      "detail": "@SuppressWarnings needs a declaration and is not written. Not exercised with real tools.",
+      "evidence": [
+        "test:crates/ide-core/tests/workspace_analysis.rs::projects_are_analysed_with_the_current_settings_and_paged"
+      ],
+      "package": "P4-016"
+    },
     "debugging-testing": {
       "status": "partial",
       "summary": "JUnit results with locations; java-debug 0.53.1 refused (all interfaces); real Java debugging deferred to P4-026; JVM plans on loopback.",

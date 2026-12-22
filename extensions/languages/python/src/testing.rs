@@ -731,6 +731,8 @@ impl OutputParser for TestsParser {
     fn finish(&mut self, out: &mut Vec<ParsedItem>) {
         if self.module_missing {
             out.push(ParsedItem::Diagnostic(TaskDiagnostic {
+                source: None,
+                code: None,
                 path: PathBuf::new(),
                 line: 0,
                 column: None,

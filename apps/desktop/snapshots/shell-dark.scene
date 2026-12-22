@@ -46,6 +46,8 @@ Tab "Output"
 Tab "Profiler"
 Button "Close panel"
 Button "Problems view actions"
+Button "Problems tab"
+Button "Inspections tab"
 Button "Show errors"
 Button "Show warnings"
 Button "Show information and hints"
@@ -80,7 +82,7 @@ MultilineTextInput "Editor: main.rs"
 48 176 244 24 #273953ff
 300 552 944 228 #1c2027ff
 308 560 tab 20 #273953ff
-652 604 584 24 #161920ff
+652 632 584 24 #161920ff
 300 44 944 504 #171a20ff
 308 52 792 40 #3a3732ff
 308 96 928 36 #1c2027ff

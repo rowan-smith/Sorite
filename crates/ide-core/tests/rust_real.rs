@@ -896,3 +896,54 @@ fn rust_analyzer_hierarchies_and_library_sources() {
     assert!(ide.is_read_only(doc));
     assert!(ide.save(doc).is_err());
 }
+
+/// Workspace analysis runs `cargo check` once for the Cargo workspace:
+/// rustc's findings arrive with their tool and lint, are confirmed, and
+/// follow the inspection settings (P4-016).
+#[test]
+#[ignore = "requires cargo on PATH"]
+fn workspace_analysis_runs_cargo_check_with_rule_codes() {
+    use ide_core::documents::Severity;
+    use ide_core::inspections::Level;
+    use ide_core::workspace_analysis::{AnalysisScope, UnitState};
+    let f = fixture();
+    f.write(
+        "app/src/main.rs",
+        "fn main() {\n    let unused = 1;\n    println!(\"{}\", calc::add(2, 3));\n}\n",
+    );
+    let mut ide = ide(&f, true);
+    discover(&mut ide);
+    let started = ide.start_workspace_analysis(AnalysisScope::All).unwrap();
+    assert!(started >= 1);
+    wait(&mut ide, "the analysis", Duration::from_secs(300), |ide| {
+        !ide.workspace_analysis_running()
+    });
+    let status = ide.workspace_analysis_status();
+    assert!(
+        status
+            .iter()
+            .all(|u| matches!(u.state, UnitState::Done { success: true, .. })),
+        "{status:?}"
+    );
+    let page = ide.workspace_analysis_page(None, 0, 100);
+    let unused = page
+        .findings
+        .iter()
+        .find(|x| x.code.as_deref() == Some("unused_variables"))
+        .unwrap_or_else(|| panic!("{page:?}"));
+    assert_eq!(unused.source.as_deref(), Some("rustc"));
+    assert_eq!(unused.severity, Severity::Warning);
+    assert_eq!(unused.line, 2);
+    assert_eq!(
+        unused.certainty,
+        Some(ide_core::languages::inspections::Certainty::Confirmed)
+    );
+    ide.set_inspection_level("rustc/unused_variables", Some(Level::Off))
+        .unwrap();
+    assert!(
+        ide.workspace_analysis_page(None, 0, 100)
+            .findings
+            .iter()
+            .all(|x| x.code.as_deref() != Some("unused_variables"))
+    );
+}

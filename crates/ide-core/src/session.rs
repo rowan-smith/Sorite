@@ -89,6 +89,12 @@ pub mod vcs;
 #[path = "semantics.rs"]
 pub mod semantics;
 
+#[path = "inspection_registry.rs"]
+pub mod inspection_registry;
+
+#[path = "workspace_analysis.rs"]
+pub mod workspace_analysis;
+
 #[path = "tasks.rs"]
 pub mod tasks;
 
@@ -3022,6 +3028,7 @@ impl Ide {
         self.symbols_tick(&mut events);
         self.ai_tick(now);
         self.start_queued_tasks_if_any();
+        self.workspace_analysis_tick();
         self.debug_tick(now, &mut events);
         self.agent_cleanup_tick(now);
         self.flush_structured();
@@ -3549,7 +3556,7 @@ impl Ide {
         else {
             return false;
         };
-        let inspections = crate::inspections::Inspections::new(&self.settings.inspections);
+        let inspections = self.inspections_for(&path);
         // A server an extension declared is labelled as third-party (PF-014).
         let third_party = self.third_party_label(&key.server_id);
         let relative = match self.owner_root(&path) {

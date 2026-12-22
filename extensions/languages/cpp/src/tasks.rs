@@ -132,6 +132,11 @@ impl LanguageProvider for CppTasks {
         crate::testing::coverage(project, folder)
     }
 
+    /// The compiler's warnings (and clang-tidy run by the build, where configured).
+    fn workspace_analysis_action(&self) -> Option<TaskAction> {
+        Some(TaskAction::Build)
+    }
+
     fn tasks(&self, project: &ProjectDescriptor) -> Result<Vec<TaskDescriptor>, ProviderError> {
         let task = |id: String, label: String, target: Option<String>, action| TaskDescriptor {
             id,
@@ -936,6 +941,8 @@ impl CppParser {
         message: String,
     ) -> Option<ParsedItem> {
         Some(ParsedItem::Diagnostic(TaskDiagnostic {
+            source: None,
+            code: None,
             path: self.path(path),
             line: line.parse().ok()?,
             column: column.and_then(|c| c.parse().ok()),
@@ -991,6 +998,8 @@ impl OutputParser for CppParser {
                 if path.starts_with(&self.root) && (rooted || path.is_file()) {
                     s.done = true;
                     out.push(ParsedItem::Diagnostic(TaskDiagnostic {
+                        source: None,
+                        code: None,
                         path,
                         line: c[3].parse().unwrap_or(1),
                         column: c.get(4).and_then(|m| m.as_str().parse().ok()),

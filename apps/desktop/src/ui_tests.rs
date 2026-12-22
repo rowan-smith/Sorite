@@ -476,6 +476,34 @@ fn problems_are_filtered_and_inspections_change_from_the_menu() {
     assert_eq!(caret(h.state()), (1, 12));
 }
 
+/// The Inspections tab of the Problems dock lists the rules with their
+/// level and offers the explicit workspace analysis (P4-016).
+#[test]
+fn the_inspections_tab_lists_rules_and_offers_analysis() {
+    let f = fixture();
+    fs::write(f.root.join("src/main.rs"), "fn main() {\n    // LINT\n}\n").unwrap();
+    let mut h = launch_with_server(&f);
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    wait_until(&mut h, "the lint", |app| {
+        app.ide.problems().iter().any(|f| !f.problems.is_empty())
+    });
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::M);
+    frames(&mut h, 2);
+    h.get_by_label("Inspections tab").click();
+    frames(&mut h, 2);
+    h.get_by_label("Analyze Workspace");
+    h.get_by_label("Export Profile…");
+    h.get_by_label("fake-lint/42");
+    h.get_by_label("Tool's severity");
+    assert!(
+        !h.state().ide.workspace_analysis_running(),
+        "nothing runs until asked"
+    );
+    h.get_by_label("Problems tab").click();
+    frames(&mut h, 2);
+    h.get_by_label("0 errors, 1 warning, 0 other");
+}
+
 #[test]
 fn unsaved_changes_are_offered_after_a_crash() {
     let f = fixture();

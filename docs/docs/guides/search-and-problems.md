@@ -64,10 +64,13 @@ The Problems entry on the left bar shows how many errors and warnings there are:
 Choose a problem to go to it. Its menu (right-click or **Shift+F10**) offers:
 
 - **Show Quick Fixes**: the language server's fixes at the problem, as in the editor (**Ctrl+.**).
+- **Suppress "rule" Here in the Source…**: writes the tool's own suppression (such as `# noqa: E501` or `#[allow(clippy::…)]`) after you review it. Offered for open files whose tool defines one; see [Inspections](inspections.md#suppress-in-the-source).
 - **Suppress "rule" in This File** or **in This Folder**.
 - **Turn Off "rule"**, **Show as Error**, **Warning**, **Info** or **Hint**, or **Use the Server's Severity**.
 
-These choices are saved in `settings.toml` under `[inspections]` and apply at once. A rule is named `source/code` (such as `clippy/needless_return`), else its code or its source.
+These choices are saved in `settings.toml` under `[inspections]` and apply at once. A rule is named `source/code` (such as `clippy/needless_return`), else its code or its source. A finding the tool computes without the compiler is marked **Heuristic** in its row.
+
+The **Inspections** tab next to **Problems** runs the workspace-wide analysis and lists the rules Sorite knows: see [Inspections](inspections.md).
 
 :::note
 Language servers run only in a trusted folder. In restricted mode Problems says so instead of listing nothing.
