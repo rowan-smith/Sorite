@@ -1177,6 +1177,33 @@ fn lldb_dap_agent_sessions_never_source_the_persons_lldbinit() {
         Duration::from_secs(120),
         |ide| ide.toolchains().is_some() && !ide.toolchains_discovering(),
     );
+    // `lldb --version` can time out on a loaded runner; agents are then
+    // refused (fail closed: a version read from the path is not trusted).
+    // Discover again, as the person would, a bounded number of times.
+    for _ in 0..3 {
+        let confirmed = f.ide.toolchains().is_some_and(|s| {
+            s.of("lldb-dap").iter().any(|i| {
+                i.version.is_some()
+                    && matches!(
+                        i.version_source,
+                        Some(
+                            ide_toolchains::VersionSource::Command
+                                | ide_toolchains::VersionSource::File(_)
+                        )
+                    )
+            })
+        });
+        if confirmed {
+            break;
+        }
+        f.ide.toolchains_rediscover();
+        wait(
+            &mut f.ide,
+            "tool discovery again",
+            Duration::from_secs(120),
+            |ide| ide.toolchains().is_some() && !ide.toolchains_discovering(),
+        );
+    }
     if let Some(snapshot) = f.ide.toolchains() {
         for i in snapshot.of("lldb-dap") {
             eprintln!(
