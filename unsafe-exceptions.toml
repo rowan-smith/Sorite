@@ -129,7 +129,7 @@ adr = "0064"
 [[exception]]
 id = "E-07"
 title = "Close-on-exec for inherited descriptors in the agent supervisor"
-status = "approved-in-principle"
+status = "approved"
 crate = "crates/ide-sys-fd"
 modules = ["crates/ide-sys-fd/src/linux.rs#"]
 # syscall only with SYS_close_range (libc's constant for the target) and the
@@ -143,5 +143,5 @@ platforms = ["linux"]
 dependants = ["crates/ide-process"]
 api = ["mark_inherited_close_on_exec"]
 callers = ["crates/ide-process/src/contained/supervisor.rs"]
-approved = { date = "2026-12-21", source = "Owner approval for implementation (thread \"Implement Sorite Phase 4\", project chat 2026-12-21 18:30Z); final acceptance after the validation plan and an independent soundness review" }
+approved = { date = "2026-12-22", source = "Owner final acceptance (thread \"Implement Sorite Phase 4\", 2026-12-21 21:15Z, accepted after green extended run) confirmed by extended run 50928137333 on ed6d0aaa; independent soundness review and follow-up of 2026-12-21; approved for implementation 2026-12-21 18:30Z (ADR 0064)" }
 adr = "0064"

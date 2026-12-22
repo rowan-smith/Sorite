@@ -20,7 +20,7 @@ No exception can be granted in the application, `ide-core`, language services, t
 | E-04 | Session ownership through `pre_exec` + `setsid` | none | Unix | Correctness | Candidate, **unapproved** |
 | E-05 | glibc `mallopt` / `malloc_trim` | none | Linux (glibc) | Performance | Candidate, **unapproved** |
 | E-06 | Read-only process accounting | `crates/ide-sys/src/process_metrics/macos.rs`, `crates/ide-sys/src/process_metrics/windows.rs` | macOS, Windows | Correctness (resource monitor) | **Approved** 2026-12-16 (in principle 2026-12-15) |
-| E-07 | Close-on-exec for inherited descriptors in the agent supervisor | `crates/ide-sys-fd/src/linux.rs` | Linux | Correctness (containment) | Approved in principle 2026-12-21 (implementation); final acceptance after validation and independent review |
+| E-07 | Close-on-exec for inherited descriptors in the agent supervisor | `crates/ide-sys-fd/src/linux.rs` | Linux | Correctness (containment) | **Approved** 2026-12-22 (implementation approved 2026-12-21) |
 
 The reasoning for each is in the [limitations review](../roadmap/unsafe-exception-review.md). Statuses are defined in ADR 0064 section 9.
 
@@ -139,7 +139,9 @@ Checked on 2026-12-11 through the GitHub API (`rowan-smith/Sorite`, public, user
 
 The owner has acknowledged the bypass and single-maintainer limits (2026-12-11); no extra repository administration is added to work around them.
 
-### E-07: close-on-exec for inherited descriptors (implemented, awaiting final acceptance) {#e-07}
+### E-07: close-on-exec for inherited descriptors (approved) {#e-07}
+
+**Approved 2026-12-22.** The owner accepted E-07 on 2026-12-21 at 21:15Z, conditional on a green extended run. Extended run 50928137333 on `ed6d0aaa` satisfied it: every job in E-07's scope passed, including Rust on Linux, Windows and macOS, the kernel cgroup job, the unsafe boundary check and debug acceptance. The run's failures are outside E-07: Windows C++ project discovery timed out, and Java JaCoCo coverage could not fetch JaCoCo. Three macOS jobs never got a runner. None of them uses `ide-sys-fd`, and none stopped a verification E-07 needs. The scope stays restricted: one crate, one syscall, fixed arguments and one call site. It still fails closed, and the retirement criteria and review requirement below still apply. Agentic debugging in normal sessions remains a separate decision.
 
 **Approved for implementation 2026-12-21** (owner, project chat 18:30Z), preferred over `close_fds`, with the proposed isolated crate, single Linux syscall, fixed arguments and single authorised call site. Final acceptance follows the validation below, an independent soundness review and extended CI; normal-session agentic debugging stays off until then and after, until its own decision.
 
