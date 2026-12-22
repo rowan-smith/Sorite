@@ -1040,5 +1040,12 @@ The owner authorised agentic debugging in normal sessions on verified Linux and 
 
 Local run (this VM, Linux): `python3 tools/ci/agent_product.py --real` gave 7 passed, with adapter lldb-dap 18.1.3, through the product's own supervisor (re-exec of the test executable, as the application re-execs itself).
 
-**CI.** Pending: the extended run on the change.
+**CI.** Two extended runs on the change.
+
+| Run | Commit | Result |
+|---|---|---|
+| [50997213900](https://github.com/rowan-smith/sorite/actions/runs/50997213900) | d9334e7e | Real adapters in product builds: Linux lldb-dap 18.1.3, 7 of 7 checks; Windows lldb-dap 22.1.8, 7 of 7. Kernel cgroup limits, debug acceptance and the unsafe check green. Rust jobs failed on clippy in the new check crate (fixed 25ede702), so this run is not counted for them. |
+| [51011916252](https://github.com/rowan-smith/sorite/actions/runs/51011916252) | e45367b8 | Rust on Linux, Windows and macOS green, each with "6 checks passed" in a product build (macOS refuses every agent operation). Kernel cgroup limits green. Debug acceptance: the real product checks passed (Linux, 7 of 7), but the AG-011 lldbinit fixture failed because `lldb --version` timed out after 3 s on the runner, so the version came only from the path and the agent launch was refused (fail closed, as designed). The fixture now discovers again, up to three times, before it asserts (fe2d10bf, passes locally); the next extended run confirms it. |
+
+An earlier run, 51004227298, is not counted. Its macOS Rust job got no runner. On Windows, an unrelated Phase 3 test (`declared_adapters`) failed and skipped the product step, so the product steps now report even when the suite fails. The kernel recovery test also raced with the exiting supervisor; it now repeats recovery the way Sorite does.
 
