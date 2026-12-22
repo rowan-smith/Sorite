@@ -428,6 +428,7 @@ impl Ide {
                     message: format!("{} [{}]", d.message, region.target.language.as_str()),
                     source: Some(result.source.clone()),
                     code: d.code.clone(),
+                    unnecessary: false,
                 });
             }
         }

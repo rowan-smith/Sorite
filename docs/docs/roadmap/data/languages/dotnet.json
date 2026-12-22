@@ -20,7 +20,10 @@
     },
     "language-versions": {
       "status": "partial",
-      "summary": "C# LangVersion is not tracked; the SDK's default applies."
+      "summary": "C# LangVersion is not tracked; the SDK's default applies.",
+      "evidence": [
+        "test:crates/ide-core/tests/dotnet_real.rs::nested_global_json_is_resolved_by_the_dotnet_that_runs"
+      ]
     },
     "sdk-versions": {
       "status": "verified",

@@ -130,5 +130,6 @@ fn json_fact(
         link,
         basis: Basis::Convention,
         module: ID,
+        group: None,
     }
 }

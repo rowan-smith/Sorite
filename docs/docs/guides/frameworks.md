@@ -77,6 +77,29 @@ Detection reads each package's `package.json`: a dependency on `express`, `react
 
 A link names the imported declaration (TypeScript imports name `./orders.js` for `orders.ts`), or the imported file for a `.vue` component.
 
+## Python
+
+| Framework | Versions checked | What is listed |
+| --- | --- | --- |
+| Django | 6 | URL patterns (`path`, `re_path` and `include` in `urlpatterns`), linked to the view function, the class of an `as_view()` view, or the included module's file; models deriving directly from `models.Model` with their table (`Meta.db_table`, else `app_model` by convention; abstract models are skipped) and their `ForeignKey`, `OneToOneField` and `ManyToManyField` relations; settings (`INSTALLED_APPS`, `ROOT_URLCONF` linked to its module, the database `ENGINE`); `manage.py runserver` as a launch profile. |
+| Flask | 3 | Routes (`@app.route`, `@bp.get` and the other verb decorators) joined to their blueprint's `url_prefix` as Flask joins them, blueprints mounted with `register_blueprint`, `app.config` keys and `from_*` loaders, and `flask --app <module> run` as a launch profile. |
+| FastAPI | 0.168 | Path operations (`@app.get`, `@router.post` and the other verbs, and `websocket`) with the router's prefix concatenated as FastAPI does (`/orders` and `/` make `/orders/`), `response_model`, routers mounted with `include_router`, `Depends(…)` and `Security(…)` dependencies as injection points linked to the dependency function, `BaseSettings` fields with their environment variable (`env_prefix` applied), and `fastapi dev` as a launch profile. |
+| SQLAlchemy | 2 | Declarative models with `__tablename__`, Flask-SQLAlchemy `db.Model` classes (table by convention, `OrderItem` to `order_item`), SQLModel classes with `table=True`, `relationship(…)` links to the related model, and foreign keys. Read-only. |
+
+The findings are:
+
+- **flask/duplicate-route** and **fastapi/duplicate-route**: two handlers on the same application, blueprint or router answer the same method and path (for Flask, on the same host and subdomain). Routes declared in different functions (tests, application factories) belong to different applications and are never compared.
+
+Detection reads `pyproject.toml` (PEP 621 `dependencies` and Poetry dependencies), `requirements.txt`, `setup.cfg`, `Pipfile` and `setup.py` (read as text, never run), in that order: the first file that names the package decides. `flask-sqlalchemy` and `sqlmodel` count as SQLAlchemy 2. The fixtures are installed in a virtual environment (Django 6.1.4, FastAPI 0.168.4, Flask 3.1.3, SQLAlchemy 2.1.10, Flask-SQLAlchemy 3.1.1); Django's system check passes, and the routes Django, FastAPI and Flask resolve match the listed ones.
+
+## Rust
+
+| Framework | Versions checked | What is listed |
+| --- | --- | --- |
+| Axum | 0.8 | Routes (`.route(path, get(handler).post(other))`, also with `axum::routing::` paths) with the prefixes of the `nest` calls around them, linked to the handler function; a router nested from a function call is listed as a mount linked to that function. |
+
+The finding is **axum/duplicate-route**: two routes built in the same function answer the same method and path (each test or example function builds its own router). A handler named by a bare name links to the declaration in the same file when there is one. Detection reads `Cargo.toml` (`dependencies`, `dev-dependencies`, `build-dependencies` and `workspace.dependencies`). The fixture builds with Axum 0.8.9.
+
 ## Limits
 
 - Facts are by convention; see [How sure the facts are](#how-sure-the-facts-are).
@@ -88,4 +111,10 @@ A link names the imported declaration (TypeScript imports name `./orders.js` for
 - **Angular and Vue template intelligence** (completion, diagnostics and navigation inside templates) is not provided. Their language services were evaluated: Vue's language server 3 needs the editor to forward TypeScript requests to a separate TypeScript server, and Angular's needs an HTML language and a second server; Sorite has neither yet. Templates are read only for their file links.
 - **React props navigation** is not a framework fact: go to a component's definition, and its props type, with the TypeScript server's navigation.
 - A framework found in several packages of a workspace shows the first stated version.
-- Python, Rust and C++ frameworks are not detected yet.
+- A Python folder with only `requirements.txt` (no `pyproject.toml`, `setup.py` or `setup.cfg`) is not a Python project, so its frameworks are not detected.
+- Django models deriving from another model class (an abstract base, a mixin) are not listed; Django's class-based views are linked, but their methods are not listed as separate endpoints.
+- Routes added in loops, through helper functions or from settings are not seen in any language.
+- C++ frameworks are not detected.
+- A framework module applies to its own language's projects: a folder that is both a Python and a JavaScript project lists Node.js in the JavaScript project only.
+- A clash between routes on different objects is not found: an application and a blueprint mounted without a prefix, or routers merged from different functions, are compared only with their own routes.
+- A bare handler name declared several times in one file (nested handler functions in several tests) stays ambiguous and lists every place.

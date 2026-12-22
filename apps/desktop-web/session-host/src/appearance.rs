@@ -251,6 +251,20 @@ impl Owner {
                         }
                         return None;
                     }
+                    // Inactive code: in the gutter's muted colour.
+                    DecorationKind::Inactive => {
+                        let colour = Some(hex(self.ide.theme().editor.gutter_foreground));
+                        if let Some(colour) = colour
+                            && d.range.start < d.range.end
+                        {
+                            foreground.push(WireForeground {
+                                from: text.char_to_utf16_offset(d.range.start),
+                                to: text.char_to_utf16_offset(d.range.end),
+                                colour,
+                            });
+                        }
+                        return None;
+                    }
                 };
                 Some(WireDecoration {
                     from: text.char_to_utf16_offset(d.range.start),

@@ -97,6 +97,8 @@ pub fn structure() -> Vec<Node> {
                 C(ids::GOTO_DEFINITION),
                 C(ids::FIND_REFERENCES),
                 C(ids::GO_TO_TEST),
+                C(ids::SWITCH_SOURCE_HEADER),
+                C(ids::SHOW_INCLUDES),
                 C(ids::INCOMING_CALLS),
                 C(ids::SUBTYPES),
                 C(ids::RELATED_SYMBOLS),
@@ -285,8 +287,22 @@ pub fn editor_context_for(
     };
     let mut plain: Vec<Option<String>> = Vec::new();
     let mut refactor: Vec<Option<String>> = Vec::new();
+    // Server-specific requests are listed only where the server answers them.
+    let extension = |id: &str| {
+        matches!(
+            id,
+            ide_core::commands::ids::EXPAND_MACRO
+                | ide_core::commands::ids::SWITCH_SOURCE_HEADER
+                | ide_core::commands::ids::SHOW_INCLUDES
+        )
+    };
     for entry in editor_context(ide) {
         match entry {
+            Some(id) if extension(&id) => {
+                if doc.is_some_and(|d| ide.server_extension_available(d, &id)) {
+                    plain.push(Some(id));
+                }
+            }
             Some(id) if filtered(&id) => {
                 if offered(&id) {
                     refactor.push(Some(id));

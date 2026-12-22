@@ -122,6 +122,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0107](./0107-cross-language-relations-from-provider-anchors.md) | Cross-language relations from provider anchors: pure per-file providers, host join in the index, exact and approximate classes, a separate usages group, automation only for build references measured on the corpus, no cross-boundary rename | Accepted |
 | [0108](./0108-dotnet-intelligence-architecture.md) | .NET intelligence architecture: one shared Roslyn host (Microsoft's Roslyn language server with a Sorite extension) serving LSP and compiler facts, staged behind measurement against csharp-ls; edits returned as data through ADR 0105; nothing built without approval | Proposed |
 | [0109](./0109-framework-module-contract.md) | Framework module contract: modules from language providers, detection from project files, pure per-file facts with a basis, host-resolved links preferring the own unit, findings per unit, lazy and bounded scans | Proposed |
+| [0110](./0110-build-selection-reaches-language-servers.md) | Build selection reaches language servers: providers translate selected configurations and variants into the launch and report what they honoured, one answer for launch and label, only that project's service restarts, pull diagnostics per measured server | Proposed |
 
 ## Template
 

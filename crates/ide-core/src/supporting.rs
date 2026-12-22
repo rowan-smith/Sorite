@@ -578,6 +578,7 @@ impl Ide {
                     message: p.message.clone(),
                     source: Some(source.to_owned()),
                     code: Some(p.code.to_owned()),
+                    unnecessary: false,
                 })
             })
             .collect();

@@ -1190,6 +1190,7 @@ impl Ide {
                     if doc.service.as_ref() == Some(key) {
                         doc.unloaded = doc.service.take();
                         doc.diagnostics.clear();
+                        doc.inactive.clear();
                     }
                 }
                 self.mark(Invalidation::Diagnostics { doc: None });

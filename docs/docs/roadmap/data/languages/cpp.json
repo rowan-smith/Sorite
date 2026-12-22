@@ -209,8 +209,18 @@
       ]
     },
     "framework-intelligence": {
-      "status": "planned",
-      "summary": "Framework-aware navigation and inspections.",
+      "status": "partial",
+      "summary": "No C++ framework is detected; build intelligence instead: the selected configuration's compile database reaches clangd and skipped branches are faded.",
+      "detail": "Select Build Configuration points clangd at the preset's binaryDir or build, build-release or build-asan when compile_commands.json exists there; clangd's inactive regions are faded. Switch Header/Source and Show Includes come from clangd. Files that include a header are not listed (clangd does not report them).",
+      "evidence": [
+        "test:crates/ide-core/tests/cpp_real.rs::clangd_follows_the_selected_configuration",
+        "test:extensions/languages/cpp/src/providers/tests.rs::the_selected_configuration_points_clangd_at_its_compile_database",
+        "test:crates/ide-core/tests/build_context.rs::header_and_source_switch_and_includes_come_from_clangd",
+        "doc:docs/docs/guides/editor.md#build-configuration"
+      ],
+      "platforms": [
+        "Linux x86_64 (development VM, clangd 22.1.1)"
+      ],
       "package": "P4-022"
     },
     "os-architecture": {

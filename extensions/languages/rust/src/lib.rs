@@ -10,6 +10,7 @@ use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 use ide_language_api::support::ServerProvider;
 
 mod dependencies;
+pub mod frameworks;
 mod inspections;
 pub mod literals;
 mod packages;
@@ -50,13 +51,67 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
                 .with_lens_commands(&["rust-analyzer.showReferences"])
                 .with_refactorings(refactorings::TABLE)
                 .with_inspections(inspections::FAMILIES)
-                .with_unused_code(&inspections::UNUSED),
+                .with_unused_code(&inspections::UNUSED)
+                .with_selection(apply_selection),
         ),
         Arc::new(ide_language_api::embedded::LiteralsProvider::new(
             "sorite.rust/literals",
             Arc::new(literals::RustLiterals),
         )),
     ]
+}
+
+/// rust-analyzer follows a selected feature variant (`project.variant =
+/// shop: feature fast`, from an evaluated Cargo model): the feature is
+/// enabled on top of the defaults through `cargo.features`, given both as
+/// initialization options and as `workspace/configuration` answers, so
+/// `cfg(feature = …)` code is active or inactive as Cargo would compile
+/// it. Build profiles (`project.configuration`) do not change what
+/// rust-analyzer analyses, so they are not applied.
+pub fn apply_selection(
+    _project: &ide_language_api::provider::ProjectDescriptor,
+    selected: &[(String, String)],
+    server: &mut ServerConfig,
+) -> Vec<String> {
+    let Some((_, variant)) = selected.iter().find(|(k, _)| k == "project.variant") else {
+        return Vec::new();
+    };
+    // `name: default features` or `name: feature X` (project_facts).
+    let Some((_, rest)) = variant.split_once(": ") else {
+        return Vec::new();
+    };
+    let features: Vec<String> = match rest {
+        "default features" => Vec::new(),
+        other => match other.strip_prefix("feature ") {
+            Some(feature) => vec![feature.to_owned()],
+            None => return Vec::new(),
+        },
+    };
+    let cargo = serde_json::json!({ "cargo": { "features": features } });
+    merge(&mut server.initialization_options, cargo.clone());
+    merge(
+        &mut server.settings,
+        serde_json::json!({ "rust-analyzer": cargo }),
+    );
+    vec!["project.variant".to_owned()]
+}
+
+/// Merge `extra` into `into` (objects key by key).
+fn merge(into: &mut Option<serde_json::Value>, extra: serde_json::Value) {
+    fn deep(a: &mut serde_json::Value, b: serde_json::Value) {
+        match (a, b) {
+            (serde_json::Value::Object(a), serde_json::Value::Object(b)) => {
+                for (k, v) in b {
+                    deep(a.entry(k).or_insert(serde_json::Value::Null), v);
+                }
+            }
+            (a, b) => *a = b,
+        }
+    }
+    match into {
+        Some(value) => deep(value, extra),
+        None => *into = Some(extra),
+    }
 }
 
 /// Largest manifest file read to name a target.
@@ -80,5 +135,41 @@ mod tests {
             p.client_lens_commands()
                 .contains(&"rust-analyzer.showReferences")
         }));
+    }
+
+    #[test]
+    fn the_selected_feature_variant_reaches_rust_analyzer() {
+        let project = ide_language_api::provider::ProjectDescriptor {
+            id: "cargo#.".into(),
+            provider: ide_language_api::provider::ProviderId::parse("sorite.rust/project").unwrap(),
+            root: "/w".into(),
+            language: ide_language_api::LanguageId::new("rust"),
+            targets: Vec::new(),
+            toolchain: None,
+            model: Default::default(),
+        };
+        let mut server = super::rust_analyzer();
+        let pick = |v: &str| vec![("project.variant".to_owned(), v.to_owned())];
+        let honoured = super::apply_selection(&project, &pick("app: feature fast"), &mut server);
+        assert_eq!(honoured, ["project.variant"]);
+        let options = server.initialization_options.clone().unwrap();
+        assert_eq!(options["cargo"]["features"], serde_json::json!(["fast"]));
+        let settings = server.settings.clone().unwrap();
+        assert_eq!(
+            settings["rust-analyzer"]["cargo"]["features"],
+            serde_json::json!(["fast"])
+        );
+        // Default features: no extra feature, still honoured.
+        super::apply_selection(&project, &pick("app: default features"), &mut server);
+        assert_eq!(
+            server.initialization_options.unwrap()["cargo"]["features"],
+            serde_json::json!([])
+        );
+        // Anything else is not understood, so not claimed as honoured.
+        let mut other = super::rust_analyzer();
+        assert!(super::apply_selection(&project, &pick("net8.0"), &mut other).is_empty());
+        let configuration = vec![("project.configuration".to_owned(), "Debug".to_owned())];
+        assert!(super::apply_selection(&project, &configuration, &mut other).is_empty());
+        assert_eq!(other, super::rust_analyzer());
     }
 }

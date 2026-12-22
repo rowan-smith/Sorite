@@ -1194,6 +1194,7 @@ impl Ide {
                     message: d.message.clone(),
                     source: Some(source.clone()),
                     code: d.code.clone(),
+                    unnecessary: false,
                 })
             })
             .collect()

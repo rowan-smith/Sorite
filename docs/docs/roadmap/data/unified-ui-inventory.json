@@ -1974,6 +1974,34 @@
    "place": "Go menu; References tool window",
    "package": "P4-012",
    "note": "Declarations with the same name from the symbol index, marked approximate"
+  },
+  "language.expandMacro": {
+   "native": "working",
+   "native_entry": "palette, editor context menu (rust-analyzer only)",
+   "place": "Editor hover popup",
+   "package": "P4-022",
+   "note": "rust-analyzer's macro expansion shown read-only beside the caret"
+  },
+  "language.switchSourceHeader": {
+   "native": "working",
+   "native_entry": "palette, application menu, editor context menu (clangd only)",
+   "place": "Go menu",
+   "package": "P4-022",
+   "note": "clangd pairs the header and source through the compile database"
+  },
+  "language.showIncludes": {
+   "native": "working",
+   "native_entry": "palette, application menu, editor context menu (servers with document links)",
+   "place": "Go menu; References tool window",
+   "package": "P4-022",
+   "note": "The files the document includes, resolved by the server for the active configuration"
+  },
+  "project.selectBuildConfiguration": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Picker over the editor",
+   "package": "P4-022",
+   "note": "Chooses the configuration or variant the project's language server follows (project.configuration, project.variant)"
   }
  },
  "views": {

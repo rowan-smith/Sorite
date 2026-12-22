@@ -178,9 +178,21 @@ impl Ide {
             .project(id)
             .cloned()
             .ok_or_else(|| format!("No project {id}"))?;
-        let modules = self.framework_modules();
+        // The modules of the provider that discovered the project: a
+        // folder that is both a Python and a JavaScript project (a uv and
+        // a Bun workspace at one root) reports Node in its JavaScript
+        // project only.
+        let modules: Vec<Arc<dyn FrameworkModule>> = self
+            .providers()
+            .iter()
+            .filter(|p| *p.id() == project.provider)
+            .flat_map(|p| p.framework_modules())
+            .collect();
         if modules.is_empty() {
-            return Err("No language module contributes framework support".into());
+            return Err(format!(
+                "No framework support for {} projects yet",
+                project.language.as_str()
+            ));
         }
         self.cancel_framework_facts();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -209,7 +221,7 @@ impl Ide {
             .name("framework-facts".into())
             .spawn(move || {
                 let detected = detect(&project, &modules);
-                let units = units_of(&project);
+                let units = units_of(&project, &modules);
                 let answer = if detected.is_empty() {
                     Ok(Scan {
                         frameworks: Vec::new(),
@@ -322,16 +334,24 @@ struct Active {
 /// deepest first: a file belongs to the first that contains it. A
 /// workspace-level project (a solution with many project files) is so
 /// split into the units the compiler builds separately.
-fn units_of(project: &ide_languages::provider::ProjectDescriptor) -> Vec<PathBuf> {
+fn units_of(
+    project: &ide_languages::provider::ProjectDescriptor,
+    modules: &[Arc<dyn FrameworkModule>],
+) -> Vec<PathBuf> {
+    let wanted = build_file_names(modules);
     let mut units: Vec<PathBuf> = project
         .targets
         .iter()
         .filter_map(|t| t.package.as_ref())
         .filter_map(|p| {
-            let path = project.root.join(p);
-            // A target names its project file (.NET) or its folder.
+            let path = package_path(project, p);
+            // A target names its project file (.NET) or its folder. A
+            // folder is a unit of its own only with a build file there
+            // (a JavaScript package); a Python import package is part of
+            // the distribution around it.
             if path.is_dir() {
-                Some(path)
+                (path == project.root || wanted.iter().any(|n| path.join(n).is_file()))
+                    .then_some(path)
             } else {
                 path.parent().map(Path::to_path_buf)
             }
@@ -343,6 +363,28 @@ fn units_of(project: &ide_languages::provider::ProjectDescriptor) -> Vec<PathBuf
     });
     units.dedup();
     units
+}
+
+/// The build files any module reads, sorted.
+fn build_file_names(modules: &[Arc<dyn FrameworkModule>]) -> Vec<&'static str> {
+    let mut names: Vec<&'static str> = modules
+        .iter()
+        .flat_map(|m| m.spec().project_files.iter().copied())
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+/// Where a target's package is: its path under the root, or the root when
+/// the package is a name rather than a path (a Cargo package).
+fn package_path(project: &ide_languages::provider::ProjectDescriptor, package: &str) -> PathBuf {
+    let path = project.root.join(package);
+    if path.exists() {
+        path
+    } else {
+        project.root.clone()
+    }
 }
 
 /// The unit `path` belongs to (an index into `units`), if any.
@@ -358,21 +400,13 @@ fn detect(
 ) -> Vec<Active> {
     // Each target's project file (as named) or, for a target naming a
     // folder, the build files any module reads there.
-    let wanted: Vec<&str> = {
-        let mut names: Vec<&str> = modules
-            .iter()
-            .flat_map(|m| m.spec().project_files.iter().copied())
-            .collect();
-        names.sort_unstable();
-        names.dedup();
-        names
-    };
+    let wanted = build_file_names(modules);
     let mut packages: Vec<(PathBuf, Vec<String>)> = Vec::new();
     for target in &project.targets {
         let Some(package) = &target.package else {
             continue;
         };
-        let path = project.root.join(package);
+        let path = package_path(project, package);
         match packages.iter_mut().find(|(p, _)| *p == path) {
             // Several targets of one package: keep their frameworks.
             Some((_, frameworks)) => {
@@ -422,36 +456,59 @@ fn detect(
     for module in modules {
         let own = module.spec().project_files;
         for (found, frameworks, unit) in &files {
-            // The module's build file: the first of its names present, or
-            // the target's own project file when it names none.
-            let pick = found.iter().find(|(p, _)| {
+            // The module's build files in the order it names them (the
+            // first that detects it wins), or the target's own project
+            // file when it names none.
+            let mut picks: Vec<&(PathBuf, Option<String>)> = found
+                .iter()
+                .filter(|(p, _)| {
+                    let name = p
+                        .file_name()
+                        .map(|n| n.to_string_lossy())
+                        .unwrap_or_default();
+                    if own.is_empty() {
+                        !wanted.iter().any(|w| w.eq_ignore_ascii_case(&name))
+                    } else {
+                        own.iter().any(|w| w.eq_ignore_ascii_case(&name))
+                    }
+                })
+                .collect();
+            picks.sort_by_key(|(p, _)| {
                 let name = p
                     .file_name()
                     .map(|n| n.to_string_lossy())
                     .unwrap_or_default();
-                if own.is_empty() {
-                    !wanted.iter().any(|w| w.eq_ignore_ascii_case(&name))
-                } else {
-                    own.iter().any(|w| w.eq_ignore_ascii_case(&name))
-                }
+                own.iter().position(|w| w.eq_ignore_ascii_case(&name))
             });
-            let path = pick.map(|(p, _)| p.clone());
-            let text = pick.and_then(|(_, t)| t.as_deref());
-            let name = path
-                .as_ref()
-                .and_then(|p| p.file_name())
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let input = ProjectInput {
-                file: text.map(|t| (name.as_str(), t)),
-                target_frameworks: frameworks,
-                facts: &project.model,
-            };
-            let Some(Detected {
-                version,
-                evidence,
-                needs_facts,
-            }) = module.detect(&input)
+            // With no build file, detection still sees the project facts.
+            let mut inputs: Vec<(Option<PathBuf>, Option<&str>)> = picks
+                .iter()
+                .map(|(p, t)| (Some(p.clone()), t.as_deref()))
+                .collect();
+            if inputs.is_empty() {
+                inputs.push((None, None));
+            }
+            let detected = inputs.into_iter().find_map(|(path, text)| {
+                let name = path
+                    .as_ref()
+                    .and_then(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let input = ProjectInput {
+                    file: text.map(|t| (name.as_str(), t)),
+                    target_frameworks: frameworks,
+                    facts: &project.model,
+                };
+                module.detect(&input).map(|d| (path.clone(), d))
+            });
+            let Some((
+                path,
+                Detected {
+                    version,
+                    evidence,
+                    needs_facts,
+                },
+            )) = detected
             else {
                 continue;
             };
@@ -685,8 +742,21 @@ fn scan(
                         .copied()
                         .filter(|d| d.is_type || d.callable)
                         .collect();
+                    let preferred = if preferred.is_empty() { all } else { preferred };
+                    // A bare name a file uses is normally the one it
+                    // declares: examples and tests of one package each
+                    // declare their own `handler`.
+                    let same_file: Vec<&&Decl> = preferred
+                        .iter()
+                        .copied()
+                        .filter(|d| d.path == *path)
+                        .collect();
                     resolve(
-                        if preferred.is_empty() { all } else { preferred },
+                        if same_file.is_empty() {
+                            preferred
+                        } else {
+                            same_file
+                        },
                         name,
                         path,
                     )

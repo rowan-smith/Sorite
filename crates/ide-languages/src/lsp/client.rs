@@ -83,6 +83,12 @@ pub enum PendingKind {
     Command {
         tag: u64,
     },
+    /// `textDocument/diagnostic` sent by the manager itself for a server
+    /// that reports diagnostics only when asked (P4-022); `tag` finds the
+    /// document and version it asked for.
+    PullDiagnostics {
+        tag: u64,
+    },
 }
 
 /// A message from the server. Payloads the UI applies are decoded into

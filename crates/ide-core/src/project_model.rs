@@ -896,6 +896,42 @@ impl crate::Ide {
             .map(|v| (v.to_owned(), SettingLayer::Project))
     }
 
+    /// The build configurations and variants the project routing `path`
+    /// declares, for choosing which one its language server follows
+    /// (P4-022): its id and the choices, each `(key, value, current)`,
+    /// with a `(key, None, ..)` entry per key for the server's default.
+    /// `None` when the file is in no project or the project declares
+    /// neither.
+    #[allow(clippy::type_complexity)]
+    pub fn build_context_choices(
+        &self,
+        path: &Path,
+    ) -> Option<(String, Vec<(&'static str, Option<String>, bool)>)> {
+        let project = self.project_context_for(path)?;
+        let mut choices = Vec::new();
+        for key in PROJECT_SETTING_KEYS {
+            let declared: Vec<String> = match *key {
+                "project.configuration" => project.model.configurations.clone(),
+                _ => project
+                    .model
+                    .variants
+                    .iter()
+                    .map(|v| v.name.clone())
+                    .collect(),
+            };
+            if declared.is_empty() {
+                continue;
+            }
+            let current = self.project_setting(&project.id, key).map(|(v, _)| v);
+            choices.push((*key, None, current.is_none()));
+            for value in declared {
+                let selected = current.as_deref() == Some(value.as_str());
+                choices.push((*key, Some(value), selected));
+            }
+        }
+        (!choices.is_empty()).then(|| (project.id.clone(), choices))
+    }
+
     /// Set (or clear) a project's value for one of [`PROJECT_SETTING_KEYS`].
     /// Configurations and variants must be ones the project declares.
     pub fn set_project_setting(
@@ -935,6 +971,9 @@ impl crate::Ide {
             ..
         } = self.parts(std::time::Instant::now());
         project_model.set_project_setting(&mut cx, project, key, value.map(str::to_owned));
+        // The project's language server follows the selection where it
+        // can: only its own service restarts.
+        self.selection_changed(project);
         Ok(())
     }
 

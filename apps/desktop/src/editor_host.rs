@@ -421,6 +421,14 @@ fn rgba(c: ide_core::theme::Rgba) -> Rgba {
     c.0
 }
 
+/// Inactive code's text: halfway between the text and the background,
+/// so it reads as faded in every theme.
+fn inactive_colour(theme: &EditorTheme) -> Rgba {
+    let (f, b) = (rgba(theme.foreground), rgba(theme.background));
+    let mix = |i: usize| ((u16::from(f[i]) + u16::from(b[i])) / 2) as u8;
+    [mix(0), mix(1), mix(2), 255]
+}
+
 fn tint(c: Rgba, f: f32) -> Rgba {
     [c[0], c[1], c[2], (f32::from(c[3]) * f).round() as u8]
 }
@@ -767,6 +775,7 @@ impl Source for AppSource<'_> {
         self.semantic_decorations(line, &range, out);
         let decos = self.line_decorations(line);
         let until = decos.partition_point(|(r, _)| r.start < range.end.max(range.start + 1));
+        let mut faded = Vec::new();
         for (bytes, kind) in &decos[..until] {
             if bytes.end < range.start {
                 continue;
@@ -800,7 +809,19 @@ impl Source for AppSource<'_> {
                     }
                 }
                 DecorationKind::Computed(ComputedKind::Guide { .. }) => {}
+                // Code the build does not compile: faded, over every other
+                // colour (pushed last).
+                DecorationKind::Inactive => {
+                    if bytes.start < bytes.end {
+                        faded.push(bytes.clone());
+                    }
+                }
             }
+        }
+        if !faded.is_empty() {
+            let colour = inactive_colour(theme);
+            out.spans
+                .extend(faded.into_iter().map(|bytes| (bytes, colour)));
         }
         if !self.extras.brackets.is_empty()
             && let Some(doc) = self.core.ide.document(self.core.id)

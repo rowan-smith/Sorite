@@ -103,6 +103,7 @@ pub(crate) fn fact(
         link,
         basis: Basis::Convention,
         module,
+        group: None,
     }
 }
 

@@ -289,3 +289,74 @@ fn main_functions_are_recognised() {
     assert!(has_main("\nint main(int argc, char **argv)"));
     assert!(!has_main("int domain(void);"));
 }
+
+#[test]
+fn the_selected_configuration_points_clangd_at_its_compile_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "CMakeLists.txt",
+        "cmake_minimum_required(VERSION 3.20)\nproject(app CXX)\nadd_executable(app main.cpp)\n",
+    );
+    write(root, "main.cpp", "int main() {}\n");
+    write(
+        root,
+        "CMakePresets.json",
+        r#"{"version": 6, "configurePresets": [
+            {"name": "base", "hidden": true, "binaryDir": "${sourceDir}/out/${presetName}"},
+            {"name": "dev", "inherits": "base"},
+            {"name": "odd", "binaryDir": "$env{OUT}/odd"}
+        ]}"#,
+    );
+    let project = discover(root).remove(0);
+    let clangd = Clangd::new();
+    let pick = |c: &str| vec![("project.configuration".to_owned(), c.to_owned())];
+    let mut server = crate::clangd();
+    let before = server.clone();
+    // No compile database yet: not honoured, the launch is untouched.
+    assert!(
+        clangd
+            .apply_selection(&project, &pick("dev"), &mut server)
+            .is_empty()
+    );
+    assert_eq!(server, before);
+    write(root, "out/dev/compile_commands.json", "[]");
+    assert_eq!(
+        clangd.apply_selection(&project, &pick("dev"), &mut server),
+        ["project.configuration"]
+    );
+    let flag = format!("--compile-commands-dir={}", root.join("out/dev").display());
+    assert_eq!(
+        server
+            .args
+            .iter()
+            .filter(|a| a.starts_with("--compile-commands-dir"))
+            .collect::<Vec<_>>(),
+        [&flag]
+    );
+    // A macro that is not expanded is not guessed; a built-in
+    // configuration's folder is used when it has a database.
+    let mut other = crate::clangd();
+    assert!(
+        clangd
+            .apply_selection(&project, &pick("odd"), &mut other)
+            .is_empty()
+    );
+    write(root, "build-release/compile_commands.json", "[]");
+    assert_eq!(
+        clangd.apply_selection(&project, &pick("Release"), &mut other),
+        ["project.configuration"]
+    );
+    assert!(other.args.contains(&format!(
+        "--compile-commands-dir={}",
+        root.join("build-release").display()
+    )));
+    // A variant is not something clangd follows.
+    let variant = vec![("project.variant".to_owned(), "x".to_owned())];
+    assert!(
+        clangd
+            .apply_selection(&project, &variant, &mut crate::clangd())
+            .is_empty()
+    );
+}

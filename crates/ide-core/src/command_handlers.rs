@@ -395,6 +395,15 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
     (ids::RELATED_SYMBOLS, "semantics", |ide, c| {
         ide.show_related_symbols(need(c)?)
     }),
+    (ids::EXPAND_MACRO, "semantics", |ide, c| {
+        ide.expand_macro(need(c)?)
+    }),
+    (ids::SWITCH_SOURCE_HEADER, "semantics", |ide, c| {
+        ide.switch_source_header(need(c)?)
+    }),
+    (ids::SHOW_INCLUDES, "semantics", |ide, c| {
+        ide.show_includes(need(c)?)
+    }),
     (ids::CROSS_LANGUAGE, "semantics", |ide, c| {
         ide.cross_language_relations(need(c)?)
     }),

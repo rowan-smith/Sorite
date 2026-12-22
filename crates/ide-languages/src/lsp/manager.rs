@@ -169,6 +169,14 @@ pub struct ServiceStatus {
 
 #[derive(Debug, Clone)]
 pub enum ManagerEvent {
+    /// Regions of a document the active configuration does not compile
+    /// (clangd's skipped preprocessor branches), replacing earlier ones.
+    InactiveRegions {
+        key: ServiceKey,
+        uri: Uri,
+        version: Option<i32>,
+        regions: Vec<Range>,
+    },
     /// The server is initialised. Send `didOpen` for every document returned
     /// by [`LanguageServiceManager::documents_awaiting_open`].
     Ready { key: ServiceKey },
@@ -272,7 +280,27 @@ struct TrackedDocument {
     language_id: String,
     version: i32,
     opened_on_server: bool,
+    /// Pull diagnostics (servers in [`PULL_DIAGNOSTICS_SERVERS`]): when
+    /// the request in flight was sent, and whether the text changed since
+    /// (ask again on the answer, so at most one is in flight).
+    pulling: Option<Instant>,
+    pull_again: bool,
+    /// The last pulled and pushed diagnostics, merged into one event, so
+    /// one never replaces the other (rust-analyzer pulls its own and
+    /// pushes `cargo check`'s).
+    pulled: Vec<Diagnostic>,
+    pushed: Vec<Diagnostic>,
 }
+
+/// Servers that report their own diagnostics only when the client pulls
+/// them (`textDocument/diagnostic`), by server id: rust-analyzer since it
+/// moved its native diagnostics (type errors, inactive code) to pull.
+/// Others keep pushing; offering pull to all would change how every server
+/// reports.
+pub const PULL_DIAGNOSTICS_SERVERS: &[&str] = &["rust-analyzer"];
+/// A pull unanswered this long is given up, so a lost answer never stops
+/// later pulls.
+const PULL_STALE: Duration = Duration::from_secs(30);
 
 #[derive(Debug)]
 struct Service {
@@ -298,6 +326,9 @@ struct Service {
     capabilities: Option<ServerCapabilities>,
     /// The `serverInfo` name and version from `initialize`, when sent.
     server_info: Option<(String, Option<String>)>,
+    /// Pull diagnostics in flight: tag to (document, version asked).
+    pulls: HashMap<u64, (String, i32)>,
+    next_pull: u64,
     /// Events from this generation's connection (bounded in count and
     /// bytes, per service so one noisy server cannot starve another). A
     /// new generation gets a new inbox, so late messages from a retired
@@ -333,7 +364,9 @@ fn unanswered(
             generation,
             result: Err(reason.to_owned()),
         }),
-        PendingKind::Initialize | PendingKind::Shutdown => None,
+        PendingKind::Initialize | PendingKind::Shutdown | PendingKind::PullDiagnostics { .. } => {
+            None
+        }
     }
 }
 
@@ -583,6 +616,10 @@ impl LanguageServiceManager {
                 language_id: language_id.to_owned(),
                 version,
                 opened_on_server: false,
+                pulling: None,
+                pull_again: false,
+                pulled: Vec::new(),
+                pushed: Vec::new(),
             },
         );
         if service.state == ServiceState::Running {
@@ -630,6 +667,7 @@ impl LanguageServiceManager {
         )?;
         document.version = version;
         document.opened_on_server = true;
+        service.pull(uri.as_str());
         self.dispatch_queued();
         Ok(())
     }
@@ -760,6 +798,7 @@ impl LanguageServiceManager {
                 content_changes,
             },
         )?;
+        service.pull(uri.as_str());
         Ok(())
     }
 
@@ -1412,6 +1451,8 @@ impl LanguageServiceManager {
                         stop_deadline: None,
                         capabilities: None,
                         server_info: None,
+                        pulls: HashMap::new(),
+                        next_pull: 0,
                         inbox,
                     },
                 );
@@ -1426,10 +1467,13 @@ impl LanguageServiceManager {
         );
         client.request(
             "initialize",
-            initialize_params(
-                &key.root,
-                config.initialization_options.clone(),
-                &config.client_commands,
+            with_extensions(
+                initialize_params(
+                    &key.root,
+                    config.initialization_options.clone(),
+                    &config.client_commands,
+                ),
+                PULL_DIAGNOSTICS_SERVERS.contains(&config.id.as_str()),
             ),
             PendingKind::Initialize,
         )?;
@@ -1452,6 +1496,8 @@ impl LanguageServiceManager {
             stop_deadline: None,
             capabilities: None,
             server_info: None,
+            pulls: HashMap::new(),
+            next_pull: 0,
             inbox,
         })
     }
@@ -1533,6 +1579,7 @@ impl LanguageServiceManager {
                         if type_hierarchy {
                             record_type_hierarchy(&mut init.capabilities);
                         }
+                        record_extensions(&mut init);
                         Ok(init)
                     }) {
                         // Stopped while starting: the stop stands. The
@@ -1603,6 +1650,9 @@ impl LanguageServiceManager {
                         generation,
                         result: result.map_err(|e| e.message),
                     }),
+                    PendingKind::PullDiagnostics { tag } => {
+                        service.pulled(tag, result.map_err(|e| e.message), events);
+                    }
                 }
             }
             TransportEvent::Semantic { tag, op, result } => {
@@ -1614,12 +1664,23 @@ impl LanguageServiceManager {
                 });
             }
             TransportEvent::Diagnostics(params) => {
-                events.push(ManagerEvent::Diagnostics {
-                    key: key.clone(),
-                    uri: super::uri::normalize_uri(params.uri),
-                    version: params.version,
-                    diagnostics: params.diagnostics,
-                });
+                let uri = super::uri::normalize_uri(params.uri);
+                // A pulling server's pushed diagnostics join its pulled ones.
+                if service.pulls_diagnostics()
+                    && let Some(document) = service.documents.get_mut(uri.as_str())
+                {
+                    document.pushed = params.diagnostics;
+                    if let Some(event) = service.merged(uri.as_str(), params.version) {
+                        events.push(event);
+                    }
+                } else {
+                    events.push(ManagerEvent::Diagnostics {
+                        key: key.clone(),
+                        uri,
+                        version: params.version,
+                        diagnostics: params.diagnostics,
+                    });
+                }
             }
             TransportEvent::ApplyEdit(params) => {
                 events.push(ManagerEvent::ApplyEdit {
@@ -1630,6 +1691,12 @@ impl LanguageServiceManager {
                 });
             }
             TransportEvent::Refresh(kind) => {
+                if kind == super::client::RefreshKind::Diagnostics {
+                    let uris: Vec<String> = service.documents.keys().cloned().collect();
+                    for uri in uris {
+                        service.pull(&uri);
+                    }
+                }
                 events.push(ManagerEvent::Refresh {
                     key: key.clone(),
                     kind,
@@ -1644,6 +1711,10 @@ impl LanguageServiceManager {
                         key: key.clone(),
                         message: message.to_owned(),
                     });
+                } else if notification.method == INACTIVE_REGIONS {
+                    if let Some(event) = inactive_regions(key, &notification.params) {
+                        events.push(event);
+                    }
                 } else if notification.method == "window/logMessage"
                     && let Some(message) =
                         notification.params.get("message").and_then(Value::as_str)
@@ -1927,6 +1998,133 @@ fn lsp_position(position: Utf16Position) -> Position {
     Position::new(position.line, position.character)
 }
 
+/// The initialize parameters with the client capabilities that only
+/// some servers define (not in the typed capabilities): clangd's
+/// `textDocument/inactiveRegions` notifications (clangd 17 and later),
+/// which mark preprocessor branches the active configuration skips.
+///
+/// With `pull`, it also offers pull diagnostics (servers in
+/// [`PULL_DIAGNOSTICS_SERVERS`]).
+fn with_extensions(params: InitializeParams, pull: bool) -> Value {
+    let mut value = serde_json::to_value(params).unwrap_or(Value::Null);
+    if let Some(text) = value
+        .pointer_mut("/capabilities/textDocument")
+        .and_then(Value::as_object_mut)
+    {
+        text.insert(
+            "inactiveRegionsCapabilities".into(),
+            serde_json::json!({ "inactiveRegions": true }),
+        );
+        if pull {
+            text.insert(
+                "diagnostic".into(),
+                serde_json::json!({ "dynamicRegistration": false, "relatedDocumentSupport": false }),
+            );
+        }
+    }
+    if pull
+        && let Some(workspace) = value
+            .pointer_mut("/capabilities/workspace")
+            .and_then(Value::as_object_mut)
+    {
+        workspace.insert(
+            "diagnostics".into(),
+            serde_json::json!({ "refreshSupport": true }),
+        );
+    }
+    value
+}
+
+impl Service {
+    /// Whether this server's own diagnostics are pulled.
+    fn pulls_diagnostics(&self) -> bool {
+        PULL_DIAGNOSTICS_SERVERS.contains(&self.config.id.as_str())
+            && self
+                .capabilities
+                .as_ref()
+                .is_some_and(|c| c.diagnostic_provider.is_some())
+    }
+
+    /// Ask for the diagnostics of document `uri` (keyed by its string),
+    /// or note that its text changed while a pull is in flight.
+    fn pull(&mut self, uri: &str) {
+        if !self.pulls_diagnostics() || self.state != ServiceState::Running {
+            return;
+        }
+        let Some(document) = self.documents.get_mut(uri) else {
+            return;
+        };
+        if !document.opened_on_server {
+            return;
+        }
+        if document.pulling.is_some_and(|at| at.elapsed() < PULL_STALE) {
+            document.pull_again = true;
+            return;
+        }
+        let Some(client) = self.client.as_mut() else {
+            return;
+        };
+        self.next_pull += 1;
+        let tag = self.next_pull;
+        let params = serde_json::json!({ "textDocument": { "uri": document.uri.as_str() } });
+        if client
+            .request(
+                "textDocument/diagnostic",
+                params,
+                PendingKind::PullDiagnostics { tag },
+            )
+            .is_ok()
+        {
+            document.pulling = Some(Instant::now());
+            document.pull_again = false;
+            self.pulls.retain(|_, (u, _)| u != uri);
+            self.pulls.insert(tag, (uri.to_owned(), document.version));
+        }
+    }
+
+    /// The pushed and pulled diagnostics of a document as one event.
+    fn merged(&self, uri: &str, version: Option<i32>) -> Option<ManagerEvent> {
+        let document = self.documents.get(uri)?;
+        let mut diagnostics = document.pulled.clone();
+        diagnostics.extend(document.pushed.iter().cloned());
+        Some(ManagerEvent::Diagnostics {
+            key: self.key.clone(),
+            uri: document.uri.clone(),
+            version,
+            diagnostics,
+        })
+    }
+
+    /// A pull answered: keep a full report and ask again if the text
+    /// changed meanwhile.
+    fn pulled(&mut self, tag: u64, result: Result<Value, String>, events: &mut Vec<ManagerEvent>) {
+        let Some((uri, version)) = self.pulls.remove(&tag) else {
+            return;
+        };
+        let Some(document) = self.documents.get_mut(&uri) else {
+            return;
+        };
+        document.pulling = None;
+        let again = std::mem::take(&mut document.pull_again);
+        if let Ok(report) = result
+            && report["kind"] == "full"
+        {
+            let items: Vec<Diagnostic> = report
+                .get("items")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            document.pulled = items;
+            if let Some(event) = self.merged(&uri, Some(version)) {
+                events.push(event);
+            }
+        }
+        if again {
+            self.pull(&uri);
+        }
+    }
+}
+
 #[allow(deprecated)] // root_uri is deprecated but still read by many servers.
 fn initialize_params(
     root: &std::path::Path,
@@ -2008,6 +2206,34 @@ fn initialize_params(
     }
 }
 
+/// clangd's notification of a document's skipped preprocessor regions.
+pub const INACTIVE_REGIONS: &str = "textDocument/inactiveRegions";
+
+/// Regions kept of one notification, at most.
+pub const MAX_INACTIVE_REGIONS: usize = 4096;
+
+fn inactive_regions(key: &ServiceKey, params: &Value) -> Option<ManagerEvent> {
+    let document = params.get("textDocument")?;
+    let uri: Uri = serde_json::from_value(document.get("uri")?.clone()).ok()?;
+    let version = document
+        .get("version")
+        .and_then(Value::as_i64)
+        .and_then(|v| i32::try_from(v).ok());
+    let regions: Vec<Range> = params
+        .get("regions")?
+        .as_array()?
+        .iter()
+        .take(MAX_INACTIVE_REGIONS)
+        .filter_map(|r| serde_json::from_value(r.clone()).ok())
+        .collect();
+    Some(ManagerEvent::InactiveRegions {
+        key: key.clone(),
+        uri: super::uri::normalize_uri(uri),
+        version,
+        regions,
+    })
+}
+
 /// Note `typeHierarchyProvider` (missing from the typed capabilities)
 /// under [`super::semantic::TYPE_HIERARCHY_KEY`] in `experimental`.
 fn record_type_hierarchy(caps: &mut lsp_types::ServerCapabilities) {
@@ -2019,6 +2245,28 @@ fn record_type_hierarchy(caps: &mut lsp_types::ServerCapabilities) {
         other => {
             let mut map = serde_json::Map::new();
             map.insert(key, Value::Bool(true));
+            *other = Some(Value::Object(map));
+        }
+    }
+}
+
+/// Mark the protocol extensions a server answers without advertising
+/// them, by the server's name: rust-analyzer's macro expansion and
+/// clangd's header and source switching.
+fn record_extensions(init: &mut InitializeResult) {
+    let key = match init.server_info.as_ref().map(|i| i.name.as_str()) {
+        Some("rust-analyzer") => super::semantic::EXPAND_MACRO_KEY,
+        Some("clangd") => super::semantic::SWITCH_SOURCE_HEADER_KEY,
+        _ => return,
+    };
+    let caps = &mut init.capabilities;
+    match &mut caps.experimental {
+        Some(Value::Object(map)) => {
+            map.insert(key.to_owned(), Value::Bool(true));
+        }
+        other => {
+            let mut map = serde_json::Map::new();
+            map.insert(key.to_owned(), Value::Bool(true));
             *other = Some(Value::Object(map));
         }
     }

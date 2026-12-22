@@ -127,6 +127,7 @@ impl FrameworkModule for Razor {
                 }),
                 basis: Basis::Convention,
                 module: ID,
+                group: None,
             });
         }
     }

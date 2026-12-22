@@ -256,6 +256,7 @@ fn fact(
         link,
         basis: Basis::Convention,
         module: ID,
+        group: None,
     }
 }
 
@@ -749,6 +750,7 @@ fn launch_profiles(text: &str, out: &mut Vec<FrameworkFact>) {
             link: None,
             basis: Basis::Convention,
             module: ID,
+            group: None,
         });
     }
 }

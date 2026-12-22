@@ -520,12 +520,64 @@ impl Ide {
         let Some(project) = project else {
             return config;
         };
-        if let Some(provider) = provider
+        if let Some(provider) = &provider
             && let Some(settings) = provider.server_settings(project)
         {
             config.settings = Some(settings);
         }
+        // The project's explicit selections, where the server can follow
+        // them (P4-022); `semantic_context` reports the rest.
+        let selected = self.project_selections(&project.id);
+        if let Some(provider) = &provider
+            && !selected.is_empty()
+        {
+            provider.apply_selection(project, &selected, &mut config);
+        }
         config
+    }
+
+    /// Which of `project`'s explicit selections its language server
+    /// honours, asked of its semantic provider (reads files at most).
+    pub(crate) fn applied_selections(&self, project: &str) -> Vec<String> {
+        let selected = self.project_selections(project);
+        if selected.is_empty() {
+            return Vec::new();
+        }
+        let Some(descriptor) = self.project_descriptor(project) else {
+            return Vec::new();
+        };
+        let Some(provider) = self.language_provider(&descriptor.language, ProviderRole::Semantic)
+        else {
+            return Vec::new();
+        };
+        let Some(server) = self
+            .languages
+            .get(&descriptor.language)
+            .and_then(|l| l.server.clone())
+        else {
+            return Vec::new();
+        };
+        let mut scratch = server;
+        provider.apply_selection(descriptor, &selected, &mut scratch)
+    }
+
+    /// `project`'s explicit selections as (key, value).
+    pub(crate) fn project_selections(&self, project: &str) -> Vec<(String, String)> {
+        crate::project_model::PROJECT_SETTING_KEYS
+            .iter()
+            .filter_map(|key| {
+                self.project_setting(project, key)
+                    .map(|(value, _)| ((*key).to_owned(), value))
+            })
+            .collect()
+    }
+
+    /// A project's selection changed: restart its own language service
+    /// when the launch now differs (other services are untouched).
+    pub(crate) fn selection_changed(&mut self, project: &str) {
+        if let Some(descriptor) = self.project_descriptor(project).cloned() {
+            self.reconfigure_services_for(&descriptor);
+        }
     }
 
     /// After a newer toolchain snapshot: a language service that failed or

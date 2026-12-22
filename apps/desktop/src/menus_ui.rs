@@ -42,7 +42,14 @@ pub(super) enum Choice {
     LineEndings,
     Language,
     Indentation,
+    /// The build configuration or variant the project's language server
+    /// follows (P4-022).
+    BuildContext,
 }
+
+/// Separates a project setting's key from its value in a
+/// [`Choice::BuildContext`] choice; nothing after it clears the setting.
+const KEY_VALUE: char = '\u{1f}';
 
 impl SoriteApp {
     /// The core registry's menu at `location`, in its groups, without the
@@ -148,13 +155,29 @@ impl SoriteApp {
                 }
             }
             ids::SETTINGS_EXPORT => self.export_settings(),
-            ids::CHANGE_LINE_ENDINGS | ids::CHANGE_LANGUAGE | ids::CHANGE_INDENTATION => {
+            ids::CHANGE_LINE_ENDINGS
+            | ids::CHANGE_LANGUAGE
+            | ids::CHANGE_INDENTATION
+            | ids::SELECT_BUILD_CONTEXT => {
                 let choice = match id {
                     ids::CHANGE_LINE_ENDINGS => Choice::LineEndings,
                     ids::CHANGE_LANGUAGE => Choice::Language,
+                    ids::SELECT_BUILD_CONTEXT => Choice::BuildContext,
                     _ => Choice::Indentation,
                 };
+                let declared = |app: &Self, doc: DocumentId| {
+                    app.ide
+                        .document(doc)
+                        .and_then(|d| app.ide.build_context_choices(&d.path))
+                        .is_some()
+                };
                 match self.active() {
+                    Some(doc) if matches!(choice, Choice::BuildContext) && !declared(self, doc) => {
+                        self.notify(Notice::Info(
+                            "This file's project declares no build configurations or variants"
+                                .into(),
+                        ));
+                    }
                     Some(doc) => {
                         self.dialog = Some(Dialog::Menu(MenuDialog::Choose(
                             choice,
@@ -705,6 +728,30 @@ impl SoriteApp {
                     .collect();
                 ("Indentation for This Language", items)
             }
+            Choice::BuildContext => {
+                let path = self.ide.document(doc).map(|d| d.path.clone());
+                let items = path
+                    .and_then(|p| self.ide.build_context_choices(&p))
+                    .map(|(_, choices)| {
+                        choices
+                            .into_iter()
+                            .map(|(key, value, current)| {
+                                let what = match key {
+                                    "project.configuration" => "Configuration",
+                                    _ => "Variant",
+                                };
+                                let shown = value.as_deref().unwrap_or("server default");
+                                let mark = if current { "  (current)" } else { "" };
+                                (
+                                    format!("{what}: {shown}{mark}"),
+                                    format!("{key}{KEY_VALUE}{}", value.unwrap_or_default()),
+                                )
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                ("Build Configuration for This Project", items)
+            }
         }
     }
 
@@ -742,6 +789,17 @@ impl SoriteApp {
                     _ => Ok(()),
                 }
             }
+            Choice::BuildContext => match (
+                self.ide.build_context_choices(path),
+                value.split_once(KEY_VALUE),
+            ) {
+                (Some((project, _)), Some((key, value))) => self.ide.set_project_setting(
+                    &project,
+                    key,
+                    (!value.is_empty()).then_some(value),
+                ),
+                _ => Ok(()),
+            },
         };
         if let Err(e) = result {
             self.notify(Notice::Error(e));

@@ -133,6 +133,10 @@ pub struct DocumentDiagnostic {
     pub source: Option<String>,
     /// The server's code for the rule (numbers as text).
     pub code: Option<String>,
+    /// Tagged unnecessary (LSP `DiagnosticTag::Unnecessary`): code that
+    /// is unused or inactive (rust-analyzer's `inactive-code` under a
+    /// disabled `cfg`), drawn faded.
+    pub unnecessary: bool,
 }
 
 #[derive(Debug)]
@@ -152,6 +156,10 @@ pub struct OpenDocument {
     /// Structured analysis (JSON, YAML, TOML) mirrored from its worker.
     pub(crate) structured: Option<crate::session::supporting::StructuredDoc>,
     pub diagnostics: Vec<DocumentDiagnostic>,
+    /// Char ranges the active build configuration does not compile, as
+    /// the language server reported them (clangd's skipped preprocessor
+    /// regions), mapped through later edits like diagnostics.
+    pub inactive: Vec<std::ops::Range<usize>>,
     /// How far `diagnostics` can be trusted for the current text.
     pub diagnostics_freshness: DiagnosticsFreshness,
     /// Subtracted from the revision to form the LSP version, so the version
@@ -227,6 +235,9 @@ impl OpenDocument {
         };
         for diagnostic in &mut self.diagnostics {
             diagnostic.range = map(diagnostic.range.start)..map(diagnostic.range.end);
+        }
+        for range in &mut self.inactive {
+            *range = map(range.start)..map(range.end);
         }
     }
 }

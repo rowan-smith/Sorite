@@ -72,6 +72,17 @@ fn the_first_step_asks_for_the_file_api_in_a_private_folder() {
         configure: vec![("debug".into(), None, None)],
         ..Presets::default()
     };
+    // Without the presets file, the built-in configuration names are
+    // build folders, never passed as `--preset`.
+    let without = descriptor(&root, cmake_facts(&root, &listfiles(), None));
+    let step = next_step(&without, &[]).unwrap().unwrap();
+    assert!(!step.invocation.args.iter().any(|a| a == "--preset"));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("CMakePresets.json"),
+        r#"{"version": 6, "configurePresets": [{"name": "debug"}]}"#,
+    )
+    .unwrap();
     let project = descriptor(&root, cmake_facts(&root, &listfiles(), Some(&presets)));
     let step = next_step(&project, &[]).unwrap().unwrap();
     let build = private_build(&project);
@@ -197,7 +208,9 @@ fn a_file_api_reply_gives_targets_defines_dependencies_and_inputs() {
     };
     assert_eq!(e.version.as_deref(), Some("3.28.3"));
     assert!(facts.unresolved.is_empty(), "{:?}", facts.unresolved);
-    assert_eq!(facts.configurations, ["Debug"]);
+    // The choosable configurations stay the built-in ones (each has its
+    // own build folder); the reply describes the build folder it read.
+    assert_eq!(facts.configurations, ["Debug", "Release", "ASan"]);
     let core = facts
         .variants
         .iter()

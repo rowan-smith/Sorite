@@ -470,6 +470,77 @@ pub(crate) struct Presets {
     pub test: Vec<String>,
 }
 
+/// The build folder of configure preset `name`: its `binaryDir`, or an
+/// inherited one, with `${sourceDir}`, `${sourceParentDir}`,
+/// `${sourceDirName}` and `${presetName}` expanded. `None` when no preset
+/// of the files states one, or it uses another macro (not guessed).
+pub(crate) fn preset_binary_dir(root: &Path, name: &str) -> Option<std::path::PathBuf> {
+    let mut presets: Vec<Value> = Vec::new();
+    for file in ["CMakePresets.json", "CMakeUserPresets.json"] {
+        if let Some(text) = read_small(&root.join(file))
+            && let Ok(json) = serde_json::from_str::<Value>(&text)
+            && let Some(list) = json.get("configurePresets").and_then(Value::as_array)
+        {
+            presets.extend(list.iter().take(256).cloned());
+        }
+    }
+    let find = |n: &str| {
+        presets
+            .iter()
+            .find(|p| p.get("name").and_then(Value::as_str) == Some(n))
+    };
+    // Depth-first through `inherits`, the first stated `binaryDir` wins.
+    let mut stack = vec![name.to_owned()];
+    let mut seen = 0;
+    let written = loop {
+        let current = stack.pop()?;
+        seen += 1;
+        if seen > 64 {
+            return None;
+        }
+        let preset = find(&current)?;
+        if let Some(dir) = preset.get("binaryDir").and_then(Value::as_str) {
+            break dir.to_owned();
+        }
+        match preset.get("inherits") {
+            Some(Value::String(parent)) => stack.push(parent.clone()),
+            Some(Value::Array(parents)) => {
+                stack.extend(
+                    parents
+                        .iter()
+                        .rev()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned),
+                );
+            }
+            _ => {}
+        }
+    };
+    let source = root.to_string_lossy();
+    let parent = root
+        .parent()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let dir_name = root
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let expanded = written
+        .replace("${sourceDir}", &source)
+        .replace("${sourceParentDir}", &parent)
+        .replace("${sourceDirName}", &dir_name)
+        .replace("${presetName}", name);
+    if expanded.contains("${") || expanded.contains("$env{") {
+        return None;
+    }
+    let path = std::path::PathBuf::from(expanded);
+    Some(if path.is_absolute() {
+        path
+    } else {
+        root.join(path)
+    })
+}
+
 pub(crate) fn read_presets(root: &Path) -> Result<Option<Presets>, String> {
     let mut out = Presets::default();
     let mut found = false;

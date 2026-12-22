@@ -457,6 +457,11 @@ impl LanguageProvider for CargoProjects {
     fn id(&self) -> &ProviderId {
         &self.id
     }
+    fn framework_modules(
+        &self,
+    ) -> Vec<std::sync::Arc<dyn ide_language_api::frameworks::FrameworkModule>> {
+        crate::frameworks::modules()
+    }
     fn relations(&self) -> Vec<std::sync::Arc<dyn ide_language_api::relations::RelationProvider>> {
         vec![std::sync::Arc::new(crate::relations::CargoReferences)]
     }

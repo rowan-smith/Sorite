@@ -157,6 +157,11 @@ pub struct FrameworkFact {
     pub basis: Basis,
     /// The module that reported it (`sorite.dotnet.aspnetcore`).
     pub module: &'static str,
+    /// Which application or router the fact belongs to, when the module
+    /// can tell (a file and the variable or chain it was read from):
+    /// facts of different groups never conflict in [`FrameworkModule::inspect`].
+    /// `None`: the project's one application.
+    pub group: Option<String>,
 }
 
 /// A problem a module finds across a project's facts.

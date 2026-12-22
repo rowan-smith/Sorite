@@ -80,20 +80,17 @@ impl SemanticContext {
 
 impl Ide {
     /// How semantic answers for `project` relate to its explicitly
-    /// selected configuration, target or environment. No language server
-    /// is given these selections yet, so a project with one is not
-    /// applied; operations that change code on its strength refuse
-    /// (P4-013) and results say so.
+    /// selected configuration, target or environment. A selection is
+    /// applied when the project's language server is launched to follow
+    /// it (P4-022: clangd reads the selected configuration's compile
+    /// database, rust-analyzer enables a selected feature variant); any
+    /// other leaves the project not applied, so operations that change
+    /// code on its strength refuse (P4-013) and results say so.
     pub fn semantic_context(&self, project: &str) -> SemanticContext {
-        let selected: Vec<(String, String)> = crate::project_model::PROJECT_SETTING_KEYS
-            .iter()
-            .filter_map(|key| {
-                self.project_setting(project, key)
-                    .map(|(value, _)| ((*key).to_owned(), value))
-            })
-            .collect();
+        let selected = self.project_selections(project);
+        let honoured = self.applied_selections(project);
         SemanticContext {
-            applied: selected.is_empty(),
+            applied: selected.iter().all(|(key, _)| honoured.contains(key)),
             selected,
         }
     }

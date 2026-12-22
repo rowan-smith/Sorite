@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 352 working, 0 partial, 0 missing.
+Totals: 356 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -119,6 +119,7 @@ Totals: 352 working, 0 partial, 0 missing.
 | Evaluate Project Model | `project.evaluateModel` | palette, main menu; confirmation shows the provider's consent text | palette, main menu | working | Focused project view (U7): project row shows evaluating, evaluated or out of date | P4-008 |
 | New Project… | `project.new` | palette, Welcome page, Project toolbar | palette, main menu | working | Welcome page; Project toolbar; New Project dialog | Phase 3 035 / NF-027 |
 | Open Recent… | `project.openRecent` | palette, Welcome page, Project toolbar | palette, main menu | working | Welcome page recent list; Project toolbar | Phase 3 035 / NF-027 |
+| Select Build Configuration… | `project.selectBuildConfiguration` | palette | palette, main menu | working | Picker over the editor | P4-022 |
 | Show Frameworks of the Current Project | `project.showFrameworks` | palette, main menu | palette, main menu | working | Frameworks view (right dock): detected frameworks, facts by kind, links and findings | P4-020 |
 | Clear Recent Projects | `recent.clear` | palette, recent project menu | palette, main menu, recent project menu | working | Welcome page; run by the core | Phase 3 035 / NF-027 |
 | Copy Path | `recent.copyPath` | recent project menu | recent project menu | working | Welcome page: a recent project's context menu | Phase 3 035 / NF-027 |
@@ -156,6 +157,7 @@ Totals: 352 working, 0 partial, 0 missing.
 | Apply Safe Fixes | `language.applySafeFixes` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | P4-016 |
 | Change Signature | `language.changeSignature` | palette, editor context menu (Refactor group) | palette, main menu, editor menu | working | Editor: context menu and keys | P4-014 |
 | Convert… | `language.convert` | palette, editor context menu (Refactor group) | palette, main menu, editor menu | working | Editor: context menu and keys | P4-014 |
+| Expand Macro | `language.expandMacro` | palette, editor context menu (rust-analyzer only) | palette, main menu, editor menu | working | Editor hover popup | P4-022 |
 | Extract… | `language.extract` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Extract Constant | `language.extractConstant` | palette, editor context menu (Refactor group) | palette, main menu, editor menu | working | Editor: context menu and keys | P4-014 |
 | Extract Method or Function | `language.extractFunction` | palette, editor context menu (Refactor group) | palette, main menu, editor menu | working | Editor: context menu and keys | P4-014 |
@@ -181,12 +183,14 @@ Totals: 352 working, 0 partial, 0 missing.
 | Restart Language Servers | `language.restartServers` | palette, application menu | palette, main menu | working | Status bar: language service item; application menu | UI-004 |
 | Safe Delete | `language.safeDelete` | palette, editor context menu (Refactor group) | palette, main menu, editor menu | working | Editor: context menu and keys | P4-014 |
 | Show Cross-Language Relations | `language.showCrossLanguageRelations` | palette, application menu, editor context menu | palette, main menu, editor menu | working | Go menu; References tool window | P4-015 |
+| Show Includes | `language.showIncludes` | palette, application menu, editor context menu (servers with document links) | palette, main menu, editor menu | working | Go menu; References tool window | P4-022 |
 | Show Incoming Calls | `language.showIncomingCalls` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Show Outgoing Calls | `language.showOutgoingCalls` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Show Related Symbols | `language.showRelatedSymbols` | palette, application menu, editor context menu | palette, main menu, editor menu | working | Go menu; References tool window | P4-012 |
 | Language Services… | `language.showStatus` | palette, status bar | palette, main menu | working | Language Services dialog | Phase 3 035 / NF-027 |
 | Show Subtypes | `language.showSubtypes` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Show Supertypes | `language.showSupertypes` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
+| Switch Header/Source | `language.switchSourceHeader` | palette, application menu, editor context menu (clangd only) | palette, main menu, editor menu | working | Go menu | P4-022 |
 | Download Schema | `schema.download` | palette, status bar (Schema: download) | page command (palette) | working | Editor: notice action; Search Everywhere actions | NF-014 |
 
 ### Preferences

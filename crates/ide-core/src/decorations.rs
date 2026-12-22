@@ -44,6 +44,8 @@ pub const MAX_DECORATED_LINE_CHARS: usize = 4_096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DecorationLayer {
+    /// Code the build does not compile, under everything else.
+    Inactive = 5,
     Extension = 10,
     Diagnostics = 20,
 }
@@ -58,6 +60,10 @@ pub enum DecorationKind {
     /// or an indentation guide. Colours are theme roles
     /// ([`crate::Ide::colour_role`]).
     Computed(ComputedKind),
+    /// Code the active build configuration does not compile (a disabled
+    /// `cfg` or feature, a skipped preprocessor branch) or that the
+    /// server tagged unnecessary: text drawn faded.
+    Inactive,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -740,10 +746,14 @@ fn mark_active_run(document: &Document, caret: usize, found: &mut [ComputedDecor
     }
 }
 
-/// Diagnostics for visible lines as underlines.
+/// Diagnostics for visible lines as underlines; unnecessary ones (and
+/// the document's inactive regions) as faded text. A hint tagged
+/// unnecessary (rust-analyzer's inactive code) is only faded, as editors
+/// conventionally draw it.
 pub(crate) fn diagnostic_decorations(
     document: &Document,
     diagnostics: &[DocumentDiagnostic],
+    inactive: &[Range<usize>],
     lines: Range<usize>,
     out: &mut Vec<Decoration>,
 ) {
@@ -758,6 +768,17 @@ pub(crate) fn diagnostic_decorations(
         .filter(|d| d.range.start <= end && d.range.end >= start)
         .take(MAX_DECORATIONS_PER_PROVIDER)
     {
+        if diagnostic.unnecessary && !diagnostic.range.is_empty() {
+            out.push(Decoration {
+                layer: DecorationLayer::Inactive,
+                range: diagnostic.range.clone(),
+                kind: DecorationKind::Inactive,
+                tooltip: Some(diagnostic.message.clone()),
+            });
+            if diagnostic.severity == Severity::Hint {
+                continue;
+            }
+        }
         let style = match diagnostic.severity {
             Severity::Error => DecorationStyle::Error,
             Severity::Warning => DecorationStyle::Warning,
@@ -777,6 +798,18 @@ pub(crate) fn diagnostic_decorations(
                 Some(source) => format!("{} ({source})", diagnostic.message),
                 None => diagnostic.message.clone(),
             }),
+        });
+    }
+    for range in inactive
+        .iter()
+        .filter(|r| r.start <= end && r.end >= start && !r.is_empty())
+        .take(MAX_DECORATIONS_PER_PROVIDER)
+    {
+        out.push(Decoration {
+            layer: DecorationLayer::Inactive,
+            range: range.clone(),
+            kind: DecorationKind::Inactive,
+            tooltip: Some("Not compiled in the active configuration".into()),
         });
     }
 }
@@ -830,9 +863,10 @@ mod tests {
             message: "m".into(),
             source: Some("s".into()),
             code: None,
+            unnecessary: false,
         }];
         let mut out = Vec::new();
-        diagnostic_decorations(&doc, &diagnostics, 1..2, &mut out);
+        diagnostic_decorations(&doc, &diagnostics, &[], 1..2, &mut out);
         assert_eq!(out[0].range, 2..3);
         assert_eq!(
             out[0].kind,

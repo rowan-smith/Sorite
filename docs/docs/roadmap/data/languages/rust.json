@@ -43,11 +43,18 @@
     },
     "targets-runtimes": {
       "status": "partial",
-      "summary": "Host target only; each feature is a project variant with its cfg values after evaluation; cross-compilation targets are not modelled.",
+      "summary": "Host target only; features are project variants after evaluation, and the selected one reaches rust-analyzer; cross-compilation is not modelled.",
       "evidence": [
         "test:crates/ide-core/tests/rust_real.rs::features_examples_and_package_facts_from_the_manifest",
-        "test:extensions/languages/rust/src/project_facts.rs::reads_metadata"
-      ]
+        "test:extensions/languages/rust/src/project_facts.rs::reads_metadata",
+        "test:crates/ide-core/tests/rust_real.rs::rust_analyzer_follows_the_selected_feature_variant",
+        "test:extensions/languages/rust/src/lib.rs::the_selected_feature_variant_reaches_rust_analyzer"
+      ],
+      "detail": "Select Build Configuration sets cargo.features for rust-analyzer and restarts only that project's server; code behind a disabled feature is faded from rust-analyzer's pulled inactive-code hints.",
+      "platforms": [
+        "Linux x86_64 (development VM)"
+      ],
+      "package": "P4-022"
     },
     "project-build": {
       "status": "implemented",
@@ -63,12 +70,13 @@
     },
     "semantic": {
       "status": "verified",
-      "summary": "rust-analyzer: completion, hover, diagnostics, definition, references, rename, one server per Cargo workspace.",
-      "detail": "Outline, tokens, hints, lenses and hierarchies (012) are checked with the fake server only.",
+      "summary": "rust-analyzer: completion, hover, pulled diagnostics, definition, references, rename, macro expansion, one server per Cargo workspace.",
+      "detail": "rust-analyzer reports its own diagnostics only when pulled; Sorite pulls them and merges cargo check's pushed ones. Outline, tokens, hints, lenses and hierarchies (012) are checked with the fake server only.",
       "evidence": [
         "test:crates/ide-core/tests/rust_real.rs::rust_analyzer_serves_the_cargo_workspace_with_one_server",
         "test:crates/ide-core/tests/semantics.rs::references_formatting_rename_and_code_actions",
-        "doc:docs/docs/roadmap/phase-3-validation.md#012--advanced-semantic-intelligence-refactoring-and-inspections"
+        "doc:docs/docs/roadmap/phase-3-validation.md#012--advanced-semantic-intelligence-refactoring-and-inspections",
+        "test:crates/ide-core/tests/build_context.rs::a_pulling_servers_diagnostics_are_pulled_and_merged_with_pushed_ones"
       ],
       "platforms": [
         "Linux x86_64 (CI runner)",
@@ -218,8 +226,18 @@
       ]
     },
     "framework-intelligence": {
-      "status": "planned",
-      "summary": "Framework-aware navigation and inspections.",
+      "status": "partial",
+      "summary": "Axum 0.8 detected; routes with nest prefixes listed by convention and linked to handlers. Other Rust frameworks are not detected.",
+      "detail": "Routes are read from .route and .nest chains; routers built by helper functions are listed as mounts linked to the function. Fixture built with Axum 0.8.9. Actix Web, Rocket and other frameworks are not detected.",
+      "evidence": [
+        "test:crates/ide-core/tests/frameworks_python_rust.rs::the_axum_service_lists_its_routes",
+        "test:crates/ide-core/tests/frameworks_python_rust.rs::the_axum_fixture_builds",
+        "test:extensions/languages/rust/src/frameworks/axum.rs::routes_join_nest_prefixes_and_link_handlers",
+        "doc:docs/docs/guides/frameworks.md#rust"
+      ],
+      "platforms": [
+        "Linux x86_64 (development VM)"
+      ],
       "package": "P4-022"
     },
     "os-architecture": {

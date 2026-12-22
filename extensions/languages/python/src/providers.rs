@@ -245,6 +245,11 @@ impl LanguageProvider for PythonProjects {
     fn id(&self) -> &ProviderId {
         &self.id
     }
+    fn framework_modules(
+        &self,
+    ) -> Vec<std::sync::Arc<dyn ide_language_api::frameworks::FrameworkModule>> {
+        crate::frameworks::modules()
+    }
     fn roles(&self) -> &[ProviderRole] {
         &[ProviderRole::Project]
     }

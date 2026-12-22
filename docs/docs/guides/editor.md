@@ -125,6 +125,7 @@ What the language server knows is drawn in the text. Every result belongs to one
 - **Semantic colours** replace the syntax colours where the server classifies a word. Deprecated symbols are struck through.
 - **Inlay hints** (types, parameter names) are drawn as small labels in the text. They are not part of the file: the caret steps over them, and copying never includes them.
 - **Occurrences**: when the caret rests on a symbol, its other uses in the file are tinted, more strongly where it is written.
+- **Inactive code** is drawn faded, halfway to the background colour: code the server reports as unnecessary (an unused variable, code behind a disabled Cargo feature) and preprocessor branches the active C or C++ configuration skips. Hover shows why. Faded text is still editable.
 - **Code lenses** (such as *3 references* or *Run*) are drawn at the end of their line, after the text. A lens Sorite can carry out is drawn as a link: click it, or use **Code Lens Actions…** on its line. Lenses that would run a server command are shown but cannot be clicked.
 
 ### Structure
@@ -140,9 +141,28 @@ The breadcrumbs under the tabs end with the symbols around the caret, such as *i
 Beside the results, the window tells you what the list does not cover:
 
 - a project that was not searched because its language server is not running (open one of its files to start it);
-- a project you chose a build configuration or target for (`project.configuration`, `project.variant`) whose language server does not apply that choice yet, so its results follow the server's default.
+- a project you chose a build configuration or feature for (see [Build configuration](#build-configuration)) whose language server cannot apply that choice, so its results follow the server's default.
 
 Exact results from a language server are listed apart from approximate or textual matches, which are labelled and dimmed. A result never appears without its kind.
+
+### Build configuration
+
+**Select Build Configuration…** (palette) chooses which configuration or variant of the current file's project the language server follows. The list shows the project's configurations (CMake presets, or Debug, Release and ASan) and variants (each Cargo feature after the project model is evaluated), plus **server default**. Choosing one restarts only that project's language server.
+
+| Server | What it follows |
+| --- | --- |
+| clangd | The configuration's compile database: the preset's `binaryDir`, or `build`, `build-release` or `build-asan`. It needs `compile_commands.json` there, so configure that build first. |
+| rust-analyzer | The selected Cargo feature (`<crate>: feature <name>`), on top of the default features. |
+
+Other servers do not follow a selection yet. While one does not (or the compile database is missing), results say they follow the server's default, and refactorings that depend on them are refused.
+
+### Macros, headers and includes
+
+- **Expand Macro** shows the expansion of the Rust macro call at the caret beside it, read-only, from rust-analyzer.
+- **Switch Header/Source** (Go menu) opens the header of a C or C++ source file, or the source of a header, as clangd pairs them.
+- **Show Includes** (Go menu) lists the files the current C or C++ file includes, as clangd resolves them for the active configuration, in the **References** window.
+
+These commands are listed in the context menu only when the file's language server offers them. Files that include the current header are not listed: clangd does not report them.
 
 ### Back and Forward
 
@@ -221,7 +241,7 @@ Relations come from the [symbol index](./indexing.md), so they need it on (it is
 
 ### Context menu
 
-Right-click in the editor, or press **Shift+F10** or the menu key, for the language commands (Go to Definition, Find References, Go to Implementations, the call and type hierarchies, Rename Symbol, the refactorings, Quick Fix, Organize Imports and the other source actions, Format Document, Format Selection and Format Embedded Code), the AI commands, and Cut, Copy, Paste, Surround With Template… and Code Lens Actions…. A right-click outside the selection moves the caret there first. The keyboard opens the menu below the caret. Commands that extensions add to the editor's context menu appear here too.
+Right-click in the editor, or press **Shift+F10** or the menu key, for the language commands (Go to Definition, Find References, Go to Implementations, the call and type hierarchies, Expand Macro, Switch Header/Source and Show Includes where the server offers them, Rename Symbol, the refactorings, Quick Fix, Organize Imports and the other source actions, Format Document, Format Selection and Format Embedded Code), the AI commands, and Cut, Copy, Paste, Surround With Template… and Code Lens Actions…. A right-click outside the selection moves the caret there first. The keyboard opens the menu below the caret. Commands that extensions add to the editor's context menu appear here too.
 
 ### Links and schemas
 

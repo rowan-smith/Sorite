@@ -1145,6 +1145,16 @@
   },
   {
     "category": "Language",
+    "id": "language.applySafeFixes",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Apply Safe Fixes",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
     "id": "language.changeSignature",
     "shortcut": {},
     "source": "built-in",
@@ -1159,6 +1169,16 @@
     "shortcut": {},
     "source": "built-in",
     "title": "Convert…",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.expandMacro",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Expand Macro",
     "when": [
       "editor"
     ]
@@ -1232,16 +1252,6 @@
     "shortcut": {},
     "source": "built-in",
     "title": "Fix All",
-    "when": [
-      "editor"
-    ]
-  },
-  {
-    "category": "Language",
-    "id": "language.applySafeFixes",
-    "shortcut": {},
-    "source": "built-in",
-    "title": "Apply Safe Fixes",
     "when": [
       "editor"
     ]
@@ -1445,6 +1455,16 @@
   },
   {
     "category": "Language",
+    "id": "language.showIncludes",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Show Includes",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
     "id": "language.showIncomingCalls",
     "shortcut": {},
     "source": "built-in",
@@ -1499,6 +1519,16 @@
     "shortcut": {},
     "source": "built-in",
     "title": "Show Supertypes",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.switchSourceHeader",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Switch Header/Source",
     "when": [
       "editor"
     ]
@@ -1708,6 +1738,16 @@
     "source": "built-in",
     "title": "Open Recent…",
     "when": []
+  },
+  {
+    "category": "File",
+    "id": "project.selectBuildConfiguration",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Select Build Configuration…",
+    "when": [
+      "editor"
+    ]
   },
   {
     "category": "File",
@@ -2695,34 +2735,6 @@
   },
   {
     "category": "Workspace",
-    "id": "workspace.denySharing",
-    "shortcut": {},
-    "source": "built-in",
-    "title": "Turn Off Sharing This Folder with AI",
-    "when": [
-      "workspace"
-    ]
-  },
-  {
-    "category": "Workspace",
-    "id": "workspace.openFile",
-    "shortcut": {},
-    "source": "frontend native",
-    "title": "Open Workspace…",
-    "when": []
-  },
-  {
-    "category": "Workspace",
-    "id": "workspace.pauseIndexing",
-    "shortcut": {},
-    "source": "built-in",
-    "title": "Pause or Resume Indexing",
-    "when": [
-      "workspace"
-    ]
-  },
-  {
-    "category": "Workspace",
     "id": "workspace.analyze",
     "shortcut": {},
     "source": "built-in",
@@ -2755,10 +2767,38 @@
   },
   {
     "category": "Workspace",
+    "id": "workspace.denySharing",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Turn Off Sharing This Folder with AI",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
     "id": "workspace.findUnusedDeclarations",
     "shortcut": {},
     "source": "built-in",
     "title": "Find Unused Declarations",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "workspace.openFile",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Open Workspace…",
+    "when": []
+  },
+  {
+    "category": "Workspace",
+    "id": "workspace.pauseIndexing",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Pause or Resume Indexing",
     "when": [
       "workspace"
     ]

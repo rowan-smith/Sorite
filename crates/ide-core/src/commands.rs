@@ -96,6 +96,10 @@ pub mod ids {
     pub const GO_TO_TEST: &str = "language.goToTestOrSource";
     pub const RELATED_SYMBOLS: &str = "language.showRelatedSymbols";
     pub const CROSS_LANGUAGE: &str = "language.showCrossLanguageRelations";
+    pub const EXPAND_MACRO: &str = "language.expandMacro";
+    pub const SWITCH_SOURCE_HEADER: &str = "language.switchSourceHeader";
+    pub const SHOW_INCLUDES: &str = "language.showIncludes";
+    pub const SELECT_BUILD_CONTEXT: &str = "project.selectBuildConfiguration";
     pub const RENAME_SYMBOL: &str = "language.renameSymbol";
     pub const FORMAT_DOCUMENT: &str = "language.formatDocument";
     pub const FORMAT_SELECTION: &str = "language.formatSelection";
@@ -727,6 +731,9 @@ fn builtin_group(id: &str) -> &'static str {
         | GO_TO_TEST
         | RELATED_SYMBOLS
         | CROSS_LANGUAGE
+        | EXPAND_MACRO
+        | SWITCH_SOURCE_HEADER
+        | SHOW_INCLUDES
         | GO_TO_LINE
         | GO_BACK
         | GO_FORWARD
@@ -860,6 +867,9 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::GO_TO_TEST,
         ids::RELATED_SYMBOLS,
         ids::CROSS_LANGUAGE,
+        ids::EXPAND_MACRO,
+        ids::SWITCH_SOURCE_HEADER,
+        ids::SHOW_INCLUDES,
         ids::RENAME_SYMBOL,
         ids::FORMAT_DOCUMENT,
         ids::FORMAT_SELECTION,
@@ -1018,6 +1028,9 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::GO_TO_TEST,
         ids::RELATED_SYMBOLS,
         ids::CROSS_LANGUAGE,
+        ids::EXPAND_MACRO,
+        ids::SWITCH_SOURCE_HEADER,
+        ids::SHOW_INCLUDES,
         ids::REFACTOR,
         ids::EXTRACT,
         ids::MOVE_SYMBOL,
@@ -1114,6 +1127,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::CHANGE_LANGUAGE,
         ids::CHANGE_INDENTATION,
         ids::LANGUAGE_STATUS,
+        ids::SELECT_BUILD_CONTEXT,
     ]
     .contains(&id)
     {
@@ -1201,6 +1215,9 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::GOTO_DEFINITION
         | ids::FIND_REFERENCES
         | ids::GOTO_IMPLEMENTATIONS
+        | ids::EXPAND_MACRO
+        | ids::SWITCH_SOURCE_HEADER
+        | ids::SHOW_INCLUDES
         | ids::INCOMING_CALLS
         | ids::OUTGOING_CALLS
         | ids::SUPERTYPES
@@ -1324,6 +1341,10 @@ impl CommandRegistry {
             (ids::SUBTYPES, "Show Subtypes"),
             (ids::GO_TO_TEST, "Go to Test or Source"),
             (ids::RELATED_SYMBOLS, "Show Related Symbols"),
+            (ids::EXPAND_MACRO, "Expand Macro"),
+            (ids::SWITCH_SOURCE_HEADER, "Switch Header/Source"),
+            (ids::SHOW_INCLUDES, "Show Includes"),
+            (ids::SELECT_BUILD_CONTEXT, "Select Build Configuration…"),
             (ids::CROSS_LANGUAGE, "Show Cross-Language Relations"),
             (ids::RENAME_SYMBOL, "Rename Symbol…"),
             (ids::FORMAT_DOCUMENT, "Format Document"),

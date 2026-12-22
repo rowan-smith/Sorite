@@ -123,6 +123,7 @@ fn fact(
         link,
         basis: Basis::Convention,
         module: ID,
+        group: None,
     }
 }
 

@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-282 commands.
+286 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -137,6 +137,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Save | Ctrl+S | ⌘S | an editor has focus | `file.save` |
 | Save All | Ctrl+Alt+S | ⌘⌥S | always | `file.saveAll` |
 | Save As… | Ctrl+Shift+S | ⌘⇧S | an editor has focus | `file.saveAs` |
+| Select Build Configuration… |  |  | an editor has focus | `project.selectBuildConfiguration` |
 | Set Label… |  |  | always | `recent.setLabel` |
 | Show Frameworks of the Current Project |  |  | a folder is open | `project.showFrameworks` |
 
@@ -162,6 +163,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Change Signature |  |  | an editor has focus | `language.changeSignature` |
 | Convert… |  |  | an editor has focus | `language.convert` |
 | Download Schema |  |  | an editor has focus | `schema.download` |
+| Expand Macro |  |  | an editor has focus | `language.expandMacro` |
 | Extract Constant |  |  | an editor has focus | `language.extractConstant` |
 | Extract Interface or Type |  |  | an editor has focus | `language.extractType` |
 | Extract Method or Function |  |  | an editor has focus | `language.extractFunction` |
@@ -189,12 +191,14 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Safe Delete |  |  | an editor has focus | `language.safeDelete` |
 | Show Cross-Language Relations |  |  | an editor has focus | `language.showCrossLanguageRelations` |
 | Show Hover | Ctrl+K | ⌘K | an editor has focus | `editor.showHover` |
+| Show Includes |  |  | an editor has focus | `language.showIncludes` |
 | Show Incoming Calls |  |  | an editor has focus | `language.showIncomingCalls` |
 | Show Outgoing Calls |  |  | an editor has focus | `language.showOutgoingCalls` |
 | Show Parameter Hints | Ctrl+Shift+Space | ⌘⇧Space | an editor has focus | `editor.signatureHelp` |
 | Show Related Symbols |  |  | an editor has focus | `language.showRelatedSymbols` |
 | Show Subtypes |  |  | an editor has focus | `language.showSubtypes` |
 | Show Supertypes |  |  | an editor has focus | `language.showSupertypes` |
+| Switch Header/Source |  |  | an editor has focus | `language.switchSourceHeader` |
 | Trigger Suggestions | Ctrl+Space | ⌘Space | an editor has focus | `editor.triggerSuggest` |
 
 ## Preferences

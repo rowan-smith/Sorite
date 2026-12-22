@@ -530,6 +530,18 @@ fn measure_framework_scan_on_a_corpus() {
         }
         for finding in &r.findings {
             println!("  finding {}: {}", finding.rule, finding.message);
+            for &i in &finding.facts {
+                let place = &r.facts[i].place;
+                println!(
+                    "    at {}:{}",
+                    place
+                        .path
+                        .strip_prefix(&root)
+                        .unwrap_or(&place.path)
+                        .display(),
+                    place.line + 1
+                );
+            }
         }
         if std::env::var_os("SORITE_FRAMEWORK_VERBOSE").is_some() {
             for f in &r.facts {

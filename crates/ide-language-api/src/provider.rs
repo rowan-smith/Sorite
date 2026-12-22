@@ -76,7 +76,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 20);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 21);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
@@ -762,6 +762,22 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
             self.id(),
             ProviderRole::Semantic,
         ))
+    }
+
+    /// Apply `project`'s explicit selections (`(setting key, value)`, such
+    /// as `project.configuration = Release` or `project.variant = shop:
+    /// feature fast`) to its language server's launch, so its answers
+    /// follow them (P4-022, contract 3.21). Returns the keys the server
+    /// now honours; a key left out is reported as not applied beside
+    /// semantic results, and operations that depend on it refuse. Reads
+    /// files at most (a compile database's presence); runs nothing.
+    fn apply_selection(
+        &self,
+        _project: &ProjectDescriptor,
+        _selected: &[(String, String)],
+        _server: &mut crate::server::ServerConfig,
+    ) -> Vec<String> {
+        Vec::new()
     }
 
     /// Answers to the language server's `workspace/configuration`

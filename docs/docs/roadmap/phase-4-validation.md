@@ -1895,3 +1895,85 @@ All on the development VM. The WebView workbench was not touched. Windows and ma
 - A framework found in several packages of a workspace shows the first stated version.
 - Carried for all languages (from P4-020): framework completion sources, run-configuration types, configuration-key relations, `framework.*`/`role.*` classification keys (P4-035). Carried from the 2026-12-16 amendment: Java streams, promise and async chains, serialization contracts and OpenAPI links for endpoints.
 
+
+## P4-022: Framework and build intelligence for Python, Rust, C and C++ {#p4-022}
+
+The Frameworks window now covers Django, Flask, FastAPI and SQLAlchemy for Python and Axum for Rust. A project's selected build configuration or Cargo feature variant now reaches clangd and rust-analyzer, which restart alone and mark inactive code; macros expand, headers and sources switch, and a file's includes are listed through the servers that offer them. Framework facts are labelled *by convention*; build facts come from the servers.
+
+### Changed files {#p4-022-files}
+
+- Contract: `crates/ide-language-api/src/provider.rs` and `support.rs` (`LanguageProvider::apply_selection`, provider contract 3.21), `frameworks.rs` (`FrameworkFact::group`).
+- Language client: `crates/ide-languages/src/lsp/manager.rs` (pull diagnostics for listed servers merged with pushed ones, `inactiveRegions`, server extensions recorded by `serverInfo` name), `client.rs`, `semantic.rs` (`ExpandMacro`, `SwitchSourceHeader`, `DocumentLinks`), `bin/fake_lsp.rs` (unused hints, inactive regions, pull diagnostics, macro expansion, header switch, document links).
+- Core: `toolchains.rs` (launch applies selections, `selection_changed` restarts only that project's service), `navigation.rs`, `semantics.rs` (expansion shown as hover, switch, includes, `server_extension_available`), `documents.rs`, `decorations.rs` (`DecorationKind::Inactive`, layer 5), `project_model.rs` (`build_context_choices`), `frameworks.rs` (units, provider-scoped modules, same-file symbol links), `commands.rs`, `command_handlers.rs`, `session.rs`, `analysis.rs`, `analysis/embedded.rs`, `supporting.rs`, `resource_monitor.rs`.
+- Python: `extensions/languages/python/src/frameworks/` (new: `mod.rs`, `syntax.rs`, `django.rs`, `flask.rs`, `fastapi.rs`, `sqlalchemy.rs`, `tests.rs`), `providers.rs`, `lib.rs`.
+- Rust: `extensions/languages/rust/src/frameworks/` (new: `mod.rs`, `axum.rs`), `lib.rs` (`apply_selection` for feature variants), `providers.rs`.
+- C++: `extensions/languages/cpp/src/providers.rs` (`apply_selection` through compile databases), `model.rs` (preset `binaryDir`), `project_facts.rs` (built-in Debug, Release and ASan configurations; `--preset` only for real presets), tests.
+- Other modules: `group: None` in the .NET, Java and JavaScript modules.
+- Frontends: `apps/desktop/src/menus_ui.rs` (**Select Build Configuration…** picker), `editor_host.rs` (inactive code faded), `apps/desktop-web/session-host/src/appearance.rs`, `crates/ide-workbench/src/model/app_menu.rs` (Go menu and editor context menu).
+- Tests: `crates/ide-core/tests/build_context.rs` and `frameworks_python_rust.rs` (new), new ignored tests in `rust_real.rs` and `cpp_real.rs`, the measure output in `frameworks.rs`, fixtures (`commands.txt`, `access-classes.txt`), `tools/ci/test-tiers.toml`.
+- Docs: `guides/frameworks.md` (Python and Rust sections, limits), `guides/editor.md` (inactive code, build configuration, macros, headers and includes), `architecture/languages.md#build-selection`, ADR 0109 addendum, ADR 0110 (proposed), command reference, unified UI inventory, Python, Rust and C++ matrix cells, `limitations.md`.
+
+### Decisions {#p4-022-decisions}
+
+- **Selections reach the server through the provider** (ADR 0110, proposed). `apply_selection` changes the launch and returns the keys it honoured; the same answer drives `semantic_context.applied`, so P4-013's labels and refusals stay truthful. rust-analyzer gets `cargo.features`; clangd gets `--compile-commands-dir` only when the configuration's compile database exists (Sorite does not configure CMake for it).
+- **Pull diagnostics for rust-analyzer.** A protocol probe showed rust-analyzer 1.97 sends type errors and inactive-code hints only on `textDocument/diagnostic`; the client now pulls for listed servers and merges the pulled set with pushed `cargo check` results. Other servers are unchanged until measured.
+- **Server extensions are capabilities.** `rust-analyzer/expandMacro` and clangd's `switchSourceHeader` are not advertised, so they are recorded by server name and offered only where answered; document links give clangd's includes.
+- **Duplicate routes per application** (ADR 0109 addendum). Grouping project-wide reported 21 findings in Flask's own repository and 8 in Axum's, all tests and examples building separate applications. Facts now carry a group (file, enclosing functions, receiver, and Flask's host and subdomain), and findings compare only facts of one group.
+- **Modules apply to their own provider's projects.** The FastAPI template's root is both a uv and a Bun workspace; Node.js was listed in the Python project too.
+- **C and C++: build intelligence, no framework module.** Configurations, defines, inactive code, includes and header pairing come from CMake and clangd; no C++ web or application framework was chosen.
+- **Versions checked = versions built.** Django 6 (6.1.4), Flask 3 (3.1.3), FastAPI 0.168 (0.168.4), SQLAlchemy 2 (2.1.10, Flask-SQLAlchemy 3.1.1), Axum 0.8 (0.8.9).
+
+### Requirement trace {#p4-022-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Python: routes and views, models and relationships, settings for Django, Flask and FastAPI | `the_django_site_lists_urls_models_and_settings`, `the_fastapi_service_lists_operations_dependencies_and_models`, `the_flask_app_lists_routes_blueprints_and_models`; python `frameworks::tests` (7) |
+| Labelled static analysis | Every fact `Basis::Convention`; guide section "How sure the facts are" |
+| Rust: feature and cfg awareness (inactive code, feature selection) | `rust_analyzer_follows_the_selected_feature_variant` (real rust-analyzer 1.97: `shout` inactive while `loud` is off, `quiet` inactive after selecting `calc: feature loud`, applied); `the_selected_feature_variant_reaches_rust_analyzer` |
+| Rust: macro expansion through the provider | Same real test (expansion of `format!`); `macro_expansion_is_offered_only_by_a_server_that_expands_macros` |
+| Rust: one web framework's routes | `the_axum_service_lists_its_routes`; axum unit tests (3); `the_axum_fixture_builds` |
+| C/C++: CMake targets, active configuration and defines | `clangd_follows_the_selected_configuration` (real clangd 22.1.1: `-DFAST` region inactive per configuration; ASan without a database not applied); `the_selected_configuration_points_clangd_at_its_compile_database`; project facts tests |
+| C/C++: include navigation, header and source pairing | Same real test (includes = `main.h`, switch to `main.h`); `header_and_source_switch_and_includes_come_from_clangd` |
+| Switching features or configuration updates inactive code without restarting unrelated services | `a_selected_configuration_restarts_only_its_own_projects_server`, `unnecessary_and_inactive_code_is_faded_and_follows_edits` |
+| Real fixtures per item | `the_python_fixtures_pass_djangos_check_and_import` (virtual environment; Django's system check passes; FastAPI routes compared through `app.openapi()`; Flask's URL map), `the_axum_fixture_builds`, real rust-analyzer and clangd tests |
+| No duplicate findings across applications; each language's modules on its own projects | `applications_built_by_different_functions_never_conflict`, `routers_built_by_different_functions_never_conflict`, `a_folder_of_two_languages_reports_each_projects_own_frameworks` |
+| Matrix rows updated with evidence | Python, Rust and C++ cells; `language_matrix.py --check` |
+| Bounded, lazy, no execution, no network | Unchanged host bounds (ADR 0109); modules read text; one pull in flight per document, 30 s; the real-build tests are ignored tests run by hand |
+
+### Measurement {#p4-022-measurement}
+
+`SORITE_FRAMEWORK_CORPUS=<corpus> cargo test -p ide-core --features testing --release --test frameworks measure -- --ignored --nocapture`, development VM (4 cores, Linux x86_64), 2026-12-22, two warm runs each.
+
+| Corpus | Frameworks | Facts | Links resolved | Findings | Files read | Time |
+|---|---|---|---|---|---|---|
+| Flask (`pallets/flask` at 49943b5), root project | Flask (version unstated: its own `pyproject.toml`) | 510 | 368 of 368 | 2 | 65 | 164 to 183 ms |
+| FastAPI full-stack template (`fastapi/full-stack-fastapi-template` at 7578e89), backend | FastAPI 0.141, SQLAlchemy 2 | 50 | 24 of 24 | 0 | 40 | 36 to 49 ms |
+| Axum (`tokio-rs/axum` at 6627d33), workspace root | Axum 0.8 | 88 | 30 of 50 | 0 | 249 | 261 to 277 ms |
+| Django RealWorld (`gothinkster/django-realworld-example-app` at 29c9d42) | none | 0 | | | | |
+
+Before grouping, Flask had 21 findings and Axum 8, all from tests and examples building separate applications; Axum resolved 2 of 50 links before the same-file preference. Flask's 2 remaining findings are real duplicate rules on one application in `tests/type_check/typing_route.py`. Axum's 20 unresolved links are nested handler functions declared several times in one test file (listed as ambiguous). Django RealWorld has only `requirements.txt`, so it is not a Python project (documented limit). FastAPI 0.141 shows the outside-the-checked-range warning. Advisory; no CI gate.
+
+### Unified UI {#p4-022-unified-ui}
+
+Place: contributions through the language module. **Select Build Configuration…** is a frontend command using the shared picker, offering the configurations and variants the project model reports; **Expand Macro**, **Switch Header/Source** and **Show Includes** are core commands in the Go menu and the editor context menu, listed only where the server offers them. Inactive code is a decoration layer drawn faded with theme colours. Framework facts reuse the Frameworks window. Native only; the WebView session host draws the new decoration kind.
+
+### Validation {#p4-022-validation}
+
+| Check | Command | Result |
+|---|---|---|
+| Core | `cargo test -p ide-core --features testing --no-fail-fast` | 1,093 passed, 146 ignored |
+| New tests | `--test build_context`; `--test frameworks_python_rust`; `-p ide-lang-python --lib frameworks`; `-p ide-lang-rust --lib frameworks` | 5 passed; 5 passed, 2 ignored; 7 passed; 3 passed |
+| Real servers | `cargo test -p ide-core --features testing --test cpp_real -- --ignored --test-threads=1` (clangd 22.1.1, GCC 13.3, CMake 3.28); `--test rust_real -- --ignored` (rust-analyzer 1.97.0) | 7 passed; 12 passed |
+| Real builds | `cargo test -p ide-core --features testing --test frameworks_python_rust -- --include-ignored` (Python 3.13 virtual environment: Django 6.1.4, FastAPI 0.168.4, Flask 3.1.3, SQLAlchemy 2.1.10; Cargo 1.97 with Axum 0.8.9) | 7 passed |
+| Languages and workbench | `cargo test -p ide-workbench -p ide-languages -p ide-language-api -p ide-lang-rust -p ide-lang-dotnet -p ide-lang-python -p ide-lang-javascript -p ide-lang-java -p ide-lang-cpp` | 1,006 passed, 8 ignored |
+| Desktop | `cargo test -p sorite-desktop --bin sorite` | 265 passed, 8 ignored |
+| Lints and docs | `cargo clippy -p ide-language-api -p ide-languages -p ide-lang-dotnet -p ide-lang-java -p ide-lang-javascript -p ide-lang-python -p ide-lang-rust -p ide-lang-cpp -p ide-core -p ide-workbench -p sorite-desktop --features ide-core/testing --tests -- -D warnings`, `cargo fmt --all --check` (and in the session host), `tools/docs/language_matrix.py --check`, `tools/docs/reference.py --check`, `python3 -m unittest discover -s tools/ci`, `npm run build` in `docs/` | clean; 120 cells; 94 passed; built |
+
+All on the development VM (Linux x86_64). The WebView session host was checked with `cargo check` for the new decoration kind; WebView tests were not run. Windows and macOS: CI runners at the checkpoint.
+
+### Limits and carried items {#p4-022-limits}
+
+- Framework facts are by convention. A Python folder with only `requirements.txt` is not a project; routes built by helpers, loops or computed `include()` are missed; routes on different objects are not compared (a blueprint mounted without a prefix); a bare handler declared several times in one file stays ambiguous.
+- Only clangd and rust-analyzer honour selections; Python interpreters, .NET configurations and target frameworks, Java profiles and JavaScript conditions stay labelled as not followed. clangd needs an existing compile database per configuration. Diagnostics are pulled only from rust-analyzer. clangd does not report which files include a header.
+- No C or C++ framework module.
+- Carried (2026-12-16 amendment): Python generators, decorators, ORM queries and async inspectors, Rust iterator pipelines and trait resolution, C++ template instantiation. Carried for all languages: framework completion sources, run-configuration types, configuration-key relations, `framework.*`/`role.*` classification keys (P4-035).

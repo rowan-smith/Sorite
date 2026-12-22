@@ -782,6 +782,34 @@ impl LanguageProvider for Clangd {
     fn roles(&self) -> &[ProviderRole] {
         &[ProviderRole::Semantic]
     }
+    /// clangd follows a selected configuration by reading that
+    /// configuration's compile database: a CMake preset's `binaryDir`, or
+    /// the build folder of a built-in configuration (`build`,
+    /// `build-release`, `build-asan`). Applied only when the database
+    /// exists (configure first); otherwise clangd keeps its default and
+    /// results say the selection is not applied.
+    fn apply_selection(
+        &self,
+        project: &ProjectDescriptor,
+        selected: &[(String, String)],
+        server: &mut ide_language_api::ServerConfig,
+    ) -> Vec<String> {
+        let Some((_, config)) = selected.iter().find(|(k, _)| k == "project.configuration") else {
+            return Vec::new();
+        };
+        let dir = crate::model::preset_binary_dir(&project.root, config)
+            .or_else(|| build_dir(config).map(|d| project.root.join(d)));
+        let Some(dir) = dir.filter(|d| d.join("compile_commands.json").is_file()) else {
+            return Vec::new();
+        };
+        server
+            .args
+            .retain(|a| !a.starts_with("--compile-commands-dir"));
+        server
+            .args
+            .push(format!("--compile-commands-dir={}", dir.display()));
+        vec!["project.configuration".to_owned()]
+    }
     fn semantic(&self) -> Result<ide_language_api::prelude::SemanticConfig, ProviderError> {
         use ide_language_api::{Capability, CapabilitySet};
         Ok(ide_language_api::prelude::SemanticConfig {

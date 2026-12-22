@@ -741,3 +741,120 @@ fn cmake_configure_evaluates_the_project_model_only_when_trusted() {
     assert!(!f.root.join("build").exists());
     assert!(!f.root.join("CMakeCache.txt").exists());
 }
+
+/// P4-022: the selected configuration points clangd at its own compile
+/// database, so branches its defines skip are faded (clangd's inactive
+/// regions); header and source switching and the include list come from
+/// the same server. The databases are written by hand: one without and
+/// one with `-DFAST`.
+#[test]
+#[ignore = "requires clangd"]
+fn clangd_follows_the_selected_configuration() {
+    let f = Fixture::new("speed");
+    f.write(
+        "CMakeLists.txt",
+        "cmake_minimum_required(VERSION 3.21)\nproject(speed LANGUAGES CXX)\nadd_executable(speed main.cpp)\n",
+    );
+    f.write("main.h", "#pragma once\nint pick();\n");
+    f.write(
+        "main.cpp",
+        "#include \"main.h\"\n#ifdef FAST\nint pick() { return 1; }\n#else\nint pick() { return 0; }\n#endif\n",
+    );
+    // `arguments`, not a `command` string: Windows paths would need shell
+    // quoting rules that differ between platforms.
+    let database = |dir: &str, flags: &[&str]| {
+        let main = f.root.join("main.cpp").display().to_string();
+        let mut arguments = vec!["c++".to_owned()];
+        arguments.extend(flags.iter().map(|s| s.to_string()));
+        arguments.push(format!("-I{}", f.root.display()));
+        arguments.extend(["-c".to_owned(), main.clone()]);
+        let entry = serde_json::json!([{
+            "directory": f.root.join(dir).display().to_string(),
+            "file": main,
+            "arguments": arguments,
+        }]);
+        f.write(&format!("{dir}/compile_commands.json"), &entry.to_string());
+    };
+    database("build", &[]);
+    database("build-release", &["-DFAST"]);
+    let mut ide = ide(&f, true);
+    let main = ide.open_file(&f.root.join("main.cpp")).unwrap();
+    running(&mut ide, main);
+    // Which line is faded: line 2 (FAST) under Debug, line 4 under Release.
+    let inactive_line = |ide: &Ide| {
+        let doc = ide.document(main).unwrap();
+        let lines: Vec<usize> = doc
+            .inactive
+            .iter()
+            .map(|r| doc.text.char_to_position(r.start).line)
+            .collect();
+        lines
+    };
+    poll_for(&mut ide, "Debug's inactive region", |ide| {
+        inactive_line(ide).contains(&2)
+    });
+    assert!(!inactive_line(&ide).contains(&4));
+    assert!(
+        ide.decorations(main, 0..7)
+            .iter()
+            .any(|d| d.kind == ide_core::decorations::DecorationKind::Inactive)
+    );
+
+    // Includes and the header, from clangd.
+    use ide_core::commands::ids;
+    assert!(ide.server_extension_available(main, ids::SWITCH_SOURCE_HEADER));
+    assert!(ide.server_extension_available(main, ids::SHOW_INCLUDES));
+    poll_for(&mut ide, "the include list", |ide| {
+        if ide.locations().is_none() {
+            let _ = ide.show_includes(main);
+            for _ in 0..20 {
+                ide.poll(Instant::now());
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        ide.locations().is_some()
+    });
+    let includes: Vec<PathBuf> = ide
+        .locations()
+        .unwrap()
+        .items
+        .iter()
+        .map(|i| i.path.clone())
+        .collect();
+    assert_eq!(includes, [f.root.join("main.h")]);
+    ide.close_locations();
+    let mut header = None;
+    poll_for(&mut ide, "the header", |ide| {
+        let _ = ide.switch_source_header(main);
+        for _ in 0..40 {
+            for event in ide.poll(Instant::now()) {
+                if let IdeEvent::Navigate(doc) = event {
+                    header = Some(doc);
+                }
+            }
+            if header.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        header.is_some()
+    });
+    assert_eq!(
+        ide.document(header.unwrap()).unwrap().path,
+        f.root.join("main.h")
+    );
+
+    // Release: clangd restarts on build-release's database.
+    let project = ide.projects_of(&f.root.join("main.cpp")).remove(0);
+    ide.set_project_setting(&project, "project.configuration", Some("Release"))
+        .unwrap();
+    assert!(ide.semantic_context(&project).applied);
+    poll_for(&mut ide, "Release's inactive region", |ide| {
+        let lines = inactive_line(ide);
+        lines.contains(&4) && !lines.contains(&2)
+    });
+    // ASan has no database: not honoured, said so.
+    ide.set_project_setting(&project, "project.configuration", Some("ASan"))
+        .unwrap();
+    assert!(!ide.semantic_context(&project).applied);
+}

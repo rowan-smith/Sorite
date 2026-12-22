@@ -249,7 +249,7 @@ Usages and implementations are answered across projects by one navigation servic
 
 - `searching`: answers still expected;
 - `partial`: projects not searched, servers that restarted or failed, or a search stopped early;
-- `context`: projects whose explicitly selected configuration or variant (`project.configuration`, `project.variant`) the answering server does not apply. `Ide::semantic_context` reports this per project. No language server receives these selections yet, so any selection makes the project not applied. Operations that change code on the strength of such answers refuse (P4-013).
+- `context`: projects whose explicitly selected configuration or variant (`project.configuration`, `project.variant`) the answering server does not apply. `Ide::semantic_context` reports this per project: a project is applied when its semantic provider honours every selected key (see [Build selection](#build-selection)). Operations that change code on the strength of answers from a project that is not applied refuse (P4-013).
 
 Each result has a class (`Exact` from a language server, or `Approximate` or `Textual`), the project it belongs to (the build target inside a solution with several, such as a .NET solution's projects), and read or write access where the provider reports it. A newer query, an edit of the document or a permission change cancels the outstanding requests. The list it was filling then says that not every project answered. An answer for an older revision is dropped. A file with unsaved changes is not sent to the other projects' servers, which read files from disk; the list says so. A server per project multiplies memory, which is why only servers that are already running are asked; idle unloading (P4-010) applies to them as usual.
 
@@ -327,6 +327,23 @@ sequenceDiagram
 .NET modules (`extensions/languages/dotnet/src/frameworks/`): ASP.NET Core (controllers, conventional routes, minimal APIs with groups and API versions, DI registrations, options bindings, launch profiles; finding `aspnetcore/duplicate-route`), Entity Framework Core (contexts, entities, migrations, context registrations) and Razor components and pages (`@page` routes). Each states the versions it was checked with (8 to 11).
 
 Java modules (`extensions/languages/java/src/frameworks/`, P4-021): Spring Boot 3 and 4 (request mappings, beans, injection points, configuration properties and placeholders; finding `spring/duplicate-mapping`) and Jakarta Persistence 3 (entities, relationships, Spring Data repositories). JavaScript and TypeScript modules (`extensions/languages/javascript/src/frameworks/`, P4-021): Node.js packages (scripts and entry points), Express 5, React 19, Angular 22 and Vue 3, each checked against a real fixture. Angular and Vue template intelligence is not provided (their language services need client-side TypeScript forwarding and an HTML language). The user guide is [Frameworks](../guides/frameworks.md).
+
+Python modules (`extensions/languages/python/src/frameworks/`, P4-022): Django 6, Flask 3, FastAPI 0.168 and SQLAlchemy 2, read from tree-sitter syntax; detection reads `pyproject.toml`, `requirements.txt`, `setup.cfg`, `Pipfile` and `setup.py` as text. Rust module (`extensions/languages/rust/src/frameworks/`): Axum 0.8. A package folder is a unit of its own only when it holds a build file a module reads, so a Python import package belongs to the distribution around it.
+
+## Build selection
+
+A project's explicit selections (`project.configuration`, `project.variant`, chosen with **Select Build Configuration…**) reach its language server through `LanguageProvider::apply_selection(project, selected, &mut ServerConfig) -> Vec<String>` (provider contract 3.21, P4-022, [ADR 0110](../adr/0110-build-selection-reaches-language-servers.md)). The provider changes the launch and returns the keys it honoured; the core uses the same answer for `semantic_context`, so a selection is never reported as applied without the launch changing. A changed selection restarts only that project's service (`selection_changed`).
+
+| Provider | Honours | How |
+| --- | --- | --- |
+| clangd (C/C++) | `project.configuration` | `--compile-commands-dir` set to the preset's `binaryDir` (inherits and `${sourceDir}`-style macros expanded; other macros not guessed) or the built-in `build`, `build-release`, `build-asan`, only when `compile_commands.json` exists there |
+| rust-analyzer | `project.variant` | `cargo.features` set to the selected feature (in initialization options and `workspace/configuration`) |
+
+Everything else is not honoured and labelled so. Inactive code reaches the editor two ways: diagnostics tagged `Unnecessary` (`DocumentDiagnostic.unnecessary`) and clangd's `textDocument/inactiveRegions` notification (the client capability is offered at `initialize`; `ManagerEvent::InactiveRegions`, kept as `OpenDocument.inactive`, version-checked and moved through edits). Both draw as `DecorationKind::Inactive` on decoration layer 5.
+
+**Pull diagnostics.** rust-analyzer reports its own diagnostics (type errors, inactive code) only on `textDocument/diagnostic`. For servers in `PULL_DIAGNOSTICS_SERVERS` (rust-analyzer) the client offers pull diagnostics, pulls after each open and change and on `workspace/diagnostic/refresh`, keeps at most one pull in flight per document (a change meanwhile asks again on the answer; a pull unanswered after 30 s is given up) and merges the pulled report with the server's pushed diagnostics (`cargo check`) into one event, so neither replaces the other. Other servers keep pushing; offering pull to them is a separate change.
+
+**Server extensions.** `rust-analyzer/expandMacro`, clangd's `textDocument/switchSourceHeader` and `textDocument/documentLink` are semantic operations (`ExpandMacro`, `SwitchSourceHeader`, `DocumentLinks`). The first two are not advertised, so the client marks them under `experimental` by the `serverInfo` name at `initialize`; menus list them only where `Ide::server_extension_available` says the server answers.
 
 ## Syntax analysis
 

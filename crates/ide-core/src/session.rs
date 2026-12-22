@@ -1540,6 +1540,7 @@ impl Ide {
             syntax: None,
             structured: None,
             diagnostics: Vec::new(),
+            inactive: Vec::new(),
             diagnostics_freshness: DiagnosticsFreshness::None,
             lsp_base: 0,
             service: None,
@@ -1912,6 +1913,7 @@ impl Ide {
         }
         doc.lsp_base = i64::try_from(doc.revision().0).unwrap_or(i64::MAX);
         doc.diagnostics.clear();
+        doc.inactive.clear();
         doc.diagnostics_freshness = DiagnosticsFreshness::None;
         self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
         self.attach_service(id);
@@ -2594,7 +2596,7 @@ impl Ide {
             lines.clone(),
             &mut out,
         );
-        diagnostic_decorations(&doc.text, &doc.diagnostics, lines, &mut out);
+        diagnostic_decorations(&doc.text, &doc.diagnostics, &doc.inactive, lines, &mut out);
         out.sort_by_key(|d| d.layer);
         out
     }
@@ -3116,6 +3118,7 @@ impl Ide {
                             .filter(|d| d.service.as_ref() == Some(&key))
                         {
                             doc.diagnostics.clear();
+                            doc.inactive.clear();
                             doc.diagnostics_freshness = DiagnosticsFreshness::None;
                         }
                         self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
@@ -3137,6 +3140,16 @@ impl Ide {
                     // stale versions for open documents are not kept.
                     if applied || !open {
                         self.store_diagnostics(&key, &uri, version, &diagnostics);
+                        events.push(IdeEvent::Changed);
+                    }
+                }
+                ManagerEvent::InactiveRegions {
+                    key,
+                    uri,
+                    version,
+                    regions,
+                } => {
+                    if self.apply_inactive_regions(&key, &uri, version, &regions) {
                         events.push(IdeEvent::Changed);
                     }
                 }
@@ -3564,6 +3577,46 @@ impl Ide {
     }
 
     /// Convert and apply diagnostics. Returns `true` if anything changed.
+    /// Store a document's inactive regions (clangd), if they are for its
+    /// current text: a late answer for an older version is dropped, and
+    /// the next one replaces them.
+    fn apply_inactive_regions(
+        &mut self,
+        key: &ServiceKey,
+        uri: &ide_languages::lsp::lsp_types::Uri,
+        version: Option<i32>,
+        regions: &[ide_languages::lsp::lsp_types::Range],
+    ) -> bool {
+        let Some(doc) = self
+            .documents
+            .values_mut()
+            .find(|d| d.uri.as_ref() == Some(uri) && d.service.as_ref() == Some(key))
+        else {
+            return false;
+        };
+        if version.is_some_and(|v| Some(v) != doc.checked_lsp_version()) {
+            return false;
+        }
+        let text = &doc.text;
+        let ranges: Vec<std::ops::Range<usize>> = regions
+            .iter()
+            .filter_map(|r| {
+                let start = text.checked_utf16_to_char(to_utf16(r.start))?;
+                let end = text.checked_utf16_to_char(to_utf16(r.end))?;
+                (start <= end).then_some(start..end)
+            })
+            .collect();
+        if ranges == doc.inactive {
+            return false;
+        }
+        doc.inactive = ranges;
+        let id = doc.id;
+        self.mark(crate::invalidations::Invalidation::Diagnostics {
+            doc: Some(crate::invalidations::document(id)),
+        });
+        true
+    }
+
     fn apply_diagnostics(
         &mut self,
         key: &ServiceKey,
@@ -3633,6 +3686,9 @@ impl Ide {
                             None => d.source,
                         },
                         code,
+                        unnecessary: d.tags.as_ref().is_some_and(|t| {
+                            t.contains(&ide_languages::lsp::lsp_types::DiagnosticTag::UNNECESSARY)
+                        }),
                     }),
                     _ => {
                         invalid += 1;

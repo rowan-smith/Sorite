@@ -44,6 +44,22 @@
 //!   object as the first argument, `{token, host?}`, answers `{host, port,
 //!   authToken}` instead).
 //!
+//! - `UNUSED` in a document publishes a hint tagged unnecessary there;
+//! - each line containing `INACTIVE` is sent as an inactive region
+//!   (`textDocument/inactiveRegions`, clangd's extension) after the
+//!   diagnostics;
+//! - `--server-name <name>` reports that name in `serverInfo`; as
+//!   `rust-analyzer` it answers `rust-analyzer/expandMacro` (the word at
+//!   the position, expanded as `expanded(<word>)`, or null on a blank),
+//!   as `clangd` `textDocument/switchSourceHeader` (`x.cpp` and `x.h`
+//!   swap);
+//! - `--document-links` advertises document links: each `#include "f"`
+//!   links to `f` beside the document.
+//!
+//! - `--pull-diagnostics` advertises pull diagnostics: the `UNUSED`
+//!   hints are then answered to `textDocument/diagnostic` instead of
+//!   pushed (as rust-analyzer reports its own), the rest still pushed.
+//!
 //! It is not a general-purpose server and is never shipped to users.
 
 #[path = "fake_lsp/semantic.rs"]
@@ -59,6 +75,7 @@ use lsp_server::{Message, Notification, Response};
 use serde_json::{Value, json};
 
 static UNVERSIONED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+static PULL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -105,6 +122,10 @@ fn main() {
         .and_then(|v| v.parse::<u64>().ok())
         .map(std::time::Duration::from_millis);
     let semantic_enabled = args.iter().any(|a| a == "--semantic");
+    let document_links = args.iter().any(|a| a == "--document-links");
+    let pull = args.iter().any(|a| a == "--pull-diagnostics");
+    let _ = PULL.set(pull);
+    let server_name = value_of("--server-name").unwrap_or_else(|| "ide-fake-lsp".to_owned());
     // `--indexing`: like a server still indexing, answer inlay hints, code
     // lenses and semantic tokens with nothing until each has been asked
     // once, then ask the client to refresh all three and answer normally.
@@ -165,9 +186,18 @@ fn main() {
                         if let Some(encoding) = &position_encoding {
                             capabilities["positionEncoding"] = json!(encoding);
                         }
+                        if document_links {
+                            capabilities["documentLinkProvider"] = json!({});
+                        }
+                        if pull {
+                            capabilities["diagnosticProvider"] = json!({
+                                "interFileDependencies": false,
+                                "workspaceDiagnostics": false,
+                            });
+                        }
                         json!({
                             "capabilities": capabilities,
-                            "serverInfo": { "name": "ide-fake-lsp", "version": "1.2.0" }
+                            "serverInfo": { "name": server_name, "version": "1.2.0" }
                         })
                     }
                     "workspace/executeCommand" => {
@@ -221,6 +251,31 @@ fn main() {
                                 continue;
                             }
                         }
+                    }
+                    "rust-analyzer/expandMacro" if server_name == "rust-analyzer" => {
+                        expand_macro(&documents, &request.params)
+                    }
+                    "textDocument/switchSourceHeader" if server_name == "clangd" => {
+                        let uri = request.params["uri"].as_str().unwrap_or_default();
+                        match (uri.strip_suffix(".cpp"), uri.strip_suffix(".h")) {
+                            (Some(stem), _) => json!(format!("{stem}.h")),
+                            (_, Some(stem)) => json!(format!("{stem}.cpp")),
+                            _ => Value::Null,
+                        }
+                    }
+                    "textDocument/diagnostic" if pull => {
+                        let uri = request.params["textDocument"]["uri"]
+                            .as_str()
+                            .unwrap_or_default();
+                        match documents.get(uri) {
+                            Some(Open { doc, .. }) => {
+                                json!({ "kind": "full", "items": unused_hints(doc) })
+                            }
+                            None => json!({ "kind": "full", "items": [] }),
+                        }
+                    }
+                    "textDocument/documentLink" if document_links => {
+                        document_link_answer(&documents, &request.params)
                     }
                     "shutdown" if ignore_shutdown => continue,
                     "shutdown" => Value::Null,
@@ -538,6 +593,9 @@ fn publish(stdout: &mut io::Stdout, documents: &HashMap<String, Open>, uri: &str
             "message": format!("{source} {code}"),
         }));
     }
+    if !PULL.get().copied().unwrap_or(false) {
+        diagnostics.extend(unused_hints(doc));
+    }
     if text.contains("LOG_NOW") {
         // Output channel tests: one log line and one stderr line.
         let _ = Message::Notification(Notification::new(
@@ -584,6 +642,86 @@ fn publish(stdout: &mut io::Stdout, documents: &HashMap<String, Open>, uri: &str
         params,
     ))
     .write(stdout);
+    // clangd's inactive regions: whole lines holding `INACTIVE`.
+    let regions: Vec<Value> = text
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| l.contains("INACTIVE"))
+        .map(|(i, l)| {
+            json!({
+                "start": { "line": i, "character": 0 },
+                "end": { "line": i, "character": l.encode_utf16().count() },
+            })
+        })
+        .collect();
+    if !regions.is_empty() {
+        let _ = Message::Notification(Notification::new(
+            "textDocument/inactiveRegions".into(),
+            json!({ "textDocument": { "uri": uri, "version": version }, "regions": regions }),
+        ))
+        .write(stdout);
+    }
+}
+
+/// A hint tagged unnecessary at each `UNUSED`.
+fn unused_hints(doc: &Document) -> Vec<Value> {
+    let text = doc.text();
+    text.match_indices("UNUSED")
+        .map(|(byte, _)| {
+            let start = doc.char_to_utf16(doc.byte_to_char(byte));
+            let end = doc.char_to_utf16(doc.byte_to_char(byte) + 6);
+            json!({
+                "range": {
+                    "start": { "line": start.line, "character": start.character },
+                    "end": { "line": end.line, "character": end.character },
+                },
+                "severity": 4,
+                "source": "fake-lsp",
+                "message": "unused",
+                "tags": [1],
+            })
+        })
+        .collect()
+}
+
+/// rust-analyzer's macro expansion, faked: the word at the position.
+fn expand_macro(documents: &HashMap<String, Open>, params: &Value) -> Value {
+    let uri = params["textDocument"]["uri"].as_str().unwrap_or_default();
+    let Some(Open { doc, .. }) = documents.get(uri) else {
+        return Value::Null;
+    };
+    let offset = doc.utf16_to_char(position(&params["position"]));
+    let word = doc.slice_to_string(doc.word_range_at(offset));
+    if word.trim().is_empty() {
+        return Value::Null;
+    }
+    json!({ "name": word, "expansion": format!("expanded({word})") })
+}
+
+/// Each `#include "file"` links to `file` beside the document.
+fn document_link_answer(documents: &HashMap<String, Open>, params: &Value) -> Value {
+    let uri = params["textDocument"]["uri"].as_str().unwrap_or_default();
+    let Some(Open { doc, .. }) = documents.get(uri) else {
+        return Value::Null;
+    };
+    let folder = uri.rfind('/').map(|i| &uri[..i]).unwrap_or_default();
+    let links: Vec<Value> = doc
+        .text()
+        .lines()
+        .enumerate()
+        .filter_map(|(i, line)| {
+            let rest = line.trim_start().strip_prefix("#include \"")?;
+            let name = &rest[..rest.find('"')?];
+            Some(json!({
+                "range": {
+                    "start": { "line": i, "character": 0 },
+                    "end": { "line": i, "character": line.encode_utf16().count() },
+                },
+                "target": format!("{folder}/{name}"),
+            }))
+        })
+        .collect();
+    json!(links)
 }
 
 fn definition(documents: &HashMap<String, Open>, params: &Value) -> Value {

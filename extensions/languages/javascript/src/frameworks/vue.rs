@@ -111,6 +111,7 @@ fn single_file_component(input: &FileInput<'_>) -> FrameworkFact {
         }),
         basis: Basis::Convention,
         module: ID,
+        group: None,
     }
 }
 

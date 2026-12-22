@@ -91,6 +91,14 @@ pub(crate) fn cmake_facts(
             facts.exclusions.push(root.join("out"));
         }
     }
+    // Without presets, Sorite's own CMake tasks configure one build folder
+    // per built-in configuration (`build`, `build-release`, `build-asan`).
+    if facts.configurations.is_empty() {
+        facts.configurations = crate::providers::CONFIGURATIONS
+            .iter()
+            .map(|(name, _)| (*name).to_owned())
+            .collect();
+    }
     for t in &listfiles.targets {
         let test = listfiles.tests.iter().any(|n| n == &t.name) || !t.frameworks.is_empty();
         let dir = if t.dir.is_empty() {
@@ -196,7 +204,14 @@ pub(crate) fn next_step(
                     .map_err(|e| format!("{}: {e}", query.display()))?;
             }
             let mut args = Vec::new();
-            if let Some(preset) = project.model.configurations.first() {
+            // A preset only when the first configuration is one (without
+            // presets the configurations are Sorite's build folders).
+            let presets = crate::model::read_presets(&project.root).ok().flatten();
+            if let Some(preset) = project.model.configurations.first().filter(|name| {
+                presets
+                    .as_ref()
+                    .is_some_and(|p| p.configure.iter().any(|(n, _, _)| n == *name))
+            }) {
                 args.extend(["--preset".to_owned(), preset.clone()]);
             }
             args.extend([

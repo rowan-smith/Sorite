@@ -637,6 +637,7 @@ pub(crate) fn caret_bound(op: SemanticOp) -> bool {
             | SemanticOp::SignatureHelp
             | SemanticOp::CodeActions
             | SemanticOp::PrepareRename
+            | SemanticOp::ExpandMacro
     )
 }
 
@@ -2318,6 +2319,50 @@ impl Ide {
         Ok(())
     }
 
+    /// Whether the document's running server answers the request behind a
+    /// server-specific command (macro expansion, header and source
+    /// switching, includes), so menus list it only where it works.
+    pub fn server_extension_available(&self, id: DocumentId, command: &str) -> bool {
+        let op = match command {
+            crate::commands::ids::EXPAND_MACRO => SemanticOp::ExpandMacro,
+            crate::commands::ids::SWITCH_SOURCE_HEADER => SemanticOp::SwitchSourceHeader,
+            crate::commands::ids::SHOW_INCLUDES => SemanticOp::DocumentLinks,
+            _ => return true,
+        };
+        self.documents
+            .get(&id)
+            .and_then(|d| d.service.as_ref())
+            .is_some_and(|key| self.services.supports(key, op))
+    }
+
+    /// The expansion of the macro call at the caret, from a server that
+    /// expands macros (rust-analyzer), shown like hover (P4-022).
+    pub fn expand_macro(&mut self, id: DocumentId) -> Result<(), String> {
+        let doc = self.documents.get(&id).ok_or("no document")?;
+        let p = doc.text.char_to_utf16(doc.selection.head);
+        self.send_semantic(
+            id,
+            SemanticRequest::ExpandMacro {
+                position: lsp_types::Position::new(p.line, p.character),
+            },
+            Purpose::Plain,
+        )
+    }
+
+    /// Go from a source file to its header or back, as the language
+    /// server pairs them through the compile database (clangd). One
+    /// answer opens the file; none says so (P4-022).
+    pub fn switch_source_header(&mut self, id: DocumentId) -> Result<(), String> {
+        self.send_semantic(id, SemanticRequest::SwitchSourceHeader, Purpose::Plain)
+    }
+
+    /// The files the document includes, resolved by the language server
+    /// for the active configuration (clangd's `#include` links), as a
+    /// location list (P4-022).
+    pub fn show_includes(&mut self, id: DocumentId) -> Result<(), String> {
+        self.send_semantic(id, SemanticRequest::DocumentLinks, Purpose::Plain)
+    }
+
     /// A call or type hierarchy list for the symbol at the caret: the
     /// server's item there, then its callers, callees, supertypes or
     /// subtypes as a location list.
@@ -3490,6 +3535,24 @@ impl Ide {
                     });
                 }
             }
+            // A macro's expansion, shown like hover at the caret (read
+            // only; nothing is written to the file).
+            SemanticResponse::Expansion(expansion) => match expansion {
+                Some((name, text)) => {
+                    self.semantic.hover = Some(HoverInfo {
+                        doc: id,
+                        offset: pending.ticket.caret.unwrap_or(0),
+                        // rust-analyzer names it with its `!`.
+                        text: format!(
+                            "Expansion of `{}!`\n\n```rust\n{text}\n```",
+                            name.trim_end_matches('!')
+                        ),
+                    });
+                }
+                None => events.push(IdeEvent::Notice(Notice::Info(
+                    "No macro call at the caret to expand".into(),
+                ))),
+            },
             SemanticResponse::SignatureHelp(help) => {
                 self.semantic.signature = help.and_then(|help| {
                     let count = help.signatures.len();
@@ -3542,6 +3605,10 @@ impl Ide {
                 let (none, what) = match op {
                     SemanticOp::Definition => ("No definition found", "definitions"),
                     SemanticOp::Implementation => ("No implementations found", "implementations"),
+                    SemanticOp::SwitchSourceHeader => {
+                        ("No matching header or source file found", "files")
+                    }
+                    SemanticOp::DocumentLinks => ("No includes found", "includes"),
                     SemanticOp::IncomingCalls => ("No callers found", "callers"),
                     SemanticOp::OutgoingCalls => ("No calls found", "callees"),
                     SemanticOp::Supertypes => ("No supertypes found", "supertypes"),
@@ -3555,7 +3622,12 @@ impl Ide {
                 }
                 match (op, items.len()) {
                     (_, 0) => events.push(IdeEvent::Notice(Notice::Info(none.into()))),
-                    (SemanticOp::Definition | SemanticOp::Implementation, 1) => {
+                    (
+                        SemanticOp::Definition
+                        | SemanticOp::Implementation
+                        | SemanticOp::SwitchSourceHeader,
+                        1,
+                    ) => {
                         let item = items.into_iter().next().expect("one");
                         self.go_to_path(&item.path, item.position, events);
                     }

@@ -34,7 +34,13 @@ pub struct ServerProvider {
     relations: Vec<std::sync::Arc<dyn crate::relations::RelationProvider>>,
     inspections: &'static [crate::inspections::InspectionFamily],
     unused_code: Option<&'static crate::inspections::UnusedCode>,
+    selection: Option<SelectionFn>,
 }
+
+/// How a server provider applies a project's selections
+/// ([`LanguageProvider::apply_selection`]).
+pub type SelectionFn =
+    fn(&crate::provider::ProjectDescriptor, &[(String, String)], &mut ServerConfig) -> Vec<String>;
 
 impl ServerProvider {
     pub fn new(id: &str, server: ServerConfig) -> Self {
@@ -46,7 +52,15 @@ impl ServerProvider {
             relations: Vec::new(),
             inspections: &[],
             unused_code: None,
+            selection: None,
         }
+    }
+
+    /// How the server honours a project's selections
+    /// ([`LanguageProvider::apply_selection`]).
+    pub fn with_selection(mut self, apply: SelectionFn) -> Self {
+        self.selection = Some(apply);
+        self
     }
 
     /// Server lens commands the editor may run itself
@@ -114,6 +128,16 @@ impl LanguageProvider for ServerProvider {
     }
     fn client_lens_commands(&self) -> &[&'static str] {
         self.lens_commands
+    }
+    fn apply_selection(
+        &self,
+        project: &crate::provider::ProjectDescriptor,
+        selected: &[(String, String)],
+        server: &mut ServerConfig,
+    ) -> Vec<String> {
+        self.selection
+            .map(|apply| apply(project, selected, server))
+            .unwrap_or_default()
     }
     fn semantic(&self) -> Result<SemanticConfig, ProviderError> {
         Ok(SemanticConfig {

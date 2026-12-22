@@ -56,3 +56,13 @@ Java and JavaScript modules needed four additions, all within provider contract 
 
 The host now detects per package and records each module's units (package folders); a module reads only its units' files, so modules of one ecosystem do not read each other's packages. Every package of a workspace that detects a module adds a unit, and the first stated version is shown.
 
+
+## Addendum (P4-022, 2026-12-22)
+
+Python and Rust modules, and measurement on real repositories (Flask, the FastAPI full-stack template, Axum), led to three changes, still within provider contract 3.21:
+
+- `FrameworkFact::group`: which application or router a fact belongs to, when the module can tell (the file, the functions around the declaration and the receiver). `inspect` compares only facts of the same group. Tests and examples build many applications in one package; grouping project-wide reported 129 handlers answering `GET /` in Flask's own repository. Modules that leave it `None` keep the previous behaviour (one application per unit). A clash between objects that are joined elsewhere (a blueprint mounted without a prefix) is then not found; that is preferred to findings nobody can act on.
+- **A module applies to its own provider's projects.** A request for a project uses only the modules of the provider that discovered it, so a folder that is both a Python and a JavaScript project lists Node.js once, in the JavaScript project.
+- **Same-file preference for `Symbol` links.** Among candidates of the fact's own unit, a declaration in the fact's own file wins (each Axum example declares its own `handler`). Several declarations in that file stay ambiguous.
+
+A package folder is a unit only if it is the project root or holds a build file some module reads, so Python import packages belong to their distribution rather than forming units of their own.

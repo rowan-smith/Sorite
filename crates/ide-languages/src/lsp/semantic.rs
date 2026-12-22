@@ -111,7 +111,26 @@ pub enum SemanticOp {
     /// protocol extension (rust-analyzer's) offered by servers that set
     /// `experimental.ssr` (P4-019).
     StructuralReplace,
+    /// `rust-analyzer/expandMacro`: the expansion of the macro call at a
+    /// position, a protocol extension of rust-analyzer (P4-022).
+    ExpandMacro,
+    /// `textDocument/switchSourceHeader`: the header of a source file or
+    /// the source of a header, as the compile database pairs them, a
+    /// protocol extension of clangd (P4-022).
+    SwitchSourceHeader,
+    /// `textDocument/documentLink`: the files a document links to (a C or
+    /// C++ file's resolved `#include`s).
+    DocumentLinks,
 }
+
+/// Marked under `experimental` for servers that answer
+/// [`SemanticOp::ExpandMacro`] (they do not advertise it).
+pub const EXPAND_MACRO_KEY: &str = "sorite.expandMacro";
+/// Marked under `experimental` for servers that answer
+/// [`SemanticOp::SwitchSourceHeader`].
+pub const SWITCH_SOURCE_HEADER_KEY: &str = "sorite.switchSourceHeader";
+/// Largest macro expansion kept, in bytes.
+pub const MAX_EXPANSION: usize = 256 * 1024;
 
 /// The experimental capability that offers [`SemanticOp::StructuralReplace`].
 pub const SSR_KEY: &str = "ssr";
@@ -153,6 +172,9 @@ impl SemanticOp {
             SemanticOp::CodeLensResolve => "codeLens/resolve",
             SemanticOp::WillRenameFiles => "workspace/willRenameFiles",
             SemanticOp::StructuralReplace => "experimental/ssr",
+            SemanticOp::ExpandMacro => "rust-analyzer/expandMacro",
+            SemanticOp::SwitchSourceHeader => "textDocument/switchSourceHeader",
+            SemanticOp::DocumentLinks => "textDocument/documentLink",
         }
     }
 
@@ -187,6 +209,9 @@ impl SemanticOp {
             SemanticOp::CodeLens | SemanticOp::CodeLensResolve => "code lenses",
             SemanticOp::WillRenameFiles => "reference updates for moved files",
             SemanticOp::StructuralReplace => "structural search and replace",
+            SemanticOp::ExpandMacro => "macro expansion",
+            SemanticOp::SwitchSourceHeader => "header and source switching",
+            SemanticOp::DocumentLinks => "includes",
         }
     }
 
@@ -267,6 +292,15 @@ impl SemanticOp {
                 .experimental
                 .as_ref()
                 .is_some_and(|e| e.get(SSR_KEY) == Some(&Value::Bool(true))),
+            SemanticOp::ExpandMacro => caps
+                .experimental
+                .as_ref()
+                .is_some_and(|e| e.get(EXPAND_MACRO_KEY) == Some(&Value::Bool(true))),
+            SemanticOp::SwitchSourceHeader => caps
+                .experimental
+                .as_ref()
+                .is_some_and(|e| e.get(SWITCH_SOURCE_HEADER_KEY) == Some(&Value::Bool(true))),
+            SemanticOp::DocumentLinks => caps.document_link_provider.is_some(),
             SemanticOp::WillRenameFiles => caps
                 .workspace
                 .as_ref()
@@ -458,6 +492,11 @@ pub enum SemanticRequest {
         query: String,
         position: Position,
     },
+    ExpandMacro {
+        position: Position,
+    },
+    SwitchSourceHeader,
+    DocumentLinks,
 }
 
 impl SemanticRequest {
@@ -493,6 +532,9 @@ impl SemanticRequest {
             SemanticRequest::CodeLensResolve(_) => SemanticOp::CodeLensResolve,
             SemanticRequest::WillRenameFiles { .. } => SemanticOp::WillRenameFiles,
             SemanticRequest::StructuralReplace { .. } => SemanticOp::StructuralReplace,
+            SemanticRequest::ExpandMacro { .. } => SemanticOp::ExpandMacro,
+            SemanticRequest::SwitchSourceHeader => SemanticOp::SwitchSourceHeader,
+            SemanticRequest::DocumentLinks => SemanticOp::DocumentLinks,
         }
     }
 
@@ -593,6 +635,9 @@ impl SemanticRequest {
                 work_done_progress_params: Default::default(),
             }),
             SemanticRequest::PrepareRename { position } => serde_json::to_value(at(position)),
+            SemanticRequest::ExpandMacro { position } => serde_json::to_value(at(position)),
+            SemanticRequest::SwitchSourceHeader => serde_json::to_value(document()),
+            SemanticRequest::DocumentLinks => Ok(serde_json::json!({ "textDocument": document() })),
             SemanticRequest::StructuralReplace { query, position } => Ok(serde_json::json!({
                 "query": query,
                 "parseOnly": false,
@@ -784,6 +829,9 @@ pub enum SemanticResponse {
     },
     Lenses(Vec<lsp_types::CodeLens>),
     Lens(Box<lsp_types::CodeLens>),
+    /// A macro's expansion: its name and the expanded text (clipped to
+    /// [`MAX_EXPANSION`]); `None` when nothing expands at the position.
+    Expansion(Option<(String, String)>),
     /// The item(s) at a position, for a hierarchy's second request.
     CallItems(Vec<lsp_types::CallHierarchyItem>),
     /// Type hierarchy items: the item(s) at a position, or an item's
@@ -1065,6 +1113,47 @@ pub fn decode(op: SemanticOp, value: Value) -> Result<SemanticResponse, String> 
             SemanticResponse::Lenses(lenses)
         }
         SemanticOp::CodeLensResolve => SemanticResponse::Lens(parse(op, value)?),
+        SemanticOp::ExpandMacro => {
+            let expansion = match value {
+                Value::Null => None,
+                value => {
+                    let name = value["name"].as_str().unwrap_or("macro").to_owned();
+                    let mut text = value["expansion"]
+                        .as_str()
+                        .ok_or_else(|| "malformed `rust-analyzer/expandMacro` answer".to_owned())?
+                        .to_owned();
+                    if text.len() > MAX_EXPANSION {
+                        let mut end = MAX_EXPANSION;
+                        while !text.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        text.truncate(end);
+                        text.push_str("\n… (expansion cut at 256 KiB)");
+                    }
+                    Some((name, text))
+                }
+            };
+            SemanticResponse::Expansion(expansion)
+        }
+        SemanticOp::SwitchSourceHeader => {
+            let target: Option<Uri> = parse(op, value)?;
+            SemanticResponse::Locations(
+                target
+                    .map(|uri| Location::new(uri, Range::default()))
+                    .into_iter()
+                    .collect(),
+            )
+        }
+        SemanticOp::DocumentLinks => {
+            let links: Vec<lsp_types::DocumentLink> =
+                parse::<Option<Vec<_>>>(op, value)?.unwrap_or_default();
+            let mut locations: Vec<Location> = links
+                .into_iter()
+                .filter_map(|l| l.target.map(|uri| Location::new(uri, Range::default())))
+                .collect();
+            locations.truncate(MAX_LOCATIONS);
+            SemanticResponse::Locations(locations)
+        }
         SemanticOp::Implementation => {
             let mut locations = locations(parse(op, value)?);
             locations.truncate(MAX_LOCATIONS);

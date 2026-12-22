@@ -1056,3 +1056,98 @@ fn rust_analyzer_structural_search_and_replace_by_meaning() {
     assert_eq!(edits.len(), 3, "{edits:?}");
     assert!(edits.contains(&"calc::add(2, 1)".to_owned()), "{edits:?}");
 }
+
+/// P4-022: rust-analyzer follows the selected feature variant: code behind
+/// a feature that is off is faded (its "inactive code" hint is tagged
+/// unnecessary) until that feature is selected, which restarts the server
+/// with it. Macro expansion comes from the same server.
+#[test]
+#[ignore = "requires cargo and rust-analyzer on PATH"]
+fn rust_analyzer_follows_the_selected_feature_variant() {
+    let f = fixture();
+    f.write(
+        "calc/Cargo.toml",
+        "[package]\nname = \"calc\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[features]\nloud = []\n",
+    );
+    f.write(
+        "calc/src/lib.rs",
+        "pub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n\n#[cfg(feature = \"loud\")]\npub fn shout(a: i32) -> i32 {\n    a * 10\n}\n\npub fn show() -> String {\n    format!(\"{}\", add(1, 2))\n}\n\n#[cfg(not(feature = \"loud\"))]\npub fn quiet() {}\n",
+    );
+    let mut ide = ide(&f, true);
+    discover(&mut ide);
+    let lib = ide.open_file(&f.root.join("calc/src/lib.rs")).unwrap();
+    // Line 5 holds `shout` (inactive while `loud` is off), line 14
+    // `quiet` (inactive while it is on).
+    let inactive_on = |ide: &Ide, line: usize| {
+        let doc = ide.document(lib).unwrap();
+        let span = doc.text.line_to_char(line)..doc.text.line_to_char(line + 1);
+        doc.diagnostics
+            .iter()
+            .any(|d| d.unnecessary && d.range.start < span.end && d.range.end > span.start)
+    };
+    let shout_inactive = |ide: &Ide| inactive_on(ide, 5);
+    poll_for(&mut ide, "inactive code", |ide| shout_inactive(ide));
+    assert!(!inactive_on(&ide, 14));
+    let faded = ide
+        .decorations(lib, 0..12)
+        .into_iter()
+        .any(|d| d.kind == ide_core::decorations::DecorationKind::Inactive);
+    assert!(faded, "the inactive function is faded");
+
+    // Macro expansion: `format!` on line 10.
+    let at = caret(&mut ide, lib, 10, 6);
+    assert!(at > 0);
+    assert!(ide.server_extension_available(lib, ide_core::commands::ids::EXPAND_MACRO));
+    // Asked again every few seconds while rust-analyzer still indexes
+    // (each request replaces the one before).
+    let mut asked = Instant::now() - Duration::from_secs(10);
+    let mut notices = Vec::new();
+    poll_for(&mut ide, "macro expansion", |ide| {
+        if asked.elapsed() > Duration::from_secs(5) {
+            ide.expand_macro(lib).unwrap();
+            asked = Instant::now();
+        }
+        notices.extend(ide.poll(Instant::now()));
+        ide.hover()
+            .is_some_and(|h| h.text.contains("Expansion of `format!`"))
+    });
+    let hover = ide.hover().unwrap().text.clone();
+    assert!(
+        hover.contains("```rust") && hover.contains("format_args!"),
+        "{hover}"
+    );
+    assert!(!hover.contains("format!!"), "{hover}");
+    ide.clear_hover();
+
+    // Variants come from `cargo metadata` (evaluation, with consent).
+    discover(&mut ide);
+    let id = ide.projects_of(&f.root.join("calc/src/lib.rs")).remove(0);
+    let id = id.as_str();
+    ide.evaluate_project(id).unwrap();
+    wait(
+        &mut ide,
+        "the evaluation",
+        Duration::from_secs(120),
+        |ide| {
+            matches!(
+                ide.project_evaluation(id),
+                ide_core::project_model::EvaluationStatus::Ready { .. }
+            )
+        },
+    );
+    let before = ide.service_statuses()[0].pid;
+    ide.set_project_setting(id, "project.variant", Some("calc: feature loud"))
+        .unwrap();
+    assert!(ide.semantic_context(id).applied, "rust-analyzer honours it");
+    poll_for(&mut ide, "the restart with `loud`", |ide| {
+        let restarted = ide
+            .service_statuses()
+            .iter()
+            .any(|s| s.pid.is_some() && s.pid != before);
+        restarted && inactive_on(ide, 14)
+    });
+    assert!(
+        !shout_inactive(&ide),
+        "`loud` is selected, so `shout` is compiled"
+    );
+}
