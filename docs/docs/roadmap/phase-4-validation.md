@@ -1977,3 +1977,17 @@ All on the development VM (Linux x86_64). The WebView session host was checked w
 - Only clangd and rust-analyzer honour selections; Python interpreters, .NET configurations and target frameworks, Java profiles and JavaScript conditions stay labelled as not followed. clangd needs an existing compile database per configuration. Diagnostics are pulled only from rust-analyzer. clangd does not report which files include a header.
 - No C or C++ framework module.
 - Carried (2026-12-16 amendment): Python generators, decorators, ORM queries and async inspectors, Rust iterator pipelines and trait resolution, C++ template instantiation. Carried for all languages: framework completion sources, run-configuration types, configuration-key relations, `framework.*`/`role.*` classification keys (P4-035).
+
+## P4-022 checkpoint: inspections, search and framework intelligence {#p4-022-checkpoint}
+
+Owner review of P4-016 to P4-022 ([queue](./phase-4.md)). Decisions asked: accept the checkpoint, accept [ADR 0109](../adr/0109-framework-module-contract.md) (framework module contract, with the P4-021 and P4-022 addenda) and [ADR 0110](../adr/0110-build-selection-reaches-language-servers.md) (build selection reaches language servers), and approve P4-023 onwards. [ADR 0108](../adr/0108-dotnet-intelligence-architecture.md) (.NET intelligence) has its own pending stage-1 decision and is not part of this checkpoint.
+
+| Question | Answer and evidence |
+|---|---|
+| Packages | P4-016 inspections ([ledger](#p4-016), c0f90b7), P4-017 unused code ([ledger](#p4-017), 9a3d6dd), P4-018 search ([ledger](#p4-018), 5b8b206), P4-019 structural search ([ledger](#p4-019), b002247), P4-020 framework contract and .NET ([ledger](#p4-020), c7d9d26), P4-021 Java and JavaScript frameworks ([ledger](#p4-021), 2307992), P4-022 Python, Rust and C/C++ ([ledger](#p4-022), 53ac237). |
+| Compatibility matrices refreshed | Every language's *Inspections*, *Unused code*, *Structural search* and *Framework intelligence* cells were written by the package that delivered them; P4-022 also updated Rust *Semantic* and *Targets and runtimes* and the C++ cells. 120 cells: 45 verified, 29 implemented, 46 partial; no cell claims more than its evidence (audit below). `tools/docs/language_matrix.py --check` passes. |
+| Capability claims audited against evidence | Every test named as evidence exists (367 references: 303 tests, 64 documents). Two partial cells named no evidence; they now name the tests of what does work (Python *Targets and runtimes*, .NET *Language versions*). Verified cells whose only tests are ignored real-tool tests are run by the extended CI real-tool jobs, except three refactoring cells (Rust, .NET, JavaScript `refactoring_real`), which are verified on the development VM and say so in their platforms, as accepted at the P4-015 checkpoint. All framework cells are partial: facts are by convention and compiler-backed .NET facts wait for ADR 0108. |
+| Honest labelling | Findings carry certainty (confirmed or heuristic; unused code always heuristic); structural matches say syntax or meaning; framework facts say *by convention*; selections not honoured are labelled and dependent refactorings refused (ADR 0110). |
+| Extended CI | CI_ROW |
+| Dev builds | DEV_ROW |
+| Carried items from P4-015 | macOS WebView dev builds: DEV_MAC_ROW. Windows C++ discovery timeout: WIN_CPP_ROW. JDT LS rename with file operations: JDT_ROW. |

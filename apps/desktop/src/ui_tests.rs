@@ -418,7 +418,10 @@ fn structural_mode_searches_reviews_and_saves_a_query() {
     frames(&mut h, 2);
     // The declaration `fn old()` is not a call: one match, in main.rs.
     h.get_by_label_contains("1 match (by syntax)");
-    h.get_by_role_and_label(Role::ListItem, "src/main.rs:2  old()  ->  renewed()");
+    h.get_by_role_and_label(
+        Role::ListItem,
+        &format!("{}:2  old()  ->  renewed()", native("src/main.rs")),
+    );
     // No server here: the server path cannot be chosen.
     assert!(!h.state().search.structural.server_offered);
     h.get_by_label("Replace All…").click();

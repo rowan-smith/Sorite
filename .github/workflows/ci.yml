@@ -374,7 +374,8 @@ jobs:
       matrix:
         include:
           # Tools: ra rust-analyzer, llvmcov cargo-llvm-cov, audit cargo-audit,
-          # dotnet, python, node, cpp, perf, debug (lldb-dap, netcoredbg), java.
+          # unused (cargo-machete, deptry, knip), dotnet, python, node, cpp,
+          # perf, debug (lldb-dap, netcoredbg), java.
           - slice: fuzz
             tools: ' '
           - slice: core
@@ -392,7 +393,7 @@ jobs:
             # (required there, independent review RC-2).
             tools: ' ra llvmcov dotnet python node cpp java debug '
           - slice: dependencies-packages
-            tools: ' ra audit dotnet python node cpp java '
+            tools: ' ra audit unused dotnet python node cpp java '
           - slice: profiling
             tools: ' dotnet python node cpp perf java '
           - slice: debug-acceptance
@@ -454,6 +455,14 @@ jobs:
       - name: Install pnpm, Yarn 1 and typescript-language-server
         if: ${{ contains(matrix.tools, ' node ') }}
         run: npm install --global pnpm@10.34.10 yarn@1.22.22 typescript-language-server@5.3.0 typescript@5.9.3
+      - name: Install unused-dependency tools (P4-017)
+        # cargo-machete 0.9.1 (0.10 needs a newer Rust), deptry, knip: the
+        # versions packages_real was verified with.
+        if: ${{ contains(matrix.tools, ' unused ') }}
+        run: |
+          cargo install cargo-machete --version 0.9.1 --locked
+          python -m pip install deptry==0.25.1
+          npm install --global knip@6.57.0
       - name: Install C and C++ tools (CMake, Ninja, Meson, GoogleTest, clangd)
         if: ${{ contains(matrix.tools, ' cpp ') }}
         run: sudo apt-get install --yes cmake ninja-build meson libgtest-dev catch2 clangd-18 clang-18 llvm-18

@@ -116,8 +116,14 @@ fn running(ide: &Ide, id: DocumentId) -> bool {
 }
 
 /// Open `name` and wait until its server is running.
+/// `root` and a `/`-separated relative path, with native separators (the
+/// core compares paths component-wise only after canonicalising them).
+fn native(root: &Path, rel: &str) -> PathBuf {
+    rel.split('/').fold(root.to_path_buf(), |p, c| p.join(c))
+}
+
 fn open(f: &mut Fixture, name: &str) -> DocumentId {
-    let id = f.ide.open_file(&f.root.join(name)).unwrap();
+    let id = f.ide.open_file(&native(&f.root, name)).unwrap();
     poll_until(&mut f.ide, "the server", |ide, _| running(ide, id));
     id
 }
@@ -240,7 +246,7 @@ fn header_and_source_switch_and_includes_come_from_clangd() {
     names.sort();
     assert_eq!(names, ["main.h", "util.h"], "{list:?}");
     f.ide.switch_source_header(main).unwrap();
-    let header = f.root.join("src/main.h");
+    let header = native(&f.root, "src/main.h");
     poll_until(&mut f.ide, "the header", |ide, events| {
         events.iter().any(|e| {
             matches!(e, IdeEvent::Navigate(id)
@@ -277,14 +283,14 @@ fn a_selected_configuration_restarts_only_its_own_projects_server() {
     let b_main = open(&mut f, "b/main.cpp");
     let (a_root, b_root) = (f.root.join("a"), f.root.join("b"));
     let project = |ide: &Ide, path: &Path| ide.projects_of(path).remove(0);
-    let a_id = project(&f.ide, &f.root.join("a/main.cpp"));
-    let b_id = project(&f.ide, &f.root.join("b/main.cpp"));
+    let a_id = project(&f.ide, &native(&f.root, "a/main.cpp"));
+    let b_id = project(&f.ide, &native(&f.root, "b/main.cpp"));
     let (a_pid, b_pid) = (pid(&f.ide, &a_root).unwrap(), pid(&f.ide, &b_root).unwrap());
     assert!(f.ide.semantic_context(&a_id).applied);
     // The picker lists the server default and the declared configurations.
     let (listed, choices) = f
         .ide
-        .build_context_choices(&f.root.join("a/main.cpp"))
+        .build_context_choices(&native(&f.root, "a/main.cpp"))
         .unwrap();
     assert_eq!(listed, a_id);
     let values: Vec<Option<&str>> = choices.iter().map(|(_, v, _)| v.as_deref()).collect();

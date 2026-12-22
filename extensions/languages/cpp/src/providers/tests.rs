@@ -326,7 +326,10 @@ fn the_selected_configuration_points_clangd_at_its_compile_database() {
         clangd.apply_selection(&project, &pick("dev"), &mut server),
         ["project.configuration"]
     );
-    let flag = format!("--compile-commands-dir={}", root.join("out/dev").display());
+    let flag = format!(
+        "--compile-commands-dir={}",
+        root.join("out").join("dev").display()
+    );
     assert_eq!(
         server
             .args

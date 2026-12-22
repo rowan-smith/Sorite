@@ -533,7 +533,9 @@ pub(crate) fn preset_binary_dir(root: &Path, name: &str) -> Option<std::path::Pa
     if expanded.contains("${") || expanded.contains("$env{") {
         return None;
     }
-    let path = std::path::PathBuf::from(expanded);
+    // Rebuilt from its components: `${sourceDir}/out` gives native
+    // separators on Windows too.
+    let path: std::path::PathBuf = std::path::PathBuf::from(expanded).components().collect();
     Some(if path.is_absolute() {
         path
     } else {
