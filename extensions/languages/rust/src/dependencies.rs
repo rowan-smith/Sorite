@@ -97,6 +97,10 @@ impl LanguageProvider for CargoDependencies {
         request: &PackageRequest,
         output: &PackageOutput<'_>,
     ) -> Result<PackageAnswer, ProviderError> {
+        if *request == PackageRequest::Unused {
+            return crate::unused_deps::read(output.text, output.success)
+                .map(PackageAnswer::Unused);
+        }
         crate::packages::read(request, output)
     }
 }

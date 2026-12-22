@@ -118,6 +118,12 @@ pub(crate) fn plan(
                 "there is no command for it; search Maven Central (central.sonatype.com) or the project's repository",
             );
         }
+        PackageRequest::Unused if maven => return Ok(crate::unused_deps::plan(root, maven_hooks)),
+        PackageRequest::Unused => {
+            return refuse(
+                "Gradle has no built-in analysis; the dependency-analysis plugin would have to be added to the build",
+            );
+        }
         PackageRequest::Audit if maven => {
             return maven_audit(root, files, folder, maven_hooks).map_err(ProviderError::Invalid);
         }
@@ -900,6 +906,9 @@ pub(crate) fn read(
     match request {
         PackageRequest::Outdated => Ok(PackageAnswer::Outdated(maven_updates(output.text))),
         PackageRequest::Audit => odc_report(output.text).map(PackageAnswer::Audit),
+        PackageRequest::Unused => {
+            crate::unused_deps::read(output.text, output.success).map(PackageAnswer::Unused)
+        }
         _ => Ok(PackageAnswer::Done),
     }
 }

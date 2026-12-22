@@ -121,6 +121,8 @@ pub struct AnalysisFinding {
     pub source: Option<String>,
     pub code: Option<String>,
     pub certainty: Option<Certainty>,
+    /// Why an unused-code finding is not confirmed (P4-017).
+    pub caveat: Option<&'static str>,
 }
 
 /// A page of findings: most severe first, then by file and line.
@@ -431,6 +433,7 @@ impl Ide {
                     code: f.code.clone(),
                     certainty: family_of(&families, f.source.as_deref(), f.code.as_deref())
                         .map(|fam| fam.certainty),
+                    caveat: None,
                 });
             }
         }
@@ -446,6 +449,15 @@ impl Ide {
             .into_iter()
             .skip(offset)
             .take(limit.min(MAX_PAGE))
+            .map(|mut f| {
+                // Only the page's own unused-code findings are checked.
+                if let Some(path) = &f.path {
+                    let trust =
+                        self.unused_trust(path, None, f.source.as_deref(), f.code.as_deref());
+                    (f.certainty, f.caveat) = crate::semantics::trusted(f.certainty, trust);
+                }
+                f
+            })
             .collect();
         AnalysisPage { findings, total }
     }

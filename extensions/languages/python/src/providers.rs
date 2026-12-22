@@ -690,6 +690,9 @@ impl LanguageProvider for PyrightSemantic {
     fn inspections(&self) -> &[ide_language_api::inspections::InspectionFamily] {
         crate::inspections::FAMILIES
     }
+    fn unused_code(&self) -> Option<&'static ide_language_api::inspections::UnusedCode> {
+        Some(&crate::inspections::UNUSED)
+    }
     fn id(&self) -> &ProviderId {
         &self.id
     }

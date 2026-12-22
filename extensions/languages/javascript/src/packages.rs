@@ -171,6 +171,7 @@ pub(crate) fn plan(
         )))
     };
     Ok(match request {
+        PackageRequest::Unused => return refuse("unused dependencies are found by knip"),
         PackageRequest::Search { query } => {
             let query = query.trim();
             if query.is_empty() || query.starts_with('-') || query.len() > 214 {

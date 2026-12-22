@@ -198,6 +198,7 @@ pub(crate) fn plan(
     }
     let program = if tool == Tool::Uv { "uv" } else { "poetry" };
     Ok(match request {
+        PackageRequest::Unused => return refuse("unused dependencies are found by deptry"),
         PackageRequest::Search { .. } | PackageRequest::Versions { .. } => unreachable!(),
         PackageRequest::Outdated => {
             let args: &[&str] = match tool {
@@ -428,6 +429,7 @@ fn requirements_plan(
         )))
     };
     match request {
+        PackageRequest::Unused => refuse("unused dependencies are found by deptry"),
         PackageRequest::Add {
             name,
             version,

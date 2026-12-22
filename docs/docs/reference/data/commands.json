@@ -1545,6 +1545,16 @@
   },
   {
     "category": "Workspace",
+    "id": "packages.findUnused",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Find Unused Dependencies",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
     "id": "packages.outdated",
     "shortcut": {},
     "source": "built-in",
@@ -2729,6 +2739,16 @@
     "shortcut": {},
     "source": "built-in",
     "title": "Stop Workspace Analysis",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "workspace.findUnusedDeclarations",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Find Unused Declarations",
     "when": [
       "workspace"
     ]

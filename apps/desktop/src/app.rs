@@ -2219,6 +2219,16 @@ impl SoriteApp {
                 let ctx = ui.ctx().clone();
                 self.run_command(id, &ctx);
             }
+            ProblemsAction::CancelUnusedScan => self.ide.cancel_unused_declaration_scan(),
+            ProblemsAction::PlanRemoval(project, finding) => {
+                match self.ide.plan_dependency_removal(&project, &finding) {
+                    Ok(plan) => self.notify(Notice::Info(format!(
+                        "{} planned: review and run it in Dependencies",
+                        plan.label
+                    ))),
+                    Err(err) => self.notify(Notice::Error(err)),
+                }
+            }
             ProblemsAction::ExportProfile => {
                 let Some(file) = rfd::FileDialog::new()
                     .set_file_name("inspections.toml")

@@ -1158,6 +1158,30 @@ impl Ide {
         }
     }
 
+    /// A listing of every searched file (the ignore rules of Find in Files)
+    /// to run on a worker, without touching Find in Files' own state
+    /// (P4-017). Run it with [`SearchJob::run`]; it answers
+    /// [`SearchOutput::Files`].
+    pub(crate) fn file_listing_job(
+        &self,
+        limits: SearchLimits,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<SearchJob, String> {
+        let query = SearchScope::default();
+        let scope = ScopeFilter::compile(&query)?;
+        Ok(self.search_job(
+            None,
+            &query,
+            scope,
+            HashMap::new(),
+            None,
+            limits,
+            cancel,
+            None,
+            None,
+        ))
+    }
+
     /// A whole-word, case-sensitive search for `name` to run on a worker
     /// (textual reference candidates, P4-006): the same matcher, ignore
     /// rules, unsaved buffers and text index as Find in Files, without

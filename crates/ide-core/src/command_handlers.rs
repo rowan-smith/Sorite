@@ -192,6 +192,11 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
         ide.start_workspace_analysis(crate::workspace_analysis::AnalysisScope::Changed)
             .map(drop)
     }),
+    (
+        ids::FIND_UNUSED_DECLARATIONS,
+        "workspace_analysis",
+        |ide, _| ide.start_unused_declaration_scan(),
+    ),
     (ids::CANCEL_ANALYSIS, "workspace_analysis", |ide, _| {
         ide.cancel_workspace_analysis();
         Ok(())
@@ -254,6 +259,9 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
     }),
     (ids::PACKAGES_AUDIT, "dependencies", |ide, _| {
         plan_for_each_project(ide, PackageRequest::Audit)
+    }),
+    (ids::PACKAGES_UNUSED, "dependencies", |ide, _| {
+        plan_for_each_project(ide, PackageRequest::Unused)
     }),
     (ids::PACKAGES_RESTORE, "dependencies", |ide, _| {
         plan_for_each_project(ide, PackageRequest::Restore)

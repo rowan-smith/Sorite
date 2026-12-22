@@ -125,6 +125,20 @@ pub struct WorkspaceInspections {
     /// Rules for files under a project folder (`/`-separated, relative to
     /// the folder).
     pub projects: BTreeMap<String, BTreeMap<String, Level>>,
+    /// What the unused-declaration scan treats as used (P4-017).
+    pub unused: UnusedSettings,
+}
+
+/// `[unused]` in `.sorite/inspections.toml` (P4-017).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct UnusedSettings {
+    /// Names called from outside the program (entry points, framework
+    /// callbacks): never reported.
+    pub entry_points: Vec<String>,
+    /// Globs (relative to the folder) of the public API: declarations in
+    /// these files are never reported.
+    pub public_api: Vec<String>,
 }
 
 impl WorkspaceInspections {

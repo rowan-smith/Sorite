@@ -2,7 +2,9 @@
 //! finding comes from, how certain it is and where its rules are
 //! documented. Findings themselves come from the tools.
 
-use ide_language_api::inspections::{Certainty, InspectionFamily, SourceKind, SuppressForm};
+use ide_language_api::inspections::{
+    Certainty, DynamicUse, InspectionFamily, SourceKind, SuppressForm, UnusedCode, UnusedRule,
+};
 
 pub const FAMILIES: &[InspectionFamily] = &[
     InspectionFamily {
@@ -70,3 +72,53 @@ pub const FAMILIES: &[InspectionFamily] = &[
         suppress_skip_extensions: &[],
     },
 ];
+
+/// Unused-code rules of the C# compiler and the IDE analysers, and what
+/// makes them unsafe to trust (P4-017).
+pub const UNUSED: UnusedCode = UnusedCode {
+    rules: &[UnusedRule {
+        sources: &[],
+        codes: &[
+            "CS0168", "CS0169", "CS0219", "CS0414", "CS8019", "IDE0005", "IDE0051", "IDE0052",
+            "IDE0059", "IDE0060", "CS0162",
+        ],
+    }],
+    dynamic: &[
+        DynamicUse {
+            marker: "#if",
+            reason: "conditional compilation: it may be used under other symbols or target frameworks",
+        },
+        DynamicUse {
+            marker: "typeof(",
+            reason: "the file uses reflection, which can reach members the compiler sees as unused",
+        },
+        DynamicUse {
+            marker: "BindingFlags",
+            reason: "the file uses reflection, which can reach members the compiler sees as unused",
+        },
+        DynamicUse {
+            marker: "Activator.CreateInstance",
+            reason: "the file creates types by reflection",
+        },
+        DynamicUse {
+            marker: "[DllImport",
+            reason: "native interop can use members by name",
+        },
+        DynamicUse {
+            marker: "[LibraryImport",
+            reason: "native interop can use members by name",
+        },
+        DynamicUse {
+            marker: "[JsonProperty",
+            reason: "serializers read and write members by reflection",
+        },
+        DynamicUse {
+            marker: "[DataMember",
+            reason: "serializers read and write members by reflection",
+        },
+        DynamicUse {
+            marker: "[UnsafeAccessor",
+            reason: "unsafe accessors reach private members by name",
+        },
+    ],
+};

@@ -490,6 +490,10 @@ pub struct Problem {
     /// How sure the tool is, from its language module's description;
     /// `None` when no module describes the tool (P4-016).
     pub certainty: Option<ide_languages::inspections::Certainty>,
+    /// Why an unused-code finding is not confirmed: the file uses
+    /// reflection, conditional compilation or another construct the tool
+    /// cannot see through (P4-017).
+    pub caveat: Option<&'static str>,
 }
 
 impl Problem {
@@ -611,6 +615,8 @@ pub(crate) struct SemanticState {
     pub(crate) folder_profiles: crate::session::inspection_registry::FolderProfiles,
     /// Explicit workspace-wide analysis runs (P4-016).
     pub(crate) analysis_runs: crate::session::workspace_analysis::AnalysisState,
+    /// Unused-code trust and the unreferenced-declaration scan (P4-017).
+    pub(crate) unused: crate::session::unused_code::UnusedState,
 }
 
 /// Results that depend on where the caret is.
@@ -3172,16 +3178,29 @@ impl Ide {
             if doc.diagnostics.is_empty() {
                 continue;
             }
+            let mut text: Option<String> = None;
             let problems = doc
                 .diagnostics
                 .iter()
-                .map(|d| Problem {
-                    severity: d.severity,
-                    message: d.message.clone(),
-                    source: d.source.clone(),
-                    code: d.code.clone(),
-                    position: doc.text.char_to_utf16(d.range.start),
-                    certainty: certainty(d.source.as_deref(), d.code.as_deref()),
+                .map(|d| {
+                    let (certainty, caveat) = trusted(
+                        certainty(d.source.as_deref(), d.code.as_deref()),
+                        self.unused_trust(
+                            &doc.path,
+                            Some(text.get_or_insert_with(|| doc.text.text())),
+                            d.source.as_deref(),
+                            d.code.as_deref(),
+                        ),
+                    );
+                    Problem {
+                        severity: d.severity,
+                        message: d.message.clone(),
+                        source: d.source.clone(),
+                        code: d.code.clone(),
+                        position: doc.text.char_to_utf16(d.range.start),
+                        certainty,
+                        caveat,
+                    }
                 })
                 .collect();
             files.push(ProblemFile {
@@ -3211,16 +3230,22 @@ impl Ide {
                             Some(w) => path.strip_prefix(w.root()).unwrap_or(path),
                             None => path.as_path(),
                         };
+                        let severity = inspections.severity(
+                            Severity::from_lsp(d.severity),
+                            d.source.as_deref(),
+                            code.as_deref(),
+                            relative,
+                        )?;
+                        let (certainty, caveat) = trusted(
+                            certainty(d.source.as_deref(), code.as_deref()),
+                            self.unused_trust(path, None, d.source.as_deref(), code.as_deref()),
+                        );
                         Some(Problem {
-                            severity: inspections.severity(
-                                Severity::from_lsp(d.severity),
-                                d.source.as_deref(),
-                                code.as_deref(),
-                                relative,
-                            )?,
+                            severity,
                             message: d.message.clone(),
                             source: d.source.clone(),
-                            certainty: certainty(d.source.as_deref(), code.as_deref()),
+                            certainty,
+                            caveat,
                             code,
                             position: to_utf16(d.range.start),
                         })
@@ -3893,6 +3918,24 @@ fn snippet_session(
         fields.push(vec![exit]);
     }
     fields
+}
+
+/// A finding's certainty after its unused-code trust (P4-017): an
+/// unused-code finding in a file with dynamic constructs is heuristic.
+pub(crate) fn trusted(
+    certainty: Option<ide_languages::inspections::Certainty>,
+    trust: Option<crate::session::unused_code::UnusedTrust>,
+) -> (
+    Option<ide_languages::inspections::Certainty>,
+    Option<&'static str>,
+) {
+    match trust {
+        Some(crate::session::unused_code::UnusedTrust::Dynamic(why)) => (
+            Some(ide_languages::inspections::Certainty::Heuristic),
+            Some(why),
+        ),
+        _ => (certainty, None),
+    }
 }
 
 #[cfg(test)]

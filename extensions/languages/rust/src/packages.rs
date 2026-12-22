@@ -66,6 +66,7 @@ pub(crate) fn plan(
 ) -> Result<PackagePlan, ProviderError> {
     let requires = "Cargo and crates.io (or the project's registries)";
     Ok(match request {
+        PackageRequest::Unused => crate::unused_deps::plan(),
         PackageRequest::Search { query } => {
             let query = query.trim();
             if query.is_empty() || query.starts_with('-') {

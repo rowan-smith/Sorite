@@ -1933,6 +1933,20 @@
    "package": "P4-016",
    "note": ""
   },
+  "workspace.findUnusedDeclarations": {
+   "native": "working",
+   "native_entry": "palette, Problems panel Inspections tab",
+   "place": "Problems dock: Inspections tab (U14)",
+   "package": "P4-017",
+   "note": "Heuristic results: names with no other occurrence in the workspace"
+  },
+  "packages.findUnused": {
+   "native": "working",
+   "native_entry": "palette, Problems panel Inspections tab",
+   "place": "Problems dock: Inspections tab (U14); plans reviewed in Dependencies",
+   "package": "P4-017",
+   "note": "cargo-machete, deptry, knip, Maven dependency:analyze; not offered for .NET, C/C++ or Gradle"
+  },
   "language.goToTestOrSource": {
    "native": "working",
    "native_entry": "palette, application menu, editor context menu, key",

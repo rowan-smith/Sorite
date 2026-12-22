@@ -55,6 +55,7 @@ DIMENSIONS = (
     ("cross-language", "Cross-language relations"),
     ("refactoring-inspections", "Refactoring and inspections"),
     ("inspections", "Inspections and workspace analysis"),
+    ("unused-code", "Dead code and unused dependencies"),
     ("debugging-testing", "Debugging and testing"),
     ("profiling-coverage", "Profiling and coverage"),
     ("package-management", "Package management"),

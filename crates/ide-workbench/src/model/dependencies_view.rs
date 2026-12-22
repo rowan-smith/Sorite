@@ -384,6 +384,14 @@ fn answer_text(a: &PackageAnswer, r: &PackageRun) -> String {
                 report.unchecked.len()
             )
         }
+        PackageAnswer::Unused(report) if report.findings.is_empty() => {
+            format!("no unused dependency found ({}; heuristic)", report.tool)
+        }
+        PackageAnswer::Unused(report) => format!(
+            "{} dependency findings ({}; heuristic)",
+            report.findings.len(),
+            report.tool
+        ),
         PackageAnswer::Done => "done".into(),
     }
 }
@@ -437,6 +445,19 @@ pub fn answer_lines(a: &PackageAnswer) -> Vec<String> {
                     .iter()
                     .map(|u| format!("{}: not checked, {}", u.package, u.reason)),
             )
+            .collect(),
+        PackageAnswer::Unused(r) => r
+            .findings
+            .iter()
+            .map(|f| {
+                format!(
+                    "Heuristic · {}: {} ({})",
+                    f.name,
+                    f.issue.label(),
+                    f.message
+                )
+            })
+            .chain(r.limits.iter().map(|l| format!("Limit: {l}")))
             .collect(),
         PackageAnswer::Done => Vec::new(),
     }

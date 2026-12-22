@@ -1262,6 +1262,35 @@ impl Ide {
         &mut self.dependencies.ops
     }
 
+    /// Each project's newest unused-dependency report, without polling
+    /// (P4-017).
+    pub fn unused_dependency_reports(&self) -> Vec<crate::package_ops::UnusedDependencies> {
+        self.dependencies.ops.unused_reports()
+    }
+
+    /// Plan removing a reported dependency: the provider's removal, kept
+    /// for review in the package plans like any other (P4-017).
+    pub fn plan_dependency_removal(
+        &mut self,
+        project: &str,
+        finding: &ide_languages::packages::DependencyFinding,
+    ) -> Result<crate::package_ops::PackagePlanView, String> {
+        if finding.issue != ide_languages::packages::DependencyIssue::Unused {
+            return Err(format!(
+                "{} is an {}: only an unused dependency is removed",
+                finding.name,
+                finding.issue.label()
+            ));
+        }
+        self.plan_package_operation(
+            project,
+            ide_languages::packages::PackageRequest::Remove {
+                name: finding.name.clone(),
+                member: finding.member.clone(),
+            },
+        )
+    }
+
     /// The latest finished audit of `project`, without polling.
     pub(crate) fn latest_audit(&self, project: &str) -> Option<crate::package_ops::PackageRun> {
         self.dependencies.ops.latest_audit(project)

@@ -63,7 +63,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// 3.18 added inspection families ([`LanguageProvider::inspections`],
 /// [`crate::inspections`]) with in-source suppression forms, and the tool
 /// and rule code of a task diagnostic ([`crate::task::TaskDiagnostic`]),
-/// P4-016.
+/// P4-016. 3.19 added unused-code rules and the constructs that lower
+/// their trust ([`LanguageProvider::unused_code`]) and the unused
+/// dependency query ([`crate::packages::PackageRequest::Unused`]), P4-017.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -72,7 +74,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 18);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 19);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
@@ -669,6 +671,13 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
     /// kind of tool, certainty, category and documentation (P4-016).
     fn inspections(&self) -> &[crate::inspections::InspectionFamily] {
         &[]
+    }
+
+    /// The rules of this language's tools that report unused code, and the
+    /// constructs that make those reports unsafe to trust (P4-017).
+    /// Contract 3.19.
+    fn unused_code(&self) -> Option<&'static crate::inspections::UnusedCode> {
+        None
     }
 
     /// The debug provider can launch one source file of a project as a

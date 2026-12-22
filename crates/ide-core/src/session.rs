@@ -95,6 +95,9 @@ pub mod inspection_registry;
 #[path = "workspace_analysis.rs"]
 pub mod workspace_analysis;
 
+#[path = "unused_code.rs"]
+pub mod unused_code;
+
 #[path = "tasks.rs"]
 pub mod tasks;
 
@@ -3029,6 +3032,7 @@ impl Ide {
         self.ai_tick(now);
         self.start_queued_tasks_if_any();
         self.workspace_analysis_tick();
+        self.unused_declaration_tick();
         self.debug_tick(now, &mut events);
         self.agent_cleanup_tick(now);
         self.flush_structured();

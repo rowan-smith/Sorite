@@ -29,6 +29,13 @@ pub enum ProblemsAction {
     Command(&'static str),
     ExportProfile,
     ImportProfile,
+    /// Stop the unreferenced-declaration scan (P4-017).
+    CancelUnusedScan,
+    /// Plan removing an unused dependency, for review in Dependencies.
+    PlanRemoval(
+        String,
+        Box<ide_core::languages::packages::DependencyFinding>,
+    ),
 }
 
 fn row_id(row: Row, view: &ProblemsView) -> egui::Id {
@@ -389,6 +396,37 @@ fn inspections(
             action = Some(ProblemsAction::Command(ids::CANCEL_ANALYSIS));
         }
         ui.separator();
+        let scanning = view
+            .unused
+            .as_ref()
+            .is_some_and(|s| s.state == ide_core::unused_code::ScanState::Running);
+        if scanning {
+            if ui.button("Stop Scan").clicked() {
+                action = Some(ProblemsAction::CancelUnusedScan);
+            }
+        } else if ui
+            .add_enabled(
+                !ide.roots().is_empty(),
+                egui::Button::new("Find Unused Declarations"),
+            )
+            .on_hover_text("Reads the files only; every result is heuristic")
+            .clicked()
+        {
+            action = Some(ProblemsAction::Command(ids::FIND_UNUSED_DECLARATIONS));
+        }
+        if ui
+            .add_enabled(
+                !ide.roots().is_empty(),
+                egui::Button::new("Find Unused Dependencies"),
+            )
+            .on_hover_text(
+                "Plans each project's analysis tool; review and run the plans in Dependencies",
+            )
+            .clicked()
+        {
+            action = Some(ProblemsAction::Command(ids::PACKAGES_UNUSED));
+        }
+        ui.separator();
         if ui.button("Export Profile…").clicked() {
             action = Some(ProblemsAction::ExportProfile);
         }
@@ -458,6 +496,62 @@ fn inspections(
                             model.page += 1;
                         }
                     });
+                }
+                ui.separator();
+            }
+            if let Some(scan) = &view.unused {
+                ui.strong("Unused declarations");
+                let summary = model::unused_scan_summary(scan);
+                ui.weak(&summary)
+                    .widget_info(|| WidgetInfo::labeled(Role::Status, true, &summary));
+                for d in scan.findings.iter().take(model::INSPECTIONS_SHOWN) {
+                    let (message, detail, open) = model::unused_declaration_row(d);
+                    let r = ui.horizontal(|ui| {
+                        ui.label(&message);
+                        ui.weak(&detail);
+                    });
+                    let row = r.response.interact(egui::Sense::click());
+                    row.widget_info(|| {
+                        WidgetInfo::labeled(Role::Button, true, format!("{message} {detail}"))
+                    });
+                    if row.clicked() {
+                        action = Some(ProblemsAction::Open(open));
+                    }
+                }
+                if scan.findings.len() > model::INSPECTIONS_SHOWN {
+                    ui.weak(format!(
+                        "{} more not shown",
+                        scan.findings.len() - model::INSPECTIONS_SHOWN
+                    ));
+                }
+                ui.separator();
+            }
+            for report in &view.dependencies {
+                ui.strong(format!("Dependencies of {}", report.project));
+                ui.weak(&report.report.tool);
+                if report.report.findings.is_empty() {
+                    ui.weak("No unused or undeclared dependency reported.");
+                }
+                for f in report.report.findings.iter().take(model::INSPECTIONS_SHOWN) {
+                    let (message, detail) = model::dependency_row(&report.project, f);
+                    ui.horizontal(|ui| {
+                        ui.label(&message);
+                        ui.weak(&detail);
+                        if f.issue == ide_core::languages::packages::DependencyIssue::Unused
+                            && ui
+                                .button("Plan Removal")
+                                .on_hover_text("Plans the package manager's removal; review and run it in Dependencies")
+                                .clicked()
+                        {
+                            action = Some(ProblemsAction::PlanRemoval(
+                                report.project.clone(),
+                                Box::new(f.clone()),
+                            ));
+                        }
+                    });
+                }
+                for limit in &report.report.limits {
+                    ui.weak(format!("Limit: {limit}"));
                 }
                 ui.separator();
             }

@@ -117,6 +117,9 @@ impl LanguageProvider for NodeDependencies {
         files: &[DependencySource<'_>],
         _folder: &Path,
     ) -> Result<PackagePlan, ProviderError> {
+        if *request == PackageRequest::Unused {
+            return Ok(crate::unused_deps::plan(&project.root));
+        }
         crate::packages::plan(crate::tasks::manager(project), request, files)
     }
     fn read_package_output(
@@ -125,6 +128,9 @@ impl LanguageProvider for NodeDependencies {
         request: &PackageRequest,
         output: &PackageOutput<'_>,
     ) -> Result<PackageAnswer, ProviderError> {
+        if *request == PackageRequest::Unused {
+            return crate::unused_deps::read(output.text).map(PackageAnswer::Unused);
+        }
         crate::packages::read(crate::tasks::manager(project), request, output)
     }
 }

@@ -2,7 +2,9 @@
 //! finding comes from, how certain it is and where its rules are
 //! documented. Findings themselves come from the tools.
 
-use ide_language_api::inspections::{Certainty, InspectionFamily, SourceKind, SuppressForm};
+use ide_language_api::inspections::{
+    Certainty, DynamicUse, InspectionFamily, SourceKind, SuppressForm, UnusedCode, UnusedRule,
+};
 
 pub const FAMILIES: &[InspectionFamily] = &[
     InspectionFamily {
@@ -42,3 +44,45 @@ pub const FAMILIES: &[InspectionFamily] = &[
         suppress_skip_extensions: &[],
     },
 ];
+
+/// Unused-code warnings of Clang, clangd and clang-tidy, and what makes
+/// them unsafe to trust (P4-017).
+pub const UNUSED: UnusedCode = UnusedCode {
+    rules: &[UnusedRule {
+        sources: &["clang", "clangd", "clang-tidy", "gcc"],
+        codes: &[
+            "-Wunused-variable",
+            "-Wunused-function",
+            "-Wunused-parameter",
+            "-Wunused-private-field",
+            "-Wunused-but-set-variable",
+            "-Wunused-const-variable",
+            "unused-includes",
+            "misc-unused-parameters",
+            "misc-unused-using-decls",
+            "misc-include-cleaner",
+        ],
+    }],
+    dynamic: &[
+        DynamicUse {
+            marker: "#if",
+            reason: "conditional compilation: it may be used under other macros, platforms or configurations",
+        },
+        DynamicUse {
+            marker: "dlsym",
+            reason: "the file looks symbols up at run time",
+        },
+        DynamicUse {
+            marker: "__attribute__((used))",
+            reason: "marked used for the linker or foreign code",
+        },
+        DynamicUse {
+            marker: "extern \"C\"",
+            reason: "code with C linkage can be used by foreign code",
+        },
+        DynamicUse {
+            marker: "dllexport",
+            reason: "exported from a library: it may be used by other programs",
+        },
+    ],
+};

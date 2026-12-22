@@ -141,6 +141,21 @@
       ],
       "package": "P4-016"
     },
+    "unused-code": {
+      "status": "implemented",
+      "summary": "rustc unused lints labelled heuristic under cfg or foreign exports; unreferenced-declaration scan; cargo-machete with removal through cargo remove.",
+      "detail": "cargo-machete 0.9.1 matches names in the sources (heuristic); cargo-udeps not adopted (nightly, builds). Removing a reported crate kept the fixture building.",
+      "evidence": [
+        "test:crates/ide-core/tests/unused_code.rs::unused_findings_in_conditional_or_reflective_files_are_never_confirmed",
+        "test:crates/ide-core/tests/unused_code.rs::the_scan_labels_test_only_use_and_keeps_reexported_and_gated_code",
+        "test:crates/ide-core/tests/packages_real.rs::cargo_machete_reports_unused_crates_and_removing_one_keeps_the_build",
+        "test:crates/ide-core/tests/semantics.rs::unused_code_findings_in_conditional_files_are_heuristic"
+      ],
+      "platforms": [
+        "Linux x86_64 (development VM)"
+      ],
+      "package": "P4-017"
+    },
     "debugging-testing": {
       "status": "verified",
       "summary": "One lldb-dap session: stop, inspect, step, end; cargo test results structured; predictions match the run.",

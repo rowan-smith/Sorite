@@ -114,6 +114,11 @@ pub(crate) fn plan(
     };
     let has_lock = files.iter().any(|f| f.role == FileRole::Lockfile);
     Ok(match request {
+        PackageRequest::Unused => {
+            return refuse(
+                "there is no established tool that reports unused NuGet packages without adding a package to the build (ReferenceTrimmer); remove unused usings with the IDE0005 fix instead",
+            );
+        }
         PackageRequest::Search { query } => {
             let query = query.trim();
             if query.is_empty() || query.starts_with('-') || query.len() > 128 {

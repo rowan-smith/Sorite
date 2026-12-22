@@ -1,6 +1,6 @@
 ---
 title: Inspections
-description: Inspection rules, profiles shared with the repository, suppressions written in the source, safe batch fixes and the explicit workspace-wide analysis.
+description: Inspection rules, profiles shared with the repository, suppressions written in the source, safe batch fixes, the explicit workspace-wide analysis, unused code and unused dependencies.
 ---
 
 # Inspections
@@ -12,6 +12,7 @@ Inspections are the findings of the tools your projects already use: compilers, 
 Open **Problems** (**Ctrl+Shift+M**) and choose the **Inspections** tab. It has:
 
 - **Analyze Workspace**, **Analyze Changed** and **Stop**: the explicit workspace-wide analysis.
+- **Find Unused Declarations** and **Find Unused Dependencies**: see [Unused code and dependencies](#unused-code-and-dependencies).
 - **Export Profile…** and **Import Profile…**: share inspection settings.
 - **Findings** of the last analysis, most severe first, 200 per page.
 - **Rules**: every rule seen in the current findings or named in your settings, with its kind of tool, whether its findings are confirmed or heuristic, the level that applies, how many findings it has, and a **Docs** link where the tool documents its rules.
@@ -86,6 +87,60 @@ Sorite refuses rather than guesses. It does not write a suppression where the li
 
 :::note
 Python has no analysis task yet: Pyright and Ruff report open files through the language server.
+:::
+
+## Unused code and dependencies
+
+Sorite reports unused code three ways, each labelled with what it can know. It never claims more than the tool behind it.
+
+### Compiler findings
+
+Unused imports, locals and private declarations come from the compilers and analysers (rustc `dead_code`, C# `CS0168` and `IDE0051`, Pyright `reportUnusedImport`, TypeScript `6133`, clang `-Wunused-function` and their relatives). A compiler sees one configuration only. When the file uses something it cannot see through, the finding is shown as **Heuristic** with the reason:
+
+| Language | Lowers trust |
+| --- | --- |
+| Rust | `#[cfg`, `cfg!(`, `#[no_mangle]`, `extern "C"` |
+| C# | `#if`, `typeof(`, `BindingFlags`, `Activator.CreateInstance`, `[DllImport`, serializer attributes |
+| Python | `getattr(`, `importlib`, `__all__`, `globals()`, platform or version checks |
+| JavaScript, TypeScript | `eval(`, `new Function(`, `import(` |
+| Java | `Class.forName`, reflection, `@Inject`, `@Autowired`, `@JsonProperty`, `native` |
+| C and C++ | `#if`, `dlsym`, `__attribute__((used))`, `extern "C"`, `dllexport` |
+
+Fix them with the tool's own quick fixes (for example **Remove Unused Imports**).
+
+### Unreferenced declarations
+
+**Find Unused Declarations** reads every public or otherwise visible declaration in the workspace and counts where its name appears as a whole word, in every searched file: code, comments, configuration and markup. It reads files only, so it works in an untrusted folder.
+
+- *No reference in the workspace*: the name appears only where it is declared.
+- *Used only by tests*: it appears elsewhere only in test files.
+
+Every result is heuristic: code outside the workspace, interfaces and traits, reflection, frameworks and generated code can still use it. Any other occurrence of the name, even of a different symbol, keeps a declaration off the list. Private declarations are left to the compiler. Test files, `main` and your entry points are never reported.
+
+Tell the scan about entry points and your public API in `.sorite/inspections.toml`:
+
+```toml
+[unused]
+entry_points = ["configure_services", "on_startup"]  # called by a framework
+public_api = ["src/api/**"]                            # never reported
+```
+
+Safe Delete is not offered yet: no supported language server provides it (see [Refactoring operations](editor.md#refactoring-operations)), and Sorite does not delete by text.
+
+### Unused dependencies
+
+**Find Unused Dependencies** plans each project's analysis tool. Review and run the plans in **Dependencies**, like other package operations. Results appear in the Inspections tab with the tool's limits, and **Plan Removal** plans the package manager's removal, which you review and apply like any change.
+
+| Ecosystem | Tool | Runs project code |
+| --- | --- | --- |
+| Cargo | cargo-machete (install with `cargo install cargo-machete`) | no |
+| Python | deptry, in the selected interpreter if there is one | no |
+| npm, pnpm, Yarn | knip from the project or the PATH | yes: it loads tool configuration |
+| Maven | `dependency:analyze` | yes: it compiles the project |
+| Gradle, NuGet, Conan, vcpkg | not offered, with the reason | — |
+
+:::warning
+These tools match imports with declared names. A package used only by a macro, a plugin, a build script, configuration or code loaded at run time can be reported unused. Check before you remove it; the removal is a reviewed change you can undo.
 :::
 
 ## Languages

@@ -56,7 +56,8 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(
             ServerProvider::new("sorite.csharp/csharp-ls", csharp_ls())
                 .with_refactorings(refactorings::TABLE)
-                .with_inspections(inspections::FAMILIES),
+                .with_inspections(inspections::FAMILIES)
+                .with_unused_code(&inspections::UNUSED),
         ),
     ]
 }

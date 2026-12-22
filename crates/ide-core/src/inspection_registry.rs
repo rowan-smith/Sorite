@@ -127,6 +127,14 @@ impl Ide {
         }
     }
 
+    /// The folder file's `[unused]` settings for `root` (P4-017).
+    pub(crate) fn unused_settings(&self, root: &Path) -> crate::inspections::UnusedSettings {
+        match self.folder_profile(root) {
+            Folder::Read(w) => w.unused.clone(),
+            _ => Default::default(),
+        }
+    }
+
     /// Why a folder's inspection file is not used, if it is not.
     pub fn inspection_file_issue(&self, root: &Path) -> Option<String> {
         match self.folder_profile(root) {
@@ -274,6 +282,7 @@ impl Ide {
             profiles: user.profiles.clone(),
             suppress: user.suppress.clone(),
             projects: BTreeMap::new(),
+            unused: Default::default(),
         };
         let text = toml::to_string_pretty(&out).map_err(|e| e.to_string())?;
         use std::io::Write;

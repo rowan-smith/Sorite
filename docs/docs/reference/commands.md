@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-279 commands.
+281 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -349,6 +349,8 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Cancel Dependency Resolution |  |  | a folder is open | `dependencies.cancel` |
 | Cancel Package Operations |  |  | a folder is open | `packages.cancel` |
 | Check for Outdated Packages |  |  | a folder is open | `packages.outdated` |
+| Find Unused Declarations |  |  | a folder is open | `workspace.findUnusedDeclarations` |
+| Find Unused Dependencies |  |  | a folder is open | `packages.findUnused` |
 | Go to Lockfile Entry or Manifest |  |  | an editor has focus | `dependencies.goToCounterpart` |
 | Open Workspace… |  |  | always | `workspace.openFile` |
 | Pause or Resume Indexing |  |  | a folder is open | `workspace.pauseIndexing` |

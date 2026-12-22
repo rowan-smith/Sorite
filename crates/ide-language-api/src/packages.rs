@@ -68,6 +68,10 @@ pub enum PackageRequest {
     },
     /// Install or fetch what the lockfile (or manifest) says.
     Restore,
+    /// Dependencies declared but not used, and imports of packages that
+    /// are not declared, from the ecosystem's own analysis tool (P4-017,
+    /// contract 3.19).
+    Unused,
 }
 
 impl PackageRequest {
@@ -92,6 +96,7 @@ impl PackageRequest {
             PackageRequest::Update { .. } => "update",
             PackageRequest::Remove { .. } => "remove",
             PackageRequest::Restore => "restore",
+            PackageRequest::Unused => "find unused dependencies",
         }
     }
 }
@@ -402,6 +407,63 @@ impl AuditReport {
     }
 }
 
+/// What a dependency finding says (P4-017).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DependencyIssue {
+    /// Declared, but nothing in the project uses it.
+    Unused,
+    /// Used (imported), but not declared: it arrives through another
+    /// package or the environment.
+    Undeclared,
+    /// Declared for the wrong use (a development dependency imported by
+    /// production code, or the reverse).
+    Misplaced,
+}
+
+impl DependencyIssue {
+    pub fn label(self) -> &'static str {
+        match self {
+            DependencyIssue::Unused => "unused dependency",
+            DependencyIssue::Undeclared => "undeclared dependency",
+            DependencyIssue::Misplaced => "misplaced dependency",
+        }
+    }
+}
+
+/// One dependency finding of an unused-dependency tool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyFinding {
+    /// The package, as the manifest names it.
+    pub name: String,
+    pub issue: DependencyIssue,
+    /// The file the finding is in, relative to the project root: the
+    /// manifest of an unused dependency, the importing file of an
+    /// undeclared one.
+    pub file: Option<String>,
+    /// Zero-based line in `file`, when the tool says.
+    pub line: Option<u32>,
+    /// The member (a workspace member's manifest folder, relative to the
+    /// root) whose manifest declares it, for a removal; `None`: the main
+    /// manifest.
+    pub member: Option<String>,
+    /// The tool's own words.
+    pub message: String,
+}
+
+/// What an unused-dependency tool reported. Every finding is heuristic:
+/// these tools match imports with declared names, and cannot see use by
+/// configuration, plugins, build scripts, macros or code loaded at run
+/// time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnusedReport {
+    /// The tool and how it decides ("cargo-machete 0.9 (searches the
+    /// sources for each dependency's name; does not build)").
+    pub tool: String,
+    pub findings: Vec<DependencyFinding>,
+    /// What the tool cannot know, shown with the report.
+    pub limits: Vec<String>,
+}
+
 /// What a query command answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackageAnswer {
@@ -410,6 +472,7 @@ pub enum PackageAnswer {
     Versions(Vec<String>),
     Outdated(Vec<OutdatedPackage>),
     Audit(AuditReport),
+    Unused(UnusedReport),
     /// A restore or a change: nothing to read.
     Done,
 }
@@ -424,6 +487,10 @@ impl PackageAnswer {
             PackageAnswer::Audit(r) => {
                 r.findings.truncate(MAX_RESULTS);
                 r.unchecked.truncate(MAX_RESULTS);
+            }
+            PackageAnswer::Unused(r) => {
+                r.findings.truncate(MAX_RESULTS);
+                r.limits.truncate(16);
             }
             PackageAnswer::Done => {}
         }

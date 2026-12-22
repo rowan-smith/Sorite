@@ -23,6 +23,7 @@ mod refactorings;
 mod requirements;
 pub mod templates;
 mod testing;
+mod unused_deps;
 
 pub use requirements::pep440;
 pub use requirements::{REQUIREMENT_FILES, read_manifests, read_version_files};

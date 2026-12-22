@@ -79,7 +79,7 @@ pub use session::{
     project_model, project_requirements, project_templates, recent_projects, recovery, refactoring,
     replica, resource_monitor, resources, roots, search, semantics, settings_catalogue,
     settings_transfer, symbols, tasks, templates, terminals, test_explorer, tool_discovery,
-    toolchain_install, transaction, transaction_save, vcs, watch, workspace_analysis,
+    toolchain_install, transaction, transaction_save, unused_code, vcs, watch, workspace_analysis,
     workspace_session,
 };
 

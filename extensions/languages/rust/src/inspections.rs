@@ -2,7 +2,9 @@
 //! finding comes from, how certain it is and where its rules are
 //! documented. Findings themselves come from the tools.
 
-use ide_language_api::inspections::{Certainty, InspectionFamily, SourceKind, SuppressForm};
+use ide_language_api::inspections::{
+    Certainty, DynamicUse, InspectionFamily, SourceKind, SuppressForm, UnusedCode, UnusedRule,
+};
 
 pub const FAMILIES: &[InspectionFamily] = &[
     InspectionFamily {
@@ -54,3 +56,43 @@ pub const FAMILIES: &[InspectionFamily] = &[
         suppress_skip_extensions: &[],
     },
 ];
+
+/// Unused-code rules of rustc and rust-analyzer, and what makes them
+/// unsafe to trust (P4-017).
+pub const UNUSED: UnusedCode = UnusedCode {
+    rules: &[UnusedRule {
+        sources: &["rustc", "rust-analyzer"],
+        codes: &[
+            "dead_code",
+            "unused_imports",
+            "unused_variables",
+            "unused_mut",
+            "unused_assignments",
+            "unused_macros",
+            "unreachable_code",
+            "unreachable_patterns",
+        ],
+    }],
+    dynamic: &[
+        DynamicUse {
+            marker: "#[cfg",
+            reason: "conditional compilation: it may be used under other features, targets or test builds",
+        },
+        DynamicUse {
+            marker: "cfg!(",
+            reason: "conditional compilation: it may be used under other features or targets",
+        },
+        DynamicUse {
+            marker: "#[no_mangle]",
+            reason: "items exported by symbol name can be used by foreign code",
+        },
+        DynamicUse {
+            marker: "#[export_name",
+            reason: "items exported by symbol name can be used by foreign code",
+        },
+        DynamicUse {
+            marker: "extern \"C\"",
+            reason: "code reached through the C ABI can be used by foreign code",
+        },
+    ],
+};

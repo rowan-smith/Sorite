@@ -22,6 +22,7 @@ pub mod relations;
 mod requirements;
 pub mod templates;
 mod testing;
+mod unused_deps;
 
 pub use requirements::{REQUIREMENT_FILES, read_version_files};
 
@@ -48,7 +49,8 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
             ServerProvider::new("sorite.rust/rust-analyzer", rust_analyzer())
                 .with_lens_commands(&["rust-analyzer.showReferences"])
                 .with_refactorings(refactorings::TABLE)
-                .with_inspections(inspections::FAMILIES),
+                .with_inspections(inspections::FAMILIES)
+                .with_unused_code(&inspections::UNUSED),
         ),
         Arc::new(ide_language_api::embedded::LiteralsProvider::new(
             "sorite.rust/literals",

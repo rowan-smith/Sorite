@@ -2,7 +2,9 @@
 //! finding comes from, how certain it is and where its rules are
 //! documented. Findings themselves come from the tools.
 
-use ide_language_api::inspections::{Certainty, InspectionFamily, SourceKind, SuppressForm};
+use ide_language_api::inspections::{
+    Certainty, DynamicUse, InspectionFamily, SourceKind, SuppressForm, UnusedCode, UnusedRule,
+};
 
 pub const FAMILIES: &[InspectionFamily] = &[
     InspectionFamily {
@@ -42,3 +44,53 @@ pub const FAMILIES: &[InspectionFamily] = &[
         suppress_skip_extensions: &[],
     },
 ];
+
+/// Unused-code rules of Pyright and Ruff, and what makes them unsafe to
+/// trust (P4-017).
+pub const UNUSED: UnusedCode = UnusedCode {
+    rules: &[
+        UnusedRule {
+            sources: &["Pyright", "basedpyright"],
+            codes: &[
+                "reportUnusedImport",
+                "reportUnusedClass",
+                "reportUnusedFunction",
+                "reportUnusedVariable",
+            ],
+        },
+        UnusedRule {
+            sources: &["Ruff"],
+            codes: &["F401", "F841"],
+        },
+    ],
+    dynamic: &[
+        DynamicUse {
+            marker: "getattr(",
+            reason: "the file looks names up at run time (getattr)",
+        },
+        DynamicUse {
+            marker: "importlib",
+            reason: "the file imports modules at run time",
+        },
+        DynamicUse {
+            marker: "__import__(",
+            reason: "the file imports modules at run time",
+        },
+        DynamicUse {
+            marker: "globals()",
+            reason: "the file reaches names through globals()",
+        },
+        DynamicUse {
+            marker: "__all__",
+            reason: "names listed in __all__ are the module's public interface",
+        },
+        DynamicUse {
+            marker: "sys.platform",
+            reason: "code depends on the platform: it may be used on another one",
+        },
+        DynamicUse {
+            marker: "sys.version_info",
+            reason: "code depends on the Python version: it may be used on another one",
+        },
+    ],
+};

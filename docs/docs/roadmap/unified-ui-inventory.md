@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 349 working, 0 partial, 0 missing.
+Totals: 351 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -340,6 +340,7 @@ Totals: 349 working, 0 partial, 0 missing.
 | Add Package… | `packages.add` | Dependencies tool window (Add with version) | palette, main menu | working | Right dock: Dependencies tool window (package dialogs) | Phase 3 029 / NF checkpoint C |
 | Audit Packages for Vulnerabilities | `packages.audit` | Dependencies tool window header (Audit); palette | palette, main menu | working | Right dock: Dependencies tool window header | Phase 3 029 / NF checkpoint C |
 | Cancel Package Operations | `packages.cancel` | Dependencies tool window run row (Cancel); palette | palette, main menu | working | Right dock: Dependencies tool window header | Phase 3 029 / NF checkpoint C |
+| Find Unused Dependencies | `packages.findUnused` | palette, Problems panel Inspections tab | palette, main menu | working | Problems dock: Inspections tab (U14); plans reviewed in Dependencies | P4-017 |
 | Check for Outdated Packages | `packages.outdated` | Dependencies tool window header (Outdated); palette | palette, main menu | working | Right dock: Dependencies tool window header | Phase 3 029 / NF checkpoint C |
 | Remove Package… | `packages.remove` | Dependencies tool window (row Remove) | palette, main menu | working | Right dock: Dependencies tool window (package dialogs) | Phase 3 029 / NF checkpoint C |
 | Restore Packages | `packages.restore` | Dependencies tool window header (Restore); palette | palette, main menu | working | Right dock: Dependencies tool window header | Phase 3 029 / NF checkpoint C |
@@ -357,6 +358,7 @@ Totals: 349 working, 0 partial, 0 missing.
 | Analyze Changed Projects | `workspace.analyzeChanged` | palette, Problems panel Inspections tab | palette, main menu | working | Problems dock: Inspections tab (U14) | P4-016 |
 | Stop Workspace Analysis | `workspace.cancelAnalysis` | palette, Problems panel Inspections tab | palette, main menu | working | Problems dock: Inspections tab (U14) | P4-016 |
 | Turn Off Sharing This Folder with AI | `workspace.denySharing` | palette, application menu | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
+| Find Unused Declarations | `workspace.findUnusedDeclarations` | palette, Problems panel Inspections tab | palette, main menu | working | Problems dock: Inspections tab (U14) | P4-017 |
 | Open Workspace… | `workspace.openFile` | palette | page command (palette) | working | Application menu; project selector | UI-005 |
 | Pause or Resume Indexing | `workspace.pauseIndexing` | palette, indexing status bar item | palette, main menu | working | Status bar: indexing item (U17) | P4-004 |
 | Restrict This Workspace | `workspace.restrict` | palette, application menu | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |

@@ -106,6 +106,11 @@ fn conan(
         )
     };
     Ok(match request {
+        PackageRequest::Unused => {
+            return refuse(
+                "C and C++ have no import statements to match against declared packages, and no established tool reports unused Conan or vcpkg packages; use include-cleaner (clangd) for unused includes",
+            );
+        }
         PackageRequest::Search { query } => {
             let q = package_name(query.trim())?;
             search(format!("Search Conan remotes for {q}"), format!("{q}*"))
@@ -345,6 +350,11 @@ fn vcpkg(
     let refuse = |why: &str| Err(ProviderError::Invalid(not_offered("vcpkg", request, why)));
     let requires = "vcpkg (VCPKG_ROOT or vcpkg on the PATH) and its registries";
     Ok(match request {
+        PackageRequest::Unused => {
+            return refuse(
+                "C and C++ have no import statements to match against declared packages, and no established tool reports unused Conan or vcpkg packages; use include-cleaner (clangd) for unused includes",
+            );
+        }
         PackageRequest::Search { query } => {
             let q = package_name(query.trim())?;
             PackagePlan::query(

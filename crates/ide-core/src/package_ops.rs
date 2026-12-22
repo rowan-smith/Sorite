@@ -156,6 +156,17 @@ pub struct PackageRun {
     pub summary: Option<ChangeSummary>,
 }
 
+/// A project's newest unused-dependency report (P4-017). Every finding is
+/// heuristic; removing one is a package operation the person plans,
+/// reviews and applies ([`PackageRequest::Remove`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnusedDependencies {
+    pub project: String,
+    /// The run that answered.
+    pub run: u64,
+    pub report: ide_languages::packages::UnusedReport,
+}
+
 /// Most dependency changes a summary lists.
 pub const MAX_SUMMARY: usize = 500;
 
@@ -269,6 +280,24 @@ impl PackageOps {
             .map(|r| &r.run)
             .find(|r| r.project == project && r.audit_status().is_some())
             .cloned()
+    }
+
+    /// The newest answered unused-dependency check of each project, newest
+    /// first (P4-017).
+    pub(crate) fn unused_reports(&self) -> Vec<UnusedDependencies> {
+        let mut out: Vec<UnusedDependencies> = Vec::new();
+        for r in self.runs.iter().rev().map(|r| &r.run) {
+            if let PackageRunState::Answered(PackageAnswer::Unused(report)) = &r.state
+                && !out.iter().any(|o| o.project == r.project)
+            {
+                out.push(UnusedDependencies {
+                    project: r.project.clone(),
+                    run: r.id,
+                    report: report.clone(),
+                });
+            }
+        }
+        out
     }
 
     fn id(&mut self) -> u64 {
@@ -665,6 +694,15 @@ fn answer_summary(answer: &PackageAnswer) -> String {
                 "packages not checked"
             ),
             r.source
+        ),
+        PackageAnswer::Unused(r) => format!(
+            "{} ({}; heuristic)",
+            count(
+                r.findings.len(),
+                "dependency finding",
+                "dependency findings"
+            ),
+            r.tool
         ),
         PackageAnswer::Done => "Finished".into(),
     }

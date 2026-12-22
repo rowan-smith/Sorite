@@ -807,3 +807,246 @@ fn vcpkg_adds_ports_with_its_own_command() {
     };
     assert!(found.iter().any(|p| p.name == "zlib"), "{found:?}");
 }
+
+// ---- unused dependencies (P4-017) ---------------------------------------------
+
+impl Fixture {
+    /// Run the unused-dependency check with `consent`.
+    fn unused(&mut self, consent: PackageConsent) -> ide_core::languages::packages::UnusedReport {
+        match self.run(PackageRequest::Unused, consent) {
+            PackageRunState::Answered(PackageAnswer::Unused(r)) => r,
+            other => panic!("an unused-dependency report, not {other:?}"),
+        }
+    }
+
+    /// Remove the reported `name` through a planned, reviewed removal,
+    /// apply it and save, as the person would.
+    fn remove_reported(
+        &mut self,
+        report: &ide_core::languages::packages::UnusedReport,
+        name: &str,
+        consent: PackageConsent,
+    ) {
+        let finding = report
+            .findings
+            .iter()
+            .find(|f| f.name == name)
+            .unwrap_or_else(|| panic!("{name} in {report:?}"))
+            .clone();
+        let plan = self
+            .ide
+            .plan_dependency_removal(&self.project, &finding)
+            .unwrap();
+        let run = self.ide.run_package_operation(plan.id, consent).unwrap();
+        let mut state = PackageRunState::Running;
+        wait(&mut self.ide, "the removal", 300, |ide| {
+            state = ide
+                .package_runs()
+                .into_iter()
+                .find(|r| r.id == run)
+                .unwrap()
+                .state;
+            state != PackageRunState::Running
+        });
+        let PackageRunState::Proposed(proposal) = state else {
+            panic!("a proposal, not {state:?}")
+        };
+        let reviewed = self.ide.preview_proposal(&proposal).unwrap();
+        self.ide
+            .apply_reviewed(&proposal, &|_, _| true, &reviewed)
+            .unwrap();
+        assert_eq!(self.ide.save_all(), []);
+    }
+
+    /// `program args` succeeds in the project.
+    fn builds(&self, program: &str, args: &[&str]) {
+        let out = std::process::Command::new(program)
+            .args(args)
+            .current_dir(&self.root)
+            .env_remove("CARGO_TARGET_DIR")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{program} {args:?}: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[test]
+#[ignore = "real tool: cargo-machete and crates.io"]
+fn cargo_machete_reports_unused_crates_and_removing_one_keeps_the_build() {
+    if !have("cargo", &["machete", "--version"]) {
+        return;
+    }
+    let manifest = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nitoa = \"1\"\nmemchr = \"2\"\n";
+    let mut f = Fixture::new(
+        &[
+            ("Cargo.toml", manifest),
+            (
+                "src/lib.rs",
+                "pub fn first_a(s: &[u8]) -> Option<usize> { memchr::memchr(b'a', s) }\n",
+            ),
+        ],
+        &[("cargo", &["generate-lockfile"])],
+    );
+    let plan = f
+        .ide
+        .plan_package_operation(&f.project, PackageRequest::Unused)
+        .unwrap();
+    assert!(!plan.network && plan.hooks.is_none(), "{plan:?}");
+    // Reads files only: no consent needed.
+    let report = f.unused(PackageConsent::default());
+    let names: Vec<&str> = report.findings.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["itoa"], "{report:?}");
+    f.remove_reported(&report, "itoa", ALL);
+    assert!(!f.read("Cargo.toml").contains("itoa"));
+    f.builds("cargo", &["build", "--quiet"]);
+}
+
+#[test]
+#[ignore = "real tool: deptry"]
+fn deptry_reports_unused_requirements_and_removing_one_keeps_the_import() {
+    if !have("deptry", &["--version"]) {
+        return;
+    }
+    // click and packaging are installed with deptry itself.
+    let mut f = Fixture::new(
+        &[
+            ("pyproject.toml", "[tool.black]\nline-length = 100\n"),
+            ("requirements.txt", "click\npackaging\n"),
+            ("app/__init__.py", "import click\n"),
+        ],
+        &[],
+    );
+    let plan = f
+        .ide
+        .plan_package_operation(&f.project, PackageRequest::Unused)
+        .unwrap();
+    assert!(!plan.network && plan.hooks.is_none(), "{plan:?}");
+    let report = f.unused(PackageConsent::default());
+    let unused: Vec<&str> = report
+        .findings
+        .iter()
+        .filter(|f| f.issue == ide_core::languages::packages::DependencyIssue::Unused)
+        .map(|f| f.name.as_str())
+        .collect();
+    assert_eq!(unused, ["packaging"], "{report:?}");
+    f.remove_reported(&report, "packaging", ALL);
+    assert_eq!(f.read("requirements.txt"), "click\n");
+    f.builds("python3", &["-c", "import app"]);
+}
+
+#[test]
+#[ignore = "real tool: knip, npm and the npm registry"]
+fn knip_reports_unused_and_unlisted_packages_and_removal_keeps_the_require() {
+    if !have("knip", &["--version"]) || !have("npm", &["--version"]) {
+        return;
+    }
+    let manifest = "{\n  \"name\": \"shop\",\n  \"version\": \"1.0.0\",\n  \"main\": \"src/index.js\",\n  \"dependencies\": {\n    \"left-pad\": \"1.3.0\",\n    \"ms\": \"2.1.3\"\n  }\n}\n";
+    let mut f = Fixture::new(
+        &[
+            ("package.json", manifest),
+            (
+                "src/index.js",
+                "const ms = require(\"ms\");\nconst c = require(\"chalk\");\nmodule.exports = { ms, c };\n",
+            ),
+        ],
+        &[],
+    );
+    let plan = f
+        .ide
+        .plan_package_operation(&f.project, PackageRequest::Unused)
+        .unwrap();
+    assert!(plan.hooks.is_some(), "knip loads configuration code");
+    // Without consent to run project code the plan does not run.
+    assert!(
+        f.ide
+            .run_package_operation(plan.id, PackageConsent::default())
+            .is_err()
+    );
+    let report = f.unused(ALL);
+    let got: Vec<(&str, ide_core::languages::packages::DependencyIssue)> = report
+        .findings
+        .iter()
+        .map(|f| (f.name.as_str(), f.issue))
+        .collect();
+    use ide_core::languages::packages::DependencyIssue::{Undeclared, Unused};
+    assert_eq!(
+        got,
+        [("left-pad", Unused), ("chalk", Undeclared)],
+        "{report:?}"
+    );
+    f.remove_reported(&report, "left-pad", ALL);
+    assert!(!f.read("package.json").contains("left-pad"));
+    f.builds(
+        "npm",
+        &["install", "--ignore-scripts", "--no-audit", "--no-fund"],
+    );
+    f.builds("node", &["-e", "require('ms')"]);
+}
+
+const POM_UNUSED: &str = r#"<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>dev.sorite</groupId>
+  <artifactId>shop</artifactId>
+  <version>1</version>
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+  <dependencies>
+    <dependency>
+      <groupId>com.google.guava</groupId>
+      <artifactId>guava</artifactId>
+      <version>33.0.0-jre</version>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.commons</groupId>
+      <artifactId>commons-lang3</artifactId>
+      <version>3.14.0</version>
+    </dependency>
+  </dependencies>
+</project>
+"#;
+
+#[test]
+#[ignore = "real tool: Maven and Maven Central"]
+fn maven_analyze_reports_unused_artifacts_and_removing_one_keeps_the_build() {
+    if !have("mvn", &["--version"]) {
+        return;
+    }
+    let mut f = Fixture::new(
+        &[
+            ("pom.xml", POM_UNUSED),
+            (
+                "src/main/java/shop/App.java",
+                "package shop;\npublic class App {\n  public static String up(String s) { return org.apache.commons.lang3.StringUtils.upperCase(s); }\n}\n",
+            ),
+        ],
+        &[],
+    );
+    let plan = f
+        .ide
+        .plan_package_operation(&f.project, PackageRequest::Unused)
+        .unwrap();
+    assert!(
+        plan.hooks
+            .as_deref()
+            .is_some_and(|h| h.contains("compiles")),
+        "{plan:?}"
+    );
+    let report = f.unused(ALL);
+    let unused: Vec<&str> = report
+        .findings
+        .iter()
+        .filter(|f| f.issue == ide_core::languages::packages::DependencyIssue::Unused)
+        .map(|f| f.name.as_str())
+        .collect();
+    assert_eq!(unused, ["com.google.guava:guava"], "{report:?}");
+    f.remove_reported(&report, "com.google.guava:guava", ALL);
+    assert!(!f.read("pom.xml").contains("guava"));
+    f.builds("mvn", &["-B", "-q", "-ntp", "compile"]);
+}

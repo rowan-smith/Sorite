@@ -117,8 +117,11 @@ impl LanguageProvider for PythonDependencies {
         project: &ProjectDescriptor,
         request: &PackageRequest,
         files: &[DependencySource<'_>],
-        _folder: &Path,
+        folder: &Path,
     ) -> Result<PackagePlan, ProviderError> {
+        if *request == PackageRequest::Unused {
+            return Ok(crate::unused_deps::plan(project, folder));
+        }
         crate::packages::plan(project, request, files)
     }
     fn read_package_output(
@@ -127,6 +130,9 @@ impl LanguageProvider for PythonDependencies {
         request: &PackageRequest,
         output: &PackageOutput<'_>,
     ) -> Result<PackageAnswer, ProviderError> {
+        if *request == PackageRequest::Unused {
+            return crate::unused_deps::read(output.text).map(PackageAnswer::Unused);
+        }
         crate::packages::read(request, output)
     }
 }

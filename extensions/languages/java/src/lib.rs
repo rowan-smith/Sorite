@@ -29,6 +29,7 @@ pub mod relations;
 mod requirements;
 mod tasks;
 mod testing;
+mod unused_deps;
 
 pub use requirements::{REQUIREMENT_FILES, read_manifests, read_version_files};
 

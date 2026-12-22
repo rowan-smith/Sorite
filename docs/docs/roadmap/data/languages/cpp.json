@@ -137,6 +137,19 @@
       ],
       "package": "P4-016"
     },
+    "unused-code": {
+      "status": "partial",
+      "summary": "Clang, clangd and clang-tidy unused warnings labelled heuristic with #if, dlsym or exports; scan; no unused-package tool.",
+      "detail": "C and C++ have no imports to match against Conan or vcpkg packages; the query is refused with the reason. Unused includes come from clangd's include-cleaner.",
+      "evidence": [
+        "test:crates/ide-core/tests/unused_code.rs::unused_findings_in_conditional_or_reflective_files_are_never_confirmed",
+        "test:crates/ide-core/tests/unused_code.rs::the_scan_labels_test_only_use_and_keeps_reexported_and_gated_code"
+      ],
+      "platforms": [
+        "Linux x86_64 (development VM)"
+      ],
+      "package": "P4-017"
+    },
     "debugging-testing": {
       "status": "verified",
       "summary": "lldb-dap (GDB 14+ fallback) on build-reported executables; GoogleTest, CTest and Meson results; sanitizer reports at the project frame.",

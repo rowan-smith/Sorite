@@ -33,6 +33,7 @@ pub struct ServerProvider {
     refactorings: &'static [crate::refactoring::RefactorEntry],
     relations: Vec<std::sync::Arc<dyn crate::relations::RelationProvider>>,
     inspections: &'static [crate::inspections::InspectionFamily],
+    unused_code: Option<&'static crate::inspections::UnusedCode>,
 }
 
 impl ServerProvider {
@@ -44,6 +45,7 @@ impl ServerProvider {
             refactorings: &[],
             relations: Vec::new(),
             inspections: &[],
+            unused_code: None,
         }
     }
 
@@ -75,6 +77,12 @@ impl ServerProvider {
         self
     }
 
+    /// Unused-code rules ([`LanguageProvider::unused_code`]).
+    pub fn with_unused_code(mut self, unused: &'static crate::inspections::UnusedCode) -> Self {
+        self.unused_code = Some(unused);
+        self
+    }
+
     /// Cross-language relation providers ([`LanguageProvider::relations`]).
     pub fn with_relations(
         mut self,
@@ -91,6 +99,9 @@ impl LanguageProvider for ServerProvider {
     }
     fn inspections(&self) -> &[crate::inspections::InspectionFamily] {
         self.inspections
+    }
+    fn unused_code(&self) -> Option<&'static crate::inspections::UnusedCode> {
+        self.unused_code
     }
     fn relations(&self) -> Vec<std::sync::Arc<dyn crate::relations::RelationProvider>> {
         self.relations.clone()

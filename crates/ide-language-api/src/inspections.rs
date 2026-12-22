@@ -176,6 +176,64 @@ pub fn family_of<'a>(
     families.into_iter().find(|f| f.matches(source, code))
 }
 
+/// The rules of a language's tools that report unused code, and the
+/// constructs that make such a report unsafe to trust (P4-017).
+///
+/// A compiler knows what the program it compiled uses: one configuration,
+/// one set of features, one target, without reflection, dynamic loading or
+/// code outside the workspace. Where a file uses any construct in
+/// `dynamic`, its unused-code findings are shown as heuristic with the
+/// construct's reason, never as confirmed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnusedCode {
+    pub rules: &'static [UnusedRule],
+    pub dynamic: &'static [DynamicUse],
+}
+
+/// Rule codes that say something is unused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnusedRule {
+    /// Diagnostic sources, compared without case; empty: any source.
+    pub sources: &'static [&'static str],
+    /// Exact rule codes (`dead_code`, `CS0168`, `reportUnusedImport`).
+    pub codes: &'static [&'static str],
+}
+
+/// Text in a file that means code may be used in ways the tool cannot see.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DynamicUse {
+    /// Compared as plain text (`#[cfg`, `typeof(`, `getattr(`).
+    pub marker: &'static str,
+    /// Shown with the finding ("may be used under other features or
+    /// targets").
+    pub reason: &'static str,
+}
+
+impl UnusedCode {
+    /// Whether a finding with `source` and `code` says something is unused.
+    pub fn is_unused(&self, source: Option<&str>, code: Option<&str>) -> bool {
+        let Some(code) = code else {
+            return false;
+        };
+        // Tools that qualify codes (`clippy::dead_code`) name the bare rule.
+        let bare = code.rsplit("::").next().unwrap_or(code);
+        self.rules.iter().any(|r| {
+            (r.sources.is_empty()
+                || source.is_some_and(|s| r.sources.iter().any(|f| f.eq_ignore_ascii_case(s))))
+                && r.codes.iter().any(|c| *c == code || *c == bare)
+        })
+    }
+
+    /// The reason of the first dynamic construct `text` uses; `None` when
+    /// it uses none of them.
+    pub fn dynamic_reason(&self, text: &str) -> Option<&'static str> {
+        self.dynamic
+            .iter()
+            .find(|d| text.contains(d.marker))
+            .map(|d| d.reason)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,5 +309,28 @@ mod tests {
         );
         assert_eq!(CLIPPY.docs_for("a b"), None);
         assert_eq!(CLIPPY.docs_for("x?y=1"), None);
+    }
+    #[test]
+    fn unused_rules_match_exact_codes_and_dynamic_constructs_lower_trust() {
+        const RUST: UnusedCode = UnusedCode {
+            rules: &[UnusedRule {
+                sources: &["rustc"],
+                codes: &["dead_code", "unused_imports"],
+            }],
+            dynamic: &[DynamicUse {
+                marker: "#[cfg",
+                reason: "may be used under other features or targets",
+            }],
+        };
+        assert!(RUST.is_unused(Some("rustc"), Some("dead_code")));
+        assert!(RUST.is_unused(Some("RUSTC"), Some("unused_imports")));
+        assert!(!RUST.is_unused(Some("clippy"), Some("dead_code")));
+        assert!(!RUST.is_unused(Some("rustc"), Some("dead_code_x")));
+        assert!(!RUST.is_unused(Some("rustc"), None));
+        assert_eq!(
+            RUST.dynamic_reason("#[cfg(feature = \"x\")]\nfn f() {}"),
+            Some("may be used under other features or targets")
+        );
+        assert_eq!(RUST.dynamic_reason("fn f() {}"), None);
     }
 }

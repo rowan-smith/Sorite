@@ -377,6 +377,10 @@ pub struct InspectionsView {
     pub running: bool,
     pub findings: ide_core::workspace_analysis::AnalysisPage,
     pub rules: Vec<ide_core::inspection_registry::RegistryEntry>,
+    /// The unreferenced-declaration scan, if one was asked for (P4-017).
+    pub unused: Option<ide_core::unused_code::UnusedScan>,
+    /// Each project's newest unused-dependency report (P4-017).
+    pub dependencies: Vec<ide_core::package_ops::UnusedDependencies>,
 }
 
 impl InspectionsView {
@@ -384,6 +388,8 @@ impl InspectionsView {
         let mut rules = ide.inspection_registry();
         rules.truncate(INSPECTIONS_SHOWN);
         Self {
+            unused: ide.unused_declaration_scan().cloned(),
+            dependencies: ide.unused_dependency_reports(),
             units: ide.workspace_analysis_status(),
             running: ide.workspace_analysis_running(),
             findings: ide.workspace_analysis_page(
@@ -460,6 +466,9 @@ pub fn finding_text(f: &ide_core::workspace_analysis::AnalysisFinding) -> (Strin
         );
         detail.push_str(&format!("{name}:{}", f.line));
     }
+    if let Some(why) = f.caveat {
+        detail.push_str(&format!(" · {why}"));
+    }
     (message, detail)
 }
 
@@ -474,6 +483,74 @@ pub fn finding_open(f: &ide_core::workspace_analysis::AnalysisFinding) -> Option
             character: f.column.unwrap_or(1).saturating_sub(1),
         },
     })
+}
+
+/// One line on the unreferenced-declaration scan (P4-017).
+pub fn unused_scan_summary(scan: &ide_core::unused_code::UnusedScan) -> String {
+    use ide_core::unused_code::ScanState;
+    let partial = scan
+        .truncated
+        .as_deref()
+        .map_or(String::new(), |why| format!(" Partial: {why}."));
+    match &scan.state {
+        ScanState::Running => "Looking for declarations nothing refers to…".into(),
+        ScanState::Done if scan.findings.is_empty() => format!(
+            "No unreferenced declarations in {} files ({} skipped).{partial}",
+            scan.files, scan.skipped
+        ),
+        ScanState::Done => format!(
+            "{} declarations with no reference in the workspace, from {} files ({} skipped).{partial} {}",
+            scan.findings.len(),
+            scan.files,
+            scan.skipped,
+            ide_core::unused_code::UNREFERENCED_CAVEAT
+        ),
+        ScanState::Failed(why) => format!("The scan failed: {why}"),
+        ScanState::Cancelled => "The scan was stopped.".into(),
+    }
+}
+
+/// An unreferenced declaration as a row: message, detail, where it opens.
+pub fn unused_declaration_row(
+    d: &ide_core::unused_code::UnusedDeclaration,
+) -> (String, String, Open) {
+    let name = d.path.file_name().map_or_else(
+        || d.path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    let what = match &d.container {
+        Some(c) => format!("{} {c}.{}", d.kind, d.name),
+        None => format!("{} {}", d.kind, d.name),
+    };
+    (
+        format!("{what}: {}", d.usage.label()),
+        format!("Heuristic · {} {name}:{}", d.usage.rule(), d.line + 1),
+        Open {
+            path: d.path.clone(),
+            position: Utf16Position {
+                line: d.line,
+                character: d.character,
+            },
+        },
+    )
+}
+
+/// A dependency finding as a row: message and detail (P4-017).
+pub fn dependency_row(
+    project: &str,
+    f: &ide_core::languages::packages::DependencyFinding,
+) -> (String, String) {
+    let place = f
+        .file
+        .as_deref()
+        .map_or(String::new(), |file| match f.line {
+            Some(l) => format!(" {file}:{}", l + 1),
+            None => format!(" {file}"),
+        });
+    (
+        format!("{}: {}", f.name, f.issue.label()),
+        format!("Heuristic · {project}{place} · {}", f.message),
+    )
 }
 
 /// Problems' state: grouping, filter, collapsed groups, selection.
@@ -688,6 +765,10 @@ pub fn row_text(p: &Problem) -> (String, String) {
         p.position.line + 1,
         p.position.character + 1
     ));
+    // Why an unused-code finding is not confirmed (P4-017).
+    if let Some(why) = p.caveat {
+        detail.push_str(&format!(" · {why}"));
+    }
     (message, detail)
 }
 
@@ -709,6 +790,7 @@ mod tests {
             code: code.map(Into::into),
             position: Utf16Position { line, character: 2 },
             certainty: None,
+            caveat: None,
         }
     }
 

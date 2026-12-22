@@ -204,6 +204,9 @@ pub mod ids {
     pub const ANALYZE_WORKSPACE: &str = "workspace.analyze";
     pub const ANALYZE_CHANGED: &str = "workspace.analyzeChanged";
     pub const CANCEL_ANALYSIS: &str = "workspace.cancelAnalysis";
+    /// Scan the workspace for declarations nothing refers to (P4-017;
+    /// reads files only).
+    pub const FIND_UNUSED_DECLARATIONS: &str = "workspace.findUnusedDeclarations";
     /// Read every project's dependency graph from its manifests and
     /// lockfiles (Phase 3 028; runs nothing).
     pub const DEPENDENCIES_REFRESH: &str = "dependencies.refresh";
@@ -229,6 +232,8 @@ pub mod ids {
     pub const PACKAGES_OUTDATED: &str = "packages.outdated";
     /// Plan a vulnerability audit for each project.
     pub const PACKAGES_AUDIT: &str = "packages.audit";
+    /// Plan an unused-dependency check for each project (P4-017).
+    pub const PACKAGES_UNUSED: &str = "packages.findUnused";
     /// Plan a restore for each project.
     pub const PACKAGES_RESTORE: &str = "packages.restore";
     /// Stop running package operations.
@@ -911,6 +916,8 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::PAUSE_INDEXING,
         // Stopping a run starts nothing.
         ids::CANCEL_ANALYSIS,
+        // Counting names in the files runs nothing.
+        ids::FIND_UNUSED_DECLARATIONS,
         // Reading manifests and lockfiles runs nothing.
         ids::DEPENDENCIES_REFRESH,
         ids::DEPENDENCIES_CANCEL,
@@ -922,6 +929,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::PACKAGES_REMOVE,
         ids::PACKAGES_OUTDATED,
         ids::PACKAGES_AUDIT,
+        ids::PACKAGES_UNUSED,
         ids::PACKAGES_RESTORE,
         ids::PACKAGES_CANCEL,
         // Reading captures and results files runs nothing; profiling runs
@@ -1181,6 +1189,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         | ids::PACKAGES_REMOVE
         | ids::PACKAGES_OUTDATED
         | ids::PACKAGES_AUDIT
+        | ids::PACKAGES_UNUSED
         | ids::PACKAGES_RESTORE
         | ids::PACKAGES_CANCEL => vec!["sorite.language.dependencies"],
         ids::PROFILE_SELECTED => vec!["sorite.language.profiling"],
@@ -1390,6 +1399,7 @@ impl CommandRegistry {
             (ids::ANALYZE_WORKSPACE, "Analyze Workspace"),
             (ids::ANALYZE_CHANGED, "Analyze Changed Projects"),
             (ids::CANCEL_ANALYSIS, "Stop Workspace Analysis"),
+            (ids::FIND_UNUSED_DECLARATIONS, "Find Unused Declarations"),
             (ids::DEPENDENCIES_REFRESH, "Refresh Dependencies"),
             (ids::DEPENDENCIES_RESOLVE, "Resolve Dependency Graph"),
             (ids::PROJECT_EVALUATE_MODEL, "Evaluate Project Model"),
@@ -1404,6 +1414,7 @@ impl CommandRegistry {
             (ids::PACKAGES_REMOVE, "Remove Package…"),
             (ids::PACKAGES_OUTDATED, "Check for Outdated Packages"),
             (ids::PACKAGES_AUDIT, "Audit Packages for Vulnerabilities"),
+            (ids::PACKAGES_UNUSED, "Find Unused Dependencies"),
             (ids::PACKAGES_RESTORE, "Restore Packages"),
             (ids::PACKAGES_CANCEL, "Cancel Package Operations"),
             (ids::PROFILE_SELECTED, "Profile"),

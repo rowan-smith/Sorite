@@ -134,6 +134,19 @@
       ],
       "package": "P4-016"
     },
+    "unused-code": {
+      "status": "partial",
+      "summary": "C# compiler and IDE unused rules labelled heuristic with reflection, #if or interop; scan; no unused NuGet package tool.",
+      "detail": "No established tool reports unused NuGet packages without adding a package to the build (ReferenceTrimmer), so the query is refused with the reason. Safe Delete stays unavailable until ADR 0108.",
+      "evidence": [
+        "test:crates/ide-core/tests/unused_code.rs::unused_findings_in_conditional_or_reflective_files_are_never_confirmed",
+        "test:crates/ide-core/tests/unused_code.rs::the_scan_labels_test_only_use_and_keeps_reexported_and_gated_code"
+      ],
+      "platforms": [
+        "Linux x86_64 (development VM)"
+      ],
+      "package": "P4-017"
+    },
     "debugging-testing": {
       "status": "verified",
       "summary": "One netcoredbg session: stop, inspect, step, end; VSTest and Microsoft.Testing.Platform (MSTest.Sdk, xunit.v3, TUnit) results from TRX.",

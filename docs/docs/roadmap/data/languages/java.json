@@ -132,6 +132,20 @@
       ],
       "package": "P4-016"
     },
+    "unused-code": {
+      "status": "partial",
+      "summary": "JDT unused problems labelled heuristic with reflection or injection; scan; Maven dependency:analyze with removal; Gradle not offered.",
+      "detail": "dependency:analyze compiles the project (consent to run project code). Gradle would need the dependency-analysis plugin added to the build, which Sorite does not do.",
+      "evidence": [
+        "test:crates/ide-core/tests/unused_code.rs::unused_findings_in_conditional_or_reflective_files_are_never_confirmed",
+        "test:crates/ide-core/tests/unused_code.rs::the_scan_labels_test_only_use_and_keeps_reexported_and_gated_code",
+        "test:crates/ide-core/tests/packages_real.rs::maven_analyze_reports_unused_artifacts_and_removing_one_keeps_the_build"
+      ],
+      "platforms": [
+        "Linux x86_64 (development VM)"
+      ],
+      "package": "P4-017"
+    },
     "debugging-testing": {
       "status": "partial",
       "summary": "JUnit results with locations; java-debug 0.53.1 refused (all interfaces); real Java debugging deferred to P4-026; JVM plans on loopback.",

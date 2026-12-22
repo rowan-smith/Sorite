@@ -1541,3 +1541,68 @@ All on the development VM, 2026-12-22. Windows and macOS: CI runners at the next
 - No Java suppression (`@SuppressWarnings` needs a declaration); Rust attributes only at a statement or item start; no in-source suppression in JSX.
 - Clippy is not part of `cargo check`; its findings come from rust-analyzer's check command when configured.
 - U16 profiles settings page, project grouping of findings and per-fix batch toggles are not delivered.
+
+## P4-017: Dead code, unused declarations and unused dependencies {#p4-017}
+
+**Result:** done, with the gaps listed under limits. Unused-code findings of the compilers and analysers are confirmed only where the file uses nothing the compiler cannot see through; otherwise they are heuristic with the reason. An explicit scan reports visible declarations whose names appear nowhere else in the workspace, and those used only by tests, always as heuristic. Unused and undeclared dependencies come from each ecosystem's own tool through the existing package operations (plan, consent, supervised run, bounded output), and removing one is the package manager's removal, previewed and applied as a reviewed change. Guide: [Inspections: unused code and dependencies](../guides/inspections.md#unused-code-and-dependencies).
+
+**Changed files:**
+- `crates/ide-language-api/src/inspections.rs`: `UnusedCode`, `UnusedRule` (exact codes), `DynamicUse` (marker and reason), `is_unused`, `dynamic_reason`. `provider.rs`: `LanguageProvider::unused_code`; contract 3.19. `support.rs`: `ServerProvider::with_unused_code`. `packages.rs`: `PackageRequest::Unused`, `PackageAnswer::Unused`, `UnusedReport` (tool, findings, limits), `DependencyFinding`, `DependencyIssue` (unused, undeclared, misplaced).
+- Language modules: `UNUSED` in each `inspections.rs` (rustc, rust-analyzer; C# CS/IDE; Pyright, Ruff; TypeScript, ESLint; JDT `IProblem` ids; clang, clangd, clang-tidy; unreachable-code codes where the compiler has them). New `unused_deps.rs` in Rust (cargo-machete), Python (deptry), JavaScript (knip) and Java (Maven `dependency:analyze`); .NET, C++ and Gradle refuse the request with the reason.
+- `crates/ide-core/src/unused_code.rs` (new, under `session`, state in `SemanticState`): `unused_trust` (open text, or a bounded read of a closed file remembered until it changes), the unreferenced-declaration scan (`start_unused_declaration_scan`, `cancel_…`, `clear_…`, `unused_declaration_scan`, `unused_declaration_tick` from `Ide::poll`), `is_test_file`. `search.rs`: `file_listing_job`. `inspections.rs`: `[unused]` folder settings (`entry_points`, `public_api`). `semantics.rs`: `Problem.caveat`, `trusted`. `workspace_analysis.rs`: `AnalysisFinding.caveat` for the page shown. `package_ops.rs`: `UnusedDependencies`, `unused_reports`. `dependencies.rs`: `unused_dependency_reports`, `plan_dependency_removal` (unused findings only).
+- Commands `workspace.findUnusedDeclarations` (reads files; no trust needed) and `packages.findUnused` (plans per project).
+- `ide-workbench` `model/problems.rs`: scan and dependency sections of `InspectionsView`, `unused_scan_summary`, `unused_declaration_row`, `dependency_row`, caveats in rows; `dependencies_view.rs` shows unused reports. `apps/desktop`: Inspections tab buttons, sections and **Plan Removal**.
+- Tests: `crates/ide-core/tests/unused_code.rs` (new, 3 tests), `semantics.rs::unused_code_findings_in_conditional_files_are_heuristic`, four real slices in `packages_real.rs`, unit tests in the contract, the four adapters and `unused_code.rs`; fixtures and `tools/ci/test-tiers.toml`.
+- Docs: [Inspections guide](../guides/inspections.md#unused-code-and-dependencies), [limitations](limitations.md#languages), command reference, unified UI inventory, language matrix dimension `unused-code`.
+
+**Decisions:**
+- **Trust follows what the compiler saw.** A compiler's unused finding covers one configuration. Each language module lists constructs that make it unsafe (conditional compilation, reflection, dynamic imports, injection, foreign exports); a file using one, or a file that cannot be read, gets a heuristic label with the reason. Text markers over-approximate: a false alarm costs a "heuristic" label, never a wrong "confirmed".
+- **Unreferenced declarations by name counting, not reachability.** The scan uses the P4-006 declaration queries and counts whole-word occurrences of each name in every searched file (code, comments, configuration, markup). It is conservative: any other occurrence keeps a declaration off the list. Only declarations visible beyond their module are considered, since private ones are the compiler's. Live per-symbol reference queries were not used for the batch: one server request per declaration across a workspace is unbounded work against the session's servers; the person can still run Find References on any result.
+- **Dependency tools are package operations.** They reuse ADR 0086's plan, consent, supervision, output bounds and unavailable markers, and the removal reuses the reviewed `Remove` operation, so there is no second runner or edit path. Tool review: cargo-machete (MIT/Apache-2.0, maintained; static) over cargo-udeps (nightly, builds); deptry (MIT, maintained; imports nothing); knip (ISC, maintained; loads configuration, so consent to run code) over depcheck (unmaintained); the Maven Dependency Plugin (Apache-2.0; compiles). No tool for NuGet (ReferenceTrimmer needs a package in the build), Gradle (the analysis plugin needs editing the build) or Conan and vcpkg (no imports to match): refused with the reason. All dependency findings are heuristic.
+- **Safe Delete stays unavailable.** No supported server offers it (P4-014 tables); Sorite does not delete by text, consistent with the owner's requirement 11 of the analysis-host decision.
+
+### Measurements {#p4-017-measurements}
+
+Advisory, development VM (Linux x86_64, 4 vCPU, debug build), 2026-12-22. The scan of the test fixture (10 files) takes well under a second on its worker; it reads each searched file twice (declarations, then names) within the bounds: 50,000 files, 1 MiB per file, 20,000 declarations, 2,000 results. A trust check is a text search of the open document, or one stat and at most one bounded read (512 KiB) of a closed file, cached for 4,096 files. The dependency tools are the tools' own runs: cargo-machete and deptry under a second on the fixtures; knip a few seconds; Maven `dependency:analyze` with downloads on the first run. No large-workspace timing yet.
+
+### Requirement trace {#p4-017-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Unused imports, locals and private declarations from compilers and analysers (confirmed) | `UNUSED` rules per language; `unused_code_findings_in_conditional_files_are_heuristic` (plain file stays Confirmed) |
+| No finding in the reflection or conditional fixtures labelled confirmed | `unused_findings_in_conditional_or_reflective_files_are_never_confirmed` (Rust cfg, C# typeof and `#if`, Python getattr, TypeScript `import(`, Java `@Inject`, C++ `#ifdef`); semantics test above |
+| Unused non-private declarations from reference queries, labelled possibly used externally, with entry-point and public-API configuration | `the_scan_labels_test_only_use_and_keeps_reexported_and_gated_code` (test-only use, re-export, feature-gated use, config file use, `entry_points`, `public_api`, private left out); `UNREFERENCED_CAVEAT` on every result |
+| Unused and undeclared dependencies from the best ecosystem tool, with licence and maintenance review | Decisions above; adapter unit tests; real slices for cargo-machete, deptry, knip, Maven |
+| Removing a reported unused dependency keeps each fixture building | `cargo_machete_…_keeps_the_build` (`cargo build`), `deptry_…_keeps_the_import` (`python3 -c "import app"`), `knip_…_keeps_the_require` (`npm install`, `node -e "require('ms')"`), `maven_analyze_…_keeps_the_build` (`mvn compile`) |
+| Results as inspections with fixes through the reviewed transaction path | Inspections tab sections; `plan_dependency_removal` → package removal preview → `apply_reviewed` in each real slice; Safe Delete unavailable (limits) |
+| Uses the inspection framework; no separate UI | Sections of the Inspections tab; plans reviewed in Dependencies |
+| No workspace code without execution permission; no network without consent | Scan reads files only; knip and Maven plans declare code (`knip_…` asserts the run is refused without consent); cargo-machete and deptry declare none and no network |
+| Bounded queues, caches and output; nothing runs while unused | Constants in `unused_code.rs`; `unused_declaration_tick` returns without a scan; package-operation bounds |
+| Fixtures with reflection, test-only use, feature-gated code and re-exports | `unused_code.rs` tests |
+
+### Unified UI {#p4-017-unified-ui}
+
+Place U14 puts results in the Problems dock, labelled with what the analysis can and cannot know. Delivered in the Inspections tab: **Find Unused Declarations** (with Stop), **Find Unused Dependencies**, an unused-declarations section with the scan's summary and caveat, one section per project's dependency report with the tool's limits and **Plan Removal**, and caveats appended to Problems rows. Plans are reviewed and run in the existing Dependencies tool window (one package-operation path). Native only.
+
+### Validation {#p4-017-validation}
+
+| Check | Command | Result |
+|---|---|---|
+| Core | `cargo test -p ide-core --features testing --no-fail-fast` | 1,052 passed, 135 ignored (one test-file naming case failed on the first run: `Attest.cs` was taken for a test; fixed to need a capitalised `Test`/`Tests` suffix, and the library tests rerun: 256 passed) |
+| Unused code | `cargo test -p ide-core --features testing --test unused_code` | 3 passed |
+| Semantics | `--test semantics unused_code` | 1 passed |
+| Real tools | `--test packages_real -- --ignored --test-threads=1 cargo_machete deptry knip maven_analyze` (cargo-machete 0.9.1, deptry 0.25.1, knip 6.57.0, Maven on PATH) | 4 passed |
+| Languages and workbench | `cargo test -p ide-workbench -p ide-languages -p ide-language-api` and the language extension crates | 1,000 passed, 8 ignored |
+| Desktop | `cargo test -p sorite-desktop --bin sorite` | 262 passed, 8 ignored |
+| Fixtures | `UPDATE_COMMANDS=1`, `UPDATE_UI_INVENTORY=1`; `access-classes.txt` and command data by hand; `language_matrix.py --check` | Pass |
+| Docs | `npm run build` in `docs/` | Built. `cargo clippy -D warnings` on the changed crates and `cargo fmt --check` are clean |
+
+All on the development VM, 2026-12-22. Windows and macOS: CI runners at the next checkpoint. cargo-machete 0.10.1 does not build with Rust 1.97 (it uses an API that is unstable there), so 0.9.1 was used.
+
+### Limits {#p4-017-limits}
+
+- Unreferenced declarations are found by counting names: a name reused anywhere hides an unused declaration, and methods called through traits or interfaces defined outside the workspace are reported (labelled heuristic). Overloads share a name and are reported only when every declaration of the name is unreferenced.
+- Safe Delete is unavailable in every language; no remove-declaration fix is offered.
+- Unused dependencies: Cargo, Python, JavaScript and Maven only. cargo-machete can miss crates used only through macros or renamed imports; deptry maps imports through the metadata of the environment it runs in; knip runs the project's tool configuration; `dependency:analyze` misses reflection and inlined constants. A removal fails visibly when the package manager cannot remove from that table (for example a Cargo dev-dependency).
+- Dependency reports are kept with their run, so at most 8 package runs: later runs can push an old report out.
+- The dynamic-construct check is a text match per file, not per declaration, and is cached by modification time.

@@ -1914,3 +1914,46 @@ fn semantic_refactorings_refuse_an_unapplied_selection() {
     f.ide.apply_proposal(&proposal, &|_, _| true).unwrap();
     assert!(text(&f.ide, main).contains("fn assist()"));
 }
+
+/// An unused-code finding in a file with conditional compilation is shown
+/// as heuristic with the reason; in a plain file it stays confirmed
+/// (P4-017).
+#[test]
+fn unused_code_findings_in_conditional_files_are_heuristic() {
+    use ide_core::languages::inspections::Certainty;
+    let mut f = fixture(
+        &["--semantic"],
+        &[
+            (
+                "src/gated.rs",
+                "#[cfg(feature = \"x\")]\nfn a() {}\nfn b() { DIAG[rustc|dead_code] }\n",
+            ),
+            ("src/plain.rs", "fn b() { DIAG[rustc|dead_code] }\n"),
+        ],
+    );
+    let gated = open(&mut f, "src/gated.rs");
+    let plain = open(&mut f, "src/plain.rs");
+    let problem = |ide: &Ide, id: DocumentId| {
+        ide.problems()
+            .into_iter()
+            .find(|p| p.open == Some(id))
+            .and_then(|p| {
+                p.problems
+                    .into_iter()
+                    .find(|p| p.code.as_deref() == Some("dead_code"))
+            })
+    };
+    poll_until(&mut f.ide, "both findings", |ide, _| {
+        problem(ide, gated).is_some() && problem(ide, plain).is_some()
+    });
+    let g = problem(&f.ide, gated).unwrap();
+    assert_eq!(g.certainty, Some(Certainty::Heuristic));
+    assert!(
+        g.caveat
+            .is_some_and(|c| c.contains("conditional compilation")),
+        "{g:?}"
+    );
+    let p = problem(&f.ide, plain).unwrap();
+    assert_eq!(p.certainty, Some(Certainty::Confirmed));
+    assert_eq!(p.caveat, None);
+}

@@ -130,6 +130,7 @@ command language.showSupertypes Command
 command packages.add Command
 command packages.audit Command
 command packages.cancel Command
+command packages.findUnused Command
 command packages.outdated Command
 command packages.remove Command
 command packages.restore Command
@@ -211,6 +212,7 @@ command workspace.analyze Command
 command workspace.analyzeChanged Command
 command workspace.cancelAnalysis Command
 command workspace.denySharing Command
+command workspace.findUnusedDeclarations Command
 command workspace.pauseIndexing Command
 command workspace.restrict Command
 command workspace.showTrust Command
