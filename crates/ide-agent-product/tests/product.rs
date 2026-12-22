@@ -460,7 +460,7 @@ fn unsupported_adapter() {
 fn unauthorised_operations() {
     let mut f = fake_fixture();
     let Ok(cx) = approve(&mut f.ide, &["script"], &["debug.launch"]) else {
-        assert!(!AGENT_DEBUG_PLATFORM);
+        assert!(!std::hint::black_box(AGENT_DEBUG_PLATFORM));
         return;
     };
     // A configuration the charter does not name.
@@ -514,9 +514,7 @@ fn ai_off() {
     let cx = approve(&mut f.ide, &["script"], &["debug.launch"]);
     f.ide.set_ai_enabled(false);
     assert!(!tools_registered(&f.ide), "no agent tools while AI is off");
-    let why = approve(&mut f.ide, &["script"], &["debug.launch"])
-        .err()
-        .expect("refused");
+    let why = approve(&mut f.ide, &["script"], &["debug.launch"]).expect_err("refused");
     if AGENT_DEBUG_PLATFORM {
         assert!(why.contains("AI is switched off"), "{why}");
         let why = reason(
