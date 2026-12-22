@@ -213,6 +213,9 @@ pub mod ids {
     /// Ask each project's build tool for the graph it resolves.
     pub const DEPENDENCIES_RESOLVE: &str = "dependencies.resolve";
     pub const PROJECT_EVALUATE_MODEL: &str = "project.evaluateModel";
+    /// Detect the current project's frameworks and list their facts
+    /// (P4-020; reads files only).
+    pub const PROJECT_SHOW_FRAMEWORKS: &str = "project.showFrameworks";
     /// Stop running resolutions.
     pub const DEPENDENCIES_CANCEL: &str = "dependencies.cancel";
     /// From a dependency in a manifest to its lockfile entry, and back.
@@ -918,6 +921,8 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::CANCEL_ANALYSIS,
         // Counting names in the files runs nothing.
         ids::FIND_UNUSED_DECLARATIONS,
+        // Framework modules read files; they run nothing.
+        ids::PROJECT_SHOW_FRAMEWORKS,
         // Reading manifests and lockfiles runs nothing.
         ids::DEPENDENCIES_REFRESH,
         ids::DEPENDENCIES_CANCEL,
@@ -1403,6 +1408,10 @@ impl CommandRegistry {
             (ids::DEPENDENCIES_REFRESH, "Refresh Dependencies"),
             (ids::DEPENDENCIES_RESOLVE, "Resolve Dependency Graph"),
             (ids::PROJECT_EVALUATE_MODEL, "Evaluate Project Model"),
+            (
+                ids::PROJECT_SHOW_FRAMEWORKS,
+                "Show Frameworks of the Current Project",
+            ),
             (ids::DEPENDENCIES_CANCEL, "Cancel Dependency Resolution"),
             (
                 ids::DEPENDENCIES_COUNTERPART,

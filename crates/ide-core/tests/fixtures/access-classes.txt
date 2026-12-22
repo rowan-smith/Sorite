@@ -147,6 +147,7 @@ command project.clone Command
 command project.evaluateModel Command
 command project.new Command
 command project.openRecent Command
+command project.showFrameworks Command
 command recent.clear Command
 command recent.copyPath Command
 command recent.open Command

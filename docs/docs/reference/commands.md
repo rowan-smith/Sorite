@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-281 commands.
+282 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -138,6 +138,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Save All | Ctrl+Alt+S | ⌘⌥S | always | `file.saveAll` |
 | Save As… | Ctrl+Shift+S | ⌘⇧S | an editor has focus | `file.saveAs` |
 | Set Label… |  |  | always | `recent.setLabel` |
+| Show Frameworks of the Current Project |  |  | a folder is open | `project.showFrameworks` |
 
 ## Go
 

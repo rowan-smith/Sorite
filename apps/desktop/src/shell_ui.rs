@@ -62,6 +62,8 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
     "documentation",
     // Offered while a hierarchy is open (P4-012).
     ide_workbench::model::hierarchy::HIERARCHY_VIEW,
+    // Offered while a framework report exists (P4-020).
+    ide_workbench::model::frameworks::FRAMEWORKS_VIEW,
     // Offered while a refactoring is previewed (P4-013).
     ide_workbench::model::shell::REFACTORING_VIEW,
 ];
@@ -639,6 +641,7 @@ impl SoriteApp {
             "documentation" => self.documentation_view(ui),
             "outline" => self.structure_view(ui),
             ide_workbench::model::hierarchy::HIERARCHY_VIEW => self.hierarchy_view(ui),
+            ide_workbench::model::frameworks::FRAMEWORKS_VIEW => self.frameworks_view(ui),
             ide_workbench::model::shell::REFACTORING_VIEW => self.refactoring_view(ui),
             "extensions" => self.extensions_view(ui),
             "vcs" => self.vcs_view(ui),

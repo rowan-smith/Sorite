@@ -1194,6 +1194,69 @@ fn back_and_forward_return_to_where_the_person_was() {
     assert_eq!(keys.as_deref(), Some("Ctrl+Alt+ArrowLeft"));
 }
 
+/// P4-020: Show Frameworks lists the current project's frameworks and
+/// facts in the contextual Frameworks window; a route's handler link
+/// opens the handler, and Close removes the window.
+#[test]
+fn show_frameworks_lists_routes_and_goes_to_the_handler() {
+    let f = fixture();
+    let web = f.root.join("web");
+    fs::create_dir_all(&web).unwrap();
+    fs::write(
+        web.join("Web.csproj"),
+        "<Project Sdk=\"Microsoft.NET.Sdk.Web\">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n</Project>\n",
+    )
+    .unwrap();
+    fs::write(
+        web.join("Program.cs"),
+        "var app = WebApplication.CreateBuilder(args).Build();\napp.MapGet(\"/orders\", Orders.List);\napp.Run();\n\nstatic class Orders\n{\n    public static string List() => \"[]\";\n}\n",
+    )
+    .unwrap();
+    let args = Args {
+        path: Some(f.root.clone()),
+        config: Some(f.config.clone()),
+        ..Args::default()
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(move |cc| SoriteApp::new(cc, args, Instant::now()));
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    open_from_explorer(&mut h, &f, "web/Program.cs");
+    wait_until(&mut h, "the project model", |app| {
+        let path = app
+            .ide
+            .document(app.active().unwrap())
+            .unwrap()
+            .path
+            .clone();
+        app.ide.framework_project_of(&path).is_some()
+    });
+    assert!(!h.state().shell_view_shown("frameworks"));
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .run_command(ide_core::commands::ids::PROJECT_SHOW_FRAMEWORKS, &ctx);
+    wait_until(&mut h, "the framework scan", |app| {
+        app.ide
+            .framework_report()
+            .is_some_and(|r| r.state == ide_core::frameworks::ReportState::Done)
+    });
+    frames(&mut h, 2);
+    assert!(h.state().shell_view_shown("frameworks"));
+    h.get_by_label("ASP.NET Core 10");
+    h.get_by_label("Endpoints (1)");
+    h.get_by_label("GET /orders");
+    h.get_by_label("Go to handler").click();
+    frames(&mut h, 2);
+    // Line 7 (0-based 6): the handler `List`.
+    assert_eq!(caret(h.state()).0, 6);
+    h.get_by_label("Close Frameworks").click();
+    frames(&mut h, 2);
+    assert!(h.state().ide.framework_report().is_none());
+    assert!(!h.state().shell_view_shown("frameworks"));
+}
+
 /// P4-012: a hierarchy opens as a tree in the Hierarchy tool window, its
 /// rows expand level by level from the server and open their place; a
 /// library file outside the folder says it is read-only.

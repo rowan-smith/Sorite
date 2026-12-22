@@ -621,6 +621,8 @@ pub(crate) struct SemanticState {
     pub(crate) unused: crate::session::unused_code::UnusedState,
     /// Structural search and its server requests (P4-019).
     pub(crate) structural: crate::session::structural_search::StructuralSearchState,
+    /// Framework facts of one project (P4-020).
+    pub(crate) frameworks: crate::session::frameworks::FrameworkState,
 }
 
 /// Results that depend on where the caret is.

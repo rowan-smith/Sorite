@@ -89,3 +89,7 @@ Requested by the owner on 2026-12-11; ADR 0065 accepted with conditions the same
 Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap/language-extensions-inspectors.md) (readiness audit, owner request 2026-12-16).
 
 - Equivalent inspectors in the Java and JavaScript/TypeScript framework modules: Java streams pipelines, Spring beans (dependency injection), JPA entities (ORM), JavaScript promise and async chains, serialization contracts (Jackson, class-transformer and similar), endpoint discovery (Spring MVC, Express-like routers) linked to OpenAPI. Same certainty labels and source separation as P4-020.
+
+## Amendment (2026-12-22): carried from P4-020
+
+The framework module contract is delivered (ADR 0109, proposed; `ide_language_api::frameworks`, provider contract 3.20). Build Java and JavaScript modules on it; the core host and the Frameworks window need no change. Carried from P4-020 for all languages: framework completion sources, run-configuration types, configuration-key relations, and `framework.*`/`role.*` classification keys (ADR 0065) once a lazy classification path exists.

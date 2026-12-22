@@ -97,6 +97,8 @@ pub mod inspection_registry;
 #[path = "workspace_analysis.rs"]
 pub mod workspace_analysis;
 
+#[path = "frameworks.rs"]
+pub mod frameworks;
 #[path = "structural_search.rs"]
 pub mod structural_search;
 #[path = "unused_code.rs"]
@@ -3040,6 +3042,7 @@ impl Ide {
         self.workspace_analysis_tick();
         self.unused_declaration_tick();
         self.structural_tick();
+        self.framework_tick();
         self.debug_tick(now, &mut events);
         self.agent_cleanup_tick(now);
         self.flush_structured();

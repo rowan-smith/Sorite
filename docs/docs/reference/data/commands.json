@@ -1711,6 +1711,16 @@
   },
   {
     "category": "File",
+    "id": "project.showFrameworks",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Show Frameworks of the Current Project",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "File",
     "id": "recent.clear",
     "shortcut": {},
     "source": "built-in",

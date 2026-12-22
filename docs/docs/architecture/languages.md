@@ -300,6 +300,31 @@ Heuristic providers (`RelationSpec::heuristic`) are excluded from the index; non
 
 **Rename propagation.** Renaming across a boundary is not automated. Generated code is rewritten by its generator, so a rename belongs in the contract and is followed by regeneration, which Sorite does not run (it would execute workspace tooling). Contract bindings are name matches with derived suffixes, approximate by construction. Build references carry no symbol names. Find References lists the cross-language group so a person can review those places; any rename there is their own reviewed edit.
 
+## Framework modules
+
+Framework intelligence plugs in through language providers (P4-020, [ADR 0109](../adr/0109-framework-module-contract.md), proposed). `LanguageProvider::framework_modules()` returns `ide_language_api::frameworks::FrameworkModule`s; the core (`crates/ide-core/src/frameworks.rs`) holds no framework knowledge.
+
+```mermaid
+sequenceDiagram
+  participant P as Person
+  participant C as Core (owner thread)
+  participant W as Worker
+  P->>C: Show Frameworks (project)
+  C->>W: project files, file listing, unsaved texts
+  W->>W: detect per project file
+  W->>W: facts per file the detected modules read
+  W->>W: resolve links, inspect per unit
+  W-->>C: report (marks Search)
+```
+
+- **Detection** reads each of the project's project files (its targets' packages, at most 256 KiB each) with the target frameworks and project facts. A module answers with a version and evidence, or nothing.
+- **Facts** are read per file by pure modules (no other files, no execution, at most 2,048 facts per file). Each carries a basis: `Convention` (syntax read by the framework's conventions) or `Compiler`. .NET facts are all `Convention` until the ADR 0108 host exists.
+- **Links** are resolved by the host from the same files' declarations: type and member names, preferring the fact's unit (its project file's folder) and, for a bare member name, the same file. Several candidates make an ambiguous link (at most 20 kept); none, an unresolved one with a reason.
+- **Findings** come from `inspect`, called once per module and unit.
+- **Bounds**: one scan at a time, cancellable; 20,000 files, 1 MiB each, 10,000 facts, 200,000 link declarations. Nothing runs until the person asks. State lives in `SemanticState.frameworks`; the native Frameworks view (`ide_workbench::model::frameworks`) is generic over fact kinds.
+
+.NET modules (`extensions/languages/dotnet/src/frameworks/`): ASP.NET Core (controllers, conventional routes, minimal APIs with groups and API versions, DI registrations, options bindings, launch profiles; finding `aspnetcore/duplicate-route`), Entity Framework Core (contexts, entities, migrations, context registrations) and Razor components and pages (`@page` routes). Each states the versions it was checked with (8 to 11). The user guide is [Frameworks](../guides/frameworks.md).
+
 ## Syntax analysis
 
 - Grammars are compiled into the binary. A grammar's highlight query is compiled the first time a file of that language opens, then cached.

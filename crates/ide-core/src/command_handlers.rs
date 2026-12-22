@@ -226,6 +226,17 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
     (ids::DEPENDENCIES_RESOLVE, "dependencies", |ide, _| {
         each_dependency_project(ide, |ide, project| ide.resolve_dependencies(project))
     }),
+    (ids::PROJECT_SHOW_FRAMEWORKS, "frameworks", |ide, c| {
+        let path = c
+            .active
+            .and_then(|d| ide.document(d))
+            .map(|d| d.path.clone())
+            .ok_or("Open a file of the project first")?;
+        let project = ide
+            .framework_project_of(&path)
+            .ok_or("The current file belongs to no project")?;
+        ide.request_framework_facts(&project)
+    }),
     (ids::PROJECT_EVALUATE_MODEL, "project_model", |ide, c| {
         let path = c
             .active

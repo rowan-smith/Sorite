@@ -206,8 +206,21 @@
       ]
     },
     "framework-intelligence": {
-      "status": "planned",
-      "summary": "Framework-aware navigation and inspections.",
+      "status": "partial",
+      "summary": "ASP.NET Core, EF Core and Razor (versions 8 to 11) detected; routes, DI, options, entities, migrations and pages listed by convention with handler links.",
+      "detail": "Show Frameworks of the Current Project lists facts read from syntax and labelled by convention; route-to-handler and registration-to-implementation links resolve within the project file's folder. Compiler-backed facts, DI graph analysis (missing registrations, captive dependencies) and Razor editing intelligence need the host proposed in ADR 0108. Fixture built for net8.0, net9.0, net10.0 and net11.0; measured on Microsoft's eShop sample.",
+      "evidence": [
+        "test:crates/ide-core/tests/frameworks.rs::frameworks_are_detected_with_their_versions",
+        "test:crates/ide-core/tests/frameworks.rs::routes_lead_to_handlers_and_registrations_to_implementations",
+        "test:crates/ide-core/tests/frameworks.rs::entities_migrations_components_and_profiles_are_listed",
+        "test:crates/ide-core/tests/frameworks.rs::units_of_a_solution_are_inspected_and_linked_separately",
+        "test:crates/ide-core/tests/frameworks.rs::the_fixture_builds_for_every_supported_version",
+        "test:apps/desktop/src/ui_tests.rs::show_frameworks_lists_routes_and_goes_to_the_handler",
+        "doc:docs/docs/guides/frameworks.md#net"
+      ],
+      "platforms": [
+        "Linux x86_64 (development VM)"
+      ],
       "package": "P4-020"
     },
     "os-architecture": {

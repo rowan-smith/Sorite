@@ -342,6 +342,10 @@ pub fn offered(ide: &Ide, id: &str, capability: &dyn Fn(&str) -> bool) -> bool {
     if id == super::hierarchy::HIERARCHY_VIEW {
         return ide.hierarchy().is_some();
     }
+    // Contextual: offered while a framework report exists (P4-020).
+    if id == super::frameworks::FRAMEWORKS_VIEW {
+        return ide.framework_report().is_some();
+    }
     // Contextual: offered while a refactoring is previewed (P4-013).
     if id == REFACTORING_VIEW {
         return ide.refactoring().is_some();

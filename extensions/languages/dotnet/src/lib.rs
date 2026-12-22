@@ -12,6 +12,7 @@ use ide_language_api::support::ServerProvider;
 
 pub mod assembly;
 mod dependencies;
+pub mod frameworks;
 mod inspections;
 mod packages;
 mod predict;

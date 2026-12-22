@@ -36,6 +36,7 @@ pub mod files;
 pub mod focus;
 pub mod folding;
 pub mod frames;
+pub mod frameworks;
 pub mod frontend_commands;
 pub mod geometry;
 pub mod hierarchy;

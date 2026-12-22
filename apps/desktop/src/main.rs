@@ -11,6 +11,7 @@ mod components;
 mod debug_ui;
 mod editor_host;
 mod explorer;
+mod frameworks_ui;
 mod gallery;
 mod hierarchy_ui;
 mod icons;

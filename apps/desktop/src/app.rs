@@ -327,6 +327,7 @@ pub struct SoriteApp {
     /// The Structure tool window (NF-014).
     pub(crate) structure: ide_workbench::model::structure::Structure,
     pub(crate) hierarchy: ide_workbench::model::hierarchy::HierarchyView,
+    pub(crate) frameworks: ide_workbench::model::frameworks::FrameworksView,
     /// The input of the last generated file shown, read once per file.
     generator_input: Option<(DocumentId, Option<PathBuf>)>,
     /// Transient notifications on screen: (notification, since).
@@ -496,6 +497,7 @@ impl SoriteApp {
             waiting: Default::default(),
             structure: ide_workbench::model::structure::Structure::new(),
             hierarchy: Default::default(),
+            frameworks: Default::default(),
             generator_input: None,
             toasts: Vec::new(),
             notifications_focus: false,
@@ -1155,6 +1157,28 @@ impl SoriteApp {
                 let view = self.views.entry(doc).or_default();
                 view.scripted.push(ide_editor_view::Action::Lines(op));
                 view.request_focus = true;
+            }
+            ctx.request_repaint();
+            return;
+        }
+        if id == ide_core::commands::ids::PROJECT_SHOW_FRAMEWORKS {
+            // The native window lists the report (P4-020).
+            let path = self
+                .active()
+                .and_then(|d| self.ide.document(d))
+                .map(|d| d.path.clone());
+            let project = path
+                .as_deref()
+                .and_then(|p| self.ide.framework_project_of(p));
+            match (path, project) {
+                (None, _) => self.notify(Notice::Info("Open a file of the project first".into())),
+                (Some(_), None) => self.notify(Notice::Info(
+                    "The current file belongs to no project".into(),
+                )),
+                (Some(_), Some(project)) => match self.ide.request_framework_facts(&project) {
+                    Ok(()) => self.show_view(ide_workbench::model::frameworks::FRAMEWORKS_VIEW),
+                    Err(err) => self.notify(Notice::Info(err)),
+                },
             }
             ctx.request_repaint();
             return;
@@ -2671,6 +2695,40 @@ impl SoriteApp {
             && let Some(input) = input
         {
             self.open_file(&input);
+        }
+    }
+
+    /// The framework report (P4-020).
+    pub(crate) fn frameworks_view(&mut self, ui: &mut egui::Ui) {
+        use ide_workbench::model::frameworks::{Go, place_of};
+        let go = {
+            let Some(report) = self.ide.framework_report() else {
+                ui.weak("Run Show Frameworks of the Current Project to list its frameworks.");
+                return;
+            };
+            let root = self.ide.project(&report.project).map(|p| p.root.clone());
+            crate::frameworks_ui::show(ui, &mut self.frameworks, report, root.as_deref())
+        };
+        let Some(go) = go else { return };
+        match go {
+            Go::Rescan => {
+                let project = self.ide.framework_report().map(|r| r.project.clone());
+                if let Some(Err(err)) = project.map(|p| self.ide.request_framework_facts(&p)) {
+                    self.notify(Notice::Info(err));
+                }
+            }
+            Go::Cancel => self.ide.cancel_framework_facts(),
+            Go::Close => {
+                self.ide.clear_framework_report();
+                self.hide_view(ide_workbench::model::frameworks::FRAMEWORKS_VIEW);
+            }
+            open => {
+                let place = self.ide.framework_report().and_then(|r| place_of(r, &open));
+                if let Some(place) = place {
+                    let events = self.ide.open_framework_place(&place);
+                    self.handle_ide_events(events);
+                }
+            }
         }
     }
 

@@ -25,6 +25,10 @@ pub const WITHOUT_EVENTS: &[(&str, &str)] = &[
         "hierarchy",
         "shows the tree the person asked for; each answer comes with a Changed event",
     ),
+    (
+        "frameworks",
+        "shows the scan the person asked for; the finished scan marks Search and repaints",
+    ),
 ];
 
 /// The views an invalidation affects.

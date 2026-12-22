@@ -1709,6 +1709,13 @@
    "package": "Phase 3 035 / NF-027",
    "note": ""
   },
+  "project.showFrameworks": {
+   "native": "working",
+   "native_entry": "palette, main menu",
+   "place": "Frameworks view (right dock): detected frameworks, facts by kind, links and findings",
+   "package": "P4-020",
+   "note": "Reads files only; facts are by convention until compiler-backed facts (ADR 0108)"
+  },
   "recent.clear": {
    "native": "working",
    "native_entry": "palette, recent project menu",

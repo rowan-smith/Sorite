@@ -1,0 +1,46 @@
+# 0109: Framework module contract
+
+- Status: Proposed (P4-020, 2026-12-22)
+- Date: 2026-12-22
+- Builds on: [0099](./0099-semantic-fact-model-and-provider-tiers.md) (semantic fact model), [0107](./0107-cross-language-relations-from-provider-anchors.md) (cross-language relations), [0108](./0108-dotnet-intelligence-architecture.md) (.NET intelligence, proposed)
+
+## Context
+
+P4-020 to P4-022 add framework intelligence (routes, dependency injection, configuration, entities, components) for .NET, Java, JavaScript, Python, Rust and C++. The phase requires it to be modular and capability-driven, "never a second IDE inside the IDE": no framework-specific code in the shared core or shell, detection from project facts, lazy loading, labelled convention-based facts, and supported versions stated.
+
+Compiler-backed facts for .NET wait for the host proposed in ADR 0108. The contract must work with syntax-only facts now and accept compiler facts later without changing consumers.
+
+## Decision
+
+1. **Framework modules come from language providers.** `LanguageProvider::framework_modules()` returns modules implementing `ide_language_api::frameworks::FrameworkModule` (provider contract 3.20). The core lists them from every registered provider; it holds no framework knowledge of its own.
+2. **A module declares a spec**: a stable id, a shown name, the framework versions it was checked against, the fact kinds it reports, and the files it reads (extensions and exact names). The host reads only those files, and only for detected modules.
+3. **Detection from the project file and the project model.** `detect` receives each project file's text (bounded, 256 KiB) with its target frameworks and the project's facts, and answers with a version and evidence in words, or nothing. A module may ask to be kept only when it finds facts (`needs_facts`: a web SDK implies Razor support but does not prove its use).
+4. **Facts per file, pure.** `facts` reads one file (bounded, 1 MiB; at most 2,048 facts, 512-byte texts) and reports facts of a fixed set of kinds (endpoint, service, configuration binding, launch profile, entity, data context, migration, component), each with a position, a detail, a basis and an optional link: a place in the same file, a type name or a member name. Modules never see other files, never run anything and never touch the network.
+5. **The host resolves links.** It collects declarations from the same files with the existing declaration queries, and resolves type and member links by name, preferring candidates in the fact's own unit (the folder of its project file) and, for bare member names, the same file. Ambiguous links list every candidate (at most 20); unresolved links say why. Links are never guessed.
+6. **Findings per unit.** `inspect` receives the module's facts of one unit at a time, so separately built projects of a solution do not conflict.
+7. **Basis is part of every fact.** `Basis::Convention` (read from syntax by the framework's conventions) or `Basis::Compiler` (resolved by the compiler). Every view shows it. Facts from the ADR 0108 host, when approved, arrive with `Compiler` through the same contract; consumers do not change.
+8. **Lazy and bounded.** Nothing runs until the person asks (Show Frameworks). One scan at a time on a worker thread, cancellable, bounded at 20,000 files, 10,000 facts and 200,000 link declarations; a scan that stops early says so. The report lives in the core's semantic state and marks the Search invalidation; the native view is generic over fact kinds.
+
+```mermaid
+flowchart LR
+  P[Language provider] -->|framework_modules| H[Core framework host]
+  H -->|project file text| D[detect]
+  H -->|each file it reads| F[facts]
+  H -->|declarations| L[link resolution]
+  F --> L --> I[inspect per unit] --> R[Report]
+  R --> V[Frameworks view]
+```
+
+## Consequences
+
+- A new framework is a module in its language extension plus fixtures; the core and the view need no change.
+- Syntax-only facts miss what code computes at run time (routes from variables, registrations in helper methods) and may link ambiguously; the basis label and the ambiguous list keep that visible.
+- Completion sources, run-configuration types and `framework.*` appearance keys (ADR 0065) are not in this contract version; they need their own extension points and are recorded as carried items.
+- Configuration-key to `appsettings.json` relations are not reported yet.
+
+## Alternatives considered
+
+- **Framework logic in the core** (one ASP.NET Core analyser next to the search code). Rejected: the phase forbids framework-specific core code, and every language would grow the core.
+- **Inferring frameworks from file contents alone** (a `using Microsoft.AspNetCore` anywhere). Rejected: detection must come from project facts; contents decide only the facts.
+- **Running the framework's own tools** (for example `dotnet ef migrations list`, or the app's route table at run time). Rejected for this package: it builds and runs workspace code, which needs execution permission, and is observed runtime behaviour, not static facts. It may come later as a separately labelled, consented source.
+- **Waiting for the ADR 0108 host.** Rejected: the owner allowed framework work that needs only static facts to proceed, provided convention-based facts are labelled.

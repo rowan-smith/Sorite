@@ -75,9 +75,9 @@ pub use session::{
 };
 pub use session::{
     ai_models, analysis, coverage, credentials, debug, dependencies, documentation, fileops,
-    history, hosting, http_client, inspection_registry, package_ops, prediction, profiling,
-    project_model, project_requirements, project_templates, recent_projects, recovery, refactoring,
-    replica, resource_monitor, resources, roots, search, search_targets, semantics,
+    frameworks, history, hosting, http_client, inspection_registry, package_ops, prediction,
+    profiling, project_model, project_requirements, project_templates, recent_projects, recovery,
+    refactoring, replica, resource_monitor, resources, roots, search, search_targets, semantics,
     settings_catalogue, settings_transfer, structural_search, symbols, tasks, templates, terminals,
     test_explorer, tool_discovery, toolchain_install, transaction, transaction_save, unused_code,
     vcs, watch, workspace_analysis, workspace_session,

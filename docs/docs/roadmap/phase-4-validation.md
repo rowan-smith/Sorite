@@ -1749,3 +1749,75 @@ All on the development VM. The WebView workbench was not touched.
 - Saved Implementations and Callers queries remember a place and ask to be saved again when the symbol moves.
 - Windows and macOS: CI runners at the next checkpoint.
 
+## P4-020: Framework intelligence contract and .NET frameworks {#p4-020}
+
+**Show Frameworks of the Current Project** detects the frameworks of the current project and lists their facts in a contextual **Frameworks** window: ASP.NET Core routes, service registrations, options bindings and launch profiles; Entity Framework Core contexts, entities and migrations; Razor and Blazor page routes. Routes link to handlers and registrations to implementations. Facts are read from syntax and labelled *by convention*; the contract (ADR 0109, proposed) accepts compiler-backed facts later.
+
+### Changed files {#p4-020-files}
+
+- Contract: `crates/ide-language-api/src/frameworks.rs` (new: `FrameworkModule`, `FrameworkSpec`, `FactKind`, `Basis`, `FactLink`, bounds and helpers), `provider.rs` (`LanguageProvider::framework_modules`, provider contract 3.20), `ide-languages` re-export.
+- .NET: `extensions/languages/dotnet/src/frameworks/` (new: `aspnetcore.rs`, `efcore.rs`, `razor.rs`, `syntax.rs`, `tests.rs`), `providers.rs`.
+- Core: `crates/ide-core/src/frameworks.rs` (new: state in `SemanticState.frameworks`, detection, worker scan, units, link resolution, per-unit inspection), `commands.rs` and `command_handlers.rs` (`project.showFrameworks`), `session.rs` (poll tick), `semantics.rs`.
+- Workbench: `model/frameworks.rs` (new), `views.rs`, `shell.rs`, `events.rs`. Desktop: `frameworks_ui.rs` (new), `app.rs`, `shell_ui.rs`, `icons.rs`.
+- Tests: `crates/ide-core/tests/frameworks.rs` (new; real fixture), dotnet `frameworks::tests`, workbench `model::frameworks` unit tests, desktop `show_frameworks_lists_routes_and_goes_to_the_handler`; fixtures `commands.txt`, `access-classes.txt`.
+- Docs: `guides/frameworks.md` (new), `adr/0109-framework-module-contract.md` (new, proposed), `architecture/languages.md#framework-modules`, `roadmap/limitations.md`, .NET matrix cell *Framework intelligence*, command reference, unified UI inventory.
+
+### Decisions {#p4-020-decisions}
+
+- **Modules come from language providers** (ADR 0109): pure per-file facts, detection from project files, the host resolves links and runs inspections. The core holds no framework knowledge; the view is generic over fact kinds.
+- **Units.** A .NET solution is one project whose targets are its project files; each project file's folder is a unit. Links prefer candidates in the fact's unit (and the same file for bare handler names); inspections run per unit. Found on Microsoft's eShop sample, where routes of separate services and same-named classes produced false duplicates and ambiguous links.
+- **Routes as ASP.NET Core composes them**: `[Route]` prefixes with `[controller]`/`[action]` replaced; actions without route attributes reported as conventionally routed with the default `{controller}/{action}` assumed (said in the detail, excluded from the duplicate rule); `MapGroup` prefixes followed through chained calls; API versions from `HasApiVersion` and `MapToApiVersion` shown in the route name and used by the duplicate rule (endpoints conflict only when their versions overlap).
+- **Razor**: Microsoft's Razor tooling is MIT-licensed but runs as an extension of the Roslyn language server ([roslyn-language-server](https://www.nuget.org/packages/roslyn-language-server.linux-x64), [Microsoft.VisualStudioCode.RazorExtension](https://packages.nuget.org/packages/Microsoft.VisualStudioCode.RazorExtension)); integrating it is the shared host of ADR 0108, which needs separate approval. This package reads `@page` routes only and documents the gap.
+- **Supported versions 8 to 11**, each built for real: the fixture targets `net8.0;net9.0;net10.0;net11.0`. .NET 11 is current (Microsoft's eShop targets it), so the .NET 11 SDK (11.0.101) was installed beside 10.0.405 on the VM.
+- **Lazy**: nothing runs until the person asks; one cancellable scan on a worker; the window is offered only while a report exists.
+
+### Requirement trace {#p4-020-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Module contract: detection from project facts, relations, inspections, supported versions | `ide-language-api` `frameworks` unit tests; ADR 0109; `frameworks_are_detected_with_their_versions` |
+| Route to handler, registration to implementation (acceptance) | `routes_lead_to_handlers_and_registrations_to_implementations` (controller actions, minimal API with group, lambda; `IOrders` to `OrderService`), desktop `show_frameworks_lists_routes_and_goes_to_the_handler` (Go to handler moves the caret to the handler) |
+| ASP.NET Core: controllers, minimal APIs, DI, configuration binding, launch profiles | dotnet `frameworks::tests` (13), `entities_migrations_components_and_profiles_are_listed`, `versioned_groups_keep_their_prefix_and_versions_split_duplicates`, `actions_without_route_attributes_are_conventionally_routed` |
+| EF Core entities, contexts, migrations, read-only | `entities_migrations_components_and_profiles_are_listed` |
+| Razor and Blazor evaluated; integrate or document the gap | Decision above; `@page` routes listed; gap in `guides/frameworks.md#limits` and `limitations.md` |
+| Lazy loading; convention facts labelled | Nothing before the command (`a_plain_library_has_no_frameworks`, no tick work without a job); `Basis::Convention` on every fact, shown per row |
+| Real fixtures on the supported SDK range | `the_fixture_builds_for_every_supported_version` (ignored; `dotnet build` of the fixture for net8.0, net9.0, net10.0 and net11.0 with SDK 11.0.101, passed) |
+| Separate projects of a solution | `units_of_a_solution_are_inspected_and_linked_separately` |
+| Bounds, no UI-thread work, untrusted input bounded | Worker thread; 20,000 files, 1 MiB per file, 256 KiB project files, 2,048 facts per file, 10,000 facts, 200,000 declarations, 20 candidates; cancel flag checked per file |
+| No execution, no network | Modules read text only; nothing is built or run by the scan |
+
+### Measurement {#p4-020-measurement}
+
+`SORITE_FRAMEWORK_CORPUS=~/.cache/sorite-corpus/aspnet-eshop cargo test -p ide-core --features testing --release --test frameworks measure -- --ignored --nocapture`, development VM (4 cores, Linux x86_64), 2026-12-22. Corpus: Microsoft's eShop sample (`dotnet/eShop` at f75cb1d, 28 project files, .NET 11), cold.
+
+| Run | Facts | Links resolved | Findings | Files read | Time |
+|---|---|---|---|---|---|
+| Before the unit and route fixes | 167 | 124 of 147 | 4 (all false: versioned groups, conventional routes, routes of separate services) | 614 | 636 ms |
+| After | 167 | 137 of 147 | 0 | 614 | 626 to 680 ms |
+
+The 10 links not resolved are 6 library types (for example `IHostedService`, `HttpMessageHandler`) and 4 names declared in more than one project with no project-reference graph to choose (listed as candidates). EF Core's version shows as unknown because eShop keeps versions in `Directory.Packages.props`. Advisory; no CI gate.
+
+### Unified UI {#p4-020-unified-ui}
+
+Place: contributions through the language module. The command `project.showFrameworks` (palette, main menu) and the contextual native **Frameworks** window on the right dock (offered only while a report exists, like Hierarchy). The window is generic: detected frameworks with version, evidence and supported versions, findings, one foldable section per fact kind with a filter, rows with place, basis and **Go to …** links. No framework-specific control or label in the shared shell. Native only.
+
+### Validation {#p4-020-validation}
+
+| Check | Command | Result |
+|---|---|---|
+| Core | `cargo test -p ide-core --features testing --no-fail-fast` | 1,079 passed, 140 ignored |
+| New tests | `--test frameworks`; `-p ide-lang-dotnet --lib frameworks` | 6 passed, 2 ignored; 13 passed |
+| Real build | `DOTNET_ROOT=~/.dotnet cargo test -p ide-core --features testing --test frameworks -- --include-ignored` (.NET SDK 11.0.101) | 8 passed |
+| Languages and workbench | `cargo test -p ide-workbench -p ide-languages -p ide-language-api -p ide-lang-rust -p ide-lang-dotnet -p ide-lang-python -p ide-lang-javascript -p ide-lang-java -p ide-lang-cpp` | 981 passed, 8 ignored |
+| Desktop | `cargo test -p sorite-desktop --bin sorite` | 265 passed, 8 ignored |
+| Lints and docs | `cargo clippy -p ide-language-api -p ide-lang-dotnet -p ide-core -p ide-workbench -p sorite-desktop --features ide-core/testing --tests -- -D warnings`, `cargo fmt --check`, `tools/docs/language_matrix.py --check`, `npm run build` in `docs/` | clean; built |
+
+All on the development VM. The WebView workbench was not touched.
+
+### Limits and carried items {#p4-020-limits}
+
+- Every .NET fact is by convention. Compiler-backed facts, DI graph analysis (missing registrations, cycles, captive dependencies), LINQ, serialization and async inspectors wait for ADR 0108.
+- Razor and Blazor editing intelligence is not provided (ADR 0108 host); only `@page` routes are read.
+- Central package versions (`Directory.Packages.props`) are not read; detection of a solution is the union of its project files; no project-reference graph for choosing among same-named declarations.
+- Not in this contract version, carried: framework completion sources, run-configuration types, configuration-key relations to `appsettings.json`, and `framework.*`/`role.*` classification keys for appearance packs (ADR 0065 amendment; publishing them needs facts without a background scan, so they wait for a lazy classification path, P4-035).
+- Windows and macOS: CI runners at the checkpoint after P4-022.

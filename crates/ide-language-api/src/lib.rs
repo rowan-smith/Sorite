@@ -16,6 +16,7 @@ pub mod analysis_host;
 mod capability;
 pub mod dependencies;
 pub mod embedded;
+pub mod frameworks;
 pub mod inspections;
 mod language;
 pub mod packages;

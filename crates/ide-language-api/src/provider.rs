@@ -66,6 +66,8 @@ use crate::task::{TaskAction, TaskPlan};
 /// P4-016. 3.19 added unused-code rules and the constructs that lower
 /// their trust ([`LanguageProvider::unused_code`]) and the unused
 /// dependency query ([`crate::packages::PackageRequest::Unused`]), P4-017.
+/// 3.20 added framework modules ([`LanguageProvider::framework_modules`],
+/// [`crate::frameworks`]), P4-020.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -74,7 +76,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 19);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 20);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
@@ -664,6 +666,14 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
     /// build files' project references, for example). Each reads one file
     /// at a time and runs nothing (P4-015).
     fn relations(&self) -> Vec<std::sync::Arc<dyn crate::relations::RelationProvider>> {
+        Vec::new()
+    }
+
+    /// Framework modules this language contributes (P4-020): each detects
+    /// its framework in a project and reads one file at a time for
+    /// endpoints, registrations, entities and the like. Run only for
+    /// projects where they were detected, when asked.
+    fn framework_modules(&self) -> Vec<std::sync::Arc<dyn crate::frameworks::FrameworkModule>> {
         Vec::new()
     }
 
