@@ -2,6 +2,9 @@
 title: Debug and predict
 ---
 
+import ThemedImage from '@theme/ThemedImage';
+import useBaseUrl from '@docusaurus/useBaseUrl';
+
 # Debug and predict
 
 Sorite debugs through the Debug Adapter Protocol with the adapter you install:
@@ -87,6 +90,14 @@ The debugger connects to whatever program listens at the endpoint and can run co
 Endpoints on this computer only: Sorite refuses other hosts, a port that also listens beyond loopback (other computers could control that program), and on Linux a port opened by another user. An endpoint written in a shared configuration file is used only after you press **Allow Attaching to …** in the configuration's Debug preview; the permission lasts until Sorite closes or the endpoint changes. Agents never attach.
 
 A frame whose source is not your own says so in the call stack: `(npm package)`, `(Python package)`, `(generated)`, `(outside the workspace)`, or `(from the debugger, not a file)` for code the debugger serves itself (generated or decompiled). Async boundaries the debugger reports appear as separators that cannot be selected.
+
+<ThemedImage
+  alt="The debugger stopped at a breakpoint, with the Console showing the messages a logpoint wrote on the way (&quot;net is 1999&quot;) between the program's own output."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/debugging/logpoints-light.png'),
+    dark: useBaseUrl('/img/docs/guides/debugging/logpoints-dark.png'),
+  }}
+/>
 
 ## Ask AI about the paused program
 

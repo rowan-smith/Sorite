@@ -2,6 +2,9 @@
 title: Profiling and resources
 ---
 
+import ThemedImage from '@theme/ThemedImage';
+import useBaseUrl from '@docusaurus/useBaseUrl';
+
 # Profiling and resources
 
 Find where your program spends CPU time or allocates memory with each language's own profiler, compare benchmark runs, and see what Sorite and the tools it started are using.
@@ -20,6 +23,14 @@ Find where your program spends CPU time or allocates memory with each language's
 | C# and .NET | dotnet-trace |
 | Rust, C and C++ | Linux `perf` (Linux only) |
 
+<ThemedImage
+  alt="A CPU profile of a Node.js program as a flame graph in the Profiler."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/profiling-and-resources/flame-graph-light.png'),
+    dark: useBaseUrl('/img/docs/guides/profiling-and-resources/flame-graph-dark.png'),
+  }}
+/>
+
 ### Allocation profiles
 
 Set **Measure** to **Allocations** in the configuration (`profile_kind = "allocations"` in the file). The profile then counts **bytes** by allocation stack, and the same hotspots, call tree and flame graph show where memory was allocated.
@@ -31,6 +42,14 @@ Set **Measure** to **Allocations** in the configuration (`profile_kind = "alloca
 | Java | Java Flight Recorder allocation samples (part of the JDK) | Sampled allocations, each weighted with the bytes it stands for; the allocated class is the innermost frame |
 | Rust, C and C++ | Valgrind Massif (Linux only) | Heap live at the largest snapshot Massif took; programs run many times slower |
 | C# and .NET | Not available yet | Refused with the reason |
+
+<ThemedImage
+  alt="An allocation profile of a Node.js program: loadOrders and groupByItem hold almost all of the memory."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/profiling-and-resources/allocations-light.png'),
+    dark: useBaseUrl('/img/docs/guides/profiling-and-resources/allocations-dark.png'),
+  }}
+/>
 
 ### Threads, timeline and links
 

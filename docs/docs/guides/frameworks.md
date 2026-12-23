@@ -3,6 +3,9 @@ title: Frameworks
 description: Show the frameworks a project uses and what they declare (routes, service registrations, options, entities, migrations, components, launch profiles), with links from each route to its handler and each registration to its implementation.
 ---
 
+import ThemedImage from '@theme/ThemedImage';
+import useBaseUrl from '@docusaurus/useBaseUrl';
+
 # Frameworks
 
 **Show Frameworks of the Current Project** detects the frameworks the current project uses and lists what they declare: HTTP routes, dependency-injection registrations, configuration bindings, database entities and migrations, routable components and launch profiles. Each route links to its handler and each registration to its implementation, so you can go from `GET /api/orders/{id}` straight to the method that answers it.
@@ -23,6 +26,14 @@ The window shows:
 - **Each row**: the fact (click it to open where it was read), its detail, its file and line, its basis, and its link: **Go to handler**, **Go to implementation**, **Go to injected type**, **Go to component**, **Go to entity class** and so on. When several declarations carry the name, each candidate is listed; when none does (a library type, for example), the row says so.
 
 **Scan Again** reads the files again after you change them; **Cancel** stops a running scan.
+
+<ThemedImage
+  alt="The Frameworks window beside a FastAPI service: FastAPI and SQLAlchemy detected, five endpoints with links to their handlers, and the injection points."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/frameworks/frameworks-light.png'),
+    dark: useBaseUrl('/img/docs/guides/frameworks/frameworks-dark.png'),
+  }}
+/>
 
 ## How sure the facts are
 
