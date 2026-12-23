@@ -16,7 +16,7 @@ use crate::documents::DocumentId;
 use crate::trust::Permission;
 
 /// Bounds on what one context call returns.
-const MAX_FILE_BYTES: u64 = 256 * 1024;
+pub(crate) const MAX_FILE_BYTES: u64 = 256 * 1024;
 const DOCUMENT_WINDOW_LINES: u32 = 40;
 const MAX_LISTED: usize = 200;
 /// Lines either side of top-level code shared in place of a definition.

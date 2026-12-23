@@ -45,8 +45,7 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - DS Stage A (only if the owner has approved database tooling): `../docker-services/` DS-001 to DS-006, Services foundations that P4-028 builds on; checkpoint at DS-006
 - 028: Database foundation: connections, credentials and safeguards (`028-database-connections.md`; depends: Owner approval; Phase 3 013C (secure storage and consent patterns); P4-001)
 - 029: Database schema intelligence and SQL tooling (`029-database-schema-sql-tooling.md`; depends: P4-028)
-- 034: AI workflows grounded in deterministic evidence (`034-ai-workflows-evidence.md`; depends: P4-033, P4-030)
-  - **Checkpoint: stop for owner review.** Database (if approved), differentiation features and AI (028–034): security review of new data flows and owner confirmation of which experimental features stay enabled.
+- **Checkpoint after 034 (034 done; 028 and 029 gated): stop for owner review.** Database (if approved), differentiation features and AI (028–034): security review of new data flows and owner confirmation of which experimental features stay enabled. Evidence: /docs/docs/roadmap/phase-4-validation.md#p4-034-checkpoint.
 - AG Stage C (part): `../agentic/` AG-013, AG-014, AG-015, AG-017 (testing and coverage, profiling and listings, language intelligence and VCS and package proposals, HTTP client)
 - AW-011 and AW-012: `../agentic-workbench/` (engineering integration and provenance; concurrency, conflicts and worktree evaluation with a decision request)
 - EM Stages B and C: `../extension-management/` EM-007 to EM-016 (first-party modularity, disable contract, scopes, diagnostics); checkpoints at EM-013 and EM-016

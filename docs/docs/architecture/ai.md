@@ -58,6 +58,9 @@ In the **AI** menu and the command palette. Each builds its context through the 
 | Explain Debugger State | the paused debugger's stack, values and prediction | words |
 | Explain Prediction | the same snapshot | words |
 | Suggest Fix from Debugger | the snapshot and the code around the caret | edit proposal with a regression test |
+| Review Changes with Evidence | uncommitted changes, all problems, the last affected-tests answer | words in two parts: evidence, then commentary labelled "Hypothesis:" |
+| Explain Architecture | the project graph and detected framework facts | words |
+| Document Code | the selection or the enclosing definition | edit proposal (documentation comments) |
 
 The commands are **workflows**: data entries (an instruction, a context recipe, an answer kind and a tool allow-list) in a registry the core's AI session holds. Later features add entries; none adds code paths. A snapshot test keeps the original eleven entries' prompts and recipes byte-identical. The six added in Phase 3 036 run in the core (`ai.generateCommitMessage`, `ai.explainConflict`, `ai.explainCoverage`, `ai.explainProfile`, `ai.explainDependencies`, `ai.explainArtifact`): each prepares the usual preview, and none proposes edits, calls tools, commits, installs or changes version control. With AI turned off they say so before anything else.
 
@@ -345,6 +348,21 @@ sequenceDiagram
 - **Stale answers**: the answer carries the index, folders, permissions and open documents it was asked against, and is refused once any changed. A declaration whose name is no longer on the indexed line is refused when added or sent.
 - **Bounds**: 8 names, the index's own lookup limit per name, 12 suggestions, a one-slot channel, 80 lines per declaration. Dropping the lookup cancels its worker.
 - **Quality**: matching is by name, not meaning. On a fixed 20-question set over Flask, the wanted declaration was first for 13 questions and in the top five for 16. The 4 misses describe it in words only ("the test client" for `test_client`). See the [P4-033 ledger](../roadmap/phase-4-validation.md#p4-033).
+
+### Citation checks
+
+After a words answer (P4-034), the core checks what it cites. Nothing is sent and no language server is started.
+
+| Citation | Found when | Flagged when |
+|---|---|---|
+| A file, with an optional `:line` or `:start-end` | it is inside the folders, the outbound path policy lets it be shared, and the lines exist | no such file, not shareable, lines past the end, or the open document's revision differs from the revision that was shared |
+| A backticked name | it is a word of the shared context, or a symbol index lookup declares it | neither (or the index is off) |
+
+- A bare file name counts only when a language claims its extension (or `.txt`), so "e.g." is not a file.
+- Index lookups reuse the answer-link lookup: one worker, cancelled when dropped, refused once the index or folders change.
+- Bounds: 32 files, 32 names, 20,000 context words. A closed file is read only when a line is cited: at most 256 KiB per file and 1 MiB per answer. Past either limit the citation is flagged as "lines not checked" rather than read. Open documents are counted from memory.
+- A path that leaves its folder (`..`) is not treated as a citation and is never opened.
+- The chat shows the evidence list (each item's source and class) above the result. **Found** means it exists, not that the claim is right.
 
 ### Context safety
 

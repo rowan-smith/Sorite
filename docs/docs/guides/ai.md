@@ -79,6 +79,35 @@ The preview lists every piece of context with its source and class before anythi
   }}
 />
 
+### Evidence and citation checks
+
+After an answer, the conversation tab lists the evidence that was shared (**Evidence shared:**, with each item's class) and then what Sorite found when it checked the answer's citations.
+
+<ThemedImage
+  alt="An answer citing src/lib.rs:9, basket_total and with_vat, which Sorite found, and src/coupons.rs:3 and apply_coupon, which it flagged in warning colour."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/ai/citations-light.png'),
+    dark: useBaseUrl('/img/docs/guides/ai/citations-dark.png'),
+  }}
+/>
+
+- **Files** such as `src/lib.rs:9` are **Found** when the file is in your folders, may be shared, and has that line. They are **Flagged** when there is no such file, the file may not be shared, the line is past the end, or you edited the file after it was shared.
+- **Names** in backticks are **Found** when they appear in what was shared, or Sorite's symbol index declares them. Otherwise they are **Flagged** as "not in the shared context and not declared in the open folders". Looking a name up reads the index on a background thread and starts nothing.
+- **Found** means the file or name exists. It does not mean the claim about it is right.
+- Common words in backticks (`None`, `true`, numbers) are not citations. At most 32 files and 32 names are checked per answer. A file cited with a line is read to count its lines (up to 256 KiB per file, 1 MiB per answer); past that, the citation says its lines were not checked.
+
+### Workflows that cite evidence
+
+Three AI commands build their answer on what Sorite has computed:
+
+| Command | Shares | Answer |
+|---|---|---|
+| **AI: Review Changes with Evidence** | Uncommitted changes, all problems, and the affected tests if you ran **Find Affected Tests** | Two parts: **Evidence** (what the shared items show) and **Commentary**, where every opinion starts with "Hypothesis:" |
+| **AI: Explain Architecture** | The project graph and the framework facts Sorite detected | Words |
+| **AI: Document Code** | The selection or the definition around the caret | Documentation comments as an edit proposal you review |
+
+A source with nothing to give is listed in the preview as missing, with what to do (for example "run Find Affected Tests"), and nothing is made up in its place. None of the three commits, runs tests or changes files on its own.
+
 Every approval is a fixed dialog of Sorite's own, never text from the provider: the request preview, the agent's plan, a task the agent wants to run, inline suggestions for a folder and sharing the debugger's state. **Escape** or **Cancel** always declines, and focus starts on **Cancel**. If what was asked changes while the dialog is open (for example the agent replaces its plan), approving is refused and you are asked to look again.
 
 A proposal opens in a review dialog: each file and each edit has its own checkbox on the left, and the proposed text is on the right, with added and removed lines marked. **Apply selected** applies only what is checked, as one step you can undo.

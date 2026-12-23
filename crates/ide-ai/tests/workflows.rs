@@ -180,3 +180,41 @@ fn the_036_workflows_read_only_and_say_what_they_need() {
             .contains("never call an incomplete audit clean")
     );
 }
+
+/// The P4-034 workflows are registry entries composed of registered
+/// context sources: the evidence review and the architecture explanation
+/// read only, documentation is a reviewed proposal; none calls tools.
+#[test]
+fn the_evidence_workflows_compose_registered_sources() {
+    use ide_ai::host::ContextRequest;
+    use ide_ai::workflows::Workflows;
+    let registry = Workflows::built_in();
+    let get = |id: &str| registry.get(id).cloned().expect(id);
+    let review = get("sorite.workflow.reviewWithEvidence");
+    assert!(!review.proposes_edits() && review.tools.is_empty() && !review.is_debugger());
+    assert!(review.instruction.contains("Hypothesis:"));
+    let nothing = CommandSite::default();
+    assert_eq!(
+        review.context(&nothing),
+        Ok(vec![
+            ContextRequest::VcsChanges,
+            ContextRequest::Diagnostics { document: None },
+            ContextRequest::AffectedTests,
+        ])
+    );
+    let architecture = get("sorite.workflow.explainArchitecture");
+    assert!(!architecture.proposes_edits() && architecture.tools.is_empty());
+    assert_eq!(
+        architecture.context(&nothing),
+        Ok(vec![
+            ContextRequest::Projects,
+            ContextRequest::Frameworks { project: None },
+        ])
+    );
+    let document = get("sorite.workflow.documentCode");
+    assert!(document.proposes_edits() && document.tools.is_empty());
+    assert_eq!(
+        document.context(&nothing),
+        Err("open a document first".into())
+    );
+}

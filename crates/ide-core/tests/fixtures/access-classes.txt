@@ -1,6 +1,8 @@
 command ai.allowDebuggerSharing Command
 command ai.allowInline Command
+command ai.documentCode Command
 command ai.editSelection Command
+command ai.explainArchitecture Command
 command ai.explainArtifact Command
 command ai.explainBuildFailure Command
 command ai.explainConflict Command
@@ -17,6 +19,7 @@ command ai.generateCommitMessage Command
 command ai.generateTests Command
 command ai.inlineSuggest Command
 command ai.reviewChanges Command
+command ai.reviewWithEvidence Command
 command ai.stopDebuggerSharing Command
 command ai.stopInline Command
 command ai.suggestDebugFix Command

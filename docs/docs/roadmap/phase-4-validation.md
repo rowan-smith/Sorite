@@ -201,7 +201,7 @@ Status of every Phase 4 package against what Phase 3 delivered, read from the [P
 | P4-031 Architecture views | Done | Dependency graph view (028) as input | Project and package graph with cycles, boundary rules with schema, violations in Problems and the editor; no module view (no provider supplies imports) ([P4-031](#p4-031)) |
 | P4-032 Code evolution | Done | History, annotations, graph (009) | Symbol-level history, change frequency, co-change, review links; ADR 0094 D2 to D4 (neutral filters, legacy statuses, bound review operations); D1 OAuth waits for its design ([P4-032](#p4-032)) |
 | P4-033 Repository-aware AI | Done | Index-first retrieval, declaration, affected-tests and framework sources, confidence classes, index tools ([ledger](#p4-033)) | Database metadata (P4-028/029 gated) |
-| P4-034 AI workflows | Missing | — | All (needs P4-033, P4-030) |
+| P4-034 AI workflows | Done | Citation checks, evidence list, Review with Evidence, Explain Architecture, Document Code ([ledger](#p4-034)) | Graph-edge citations; generated tests are not run by the workflow |
 | P4-035 Extension API maturity | Partial | Declarative extensions, contracts (Phase 3A), EM Stage A | Versioned APIs, dependencies, contribution points; EM-007 to EM-016 first |
 | P4-036 Executable runtime | Partial | Evaluation page ([extension runtime evaluation](./extension-runtime-evaluation.md)) | Prototype; PV-13 containment (carried) |
 | P4-037 Toolchain maturity | Partial | Discovery, resolution, managed installs, settings (013A to 013E) | Health checks, environment config, build-system discovery; two carried defects |
@@ -2852,3 +2852,108 @@ Built on the shared shell, in the AI conversation tab (U11):
 - **Class per source.** The class is per source, so an exported provider fact with its own confidence is still labelled derived.
 - **Linux only.** Checked on Linux only.
 - **No real model.** Not tried with a real model: the agent run uses a scripted model and the wire check uses a loopback fixture.
+
+## P4-034: AI workflows grounded in deterministic evidence {#p4-034}
+
+Sorite now checks what an AI answer cites. Files and lines must exist, be shareable and be unchanged since sharing. Names must be in the shared context or declared in the symbol index. Anything else is flagged in the conversation, below the list of evidence that was shared. Three new workflows build on computed evidence: Review Changes with Evidence, Explain Architecture and Document Code ([guide](../guides/ai.md#evidence-and-citation-checks), [architecture](../architecture/ai.md#citation-checks)).
+
+![An answer with two citations Sorite found and two it flagged: a file that does not exist and a function nobody declares.](/img/docs/guides/ai/citations-dark.png)
+
+### Changed files {#p4-034-files}
+
+- `ide-ai` `workflows.rs`: `ContextNeed::AffectedTests` and `Frameworks`, plus three registry entries: `reviewWithEvidence` (changes, all problems, affected tests; instruction separates **Evidence** from **Commentary** with "Hypothesis:" labels), `explainArchitecture` (project graph and framework facts) and `documentCode` (proposal). No new backend: each is a data entry composed of registered sources.
+- Core:
+  - `ai_citations.rs` (new): `check_citations`, `poll_citations`, `CitationCheck`, `Verdict` (Verified, InContext, Checking, Flagged) and `context_words`.
+  - `ai_session.rs`: `Chat.evidence`, `Chat.grounding` and `Chat.citations`, filled when a request is sent and checked when a words answer finishes. No new `Ide` field.
+  - `commands.rs` and `command_handlers.rs`: `ai.reviewWithEvidence`, `ai.explainArchitecture` and `ai.documentCode`.
+- Workbench: `AiView.evidence`, `citations` and `citation_summary`. Native: an "Evidence shared" line, a citations status line and one line per citation (warning colour when flagged).
+- Tests:
+  - New: `crates/ide-core/tests/ai_workflows_evidence.rs` (in the test tiers), unit tests in `ai_citations.rs`.
+  - Extended: `crates/ide-ai/tests/workflows.rs`.
+  - Fixtures: commands, access classes, reference commands, UI inventory, and the AI chat scene snapshots in both themes.
+- Docs: guides/ai.md and architecture/ai.md, with the `citations` screenshot in both themes (scene `guides/ai/citations`).
+
+### Decisions {#p4-034-decisions}
+
+- **Check after, never rewrite.** The answer is shown as the model wrote it. The check sits beside it and cannot change it.
+- **Found is existence, not truth.** The summary says so in the product. A citation that resolves can still carry a wrong claim.
+- **Lookups reuse answer links.** Names go through the existing answer-link index lookup (one worker, cancelled on drop, refused when the index or folders change). Nothing starts a language server.
+- **Missing evidence is said, not invented.** Review with Evidence lists the affected tests as omitted, with "run Find Affected Tests", when no answer exists.
+- **No execution from workflows.** Test generation and refactoring stay reviewed proposals. Running tests or applying refactorings stays with the test runner, the refactoring engine and the agent's approved plan (AG-012 rules unchanged).
+
+### Requirement trace {#p4-034-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Answers cite symbols and files the person can open | Existing answer links open them. New: every cited file and name is checked (`citations_resolve_or_are_flagged_against_the_folders`) |
+| Fabricated citations detected and flagged | Same test: missing file, excluded file, line past the end, edited since sharing, invented name. End to end: `review_with_evidence_lists_its_evidence_and_flags_fabricated_citations` flags exactly `src/checkout.rs:4` and `checkout_total` |
+| Review combines deterministic findings with commentary, visibly separated | `reviewWithEvidence` recipe (changes, problems, affected tests) and instruction; preview lists each source and class; the evidence list in the chat equals what was sent |
+| Architecture explanations | `explainArchitecture` (project graph, framework facts) |
+| Documentation as reviewed edits | `documentCode` is a proposal workflow (`the_evidence_workflows_compose_registered_sources`) |
+| Diagnostic and failure investigation | Already delivered: Explain Build / Test Failure, Explain Diagnostics and the debugger workflows |
+| Multi-file change planning with reviewed plan and edits | Already delivered by the agent (approved plan, reviewed proposals, AG-012) |
+| Test generation and refactoring that run through the runner and engine | Not added here: Generate Tests stays a proposal; an agent can run tests only through its approved plan |
+| Workflows are compositions, no workflow-specific backend | Registry entries only; no new tool or source |
+| Every answer distinguishes facts from hypotheses | Classes on every shared item (P4-033), "Hypothesis:" in the review instruction, citation status per answer |
+| No autonomous commits or pushes | The end-to-end test asserts the working tree is unchanged and nothing is committed |
+| Bounds, no UI-thread work, nothing while unused | 32 files, 32 names, 20,000 context words; closed files read only for a cited line, 256 KiB each and 1 MiB per answer (found in the checkpoint security review, tested); index lookups on a worker; the check runs only when an answer finishes |
+
+### Unified UI {#p4-034-ui}
+
+In the AI conversation tab (U11), on shared status and text lines. Flagged lines use the warning token, so evidence and hypothesis are visually distinct. The commands reach the menus and palette through the one command path.
+
+### Limitations and unverified behaviour {#p4-034-limits}
+
+- **Graph edges and test outcomes are not checked.** Only files, lines and backticked names are.
+- **AG-009 evidence ids are not used by chat answers.** Agent diagnoses keep their evidence records; chat answers are checked by citation instead.
+- **A name found anywhere counts.** A declared name is found even if the answer attaches it to the wrong file.
+- **Linux only, no real model.** Checked on Linux with a loopback fixture provider; hosted models are not verified in CI.
+
+## Checkpoint after P4-034: differentiation and AI {#p4-034-checkpoint}
+
+Packages P4-030 to P4-034 are done. P4-028 and P4-029 (database) stay gated and were not started. This section is the security review of the new data flows and the list of features the owner is asked to keep on or off.
+
+### Security review of new data flows {#p4-034-security}
+
+```mermaid
+flowchart LR
+  W[Workspace files and VCS] --> C[Core workers]
+  C --> UI[Native views]
+  C -->|preview, then Send| AI[AI provider]
+  C -->|bound preview, then Send| H[GitHub / GitLab]
+  AI -->|answer| K[Citation check]
+  K --> W
+```
+
+| Flow | Leaves the machine? | Controls | Finding |
+|---|---|---|---|
+| P4-030 change impact: revisions and working changes read through the VCS provider; names searched in the folders | No | Off by default (`experiments.change_impact`); bounded (300 files, 1 MiB each, 2,000 symbols, 500 names, 20,000 searched files of 512 KiB); worker with cancellation | None |
+| P4-031 architecture: `.sorite/architecture.toml` parsed against schema `sorite-architecture` | No | Parsed, never executed; 64 KiB, 500 rules, bounded units and edges | None |
+| P4-032 history: file and symbol history, co-change, review references | No | Only when a view asks; one worker; 500, 200 and 100 revision caps; review references parsed from messages as text, never fetched | None |
+| P4-032 hosted reviews: approve, request changes, resolve, statuses | Yes, to the configured host | Bound previews: the account fingerprint and the change request head are re-read before sending, and a change voids the preview; credential headers redacted; GitHub thread resolve unavailable (GraphQL only) and shown as such | None. D1 OAuth stays unbuilt until its design is approved |
+| P4-033 AI index context and agent index tools | Yes, to the AI provider, after the preview | Suggest, never attach; outbound path policy (sharing, `[ai] exclude`, ignored, secret); classes on every item; opening `<context` and `<tool-output` tags escaped (found in P4-033 by the injection corpus, fixed); tools inside the agent's existing grant | Fixed in P4-033 |
+| P4-034 workflows and citation checks | Workflows: yes, after the preview. Citation checks: no | Workflows are registry entries using registered sources; checks run after an answer, on files inside the folders the path policy allows | **Found and fixed here:** the check could read up to 32 files of 256 KiB (8 MiB) on the session thread when an answer finished. Closed files are now read only when a line is cited, within 1 MiB per answer, and larger files are reported as not checked (`citations_resolve_or_are_flagged_against_the_folders`) |
+
+Unchanged gates: database (P4-028, P4-029), remote development (P4-039), extension runtimes (P4-036), agentic approval (AG-012 rules; no standing charter), and evaluation consent. No new executable, process boundary or analysis host was added in P4-030 to P4-034.
+
+### Experimental and default-on features {#p4-034-features}
+
+| Feature | Default | Recommendation |
+|---|---|---|
+| Change impact analysis (`experiments.change_impact`) | Off | Keep experimental and off: precision on the corpora is low (Flask 8.9%, axum 7.4%) |
+| Architecture views and boundary rules | On (needs a rules file for violations) | Keep on |
+| History at the point of use | On (runs only when shown) | Keep on |
+| Hosted review actions (D2 to D4) | On when signed in to a host | Keep on |
+| AI index context, confidence classes, agent index tools | On when AI is on (AI is off by default) | Keep on |
+| Citation checks and evidence list | On when AI is on | Keep on |
+| Evidence workflows (Review with Evidence, Explain Architecture, Document Code) | On when AI is on | Keep on |
+
+### Verification status {#p4-034-verification}
+
+- Linux: the affected suites pass locally (ide-ai, the ide-core AI targets, ide-workbench, sorite-desktop); clippy clean, including the Windows cross-check of ide-ai, ide-core and ide-workbench.
+- Windows and macOS: not run for P4-034 yet. macOS verification remains required before final Phase 4 acceptance, and cancelled or unexecuted jobs are not recorded as passed.
+- Hosted models are not verified in CI; the workflow tests use a loopback fixture provider.
+
+### Owner decision {#p4-034-owner}
+
+Pending.

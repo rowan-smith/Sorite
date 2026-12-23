@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 375 working, 0 partial, 0 missing.
+Totals: 378 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -22,7 +22,9 @@ Totals: 375 working, 0 partial, 0 missing.
 |---|---|---|---|---|---|---|
 | AI: Allow Sharing Debugger State… | `ai.allowDebuggerSharing` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
 | AI: Allow Inline Suggestions in This Folder… | `ai.allowInline` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Document Code | `ai.documentCode` | palette | palette, main menu | working | Right bar: AI tool window (preview, then the answer in the chat); the proposal opens in the review dialog | P4-034 |
 | AI: Edit Selection… | `ai.editSelection` | palette, application menu | palette, main menu, editor menu | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Explain Architecture | `ai.explainArchitecture` | palette | palette, main menu | working | Right bar: AI tool window (preview, then the answer in the chat) | P4-034 |
 | AI: Explain Artifact | `ai.explainArtifact` | palette | palette, main menu | working | Right bar: AI tool window (preview, then the answer in the chat); the core picks the last inspected artifact | Phase 3 036 / NF-027 |
 | AI: Explain Build Failure | `ai.explainBuildFailure` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
 | AI: Explain Merge Conflict | `ai.explainConflict` | palette | palette, main menu | working | Right bar: AI tool window (preview, then the answer in the chat) | Phase 3 036 / NF-027 |
@@ -39,6 +41,7 @@ Totals: 375 working, 0 partial, 0 missing.
 | AI: Generate Tests | `ai.generateTests` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
 | AI: Inline Suggestion | `ai.inlineSuggest` | palette, application menu, key | palette, main menu, key | working | Right bar: AI tool window; editor context menu | NF-020 |
 | AI: Review Changes | `ai.reviewChanges` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Review Changes with Evidence | `ai.reviewWithEvidence` | palette | palette, main menu | working | Right bar: AI tool window (preview, then the answer in the chat) | P4-034 |
 | AI: Stop Sharing Debugger State | `ai.stopDebuggerSharing` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
 | AI: Stop Inline Suggestions | `ai.stopInline` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
 | AI: Suggest Fix from Debugger | `ai.suggestDebugFix` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |

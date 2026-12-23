@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-305 commands.
+308 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -29,7 +29,9 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 |---|---|---|---|---|
 | AI: Allow Inline Suggestions in This Folder… |  |  | always | `ai.allowInline` |
 | AI: Allow Sharing Debugger State… |  |  | always | `ai.allowDebuggerSharing` |
+| AI: Document Code |  |  | always | `ai.documentCode` |
 | AI: Edit Selection… |  |  | an editor has focus; text is selected | `ai.editSelection` |
+| AI: Explain Architecture |  |  | always | `ai.explainArchitecture` |
 | AI: Explain Artifact |  |  | always | `ai.explainArtifact` |
 | AI: Explain Build Failure |  |  | always | `ai.explainBuildFailure` |
 | AI: Explain Coverage |  |  | always | `ai.explainCoverage` |
@@ -46,6 +48,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | AI: Generate Tests |  |  | an editor has focus | `ai.generateTests` |
 | AI: Inline Suggestion | Alt+\ | ⌥\ | an editor has focus | `ai.inlineSuggest` |
 | AI: Review Changes |  |  | always | `ai.reviewChanges` |
+| AI: Review Changes with Evidence |  |  | always | `ai.reviewWithEvidence` |
 | AI: Stop Inline Suggestions |  |  | always | `ai.stopInline` |
 | AI: Stop Sharing Debugger State |  |  | always | `ai.stopDebuggerSharing` |
 | AI: Suggest Fix |  |  | always | `ai.suggestFix` |

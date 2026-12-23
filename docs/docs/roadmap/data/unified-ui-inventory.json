@@ -2135,6 +2135,27 @@
    "place": "Editor: context menu; Version Control tool window: History section (U8, U10)",
    "package": "P4-032",
    "note": "A history tab of the symbol's lines (contract 1.1 line-range history); history_context_ui.rs on model::history_context"
+  },
+  "ai.reviewWithEvidence": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Right bar: AI tool window (preview, then the answer in the chat)",
+   "package": "P4-034",
+   "note": "Run by the core as a registered workflow; citations in the answer are checked by the core"
+  },
+  "ai.explainArchitecture": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Right bar: AI tool window (preview, then the answer in the chat)",
+   "package": "P4-034",
+   "note": "Run by the core as a registered workflow; citations in the answer are checked by the core"
+  },
+  "ai.documentCode": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Right bar: AI tool window (preview, then the answer in the chat); the proposal opens in the review dialog",
+   "package": "P4-034",
+   "note": "Run by the core as a registered workflow; citations in the answer are checked by the core"
   }
  },
  "views": {

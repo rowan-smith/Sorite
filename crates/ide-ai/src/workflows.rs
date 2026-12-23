@@ -76,6 +76,10 @@ pub enum ContextNeed {
     Dependencies,
     /// The most recently opened inspected artifact's summary.
     Artifact,
+    /// The latest affected-tests answer (P4-024).
+    AffectedTests,
+    /// The facts of the last framework scan (P4-020/021).
+    Frameworks,
 }
 
 /// How the answer is used.
@@ -202,6 +206,8 @@ impl Workflow {
                         "open a file of a project whose dependencies Sorite reads".to_owned()
                     })?,
                 },
+                ContextNeed::AffectedTests => ContextRequest::AffectedTests,
+                ContextNeed::Frameworks => ContextRequest::Frameworks { project: None },
                 ContextNeed::Artifact => ContextRequest::Artifact {
                     artifact: site
                         .artifact
@@ -382,6 +388,43 @@ pub fn built_in_workflows() -> Vec<Workflow> {
             "Review these uncommitted changes for bugs and risks.",
             [VcsChanges],
             Prose,
+            None
+        ),
+        built_in!(
+            "sorite.workflow.reviewWithEvidence",
+            "Review changes with evidence",
+            "Review these uncommitted changes in two parts. Under the heading \"Evidence\", list \
+             only what the context shows: the reported problems in changed files and the \
+             affected tests, each with its file as path:line and its class (observed or \
+             derived) from the context element. Under the heading \"Commentary\", give your own \
+             review of bugs and risks, starting each point with \"Hypothesis:\". Cite files as \
+             path:line and symbols in backticks only as they appear in the context. Where an \
+             item the review needs is missing (no affected-tests answer, no problems), say so \
+             instead of guessing.",
+            [VcsChanges, AllDiagnostics, AffectedTests],
+            Prose,
+            None
+        ),
+        built_in!(
+            "sorite.workflow.explainArchitecture",
+            "Explain architecture",
+            "Explain this workspace's architecture from the project graph and framework facts: \
+             its projects, their targets and how they depend on each other, entry points, and \
+             the main framework pieces (endpoints, services, entities). Cite projects, files as \
+             path:line and symbols in backticks only as they appear in the context, and label \
+             anything the context does not show as a hypothesis.",
+            [Projects, Frameworks],
+            Prose,
+            None
+        ),
+        built_in!(
+            "sorite.workflow.documentCode",
+            "Document code",
+            "Write documentation comments for this code in the language's usual style, as an \
+             edit. Describe only what the code shows (parameters, return values, errors, side \
+             effects); do not change any code, and do not invent behaviour.",
+            [SelectionOrSymbol],
+            Proposal,
             None
         ),
         built_in!(

@@ -12,6 +12,7 @@ pub mod agent_debug_tools;
 pub mod agent_evidence;
 pub mod agent_observe;
 pub mod agent_sessions;
+pub mod ai_citations;
 mod ai_context_index;
 mod ai_context_more;
 mod ai_context_sources;

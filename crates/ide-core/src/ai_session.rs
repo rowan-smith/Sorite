@@ -128,6 +128,14 @@ pub struct Chat {
     pub suggestions: Option<crate::ai_retrieval::ContextSuggestions>,
     /// The suggestion lookup in flight (dropping it cancels the worker).
     pub suggestion_lookup: Option<crate::ai_retrieval::ContextLookup>,
+    /// What the request being answered shared, as "source path (class)"
+    /// lines: the evidence the answer may rest on (P4-034).
+    pub evidence: Vec<String>,
+    /// The words of that shared context, to tell a cited name the model
+    /// was shown from one it was not.
+    pub grounding: std::sync::Arc<std::collections::BTreeSet<String>>,
+    /// The last prose answer's citations as the core checked them.
+    pub citations: Option<crate::ai_citations::CitationCheck>,
 }
 
 impl Default for Chat {
@@ -136,6 +144,9 @@ impl Default for Chat {
             attachments: Vec::new(),
             suggestions: None,
             suggestion_lookup: None,
+            evidence: Vec::new(),
+            grounding: Default::default(),
+            citations: None,
             turns: Vec::new(),
             history: Conversation::new(AI_HISTORY_TURNS, AI_HISTORY_BYTES),
             history_loaded: false,
@@ -763,6 +774,13 @@ impl AiSession {
         self.changed();
         let destination = prepared.destination();
         let shared = prepared.shared_files();
+        let evidence: Vec<String> = prepared
+            .bundle
+            .pieces
+            .iter()
+            .map(|p| p.provenance.describe())
+            .collect();
+        let grounding = crate::ai_citations::context_words(&prepared.bundle.render());
         let answer = prepared.answer;
         let pricing = prepared.route.pricing.clone();
         let model = prepared.route.route.model.to_string();
@@ -803,6 +821,9 @@ impl AiSession {
         chat.pending = Some(pending);
         chat.answer = answer;
         chat.shared = shared;
+        chat.evidence = evidence;
+        chat.grounding = grounding;
+        chat.citations = None;
         chat.model = model;
         chat.sent_to = format!("Sent to {destination}");
         chat.status = if answer == Answer::EditPlan {
@@ -849,6 +870,8 @@ impl AiSession {
         self.chat.can_retry = false;
         self.chat.status.clear();
         self.chat.usage = None;
+        self.chat.citations = None;
+        self.chat.evidence.clear();
         crate::config::clear_ai_history(ide.config_paths())
             .map_err(|err| format!("History not cleared: {err}"))
     }
@@ -967,6 +990,16 @@ impl AiSession {
             self.chat.attachments.push(Attachment { label, request });
         }
         Ok(())
+    }
+
+    /// Take the citation lookup's answer once it has one (bookkeeping
+    /// only: a channel read).
+    pub fn poll_citations(&mut self, ide: &Ide) {
+        if let Some(check) = &mut self.chat.citations
+            && ide.poll_citations(check)
+        {
+            self.changed();
+        }
     }
 
     /// Forget the suggestions (and stop a lookup in flight).
@@ -1204,6 +1237,11 @@ impl AiSession {
         };
         match self.chat.answer {
             Answer::Prose | Answer::Inline => {
+                self.chat.citations = Some(ide.check_citations(
+                    &answer_text,
+                    &self.chat.grounding,
+                    &self.chat.shared,
+                ));
                 if let Some(id) = self.chat.conversation.clone() {
                     // A chat in a conversation: the store keeps the answer.
                     if pending.with_history {

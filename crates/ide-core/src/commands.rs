@@ -66,6 +66,9 @@ pub mod ids {
     pub const AI_EXPLAIN_PROFILE: &str = "ai.explainProfile";
     pub const AI_EXPLAIN_DEPENDENCIES: &str = "ai.explainDependencies";
     pub const AI_EXPLAIN_ARTIFACT: &str = "ai.explainArtifact";
+    pub const AI_REVIEW_WITH_EVIDENCE: &str = "ai.reviewWithEvidence";
+    pub const AI_EXPLAIN_ARCHITECTURE: &str = "ai.explainArchitecture";
+    pub const AI_DOCUMENT_CODE: &str = "ai.documentCode";
     pub const AI_ALLOW_DEBUGGER: &str = "ai.allowDebuggerSharing";
     pub const AI_STOP_DEBUGGER: &str = "ai.stopDebuggerSharing";
     pub const AI_AGENT: &str = "ai.toggleAgent";
@@ -1611,6 +1614,12 @@ impl CommandRegistry {
                 "AI: Explain Dependencies and Vulnerabilities",
             ),
             (ids::AI_EXPLAIN_ARTIFACT, "AI: Explain Artifact"),
+            (
+                ids::AI_REVIEW_WITH_EVIDENCE,
+                "AI: Review Changes with Evidence",
+            ),
+            (ids::AI_EXPLAIN_ARCHITECTURE, "AI: Explain Architecture"),
+            (ids::AI_DOCUMENT_CODE, "AI: Document Code"),
             (ids::AI_ALLOW_DEBUGGER, "AI: Allow Sharing Debugger State…"),
             (ids::AI_STOP_DEBUGGER, "AI: Stop Sharing Debugger State"),
             (ids::AI_AGENT, "AI: Toggle Agent"),

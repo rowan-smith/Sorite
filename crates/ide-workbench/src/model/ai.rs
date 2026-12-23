@@ -573,6 +573,43 @@ pub struct AiView {
     pub agent_limits: String,
     /// Declarations the symbol index suggests for the question (P4-033).
     pub suggestions: Option<Suggestions>,
+    /// What the answered request shared, as "source path (class)" (P4-034).
+    pub evidence: Vec<String>,
+    /// The last answer's citations as the core checked them: one line
+    /// each, and whether it is flagged.
+    pub citations: Vec<(String, bool)>,
+    /// "3 citations checked, 1 flagged", or the lookup still running.
+    pub citation_summary: Option<String>,
+}
+
+fn citation_lines(check: &ide_core::ai_citations::CitationCheck) -> (Vec<(String, bool)>, String) {
+    use ide_core::ai_citations::Verdict;
+    let lines = check
+        .citations
+        .iter()
+        .map(|c| match &c.verdict {
+            Verdict::Verified(detail) => (format!("Found {}: {detail}", c.text), false),
+            Verdict::InContext => (format!("Found {}: in the shared context", c.text), false),
+            Verdict::Checking => (format!("Checking {}", c.text), false),
+            Verdict::Flagged(why) => (format!("Flagged {}: {why}", c.text), true),
+        })
+        .collect();
+    let summary = if check.citations.is_empty() {
+        "The answer cites no files or names.".to_owned()
+    } else if check.pending() {
+        format!(
+            "Checking {} citation(s) against the folders…",
+            check.citations.len()
+        )
+    } else {
+        format!(
+            "Citations checked by Sorite: {} of {} found; {} flagged. Found means it exists, not that the claim about it is right.",
+            check.citations.len() - check.flagged(),
+            check.citations.len(),
+            check.flagged()
+        )
+    };
+    (lines, summary)
 }
 
 /// What "Find Context in Index" found.
@@ -632,6 +669,7 @@ impl AiView {
     pub fn build(ide: &mut Ide) -> Self {
         let setup = ide.with_ai(|ai, ide| ai.setup(ide));
         ide.with_ai(|ai, ide| ai.poll_suggestions(ide));
+        ide.with_ai(|ai, ide| ai.poll_citations(ide));
         ide.with_ai(|ai, ide| ai.refresh_debugger_note(ide));
         let agent_cost_known = ide.with_ai(|ai, ide| ai.agent_cost_known(ide));
         let ai = ide.ai();
@@ -708,6 +746,13 @@ impl AiView {
                 limits.max_wall.as_secs() / 60
             ),
             suggestions: chat.suggestions.as_ref().map(suggestions_view),
+            evidence: chat.evidence.clone(),
+            citations: chat
+                .citations
+                .as_ref()
+                .map(|c| citation_lines(c).0)
+                .unwrap_or_default(),
+            citation_summary: chat.citations.as_ref().map(|c| citation_lines(c).1),
         }
     }
 }

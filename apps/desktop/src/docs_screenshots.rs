@@ -1088,6 +1088,59 @@ fn ai_context(theme: &str) {
     shoot(&mut h, "guides/ai/context-preview", theme);
 }
 
+/// Citation checks (P4-034): an answer citing a real function and file
+/// and an invented one; the evidence the request shared above it.
+fn ai_citations(theme: &str) {
+    let url = stub_model(
+        "`basket_total` (src/lib.rs:9) sums the net prices and calls `with_vat` once. Hypothesis: `apply_coupon` in src/coupons.rs:3 runs before it.",
+    );
+    let ws = example(theme, "rust").settings(&ai_settings_for(theme, &url));
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    h.state_mut().ide.set_workspace_sharing(true).unwrap();
+    wait_until(&mut h, "the symbol index", |app| {
+        app.ide.indexing_status().is_some() && app.ide.indexing_idle()
+    });
+    h.state_mut().open_chat();
+    frames(&mut h, 2);
+    h.get_by_label("Message to AI").click();
+    h.step();
+    h.get_by_label("Message to AI")
+        .type_text("When is the discount applied relative to `basket_total`?");
+    h.step();
+    h.get_by_label("Find Context in Index").click();
+    wait_until(&mut h, "the suggestions", |app| {
+        matches!(
+            app.ide.ai().chat.suggestions,
+            Some(ide_core::ai_retrieval::ContextSuggestions::Ready(_))
+        )
+    });
+    h.state_mut()
+        .ide
+        .with_ai(|ai, ide| ai.add_suggestion(ide, 0))
+        .unwrap();
+    frames(&mut h, 2);
+    h.get_by_label("Preview and Send…").click();
+    wait_until(&mut h, "the preview", |app| {
+        app.ide.ai().preview().is_some()
+    });
+    frames(&mut h, 4);
+    h.get_by_label("Send").click();
+    wait_until(&mut h, "the checked answer", |app| {
+        app.ide.ai().chat.status == "Done"
+            && app
+                .ide
+                .ai()
+                .chat
+                .citations
+                .as_ref()
+                .is_some_and(|c| !c.pending())
+    });
+    settle(&mut h);
+    h.state_mut().toasts.clear();
+    shoot(&mut h, "guides/ai/citations", theme);
+}
+
 /// Chat mode in a conversation tab (AW-009): a question about the open
 /// file, previewed and sent, and the answer with its file link.
 fn ai_chat(theme: &str) {
@@ -2422,6 +2475,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/ai/agents", ai_agents, BOTH),
     ("guides/ai/chat", ai_chat, BOTH),
     ("guides/ai/context", ai_context, BOTH),
+    ("guides/ai/citations", ai_citations, BOTH),
     ("guides/ai/sessions", ai_sessions, BOTH),
     ("guides/ai/conversation", ai_conversation, BOTH),
     (

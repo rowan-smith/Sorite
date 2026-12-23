@@ -17,6 +17,14 @@
   },
   {
     "category": "AI",
+    "id": "ai.documentCode",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Document Code",
+    "when": []
+  },
+  {
+    "category": "AI",
     "id": "ai.editSelection",
     "shortcut": {},
     "source": "built-in",
@@ -25,6 +33,14 @@
       "editor",
       "selection"
     ]
+  },
+  {
+    "category": "AI",
+    "id": "ai.explainArchitecture",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Explain Architecture",
+    "when": []
   },
   {
     "category": "AI",
@@ -164,6 +180,14 @@
     "shortcut": {},
     "source": "built-in",
     "title": "AI: Review Changes",
+    "when": []
+  },
+  {
+    "category": "AI",
+    "id": "ai.reviewWithEvidence",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Review Changes with Evidence",
     "when": []
   },
   {

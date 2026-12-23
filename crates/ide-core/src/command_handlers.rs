@@ -30,6 +30,17 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
     (ids::AI_EXPLAIN_DEPENDENCIES, "ai", |ide, call| {
         workflow(ide, call, "sorite.workflow.explainDependencies")
     }),
+    // P4-034: evidence-grounded workflows, compositions of registered
+    // context sources and the normal review.
+    (ids::AI_REVIEW_WITH_EVIDENCE, "ai", |ide, call| {
+        workflow(ide, call, "sorite.workflow.reviewWithEvidence")
+    }),
+    (ids::AI_EXPLAIN_ARCHITECTURE, "ai", |ide, call| {
+        workflow(ide, call, "sorite.workflow.explainArchitecture")
+    }),
+    (ids::AI_DOCUMENT_CODE, "ai", |ide, call| {
+        workflow(ide, call, "sorite.workflow.documentCode")
+    }),
     (ids::AI_EXPLAIN_ARTIFACT, "ai", |ide, call| {
         workflow(ide, call, "sorite.workflow.explainArtifact")
     }),

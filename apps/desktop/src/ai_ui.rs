@@ -364,6 +364,21 @@ pub(crate) fn chat_top(
     if let Some(usage) = &view.usage {
         text_line(ui, labels, usage, c.muted);
     }
+    // P4-034: what the answer may rest on, and what its citations are.
+    if !view.evidence.is_empty() {
+        text_line(
+            ui,
+            labels,
+            &format!("Evidence shared: {}", view.evidence.join("; ")),
+            c.muted,
+        );
+    }
+    if let Some(summary) = &view.citation_summary {
+        status(ui, summary, c.text, "Citations");
+        for (line, flagged) in &view.citations {
+            text_line(ui, labels, line, if *flagged { c.warning } else { c.muted });
+        }
+    }
 }
 
 impl SoriteApp {
