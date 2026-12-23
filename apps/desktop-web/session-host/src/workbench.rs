@@ -76,6 +76,8 @@ impl From<WireLayout> for WorkbenchLayout {
             bar: Default::default(),
             options: Default::default(),
             zen: l.zen,
+            // Nor the native toolbar's own items: kept the same way.
+            toolbar: Default::default(),
         }
     }
 }
@@ -156,6 +158,7 @@ impl Owner {
         let stored = self.workbench.layout_for(root.as_deref());
         layout.bar = stored.bar;
         layout.options = stored.options;
+        layout.toolbar = stored.toolbar;
         self.workbench.set_layout(root.as_deref(), layout);
         self.save_workbench()?;
         Ok(self.workbench.layout.clone().into())
