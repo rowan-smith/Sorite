@@ -36,7 +36,7 @@ use crate::tickets::{Current, RequestTicket};
 
 #[path = "navigation.rs"]
 mod navigation;
-pub use navigation::{MAX_FANOUT_PROJECTS, MAX_FANOUT_SERVERS, SemanticContext};
+pub use navigation::{ContextState, MAX_FANOUT_PROJECTS, MAX_FANOUT_SERVERS, SemanticContext};
 #[path = "cross_language.rs"]
 mod cross_language;
 #[path = "hierarchy.rs"]

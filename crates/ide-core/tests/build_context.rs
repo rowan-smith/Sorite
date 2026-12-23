@@ -16,6 +16,7 @@ use ide_core::decorations::DecorationKind;
 use ide_core::documents::DocumentId;
 use ide_core::languages::LanguageId;
 use ide_core::languages::lsp::{ServerConfig, ServiceState};
+use ide_core::semantics::ContextState;
 use ide_core::text::{EditCommand, Selection};
 use ide_core::{Ide, IdeEvent, IdeOptions, SemanticStatus};
 
@@ -319,7 +320,52 @@ fn a_selected_configuration_restarts_only_its_own_projects_server() {
         .unwrap();
     let context = f.ide.semantic_context(&b_id);
     assert!(!context.applied, "{context:?}");
+    assert_eq!(context.states, [ContextState::Selected]);
+    assert!(
+        context
+            .note("b")
+            .unwrap()
+            .contains("is not applied by its language server"),
+        "{context:?}"
+    );
     assert_eq!(pid(&f.ide, &b_root), Some(b_pid));
+
+    // A compile database for ASan appears (a build wrote it): the launch
+    // would now carry it, but the running server predates it, so it is
+    // requested, not applied, and code changes still refuse.
+    std::fs::create_dir_all(f.root.join("b/build-asan")).unwrap();
+    std::fs::write(f.root.join("b/build-asan/compile_commands.json"), "[]").unwrap();
+    let context = f.ide.semantic_context(&b_id);
+    assert_eq!(context.states, [ContextState::Requested], "{context:?}");
+    assert!(!context.applied);
+    let note = context.note("b").unwrap();
+    assert!(note.contains("has not restarted with it yet"), "{note}");
+    assert!(
+        f.ide
+            .unapplied_contexts(&native(&f.root, "b/main.cpp"))
+            .iter()
+            .any(|n| n.contains("has not restarted")),
+    );
+
+    // Selected again, the server restarts with it: applied, which is
+    // Sorite's launch and not the server's confirmation.
+    f.ide
+        .set_project_setting(&b_id, "project.configuration", None)
+        .unwrap();
+    f.ide
+        .set_project_setting(&b_id, "project.configuration", Some("ASan"))
+        .unwrap();
+    let context = f.ide.semantic_context(&b_id);
+    assert_eq!(context.states, [ContextState::Applied], "{context:?}");
+    assert!(context.applied);
+    assert_eq!(context.note("b"), None);
+    let described = context.describe("b").unwrap();
+    assert!(
+        described.contains("configuration ASan applied when its language server started, not confirmed by the server"),
+        "{described}"
+    );
+    let a = f.ide.semantic_context(&a_id);
+    assert_eq!(a.states, [ContextState::Applied]);
 }
 
 /// rust-analyzer reports its own diagnostics (type errors, inactive code)

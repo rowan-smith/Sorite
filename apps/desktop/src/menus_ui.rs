@@ -793,11 +793,21 @@ impl SoriteApp {
                 self.ide.build_context_choices(path),
                 value.split_once(KEY_VALUE),
             ) {
-                (Some((project, _)), Some((key, value))) => self.ide.set_project_setting(
-                    &project,
-                    key,
-                    (!value.is_empty()).then_some(value),
-                ),
+                (Some((project, _)), Some((key, value))) => self
+                    .ide
+                    .set_project_setting(&project, key, (!value.is_empty()).then_some(value))
+                    .map(|()| {
+                        // How far the choice reached the language server:
+                        // requested, applied at its launch, or not at all.
+                        let name = self
+                            .ide
+                            .project(&project)
+                            .and_then(|p| p.root.file_name())
+                            .map_or_else(|| project.clone(), |n| n.to_string_lossy().into_owned());
+                        if let Some(text) = self.ide.semantic_context(&project).describe(&name) {
+                            self.notify(Notice::Info(text));
+                        }
+                    }),
                 _ => Ok(()),
             },
         };

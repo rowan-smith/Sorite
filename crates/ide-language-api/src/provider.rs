@@ -771,6 +771,9 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
     /// now honours; a key left out is reported as not applied beside
     /// semantic results, and operations that depend on it refuse. Reads
     /// files at most (a compile database's presence); runs nothing.
+    /// Idempotent: applied to a launch that already carries a selection
+    /// it changes nothing, which is how the host tells that the running
+    /// server was launched with it (applied, not only requested).
     fn apply_selection(
         &self,
         _project: &ProjectDescriptor,

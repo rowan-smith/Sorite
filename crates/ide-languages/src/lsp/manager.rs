@@ -1063,6 +1063,13 @@ impl LanguageServiceManager {
         self.services.get(key).map(|s| &s.state)
     }
 
+    /// The launch configuration of the server at `key`: the one its
+    /// current process was started from while it is starting or running
+    /// (a changed configuration restarts it, [`Self::reconfigure`]).
+    pub fn launched_config(&self, key: &ServiceKey) -> Option<&ServerConfig> {
+        self.services.get(key).map(|s| &s.config)
+    }
+
     /// Run a command on a running server (`workspace/executeCommand`); the
     /// answer arrives as [`ManagerEvent::Command`] with the same `tag`.
     /// The host decides which commands it runs; servers register many
