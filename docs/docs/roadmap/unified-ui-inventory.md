@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 356 working, 0 partial, 0 missing.
+Totals: 368 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -68,6 +68,7 @@ Totals: 356 working, 0 partial, 0 missing.
 | Cancel Saving Multi-File Change | `edit.cancelChangeSetSave` | palette | palette, main menu | working | Application menu (toolbar) | P4-013 |
 | Copy | `edit.copy` | palette, editor context menu, key | palette, main menu, editor menu | working | Editor: keys and context menu | NF-014 |
 | Cut | `edit.cut` | palette, editor context menu, key | palette, main menu, editor menu | working | Editor: keys and context menu | NF-014 |
+| Expand Selection | `edit.expandSelection` | palette, application menu, key | palette, main menu, key | working | Editor: keys | P4-023 |
 | Find | `edit.find` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
 | Paste | `edit.paste` | palette, editor context menu, key | palette, main menu, editor menu | working | Editor: keys and context menu | NF-014 |
 | Redo | `edit.redo` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
@@ -76,6 +77,7 @@ Totals: 356 working, 0 partial, 0 missing.
 | Review Interrupted Changes… | `edit.reviewInterruptedChanges` | palette | palette, main menu | working | Application menu (toolbar) | P4-013 |
 | Save Last Multi-File Change | `edit.saveLastChangeSet` | palette, application menu | palette, main menu | working | Application menu (toolbar) | P4-013 |
 | Select All | `edit.selectAll` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
+| Shrink Selection | `edit.shrinkSelection` | palette, application menu, key | palette, main menu, key | working | Editor: keys | P4-023 |
 | Undo | `edit.undo` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
 | Undo Last Multi-File Change | `edit.undoLastChangeSet` | palette, application menu | palette, main menu | working | Application menu (toolbar) | UI-005 |
 | Code Lens Actions… | `editor.codeLensActions` | palette, click on a lens, editor context menu | none (native shell only) | working | Editor: code lenses at the end of the line | NF-014 |
@@ -85,6 +87,8 @@ Totals: 356 working, 0 partial, 0 missing.
 | Move Line Down | `editor.moveLineDown` | palette, application menu, key | page command (palette) | working | Editor: keys | NF-013 |
 | Move Line Up | `editor.moveLineUp` | palette, application menu, key | page command (palette) | working | Editor: keys | NF-013 |
 | Surround With Template… | `editor.surroundWith` | palette, application menu, editor context menu | page command (palette) | working | Editor: context menu and keys | NF-013 |
+| Toggle Block Comment | `editor.toggleBlockComment` | palette, application menu, key | none (native shell only) | working | Editor: keys | P4-023 |
+| Toggle Line Comment | `editor.toggleLineComment` | palette, application menu, key | none (native shell only) | working | Editor: keys | P4-023 |
 
 ### Extensions
 
@@ -100,6 +104,7 @@ Totals: 356 working, 0 partial, 0 missing.
 | Invalidate Caches… | `app.invalidateCaches` | application menu, palette | none (native shell only) | working | Application menu (U5) | P4-003 |
 | Restart Sorite | `app.restart` | toolbar | none (native shell only) | working | Application menu | UI-005 |
 | Close Editor | `file.close` | palette, application menu, key | palette, main menu, tab menu, key | working | Application menu (toolbar); editor tab menu | UI-005 |
+| Compare with Clipboard | `file.compareWithClipboard` | palette, editor tab menu | none (native shell only) | working | Editor tab menu | P4-023 |
 | Compare with Saved | `file.compareWithSaved` | palette, editor tab menu, external-change prompt (Compare) | page command (palette) | working | Editor tab menu; Search Everywhere actions | NF-024 |
 | Copy Path | `file.copyPath` | palette, context menus | palette, main menu, tab menu, Explorer menu | working | Tab and Explorer menus | Phase 3 035 / NF-027 |
 | Copy Relative Path | `file.copyRelativePath` | palette, context menus | palette, main menu, tab menu, Explorer menu | working | Tab and Explorer menus | Phase 3 035 / NF-027 |
@@ -233,14 +238,17 @@ Totals: 356 working, 0 partial, 0 missing.
 | Run Test Task | `tasks.test` | palette, application menu | palette, main menu | working | Toolbar: run configuration selector and Run | UI-005 |
 | Cancel Test Runs | `test.cancel` | Tests tool window header; palette | palette, main menu | working | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF checkpoint C |
 | Clear Coverage | `test.clearCoverage` | palette | palette, main menu | working | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 / NF-027 |
+| Clear Test History | `test.clearHistory` | palette | palette, main menu | working | Left bar: Tests tool window | P4-024 |
 | Compare Coverage… | `test.compareCoverage` | palette | palette, main menu | working | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 / NF-027 |
 | Debug | `test.debug` | Tests tool window row menu (Debug) | test menu | working | Left bar: Tests tool window | AW-003 |
 | Debug Test at Cursor | `test.debugAtCursor` | palette, editor context menu, editor gutter run mark (Debug Test), Tests tool window row | palette, main menu, editor menu | working | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF-027 |
 | Discover Tests | `test.discover` | Tests tool window header; palette | palette, main menu | working | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF checkpoint C |
+| Find Affected Tests | `test.findAffected` | Tests tool window; palette | palette, main menu | working | Left bar: Tests tool window | P4-024 |
 | Import Coverage Report… | `test.importCoverage` | palette | palette, main menu | working | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 / NF-027 |
 | Pause or Resume Continuous Testing | `test.pauseContinuous` | palette; state shown in the Tests tool window header | palette, main menu | working | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 / NF checkpoint C |
 | Rerun Failed Tests | `test.rerunFailed` | Tests tool window header; palette | palette, main menu | working | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF checkpoint C |
 | Run | `test.run` | Tests tool window row menu (Run) | test menu | working | Left bar: Tests tool window | AW-003 |
+| Run Affected Tests | `test.runAffected` | Tests tool window; palette | palette, main menu | working | Left bar: Tests tool window | P4-024 |
 | Run All Tests | `test.runAll` | Tests tool window header; palette | palette, main menu | working | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF checkpoint C |
 | Run Test at Cursor | `test.runAtCursor` | palette, editor context menu, editor gutter run mark (Run Test), Tests tool window row | palette, main menu, editor menu | working | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF-027 |
 | Run with Coverage | `test.runOneWithCoverage` | Tests tool window row menu (Run with Coverage) | test menu | working | Left bar: Tests tool window | AW-003 |
@@ -296,6 +304,9 @@ Totals: 356 working, 0 partial, 0 missing.
 | Documentation: Show for Symbol | `documentation.showSymbol` | Show for Symbol in Documentation; palette at the caret | palette, main menu | working | Right dock: Documentation tool window; page tabs | Phase 3 034 / NF-027 |
 | Fold | `editor.fold` | palette, application menu, key, gutter | none (native shell only) | working | Editor: gutter and keys; View > Folding | NF-013 |
 | Fold All | `editor.foldAll` | palette, application menu, key, gutter | none (native shell only) | working | Editor: gutter and keys; View > Folding | NF-013 |
+| Fold All Comments | `editor.foldComments` | palette, application menu | none (native shell only) | working | View > Folding | P4-023 |
+| Fold Imports | `editor.foldImports` | palette, application menu | none (native shell only) | working | View > Folding | P4-023 |
+| Fold All Regions | `editor.foldRegions` | palette, application menu | none (native shell only) | working | View > Folding | P4-023 |
 | Unfold | `editor.unfold` | palette, application menu, key, gutter | none (native shell only) | working | Editor: gutter and keys; View > Folding | NF-013 |
 | Unfold All | `editor.unfoldAll` | palette, application menu, key, gutter | none (native shell only) | working | Editor: gutter and keys; View > Folding | NF-013 |
 | Open Markdown Preview | `markdown.preview` | palette, application menu | page command (palette) | working | Editor workspace: Markdown preview tab | NF-021 |
@@ -307,6 +318,7 @@ Totals: 356 working, 0 partial, 0 missing.
 | Reopen Closed Editor | `tabs.reopenClosed` | palette, tab menu | palette, main menu, tab menu | working | Editor tab menu (core registry groups) | Phase 3 035 / NF-027 |
 | Split Right | `tabs.splitRight` | palette, tab menu | palette, main menu, tab menu | working | Editor tab menu (core registry groups) | Phase 3 035 / NF-027 |
 | Command Palette | `view.commandPalette` | palette, application menu, key | palette, main menu, key | working | Search Everywhere: actions (one picker) | UI-005 |
+| Customize Toolbar… | `view.customizeToolbar` | palette, application menu | none (native shell only) | working | Application menu: View | P4-023 |
 | Toggle Distraction-Free Mode | `view.distractionFree` | palette, application menu | page command (palette) | working | Application menu: View | UI-005 |
 | Focus Editor | `view.focusEditor` | palette, key | palette, main menu, key | working | Keys | UI-004 |
 | Show Local History | `view.localHistory` | Toggle Local History (view.toggleHistory); left bar | page command (palette) | working | Left bar, registered: Local history | UI-004 |

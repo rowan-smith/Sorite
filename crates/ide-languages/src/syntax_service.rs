@@ -82,6 +82,28 @@ pub struct RegionSet {
     pub dropped: Dropped,
 }
 
+/// Most enclosing ranges answered per asked range (P4-023).
+pub const MAX_ENCLOSING: usize = 64;
+/// Most ranges one question may ask about (one per caret).
+pub const MAX_RANGE_QUERIES: usize = 256;
+
+/// The syntax nodes around some byte ranges of one revision: for each
+/// asked range, the larger node ranges that contain it, innermost first
+/// ([`SyntaxService::request_enclosing`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Enclosing {
+    pub revision: u64,
+    pub asked: Vec<Range<usize>>,
+    pub chains: Vec<Vec<Range<usize>>>,
+}
+
+/// The syntax folds of one revision ([`SyntaxService::request_folds`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoldsAnswer {
+    pub revision: u64,
+    pub folds: crate::syntax::SyntaxFolds,
+}
+
 /// Latest state the worker reports for a document.
 #[derive(Debug, Clone)]
 pub enum SyntaxUpdate {
@@ -112,12 +134,18 @@ struct Mailbox {
     /// Latest revision posted, read by an in-flight parse to abandon it.
     latest: Arc<AtomicU64>,
     literals: Option<LiteralsSpec>,
+    /// Ranges asked about at a revision, until answered.
+    enclosing: Option<(u64, Vec<Range<usize>>)>,
+    /// Revision whose folds were asked for, until answered.
+    folds: Option<u64>,
 }
 
 #[derive(Default)]
 struct State {
     docs: HashMap<SyntaxDoc, Mailbox>,
     results: HashMap<SyntaxDoc, SyntaxUpdate>,
+    enclosing: HashMap<SyntaxDoc, Enclosing>,
+    folds: HashMap<SyntaxDoc, FoldsAnswer>,
     shutdown: bool,
     busy: bool,
 }
@@ -198,6 +226,8 @@ impl SyntaxService {
                 closed: false,
                 latest: Arc::new(AtomicU64::new(revision)),
                 literals: None,
+                enclosing: None,
+                folds: None,
             },
         );
         drop(state);
@@ -270,10 +300,53 @@ impl SyntaxService {
         self.shared.work.notify_one();
     }
 
+    /// Ask for the syntax nodes around `ranges` (bytes of `revision`),
+    /// answered after the next parse of that revision through
+    /// [`Self::take_enclosing`]; a newer revision drops the question.
+    /// At most [`MAX_RANGE_QUERIES`] ranges; a newer question replaces an
+    /// unanswered one.
+    pub fn request_enclosing(&self, doc: SyntaxDoc, revision: u64, mut ranges: Vec<Range<usize>>) {
+        ranges.truncate(MAX_RANGE_QUERIES);
+        let mut state = lock(&self.shared);
+        let Some(mailbox) = state.docs.get_mut(&doc) else {
+            return;
+        };
+        mailbox.enclosing = Some((revision, ranges));
+        mailbox.dirty = true;
+        drop(state);
+        self.shared.work.notify_one();
+    }
+
+    /// Ask for the folds of `revision` ([`crate::SyntaxTree::folds`]),
+    /// answered after the next parse of that revision through
+    /// [`Self::take_folds`]; a newer revision drops the question.
+    pub fn request_folds(&self, doc: SyntaxDoc, revision: u64) {
+        let mut state = lock(&self.shared);
+        let Some(mailbox) = state.docs.get_mut(&doc) else {
+            return;
+        };
+        mailbox.folds = Some(revision);
+        mailbox.dirty = true;
+        drop(state);
+        self.shared.work.notify_one();
+    }
+
+    /// Take the answers to [`Self::request_folds`].
+    pub fn take_folds(&self) -> Vec<(SyntaxDoc, FoldsAnswer)> {
+        lock(&self.shared).folds.drain().collect()
+    }
+
+    /// Take the answers to [`Self::request_enclosing`].
+    pub fn take_enclosing(&self) -> Vec<(SyntaxDoc, Enclosing)> {
+        lock(&self.shared).enclosing.drain().collect()
+    }
+
     /// Stop tracking a document; its tree is dropped by the worker.
     pub fn close(&self, doc: SyntaxDoc) {
         let mut state = lock(&self.shared);
         state.results.remove(&doc);
+        state.enclosing.remove(&doc);
+        state.folds.remove(&doc);
         if let Some(mailbox) = state.docs.get_mut(&doc) {
             mailbox.closed = true;
             mailbox.dirty = true;
@@ -343,6 +416,8 @@ struct Job {
     closed: bool,
     latest: Arc<AtomicU64>,
     literals: Option<LiteralsSpec>,
+    enclosing: Option<(u64, Vec<Range<usize>>)>,
+    folds: Option<u64>,
 }
 
 struct WorkerDoc {
@@ -377,6 +452,8 @@ fn take_job(state: &mut State) -> Option<Job> {
         closed: mailbox.closed,
         latest: Arc::clone(&mailbox.latest),
         literals: mailbox.literals.clone(),
+        enclosing: mailbox.enclosing.take(),
+        folds: mailbox.folds.take(),
     };
     mailbox.edits_from = mailbox.revision;
     if job.closed {
@@ -405,6 +482,24 @@ fn worker_loop(shared: &Shared) {
             }
         };
         let update = run_job(shared, &mut trees, job.doc, &job);
+        let enclosing = job.enclosing.as_ref().and_then(|(revision, asked)| {
+            let entry = trees.get(&job.doc)?;
+            (*revision == entry.revision && !entry.tree.is_stale()).then(|| Enclosing {
+                revision: *revision,
+                asked: asked.clone(),
+                chains: asked
+                    .iter()
+                    .map(|r| entry.tree.enclosing_ranges(r.clone(), MAX_ENCLOSING))
+                    .collect(),
+            })
+        });
+        let folds = job.folds.and_then(|revision| {
+            let entry = trees.get(&job.doc)?;
+            (revision == entry.revision && !entry.tree.is_stale()).then(|| FoldsAnswer {
+                revision,
+                folds: entry.tree.folds(&job.snapshot),
+            })
+        });
         let mut state = lock(shared);
         // A document closed (or reopened) while this job ran must not
         // receive its result.
@@ -412,10 +507,41 @@ fn worker_loop(shared: &Shared) {
             .docs
             .get(&job.doc)
             .is_some_and(|m| !m.closed && Arc::ptr_eq(&m.latest, &job.latest));
+        if let Some(answer) = enclosing
+            && current
+        {
+            state.enclosing.insert(job.doc, answer);
+        } else if let Some(asked) = job.enclosing.clone()
+            && current
+            && update.is_none()
+            && let Some(mailbox) = state.docs.get_mut(&job.doc)
+            && mailbox.enclosing.is_none()
+        {
+            // Superseded before it was answered: asked again with the
+            // next round (the question names its revision, so an older
+            // one is dropped there).
+            mailbox.enclosing = Some(asked);
+        }
+        if let Some(answer) = folds
+            && current
+        {
+            state.folds.insert(job.doc, answer);
+        } else if let Some(asked) = job.folds
+            && current
+            && update.is_none()
+            && let Some(mailbox) = state.docs.get_mut(&job.doc)
+            && mailbox.folds.is_none()
+        {
+            mailbox.folds = Some(asked);
+        }
+        let answered = state.enclosing.contains_key(&job.doc) || state.folds.contains_key(&job.doc);
         if let Some(update) = update
             && current
         {
             state.results.insert(job.doc, update);
+            drop(state);
+            (shared.waker)();
+        } else if answered {
             drop(state);
             (shared.waker)();
         }
@@ -594,6 +720,39 @@ mod tests {
         // Inserted last at the start: "fn b() {}\n" then "let x = 1;\n" then the comment.
         assert_eq!(class_at(&incremental, 0), Some(HighlightClass::Keyword));
         assert_eq!(class_at(&incremental, 21), Some(HighlightClass::Comment));
+    }
+
+    #[test]
+    fn enclosing_nodes_are_answered_for_the_asked_revision_only() {
+        let service = new_service();
+        let text = "fn a() { let x = (1 + 2); }\n";
+        let doc = Document::from_text(text);
+        service.open(1, GrammarId::Rust, 0, doc.rope().clone(), 0..1000);
+        latest(&service, 1);
+        let one = text.find('1').unwrap();
+        service.request_enclosing(
+            1,
+            0,
+            vec![Range {
+                start: one,
+                end: one + 1,
+            }],
+        );
+        assert!(service.wait_idle(Duration::from_secs(10)));
+        let answers = service.take_enclosing();
+        let (_, answer) = &answers[0];
+        assert_eq!(answer.revision, 0);
+        let texts: Vec<&str> = answer.chains[0].iter().map(|r| &text[r.clone()]).collect();
+        assert!(texts.contains(&"1 + 2"), "{texts:?}");
+        assert!(texts.contains(&"(1 + 2)"), "{texts:?}");
+        assert!(texts.contains(&"{ let x = (1 + 2); }"), "{texts:?}");
+        // Innermost first, each larger than the one before.
+        assert!(answer.chains[0].windows(2).all(|w| w[0].len() < w[1].len()));
+        assert!(answer.chains[0].len() <= MAX_ENCLOSING);
+        // A question about an older revision gets no answer.
+        service.request_enclosing(1, 7, vec![Range { start: 0, end: 1 }]);
+        assert!(service.wait_idle(Duration::from_secs(10)));
+        assert!(service.take_enclosing().is_empty());
     }
 
     #[test]

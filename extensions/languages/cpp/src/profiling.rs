@@ -3,11 +3,16 @@
 //! executable: its path, or its name in a usual build folder. Source
 //! lines need debug information (`-g`, or CMake's `Debug` or
 //! `RelWithDebInfo`). Nothing is built here.
+//!
+//! Allocation profiles (P4-025) run the same binary under Valgrind Massif
+//! through the shared [`massif_plan`] (Linux only).
 
 use std::path::PathBuf;
 
 use ide_language_api::prelude::*;
-use ide_language_api::profiling::{ProfilePlan, ProfileRequest, perf_plan};
+use ide_language_api::profiling::{
+    ProfileKind, ProfilePlan, ProfileRequest, massif_plan, perf_plan,
+};
 
 /// Folders searched for a named executable, two levels down at most.
 const BUILD_FOLDERS: [&str; 4] = ["build", "builddir", "out", "cmake-build-debug"];
@@ -25,7 +30,11 @@ pub(crate) fn plan(
             BUILD_FOLDERS.join(", ")
         ))
     })?;
-    perf_plan(&program, &request.args, &request.folder).map_err(ProviderError::Invalid)
+    match request.kind {
+        ProfileKind::Cpu => perf_plan(&program, &request.args, &request.folder),
+        ProfileKind::Allocations => massif_plan(&program, &request.args, &request.folder),
+    }
+    .map_err(ProviderError::Invalid)
 }
 
 fn executable(
@@ -95,6 +104,7 @@ mod tests {
             args: Vec::new(),
             cwd: root.to_path_buf(),
             folder: root.join("capture"),
+            kind: Default::default(),
         };
         let e = plan(&project(root), &request).unwrap_err().to_string();
         assert!(e.contains("has not been built"), "{e}");

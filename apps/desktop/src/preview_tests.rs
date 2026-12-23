@@ -124,6 +124,7 @@ fn wait_logged(h: &mut Harness<'static, SoriteApp>, log: &Path, line: &str) {
 
 fn short() -> HostTiming {
     HostTiming {
+        start: Duration::from_millis(800),
         ping_every: Duration::from_millis(200),
         pong: Duration::from_millis(600),
         hidden: Duration::from_millis(400),
@@ -278,7 +279,10 @@ fn a_refused_sandbox_is_explained_and_nothing_is_loaded() {
 fn a_crashed_hung_or_rule_breaking_host_is_ended_and_reloads() {
     for (mode, says) in [
         ("crash-on-show", "the preview host crashed"),
-        ("hang", "the preview host stopped responding"),
+        // A host that never shows a page cannot answer pings (its engine
+        // is not up): it is ended by the start-up limit, not as hung.
+        ("hang", "the preview host did not show a page within"),
+        ("hang-after-ready", "the preview host stopped responding"),
         ("oversize", "broke the channel's rules: a message of"),
         ("flood", "more messages than the rate limit allows"),
         ("wrong-version", "channel version"),
@@ -327,6 +331,40 @@ fn a_crashed_hung_or_rule_breaking_host_is_ended_and_reloads() {
         });
         assert_eq!(h.state().previews.started, 2, "{mode}");
     }
+}
+
+/// A host busy creating its engine answers no pings until its first page
+/// is shown (the Windows first-open failure): it is not ended as hung
+/// while it is within the start-up limit.
+#[test]
+fn a_host_still_starting_is_not_taken_for_a_hung_one() {
+    let timing = HostTiming {
+        start: Duration::from_secs(5),
+        ..short()
+    };
+    // Busy longer than a ping and its answer limit (200 + 600 ms).
+    let Preview {
+        mut h,
+        ws: _ws,
+        log: _log,
+        doc,
+    } = launch("slow-start:1500", timing);
+    command(&mut h, "markdown.preview");
+    wait_until(&mut h, "the slow first page", |app| {
+        assert!(
+            !matches!(stage(app, doc), Some(Stage::Failed(_))),
+            "{:?}",
+            stage(app, doc)
+        );
+        stage(app, doc) == Some(Stage::Shown)
+    });
+    // Pinged once serving: still alive after several ping rounds.
+    let until = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < until {
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(stage(h.state(), doc), Some(Stage::Shown));
 }
 
 /// A click in the page moves the caret to the block's source; a link

@@ -765,3 +765,121 @@ fn bracket_syntax_requests_stay_near_the_caret() {
         "a caret beside no bracket asked for the syntax around it"
     );
 }
+
+/// P4-023 large-document mode: indented blocks do not fold (Fold All
+/// would scan the whole text); the same text in a small file folds.
+#[test]
+fn large_documents_fold_no_indented_blocks() {
+    use ide_workbench::model::folding::{FoldCommand, Folding};
+    let block = "fn a() {\n    one\n}\n";
+    let lines = ide_core::text::LARGE_DOCUMENT_LINES / 3 + 1;
+    let mut rig = rig("large", &block.repeat(lines), "");
+    assert!(rig.ide.document(rig.id).unwrap().is_large());
+    let mut view = View::new();
+    let mut folding = Folding::default();
+    folding.update(&mut rig.ide, rig.id, std::time::Instant::now());
+    let src = CoreSource {
+        ide: &rig.ide,
+        id: rig.id,
+        cache: &rig.cache,
+    };
+    assert!(!folding.can_fold(&src, 0, 4));
+    folding.run(&mut view, &src, 4, FoldCommand::FoldAll);
+    assert!(view.folds().is_empty());
+    let small = rig_small_fold();
+    assert!(small, "the same block folds in a small file");
+}
+
+fn rig_small_fold() -> bool {
+    use ide_workbench::model::folding::Folding;
+    let mut rig = rig("small", "fn a() {\n    one\n}\n", "");
+    let mut folding = Folding::default();
+    folding.update(&mut rig.ide, rig.id, std::time::Instant::now());
+    let src = CoreSource {
+        ide: &rig.ide,
+        id: rig.id,
+        cache: &rig.cache,
+    };
+    folding.can_fold(&src, 0, 4)
+}
+
+/// P4-023 split-view property: two views of one document, driven at
+/// random, share one history and keep their own selections and scroll.
+/// After every step the revision has not gone back and moved on whenever
+/// the text changed; a move in one view leaves the other view's selections
+/// and scroll exactly as they were; an undo in either view (of an edit made
+/// in either) gives a text the document held before, and redo there brings
+/// the edit back.
+#[test]
+fn split_views_share_one_history_and_keep_their_own_selections_and_scroll() {
+    use std::collections::HashSet;
+    for seed in 1..=6u64 {
+        let mut rig = rig(&format!("split-{seed}"), SAMPLE, "");
+        let mut rng = Rng(seed.wrapping_mul(0xD1B5_4A32_D192_ED03));
+        let (mut a, mut b) = (View::new(), View::new());
+        a.set_size(700.0, 120.0);
+        b.set_size(500.0, 80.0);
+        b.set_wrap(true);
+        let mut seen: HashSet<String> = HashSet::from([SAMPLE.to_owned()]);
+        let rev = |rig: &Rig| rig.ide.document(rig.id).unwrap().revision().0;
+        let (mut undos, mut cross) = (0, 0);
+        for step in 0..1200 {
+            let action = random_action(&mut rng);
+            let in_b = rng.below(3) == 0;
+            let (before_text, before_rev) = (rig.text(), rev(&rig));
+            let other_before = if in_b {
+                (a.selections().to_vec(), a.top_line())
+            } else {
+                (b.selections().to_vec(), b.top_line())
+            };
+            if in_b {
+                rig.act(&mut b, action.clone(), &mut [&mut a]);
+            } else {
+                rig.act(&mut a, action.clone(), &mut [&mut b]);
+            }
+            let (after_text, after_rev) = (rig.text(), rev(&rig));
+            assert!(after_rev >= before_rev, "seed {seed} step {step}");
+            if after_text != before_text {
+                assert!(after_rev > before_rev, "seed {seed} step {step} {action:?}");
+                seen.insert(after_text.clone());
+                // Undo it from either view: shared history.
+                if rng.below(4) == 0 {
+                    let undo_in_b = rng.below(2) == 0;
+                    cross += usize::from(undo_in_b != in_b);
+                    let (u, o) = if undo_in_b {
+                        (&mut b, &mut a)
+                    } else {
+                        (&mut a, &mut b)
+                    };
+                    rig.act(u, Action::Undo, &mut [&mut *o]);
+                    let undone = rig.text();
+                    assert_ne!(
+                        undone, after_text,
+                        "seed {seed} step {step}: undo did nothing"
+                    );
+                    assert!(
+                        seen.contains(&undone),
+                        "seed {seed} step {step}: undo gave a text never held"
+                    );
+                    rig.act(u, Action::Redo, &mut [&mut *o]);
+                    assert_eq!(rig.text(), after_text, "seed {seed} step {step}: redo");
+                    undos += 1;
+                }
+            } else if matches!(action, Action::Move(..)) {
+                let other_now = if in_b {
+                    (a.selections().to_vec(), a.top_line())
+                } else {
+                    (b.selections().to_vec(), b.top_line())
+                };
+                assert_eq!(
+                    other_now, other_before,
+                    "seed {seed} step {step}: a move changed the other view"
+                );
+            }
+        }
+        assert!(
+            undos > 20 && cross > 5,
+            "seed {seed}: {undos} undos, {cross} across views"
+        );
+    }
+}

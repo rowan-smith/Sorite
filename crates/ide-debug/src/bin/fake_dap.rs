@@ -236,7 +236,12 @@ impl Adapter {
                         let message = message.replace("{line}", &text);
                         self.event(
                             "output",
-                            json!({ "category": "console", "output": format!("{message}\n") }),
+                            json!({
+                                "category": "console",
+                                "output": format!("{message}\n"),
+                                "source": { "path": self.program_path },
+                                "line": line,
+                            }),
                         );
                     } else {
                         return stop(self, "breakpoint");

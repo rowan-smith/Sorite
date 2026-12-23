@@ -45,6 +45,28 @@ The core applies its typing rules (auto-indent, closing brackets and quotes, del
 
 They act on every line that has a caret or a selection, as one undo step. Neighbouring lines move together as one block.
 
+## Comments
+
+| Command | Key |
+|---|---|
+| Toggle Line Comment | **Ctrl+/** (**⌘/**) |
+| Toggle Block Comment | **Shift+Alt+A** (**⌥⇧A**) |
+
+**Toggle Line Comment** comments every line that has a caret or a selection, with the token at the block's least indentation (`// ` in Rust, `# ` in Python, TOML and YAML, `-- ` in SQL). If every non-blank line is already commented it removes the comments instead. Blank lines are left alone. **Toggle Block Comment** wraps each selection in the language's block comment (`/* … */`), or unwraps one that is selected or that the selection sits right inside; with no selection it inserts an empty comment around the caret. A language with only block comments (Markdown's `<!-- -->`) uses them for the line toggle too. Both are one undo step.
+
+The tokens come from the language's contribution: a language that declares none says so, and nothing changes. An extension declares them as `comments = { line = "//", block = ["/*", "*/"] }` on its language.
+
+## Structural selection
+
+| Command | Key |
+|---|---|
+| Expand Selection | **Ctrl+Alt+Shift+Right** (**⌘⌥⇧→**) |
+| Shrink Selection | **Ctrl+Alt+Shift+Left** (**⌘⌥⇧←**) |
+
+**Expand Selection** grows every caret and selection to the smallest piece of code around it: a name, then the expression or declaration that holds it, then the enclosing block, and so on out to the whole file. **Shrink Selection** steps back through those expansions. Move a caret or edit the text and the next expansion starts again from where you are.
+
+The steps come from the file's syntax tree, worked out off the editor thread, and from the language server's selection ranges when it offers them; when both answer, the smaller next step wins. A file with no grammar whose server offers no selection ranges says so, and nothing changes. An answer that arrives after you have edited the file is dropped.
+
 ## Folding
 
 The fold markers in the gutter show which blocks can fold: **v** for an open block, **>** for a folded one. Click a marker, or use the keys:
@@ -54,7 +76,17 @@ The fold markers in the gutter show which blocks can fold: **v** for an open blo
 | Fold, Unfold | **Ctrl+Shift+[** / **Ctrl+Shift+]** |
 | Fold All, Unfold All | **Ctrl+Alt+[** / **Ctrl+Alt+]** |
 
-Blocks come from the language server's folding ranges when it provides them, and from indentation otherwise. A fold stays on its block while you edit above or inside it. Folding hides lines only; the text is unchanged.
+Blocks come from the language server's folding ranges when it provides them, from the syntax tree, and from indentation otherwise. The syntax tree adds runs of comments (two or more lines), runs of imports (`use`, `import`, `using`, `#include`), and regions between marker comments such as `// region` and `// endregion`, `#region` and `#endregion`, or `#pragma region` and `#pragma endregion`. A fold stays on its block while you edit above or inside it. Folding hides lines only; the text is unchanged.
+
+| Command | What it folds |
+|---|---|
+| Fold All Comments | every comment block |
+| Fold Imports | every run of imports |
+| Fold All Regions | every region, down to its end marker |
+
+These are in **View > Folding** and the command palette. The server's ranges count too when it labels them as comments, imports or regions.
+
+Folds are saved with the folder's session and come back when the tab reopens, but only where the folded line still starts a block (if the file changed while Sorite was closed, a fold that no longer fits is dropped).
 
 <ThemedImage
   alt="Completion in a Rust file after “shop::w”: with_vat, a function fn(i64) -> i64, with its documentation “Adds 20% VAT to a net price in cents.”"
@@ -64,12 +96,13 @@ Blocks come from the language server's folding ranges when it provides them, and
   }}
 />
 
-## Guides, brackets and sticky scroll
+## Guides, brackets, sticky scroll and minimap
 
 - **Indentation guides:** a thin line at each indentation level. On by default; set `indent_guides = false` under `[editor]` in `settings.toml` to turn them off. With the bundled Rainbow Indents extension on, its guides (coloured by level, as lines or bands, with the scope around the caret drawn stronger) replace these ([editor appearance extensions](./editor-appearance.md)).
 - **Rainbow brackets:** brackets coloured by nesting depth, with the bundled Rainbow Brackets extension ([editor appearance extensions](./editor-appearance.md)); off by default. Brackets in strings and comments are not coloured; an unmatched closing bracket is drawn in the error colour.
 - **Bracket matching:** the bracket at the caret and its partner are highlighted. A bracket with no partner, or the wrong one, is highlighted in the error colour.
 - **Sticky scroll:** the lines that open the blocks around the top of the view stay pinned there. Click one to go to it. **View › Toggle Sticky Scroll** turns it off.
+- **Minimap:** a scaled overview of the file beside the text, with the lines on screen shaded. It is marked like the editor: problems in the error and warning colours at the right edge, version control changes at the left edge, find matches, and caret lines. Click or drag it to scroll there. Off by default; set `minimap = true` under `[editor]` to show it. It needs an editor wider than four strips. A long file is sampled, one line per two-point row, so drawing it costs the same at any file size. While it is off nothing is drawn or computed. Native app only.
 
 ## Snippets and templates
 
@@ -89,7 +122,25 @@ description = "A to-do comment"
 languages = ["rust", "typescript"]   # leave out for every language
 ```
 
+**Templates in the completion list.** Templates (other than surround templates) are in the completion list as soon as it opens, labelled *Template*, while the language server is still working out its suggestions. When the server answers, its items are added above them, and the item you have already selected stays selected. Accepting a template expands it like **Tab** does. In a file with no language server, Ctrl+Space shows the templates that match the word before the caret.
+
+**Template sets.** To keep templates in groups, put each group in its own file in the `templates` folder next to `settings.toml`, such as `templates/rust.toml`. A set file has the same `[[template]]` tables, plus an optional `description`, and `enabled = false` keeps a set without using it. Sets come after the templates in `settings.toml`, in file-name order, and all user templates together are limited to 256. Sorite reads the folder the first time a template is used and keeps it until it restarts. It reads up to 32 files of 256 KiB each, and skips a file that is not valid TOML.
+
+**Postfix completion** comes from the language server where it offers it. For example, rust-analyzer turns `ready.if` into `if ready { }` when you pick its `if` item.
+
 **Surround With Template…** (Edit menu) wraps the selection with a template that uses `$TM_SELECTED_TEXT`. Brackets and quotes are built in.
+
+## Large files
+
+Large files open and edit normally, but some features turn off as a file grows, so that typing stays quick:
+
+| Size | What changes |
+|---|---|
+| Over 1 MiB | No syntax tree: no syntax colouring, structural selection or syntax-tree folds. The status bar shows "Syntax: off (file over 1 MiB)". |
+| Over 8 MiB or 200,000 lines (a *large file*) | The language server is not given the file, so completion, navigation, diagnostics and the other language features are off for it. The status bar shows the server as "off (large file)", and a language command says why. Indented blocks do not fold. This is decided when the file is given to its server: a file that grows past the limit while open keeps its server until it is closed. |
+| Over 64 MiB | The file is not opened. |
+
+Local history keeps files up to 2 MiB (`max_file_kib` under `[history]`), and unsaved-change recovery keeps unsaved files up to 16 MiB.
 
 ## Find and replace
 
@@ -101,6 +152,8 @@ languages = ["rust", "typescript"]   # leave out for every language
 - **Escape** closes the bar and returns to the editor.
 
 ## Formatting
+
+**Indentation** (what Tab, Enter and the formatter insert, shown in the status bar as "Spaces: 2" or "Tab") comes first from the file's `.editorconfig` (`indent_style`, `indent_size`), then from a language's own `tab_size` or `insert_spaces` in `settings.toml`, then from the file itself, and last from `[editor]`. To read the file, the editor looks at its first 10,000 lines when it opens and again when it reloads: tabs if more lines start with a tab than with spaces, otherwise the most common step between neighbouring indented lines, from 2 to 8 spaces. A file with fewer than two indented lines keeps the editor's setting. Set `detect_indentation = false` under `[editor]` to always use the setting.
 
 **Format Document** and **Format Selection** ask the language server to format. With `format_on_save = true` under `[editor]` (or under a language's own section, such as `[language.rust]`), **Ctrl+S** formats first and then saves. The file is saved even if the server does not answer.
 
@@ -155,6 +208,8 @@ Exact results from a language server are listed apart from approximate or textua
 | rust-analyzer | The selected Cargo feature (`<crate>: feature <name>`), on top of the default features. |
 
 Other servers do not follow a selection yet. While one does not (or the compile database is missing), results say they follow the server's default, and refactorings that depend on them are refused.
+
+After you choose, a notification says how far the choice got: *not applied* (the server cannot follow it), *requested* (the server's launch would follow it, but the running server started before it, for example because the compile database was written afterwards: choose it again to restart the server), or *applied* (the running server was started with it). No server confirms which configuration it uses yet, so *applied* means Sorite launched it that way.
 
 ### Macros, headers and includes
 

@@ -362,8 +362,9 @@ fn format_4_bundled_manifests_load_like_their_format_5_successors() {
         }
         // Phase 3 026 added the tests role to the bundled languages, 028
         // the dependencies role, 031 the profiling role, ADR 0096 the
-        // literals role.
+        // literals role, and P4-023 the comment tokens.
         for language in &mut contributes.languages {
+            language.comments = None;
             language.providers.tests = None;
             language.providers.dependencies = None;
             language.providers.profiling = None;

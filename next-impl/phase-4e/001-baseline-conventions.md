@@ -41,3 +41,7 @@ Phase 4H accepted by the owner (P4H-017); EM-016 complete.
 
 - Create /docs/docs/roadmap/phase-4e-validation.md and add it to the sidebar.
 - Update /docs/docs/roadmap/phase-4e.md.
+
+## Amendment 2026-12-23: contextual extension profiles and recommendations
+
+Verify P4-035 catalogue schema, shared recommendation view, trust and application flow, compatibility validation and language/framework matrix generation. Define authoring checklist, fixtures and supported-language coverage; check IDs, overlap and unavailable features. If a contract is missing, propose the smallest shared-owner change rather than another manager. Include catalogue scale/idle/activation in the baseline and ledger.

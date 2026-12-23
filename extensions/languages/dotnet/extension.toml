@@ -26,6 +26,7 @@ api = "^0.1"
 
 [[contributes.languages]]
 id = "csharp"
+comments = { line = "//", block = ["/*", "*/"] }
 name = "C#"
 icon = { badge = "C#", tone = "green" }
 classify = [
@@ -48,6 +49,7 @@ provider_contract = 3
 project = "sorite.csharp/project"
 toolchain = "sorite.csharp/toolchain"
 semantic = "sorite.csharp/csharp-ls"
+literals = "sorite.csharp/literals"
 tasks = "sorite.csharp/dotnet"
 tests = "sorite.csharp/dotnet"
 profiling = "sorite.csharp/dotnet"

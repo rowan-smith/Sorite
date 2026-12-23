@@ -110,3 +110,7 @@ Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-operation.md, qu
 ## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
 
 Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12, queue /next-impl/agentic-workbench/). The security review includes the agentic workbench threats W1 to W14 (/docs/docs/roadmap/agentic-workbench-assessment.md) and the privacy of persisted conversations (decision D5).
+
+## Amendment 2026-12-23: contextual extension profiles and recommendations
+
+Review P4-035 profiles: untrusted repository/imported/third-party metadata is bounded and advisory, with no implicit install, enablement, execution, grants, credentials, network or privileged action. Validate provenance, compatibility, dependencies, suppression and preference precedence; include hostile metadata and activation-cycle regressions.

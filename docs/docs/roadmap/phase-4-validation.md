@@ -192,8 +192,8 @@ Status of every Phase 4 package against what Phase 3 delivered, read from the [P
 | P4-019 Structural and semantic search | Missing | — | All |
 | P4-020 to P4-022 Framework intelligence | Missing | Only what language servers provide | Framework contract and modules |
 | P4-023 Advanced editor | Partial | Phase 3 011 and 012, the native editor (NF-001 to NF-029): carets, folding, templates, sticky scroll | Structural selection, postfix, large documents; two carried defects |
-| P4-024 Testing maturity | Partial | Test explorer, coverage, opt-in continuous testing (026, 027) | Persistent index, history, flaky evidence, impacted tests |
-| P4-025 Profiling maturity | Partial | Profilers in six ecosystems (031 to 033) | Memory, GC and threads (approved deferral from 032), comparison, persistence |
+| P4-024 Testing maturity | Done | Test explorer, coverage, opt-in continuous testing (026, 027) | Persistent index, history, flaky evidence, impacted tests |
+| P4-025 Profiling maturity | Done | Profilers in six ecosystems (031 to 033) | Memory, GC and threads (approved deferral from 032), comparison, persistence |
 | P4-026 Debugging maturity | Partial | Logpoints, conditional, function and data breakpoints, attach, concurrent sessions (019) | Tracepoints, multi-process, remote attach, visualisers; real Java debugging (carried) |
 | P4-027 Predictive debugging | Partial | Prediction in six ecosystems (020) | Exception and nullability forecasts, explanations, suggestions |
 | P4-028, P4-029 Database | Gated | `sorite.sql` language, embedded SQL, plan inspector (no connections) | Owner approval needed |
@@ -1991,6 +1991,7 @@ Owner review of P4-016 to P4-022 ([queue](./phase-4.md)). Decisions asked: accep
 | Extended CI | Three extended runs with real tools on Windows and macOS and dev builds, each failure root-caused. [51075177761](https://github.com/rowan-smith/sorite/actions/runs/51075177761) on 53ac237: Windows path bugs in P4-022 (a preset `binaryDir` kept a `/` after the expanded source folder; tests compared `/`-joined paths and labels) and the `dependencies-packages` job never installed cargo-machete, deptry and knip that P4-017's real slices require (fixed a1b5788). [51095880075](https://github.com/rowan-smith/sorite/actions/runs/51095880075) on a1b5788: `build_context` canonicalised with `std` (a `\\?\` path on Windows) where the core strips the prefix, and a real P4-017 defect: cargo-machete 0.9 treats `CARGO` without `CARGO_PKG_NAME` as subcommand mode, so `cargo machete` started by a Cargo-launched process (Sorite under `cargo run`, the tests) took `machete` for a path; the slice had skipped silently on the development VM and P4-017's ledger is corrected (fixed adcea80: the binary is run directly). [51108946213](https://github.com/rowan-smith/sorite/actions/runs/51108946213) on adcea80: 36 jobs passed, including every real-tool slice on Linux and Windows and macOS cpp; remaining failures not from these packages: Windows `declared_adapters` `any_change_to_the_approved_program_or_launch_asks_again` (fake server not running within the test's 400 ms poll; also failed in 51075177761 and 51004227298, passed in 51095880075), macOS `the_languages_page_lists_file_associations` (a dialog did not make way within its wait; passed locally and in earlier runs), tests-coverage on Maven Central HTTP 429 (infrastructure). Earlier, once each: Windows WebView `documents.rs` `events_of_one_turn_are_coalesced_and_bounded` (51095880075). No timeout was raised. Re-run of the failed and cancelled jobs (attempt 2): Rust on Windows (including `declared_adapters`), tests-coverage (Maven), macOS real-tool java, both macOS native dev builds and the macOS native workflows passed; seven macOS jobs (Rust, WebView candidate, both WebView dev builds, real-tool javascript, langs and tests-debug) were cancelled again before any step with no runner. Across the three runs and the re-run every Linux and Windows job passed at least once on the final code, and every macOS job did except the macOS Rust job, the macOS WebView candidate and the aarch64 WebView dev build. |
 | Dev builds | Native dev builds: Linux and macOS (both architectures) built in at least one run; Windows built in 51108946213 and failed in the two runs before on the tracked intermittent preview `first_open` timeout (stage now reported as "the preview host stopped responding"). WebView dev builds: Linux and Windows in all three runs, macOS x86_64 in 51095880075. |
 | Carried items from P4-015 | macOS WebView dev builds: the x86_64 WebView dev build now built (51095880075); the aarch64 one was cancelled with no runner in all three runs, so it is still not passed. Windows C++ discovery timeout: not seen again; Windows real-tool cpp passed in all three runs. JDT LS rename with file operations: not seen again; Windows real-tool java passed in all three runs, cause still not established. |
+| Owner acceptance | **Accepted 2026-12-23 05:07 UTC.** The checkpoint is accepted; ADRs 0109 and 0110 formally accepted, subject to the recorded capability limitations. Option chosen: accept, but fix the carried items first. Before P4-023: the Windows declared-adapters test checks authorised starts and prohibited starts with distinct mechanisms, every security assertion kept; the Windows native Markdown preview `first_open` timeout is root-caused and corrected, not given more time; the macOS Rust job, the macOS WebView candidate and the ARM64 WebView dev build are verified; the macOS settings-dialog failure is investigated apart from runner availability. Unavailable macOS runners alone do not block native development indefinitely: unavailable verification is recorded honestly and must be completed before final Phase 4 acceptance. Architectural requirements: lazy, bounded framework analysis on the language-independent contract; future compiler-backed facts consumed without duplicate semantic indexes or repeated syntax scans; selected, requested, applied and verified server build contexts distinguished; stale-generation protection, cancellation and refusal of unsafe semantic operations kept; convention labels and framework limits kept. ADR 0108 stage 1 approved separately (unmodified Roslyn language server as an optional, off-by-default provider, measured against csharp-ls; never both servers for one project context; no extension or default change without approval). Then P4-023 to P4-027, stopping at the predictive debugging checkpoint; database, agentic, extension-runtime and remote-development boundaries unchanged. |
 
 ### Carried from this checkpoint {#p4-022-carried}
 
@@ -1998,6 +1999,257 @@ Owner review of P4-016 to P4-022 ([queue](./phase-4.md)). Decisions asked: accep
 - **Windows native preview `first_open`:** the tracked intermittent timeout recurred twice ("the preview host stopped responding"); still to be resolved or decided before P4-043.
 - **macOS aarch64 WebView dev build:** not built in any run of this checkpoint (no runner); not passed.
 - **macOS runner capacity:** most macOS jobs were cancelled before any step in at least one run; each macOS job here passed in at least one run except the aarch64 WebView dev build, the macOS WebView candidate and the macOS Rust job (one run reached it and failed on the settings dialog wait above).
+
+### Carried items corrected after acceptance {#p4-022-corrections}
+
+Done before P4-023, as the acceptance asked. No timeout or poll window was raised and no assertion was removed.
+
+| Item | Root cause | Correction and evidence |
+|---|---|---|
+| Windows `declared_adapters` `any_change_to_the_approved_program_or_launch_asks_again` | One 400 ms poll served both as the window in which a refused server must not start and as the deadline for an approved server's real spawn and initialisation; a just-written executable on Windows can take longer to start. | The test has two mechanisms. An authorised start waits for the running server with the suite's usual deadline. A prohibited start waits until the refusal naming its reason is reported, then polls for another 400 ms asserting after every poll that nothing was spawned and the server is not running, and finally that nothing was spawned and the extension still needs consent. Every earlier assertion is kept (the reason in the warning, no running server, consent withdrawn), and the no-spawn check is new. 5 tests pass locally. |
+| Windows native Markdown preview `first_open` | The host greets, then builds its window and WebView2 engine before its message reader starts, so it cannot answer a ping during engine creation. The workbench pinged every 2 s from the moment the first page was sent and ended the host when no answer came within 5 s, so a slow engine start on a loaded runner read as "the preview host stopped responding". The `Hello` and `Ready` limits in the preview channel existed but the desktop never used them. | Pings start only after the host's first `Ready`; until then the host must show its first page within the documented start-up limit (`Hello` + `Ready`, 25 s), else it is ended with "the preview host did not show a page within 25 s". Hang detection after the first page is unchanged (2 s ping, 5 s answer). The fake host gained `slow-start:<ms>` and `hang-after-ready`; new test `a_host_still_starting_is_not_taken_for_a_hung_one` (1.5 s start with an 800 ms ping answer limit) stays shown, and fails with "the preview host stopped responding" when the start-up gate is removed, reproducing the CI failure. A host that never shows a page and one that stops after its first page are each tested. 13 preview tests pass. [Preview host](../architecture/preview-host.md) updated. |
+| macOS `the_languages_page_lists_file_associations` | egui numbers unnamed widgets in drawing order. On the Languages page the installations list is drawn above Open Settings File, so when discovery finishes (or an override or error appears) the button is renumbered. The test presses the button through its accessibility action, which egui delivers to the widget id it had in the previous frame; if the list changed in between, the press reached no widget and the dialog never closed. The macOS runner discovers many toolchains slowly, and the failing run's wait reported no notice, which is consistent with a lost press rather than a slow open. A screen reader user would lose a press the same way. | Every list on the page whose length can change while it shows (error line, installations, overrides, associations) is drawn in its own id scope, so the buttons after it keep their identity. New test `page_buttons_keep_their_identity_while_lists_above_change` renders the page, changes the installations and overrides, and checks that Open Settings File and Choose Executable keep their accessibility ids; without the scopes it fails (both ids change). Full desktop suite: 267 passed. |
+
+
+#### macOS and WebView verification after the corrections {#p4-022-macos}
+
+Extended run [51255462932](https://github.com/rowan-smith/sorite/actions/runs/51255462932) on f2d00bf, with real tools on every system and dev builds.
+
+| Item | Result |
+|---|---|
+| macOS Rust | Passed (Rust (macos-latest), 28 min). |
+| macOS settings dialog | Passed in Native workflows (macos-latest), the job that failed before the correction. |
+| macOS real tools | Passed: java, langs, javascript, cpp, tests-debug; preview host (macOS) passed. |
+| ARM64 WebView dev build | Built for the first time: WebView dev build (aarch64-apple-darwin) passed. |
+| Native dev builds | x86_64-apple-darwin passed; aarch64-apple-darwin recorded below. |
+| WebView candidate (macOS) and WebView dev build (x86_64-apple-darwin) | **Not run.** GitHub cancelled both after about 40 minutes queued: "The job was not acquired by Runner of type hosted even after multiple attempts" (macOS capacity). Re-run on the same run (attempt 2): WebView dev build (x86_64-apple-darwin) **passed** (finished 06:57 Z); WebView candidate (macOS) **passed** (finished 07:02 Z). Every macOS item the acceptance listed has now passed on this run. |
+| Windows and Linux | Every job passed, including the Windows declared-adapters suite and the Windows and Linux WebView dev builds. |
+
+Two reliability findings from the ADR 0108 Stage 1 trial (its own thread, "Trial Microsoft's Roslyn language server") belong to this list:
+
+- **Initialize timeout (fixed).** The language-server manager sent `initialize` with the 10 s request timeout, so a server that answered later was dropped and then reported failed at the 60 s start limit. The trial's fix (initialize waits for the start limit, with a regression test in `lsp_lifecycle.rs`) is taken here as its own commit. It may explain some Windows csharp-ls start timeouts; that has not been shown on Windows.
+- **First Find References on a widely used type (open).** In Newtonsoft.Json the first Find References on a widely used type takes about 30 s with both csharp-ls and the Roslyn server, above the 10 s request timeout, so the first search fails and a repeat succeeds. Not fixed; recorded in the [limitations](./limitations.md). Raising the timeout is not the fix; progress-aware waiting for person-asked searches is the follow-up.
+
+### Architectural requirements from the acceptance {#p4-022-architecture}
+
+| Requirement | Where it stands |
+|---|---|
+| Distinguish selected, requested, applied and verified server build contexts | Done ([ADR 0110 addendum](../adr/0110-build-selection-reaches-language-servers.md#addendum-selected-requested-applied-and-verified-2026-12-23)). `SemanticContext.states` holds one `ContextState` per selection. *Applied* now also needs the running process to have been started from the launch: applying the selection to the service's launch configuration must change nothing (provider selections are documented as idempotent). *Verified* needs server evidence; no server reports its build context, so nothing is verified yet (carried). Notes name the lowest state reached, and code changes still refuse below *applied*. The native build-context picker reports where a choice reached. Tests: `build_context` `a_selected_configuration_restarts_only_its_own_projects_server` covers selected, requested (a compile database written after the selection, server not restarted) and applied. The real-server tests `cpp_real` `clangd_follows_the_selected_configuration` and `rust_real` `rust_analyzer_follows_the_selected_feature_variant` pass locally with the stricter rule. |
+| Stale-generation protection, cancellation, refusal of unsafe semantic operations without the required context | Unchanged and still tested (`semantics` `semantic_refactorings_refuse_an_unapplied_selection` and the P4-013 suites). The refusal now also covers the window in which the server still runs its earlier launch. |
+| Lazy, bounded framework analysis on the language-independent contract; future compiler-backed facts without duplicate indexes or repeated syntax scans | The contract and core are unchanged (lazy, one cancellable scan, bounded). The binding rules for the first compiler-backed source are in the [ADR 0109 addendum](../adr/0109-framework-module-contract.md#addendum-consuming-compiler-backed-facts-owner-acceptance-2026-12-23): one report, a pair a compiler source covers is not read by convention, no syntax pass for compiler facts, links resolved once, the same bounds and generations. Recorded honestly: today's convention scan reads declarations for its own links (bounded) instead of using the symbol index; moving it is the next step named there. |
+| Convention labels and framework limits | Unchanged: every fact and finding still carries its basis, and the P4-020 to P4-022 limits stand. |
+## P4-023: Advanced editor capabilities {#p4-023}
+
+The native editor now toggles comments with each language's own tokens, grows and shrinks the selection by syntax, folds comments, imports and regions and keeps folds per file, compares ignoring whitespace or against the clipboard, detects indentation from the file, keeps large files editable with stated reductions, offers template sets, provider postfix completion and templates in the completion list at once, decodes string literals for embedded SQL and regular expressions in JavaScript, TypeScript, Java, C# and C++, shows embedded symbols in the outline, and has an optional minimap and a toolbar the person chooses. Commits: a656217, 9d4decf, 3c88068, 9f13da0, aade72a, 41a71e4, e7290ae, 0dd8a7f, 1f6c5cd, 0e8d27a, 2314dcc, e835422, 5bf5682, f286570 and this close-out.
+
+### Changed files {#p4-023-files}
+
+- Text model: `crates/ide-text/src/editing.rs` (`detect_indent`), `document.rs` (`LARGE_DOCUMENT_BYTES`, `LARGE_DOCUMENT_LINES`, `is_large_document`).
+- Core: `documents.rs` (`detected_indent`, `is_large`), `session.rs`, `semantics.rs` (indentation order, large-file refusal, progressive template completion), `structural_selection.rs` (new), `templates.rs` (template sets), `analysis/embedded.rs` (`EmbeddedSymbol`, `embedded_outline`, inward display ranges), `vcs_diff.rs` (ignore whitespace, clipboard), `workspace_session.rs` (folds per tab), `config.rs` (`editor.detect_indentation`, `editor.minimap`, fold settings, `WorkbenchLayout.toolbar`), `settings_catalogue.rs`, `commands.rs`, `command_handlers.rs`, `keybindings.rs`, `toolchains.rs` (`SemanticStatus::LargeDocument`).
+- Language layer: `crates/ide-language-api/src/embedded.rs` (`quoted` decoding and encoding rules), `crates/ide-languages/src/syntax.rs` and `syntax_service.rs` (fold kinds, enclosing nodes), `language.rs` (declared comment tokens), `lsp/semantic.rs` and `manager.rs` (selection ranges), `bin/fake_lsp/semantic.rs`.
+- Language extensions: new `literals.rs` in `extensions/languages/{javascript,java,dotnet,cpp}/src/`, their `lib.rs` and `extension.toml` (`literals` providers, comment tokens).
+- VCS: `crates/ide-vcs/src/merge.rs` (`unresolved_lines` counts base and separator lines), `diff.rs` (whitespace-insensitive comparison).
+- Editor view: `crates/ide-editor-view/src/comments.rs` (new), `view.rs`.
+- Workbench model: `folding.rs` (kinds, large files), `semantics.rs` (`with_embedded`), `toolbar.rs` (`custom`), `shell.rs`, `app_menu.rs`, `keymap.rs`, `diff.rs`, `navigation.rs`, `session.rs`, `status.rs`.
+- Native app: `minimap.rs` (new), `editor_host.rs`, `toolbar_ui.rs`, `app.rs`, `diff_ui.rs`, `shell_ui.rs`, `session_ui.rs`, `navigation_ui.rs`, tests and scene snapshots (`vcs-*-merge`, `vcs-*-diff`).
+- WebView session host: `vcs_diff.rs`, `workbench.rs` (keeps native toolbar items), status mapping.
+- Docs and data: `guides/editor.md` (comments, structural selection, folding, indentation, large files, templates in completion, template sets, postfix, minimap), `guides/toolbar.md`, `guides/version-control.md`, `guides/keyboard.md`, `architecture/language-analysers.md`, reference commands and settings, unified UI inventory, the syntax cells of five language matrices, `limitations.md`, schema `sorite-settings.json` and `sorite-extension.json`.
+
+### Decisions {#p4-023-decisions}
+
+- **Indentation order:** EditorConfig, then `[language.*]`, then what the file shows, then `[editor]`. A file's own indentation beats a global preference; `editor.detect_indentation = false` turns detection off. Detection reads at most 10,000 lines.
+- **Large files keep editing.** Over 8 MiB or 200,000 lines the server is not given the file and indented blocks do not fold; the status item says why. The thresholds are chosen, not measured; the existing 1 MiB syntax and 64 MiB open limits stay.
+- **Postfix completion is the provider's.** rust-analyzer offers it; Sorite adds no postfix rules of its own.
+- **Progressive completion (adaptive hybrid intelligence, fast path).** Live templates are in the list as soon as it opens while the server works, labelled *Template*; server items are added above them when they arrive, the selected item stays selected, and a template expands through the same path as **Tab**. No new analysis, nothing runs while completion is closed.
+- **Literal codecs refuse what they cannot round-trip.** C# UTF-8 and interpolated raw literals and C++ adjacent literals are not decoded, so no region is offered there; Java text blocks strip and restore their indentation.
+- **Embedded symbols nest under the innermost host symbol** in the structure view, with the embedded language as detail; at most 1,000 per document.
+- **Minimap off by default**, drawn from the editor's existing marks; one settings check per frame while off.
+- **Toolbar items are command ids**, at most 12, saved with the layout; a command that is gone is removed with a notice, and Reset Layout restores the default.
+
+### Requirement trace {#p4-023-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Structural selection, provider ranges where offered | `session` `expand_selection_follows_the_syntax_tree_and_shrink_retraces_it`, `expand_selection_takes_the_servers_smaller_step_when_it_offers_one`, `expand_selection_without_any_structure_says_why`; desktop `expand_selection_keys_grow_and_shrink_by_syntax` |
+| Comment toggling with declared tokens (amendment) | editor view `comments` tests (3); desktop `comment_keys_toggle_the_languages_own_comments` |
+| Live templates with user-defined sets; postfix where offered | `semantics` `template_sets_from_the_configuration_folder`, `templates_show_at_once_and_the_selection_survives_the_servers_answer`; `rust_real` `rust_analyzer_postfix_completion_rewrites_the_receiver` (ignored; passed locally with rust-analyzer 1.97) |
+| Signature assistance and inline documentation | Unchanged from Phase 3 012: `semantics` `hover_and_signature_help_follow_the_text` |
+| Folding of regions, imports, comments, provider ranges, persisted per document | syntax `folds_find_comment_runs_imports_and_regions`; desktop `comments_imports_and_regions_fold_by_kind`, `folds_are_saved_with_the_tab_and_put_back_where_they_still_fold` |
+| Comparison: side-by-side and inline, ignore whitespace, clipboard, local history, any revision | `vcs_diff` `whitespace_can_be_ignored_and_the_clipboard_compared`; desktop `compare_with_clipboard_and_ignore_whitespace`, `local_history_compares_and_restores_through_review`; `vcs.compareWithRevision` (Phase 3 009) |
+| Split editor: one document, several views, own selections and scroll, shared undo | workbench `split_views_share_one_history_and_keep_their_own_selections_and_scroll` (property test over random edits, undo and redo in either view) |
+| Large-document mode with stated reductions | `session` `large_documents_edit_but_are_not_given_to_the_language_server`; workbench `large_documents_fold_no_indented_blocks`; guide table "Large files" |
+| Unicode: graphemes, bidi, combining sequences, width | Existing suites: editor view `combining_marks_and_emoji_sequences_are_one_step`, `long_grapheme_clusters_move_and_delete_as_one`, `a_grapheme_cluster_is_never_cut`, `cjk_and_emoji_fall_back_to_other_fonts`, and the bidi seeds fixed at NF checkpoint C |
+| IME composition in every editor input | desktop `ime_preedit_is_inline_and_only_a_commit_reaches_the_document`, `a_cancelled_composition_leaves_no_trace`, `a_composition_replaces_the_selection_when_committed`, `a_composition_with_several_carets_is_drawn_and_committed_at_each` (synthetic events). Physical IME: **not available** |
+| Embedded languages: codecs for JavaScript, Java, C#, C++; embedded outlines | `analysis` `annotated_literals_in_javascript_java_csharp_and_cpp_are_checked`; workbench `embedded_symbols_nest_under_the_host_symbol_that_holds_them` |
+| Carried defects: "Spaces: 4" on two-space TypeScript; merge marker count | `supporting_files` `indentation_is_detected_from_the_file_below_editorconfig_and_settings`; merge `blocks_are_found_taken_and_checked`; scene snapshots `vcs-*-merge` |
+| Minimap (P2): off by default, click and drag scroll, markers from decorations | desktop `the_minimap_is_off_by_default_and_scrolls_when_on`; minimap unit test |
+| Customisable toolbar (P2): add, remove, reorder, reset, removed commands dropped with a notice, keyboard and screen-reader access | desktop `the_toolbar_takes_the_persons_commands_and_reset_restores_it`; workbench `toolbar::custom` test |
+| One command path | New commands in the core registry or `SHELL_COMMANDS`; `commands`, `ui_inventory` and reference checks |
+
+### Unified UI {#p4-023-unified-ui}
+
+Place: editor workspace (U8). Structural selection, comment and fold commands are in the Edit and View menus and the keymap; folds and the minimap use the editor's existing gutter and decoration colours; templates use the completion popup; the toolbar editor is a modal dialog built from the shared list, button and text-field components with accessible names; embedded symbols reuse the structure view. Native only; the WebView session host keeps the native toolbar items when it saves the layout.
+
+### Validation {#p4-023-validation}
+
+Development VM (Linux x86_64, 4 cores), Rust 1.97.0, 2026-12-23. Build environment `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_PROFILE_TEST_DEBUG=line-tables-only`.
+
+- `cargo test -p ide-core --features testing` in five batches: all 125 test binaries pass (after the template-set change; the later literal codec, outline and completion changes re-ran `analysis`, `semantics`, `session`, `supporting_files`, `settings_catalogue`, `commands`, `access`, `vcs_merge`: all pass).
+- `cargo test -p ide-workbench`, `-p ide-text`, `-p ide-vcs`, `-p ide-language-api`, `-p ide-languages`, `-p ide-editor-view`, the six language extension crates: pass.
+- `cargo test -p sorite-desktop --bin sorite`: the full run passed except the known-flaky `change_requests` merge test and `show_frameworks`, which passed on re-run; the minimap, toolbar, fold, comment, comparison and token tests pass.
+- `cargo test` in `apps/desktop-web/session-host`: pass.
+- `cargo clippy -D warnings` and `cargo fmt --check` for the changed crates: clean.
+- `python3 tools/docs/reference.py --check`, `python3 tools/docs/language_matrix.py --check` (6 languages, 120 cells): ok.
+- Not run here: the WebView workbench (not touched beyond the session host), Windows and macOS (CI on the next shared run), the docs site build.
+
+### Limits and carried items {#p4-023-limits}
+
+- **Physical IME: not available.** Composition is tested with synthetic events; per-platform evidence with a real input method stays with FINAL-000.
+- **Typing budget not re-measured in this package.** No change touches the per-keystroke path except a settings check for the minimap; the 2.5H and P4-001 typing figures are re-measured with the native kit at the 023–027 checkpoint, as its README asks.
+- **Minimap cost while off** is one settings check per frame, not measured separately (same checkpoint run).
+- **Embedded languages:** recognition only through annotations (semantic API recognition and `+` concatenation need P4-002 facts); C++ adjacent literals and C# UTF-8 and interpolated raw strings not decoded; dialect regex engines and authoritative matching (D-6 phase 2); aggregate workspace resource and lifecycle verification (P4H-010).
+- **Progressive completion** covers templates; ranking from indexes and learned history stays with P4H-004 and P4H-009.
+- **Template sets** are read once per session; editing a set needs a restart.
+- **Large-file thresholds** are chosen, not measured on reference hardware.
+
+## P4-024: Testing maturity: persistent discovery, history and affected tests {#p4-024}
+
+Tests and results now survive a restart, and the next scan reads only test files that changed. Results keep their duration and a stamp of the code they ran on. A test is marked flaky only when it passed and failed on the same stamp. Coverage totals form a history. **Find Affected Tests** suggests tests for changed files, each with its basis, and continuous testing runs that suggestion by default. Everything is in the one shared test explorer: providers still contribute only discovery and runs.
+
+### Changed files {#p4-024-files}
+
+- Core: `crates/ide-core/src/test_explorer.rs` (restore, incremental scan reuse, records with durations and run ids, code-stamp jobs, persistence, `record_coverage`, `clear_history`, affected-tests requests and runs, continuous testing on affected tests, `tests.continuous_selection` and `tests.history_days`), new `test_explorer/store.rs` (store format, retention, writer thread, code stamps, `flaky_of`) and `test_explorer/impact.rs` (affected tests on a worker), `coverage.rs` (coverage runs recorded in the history), `commands.rs` and `command_handlers.rs` (`test.findAffected`, `test.runAffected`, `test.clearHistory`), `settings_catalogue.rs`.
+- Workbench model: `crates/ide-workbench/src/model/tests_view.rs` (flaky, history, affected and coverage-history texts; the answer and the history in the view).
+- Native app: `apps/desktop/src/tests_ui.rs` (Find Affected Tests and Run Affected Tests, the answer with bases, a test's History and flaky evidence, Coverage History).
+- Tests: `crates/ide-core/tests/test_history.rs` (new), `affected_tests_corpus.rs` (new, ignored measurement), `tests_support/mod.rs` (`open_ide`, `Fixture::restart`), `test_explorer.rs` (continuous test now chooses `all` explicitly for its source-file case), fixtures (`commands.txt`, `access-classes.txt`), `subsystems.rs` (the new files are checked), `apps/desktop/src/test_explorer_tests.rs`, `tools/ci/test-tiers.toml`.
+- Schema and docs: `sorite-settings.json`, `guides/testing.md` (history and flaky tests, affected tests, continuous testing), reference commands and settings, unified UI inventory, `limitations.md`.
+
+### Decisions {#p4-024-decisions}
+
+- **One file per project in the cache folder**, owner-only on Unix, written on a writer thread that keeps only the newest content per file. It holds the index (items, test-file size and time, contexts), up to 50 results per test, the last failure message and up to 20 coverage totals. Nothing in it grants anything, and a foreign, oversized or older-format file is ignored. Retention is `tests.history_days` (30, `0` keeps none). Results restored from it are marked *from an earlier session* and stale.
+- **Incremental scan.** A test file whose size, modification time and provider context match the saved ones keeps its items unread. A file rescanned from unsaved text loses its saved time, so the next scan reads it.
+- **Code stamps, not guesses.** Each run stamps the project's source and build files (names, sizes, times; known extensions and manifest names; outputs, caches and hidden folders excluded) on a worker when it starts and when it ends. Its results keep a stamp only if the two match and the listing was not cut short. `flaky_of` counts pass/fail switches among results on one stamp. Skipped and unknown results are no evidence.
+- **Affected tests by trust:** test changed, build file changed (project graph, dependents included), names the change (declared names and module name, matched as whole words, plus one step through source files that mention them), named after the change. Per-test coverage would come first, but no provider records it. A mention picks the nearest test above it, and a mention above all tests picks the file. Bounds: 500 changes, 5,000 tests, 200 names per file, 4,000 per change, 64 MiB read, 20,000 source files per project.
+- **One graph step** (`MAX_HOPS = 1`). The Flask measurement below showed the trade-off: names alone miss many failing tests, and one step misses none.
+- **Continuous testing on affected tests** by default (`tests.continuous_selection = "affected"`; `"all"` keeps the earlier behaviour). Nothing runs when nothing is found, and the status says so. Continuous testing itself stays off by default.
+
+### Requirement trace {#p4-024-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Persisted discovery, incremental rediscovery, nothing run in restricted folders | `test_history` `the_index_and_results_survive_a_restart_and_unchanged_files_are_not_read` (3 reused unread, 1 read after a change); static discovery needs no trust (existing `test_explorer` test `static_discovery_marks_and_filters_need_no_trust_and_runs_do`) |
+| Bounded history with durations | store unit test `retention_drops_old_results_and_keeps_the_bounds`; `no_results_are_kept_with_a_history_of_zero_days` |
+| Flaky indicator only from pass/fail flips on unchanged code, shown with its evidence | `flaky_marks_need_a_pass_and_a_fail_on_the_same_code` (regression on changed code not flaky); unit tests `flaky_needs_a_flip_on_the_same_code`, `stamps_follow_source_files_not_outputs`; workbench `flaky_text`, `history_lines` |
+| Coverage history and comparison; overlays | `coverage_totals_are_kept_across_sessions`; comparison and overlays unchanged from Phase 3 027 (`coverage` tests) |
+| Test and source navigation both ways | Unchanged from P4-012: `language.goToTestOrSource` (`related` tests), gutter marks and Go to Test |
+| Affected tests with basis, never presented as complete | impact unit test `bases_follow_the_change`; `affected_tests_name_their_basis_and_continuous_testing_runs_them`; desktop `the_tests_window_shows_affected_tests_with_their_basis` (summary says "Not a complete list") |
+| Configurable continuous testing on the affected set | same core test (2 affected tests run); `continuous_testing_runs_the_changed_test_file_or_everything` with `all` |
+| History and coverage private, with retention controls | owner-only writes on Unix (`store.rs` `write_private`), `tests.history_days`, `test.clearHistory` |
+| One shared implementation; providers contribute discovery | No provider contract change; `subsystems` checks the new files |
+| Miss rate measured on the corpus | Below |
+
+### Measurement {#p4-024-measurement}
+
+`SORITE_AFFECTED_CORPUS=~/.cache/sorite-corpus/python-medium SORITE_AFFECTED_PYTHON=<venv> SORITE_AFFECTED_SOURCES=src/flask cargo test -p ide-core --features testing --test affected_tests_corpus -- --ignored --nocapture`. Development VM (Linux x86_64, 4 cores), 2026-12-23. Flask at `49943b5`, pytest 9.2.0, 391 tests found statically, 2 failing before any change.
+
+Fault injection: in each of the 18 modules of `src/flask`, up to 3 functions (evenly spread) start with `raise RuntimeError`. That gives 40 mutants; 36 make at least one test fail. A failing test is missed when no suggested test or suite covers it.
+
+| Reference graph steps | Mutants with a failing test suggested | Failing tests missed | Tests suggested per mutant |
+|---|---|---|---|
+| 0 (names in the changed file only) | 33 of 36 | 981 of 1,589 (61.7%) | 103 of 391 (26%) |
+| **1 (shipped)** | **36 of 36** | **0 of 1,589 (0%)** | **382 of 391 (98%)** |
+| 2 | 36 of 36 | 0 of 1,589 (0%) | 391 of 391 (100%) |
+
+Flask's modules all use one another (`app.py` names nearly every module), so one step reaches almost the whole suite, which is what the failures show too. A less coupled project would get a smaller selection; that is not measured here. Misses with names alone come from functions every request passes through (`get_debug_flag`, `request`, `blueprints`), which tests never name. The measurement takes about 95 s; it is advisory and has no gate. Only Python was measured. The other ecosystems share the implementation (no language code), but their miss rates are unmeasured.
+
+### Unified UI {#p4-024-unified-ui}
+
+Place: the Tests tool window (U14). **Find Affected Tests** and **Run Affected Tests** sit under the continuous-testing switch, and the answer is a collapsible list with each test's basis and reason. A selected test shows its flaky evidence in the warning colour and a collapsible **History**. **Coverage History** sits in the coverage section. All of it uses the shared buttons, labels and collapsing headers, and every control has an accessible name (`assert_every_control_named`). The three commands are in the palette through the one command path. Native only.
+
+### Validation {#p4-024-validation}
+
+- `cargo test -p ide-core --features testing --lib --test test_explorer --test test_history --test coverage --test commands --test access --test subsystems --test settings_catalogue --test proposals --test foundations`: all pass (lib 264).
+- `cargo test -p ide-workbench`: pass. `cargo test -p sorite-desktop --bin sorite`: 276 passed, 8 ignored.
+- `cargo check` of `apps/desktop-web/session-host`: clean.
+- `cargo clippy -p ide-core -p ide-workbench -p sorite-desktop --features ide-core/testing --tests -D warnings`, `cargo fmt --all --check`: clean.
+- `tools/docs/reference.py --check`; `UPDATE_UI_INVENTORY=1 cargo test -p ide-workbench --test ui_inventory`: ok.
+- Not run here: the real-toolchain test suites (`tests_real`; the providers did not change), Windows and macOS (next shared CI run), the docs site build. The full ide-core suite was not rerun after this package; the affected binaries above were.
+
+### Limits and carried items {#p4-024-limits}
+
+- **No per-test coverage.** No tests provider records which test covered which line, so the most trusted basis is not available. The contract has no such capability yet; adding it is a provider change for a later package.
+- **Names, not resolution.** Affected tests come from matched words, not symbols resolved by a language server. A test reached through configuration, reflection, fixtures in data files or a re-exported alias can be missed.
+- **Miss rate measured on one Python project.** Miss rates for the other five ecosystems are not measured.
+- **Code stamps** cover files with known source and build extensions only. A change in another file the tests read (data, templates) leaves the stamp equal and could make a real regression look flaky. A listing cut by the snapshot bounds gives no stamp, so there is no flaky mark.
+- **The writers review fixture** (`tests/fixtures/writers.txt`) scans top-level core modules only. The new `test_explorer/store.rs` writes only its cache files, and it is described here and in the module documentation.
+- **Restored results** are shown stale until a run; their details (other than the failure message) and durations of results beyond the newest are kept only as numbers.
+
+## P4-025: Profiling maturity: allocations, runtime timeline, kept profiles {#p4-025}
+
+Profile configurations can now measure allocations as well as CPU time, each with its runtime's own tool. Flight Recorder GC pauses and lock waits form a timeline, captures that name threads show each thread's share, and hotspots link to their source, their file's tests and its history. Comparisons refuse profiles that count different things and note the remaining differences. A profile can be kept by name between sessions.
+
+### Changed files {#p4-025-files}
+
+- Capture readers (`crates/ide-profiling`): `lib.rs` (threads, timeline and their bounds in the shared model, Massif detection), `jfr.rs` (allocation samples as bytes with the allocated class as innermost frame, GC pauses, lock waits, thread names), new `massif.rs`, `speedscope.rs` (byte profiles; profiles in another unit left out, as memray's counts are), `perf.rs` (threads from `comm tid`), `tests/captures.rs`.
+- Contract 3.23 (`crates/ide-language-api/src/profiling.rs`, `provider.rs`): `ProfileKind` on `ProfileRequest`, `CaptureFormat::{V8HeapProfile, Massif}`, `ProfileConversion::output`, shared `massif_plan`.
+- Providers: JavaScript `--heap-prof`; Java allocation events and the timeline events for both kinds; Python memray, plus the project's `.venv` now used as for its dependencies (it was ignored unless an interpreter was selected); Rust and C++ through `massif_plan`; .NET refuses allocations with the reason.
+- Core (`crates/ide-core/src/profiling.rs`, new `profiling/kept.rs`, `runconfig.rs`, `config.rs`, `settings_catalogue.rs`): `profile_kind` in profile configurations, conversions to a file, converted captures kept readable, `keep_profile`, `rename_kept_profile`, `restore_kept_profiles`, `open_kept_profile`, `profile_comparison_notes`, allocation-format refusal in `compare_profiles`, `ProfileState::Stored`, `ProfileSource::Kept`, `[profiling] kept_days`.
+- Workbench and native app: `model/profiler.rs` and `apps/desktop/src/profiler_ui.rs` (Threads and Timeline tab, Keep and Rename, hotspot menu, comparison notes, byte figures), `model/run_configs.rs` and `run_configs_ui.rs` (the **Measure** field).
+- Tests: `ide-core/tests/profiling.rs` (two new tests and a kept converted profile), `profiling_real.rs` (four real allocation captures), `apps/desktop/src/profiler_tests.rs`, unit tests in `jfr.rs`, `massif.rs`, `kept.rs`, provider tests.
+- Docs: `guides/profiling-and-resources.md`, `architecture/profiling.md`, reference settings, the six language matrices (profiling cells), `limitations.md`.
+
+### Decisions {#p4-025-decisions}
+
+- **One profile model.** Allocation profiles reuse the shared tree with byte weights (Phase 3 037), so hotspots, flame graph, comparison and source links need nothing new. Threads and the timeline are optional parts of the same model, bounded at 1,024 threads and 10,000 events with the rest counted.
+- **What the bytes mean differs per tool** (Node: sampled allocations live at exit; Java: sampled allocations; Massif: the heap at its largest snapshot; memray: peak heap). Allocation profiles of different formats are therefore refused for comparison, not only CPU against bytes. Other differences (profiler, configuration, an incomplete profile) are shown as notes, not refusals.
+- **Massif with every snapshot detailed** (`--detailed-freq=1`): by default only every tenth snapshot keeps its tree, which made the known 10,000,000 bytes read as 9,900,000 in the real test. Massif's runtime cost is disclosed in the guide.
+- **memray writes its conversion to a file**, so the contract gained `ProfileConversion::output` rather than piping through a shell.
+- **Kept only when asked.** Unkept profiles keep the Phase 3 rule (deleted with the session). A kept profile copies its readable capture and the provider's frame locations, so it opens in a later session without the provider or its tools. It is listed when the Profiler is first shown and read only when selected. Retention: `profiling.kept_days` (30) and at most 32.
+- **Links** reuse existing services: tests through affected tests for the frame's file (P4-024, with bases), history through the version-control history view. No new index.
+- **Not added:** heap snapshots with retained sizes, .NET allocation and GC events, `dotnet-counters`, `heaptrack`, live counters. Each needs its own reader or runtime attachment. They are carried (below), not claimed.
+
+### Requirement trace {#p4-025-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Allocation profiling where the tools support it, from a run configuration | `profiling_real`: `a_node_heap_profile_finds_the_known_allocations_at_their_line`, `flight_recorder_allocations_name_the_allocating_method_and_keep_gc_pauses`, `massif_finds_the_known_native_allocations_at_their_line` (exactly 10,000,000 bytes), `memray_finds_the_known_python_allocations_at_their_line`; provider unit tests; .NET refusal in `dotnet` plan |
+| JVM GC and allocations from Flight Recorder | Same Java test (GC pauses on the timeline); `captures` `flight_recorder_allocations_read_as_bytes_with_classes_threads_and_a_timeline` |
+| Thread and contention views | JFR lock waits with stacks (same capture test); per-thread shares from JFR, perf (`perf_samples_name_their_threads`) and speedscope profiles |
+| Comparison with compatible-metadata checks | `allocation_profiles_compare_only_within_one_format_and_differences_are_noted`; CPU against bytes refused (Phase 3 test kept) |
+| Persistent, named sessions with retention and deletion | `a_kept_profile_survives_a_restart_and_deleting_it_deletes_its_copy`; kept converted profile with provider locations in `a_capture_is_converted_by_its_providers_tool_and_frames_are_located_only_in_the_project`; `kept.rs` unit test (owner-only modes, expiry, bound of 32, foreign folders skipped) |
+| Links from hotspots to source, tests and history | Hotspot menu in `profiler_ui.rs` (Open Source, Find Tests for This File, Show File History); source links tested since Phase 3 031 |
+| Malformed and huge captures | `massif.rs` `broken_and_empty_files_are_refused`; `a_huge_timeline_is_bounded_and_counted`; capture size bound unchanged (128 MiB) |
+| No profiler without an explicit action; nothing while hidden | Unchanged run path; kept profiles are listed only when the Profiler is shown (`follow_profiler`) and read only when selected |
+| Captures local, never sent | Kept copies in owner-only folders under the cache; no new export path |
+| Matrices list each runtime's profile kinds with evidence | Profiling cells of the six language matrices |
+
+### Measurements {#p4-025-measurement}
+
+No performance measurement was taken beyond the tests. The four real allocation tests ran in 2.3 s together on the development VM (Linux x86_64, 4 cores; Node 22.23.5, OpenJDK 21.0.13 `jfr`, Valgrind 3.22 with gcc, memray 1.21.0 on Python 3.13), debug build. Massif slows the program it runs; its overhead on a real workload is not measured.
+
+### Unified UI {#p4-025-unified-ui}
+
+Place: the Profiler (bottom dock, U14). New: the **Threads and Timeline** tab next to Flame Graph, **Keep…** and **Rename…** with an inline name field in the profile list, a hotspot context menu, comparison notes in the warning colour, and byte figures in the summary. The configuration form gains **Measure** (CPU time or Allocations) for profile configurations. Shared buttons, labels, links and selects only, and every control is named (`assert_every_control_named` in `the_profiler_window_shows_threads_the_timeline_and_keeps_a_profile`). No new commands. Native only.
+
+### Validation {#p4-025-validation}
+
+- `cargo test -p ide-profiling`: pass (lib 4, captures 20).
+- `cargo test -p ide-core --features testing --lib --test profiling --test settings_catalogue --test run_configs --test subsystems --test foundations --test commands`: pass.
+- `cargo test -p ide-core --features testing --test profiling_real -- --ignored --test-threads=1` for the Node, TypeScript, Java and allocation tests (with `SORITE_MEMRAY_PYTHON=<venv with memray>`): pass. Not run here: the .NET (no dotnet-trace on the VM), py-spy (not installed) and perf (VM kernel refuses) slices.
+- Provider unit tests (`profiling` filter) in the six language crates and `ide-language-api`: pass.
+- `cargo test -p ide-workbench`; `cargo test -p sorite-desktop --bin sorite profiler`: pass. `cargo check` of the session host: clean.
+- `cargo clippy … -D warnings`, `cargo fmt --all --check`, `tools/docs/reference.py --check`, `tools/docs/language_matrix.py --check`: clean.
+- Not run: Windows and macOS (next shared CI run), the docs site build.
+
+### Limits and carried items {#p4-025-limits}
+
+- **.NET:** allocation profiles, GC events (`dotnet-trace` GC providers), `dotnet-counters` and `dotnet-gcdump` are not available; an allocation configuration for .NET is refused with the reason. Carried from the Phase 3 037 deferral list (items 3 and 4).
+- **Heap retention** (V8 `.heapsnapshot`, Java `hprof`, `.gcdump`: dominators and paths to roots) is not read. Carried (item 4).
+- **Native:** only Massif, on Linux; `heaptrack` is not read, and macOS and Windows report allocation profiles as unavailable. Carried (item 5, partly delivered).
+- **Live runtime counters** (item 7) are not sampled; the Resources window still shows per-process CPU, memory and threads.
+- **Thread timeline:** threads are shares, not a per-thread time axis; only Flight Recorder records GC pauses and lock waits. Formats without threads say so.
+- **Node heap profiles** hold only allocations still live at exit, so a program that frees what it allocated shows little.
+- **Kept profiles** on Windows rely on the cache folder being in the person's own profile (no ACL is set).
 
 ## ADR 0108 stage 1: Roslyn language server trial {#adr-0108-stage-1}
 

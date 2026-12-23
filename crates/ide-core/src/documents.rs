@@ -96,6 +96,10 @@ pub(crate) struct SyntaxState {
     pub has_tree: bool,
     pub failed: Option<String>,
     pub parse_time: Option<std::time::Duration>,
+    /// The folds the tree knows (comments, imports, regions) for a
+    /// revision, once asked for (P4-023), and the revision last asked.
+    pub folds: Option<ide_languages::FoldsAnswer>,
+    pub folds_asked: Option<u64>,
 }
 
 /// Edits kept for mapping stale highlights.
@@ -112,6 +116,8 @@ impl SyntaxState {
             has_tree: false,
             failed: None,
             parse_time: None,
+            folds: None,
+            folds_asked: None,
         }
     }
 
@@ -183,11 +189,34 @@ pub struct OpenDocument {
     pub untitled: bool,
     /// Recent changes for editor replicas that are behind.
     pub(crate) feed: crate::session::replica::ChangeFeed,
+    /// The indentation the text used when it was opened or reloaded
+    /// (P4-023), used when neither EditorConfig nor a language setting
+    /// says ([`crate::Ide::formatting_of`]).
+    pub(crate) detected_indent: Option<ide_text::IndentUnit>,
+}
+
+/// The indentation `text` uses, from its first lines.
+pub(crate) fn detect_indent_of(text: &ide_text::Document) -> Option<ide_text::IndentUnit> {
+    let lines: Vec<String> = text
+        .rope()
+        .lines()
+        .take(ide_text::DETECT_INDENT_LINES)
+        .map(|l| l.to_string())
+        .collect();
+    ide_text::detect_indent(lines.iter().map(String::as_str))
 }
 
 impl OpenDocument {
     pub fn is_dirty(&self) -> bool {
         self.text.is_dirty()
+    }
+
+    /// A large document ([`ide_text::LARGE_DOCUMENT_BYTES`] or
+    /// [`ide_text::LARGE_DOCUMENT_LINES`]): editing works, but no language
+    /// server is given the text and whole-document scans are off.
+    pub fn is_large(&self) -> bool {
+        let rope = self.text.rope();
+        ide_text::is_large_document(rope.len_bytes(), rope.len_lines())
     }
 
     pub fn revision(&self) -> Revision {

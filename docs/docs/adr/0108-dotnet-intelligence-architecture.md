@@ -1,6 +1,6 @@
 # 0108: .NET intelligence architecture
 
-- Status: Proposed. Stage 1 approved 2026-12-23 and completed, for owner review ([results](#stage-1-results)). Stages 2 to 4 need separate approval. Consolidates the analysis-host decision of [ADR 0106](./0106-refactoring-operations-by-provider-capability.md) with investigation D-5 of P4-020
+- Status: Proposed. Stage 1 accepted by the owner on 2026-12-23 ([results](#stage-1-results)); csharp-ls stays the default. Stage 2 approved the same day as a bounded experiment. Stages 3 and 4 need separate approval. Consolidates the analysis-host decision of [ADR 0106](./0106-refactoring-operations-by-provider-capability.md) with investigation D-5 of P4-020
 - Date: 2026-12-22
 - Builds on: [0099](./0099-semantic-fact-model-and-provider-tiers.md) (semantic facts), [0103](./0103-logical-project-model.md) and [0104](./0104-project-model-evaluation-host.md) (project model and evaluation), [0105](./0105-workspace-refactoring-transactions.md) (refactoring transactions), [0106](./0106-refactoring-operations-by-provider-capability.md) (refactoring operations), [0064](./0064-unsafe-rust-exception-policy.md) and [0102](./0102-agent-process-containment.md) (process rules)
 
@@ -114,7 +114,7 @@ The same harness measures every candidate. The figures for C need the unmodified
 
 ## Stage 1 results {#stage-1-results}
 
-Approved by the owner on 2026-12-23 and carried out on the same day: the unmodified server is available as an experiment, off by default, and was measured against csharp-ls. Nothing from stages 2 to 4 is built. No Sorite code runs in the server (`--extension` is never passed), and csharp-ls stays the default.
+Approved by the owner on 2026-12-23 and carried out on the same day: the unmodified server is available as an experiment, off by default, and was measured against csharp-ls. Nothing from stages 2 to 4 was built in this stage. No Sorite code ran in the server (`--extension` is never passed), and csharp-ls stays the default.
 
 ### What was added
 

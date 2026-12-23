@@ -2886,3 +2886,47 @@ fn the_agent_session_scenes_in_both_themes() {
         }
     }
 }
+
+/// P4-023 customisable toolbar: Customize Toolbar adds a registered
+/// command as a button after the toolbar's own items; the button runs it
+/// (here Reset Layout, which also clears the person's items); a command
+/// that is no longer registered drops out with a notice.
+#[test]
+fn the_toolbar_takes_the_persons_commands_and_reset_restores_it() {
+    let ws = workspace();
+    let mut h = opened(&ws);
+    command(&mut h, "view.customizeToolbar");
+    h.get_by_label("Find a command to add").click();
+    frames(&mut h, 1);
+    h.get_by_label("Find a command to add")
+        .type_text("Reset Layout");
+    frames(&mut h, 2);
+    h.get_by_role_and_label(Role::Button, "Add").click();
+    frames(&mut h, 2);
+    assert_eq!(h.state().shell.layout().toolbar, ["view.resetLayout"]);
+    h.get_by_role_and_label(Role::Button, "Done").click();
+    frames(&mut h, 2);
+    let toolbar_button = |h: &Harness<'static, SoriteApp>| {
+        h.query_all_by_role_and_label(Role::Button, "Reset Layout")
+            .count()
+    };
+    assert_eq!(toolbar_button(&h), 1, "on the toolbar");
+    h.get_by_role_and_label(Role::Button, "Reset Layout")
+        .click();
+    frames(&mut h, 3);
+    assert!(
+        h.state().shell.layout().toolbar.is_empty(),
+        "reset clears it"
+    );
+    assert_eq!(toolbar_button(&h), 0);
+
+    h.state_mut()
+        .shell
+        .change_layout(|l| l.toolbar = vec!["gone.command".into()]);
+    frames(&mut h, 3);
+    assert!(h.state().shell.layout().toolbar.is_empty());
+    assert!(
+        h.query_by_label_contains("gone.command").is_some(),
+        "a notice says so"
+    );
+}

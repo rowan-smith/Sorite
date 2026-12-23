@@ -65,3 +65,7 @@ Standing owner decisions ([ADR 0098](/docs/docs/adr/0098-verification-policy-and
 ## Amendment 2026-12-19: Phase 4E precedes Phase 5
 
 Requested by the owner on 2026-12-19. Phase 4E (first-party extensions, `../phase-4e/`) now sits between Phase 4H and Phase 5. Wherever this queue says Phase 5 starts after the owner accepts Phase 4H (P4H-017), read: after the owner accepts Phase 4E (P4E-900), or after the owner decides to skip Phase 4E. The polish packages include the views that Phase 4E extensions deliver.
+
+## Amendment 2026-12-23: adaptive hybrid intelligence
+
+Apply /docs/docs/architecture/adaptive-hybrid-intelligence.md to P5-009/010/013 (settings and status), P5-018/019 (budget recheck and dogfooding); FINAL-000 verifies physical platforms. Expose only validated modes and honest scope/readiness.

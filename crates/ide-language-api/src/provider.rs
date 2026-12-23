@@ -67,7 +67,11 @@ use crate::task::{TaskAction, TaskPlan};
 /// their trust ([`LanguageProvider::unused_code`]) and the unused
 /// dependency query ([`crate::packages::PackageRequest::Unused`]), P4-017.
 /// 3.20 added framework modules ([`LanguageProvider::framework_modules`],
-/// [`crate::frameworks`]), P4-020. 3.22 added experimental alternatives to
+/// [`crate::frameworks`]), P4-020. 3.23 added allocation profiles
+/// ([`crate::profiling::ProfileRequest::kind`]), Massif captures and
+/// conversions that write a file ([`crate::profiling::ProfileConversion::output`]),
+/// P4-025. 3.24 added module launches ([`DebugRequest::Module`], Python's
+/// `python -m`), P4-026. 3.25 added experimental alternatives to
 /// a language's server ([`LanguageProvider::experimental`]) and servers
 /// that are told which project to open ([`LanguageProvider::open_project`],
 /// [`crate::ServerStartup`]), ADR 0108 stage 1.
@@ -79,7 +83,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 22);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 25);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
@@ -533,8 +537,43 @@ impl DebugConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DebugRequest {
-    Launch { program: PathBuf, args: Vec<String> },
-    Attach { process_id: u32 },
+    Launch {
+        program: PathBuf,
+        args: Vec<String>,
+    },
+    Attach {
+        process_id: u32,
+    },
+    /// Run a module of the project by name (contract 3.24), as Python's
+    /// `python -m <module>` does. A provider whose language has no such
+    /// launch refuses it with [`DebugRequest::module_refused`]; it never
+    /// treats it as another request.
+    Module {
+        module: String,
+        args: Vec<String>,
+    },
+}
+
+impl DebugRequest {
+    /// The refusal of a module launch by a provider that has none.
+    pub fn module_refused(language: &str) -> ProviderError {
+        ProviderError::Invalid(format!(
+            "{language} programs are not started as modules; choose a program instead"
+        ))
+    }
+
+    /// Whether `name` is a dotted module name (`pkg.sub.mod`): letters,
+    /// digits and underscores, not starting with a digit, at most 256
+    /// bytes. Nothing else may reach an interpreter's `-m`.
+    pub fn valid_module(name: &str) -> bool {
+        name.len() <= 256
+            && !name.is_empty()
+            && name.split('.').all(|part| {
+                let mut chars = part.chars();
+                chars.next().is_some_and(|c| c == '_' || c.is_alphabetic())
+                    && chars.all(|c| c == '_' || c.is_alphanumeric())
+            })
+    }
 }
 
 /// What the debugger host will start: an adapter and its typed launch.
@@ -787,6 +826,9 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
     /// now honours; a key left out is reported as not applied beside
     /// semantic results, and operations that depend on it refuse. Reads
     /// files at most (a compile database's presence); runs nothing.
+    /// Idempotent: applied to a launch that already carries a selection
+    /// it changes nothing, which is how the host tells that the running
+    /// server was launched with it (applied, not only requested).
     fn apply_selection(
         &self,
         _project: &ProjectDescriptor,
@@ -798,7 +840,7 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
 
     /// Tell the language server which project to open, for servers that do
     /// not find it themselves: fills [`crate::ServerConfig::startup`] from
-    /// `project`'s discovered targets. Runs nothing. Contract 3.22.
+    /// `project`'s discovered targets. Runs nothing. Contract 3.25.
     fn open_project(
         &self,
         _project: &ProjectDescriptor,
@@ -808,7 +850,7 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
 
     /// This semantic provider is an experimental alternative to another:
     /// never used unless the person turns it on, and then instead of the
-    /// other, never beside it. Contract 3.22.
+    /// other, never beside it. Contract 3.25.
     fn experimental(&self) -> Option<ExperimentalServer> {
         None
     }

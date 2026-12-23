@@ -34,10 +34,14 @@ pub use ide_language_api::support;
 pub use ide_language_api::testing;
 pub use ide_language_api::{Capability, CapabilitySet, DocumentCapabilities, ProviderKind};
 pub use language::{
-    DefinitionSource, IconTone, LanguageDefinition, LanguageIcon, LanguageId, LanguageRegistry,
-    PLAIN_TEXT, RegistrationError,
+    CommentSyntax, DefinitionSource, IconTone, LanguageDefinition, LanguageIcon, LanguageId,
+    LanguageRegistry, PLAIN_TEXT, RegistrationError,
 };
-pub use syntax::{GrammarId, HighlightClass, HighlightSpan, SyntaxEdit, SyntaxError, SyntaxTree};
+pub use syntax::{
+    FoldKind, GrammarId, HighlightClass, HighlightSpan, SyntaxEdit, SyntaxError, SyntaxFold,
+    SyntaxFolds, SyntaxTree,
+};
 pub use syntax_service::{
-    Highlights, LiteralsSpec, RegionSet, SyntaxDoc, SyntaxLimits, SyntaxService, SyntaxUpdate,
+    Enclosing, FoldsAnswer, Highlights, LiteralsSpec, MAX_ENCLOSING, RegionSet, SyntaxDoc,
+    SyntaxLimits, SyntaxService, SyntaxUpdate,
 };

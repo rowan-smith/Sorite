@@ -121,6 +121,9 @@ pub enum SemanticOp {
     /// `textDocument/documentLink`: the files a document links to (a C or
     /// C++ file's resolved `#include`s).
     DocumentLinks,
+    /// `textDocument/selectionRange`: the ranges around positions, for
+    /// structural selection (P4-023).
+    SelectionRanges,
 }
 
 /// Marked under `experimental` for servers that answer
@@ -137,6 +140,11 @@ pub const SSR_KEY: &str = "ssr";
 
 /// `typeHierarchyProvider` is not a field of `ServerCapabilities` in the
 /// LSP types used here; the manager records it under this experimental key.
+/// Most positions one selection-range answer is read for.
+pub const MAX_SELECTION_POSITIONS: usize = 256;
+/// Most ranges read around one position.
+pub const MAX_SELECTION_DEPTH: usize = 64;
+
 pub const TYPE_HIERARCHY_KEY: &str = "sorite.typeHierarchyProvider";
 
 impl SemanticOp {
@@ -175,6 +183,7 @@ impl SemanticOp {
             SemanticOp::ExpandMacro => "rust-analyzer/expandMacro",
             SemanticOp::SwitchSourceHeader => "textDocument/switchSourceHeader",
             SemanticOp::DocumentLinks => "textDocument/documentLink",
+            SemanticOp::SelectionRanges => "textDocument/selectionRange",
         }
     }
 
@@ -212,6 +221,7 @@ impl SemanticOp {
             SemanticOp::ExpandMacro => "macro expansion",
             SemanticOp::SwitchSourceHeader => "header and source switching",
             SemanticOp::DocumentLinks => "includes",
+            SemanticOp::SelectionRanges => "structural selection",
         }
     }
 
@@ -301,6 +311,10 @@ impl SemanticOp {
                 .as_ref()
                 .is_some_and(|e| e.get(SWITCH_SOURCE_HEADER_KEY) == Some(&Value::Bool(true))),
             SemanticOp::DocumentLinks => caps.document_link_provider.is_some(),
+            SemanticOp::SelectionRanges => !matches!(
+                caps.selection_range_provider,
+                None | Some(lsp_types::SelectionRangeProviderCapability::Simple(false))
+            ),
             SemanticOp::WillRenameFiles => caps
                 .workspace
                 .as_ref()
@@ -497,6 +511,10 @@ pub enum SemanticRequest {
     },
     SwitchSourceHeader,
     DocumentLinks,
+    /// The ranges around each position, innermost first.
+    SelectionRanges {
+        positions: Vec<Position>,
+    },
 }
 
 impl SemanticRequest {
@@ -535,6 +553,7 @@ impl SemanticRequest {
             SemanticRequest::ExpandMacro { .. } => SemanticOp::ExpandMacro,
             SemanticRequest::SwitchSourceHeader => SemanticOp::SwitchSourceHeader,
             SemanticRequest::DocumentLinks => SemanticOp::DocumentLinks,
+            SemanticRequest::SelectionRanges { .. } => SemanticOp::SelectionRanges,
         }
     }
 
@@ -638,6 +657,14 @@ impl SemanticRequest {
             SemanticRequest::ExpandMacro { position } => serde_json::to_value(at(position)),
             SemanticRequest::SwitchSourceHeader => serde_json::to_value(document()),
             SemanticRequest::DocumentLinks => Ok(serde_json::json!({ "textDocument": document() })),
+            SemanticRequest::SelectionRanges { positions } => {
+                serde_json::to_value(lsp_types::SelectionRangeParams {
+                    text_document: document(),
+                    positions: positions.clone(),
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+            }
             SemanticRequest::StructuralReplace { query, position } => Ok(serde_json::json!({
                 "query": query,
                 "parseOnly": false,
@@ -819,6 +846,9 @@ pub enum SemanticResponse {
         truncated: bool,
     },
     Highlights(Vec<Occurrence>),
+    /// For each asked position, the ranges around it, innermost first
+    /// (at most [`MAX_SELECTION_DEPTH`] each).
+    SelectionRanges(Vec<Vec<Range>>),
     /// Line ranges (0-based, inclusive) that fold, sorted by start.
     Folds(Vec<Fold>),
     Hints(Vec<Hint>),
@@ -1141,6 +1171,27 @@ pub fn decode(op: SemanticOp, value: Value) -> Result<SemanticResponse, String> 
                 target
                     .map(|uri| Location::new(uri, Range::default()))
                     .into_iter()
+                    .collect(),
+            )
+        }
+        SemanticOp::SelectionRanges => {
+            let list: Vec<lsp_types::SelectionRange> =
+                parse::<Option<Vec<_>>>(op, value)?.unwrap_or_default();
+            SemanticResponse::SelectionRanges(
+                list.into_iter()
+                    .take(MAX_SELECTION_POSITIONS)
+                    .map(|first| {
+                        let mut chain = Vec::new();
+                        let mut next = Some(Box::new(first));
+                        while let Some(range) = next {
+                            if chain.len() >= MAX_SELECTION_DEPTH {
+                                break;
+                            }
+                            chain.push(range.range);
+                            next = range.parent;
+                        }
+                        chain
+                    })
                     .collect(),
             )
         }

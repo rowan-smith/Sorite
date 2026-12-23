@@ -51,6 +51,7 @@ command documentation.showSymbol Command
 command edit.cancelChangeSetSave Command
 command edit.copy Command
 command edit.cut Command
+command edit.expandSelection Command
 command edit.find Command
 command edit.paste Command
 command edit.redo Command
@@ -59,6 +60,7 @@ command edit.replace Command
 command edit.reviewInterruptedChanges Command
 command edit.saveLastChangeSet Command
 command edit.selectAll Command
+command edit.shrinkSelection Command
 command edit.undo Command
 command edit.undoLastChangeSet Command
 command editor.changeIndentation Command
@@ -186,14 +188,17 @@ command tasks.test Command
 command terminal.new Command
 command test.cancel Command
 command test.clearCoverage Command
+command test.clearHistory Command
 command test.compareCoverage Command
 command test.debug Command
 command test.debugAtCursor Command
 command test.discover Command
+command test.findAffected Command
 command test.importCoverage Command
 command test.pauseContinuous Command
 command test.rerunFailed Command
 command test.run Command
+command test.runAffected Command
 command test.runAll Command
 command test.runAtCursor Command
 command test.runOneWithCoverage Command

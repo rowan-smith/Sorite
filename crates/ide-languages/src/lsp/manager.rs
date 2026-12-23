@@ -1099,6 +1099,13 @@ impl LanguageServiceManager {
         self.services.get(key).map(|s| &s.state)
     }
 
+    /// The launch configuration of the server at `key`: the one its
+    /// current process was started from while it is starting or running
+    /// (a changed configuration restarts it, [`Self::reconfigure`]).
+    pub fn launched_config(&self, key: &ServiceKey) -> Option<&ServerConfig> {
+        self.services.get(key).map(|s| &s.config)
+    }
+
     /// Run a command on a running server (`workspace/executeCommand`); the
     /// answer arrives as [`ManagerEvent::Command`] with the same `tag`.
     /// The host decides which commands it runs; servers register many
@@ -2385,6 +2392,7 @@ fn text_document_capabilities() -> TextDocumentClientCapabilities {
             ..Default::default()
         }),
         document_highlight: Some(Default::default()),
+        selection_range: Some(Default::default()),
         folding_range: Some(lsp_types::FoldingRangeClientCapabilities {
             line_folding_only: Some(true),
             range_limit: Some(super::semantic::MAX_FOLDING_RANGES as u32),

@@ -482,7 +482,8 @@ pub fn take(text: &str, block: &Block, take: Take) -> Result<String, VcsError> {
 /// refused while any are left.
 pub fn unresolved_lines(text: &str) -> Vec<usize> {
     let mut lines: Vec<usize> = Vec::new();
-    for (n, line) in split_lines(text).iter().enumerate() {
+    let split = split_lines(text);
+    for (n, line) in split.iter().enumerate() {
         if let Some((c, _)) = marker_kind(line.text)
             && matches!(c, '<' | '>')
         {
@@ -492,6 +493,24 @@ pub fn unresolved_lines(text: &str) -> Vec<usize> {
     for b in blocks(text) {
         lines.push(b.lines.start);
         lines.push(b.lines.end - 1);
+        // The separators inside a block (`|||||||` when it has a base,
+        // then `=======`) are marker lines too: the count matches the
+        // marker lines on screen. Outside a block a `=======` line is
+        // ordinary text (a Markdown heading underline).
+        let mut base = b.base_label.is_some();
+        for n in b.lines.start + 1..b.lines.end - 1 {
+            match split.get(n).and_then(|l| marker_kind(l.text)) {
+                Some(('|', _)) if base => {
+                    base = false;
+                    lines.push(n);
+                }
+                Some(('=', _)) => {
+                    lines.push(n);
+                    break;
+                }
+                _ => {}
+            }
+        }
     }
     lines.sort_unstable();
     lines.dedup();
@@ -575,7 +594,11 @@ mod tests {
         }
         assert_eq!(resolved, "a\nY\nc\nd\nQ\n");
         assert!(unresolved_lines(&resolved).is_empty());
-        assert_eq!(unresolved_lines(&text).len(), 4);
+        assert_eq!(
+            unresolved_lines(&text).len(),
+            8,
+            "every marker line of both blocks: start, base, separator, end"
+        );
         // Git's default style has no base section.
         let git = "x\n<<<<<<< HEAD\nmine\n=======\nyours\n>>>>>>> feature\n";
         let b = blocks(git);
@@ -583,6 +606,11 @@ mod tests {
         assert!(b[0].base.is_none());
         assert_eq!(b[0].theirs_label, "feature");
         assert!(take(git, &b[0], Take::Base).is_err());
+        assert_eq!(
+            unresolved_lines(git),
+            vec![1, 3, 5],
+            "three marker lines, three counted"
+        );
         // A half-deleted block is still unresolved; `=======` alone is text.
         assert_eq!(unresolved_lines("a\n<<<<<<< HEAD\nb\n"), vec![1]);
         assert!(unresolved_lines("Title\n=======\n").is_empty());

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use ide_languages::LanguageId;
-use ide_languages::lsp::{ServerConfig, ServiceKey};
+use ide_languages::lsp::{ServerConfig, ServiceKey, ServiceState};
 use ide_languages::provider::{ProjectDescriptor, ProviderRole, ToolchainCandidate};
 use serde::{Deserialize, Serialize};
 
@@ -539,9 +539,10 @@ impl Ide {
         config
     }
 
-    /// Which of `project`'s explicit selections its language server
-    /// honours, asked of its semantic provider (reads files at most).
-    pub(crate) fn applied_selections(&self, project: &str) -> Vec<String> {
+    /// Which of `project`'s explicit selections its language server's
+    /// launch follows, asked of its semantic provider (reads files at
+    /// most).
+    pub(crate) fn requested_selections(&self, project: &str) -> Vec<String> {
         let selected = self.project_selections(project);
         if selected.is_empty() {
             return Vec::new();
@@ -562,6 +563,58 @@ impl Ide {
         };
         let mut scratch = server;
         provider.apply_selection(descriptor, &selected, &mut scratch)
+    }
+
+    /// Which of `selected` the process now serving `project` was
+    /// launched with: the service is starting or running, and applying
+    /// the selection to its launch changes nothing (providers' selection
+    /// changes are idempotent, [`LanguageProvider::apply_selection`]).
+    ///
+    /// [`LanguageProvider::apply_selection`]: ide_language_api::LanguageProvider::apply_selection
+    pub(crate) fn launched_selections(
+        &self,
+        project: &str,
+        selected: &[(String, String)],
+    ) -> Vec<String> {
+        let Some(descriptor) = self.project_descriptor(project) else {
+            return Vec::new();
+        };
+        let Some(provider) = self.language_provider(&descriptor.language, ProviderRole::Semantic)
+        else {
+            return Vec::new();
+        };
+        let Some(server_id) = self
+            .languages
+            .get(&descriptor.language)
+            .and_then(|l| l.server.as_ref())
+            .map(|s| s.id.clone())
+        else {
+            return Vec::new();
+        };
+        let key = ServiceKey {
+            root: descriptor.root.clone(),
+            server_id,
+            target: self.target_of(&descriptor.root),
+        };
+        if !matches!(
+            self.services.state(&key),
+            Some(ServiceState::Starting | ServiceState::Running)
+        ) {
+            return Vec::new();
+        }
+        let Some(launched) = self.services.launched_config(&key) else {
+            return Vec::new();
+        };
+        let mut keys = Vec::new();
+        for selection in selected {
+            let mut probe = launched.clone();
+            let honoured =
+                provider.apply_selection(descriptor, std::slice::from_ref(selection), &mut probe);
+            if honoured.contains(&selection.0) && &probe == launched {
+                keys.push(selection.0.clone());
+            }
+        }
+        keys
     }
 
     /// `project`'s explicit selections as (key, value).

@@ -55,3 +55,11 @@ Standing owner decisions ([ADR 0098](/docs/docs/adr/0098-verification-policy-and
 ## Amendment 2026-12-19: Phase 4E follows
 
 Requested by the owner on 2026-12-19. Phase 4E (first-party extensions, `../phase-4e/`) now sits between Phase 4H and Phase 5. After P4H-017 is accepted, the next queue is Phase 4E, not Phase 5. P4H-017 asks the owner whether to run Phase 4E if no extension packages are queued by then.
+
+## Amendment 2026-12-23: contextual extension profiles and recommendations
+
+Include contextual recommendation profiles (P4-035) in P4H-004/009/010 and the P4H-017 assessment, without changing phase order. Measure the shared mechanism before Phase 4E adds catalogue entries. Record outcomes and carried work; numbers remain advisory.
+
+## Amendment 2026-12-23: adaptive hybrid intelligence
+
+Standing owner-authorised requirements: /docs/docs/architecture/adaptive-hybrid-intelligence.md. P4H-001/002 matched baseline/regression workloads; 004/009 activation/routing/cancellation; 010/011 upstream settings, process tree, retention/cache audit; 017 independent comparison and owner decision on defaults. Apply the specification to each named package. No numeric CI gate.

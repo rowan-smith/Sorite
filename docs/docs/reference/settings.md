@@ -260,6 +260,16 @@ Workbench icon pack id.
 
 ## Build, Execution and Deployment
 
+### Keep kept profiles (days)
+
+`profiling.kept_days`
+
+Days a profile kept by name stays; older kept profiles are deleted when the Profiler next lists them.
+
+- **Type:** integer (0 to 3650)
+- **Default:** `30`
+- **Scopes:** application
+
 ### Continuous testing
 
 `tests.continuous`
@@ -268,6 +278,26 @@ Run the affected tests after files change (experimental). Off by default.
 
 - **Type:** boolean
 - **Default:** none
+- **Scopes:** application
+
+### Continuous testing runs
+
+`tests.continuous_selection`
+
+What continuous testing runs after a source file (not a test file) changes: the affected tests (`affected`, never a complete list) or all of the project's tests (`all`).
+
+- **Type:** enum: `affected`, `all`
+- **Default:** `affected`
+- **Scopes:** application
+
+### Keep test history (days)
+
+`tests.history_days`
+
+Days test results and coverage totals are kept in the test history; `0` keeps none.
+
+- **Type:** integer (0 to 3650)
+- **Default:** `30`
 - **Scopes:** application
 
 ### Use the login shell's PATH
@@ -323,6 +353,16 @@ Typing pause before automatic completion.
 - **Default:** none
 - **Scopes:** application
 
+### Detect indentation from the file
+
+`editor.detect_indentation`
+
+Indent as the file already does (spaces and their width, or tabs) unless EditorConfig or a per-language setting says otherwise.
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** application
+
 ### Format on save
 
 `editor.format_on_save`
@@ -352,6 +392,16 @@ Indent with spaces instead of tabs.
 - **Type:** boolean
 - **Default:** `true`
 - **Scopes:** application, language
+
+### Show the minimap
+
+`editor.minimap`
+
+Show a scaled overview of the document beside the editor, with problem, change, find and caret markers; click or drag it to scroll.
+
+- **Type:** boolean
+- **Default:** `false`
+- **Scopes:** application
 
 ### Tab size
 

@@ -515,6 +515,107 @@ impl SyntaxEdit {
     }
 }
 
+/// Most folds [`SyntaxTree::folds`] returns.
+pub const MAX_SYNTAX_FOLDS: usize = 4096;
+/// Most syntax nodes [`SyntaxTree::folds`] reads.
+pub const MAX_FOLD_VISITS: usize = 500_000;
+
+/// Node kinds that are imports, over the bundled grammars.
+const IMPORT_KINDS: &[&str] = &[
+    "use_declaration",
+    "extern_crate_declaration",
+    "import_statement",
+    "import_from_statement",
+    "future_import_statement",
+    "import_declaration",
+    "using_directive",
+    "preproc_include",
+];
+
+/// What a syntax fold holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FoldKind {
+    Comment,
+    Imports,
+    Region,
+}
+
+impl FoldKind {
+    /// The language server protocol's name for the kind.
+    pub fn lsp_name(self) -> &'static str {
+        match self {
+            FoldKind::Comment => "comment",
+            FoldKind::Imports => "imports",
+            FoldKind::Region => "region",
+        }
+    }
+
+    /// The kind a server's folding range names, if one of these.
+    pub fn from_lsp(name: &str) -> Option<Self> {
+        Some(match name {
+            "comment" => FoldKind::Comment,
+            "imports" => FoldKind::Imports,
+            "region" => FoldKind::Region,
+            _ => return None,
+        })
+    }
+}
+
+/// One fold of [`SyntaxTree::folds`]: zero-based lines, the first staying
+/// visible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SyntaxFold {
+    pub start_line: usize,
+    pub end_line: usize,
+    pub kind: FoldKind,
+}
+
+/// The folds of one tree, and whether limits cut them short.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SyntaxFolds {
+    pub folds: Vec<SyntaxFold>,
+    pub truncated: bool,
+}
+
+/// Push a finished run of at least two lines.
+fn close_run(run: &mut Option<(usize, usize)>, kind: FoldKind, out: &mut SyntaxFolds) {
+    if let Some((start_line, end_line)) = run.take()
+        && end_line > start_line
+    {
+        out.folds.push(SyntaxFold {
+            start_line,
+            end_line,
+            kind,
+        });
+    }
+}
+
+/// Whether the comment or directive at `bytes` opens (`Some(true)`) or
+/// closes (`Some(false)`) a region: `// region`, `#region`, `# region`,
+/// `#pragma region`, `<!-- #region -->` and their `endregion` partners.
+/// Only the first 128 bytes are read.
+fn region_marker(rope: &Rope, bytes: Range<usize>) -> Option<bool> {
+    let end = bytes.end.min(bytes.start + 128).min(rope.len_bytes());
+    let start = bytes.start.min(end);
+    let start_char = rope.byte_to_char(start);
+    let end_char = rope.byte_to_char(end);
+    let text: String = rope.slice(start_char..end_char).chars().collect();
+    let body = text.trim_start_matches(|c: char| {
+        matches!(c, '/' | '*' | '#' | '-' | '<' | '!' | ';' | '%') || c.is_whitespace()
+    });
+    let body = body.strip_prefix("pragma").map_or(body, str::trim_start);
+    let body = body.trim_start_matches('#');
+    let word: String = body
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .collect();
+    match word.to_ascii_lowercase().as_str() {
+        "region" => Some(true),
+        "endregion" => Some(false),
+        _ => None,
+    }
+}
+
 /// Syntax state for one document.
 pub struct SyntaxTree {
     grammar_id: GrammarId,
@@ -671,6 +772,146 @@ impl SyntaxTree {
                 false
             }
         }
+    }
+
+    /// The byte ranges of the syntax nodes that contain `range` and are
+    /// larger than it, innermost first, at most `max` (P4-023 structural
+    /// selection). Empty without a tree.
+    pub fn enclosing_ranges(&self, range: Range<usize>, max: usize) -> Vec<Range<usize>> {
+        let Some(tree) = &self.tree else {
+            return Vec::new();
+        };
+        let Some(mut node) = tree
+            .root_node()
+            .descendant_for_byte_range(range.start, range.end)
+        else {
+            return Vec::new();
+        };
+        let mut out: Vec<Range<usize>> = Vec::new();
+        loop {
+            let r = node.byte_range();
+            if r.start <= range.start && r.end >= range.end && r != range && out.last() != Some(&r)
+            {
+                out.push(r);
+                if out.len() >= max {
+                    break;
+                }
+            }
+            match node.parent() {
+                Some(parent) => node = parent,
+                None => break,
+            }
+        }
+        out
+    }
+
+    /// Folds the syntax tree knows that indentation does not (P4-023):
+    /// runs of comments, runs of imports, and `region` / `endregion`
+    /// marker pairs, each spanning at least two lines, in document order.
+    /// At most [`MAX_SYNTAX_FOLDS`]; a tree with more than
+    /// [`MAX_FOLD_VISITS`] nodes is read only that far. Empty without a
+    /// tree.
+    pub fn folds(&self, rope: &Rope) -> SyntaxFolds {
+        let mut out = SyntaxFolds::default();
+        let Some(tree) = &self.tree else {
+            return out;
+        };
+        // The last line a node covers (a node ending at a line start ends
+        // on the line before).
+        let last_line_of = |node: &tree_sitter::Node| {
+            let end = node.end_position();
+            if end.column == 0 && end.row > node.start_position().row {
+                end.row - 1
+            } else {
+                end.row
+            }
+        };
+        let mut markers: Vec<(usize, bool)> = Vec::new();
+        let mut stack = vec![tree.root_node()];
+        let mut visits = 0usize;
+        'walk: while let Some(node) = stack.pop() {
+            let mut cursor = node.walk();
+            // A run of siblings of one kind: its first and last line.
+            let mut comments: Option<(usize, usize)> = None;
+            let mut imports: Option<(usize, usize)> = None;
+            let mut children = Vec::new();
+            for child in node.children(&mut cursor) {
+                visits += 1;
+                if visits > MAX_FOLD_VISITS {
+                    out.truncated = true;
+                    break 'walk;
+                }
+                let kind = child.kind();
+                let (first, last) = (child.start_position().row, last_line_of(&child));
+                let is_comment = kind.contains("comment");
+                let marker = if is_comment || kind.starts_with("preproc") {
+                    region_marker(rope, child.byte_range())
+                } else {
+                    None
+                };
+                if let Some(start) = marker {
+                    markers.push((first, start));
+                    close_run(&mut comments, FoldKind::Comment, &mut out);
+                    continue;
+                }
+                if is_comment {
+                    match &mut comments {
+                        Some((_, end)) if first <= *end + 1 => *end = (*end).max(last),
+                        _ => {
+                            close_run(&mut comments, FoldKind::Comment, &mut out);
+                            comments = Some((first, last));
+                        }
+                    }
+                    continue;
+                }
+                if IMPORT_KINDS.contains(&kind) {
+                    match &mut imports {
+                        // Blank lines and comments between imports keep
+                        // the run; those comments are part of it.
+                        Some((_, end)) => {
+                            comments = None;
+                            *end = (*end).max(last);
+                        }
+                        None => {
+                            close_run(&mut comments, FoldKind::Comment, &mut out);
+                            imports = Some((first, last));
+                        }
+                    }
+                    continue;
+                }
+                close_run(&mut imports, FoldKind::Imports, &mut out);
+                close_run(&mut comments, FoldKind::Comment, &mut out);
+                if child.child_count() > 0 {
+                    children.push(child);
+                }
+            }
+            close_run(&mut comments, FoldKind::Comment, &mut out);
+            close_run(&mut imports, FoldKind::Imports, &mut out);
+            stack.extend(children.into_iter().rev());
+        }
+        // Regions: each end closes the nearest open start.
+        markers.sort_by_key(|(line, _)| *line);
+        let mut open = Vec::new();
+        for (line, start) in markers {
+            if start {
+                open.push(line);
+            } else if let Some(first) = open.pop()
+                && line > first
+            {
+                out.folds.push(SyntaxFold {
+                    start_line: first,
+                    end_line: line,
+                    kind: FoldKind::Region,
+                });
+            }
+        }
+        out.folds
+            .sort_by_key(|f| (f.start_line, std::cmp::Reverse(f.end_line)));
+        if out.folds.len() > MAX_SYNTAX_FOLDS {
+            out.folds.truncate(MAX_SYNTAX_FOLDS);
+            out.truncated = true;
+        }
+        out
     }
 
     /// Classified, non-overlapping spans intersecting `byte_range`.
@@ -1302,6 +1543,66 @@ mod tests {
             .filter(|s| s.bytes.start <= start && start < s.bytes.end)
             .map(|s| s.class)
             .collect()
+    }
+
+    fn folds_of(grammar: GrammarId, text: &str) -> Vec<(usize, usize, FoldKind)> {
+        let doc = Document::from_text(text);
+        let mut tree = SyntaxTree::new(grammar).unwrap();
+        tree.parse(doc.rope());
+        let folds = tree.folds(doc.rope());
+        assert!(!folds.truncated);
+        folds
+            .folds
+            .iter()
+            .map(|f| (f.start_line, f.end_line, f.kind))
+            .collect()
+    }
+
+    #[test]
+    fn folds_find_comment_runs_imports_and_regions() {
+        use FoldKind::*;
+        let rust = "\
+use std::fmt;
+use std::io;
+
+use std::fs;
+// region: helpers
+/// One.
+/// Two.
+fn a() {
+    // single
+}
+/* block
+   comment */
+// endregion
+fn b() {}
+";
+        assert_eq!(
+            folds_of(GrammarId::Rust, rust),
+            [
+                (0, 3, Imports),
+                (4, 12, Region),
+                (5, 6, Comment),
+                (10, 11, Comment)
+            ]
+        );
+        let python = "import os\nfrom sys import path\n# a\n# b\nx = 1\n";
+        assert_eq!(
+            folds_of(GrammarId::Python, python),
+            [(0, 1, Imports), (2, 3, Comment)]
+        );
+        let csharp = "using System;\nusing System.IO;\n#region Fields\nclass A {}\n#endregion\n";
+        assert_eq!(
+            folds_of(GrammarId::CSharp, csharp),
+            [(0, 1, Imports), (2, 4, Region)]
+        );
+        let cpp = "#include <a>\n#include <b>\n#pragma region X\nint a;\n#pragma endregion\n";
+        let cpp_folds = folds_of(GrammarId::Cpp, cpp);
+        assert!(cpp_folds.contains(&(0, 1, Imports)), "{cpp_folds:?}");
+        assert!(cpp_folds.contains(&(2, 4, Region)), "{cpp_folds:?}");
+        // A single-line comment or import folds nothing; an unmatched end
+        // is ignored.
+        assert!(folds_of(GrammarId::Rust, "use a;\n// x\n// endregion\nfn f() {}\n").is_empty());
     }
 
     #[test]

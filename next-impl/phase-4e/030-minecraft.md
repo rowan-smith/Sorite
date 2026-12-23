@@ -86,3 +86,7 @@ No duplicate core/language engine, new runtime, general-purpose remote developme
 Enabled on relevant context; first verified version matrix and platform order, distribution licences, JDK/server sources, EULA workflow; owner review before live server/download slice.
 
 **Proposed checkpoint:** review shared contracts and/or execution/security evidence with owner before dependent slices proceed; confirm at P4E-001.
+
+## Amendment 2026-12-23: contextual extension profiles and recommendations
+
+Publish the `sorite.java.minecraft` recommendation profile for detected Paper/Spigot/Bukkit Java plugins and Fabric/NeoForge mods using dependency/build-plugin and descriptor evidence, distinguishing supported target versions, partial evidence and ambiguity. One extension supplies project support and local run/debug configurations; no duplicate IDs. Recommend relevant supporting-file tools and optional companions where available. Test positive, unrelated Java, partial, version-change and multi-project cases. Detection/application never downloads a server, runs Gradle, accepts a EULA, deploys or launches a server automatically.

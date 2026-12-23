@@ -68,6 +68,11 @@ impl ConfigPaths {
         }
     }
 
+    /// Template sets (`templates/<set>.toml`), see [`crate::templates`].
+    pub fn template_sets(&self) -> PathBuf {
+        self.dir.join("templates")
+    }
+
     pub fn settings(&self) -> PathBuf {
         self.dir.join("settings.toml")
     }
@@ -234,7 +239,15 @@ pub struct WorkbenchLayout {
     pub options: BTreeMap<String, String>,
     /// Distraction-free: only the editors are shown.
     pub zen: bool,
+    /// Commands the person added to the toolbar, in their order, after
+    /// its own items (P4-023); at most [`MAX_TOOLBAR_ITEMS`]. Reset Layout
+    /// clears them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub toolbar: Vec<String>,
 }
+
+/// Commands the toolbar keeps for the person.
+pub const MAX_TOOLBAR_ITEMS: usize = 12;
 
 /// A workspace's own layout in [`WorkbenchState::workspace_layouts`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -267,6 +280,7 @@ impl Default for WorkbenchLayout {
             bar: BTreeMap::new(),
             options: BTreeMap::new(),
             zen: false,
+            toolbar: Vec::new(),
         }
     }
 }
@@ -297,6 +311,10 @@ impl WorkbenchLayout {
         self.order
             .retain(|id| view_id(id) && seen.insert(id.clone()));
         self.order.truncate(MAX_LAYOUT_VIEWS);
+        let mut seen_items = std::collections::BTreeSet::new();
+        self.toolbar
+            .retain(|id| !id.is_empty() && id.len() <= 128 && seen_items.insert(id.clone()));
+        self.toolbar.truncate(MAX_TOOLBAR_ITEMS);
         self.bar.retain(|id, _| view_id(id));
         while self.bar.len() > MAX_LAYOUT_VIEWS {
             let last = self.bar.keys().next_back().cloned().unwrap_or_default();
@@ -928,6 +946,8 @@ pub struct Settings {
     pub experiments: ExperimentSettings,
     /// The resource monitor (`[resources]`).
     pub resources: crate::resource_monitor::ResourceSettings,
+    /// Profiles (`[profiling]`): how long kept profiles stay.
+    pub profiling: crate::profiling::ProfilingSettings,
     /// Find in Files (`[search]`): the opt-in text index.
     pub search: crate::search::SearchSettings,
     /// What opens when Sorite starts without a folder named (`[startup]`).
@@ -1135,6 +1155,11 @@ pub struct EditorSettings {
     /// `[language.<id>]`.
     pub tab_size: u32,
     pub insert_spaces: bool,
+    /// Indent as the file already does (spaces and their width, or tabs)
+    /// unless EditorConfig or a `[language.<id>]` setting says otherwise.
+    pub detect_indentation: bool,
+    /// The minimap beside the editor (P4-023); off by default.
+    pub minimap: bool,
 }
 
 /// Per-language overrides (`[language.rust]` and so on); unset values use
@@ -1187,6 +1212,8 @@ impl Default for EditorSettings {
             format_on_save: false,
             tab_size: 4,
             insert_spaces: true,
+            detect_indentation: true,
+            minimap: false,
         }
     }
 }
@@ -1230,6 +1257,7 @@ impl Default for Settings {
             tests: crate::test_explorer::TestSettings::default(),
             experiments: ExperimentSettings::default(),
             resources: crate::resource_monitor::ResourceSettings::default(),
+            profiling: crate::profiling::ProfilingSettings::default(),
             startup: crate::recent_projects::StartupSettings::default(),
             hosting: crate::hosting::HostingSettings::default(),
             appearance: Default::default(),

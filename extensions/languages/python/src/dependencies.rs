@@ -138,7 +138,7 @@ impl LanguageProvider for PythonDependencies {
 }
 
 /// The selected interpreter, else the project's `.venv`, else `python3`.
-fn interpreter(project: &ProjectDescriptor) -> PathBuf {
+pub(crate) fn interpreter(project: &ProjectDescriptor) -> PathBuf {
     if let Some(selected) = &project.toolchain {
         return selected.clone();
     }

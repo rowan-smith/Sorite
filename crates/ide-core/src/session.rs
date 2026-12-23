@@ -101,6 +101,8 @@ pub mod workspace_analysis;
 pub mod frameworks;
 #[path = "structural_search.rs"]
 pub mod structural_search;
+#[path = "structural_selection.rs"]
+pub mod structural_selection;
 #[path = "unused_code.rs"]
 pub mod unused_code;
 
@@ -289,6 +291,13 @@ pub enum SemanticStatus {
     },
     /// File is outside the open workspace.
     OutsideWorkspace,
+    /// The document is a large document (see
+    /// [`crate::documents::OpenDocument::is_large`]): the server is not
+    /// given its text. A document already given to its server keeps it if
+    /// edits make it large; one that is large is not given to it later.
+    LargeDocument {
+        server: String,
+    },
     Service {
         server: String,
         state: ServiceState,
@@ -1528,7 +1537,7 @@ impl Ide {
         self.next_document += 1;
         let id = DocumentId(self.next_document);
         let text_revision = text.revision();
-        let document = OpenDocument {
+        let mut document = OpenDocument {
             id,
             uri: path_to_uri(&canonical),
             path: canonical,
@@ -1551,7 +1560,9 @@ impl Ide {
             acknowledged: None,
             untitled: false,
             feed: replica::ChangeFeed::new(text_revision),
+            detected_indent: None,
         };
+        document.detected_indent = crate::documents::detect_indent_of(&document.text);
         if document.text.had_mixed_line_endings() {
             self.notices.push(Notice::Warning(format!(
                 "{} has mixed line endings; saving will normalise them to {}",
@@ -2338,6 +2349,7 @@ impl Ide {
             return;
         };
         let change = doc.text.reload_from(fresh);
+        doc.detected_indent = crate::documents::detect_indent_of(&doc.text);
         doc.fingerprint = Some(fingerprint);
         doc.disk_state = DiskState::InSync;
         doc.external = None;
@@ -2576,6 +2588,42 @@ impl Ide {
     }
 
     /// Duration of the worker's latest parse of a document (instrumentation).
+    /// Ask the syntax worker for the folds its tree knows (runs of
+    /// comments and imports, region markers) at the current revision;
+    /// [`Self::syntax_folds`] has them after a later poll. Does nothing
+    /// when they are current or already asked for, or the file has no
+    /// grammar.
+    pub fn request_syntax_folds(&mut self, id: DocumentId) {
+        let Some(d) = self.documents.get_mut(&id) else {
+            return;
+        };
+        let revision = d.revision().0;
+        let Some(syntax) = d.syntax.as_mut().filter(|s| s.failed.is_none()) else {
+            return;
+        };
+        if syntax
+            .folds
+            .as_ref()
+            .is_some_and(|f| f.revision == revision)
+            || syntax.folds_asked == Some(revision)
+        {
+            return;
+        }
+        syntax.folds_asked = Some(revision);
+        self.syntax.request_folds(id.0, revision);
+    }
+
+    /// The syntax folds of the current revision, once answered.
+    pub fn syntax_folds(&self, id: DocumentId) -> Option<&ide_languages::SyntaxFolds> {
+        let d = self.documents.get(&id)?;
+        d.syntax
+            .as_ref()?
+            .folds
+            .as_ref()
+            .filter(|f| f.revision == d.revision().0)
+            .map(|f| &f.folds)
+    }
+
     pub fn syntax_parse_time(&self, id: DocumentId) -> Option<Duration> {
         self.documents.get(&id)?.syntax.as_ref()?.parse_time
     }
@@ -2774,6 +2822,11 @@ impl Ide {
                     server: server.id.clone(),
                 }
             }
+            Some(server) if doc.service.is_none() && doc.is_large() => {
+                SemanticStatus::LargeDocument {
+                    server: server.id.clone(),
+                }
+            }
             Some(server) => match self.owner_root(&doc.path) {
                 None => SemanticStatus::OutsideWorkspace,
                 Some(ws) if !ws.trust().is_trusted() => SemanticStatus::RestrictedWorkspace {
@@ -2911,7 +2964,7 @@ impl Ide {
         let Some(doc) = self.documents.get(&id) else {
             return;
         };
-        if doc.service.is_some() || doc.unloaded.is_some() {
+        if doc.service.is_some() || doc.unloaded.is_some() || doc.is_large() {
             return;
         }
         // Authorised by the root that owns the document.
@@ -3216,6 +3269,20 @@ impl Ide {
     fn apply_syntax_updates(&mut self) -> bool {
         let mut changed = false;
         let mut embedded = Vec::new();
+        for (key, answer) in self.syntax.take_enclosing() {
+            self.selection_syntax_answer(DocumentId(key), answer);
+            changed = true;
+        }
+        for (key, answer) in self.syntax.take_folds() {
+            if let Some(syntax) = self
+                .documents
+                .get_mut(&DocumentId(key))
+                .and_then(|d| d.syntax.as_mut())
+            {
+                syntax.folds = Some(answer);
+                changed = true;
+            }
+        }
         for (key, update) in self.syntax.take_updates() {
             let Some(doc) = self.documents.get_mut(&DocumentId(key)) else {
                 continue; // closed since
@@ -4582,6 +4649,9 @@ impl Ide {
                 source: DefinitionSource::Extension(contributed.extension_id.clone()),
                 icon: item.icon(),
                 classify: item.classify_rules(),
+                comments: item
+                    .comment_tokens()
+                    .map(|(line, block)| ide_languages::CommentSyntax { line, block }),
             };
             if let Err(err) = languages.register(definition) {
                 self.notices.push(Notice::Warning(format!(

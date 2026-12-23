@@ -140,3 +140,7 @@ Independent migration execution engine; automatic production deployment; autonom
 - Whether apply and rollback may use the project's own configured connection (through `dotnet ef --connection` or app configuration) before Sorite database services exist, with the same previews, target display and confirmations.
 - Taking over the planned `sorite.efcore` module id as `sorite.dotnet.efcore`.
 - New ADR 0070 category "Framework and Database Tools".
+
+## Amendment 2026-12-23: contextual extension profiles and recommendations
+
+Publish the `sorite.dotnet.efcore` profile using exact EF Core package/provider facts and version/target evidence from the existing .NET model. Show why detected and the migration/model workflows even if already enabled by default. Offer compatible SQL and injection companions; database-connected tooling remains gated by P4-028/029. Test direct/provider, multi-target, unresolved, unrelated and stale cases. Detection/application never connects, runs design-time tools or applies migrations.

@@ -10,13 +10,15 @@
       "status": "verified",
       "summary": "Tree-sitter C# highlighting from the bundled grammar.",
       "evidence": [
-        "test:crates/ide-languages/src/syntax.rs::highlights_csharp"
+        "test:crates/ide-languages/src/syntax.rs::highlights_csharp",
+        "test:crates/ide-core/tests/analysis.rs::annotated_literals_in_javascript_java_csharp_and_cpp_are_checked"
       ],
       "platforms": [
         "Linux x86_64 (CI runner)",
         "macOS arm64 (CI runner)",
         "Windows x64 (CI runner)"
-      ]
+      ],
+      "detail": "Annotated regular, verbatim, raw and interpolated string literals host embedded SQL and regular expressions (ADR 0096); UTF-8 and interpolated raw literals are not decoded."
     },
     "language-versions": {
       "status": "partial",
@@ -181,13 +183,14 @@
     "profiling-coverage": {
       "status": "verified",
       "summary": "Coverage through coverlet (VSTest); CPU profiles traced by dotnet-trace, hot methods opened through the PDB.",
-      "detail": "Projects on Microsoft.Testing.Platform are refused for coverage with a reason. Allocation, GC and counters: P4-025.",
+      "detail": "Projects on Microsoft.Testing.Platform are refused for coverage with a reason. Allocation profiles, GC events, dotnet-counters and gcdump heap snapshots are not available yet: refused with the reason (P4-025 limit).",
       "evidence": [
         "test:crates/ide-core/tests/coverage_real.rs::dotnet_coverage_through_coverlet",
         "test:crates/ide-core/tests/profiling_real.rs::a_dotnet_program_is_traced_and_its_hot_method_opens_through_its_pdb",
         "test:crates/ide-core/tests/profiling_real.rs::a_cancelled_dotnet_trace_leaves_nothing",
         "doc:docs/docs/roadmap/phase-3-validation.md#027--coverage-and-opt-in-continuous-testing",
-        "doc:docs/docs/roadmap/phase-3-validation.md#032--net-and-jvm-profiling"
+        "doc:docs/docs/roadmap/phase-3-validation.md#032--net-and-jvm-profiling",
+        "doc:docs/docs/roadmap/phase-4-validation.md#p4-025"
       ],
       "platforms": [
         "Linux x86_64 (CI runner)"

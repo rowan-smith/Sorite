@@ -422,6 +422,47 @@ pub struct LanguageContribution {
     /// roles (`classify = [{ name = "Cargo.toml", role = "build-manifest" }]`).
     #[serde(default)]
     pub classify: Vec<ClassifyContribution>,
+    /// Comment tokens (P4-023): `comments = { line = "//", block =
+    /// ["/*", "*/"] }`, for comment toggling.
+    #[serde(default)]
+    pub comments: Option<CommentContribution>,
+}
+
+/// A language's comment tokens as written.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommentContribution {
+    #[serde(default)]
+    pub line: Option<String>,
+    #[serde(default)]
+    pub block: Option<[String; 2]>,
+}
+
+/// A line token and a block pair, as [`LanguageContribution::comment_tokens`]
+/// gives them.
+pub type CommentTokens = (Option<String>, Option<(String, String)>);
+
+/// Longest comment token accepted.
+pub const MAX_COMMENT_TOKEN: usize = 16;
+
+impl CommentContribution {
+    /// Why the tokens are unusable, if they are: empty, too long, or with
+    /// whitespace or line breaks.
+    pub fn problem(&self) -> Option<String> {
+        let tokens = self.line.iter().chain(self.block.iter().flatten());
+        for token in tokens {
+            if token.is_empty()
+                || token.len() > MAX_COMMENT_TOKEN
+                || token.chars().any(|c| c.is_whitespace() || c.is_control())
+            {
+                return Some(format!(
+                    "comment token {token:?} must be 1 to {MAX_COMMENT_TOKEN} bytes without spaces"
+                ));
+            }
+        }
+        (self.line.is_none() && self.block.is_none())
+            .then(|| "comments names neither a line nor a block token".to_owned())
+    }
 }
 
 /// One classification rule as written: exactly one of `name`, `suffix`
@@ -466,6 +507,13 @@ impl LanguageContribution {
         let icon = self.icon.as_ref()?;
         ide_contracts::LanguageIcon::new(&icon.badge, ide_contracts::IconTone::parse(&icon.tone)?)
             .ok()
+    }
+
+    /// The language's comment tokens, when declared and valid
+    /// (validation reports invalid ones).
+    pub fn comment_tokens(&self) -> Option<CommentTokens> {
+        let c = self.comments.as_ref().filter(|c| c.problem().is_none())?;
+        Some((c.line.clone(), c.block.clone().map(|[a, b]| (a, b))))
     }
 
     /// The valid classification rules (validation reports the rest), at
@@ -1505,6 +1553,12 @@ impl Manifest {
                             ide_contracts::appearance::MAX_CLASSIFY_RULES
                         ),
                     ),
+                );
+            }
+            if let Some(message) = language.comments.as_ref().and_then(|c| c.problem()) {
+                p.error(
+                    format!("{path}.comments"),
+                    invalid("language", &language.id, message),
                 );
             }
             for (r, rule) in language.classify.iter().enumerate() {

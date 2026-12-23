@@ -19,6 +19,57 @@ impl IndentUnit {
     }
 }
 
+/// Lines [`detect_indent`] reads at most.
+pub const DETECT_INDENT_LINES: usize = 10_000;
+
+/// The indentation a text already uses (P4-023), read from at most
+/// [`DETECT_INDENT_LINES`] lines: tabs when more lines start with a tab
+/// than with spaces, otherwise the most common step in leading spaces
+/// between neighbouring lines with text (2 to 8; a smaller step wins a
+/// tie). `None` when too few lines are indented to tell.
+pub fn detect_indent<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<IndentUnit> {
+    let mut tabs = 0usize;
+    let mut spaced = 0usize;
+    let mut steps = [0usize; 9];
+    let mut previous: Option<usize> = None;
+    for line in lines.into_iter().take(DETECT_INDENT_LINES) {
+        let line = line.trim_end_matches(['\n', '\r']);
+        if line.trim().is_empty() {
+            continue;
+        }
+        if line.starts_with('\t') {
+            tabs += 1;
+            previous = None;
+            continue;
+        }
+        let spaces = line.len() - line.trim_start_matches(' ').len();
+        if spaces > 0 {
+            spaced += 1;
+        }
+        // A continuation such as ` * ` in a block comment steps by one;
+        // only steps of two or more count.
+        if let Some(before) = previous {
+            let step = spaces.abs_diff(before);
+            if (2..=8).contains(&step) {
+                steps[step] += 1;
+            }
+        }
+        previous = Some(spaces);
+    }
+    if tabs + spaced < 2 {
+        return None;
+    }
+    if tabs > spaced {
+        return Some(IndentUnit::Tab);
+    }
+    let (step, count) =
+        steps.iter().enumerate().skip(2).fold(
+            (0, 0),
+            |best, (step, &n)| if n > best.1 { (step, n) } else { best },
+        );
+    (count > 0).then_some(IndentUnit::Spaces(step as u8))
+}
+
 impl Default for IndentUnit {
     fn default() -> Self {
         Self::Spaces(4)
@@ -430,6 +481,26 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn indentation_is_detected_from_the_text() {
+        let two = "function a() {\n  if (x) {\n    y();\n  }\n  /**\n   * doc\n   */\n}\n";
+        assert_eq!(detect_indent(two.lines()), Some(IndentUnit::Spaces(2)));
+        let four = "fn a() {\n    if x {\n        y();\n    }\n}\nfn b() {\n    z();\n}\n";
+        assert_eq!(detect_indent(four.lines()), Some(IndentUnit::Spaces(4)));
+        let tabs = "fn a() {\n\tif x {\n\t\ty();\n\t}\n}\n";
+        assert_eq!(detect_indent(tabs.lines()), Some(IndentUnit::Tab));
+        assert_eq!(
+            detect_indent("one\ntwo\n".lines()),
+            None,
+            "nothing indented"
+        );
+        assert_eq!(
+            detect_indent("a\n b\n".lines()),
+            None,
+            "one line is too few"
+        );
+    }
 
     fn run(text: &str, at: usize, commands: &[EditCommand]) -> (Document, Selection) {
         let mut doc = Document::from_text(text);

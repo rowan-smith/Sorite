@@ -36,6 +36,40 @@ pub struct LanguageDefinition {
     /// Classification rules from the language's contribution (NF-R13):
     /// which files get which roles. Empty for built-ins.
     pub classify: Vec<ide_contracts::appearance::ClassifyRule>,
+    /// Comment tokens for comment toggling (P4-023), as the language's
+    /// contribution declares them; `None` when it declares none.
+    pub comments: Option<CommentSyntax>,
+}
+
+/// A language's comment tokens: `//` and `/* */` for Rust.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommentSyntax {
+    pub line: Option<String>,
+    pub block: Option<(String, String)>,
+}
+
+impl CommentSyntax {
+    fn of(line: Option<&str>, block: Option<(&str, &str)>) -> Self {
+        Self {
+            line: line.map(str::to_owned),
+            block: block.map(|(a, b)| (a.to_owned(), b.to_owned())),
+        }
+    }
+}
+
+/// The comment tokens of a supporting format (`None`: it has none).
+fn supporting_comments(id: &str) -> Option<CommentSyntax> {
+    match id {
+        formats::ids::JSONC => Some(CommentSyntax::of(Some("//"), Some(("/*", "*/")))),
+        formats::ids::YAML
+        | formats::ids::TOML
+        | formats::ids::GITIGNORE
+        | formats::ids::GITATTRIBUTES
+        | formats::ids::GITCONFIG
+        | formats::ids::EDITORCONFIG => Some(CommentSyntax::of(Some("#"), None)),
+        formats::ids::MARKDOWN => Some(CommentSyntax::of(None, Some(("<!--", "-->")))),
+        _ => None,
+    }
 }
 
 /// Maps paths to languages. Later registrations do not override earlier
@@ -138,6 +172,7 @@ impl LanguageRegistry {
                 source: DefinitionSource::BuiltIn,
                 icon: None,
                 classify: Vec::new(),
+                comments: None,
             }],
         }
     }
@@ -168,6 +203,7 @@ impl LanguageRegistry {
                         LanguageIcon::new(badge, tone).expect("built-in icons are valid")
                     }),
                     classify: Vec::new(),
+                    comments: supporting_comments(id),
                 })
                 .expect("built-in languages do not conflict");
         }
@@ -304,6 +340,7 @@ mod tests {
                     source: DefinitionSource::Extension("sorite.javascript".into()),
                     icon: None,
                     classify: Vec::new(),
+                    comments: None,
                 })
                 .unwrap();
         }
@@ -378,6 +415,7 @@ mod tests {
                 source: DefinitionSource::Extension("example".into()),
                 icon: None,
                 classify: Vec::new(),
+                comments: None,
             })
             .unwrap();
         assert_eq!(

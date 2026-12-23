@@ -19,8 +19,8 @@ use std::collections::BTreeMap;
 use ide_core::Ide;
 use ide_core::run_sessions::{RunMode, RunPreview};
 use ide_core::runconfig::{
-    self, Component, Console, Entry, EnvEntry, EnvEntryValue, Issue, PlatformOverride, Readiness,
-    RunConfiguration, RunKind, Scope, Severity,
+    self, Component, Console, Entry, EnvEntry, EnvEntryValue, Issue, PlatformOverride,
+    ProfileMeasure, Readiness, RunConfiguration, RunKind, Scope, Severity,
 };
 
 /// A form field; which appear depends on the type ([`fields`]).
@@ -29,12 +29,16 @@ pub enum Field {
     Project,
     Target,
     Program,
+    /// Launch: a module run by name (`python -m`, P4-026).
+    Module,
     Arguments,
     Folder,
     Environment,
     Toolchain,
     BuildConfiguration,
     LaunchProfile,
+    /// Profile configurations: CPU or allocations (P4-025).
+    Measure,
     Adapter,
     Console,
     Browser,
@@ -51,12 +55,14 @@ impl Field {
             Field::Target => "Target",
             Field::Program if *kind == RunKind::Custom => "Command",
             Field::Program => "Program",
+            Field::Module => "Module",
             Field::Arguments => "Arguments",
             Field::Folder => "Working folder",
             Field::Environment => "Environment",
             Field::Toolchain => "Runtime or SDK",
             Field::BuildConfiguration => "Build configuration",
             Field::LaunchProfile => "Launch profile",
+            Field::Measure => "Measure",
             Field::Adapter => "Debug adapter",
             Field::Console => "Console",
             Field::Browser => "Open in browser",
@@ -73,6 +79,7 @@ impl Field {
             Field::Target => "a binary, startup project, main class or script",
             Field::Program if *kind == RunKind::Custom => "a name on PATH, or a path",
             Field::Program => "a file inside the folder (relative)",
+            Field::Module => "a module run by name, as python -m pkg.cli",
             Field::Arguments => "one per line, passed exactly as written",
             Field::Folder => "relative to the folder (empty: the folder)",
             Field::Toolchain => "a requirement such as dotnet>=8 or node",
@@ -96,6 +103,7 @@ pub fn fields(kind: &RunKind) -> &'static [Field] {
             Project,
             Target,
             Program,
+            Module,
             Arguments,
             Folder,
             Environment,
@@ -118,11 +126,18 @@ pub fn fields(kind: &RunKind) -> &'static [Field] {
             Before,
         ],
         RunKind::Compound => &[Components],
-        RunKind::Build
-        | RunKind::Test
-        | RunKind::Benchmark
-        | RunKind::Profile
-        | RunKind::Provider(_) => &[
+        RunKind::Profile => &[
+            Project,
+            Target,
+            Measure,
+            Arguments,
+            Folder,
+            Environment,
+            Toolchain,
+            BuildConfiguration,
+            Before,
+        ],
+        RunKind::Build | RunKind::Test | RunKind::Benchmark | RunKind::Provider(_) => &[
             Project,
             Target,
             Arguments,
@@ -334,12 +349,14 @@ pub struct Draft {
     pub project: String,
     pub target: String,
     pub program: String,
+    pub module: String,
     pub args: String,
     pub cwd: String,
     pub env: Vec<EnvRow>,
     pub toolchain: String,
     pub build_configuration: String,
     pub launch_profile: String,
+    pub profile_kind: ProfileMeasure,
     pub adapter: String,
     pub console: Console,
     pub browser: String,
@@ -418,6 +435,7 @@ impl Draft {
             project: text(&config.project),
             target: text(&config.target),
             program: text(&config.program),
+            module: text(&config.module),
             args: config.args.join("\n"),
             cwd: text(&config.cwd),
             env: config
@@ -441,6 +459,7 @@ impl Draft {
             toolchain: text(&config.toolchain),
             build_configuration: text(&config.build_configuration),
             launch_profile: text(&config.launch_profile),
+            profile_kind: config.profile_kind,
             adapter: text(&config.adapter),
             console: config.console,
             browser: text(&config.browser),
@@ -507,6 +526,9 @@ impl Draft {
         if has(Field::Program) {
             c.program = optional(&self.program);
         }
+        if has(Field::Module) {
+            c.module = optional(&self.module);
+        }
         if has(Field::Arguments) {
             c.args = crate::model::tasks::args_from_text(&self.args);
         }
@@ -537,6 +559,9 @@ impl Draft {
         }
         if has(Field::LaunchProfile) {
             c.launch_profile = optional(&self.launch_profile);
+        }
+        if has(Field::Measure) {
+            c.profile_kind = self.profile_kind;
         }
         if has(Field::Adapter) {
             c.adapter = optional(&self.adapter);

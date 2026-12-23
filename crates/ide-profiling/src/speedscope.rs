@@ -70,7 +70,13 @@ fn unit(name: &str) -> Result<(Unit, Option<f64>), ReadError> {
         "microseconds" => (Unit::Nanoseconds, Some(1e3)),
         "milliseconds" => (Unit::Nanoseconds, Some(1e6)),
         "seconds" => (Unit::Nanoseconds, Some(1e9)),
-        other => return err(format!("unit `{other}` is not a time or sample count")),
+        // memray's memory profiles (P4-025).
+        "bytes" => (Unit::Bytes, None),
+        other => {
+            return err(format!(
+                "unit `{other}` is not a time, a sample count or bytes"
+            ));
+        }
     })
 }
 
@@ -103,29 +109,38 @@ pub(crate) fn read(text: &str) -> Result<Profile, ReadError> {
         ids.push(b.frame(Frame::new(&f.name, f.file.as_deref(), f.line)));
     }
     // One profile per thread (dotnet-trace writes one for each): all are
-    // read, each under a frame naming it when there are several.
-    let several = file.profiles.len() > 1;
-    let total = file.profiles.len();
+    // read, each under a frame naming it when there are several. Profiles
+    // counting another unit than the first (memray writes allocation
+    // counts beside bytes) measure something else and are left out.
+    let profiles: Vec<RawProfile> = file
+        .profiles
+        .into_iter()
+        .filter(|p| unit_of(p) == unit_name)
+        .collect();
+    let several = profiles.len() > 1;
+    let total = profiles.len();
     let mut name = None;
-    for (n, profile) in file.profiles.into_iter().enumerate() {
+    for (n, profile) in profiles.into_iter().enumerate() {
         if n >= MAX_PROFILES {
             b.dropped((total - MAX_PROFILES) as u64);
             break;
         }
-        if unit_of(&profile) != unit_name {
-            return err("the file's profiles count different units");
-        }
+        let label = match &profile {
+            RawProfile::Sampled { name, .. } | RawProfile::Evented { name, .. } => {
+                name.clone().unwrap_or_else(|| format!("profile {}", n + 1))
+            }
+        };
         let prefix = if several {
-            let label = match &profile {
-                RawProfile::Sampled { name, .. } | RawProfile::Evented { name, .. } => {
-                    name.clone().unwrap_or_else(|| format!("profile {}", n + 1))
-                }
-            };
             b.frame(Frame::new(&label, None, None))
         } else {
             None
         };
+        let before = b.total();
         let own = add_profile(&mut b, &ids, profile, prefix, scale)?;
+        if several {
+            let weight = b.total() - before;
+            b.thread(&label, weight);
+        }
         if n == 0 {
             name = own;
         }

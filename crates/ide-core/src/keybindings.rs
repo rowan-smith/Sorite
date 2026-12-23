@@ -33,6 +33,8 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("language.findReferences", "Shift+F12"),
     ("language.renameSymbol", "F2"),
     ("language.formatDocument", "Shift+Alt+F"),
+    ("edit.expandSelection", "Ctrl+Shift+Alt+ArrowRight"),
+    ("edit.shrinkSelection", "Ctrl+Shift+Alt+ArrowLeft"),
     ("language.quickFix", "Ctrl+Period"),
     ("editor.triggerSuggest", "Ctrl+Space"),
     ("editor.signatureHelp", "Ctrl+Shift+Space"),

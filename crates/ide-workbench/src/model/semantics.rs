@@ -790,6 +790,60 @@ impl Semantic {
     }
 }
 
+/// The outline with the symbols of embedded regions (SQL in a string)
+/// placed under the innermost host symbol that holds them, their detail
+/// naming the region's language. A host symbol list that is not current
+/// gets none (its ranges are carried from an older text).
+pub fn with_embedded(
+    mut outline: Outline,
+    embedded: &[ide_core::analysis::EmbeddedSymbol],
+) -> Outline {
+    if !outline.current || embedded.is_empty() {
+        return outline;
+    }
+    // Insert from the last, so earlier insertion points stay valid.
+    let mut placed: Vec<(usize, Symbol)> = embedded
+        .iter()
+        .map(|e| {
+            let start = e.entry.range.start;
+            // The last symbol (preorder) starting at or before it, and the
+            // innermost symbol holding it.
+            let at = outline
+                .symbols
+                .iter()
+                .rposition(|s| s.range.start <= start)
+                .map_or(0, |i| i + 1);
+            let depth = outline.symbols[..at]
+                .iter()
+                .filter(|s| s.range.start <= start && start < s.range.end)
+                .map(|s| s.depth + 1)
+                .max()
+                .unwrap_or(0);
+            let detail = match &e.entry.detail {
+                Some(d) => format!("{} · {d}", e.language),
+                None => e.language.clone(),
+            };
+            (
+                at,
+                Symbol {
+                    name: e.entry.name.clone(),
+                    detail: Some(detail),
+                    kind: e.entry.kind,
+                    range: e.entry.range.clone(),
+                    name_range: e.entry.selection.clone(),
+                    depth: depth + e.entry.depth,
+                },
+            )
+        })
+        .collect();
+    // Stable: symbols at one point keep their order.
+    placed.sort_by_key(|(at, _)| *at);
+    for (at, symbol) in placed.drain(..).rev() {
+        outline.symbols.insert(at, symbol);
+    }
+    outline
+}
+
 /// The symbols that contain `at` (a character offset), outermost first:
 /// the breadcrumbs' symbol path.
 pub fn symbols_at(outline: &Outline, at: usize) -> Vec<&Symbol> {
@@ -906,6 +960,71 @@ fn bounded(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn embedded_symbols_nest_under_the_host_symbol_that_holds_them() {
+        use super::*;
+        use ide_core::analysis::EmbeddedSymbol;
+        let sym = |name: &str, range: Range<usize>, depth| Symbol {
+            name: name.into(),
+            detail: None,
+            kind: 12,
+            name_range: range.start..range.start + 1,
+            range,
+            depth,
+        };
+        let outline = Outline {
+            symbols: vec![
+                sym("Repo", 0..100, 0),
+                sym("load", 10..50, 1),
+                sym("save", 60..90, 1),
+            ],
+            truncated: false,
+            current: true,
+        };
+        let emb = |name: &str, range: Range<usize>| EmbeddedSymbol {
+            language: "sql".into(),
+            region: 0,
+            entry: ide_core::semantics::OutlineEntry {
+                name: name.into(),
+                detail: None,
+                kind: 24,
+                selection: range.clone(),
+                range,
+                depth: 0,
+            },
+        };
+        let merged = with_embedded(
+            outline.clone(),
+            &[
+                emb("SELECT users", 20..40),
+                emb("UPDATE users", 70..80),
+                emb("tail", 120..130),
+            ],
+        );
+        let shape: Vec<(&str, usize)> = merged
+            .symbols
+            .iter()
+            .map(|s| (s.name.as_str(), s.depth))
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                ("Repo", 0),
+                ("load", 1),
+                ("SELECT users", 2),
+                ("save", 1),
+                ("UPDATE users", 2),
+                ("tail", 0)
+            ]
+        );
+        assert_eq!(merged.symbols[2].detail.as_deref(), Some("sql"));
+        let stale = Outline {
+            current: false,
+            ..outline
+        };
+        assert_eq!(with_embedded(stale.clone(), &[emb("x", 20..30)]), stale);
+    }
+
     use super::*;
 
     #[test]

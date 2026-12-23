@@ -1,6 +1,6 @@
 # 0109: Framework module contract
 
-- Status: Proposed (P4-020, 2026-12-22)
+- Status: Accepted (owner, 2026-12-23, at the P4-022 checkpoint, subject to the recorded capability limitations); proposed in P4-020
 - Date: 2026-12-22
 - Builds on: [0099](./0099-semantic-fact-model-and-provider-tiers.md) (semantic fact model), [0107](./0107-cross-language-relations-from-provider-anchors.md) (cross-language relations), [0108](./0108-dotnet-intelligence-architecture.md) (.NET intelligence, proposed)
 
@@ -66,3 +66,14 @@ Python and Rust modules, and measurement on real repositories (Flask, the FastAP
 - **Same-file preference for `Symbol` links.** Among candidates of the fact's own unit, a declaration in the fact's own file wins (each Axum example declares its own `handler`). Several declarations in that file stay ambiguous.
 
 A package folder is a unit only if it is the project root or holds a build file some module reads, so Python import packages belong to their distribution rather than forming units of their own.
+
+## Addendum: consuming compiler-backed facts (owner acceptance, 2026-12-23)
+
+The owner accepted this ADR on condition that future compiler-backed facts can be consumed without duplicating semantic indexes or repeating syntax scans unnecessarily, and that analysis stays lazy, bounded and language-independent. These rules bind the first compiler-backed source (ADR 0108, stage 2 or later) and any later one:
+
+1. **One report, one store.** Compiler facts are `FrameworkFact`s with `Basis::Compiler`, delivered for one unit and framework, and stored in the same `FrameworkReport` in the core's semantic state. No second fact store, and no framework-specific index beside the symbol index (P4-006) and the language server's own.
+2. **A covered pair is not read by convention.** When a compiler source covers a (unit, framework) pair, the convention reader for that pair is not run, rather than run and its facts discarded. Convention facts stay for pairs no compiler source covers, labelled as now. A unit never holds both a convention fact and a compiler fact for the same declaration.
+3. **No syntax pass for compiler facts.** A compiler source's facts arrive from the server with their places. The core does not parse files again to place or link them.
+4. **Links resolve once.** Today a convention scan reads the declarations of the files it lists, bounded at 200,000, to resolve symbol links within the scan. When compiler facts arrive, their links resolve through the server's symbol answers or the symbol index, not through a further declarations pass. Moving convention links onto the symbol index, once its completeness can be told per unit, is the next step, so the two never diverge.
+5. **Same laziness and bounds.** A compiler source is asked only when the person asks (Show Frameworks or an action that needs the fact), is cancellable, answers within the report's fact and finding bounds, and carries the generation of the project context it was computed for. An answer from an older generation is dropped, as other semantic answers are.
+6. **Language-independent consumers.** Views, links and inspections read `FactKind`, `Basis` and places only. A new source adds no consumer code.

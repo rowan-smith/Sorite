@@ -228,6 +228,40 @@ fn gutter_toolbar_and_dock_agree_after_every_transition() {
 }
 
 #[test]
+fn a_logpoint_row_shows_its_hits_and_latest_messages() {
+    let mut r = rig();
+    let mut dock = Debugger::default();
+    let p = r.program.clone();
+    fs::write(&p, "a = 1\nagain 4\nb = 2\nend\n").unwrap();
+    let log = BreakpointOptions {
+        log_message: Some("seen {line}".into()),
+        ..BreakpointOptions::default()
+    };
+    r.ide.set_breakpoint(&p, 1, log, true).unwrap();
+    r.ide.toggle_breakpoint(&p, 4).unwrap();
+    start(&mut r);
+    wait(&mut r, "the stop", |ide| {
+        ide.debug_position().is_some_and(|(_, l)| l == 4)
+    });
+    let view = dock.view(&r.ide, Vec::new());
+    let row = view
+        .breakpoints
+        .iter()
+        .find(|b| b.kind == BreakpointKind::Log)
+        .unwrap();
+    assert_eq!(row.status.as_deref(), Some("set, logged 5 times"));
+    // Only the latest few, oldest first.
+    assert_eq!(row.trace, ["seen a = 1"; debug::TRACE_ROWS]);
+    let plain = view
+        .breakpoints
+        .iter()
+        .find(|b| b.kind == BreakpointKind::Line)
+        .unwrap();
+    assert_eq!(plain.status.as_deref(), Some("set"));
+    assert!(plain.trace.is_empty());
+}
+
+#[test]
 fn variables_open_on_demand_and_watches_evaluate_only_when_asked() {
     let mut r = rig();
     let p = r.program.clone();

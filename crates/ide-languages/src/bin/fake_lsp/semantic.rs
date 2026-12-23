@@ -94,6 +94,7 @@ pub fn capabilities() -> Value {
         "callHierarchyProvider": true,
         "typeHierarchyProvider": true,
         "inlayHintProvider": true,
+        "selectionRangeProvider": true,
         "workspace": { "fileOperations": {
             "willRename": { "filters": [ { "pattern": { "glob": "**/*.rs", "matches": "file" } } ] },
             "didRename": { "filters": [ { "pattern": { "glob": "**/*.rs", "matches": "file" } } ] },
@@ -542,6 +543,39 @@ pub fn handle(method: &str, params: &Value, docs: &HashMap<String, Open>) -> Opt
                     }
                 }
                 offset += chars;
+            }
+            Value::Array(out)
+        }
+        "textDocument/selectionRange" => {
+            // Per position: the character after it, its word, its line,
+            // the document. The first step is smaller than any syntax
+            // node, so a test can tell the server's answer from the tree's.
+            let Some(Open { doc, .. }) = open else {
+                return Some(Value::Null);
+            };
+            let total = doc.len_chars();
+            let mut out = Vec::new();
+            for p in params["positions"].as_array().into_iter().flatten() {
+                let offset = at(doc, &json!({ "position": p }));
+                let (ws, we) = word_at(doc, offset);
+                let line = doc.char_to_position(offset).line;
+                let ls = doc.position_to_char(ide_text::TextPosition::new(line, 0));
+                let le = doc.position_to_char(ide_text::TextPosition::new(line + 1, 0));
+                let chain = [
+                    (offset, (offset + 1).min(total)),
+                    (ws, we),
+                    (ls, le),
+                    (0, total),
+                ];
+                let mut node = Value::Null;
+                for (start, end) in chain.into_iter().rev() {
+                    node = if node.is_null() {
+                        json!({ "range": range(doc, start, end) })
+                    } else {
+                        json!({ "range": range(doc, start, end), "parent": node })
+                    };
+                }
+                out.push(node);
             }
             Value::Array(out)
         }

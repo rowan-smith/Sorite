@@ -796,6 +796,71 @@ fn editorconfig_is_applied_to_typing_formatting_and_saving() {
     assert!(!ide.document(a).unwrap().is_dirty());
 }
 
+/// P4-023: a file's own indentation is used when neither EditorConfig nor
+/// a language setting says (a two-space TypeScript file no longer shows
+/// "Spaces: 4"); the setting turns detection off, and a reload detects
+/// again.
+#[test]
+fn indentation_is_detected_from_the_file_below_editorconfig_and_settings() {
+    use ide_core::text::IndentUnit;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("ws");
+    fs::create_dir_all(root.join("conf")).unwrap();
+    let two = "function a() {\n  if (x) {\n    y();\n  }\n}\n";
+    fs::write(root.join("two.ts"), two).unwrap();
+    fs::write(
+        root.join("tabs.ts"),
+        "function a() {\n\tif (x) {\n\t\ty();\n\t}\n}\n",
+    )
+    .unwrap();
+    fs::write(root.join("conf/two.ts"), two).unwrap();
+    fs::write(root.join("conf/.editorconfig"), "[*]\nindent_size = 8\n").unwrap();
+    fs::write(root.join("flat.ts"), "a();\nb();\n").unwrap();
+    let mut ide = new_ide(&dir.path().join("config"), "");
+    ide.open_workspace(&root).unwrap();
+    let open = |ide: &mut ide_core::Ide, rel: &str| ide.open_file(&root.join(rel)).unwrap();
+    let a = open(&mut ide, "two.ts");
+    assert_eq!(ide.indent_unit_of(a), IndentUnit::Spaces(2));
+    let t = open(&mut ide, "tabs.ts");
+    assert_eq!(ide.indent_unit_of(t), IndentUnit::Tab);
+    let c = open(&mut ide, "conf/two.ts");
+    assert_eq!(
+        ide.indent_unit_of(c),
+        IndentUnit::Spaces(8),
+        "EditorConfig wins"
+    );
+    let flat = open(&mut ide, "flat.ts");
+    assert_eq!(
+        ide.indent_unit_of(flat),
+        IndentUnit::Spaces(4),
+        "nothing to detect: the default"
+    );
+    // A reload detects again.
+    fs::write(
+        root.join("two.ts"),
+        "function a() {\n    if (x) {\n        y();\n    }\n}\n",
+    )
+    .unwrap();
+    ide.reload(a).unwrap();
+    assert_eq!(ide.indent_unit_of(a), IndentUnit::Spaces(4));
+
+    // A language setting wins; detection can be turned off.
+    let mut ide = new_ide(
+        &dir.path().join("config2"),
+        "[language.typescript]\ntab_size = 3\n",
+    );
+    ide.open_workspace(&root).unwrap();
+    let t = open(&mut ide, "tabs.ts");
+    assert_eq!(ide.indent_unit_of(t), IndentUnit::Spaces(3));
+    let mut ide = new_ide(
+        &dir.path().join("config3"),
+        "[editor]\ndetect_indentation = false\n",
+    );
+    ide.open_workspace(&root).unwrap();
+    let t = open(&mut ide, "tabs.ts");
+    assert_eq!(ide.indent_unit_of(t), IndentUnit::Spaces(4));
+}
+
 #[test]
 fn yaml_anchors_navigate_and_json_formats_in_the_core() {
     let dir = tempfile::tempdir().unwrap();

@@ -174,6 +174,16 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
         ide.clear_coverage();
         Ok(())
     }),
+    (ids::TEST_FIND_AFFECTED, "test_explorer", |ide, _| {
+        ide.request_affected_tests_for_changes()
+    }),
+    (ids::TEST_RUN_AFFECTED, "test_explorer", |ide, _| {
+        ide.run_affected_tests().map(|_| ())
+    }),
+    (ids::TEST_CLEAR_HISTORY, "test_explorer", |ide, _| {
+        ide.clear_test_history();
+        Ok(())
+    }),
     (ids::TEST_TOGGLE_CONTINUOUS, "test_explorer", |ide, _| {
         let on = ide.settings().tests.continuous;
         ide.set_continuous_tests(!on);
@@ -349,6 +359,12 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
     (ids::SELECT_ALL, "documents", |ide, c| {
         ide.select_all(need(c)?);
         Ok(())
+    }),
+    (ids::EXPAND_SELECTION, "semantics", |ide, c| {
+        ide.expand_selection(need(c)?)
+    }),
+    (ids::SHRINK_SELECTION, "semantics", |ide, c| {
+        ide.shrink_selection(need(c)?)
     }),
     (ids::TOGGLE_THEME, "presentation", |ide, _| {
         ide.toggle_theme();

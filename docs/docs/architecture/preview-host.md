@@ -36,7 +36,7 @@ stateDiagram-v2
 
 - **Created on first show, never kept warm.** Opening the tab starts the host; closing the tab ends it (stdin closed, then killed after 500 ms).
 - **Hidden.** A tab that is not drawn hides its window at the end of the frame. After 60 s hidden the host is ended; showing the tab starts a new one.
-- **Crash and hang.** While shown the workbench pings every 2 s; no answer within 5 s, an exit, or a broken channel rule ends the host, and the tab offers **Reload**.
+- **Crash and hang.** Until its first page the host is starting: it builds its window and web engine before it reads messages, so it is not pinged then, and it must show that page within 25 s (the Hello and Ready limits together). Once it has shown a page the workbench pings every 2 s while shown; no answer within 5 s, an exit, or a broken channel rule ends the host, and the tab offers **Reload**. (Pinging a host still building its engine took a slow start for a hang: the Windows `first_open` failures closed at the P4-022 checkpoint.)
 - **Nothing polls while hidden.** The ping stops while the window is hidden, and the page is not rebuilt.
 
 ## The channel

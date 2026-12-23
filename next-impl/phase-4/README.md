@@ -41,9 +41,6 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - **Checkpoint after 010 (010 done): stop for owner review.** Project model and lifecycle (007–010): evaluated-model security, cross-platform project discovery and updated compatibility matrices. Evidence: /docs/docs/roadmap/phase-4-validation.md#p4-010-checkpoint.
 - **Checkpoint after 015 (015 done): stop for owner review.** Navigation and refactoring (011–015): data-safety of workspace transactions, provider coverage and honest capability reporting. Evidence: /docs/docs/roadmap/phase-4-validation.md#p4-015-checkpoint.
 - **Checkpoint after 022 (022 done): stop for owner review.** Inspections, search and framework intelligence (016–022): compatibility matrices fully refreshed and capability claims audited against evidence. Evidence: /docs/docs/roadmap/phase-4-validation.md#p4-022-checkpoint.
-- 023: Advanced editor capabilities (`023-advanced-editor-capabilities.md`; depends: P4-001, P4-013; Phase 3 012)
-- 024: Testing maturity: persistent discovery, history and impacted tests (`024-testing-maturity.md`; depends: P4-004, P4-007, P4-011; Phase 3 026, 027)
-- 025: Profiling maturity (`025-profiling-maturity.md`; depends: Phase 3 031–033; P4-001)
 - 026: Debugging maturity (`026-debugging-maturity.md`; depends: Phase 3 019, 021–025; P4-001)
 - 027: Predictive debugging extensions (`027-predictive-debugging-extensions.md`; depends: Phase 3 020; P4-016, P4-026)
   - **Checkpoint: stop for owner review.** Editor, testing, profiling and debugging maturity (023–027): regression review against Phase 3 behaviour and updated measurements.
@@ -115,3 +112,11 @@ Rowan authorised Phase 4 on 2026-12-18, in the thread "Implement Sorite Phase 4"
 **Verification.** Vertical slices, canonical architecture docs and ADRs, exact commands and real results, cross-platform matrices, regression tests for confirmed defects, product documentation with real screenshots, workspace trust and extension isolation, the Rono commit identity and Sorite names. Physical-hardware and owner-run checks stay deferred to FINAL-000 (ADR 0098), not waived.
 
 **Boundaries.** Stop at the first mandatory checkpoint or earlier owner decision. Database tooling, executable extension runtimes, remote development and other gated decisions keep their approval requirements. No major architectural change, scope expansion, distribution, signing, release or merge into `main` without the owner.
+
+## Amendment 2026-12-23: contextual extension profiles and recommendations
+
+P4-035 owns contextual recommendation profiles after EM-016; EM-007/012 supply lifecycle and scopes; P4-041 and P4-043 include security and acceptance. Reuse delivered project/index/framework facts without reopening completed packages. Canonical specification: /docs/docs/architecture/platform/extension-management.md (2026-12-23 amendment). P4H-004/009/010 and P4E-001/900 carry downstream obligations. No phase or checkpoint order changes.
+
+## Amendment 2026-12-23: adaptive hybrid intelligence
+
+Standing owner-authorised requirements: /docs/docs/architecture/adaptive-hybrid-intelligence.md. Each worker reads the delivery trace and applies its relevant acceptance criteria: 023 fast paths/progressive completion; 030/033/034 index-first evidence; 035/037 provider capabilities and versioned configuration; 040/041/042/043 lifecycle, trust, parity and final trace. If 023 is closed carry to P4H-004/009; do not reopen accepted packages.

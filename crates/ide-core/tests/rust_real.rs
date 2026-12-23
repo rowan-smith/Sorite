@@ -1151,3 +1151,52 @@ fn rust_analyzer_follows_the_selected_feature_variant() {
         "`loud` is selected, so `shout` is compiled"
     );
 }
+
+/// P4-023 postfix completion where the provider offers it: rust-analyzer's
+/// `.if` item replaces the receiver and the suffix (an additional edit and
+/// the item's own edit) as one change.
+#[test]
+#[ignore = "requires cargo and rust-analyzer on PATH"]
+fn rust_analyzer_postfix_completion_rewrites_the_receiver() {
+    let f = fixture();
+    f.write(
+        "app/src/main.rs",
+        "fn main() {\n    let ready = true;\n    ready.if\n}\n",
+    );
+    let mut ide = ide(&f, true);
+    let main = ide.open_file(&f.root.join("app/src/main.rs")).unwrap();
+    poll_for(&mut ide, "server", |ide| {
+        matches!(
+            ide.language_status(main).semantic,
+            SemanticStatus::Service {
+                state: ServiceState::Running,
+                ..
+            }
+        )
+    });
+    caret(&mut ide, main, 2, 12);
+    poll_for(&mut ide, "postfix completion", |ide| {
+        let ready = ide.completion().is_some_and(|c| !c.loading);
+        if !ready {
+            let _ = ide.request_completion(main, CompletionTrigger::Invoked);
+            for _ in 0..20 {
+                ide.poll(Instant::now());
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        let found = ide
+            .completion()
+            .is_some_and(|c| c.entries.iter().any(|e| e.label == "if"));
+        if !found && ready {
+            ide.completion_close();
+        }
+        found
+    });
+    let view = ide.completion().unwrap();
+    let at = view.entries.iter().position(|e| e.label == "if").unwrap();
+    ide.completion_select(at as isize - view.selected as isize);
+    ide.completion_accept().unwrap();
+    let text = ide.document(main).unwrap().text.text();
+    assert!(text.contains("    if ready {"), "{text}");
+    assert!(!text.contains("ready.if"), "{text}");
+}

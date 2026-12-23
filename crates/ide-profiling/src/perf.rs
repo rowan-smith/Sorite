@@ -38,14 +38,20 @@ pub(crate) fn read(text: &str) -> Result<Profile, ReadError> {
     let mut frames: Vec<(String, Option<(String, u32)>)> = Vec::new();
     let mut in_sample = false;
     let mut stack = Vec::new();
+    // The sample's thread, from its header (`comm tid`).
+    let mut thread = String::new();
     let mut flush = |frames: &mut Vec<(String, Option<(String, u32)>)>,
                      b: &mut Builder,
-                     samples: &mut u64|
+                     samples: &mut u64,
+                     thread: &str|
      -> Result<(), ReadError> {
         if frames.is_empty() {
             return Ok(());
         }
         *samples += 1;
+        if !thread.is_empty() {
+            b.thread(thread, 1);
+        }
         stack.clear();
         let mut cut = false;
         for (name, place) in frames.iter().rev() {
@@ -66,13 +72,14 @@ pub(crate) fn read(text: &str) -> Result<Profile, ReadError> {
     };
     for line in text.lines() {
         if line.trim().is_empty() {
-            flush(&mut frames, &mut b, &mut samples)?;
+            flush(&mut frames, &mut b, &mut samples, &thread)?;
             in_sample = false;
             continue;
         }
         if !line.starts_with(char::is_whitespace) {
             // A header: a new sample (a missing blank line is tolerated).
-            flush(&mut frames, &mut b, &mut samples)?;
+            flush(&mut frames, &mut b, &mut samples, &thread)?;
+            thread = thread_of(line);
             in_sample = true;
             continue;
         }
@@ -89,11 +96,23 @@ pub(crate) fn read(text: &str) -> Result<Profile, ReadError> {
             last.1 = source_line(trimmed);
         }
     }
-    flush(&mut frames, &mut b, &mut samples)?;
+    flush(&mut frames, &mut b, &mut samples, &thread)?;
     if samples == 0 {
         return err("perf recorded no samples (was the program too short-lived?)");
     }
     Ok(b.finish(None, None))
+}
+
+/// `hot   16715` → `hot (16715)`; a header without a thread id is used
+/// as written.
+fn thread_of(header: &str) -> String {
+    let mut parts = header.split_whitespace();
+    match (parts.next(), parts.next()) {
+        (Some(comm), Some(tid)) if tid.chars().all(|c| c.is_ascii_digit()) => {
+            format!("{comm} ({tid})")
+        }
+        _ => header.trim().to_owned(),
+    }
 }
 
 /// `sym+0x1a (dso)` or `sym`: the symbol, demangled when it is a Rust one;

@@ -360,7 +360,7 @@ fn java_flight_recorder_samples_read_with_lines_and_truncation() {
     // Not samples: refused with the reason.
     let none = r#"{"recording": {"events": [{"type": "jdk.CPULoad", "values": {}}]}}"#;
     let e = read(none.as_bytes(), "rec.json").unwrap_err();
-    assert!(e.0.contains("no execution samples"), "{e}");
+    assert!(e.0.contains("no execution or allocation samples"), "{e}");
 }
 
 #[test]
@@ -490,4 +490,132 @@ fn malformed_and_empty_heap_profiles_are_refused() {
         "]}".repeat(300)
     );
     assert!(read(deep.as_bytes(), "x.heapprofile").is_err());
+}
+
+const JFR_ALLOC: &str = r#"{
+  "recording": {
+    "events": [
+      {"type": "jdk.ObjectAllocationSample", "values": {
+        "startTime": "2026-12-23T08:36:02.100000000Z",
+        "eventThread": {"javaName": "main", "osName": "main"},
+        "objectClass": {"name": "[B"}, "weight": 3000,
+        "stackTrace": {"truncated": false, "frames": [
+          {"method": {"type": {"name": "Alloc"}, "name": "allocateBuffers"}, "lineNumber": 5},
+          {"method": {"type": {"name": "Alloc"}, "name": "main"}, "lineNumber": 14}
+        ]}}},
+      {"type": "jdk.ObjectAllocationSample", "values": {
+        "startTime": "2026-12-23T08:36:02.200000000Z",
+        "eventThread": {"javaName": "worker"},
+        "objectClass": {"name": "java/util/ArrayList"}, "weight": 1000,
+        "stackTrace": {"truncated": false, "frames": [
+          {"method": {"type": {"name": "Alloc"}, "name": "main"}, "lineNumber": 14}
+        ]}}},
+      {"type": "jdk.GarbageCollection", "values": {
+        "startTime": "2026-12-23T08:36:02.300000000Z", "duration": "PT0.004S",
+        "eventThread": {"javaName": null, "osName": "VM Thread"},
+        "name": "G1New", "cause": "G1 Evacuation Pause"}},
+      {"type": "jdk.JavaMonitorEnter", "values": {
+        "startTime": "2026-12-23T08:36:02.250000000Z", "duration": "PT0.131S",
+        "eventThread": {"javaName": "worker"},
+        "monitorClass": {"name": "java/lang/Object"},
+        "stackTrace": {"truncated": false, "frames": [
+          {"method": {"type": {"name": "Alloc"}, "name": "lambda$contend$0"}, "lineNumber": 7}
+        ]}}}
+    ]
+  }
+}"#;
+
+#[test]
+fn flight_recorder_allocations_read_as_bytes_with_classes_threads_and_a_timeline() {
+    let p = read(JFR_ALLOC.as_bytes(), "rec.json").unwrap();
+    assert_eq!((p.format, p.unit), (Format::JfrJson, Unit::Bytes));
+    assert_eq!(p.total(), 4000);
+    let top = p.hotspots(10);
+    assert_eq!(p.frame(top[0].frame).name, "new byte[]");
+    assert_eq!(top[0].self_weight, 3000);
+    assert!(
+        top.iter()
+            .any(|h| p.frame(h.frame).name == "new java.util.ArrayList")
+    );
+    let threads: Vec<(&str, u64)> = p
+        .threads
+        .iter()
+        .map(|t| (t.name.as_str(), t.weight))
+        .collect();
+    assert_eq!(threads, [("main", 3000), ("worker", 1000)]);
+    // In time order, from the first event; the lock wait keeps its stack.
+    assert_eq!(p.timeline.len(), 2);
+    assert_eq!(p.timeline[0].kind, ide_profiling::EventKind::LockWait);
+    assert_eq!(p.timeline[0].start_ns, 150_000_000);
+    assert_eq!(p.timeline[0].duration_ns, 131_000_000);
+    assert_eq!(p.timeline[0].detail, "java.lang.Object");
+    assert_eq!(p.timeline[0].thread.as_deref(), Some("worker"));
+    assert_eq!(
+        p.frame(p.timeline[0].stack[0]).name,
+        "Alloc.lambda$contend$0"
+    );
+    assert_eq!(p.timeline[1].kind, ide_profiling::EventKind::GcPause);
+    assert_eq!(p.timeline[1].detail, "G1New: G1 Evacuation Pause");
+    assert_eq!(p.timeline[1].thread.as_deref(), Some("VM Thread"));
+    // A CPU recording keeps execution samples as the profile even when
+    // allocation samples are printed too.
+    let both = JFR_ALLOC.replacen(
+        "\"events\": [",
+        r#""events": [{"type": "jdk.ExecutionSample", "values": {"sampledThread": {"javaName": "main"}, "stackTrace": {"truncated": false, "frames": [{"method": {"type": {"name": "Hot"}, "name": "spin"}, "lineNumber": 2}]}}},"#,
+        1,
+    );
+    let p = read(both.as_bytes(), "rec.json").unwrap();
+    assert_eq!((p.unit, p.total()), (Unit::Samples, 1));
+    assert_eq!(p.threads[0].name, "main");
+    assert_eq!(p.timeline.len(), 2);
+}
+
+#[test]
+fn memray_speedscope_bytes_are_read_and_its_counts_left_out() {
+    let text = r#"{"$schema": "https://www.speedscope.app/file-format-schema.json",
+      "shared": {"frames": [{"name": "main", "file": "a.py", "line": 6},
+                            {"name": "make_buffers", "file": "a.py", "line": 4}]},
+      "profiles": [
+        {"type": "sampled", "name": "Memory", "unit": "bytes", "startValue": 0, "endValue": 10,
+         "samples": [[0, 1], [0]], "weights": [10000000, 500]},
+        {"type": "sampled", "name": "Allocations", "unit": "none", "startValue": 0, "endValue": 2,
+         "samples": [[0, 1]], "weights": [100]}
+      ]}"#;
+    let p = read(text.as_bytes(), "memray.speedscope.json").unwrap();
+    assert_eq!(p.unit, Unit::Bytes);
+    assert_eq!(p.total(), 10_000_500);
+    assert_eq!(p.frame(p.hotspots(1)[0].frame).name, "make_buffers");
+    assert!(p.threads.is_empty(), "one profile names no threads");
+}
+
+#[test]
+fn perf_samples_name_their_threads() {
+    let text =
+        "hot 100\n\t1000 spin\n\t  /w/a.rs:3\n\nhot 101\n\t1000 spin\n\nhot 100\n\t1000 spin\n";
+    let p = read(text.as_bytes(), "perf.txt").unwrap();
+    let threads: Vec<(&str, u64)> = p
+        .threads
+        .iter()
+        .map(|t| (t.name.as_str(), t.weight))
+        .collect();
+    assert_eq!(threads, [("hot (100)", 2), ("hot (101)", 1)]);
+}
+
+#[test]
+fn a_huge_timeline_is_bounded_and_counted() {
+    let mut text = String::from(
+        r#"{"recording": {"events": [{"type": "jdk.ObjectAllocationSample", "values": {"weight": 1, "stackTrace": {"truncated": false, "frames": [{"method": {"type": {"name": "A"}, "name": "b"}}]}}}"#,
+    );
+    let n = ide_profiling::MAX_EVENTS + 5;
+    for i in 0..n {
+        text.push_str(&format!(
+            r#",{{"type": "jdk.GarbageCollection", "values": {{"startTime": "2026-12-23T08:00:{:02}.{:09}Z", "duration": "PT0.001S", "name": "G1New"}}}}"#,
+            (i / 1_000_000) % 60,
+            i % 1_000_000_000
+        ));
+    }
+    text.push_str("]}}");
+    let p = read(text.as_bytes(), "rec.json").unwrap();
+    assert_eq!(p.timeline.len(), ide_profiling::MAX_EVENTS);
+    assert_eq!(p.timeline_dropped, 5);
 }

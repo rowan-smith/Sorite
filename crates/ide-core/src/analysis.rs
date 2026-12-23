@@ -54,7 +54,7 @@ use crate::subsystem::{Cx, Subsystem};
 
 #[path = "analysis/embedded.rs"]
 mod embedded;
-pub use embedded::EmbeddedStatus;
+pub use embedded::{EmbeddedStatus, EmbeddedSymbol, MAX_EMBEDDED_SYMBOLS};
 
 /// How long a call may run before its result is discarded.
 pub const DEADLINE: Duration = Duration::from_secs(2);

@@ -306,6 +306,14 @@ fn tasks_use_the_selected_interpreter_and_discovered_names_only() {
         run.env.get("PYTHONDONTWRITEBYTECODE").map(String::as_str),
         Some("1")
     );
+    // A run configuration's module (P4-026), listed or not; dotted names
+    // only.
+    assert_eq!(
+        plan("module:shop.cli", &p).unwrap().args,
+        ["-m", "shop.cli"]
+    );
+    assert!(plan("module:-c", &p).is_err());
+    assert!(plan("module:shop cli", &p).is_err());
     let pytest = plan("test:pytest", &p).unwrap();
     assert_eq!(pytest.args[..3], ["-m", "pytest", "tests"]);
     assert!(pytest.args[3].starts_with("--junitxml="));
@@ -538,6 +546,36 @@ fn debug_plans_need_a_python_file_and_debugpy() {
         .debug_plan(&config(dir.path().join("src/loose.py")))
         .unwrap();
     assert!(plan.arguments.get("env").is_none());
+
+    // A module by name (P4-026): debugpy's `module`, from the project's
+    // folder, with `src` on the path when the package lives there.
+    let module = |name: &str, cwd: Option<PathBuf>| DebugConfig {
+        cwd,
+        request: DebugRequest::Module {
+            module: name.into(),
+            args: vec!["--fast".into()],
+        },
+        ..config(dir.path().join("app.py"))
+    };
+    let plan = debug
+        .debug_plan(&module("shop", Some(dir.path().to_path_buf())))
+        .unwrap();
+    assert_eq!(plan.arguments["module"], "shop");
+    assert!(plan.arguments.get("program").is_none());
+    assert_eq!(plan.arguments["args"], serde_json::json!(["--fast"]));
+    assert_eq!(plan.arguments["cwd"], serde_json::json!(dir.path()));
+    assert!(plan.arguments["env"]["PYTHONPATH"].is_string());
+    assert_eq!(plan.request, module("shop", None).request);
+    // Only dotted names reach `-m`, and only from a given folder.
+    for bad in ["-c", "shop;rm", "1shop", "shop..cli", "", "../shop"] {
+        assert!(
+            debug
+                .debug_plan(&module(bad, Some(dir.path().to_path_buf())))
+                .is_err(),
+            "{bad:?}"
+        );
+    }
+    assert!(debug.debug_plan(&module("shop", None)).is_err());
 }
 
 #[test]

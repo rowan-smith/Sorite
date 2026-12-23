@@ -362,7 +362,16 @@ fn continuous_testing_runs_the_changed_test_file_or_everything() {
     );
     assert_eq!(status(&f.ide, "adds"), TestStatus::Passed);
 
-    // Another file of the project: every test runs. (The file watcher
+    f.ide
+        .set_setting(
+            "tests.continuous_selection",
+            &ide_core::settings_catalogue::SettingScope::Application,
+            serde_json::json!("all"),
+        )
+        .unwrap();
+    // Another file of the project, with every test chosen for source
+    // changes (the affected tests are in `test_history.rs`): every test
+    // runs. (The file watcher
     // may still report the earlier save, which starts a run of the test
     // file first.)
     f.write("app/shop/lib.src", "code\n");

@@ -176,14 +176,16 @@
     },
     "profiling-coverage": {
       "status": "verified",
-      "summary": "Coverage through coverage.py; CPU profiles sampled by py-spy, hot functions opened at their lines.",
-      "detail": "py-spy needs permission to read the target process. Memory profiling: P4-025.",
+      "summary": "Coverage through coverage.py; CPU profiles sampled by py-spy, hot functions opened at their lines. Allocation profiles through memray (Linux, macOS).",
+      "detail": "py-spy needs permission to read the target process. Allocation profiles use memray installed in the project interpreter (peak heap, Linux and macOS; refused on Windows).",
       "evidence": [
         "test:crates/ide-core/tests/coverage_real.rs::python_coverage_through_coverage_py",
         "test:crates/ide-core/tests/profiling_real.rs::a_python_script_is_sampled_by_py_spy_and_its_hot_function_opens_at_its_line",
         "test:crates/ide-core/tests/profiling_real.rs::a_cancelled_py_spy_profile_leaves_nothing",
         "doc:docs/docs/roadmap/phase-3-validation.md#027--coverage-and-opt-in-continuous-testing",
-        "doc:docs/docs/roadmap/phase-3-validation.md#033--rust-cc-python-and-jsts-profiling"
+        "doc:docs/docs/roadmap/phase-3-validation.md#033--rust-cc-python-and-jsts-profiling",
+        "test:crates/ide-core/tests/profiling_real.rs::memray_finds_the_known_python_allocations_at_their_line",
+        "doc:docs/docs/roadmap/phase-4-validation.md#p4-025"
       ],
       "platforms": [
         "Linux x86_64 (CI runner)"

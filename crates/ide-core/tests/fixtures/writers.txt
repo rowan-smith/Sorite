@@ -55,6 +55,9 @@ linefiles.rs text
 # preview a package manager's change; the project changes through a reviewed
 # proposal.
 package_ops.rs disk
+# profiling.rs writes a converted capture into the run's private profile
+# folder under the IDE's cache (P4-025), never into the project.
+profiling.rs disk
 # project_templates.rs writes a new project's files, checked, into a new
 # folder the person named (035); it never writes into an existing folder
 # and is not an agent or extension operation.

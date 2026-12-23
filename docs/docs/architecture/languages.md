@@ -341,7 +341,7 @@ A project's explicit selections (`project.configuration`, `project.variant`, cho
 
 Everything else is not honoured and labelled so. Inactive code reaches the editor two ways: diagnostics tagged `Unnecessary` (`DocumentDiagnostic.unnecessary`) and clangd's `textDocument/inactiveRegions` notification (the client capability is offered at `initialize`; `ManagerEvent::InactiveRegions`, kept as `OpenDocument.inactive`, version-checked and moved through edits). Both draw as `DecorationKind::Inactive` on decoration layer 5.
 
-**Four states of a selection.** *Selected* is what the person chose; *requested* is what the provider put in the launch; *applied* is what the provider says the server follows (`apply_selection`); *verified* would be the server's own answer about the context it used. Sorite acts on *applied* today. No provider reports *verified*. The Roslyn language server could, for the target framework ([ADR 0108](../adr/0108-dotnet-intelligence-architecture.md#stage-1-results)).
+No provider reports *verified* yet. The Roslyn language server could, for the target framework ([ADR 0108](../adr/0108-dotnet-intelligence-architecture.md#stage-1-context)).
 
 **Pull diagnostics.** rust-analyzer reports its own diagnostics (type errors, inactive code) only on `textDocument/diagnostic`, and the Roslyn language server reports all of its diagnostics that way. For servers in `PULL_DIAGNOSTICS_SERVERS` (these two) the client offers pull diagnostics, pulls after each open and change and on `workspace/diagnostic/refresh`, keeps at most one pull in flight per document (a change meanwhile asks again on the answer; a pull unanswered after 30 s is given up) and merges the pulled report with the server's pushed diagnostics (`cargo check`) into one event, so neither replaces the other. Other servers keep pushing; offering pull to them is a separate change.
 
@@ -377,7 +377,7 @@ All crates are statically linked; there is no dynamic loading of language module
 
 ## Experimental language servers
 
-A semantic provider may declare itself an alternative to another one (`LanguageProvider::experimental`, provider contract 3.22): its id, the provider it replaces, and the title and description shown under **Experiments**. It is off until the person turns it on (`experiments.language_servers` in the user settings; a workspace cannot set it).
+A semantic provider may declare itself an alternative to another one (`LanguageProvider::experimental`, provider contract 3.25): its id, the provider it replaces, and the title and description shown under **Experiments**. It is off until the person turns it on (`experiments.language_servers` in the user settings; a workspace cannot set it).
 
 - The registry gives a language one semantic provider at a time, so a project never has both servers.
 - When the choice changes, running servers of the old kind stop first. The new server starts only after the old process has ended, also when the old one ignores shutdown.

@@ -13,7 +13,7 @@ use eframe::egui::{self, Role, Sense, WidgetInfo};
 use ide_core::Ide;
 use ide_core::run_configs::RunSelection;
 use ide_core::run_sessions::{RunMode, RunPreview};
-use ide_core::runconfig::{Console, Readiness, RunKind, Scope, Severity};
+use ide_core::runconfig::{Console, ProfileMeasure, Readiness, RunKind, Scope, Severity};
 use ide_workbench::model::icons::Icon;
 use ide_workbench::model::run_configs::{
     self as model, ComponentRow, Confirm, Editor, EnvRow, Field, ReadyChoice, Row, StatusItem,
@@ -441,6 +441,7 @@ fn form(
             Field::Project => hinted(ui, label, &mut d.project, field.hint(&kind)),
             Field::Target => hinted(ui, label, &mut d.target, field.hint(&kind)),
             Field::Program => hinted(ui, label, &mut d.program, field.hint(&kind)),
+            Field::Module => hinted(ui, label, &mut d.module, field.hint(&kind)),
             Field::Folder => hinted(ui, label, &mut d.cwd, field.hint(&kind)),
             Field::Toolchain => hinted(ui, label, &mut d.toolchain, field.hint(&kind)),
             Field::BuildConfiguration => {
@@ -474,6 +475,14 @@ fn form(
                 };
                 if components::setting_select(ui, label, &mut i, &options).changed() {
                     d.console = [Console::Integrated, Console::Terminal, Console::None][i];
+                }
+            }
+            Field::Measure => {
+                let mut i = usize::from(d.profile_kind == ProfileMeasure::Allocations);
+                if components::setting_select(ui, label, &mut i, &["CPU time", "Allocations"])
+                    .changed()
+                {
+                    d.profile_kind = [ProfileMeasure::Cpu, ProfileMeasure::Allocations][i];
                 }
             }
             Field::Environment => environment(ui, &mut d.env, secrets),

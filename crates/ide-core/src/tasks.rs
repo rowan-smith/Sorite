@@ -1308,6 +1308,59 @@ impl Ide {
         provider.debug_plan(&config).map_err(|e| e.to_string())
     }
 
+    /// A debugger plan to run `module` of `project` by name (Python's
+    /// `python -m`, contract 3.24), from the project's folder unless the
+    /// options name another. A provider older than 3.24, or whose
+    /// language has no module launch, refuses.
+    pub(crate) fn debug_launch_plan_for_module(
+        &self,
+        project: &str,
+        module: &str,
+        mut options: crate::debug::LaunchOptions,
+    ) -> Result<LaunchPlan, String> {
+        if !DebugRequest::valid_module(module) {
+            return Err(format!("`{module}` is not a module name"));
+        }
+        if self.project_model().projects.is_empty() && self.current_or_stale_projects().is_none() {
+            return Err("projects have not been discovered yet".into());
+        }
+        let project = self
+            .project(project)
+            .ok_or_else(|| format!("unknown project `{project}`"))?;
+        let owner = self
+            .owner_root(&project.root)
+            .map(|r| r.root().to_path_buf())
+            .ok_or("the project is outside the open folders")?;
+        self.authorize_in(Permission::WorkspaceExecution, &owner)?;
+        let provider = self
+            .languages
+            .get(&project.language)
+            .and_then(|l| l.providers.get(ProviderRole::Debug))
+            .and_then(|id| self.providers.get(id))
+            .ok_or_else(|| format!("no debug provider for {}", project.language))?;
+        if provider.contract() < ide_contracts::ContractVersion::new(3, 24) {
+            return Err(format!(
+                "the debugger of {} cannot start a module (it was written for provider contract {})",
+                provider.id(),
+                provider.contract()
+            ));
+        }
+        options.cwd.get_or_insert_with(|| project.root.clone());
+        let config = DebugConfig {
+            toolchain: project.toolchain.clone(),
+            tools: self.resolved_tools(&project.language, Some(project)),
+            name: module.to_owned(),
+            project: Some(project.id.clone()),
+            request: DebugRequest::Module {
+                module: module.to_owned(),
+                args: options.args,
+            },
+            env: options.env,
+            cwd: options.cwd,
+        };
+        provider.debug_plan(&config).map_err(|e| e.to_string())
+    }
+
     /// Tasks that may run at once.
     pub(crate) fn max_running_tasks(&self) -> usize {
         self.tasks.limits.max_running

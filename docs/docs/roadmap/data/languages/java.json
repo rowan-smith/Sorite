@@ -10,13 +10,15 @@
       "status": "verified",
       "summary": "Tree-sitter Java highlighting from the bundled grammar (tree-sitter-java 0.23.5, in the shared syntax service).",
       "evidence": [
-        "test:crates/ide-languages/src/syntax.rs::highlights_java"
+        "test:crates/ide-languages/src/syntax.rs::highlights_java",
+        "test:crates/ide-core/tests/analysis.rs::annotated_literals_in_javascript_java_csharp_and_cpp_are_checked"
       ],
       "platforms": [
         "Linux x86_64 (CI runner)",
         "macOS arm64 (CI runner)",
         "Windows x64 (CI runner)"
-      ]
+      ],
+      "detail": "Annotated string literals and text blocks host embedded SQL and regular expressions (ADR 0096); outlines show their symbols."
     },
     "language-versions": {
       "status": "partial",
@@ -174,15 +176,17 @@
     },
     "profiling-coverage": {
       "status": "verified",
-      "summary": "Coverage through JaCoCo in Maven and Gradle; CPU profiles recorded by Java Flight Recorder, hot methods opened at their lines.",
-      "detail": "JaCoCo counts instructions, so line and branch figures are marked not exact. Allocation, GC, threads and contention: P4-025.",
+      "summary": "Coverage through JaCoCo; Flight Recorder CPU and allocation profiles, GC pauses and lock waits, opened at their lines.",
+      "detail": "JaCoCo counts instructions, so line and branch figures are marked not exact. Allocation profiles read jdk.ObjectAllocationSample (sampled, weighted in bytes, the allocated class as the innermost frame); GC pauses and lock waits form the timeline; threads come from the samples. hprof heap dumps are not read.",
       "evidence": [
         "test:crates/ide-core/tests/coverage_real.rs::java_coverage_through_jacoco",
         "test:crates/ide-core/tests/coverage_real.rs::java_coverage_through_jacoco_in_gradle",
         "test:crates/ide-core/tests/profiling_real.rs::a_java_program_is_recorded_converted_and_its_hot_method_opens_at_its_line",
         "test:crates/ide-core/tests/profiling_real.rs::an_unbuilt_java_class_is_refused_and_a_cancelled_recording_leaves_nothing",
         "doc:docs/docs/roadmap/phase-3-validation.md#027--coverage-and-opt-in-continuous-testing",
-        "doc:docs/docs/roadmap/phase-3-validation.md#032--net-and-jvm-profiling"
+        "doc:docs/docs/roadmap/phase-3-validation.md#032--net-and-jvm-profiling",
+        "test:crates/ide-core/tests/profiling_real.rs::flight_recorder_allocations_name_the_allocating_method_and_keep_gc_pauses",
+        "doc:docs/docs/roadmap/phase-4-validation.md#p4-025"
       ],
       "platforms": [
         "Linux x86_64 (CI runner)"

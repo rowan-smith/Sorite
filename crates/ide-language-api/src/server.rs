@@ -48,7 +48,7 @@ pub struct ServerConfig {
     /// the host from the provider; never a generic "run any command".
     pub client_commands: Vec<String>,
     /// What the server is told once initialised, and what it says when its
-    /// project is loaded (contract 3.22). `None` for servers that find
+    /// project is loaded (contract 3.25). `None` for servers that find
     /// their project themselves.
     pub startup: Option<ServerStartup>,
 }

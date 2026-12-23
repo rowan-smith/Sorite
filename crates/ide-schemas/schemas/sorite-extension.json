@@ -121,6 +121,21 @@
                   "tone": {"enum": ["green", "blue", "yellow", "orange", "purple", "red", "teal", "muted"]}
                 }
               },
+              "comments": {
+                "type": "object",
+                "description": "Comment tokens for comment toggling (P4-023): a line token, a block pair, or both.",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": {
+                  "line": {"type": "string", "minLength": 1, "maxLength": 16, "pattern": "^\\S+$"},
+                  "block": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "items": {"type": "string", "minLength": 1, "maxLength": 16, "pattern": "^\\S+$"}
+                  }
+                }
+              },
               "classify": {
                 "type": "array",
                 "description": "Classification rules (format 4): exact names, suffixes or folder names and the file role they give.",

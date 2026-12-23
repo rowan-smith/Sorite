@@ -14,6 +14,11 @@
 //! Flight Recorder's `jfr print --json`) and source locations for frames
 //! that carry none ([`crate::provider::LanguageProvider::locate_profile_frames`],
 //! such as .NET frames resolved through portable PDBs).
+//!
+//! Contract 3.23 (P4-025) added what a profile measures
+//! ([`ProfileRequest::kind`]: CPU or allocations), Massif captures
+//! ([`CaptureFormat::Massif`], [`massif_plan`]) and conversions that write
+//! a file instead of standard output ([`ProfileConversion::output`]).
 
 use std::path::PathBuf;
 
@@ -28,6 +33,28 @@ pub struct ProfileRequest {
     pub cwd: PathBuf,
     /// The host's empty, private folder for this capture, absolute.
     pub folder: PathBuf,
+    /// What to measure (contract 3.23). A provider whose ecosystem cannot
+    /// record it refuses with the reason.
+    pub kind: ProfileKind,
+}
+
+/// What a profile measures (contract 3.23, P4-025).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ProfileKind {
+    /// Where CPU time goes (samples or time).
+    #[default]
+    Cpu,
+    /// Where memory is allocated (bytes by allocation stack).
+    Allocations,
+}
+
+impl ProfileKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            ProfileKind::Cpu => "CPU",
+            ProfileKind::Allocations => "Allocations",
+        }
+    }
 }
 
 /// A capture format the host reads.
@@ -45,6 +72,10 @@ pub enum CaptureFormat {
     /// Linux `perf` samples as `perf script -F comm,tid,ip,sym,srcline`
     /// prints them (contract 3.10).
     PerfScript,
+    /// V8 sampling heap profile (Node `--heap-prof`, contract 3.23).
+    V8HeapProfile,
+    /// Valgrind Massif heap snapshots (contract 3.23).
+    Massif,
 }
 
 /// Most environment variables a plan sets.
@@ -88,6 +119,10 @@ pub struct ProfileConversion {
     pub args: Vec<String>,
     /// What must be installed, shown when the conversion cannot start.
     pub requires: String,
+    /// Where the conversion writes its result, when it writes a file
+    /// rather than standard output (contract 3.23): inside
+    /// [`ProfileRequest::folder`]. `None` reads standard output.
+    pub output: Option<PathBuf>,
 }
 
 /// The placeholder in [`ProfileConversion::args`] for the capture's path.
@@ -188,6 +223,57 @@ pub fn perf_plan(
                 "--full-source-path".into(),
             ],
             requires: "Linux perf on the PATH".into(),
+            output: None,
         }),
+    })
+}
+
+/// The capture Valgrind Massif writes inside the host's folder.
+pub const MASSIF_CAPTURE: &str = "massif.out";
+
+/// How to record the heap of a native program (Rust, C, C++) with
+/// Valgrind Massif (contract 3.23, P4-025): the program runs under
+/// Massif, which writes heap snapshots with allocation stacks when it
+/// exits; the host reads the peak. Shared by the native language
+/// providers; it only describes the command and runs nothing.
+///
+/// Massif runs the program many times slower. Refused on platforms other
+/// than Linux, where Valgrind is not maintained.
+pub fn massif_plan(
+    program: &std::path::Path,
+    args: &[String],
+    folder: &std::path::Path,
+) -> Result<ProfilePlan, String> {
+    if !cfg!(target_os = "linux") {
+        return Err(
+            "native allocation profiles use Valgrind Massif, which Sorite supports on Linux only"
+                .into(),
+        );
+    }
+    let capture = folder.join(MASSIF_CAPTURE);
+    let mut plan_args = vec![
+        "--tool=massif".to_owned(),
+        format!("--massif-out-file={}", capture.display()),
+        // Sites under 0.1% of the heap are folded into one line.
+        "--threshold=0.1".into(),
+        // Every snapshot keeps its tree, so the largest one read is the
+        // largest Massif took (by default only every tenth has one).
+        "--detailed-freq=1".into(),
+        "--".into(),
+        program.display().to_string(),
+    ];
+    plan_args.extend(args.iter().cloned());
+    Ok(ProfilePlan {
+        profiler: "Valgrind Massif".into(),
+        program: "valgrind".into(),
+        args: plan_args,
+        env: Vec::new(),
+        capture,
+        format: CaptureFormat::Massif,
+        // Massif writes its file when the program ends, also when it is
+        // stopped with a signal it can catch.
+        capture_on_stop: false,
+        requires: "Valgrind on the PATH (the valgrind package)".into(),
+        convert: None,
     })
 }

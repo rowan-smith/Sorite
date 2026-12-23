@@ -19,6 +19,10 @@ use ide_workbench::model::shell::TabKey;
 
 use super::SoriteApp;
 
+/// Restored folds wait at most this long for the syntax tree's folds;
+/// then they are put back on what indentation and the server know.
+const RESTORE_FOLDS_WITHIN: Duration = Duration::from_secs(2);
+
 /// How often the arrangement is compared with the last one saved.
 const SAVE_EVERY: Duration = Duration::from_secs(1);
 
@@ -41,6 +45,21 @@ impl EditorPositions for Positions<'_> {
             .get(&doc)
             .and_then(|v| v.view(0))
             .map_or(0, |v| v.top_line() as u32)
+    }
+
+    fn folds(&self, doc: DocumentId) -> Vec<(u32, u32)> {
+        self.0
+            .views
+            .get(&doc)
+            .and_then(|v| v.view(0))
+            .map(|v| {
+                v.folds()
+                    .iter()
+                    .filter(|r| r.start > 0 && r.end > r.start)
+                    .map(|r| (r.start as u32 - 1, r.end as u32 - 1))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 }
 
@@ -152,7 +171,12 @@ impl SoriteApp {
                             ));
                             self.ide.set_selection(doc, Selection::caret(at));
                         }
-                        self.views.entry(doc).or_default().scroll_to_caret = true;
+                        let view = self.views.entry(doc).or_default();
+                        view.scroll_to_caret = true;
+                        if !file.folds.is_empty() {
+                            view.restore_folds =
+                                Some((Instant::now() + RESTORE_FOLDS_WITHIN, file.folds));
+                        }
                     }
                 }
                 Err(err) => {

@@ -644,6 +644,32 @@
   },
   {
     "category": "Edit",
+    "id": "edit.expandSelection",
+    "shortcut": {
+      "macos": "⌘⌥⇧→",
+      "windowsLinux": "Ctrl+Alt+Shift+Right"
+    },
+    "source": "built-in",
+    "title": "Expand Selection",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
+    "id": "edit.shrinkSelection",
+    "shortcut": {
+      "macos": "⌘⌥⇧←",
+      "windowsLinux": "Ctrl+Alt+Shift+Left"
+    },
+    "source": "built-in",
+    "title": "Shrink Selection",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
     "id": "edit.undo",
     "shortcut": {
       "macos": "⌘Z",
@@ -731,6 +757,32 @@
   },
   {
     "category": "Edit",
+    "id": "editor.toggleLineComment",
+    "shortcut": {
+      "macos": "⌘/",
+      "windowsLinux": "Ctrl+/"
+    },
+    "source": "frontend native",
+    "title": "Toggle Line Comment",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
+    "id": "editor.toggleBlockComment",
+    "shortcut": {
+      "macos": "⌥⇧A",
+      "windowsLinux": "Alt+Shift+A"
+    },
+    "source": "frontend native",
+    "title": "Toggle Block Comment",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
     "id": "editor.duplicateLine",
     "shortcut": {
       "macos": "⌥⇧↓",
@@ -758,6 +810,36 @@
     "shortcut": {},
     "source": "frontend native",
     "title": "Fold All",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "editor.foldComments",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Fold All Comments",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "editor.foldImports",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Fold Imports",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "editor.foldRegions",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Fold All Regions",
     "when": [
       "editor"
     ]
@@ -874,6 +956,16 @@
     },
     "source": "built-in",
     "title": "Close Editor",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "File",
+    "id": "file.compareWithClipboard",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Compare with Clipboard",
     "when": [
       "editor"
     ]
@@ -2457,6 +2549,14 @@
   },
   {
     "category": "View",
+    "id": "view.customizeToolbar",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Customize Toolbar…",
+    "when": []
+  },
+  {
+    "category": "View",
     "id": "view.distractionFree",
     "shortcut": {},
     "source": "frontend native",
@@ -2847,6 +2947,37 @@
     "shortcut": {},
     "source": "built-in",
     "title": "Trust This Workspace",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "test.findAffected",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Find Affected Tests",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "test.runAffected",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Run Affected Tests",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "test.clearHistory",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Clear Test History",
     "when": [
       "workspace"
     ]

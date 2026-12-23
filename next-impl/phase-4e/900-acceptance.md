@@ -29,3 +29,7 @@ Every other Phase 4E package complete or deferred by the owner.
 - Ledger acceptance report; /docs/docs/roadmap/phase-4e.md and remaining-roadmap.md status; limitations.
 
 **Stop for owner review.** Phase 5 does not start without the owner's approval.
+
+## Amendment 2026-12-23: contextual extension profiles and recommendations
+
+Verify every delivered extension is represented accurately or explicitly user-selected/optional, every supported language has a generated recommendation matrix, and framework/dependency matches (including Minecraft and EF Core) are explainable, deduplicated and compatibility/availability-aware. Trace suppression, explicit application, trust, no automatic external effects, polyglot project relevance and disable semantics. Repeat Phase 4H recommendation workloads with expanded catalogue; record advisory results, native screenshots and documentation. Preserve existing gates and checkpoints.

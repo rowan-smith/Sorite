@@ -1053,8 +1053,14 @@ impl crate::Ide {
         // describes the file on disk, not the editor's text.
         let arrived = std::mem::take(&mut coverage.arrived);
         let mut changed = false;
+        let mut history = Vec::new();
         for id in arrived {
             if let Some(e) = coverage.entry_mut(id) {
+                // Coverage runs of a project are kept in its test history
+                // (P4-024); imported reports are not.
+                if let CoverageSource::Run { project, .. } = &e.run.source {
+                    history.push((project.clone(), e.run.clone()));
+                }
                 for path in &dirty {
                     if let Some(kept) = e.files.get_mut(path)
                         && !kept.stale
@@ -1068,6 +1074,26 @@ impl crate::Ide {
         }
         if changed {
             cx.mark(Invalidation::Coverage);
+        }
+        let crate::session::Parts {
+            mut cx,
+            test_explorer,
+            ..
+        } = self.parts(std::time::Instant::now());
+        for (project, run) in history {
+            let t = &run.totals;
+            test_explorer.record_coverage(
+                &mut cx,
+                &project,
+                crate::test_explorer::CoverageRecord {
+                    at: 0,
+                    lines: (t.lines.covered, t.lines.total),
+                    branches: (t.branches.covered, t.branches.total),
+                    functions: (t.functions.covered, t.functions.total),
+                    files: run.files as u64,
+                    stale_files: run.stale_files as u64,
+                },
+            );
         }
     }
 

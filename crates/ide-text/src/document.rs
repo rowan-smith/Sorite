@@ -12,6 +12,19 @@ use crate::{Selection, SelectionSet};
 /// streaming is a roadmap item.
 pub const MAX_DOCUMENT_BYTES: usize = 64 * 1024 * 1024;
 
+/// A document over this size is a *large document*: it opens and edits
+/// normally, but features that would read or send the whole text are off
+/// (see [`is_large_document`]).
+pub const LARGE_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
+
+/// A document with more lines than this is a large document too.
+pub const LARGE_DOCUMENT_LINES: usize = 200_000;
+
+/// Whether a document of `bytes` and `lines` is a large document.
+pub fn is_large_document(bytes: usize, lines: usize) -> bool {
+    bytes > LARGE_DOCUMENT_BYTES || lines > LARGE_DOCUMENT_LINES
+}
+
 /// Bytes inspected for NUL when classifying a file as binary.
 const BINARY_SNIFF_BYTES: usize = 8 * 1024;
 

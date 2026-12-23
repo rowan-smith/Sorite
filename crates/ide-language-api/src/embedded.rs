@@ -260,11 +260,17 @@ impl SourceMap {
     }
 
     /// A virtual range in the host for display (highlighting, diagnostics):
-    /// ends inside escapes snap outwards; `None` if an end is inside a
+    /// ends inside escapes snap outwards; ends next to a hidden run (a
+    /// text block's indentation, the join between concatenated literals)
+    /// stay on the range's side of it; `None` if an end is inside a
     /// placeholder or outside the region.
     pub fn range_to_host_display(&self, virt: Range<usize>) -> Option<Range<usize>> {
-        let start = self.to_host(virt.start, Affinity::Start).any()?;
-        let end = self.to_host(virt.end, Affinity::End).any()?;
+        let inward = |at, inner, outer| match self.to_host(at, inner) {
+            Mapped::Exact(h) if !virt.is_empty() => Some(h),
+            _ => self.to_host(at, outer).any(),
+        };
+        let start = inward(virt.start, Affinity::End, Affinity::Start)?;
+        let end = inward(virt.end, Affinity::Start, Affinity::End)?;
         (start <= end).then_some(start..end)
     }
 
@@ -473,6 +479,265 @@ pub trait LiteralCodec: Send + Sync + std::fmt::Debug {
     /// literal at `host[literal]`. `Err` when the literal's kind cannot
     /// hold it (a raw string that would be closed early).
     fn encode(&self, host: &str, literal: Range<usize>, text: &str) -> Result<String, String>;
+}
+
+/// Shared decoding for quoted string literals with C-family escapes
+/// (JavaScript, Java, C#, C++): one body between delimiters, decoded with
+/// a source map, and text encoded for it. Each host language's codec
+/// supplies its own escape table and rules.
+pub mod quoted {
+    use super::{PlaceholderSpelling, SegmentKind, SourceMapBuilder};
+
+    /// One escape at the start of a slice (which starts with `\`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Escaped {
+        /// It decodes to this character.
+        Char(char),
+        /// A line continuation: no text.
+        Hidden,
+    }
+
+    /// An escape table: the escape at the start of `s` and the bytes it
+    /// takes, or why it is not one.
+    pub type EscapeFn = fn(&str) -> Result<(Escaped, usize), String>;
+
+    /// Interpolation holes in the body.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Holes {
+        None,
+        /// JavaScript template strings: `${ … }`.
+        DollarBrace,
+        /// C# interpolated strings: `{ … }`, with `{{` and `}}` for braces.
+        Brace,
+    }
+
+    /// How one body is written.
+    #[derive(Debug, Clone, Copy)]
+    pub struct Rules {
+        /// Backslash escapes, or `None` where a backslash is text
+        /// (verbatim and raw strings).
+        pub escape: Option<EscapeFn>,
+        /// The closing quote character, which the body may not hold
+        /// unescaped; `None` where the caller checks the closing sequence.
+        pub quote: Option<char>,
+        /// A doubled quote stands for one (C# verbatim strings).
+        pub doubled_quote: bool,
+        /// Newlines may be written as they are.
+        pub newlines: bool,
+        pub holes: Holes,
+    }
+
+    /// The length of a hole starting at `s` (`${…}` or `{…}`), its braces
+    /// matched and quoted strings inside it skipped; bounded by `s`.
+    fn hole_len(s: &str, open: usize) -> Result<usize, String> {
+        let b = s.as_bytes();
+        let (mut depth, mut i) = (0usize, open);
+        while i < b.len() {
+            match b[i] {
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Ok(i + 1);
+                    }
+                }
+                q @ (b'"' | b'\'' | b'`') => {
+                    i += 1;
+                    while i < b.len() && b[i] != q {
+                        i += if b[i] == b'\\' { 2 } else { 1 };
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        Err("an unterminated interpolation".into())
+    }
+
+    /// Decode `body` onto `map` and `text`.
+    pub fn decode_body(
+        body: &str,
+        rules: &Rules,
+        map: &mut SourceMapBuilder,
+        text: &mut String,
+        holes: &mut Vec<String>,
+        placeholder: PlaceholderSpelling<'_>,
+    ) -> Result<(), String> {
+        let bytes = body.as_bytes();
+        // Quotes are ASCII in every host language that uses this.
+        let quote = rules.quote.filter(char::is_ascii).map(|c| c as u8);
+        let (mut i, mut run) = (0, 0);
+        let flush = |map: &mut SourceMapBuilder, text: &mut String, i: usize, run: &mut usize| {
+            map.push(SegmentKind::Verbatim, *run, *run);
+            text.push_str(&body[i - *run..i]);
+            *run = 0;
+        };
+        while i < bytes.len() {
+            let b = bytes[i];
+            if Some(b) == quote {
+                if rules.doubled_quote && bytes.get(i + 1) == Some(&b) {
+                    flush(map, text, i, &mut run);
+                    map.push(SegmentKind::Escape, 2, 1);
+                    text.push(char::from(b));
+                    i += 2;
+                    continue;
+                }
+                return Err("the string closes early".into());
+            }
+            if !rules.newlines && (b == b'\n' || b == b'\r') {
+                return Err("a newline in a one-line string".into());
+            }
+            if b == b'\\'
+                && let Some(escape) = rules.escape
+            {
+                flush(map, text, i, &mut run);
+                let (decoded, len) = escape(&body[i..])?;
+                if i + len > bytes.len() {
+                    return Err("an escape runs past the string".into());
+                }
+                match decoded {
+                    Escaped::Hidden => map.push(SegmentKind::Hidden, len, 0),
+                    Escaped::Char(c) => {
+                        map.push(SegmentKind::Escape, len, c.len_utf8());
+                        text.push(c);
+                    }
+                }
+                i += len;
+                continue;
+            }
+            let opens = match rules.holes {
+                Holes::DollarBrace => b == b'$' && bytes.get(i + 1) == Some(&b'{'),
+                Holes::Brace if b == b'{' || b == b'}' => {
+                    if bytes.get(i + 1) == Some(&b) {
+                        flush(map, text, i, &mut run);
+                        map.push(SegmentKind::Escape, 2, 1);
+                        text.push(char::from(b));
+                        i += 2;
+                        continue;
+                    }
+                    if b == b'}' {
+                        return Err("a single } in an interpolated string".into());
+                    }
+                    true
+                }
+                _ => false,
+            };
+            if opens {
+                flush(map, text, i, &mut run);
+                let open = usize::from(rules.holes == Holes::DollarBrace);
+                let len = hole_len(&body[i..], open)?;
+                let spelling = placeholder(holes.len());
+                holes.push(body[i..i + len].to_owned());
+                map.push(SegmentKind::Placeholder, len, spelling.len());
+                text.push_str(&spelling);
+                i += len;
+                continue;
+            }
+            run += 1;
+            i += 1;
+        }
+        flush(map, text, i, &mut run);
+        Ok(())
+    }
+
+    /// How `text` is written in a body with these rules: escapes where the
+    /// rules have them, `Err` where the body cannot hold it.
+    pub fn encode_body(text: &str, rules: &Rules) -> Result<String, String> {
+        let mut out = String::with_capacity(text.len());
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '{' | '}' if rules.holes == Holes::Brace => {
+                    out.push(c);
+                    out.push(c);
+                }
+                '$' if rules.holes == Holes::DollarBrace && chars.peek() == Some(&'{') => {
+                    if rules.escape.is_none() {
+                        return Err("the string cannot hold `${`".into());
+                    }
+                    out.push_str("\\$");
+                }
+                c if Some(c) == rules.quote => {
+                    if rules.doubled_quote {
+                        out.push(c);
+                        out.push(c);
+                    } else if rules.escape.is_some() {
+                        out.push('\\');
+                        out.push(c);
+                    } else {
+                        return Err("the string cannot hold its own quote".into());
+                    }
+                }
+                '\\' if rules.escape.is_some() => out.push_str("\\\\"),
+                '\n' | '\r' if !rules.newlines => {
+                    if rules.escape.is_none() {
+                        return Err("a one-line string cannot hold a newline".into());
+                    }
+                    out.push_str(if c == '\n' { "\\n" } else { "\\r" });
+                }
+                c if c.is_control() && c != '\n' && c != '\t' && c != '\r' => {
+                    if rules.escape.is_none() {
+                        return Err("the string cannot hold a control character".into());
+                    }
+                    if (c as u32) > 0xFFFF {
+                        return Err("the string cannot hold this character".into());
+                    }
+                    out.push_str(&format!("\\u{:04x}", c as u32));
+                }
+                c => out.push(c),
+            }
+        }
+        Ok(out)
+    }
+
+    /// `\x` hex escape with exactly `digits` digits (or up to `digits`
+    /// when `up_to`), as a character.
+    pub fn hex(
+        s: &str,
+        start: usize,
+        digits: usize,
+        up_to: bool,
+    ) -> Result<(Escaped, usize), String> {
+        let rest = s.get(start..).ok_or("a short escape")?;
+        let n = rest
+            .bytes()
+            .take(digits)
+            .take_while(u8::is_ascii_hexdigit)
+            .count();
+        if n == 0 || (!up_to && n != digits) {
+            return Err("a bad hex escape".into());
+        }
+        let v = u32::from_str_radix(&rest[..n], 16).map_err(|_| "a bad hex escape")?;
+        let c = char::from_u32(v).ok_or("an escape that is not a character")?;
+        Ok((Escaped::Char(c), start + n))
+    }
+
+    /// Octal escape of 1 to `max` digits (`\0`, `\12`, `\101`), at most
+    /// `limit`.
+    pub fn octal(s: &str, max: usize, limit: u32) -> Result<(Escaped, usize), String> {
+        let n = s[1..]
+            .bytes()
+            .take(max)
+            .take_while(|b| (b'0'..=b'7').contains(b))
+            .count();
+        let v = u32::from_str_radix(&s[1..1 + n], 8).map_err(|_| "a bad octal escape")?;
+        if v > limit {
+            return Err("an octal escape out of range".into());
+        }
+        let c = char::from_u32(v).ok_or("an escape that is not a character")?;
+        Ok((Escaped::Char(c), 1 + n))
+    }
+
+    /// A line continuation (`\` then a line end) at the start of `s`:
+    /// the bytes it takes.
+    pub fn continuation(s: &str) -> Option<usize> {
+        match s.as_bytes().get(1) {
+            Some(b'\n') => Some(2),
+            Some(b'\r') if s.as_bytes().get(2) == Some(&b'\n') => Some(3),
+            Some(b'\r') => Some(2),
+            _ => None,
+        }
+    }
 }
 
 /// The placeholder spelling used for host interpolation holes: an

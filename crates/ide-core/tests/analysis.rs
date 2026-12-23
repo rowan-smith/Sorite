@@ -1003,3 +1003,89 @@ fn a_python_concatenation_is_checked_as_one_statement() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].range.start, source.find("'open").unwrap());
 }
+
+/// P4-023: the JavaScript, TypeScript, Java, C# and C++ codecs. An
+/// annotated literal in each is decoded (a template hole, a Java text
+/// block, a C# raw string, a C++ raw string) and checked by the SQL
+/// analyser; its unclosed quote is reported at the host character.
+#[test]
+fn annotated_literals_in_javascript_java_csharp_and_cpp_are_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("w");
+    fs::create_dir_all(&root).unwrap();
+    let root = ide_core::workspace::canonicalize(&root).unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    ide.open_workspace(&root).unwrap();
+    let cases = [
+        (
+            "q.ts",
+            "sorite.javascript/literals",
+            "// language=sql\nconst q = `SELECT * FROM ${table} WHERE a = 'x`;\n",
+            "SELECT * FROM __hole0__ WHERE a = 'x",
+        ),
+        (
+            "q.js",
+            "sorite.javascript/literals",
+            "// language=sql\nconst q = \"SELECT \\\"a\\\" FROM t WHERE b = 'x\";\n",
+            "SELECT \"a\" FROM t WHERE b = 'x",
+        ),
+        (
+            "Q.java",
+            "sorite.java/literals",
+            "class Q {\n    // language=sql\n    String q = \"\"\"\n        SELECT a\n        FROM t WHERE b = 'x\n        \"\"\";\n}\n",
+            "SELECT a\nFROM t WHERE b = 'x\n",
+        ),
+        (
+            "Q.cs",
+            "sorite.csharp/literals",
+            "class Q {\n    // language=sql\n    string q = \"\"\"\n        SELECT a\n        FROM t WHERE b = 'x\n        \"\"\";\n}\n",
+            "SELECT a\nFROM t WHERE b = 'x",
+        ),
+        (
+            "q.cpp",
+            "sorite.cpp/literals",
+            "// language=sql\nconst char* q = R\"(SELECT a FROM t WHERE b = 'x)\";\n",
+            "SELECT a FROM t WHERE b = 'x",
+        ),
+    ];
+    for (name, literals, source, decoded) in cases {
+        let path = root.join(name);
+        fs::write(&path, source).unwrap();
+        let id = ide.open_file(&path).unwrap();
+        for _ in 0..4 {
+            assert!(ide.wait_for_syntax(Duration::from_secs(10)));
+            ide.poll(Instant::now());
+            settle(&mut ide);
+        }
+        let status = ide.embedded_status(id).expect("a host");
+        assert_eq!(status.literals, literals, "{name}");
+        let regions = status.regions.expect("regions");
+        assert_eq!(regions.regions.len(), 1, "{name}");
+        assert_eq!(regions.regions[0].text, decoded, "{name}");
+        let embedded: Vec<_> = ide
+            .document(id)
+            .unwrap()
+            .diagnostics
+            .iter()
+            .filter(|d| d.source.as_deref() == Some("sql (embedded)"))
+            .cloned()
+            .collect();
+        assert_eq!(embedded.len(), 1, "{name}: {embedded:?}");
+        let quote = ide
+            .document(id)
+            .unwrap()
+            .text
+            .byte_to_char(source.rfind("'x").unwrap());
+        assert_eq!(embedded[0].range.start, quote, "{name}: mapped to the host");
+        // The region's outline symbol, in host chars over the statement.
+        let outline = ide.embedded_outline(id);
+        assert_eq!(outline.len(), 1, "{name}: {outline:?}");
+        assert_eq!(outline[0].language, "sql");
+        let select = ide
+            .document(id)
+            .unwrap()
+            .text
+            .byte_to_char(source.find("SELECT").unwrap());
+        assert_eq!(outline[0].entry.selection.start, select, "{name}");
+    }
+}

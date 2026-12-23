@@ -22,6 +22,7 @@ impl SoriteApp {
                     path: d.path.clone(),
                     cursor: Some((at.line as u32, at.column as u32)),
                     top_line: 0,
+                    folds: Vec::new(),
                 }
             }
             TabKey::Restored(n) => {
@@ -30,6 +31,7 @@ impl SoriteApp {
                     path: f.path.clone(),
                     cursor: f.cursor,
                     top_line: f.top_line,
+                    folds: Vec::new(),
                 }
             }
             TabKey::Contributed(tab) => TabSession::Contributed {

@@ -36,7 +36,7 @@ use crate::tickets::{Current, RequestTicket};
 
 #[path = "navigation.rs"]
 mod navigation;
-pub use navigation::{MAX_FANOUT_PROJECTS, MAX_FANOUT_SERVERS, SemanticContext};
+pub use navigation::{ContextState, MAX_FANOUT_PROJECTS, MAX_FANOUT_SERVERS, SemanticContext};
 #[path = "cross_language.rs"]
 mod cross_language;
 #[path = "hierarchy.rs"]
@@ -63,7 +63,7 @@ pub const MAX_DIAGNOSTIC_FILES: usize = 1_000;
 pub const MAX_DIAGNOSTICS_PER_FILE: usize = 1_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Purpose {
+pub(crate) enum Purpose {
     Plain,
     /// Resolve the selected completion item to show its details.
     ResolveView(usize),
@@ -264,6 +264,22 @@ struct CompletionSession {
     /// Indexes into `items`, best first.
     filtered: Vec<usize>,
     selected: usize,
+}
+
+/// Templates offered as completion items at once.
+const MAX_TEMPLATE_COMPLETIONS: usize = 64;
+
+/// The template a fast-path completion item stands for.
+fn template_index(item: &CompletionItem) -> Option<usize> {
+    item.data
+        .as_ref()?
+        .get("soriteTemplate")?
+        .as_u64()
+        .map(|i| i as usize)
+}
+
+fn is_template_item(item: &CompletionItem) -> bool {
+    template_index(item).is_some()
 }
 
 /// A completion entry as the UI shows it.
@@ -621,6 +637,11 @@ pub(crate) struct SemanticState {
     pub(crate) unused: crate::session::unused_code::UnusedState,
     /// Structural search and its server requests (P4-019).
     pub(crate) structural: crate::session::structural_search::StructuralSearchState,
+    /// Template sets from the configuration folder, read the first time a
+    /// template is asked for (P4-023).
+    pub(crate) template_sets: std::sync::OnceLock<crate::templates::TemplateSets>,
+    /// Expand and Shrink Selection (P4-023).
+    pub(crate) selection_steps: crate::session::structural_selection::SelectionSteps,
     /// Framework facts of one project (P4-020).
     pub(crate) frameworks: crate::session::frameworks::FrameworkState,
 }
@@ -787,6 +808,11 @@ impl Ide {
                     format!("{server} is disabled by the current profile")
                 }
                 SemanticStatus::OutsideWorkspace => "File is outside the workspace".into(),
+                SemanticStatus::LargeDocument { server } => format!(
+                    "{what} is off in large files: {server} is not given files over {} MiB or {} lines",
+                    ide_text::LARGE_DOCUMENT_BYTES / (1024 * 1024),
+                    ide_text::LARGE_DOCUMENT_LINES
+                ),
                 SemanticStatus::Service { .. } => "Language server is not available".into(),
             });
         };
@@ -807,7 +833,7 @@ impl Ide {
 
     /// Send `request` for `id`, replacing an outstanding request of the
     /// same kind.
-    fn send_semantic(
+    pub(crate) fn send_semantic(
         &mut self,
         id: DocumentId,
         request: SemanticRequest,
@@ -1260,7 +1286,16 @@ impl Ide {
         if self.request_embedded_completion(id) || self.request_analysis_completion(id) {
             return Ok(());
         }
-        self.semantic_target(id, SemanticOp::Completion)?;
+        if let Err(err) = self.semantic_target(id, SemanticOp::Completion) {
+            // No server to ask: the fast path alone (live templates), or
+            // why there is nothing.
+            return if self.start_template_completion(id) {
+                Ok(())
+            } else {
+                Err(err)
+            };
+        }
+        let fast = self.template_completion_items(id);
         let doc = &self.documents[&id];
         let caret = doc.selection.head;
         let line = doc.text.char_to_line(caret);
@@ -1278,8 +1313,9 @@ impl Ide {
             request_revision: doc.revision(),
             line,
             line_prefix: doc.text.slice_to_string(line_start..anchor),
-            items: Vec::new(),
-            resolved: Vec::new(),
+            // The fast path first: templates show while the server works.
+            resolved: vec![true; fast.len()],
+            items: fast,
             is_incomplete: false,
             loading: true,
             filtered: Vec::new(),
@@ -1299,6 +1335,7 @@ impl Ide {
         } else {
             self.cancel_semantic(SemanticOp::CompletionResolve);
             self.semantic.completion = Some(session);
+            self.completion_refilter();
         }
         let request = SemanticRequest::Completion {
             position: lsp_types::Position::new(p.line, p.character),
@@ -1370,6 +1407,74 @@ impl Ide {
         };
         self.semantic.completion = Some(session);
         self.completion_refilter();
+    }
+
+    /// The fast-path completion items of `id`: its live templates (not
+    /// the surround ones), each replacing the typed word; labelled
+    /// "Template" and ranked after other items with the same score.
+    fn template_completion_items(&self, id: DocumentId) -> Vec<CompletionItem> {
+        self.templates_for(id)
+            .into_iter()
+            .filter(|t| !t.surround)
+            .take(MAX_TEMPLATE_COMPLETIONS)
+            .map(|t| CompletionItem {
+                label: t.prefix.clone(),
+                kind: Some(lsp_types::CompletionItemKind::SNIPPET),
+                detail: Some(if t.description.is_empty() {
+                    "Template".to_owned()
+                } else {
+                    format!("Template: {}", t.description)
+                }),
+                filter_text: Some(t.prefix),
+                sort_text: Some(format!("~{:04}", t.index)),
+                data: Some(serde_json::json!({ "soriteTemplate": t.index })),
+                ..CompletionItem::default()
+            })
+            .collect()
+    }
+
+    /// Open the popup with the templates alone (no server to ask);
+    /// false when none applies.
+    fn start_template_completion(&mut self, id: DocumentId) -> bool {
+        let items = self.template_completion_items(id);
+        let Some(doc) = self.documents.get(&id) else {
+            return false;
+        };
+        let caret = doc.selection.head;
+        let line = doc.text.char_to_line(caret);
+        let line_start = doc.text.line_to_char(line);
+        let mut anchor = caret;
+        while anchor > line_start && doc.text.char_at(anchor - 1).is_some_and(is_word) {
+            anchor -= 1;
+        }
+        let typed = doc.text.slice_to_string(anchor..caret).to_lowercase();
+        if typed.is_empty()
+            || !items
+                .iter()
+                .any(|i| i.label.to_lowercase().starts_with(&typed))
+        {
+            return false;
+        }
+        let (revision, line_prefix) =
+            (doc.revision(), doc.text.slice_to_string(line_start..anchor));
+        self.cancel_semantic(SemanticOp::CompletionResolve);
+        self.semantic.completion = Some(CompletionSession {
+            doc: id,
+            key: None,
+            anchor,
+            request_caret: caret,
+            request_revision: revision,
+            line,
+            line_prefix,
+            resolved: vec![true; items.len()],
+            items,
+            is_incomplete: false,
+            loading: false,
+            filtered: Vec::new(),
+            selected: 0,
+        });
+        self.completion_refilter();
+        true
     }
 
     /// The completion popup's content, if it is open.
@@ -1556,6 +1661,13 @@ impl Ide {
             .ok_or("the document was closed")?;
         let item = &session.items[index];
         let caret = doc.selection.head;
+        if let Some(template) = template_index(item) {
+            // A template replaces the typed word, indented like its line.
+            if caret < session.anchor || doc.revision() < session.request_revision {
+                return Err("the text changed".into());
+            }
+            return self.expand_template(session.doc, template, session.anchor..caret);
+        }
         let unchanged = doc.revision() == session.request_revision;
         // Convert a server position that was computed for the request
         // text. Positions are trusted on unchanged lines and before the
@@ -2567,6 +2679,27 @@ impl Ide {
         let mut formatting = self.settings.formatting_for(doc.language.as_str());
         // EditorConfig wins over settings for the files it covers.
         let config = self.editorconfig_of(id);
+        // The text's own indentation wins over the editor's defaults, but
+        // not over a language setting or EditorConfig (P4-023).
+        let explicit = self
+            .settings
+            .language
+            .get(doc.language.as_str())
+            .is_some_and(|l| l.tab_size.is_some() || l.insert_spaces.is_some())
+            || config.indent_style.is_some()
+            || config.indent_size.is_some();
+        if self.settings.editor.detect_indentation
+            && !explicit
+            && let Some(unit) = doc.detected_indent
+        {
+            match unit {
+                ide_text::IndentUnit::Spaces(n) => {
+                    formatting.insert_spaces = true;
+                    formatting.tab_size = u32::from(n).clamp(1, 16);
+                }
+                ide_text::IndentUnit::Tab => formatting.insert_spaces = false,
+            }
+        }
         if let Some(style) = config.indent_style {
             formatting.insert_spaces = style == crate::editorconfig::IndentStyle::Space;
         }
@@ -3457,6 +3590,16 @@ impl Ide {
                 self.retry_full_tokens(pending.ticket.document);
                 return;
             }
+            Err(message) if op == SemanticOp::SelectionRanges => {
+                // The syntax tree's ranges still apply.
+                log::debug!("selection ranges failed: {message}");
+                self.selection_server_answer(
+                    pending.ticket.document,
+                    pending.ticket.revision,
+                    None,
+                );
+                return;
+            }
             Err(message) => {
                 if op == SemanticOp::Completion
                     && let Some(session) = &mut self.semantic.completion
@@ -3499,12 +3642,40 @@ impl Ide {
                 is_incomplete,
             } => {
                 if let Some(session) = &mut self.semantic.completion {
+                    // The item the person has selected stays selected when
+                    // the server's items arrive (P4-023 progressive
+                    // completion); the fast-path templates stay after them.
+                    let chosen = session
+                        .filtered
+                        .get(session.selected)
+                        .filter(|_| session.selected > 0)
+                        .map(|&i| session.items[i].label.clone());
+                    let fast: Vec<CompletionItem> = session
+                        .items
+                        .drain(..)
+                        .filter(is_template_item)
+                        .filter(|t| !items.iter().any(|s| s.label == t.label))
+                        .collect();
                     session.resolved = vec![false; items.len()];
+                    session
+                        .resolved
+                        .extend(std::iter::repeat_n(true, fast.len()));
                     session.items = items;
+                    session.items.extend(fast);
                     session.is_incomplete = is_incomplete;
                     session.loading = false;
                     session.selected = 0;
                     self.completion_refilter();
+                    if let Some(label) = chosen
+                        && let Some(session) = &mut self.semantic.completion
+                        && let Some(at) = session
+                            .filtered
+                            .iter()
+                            .take(MAX_VISIBLE_COMPLETIONS)
+                            .position(|&i| session.items[i].label == label)
+                    {
+                        session.selected = at;
+                    }
                     self.resolve_selected_completion();
                 }
             }
@@ -3949,6 +4120,9 @@ impl Ide {
                         return;
                     }
                 }
+            }
+            SemanticResponse::SelectionRanges(chains) => {
+                self.selection_server_answer(id, pending.ticket.revision, Some(chains));
             }
             SemanticResponse::Folds(folds) => {
                 self.semantic.folds = Some(Folds {

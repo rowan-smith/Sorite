@@ -163,6 +163,41 @@ fn conditions_hit_counts_and_logpoints_decide_when_to_stop() {
 }
 
 #[test]
+fn a_logpoint_counts_its_hits_and_keeps_its_latest_messages_as_a_tracepoint() {
+    // Line 1 runs three times; line 3's logpoint is reached once.
+    let mut f = fixture("a = 1\nagain 2\nb = 2\nend\n");
+    let p = f.program.clone();
+    f.ide
+        .set_breakpoint(&p, 1, options(None, None, Some("seen {line}")), true)
+        .unwrap();
+    f.ide
+        .set_breakpoint(&p, 3, options(None, None, Some("once {line}")), true)
+        .unwrap();
+    f.ide
+        .set_breakpoint(&p, 4, options(None, None, None), true)
+        .unwrap();
+    f.ide.start_debugging(plan(&f, &[]), "program").unwrap();
+    assert_eq!(next_stop(&mut f.ide), Some((4, "breakpoint".into())));
+    let status = f.ide.debug_session().unwrap().breakpoints()[&p].clone();
+    let at = |line: u32| status.iter().find(|b| b.line == line).unwrap();
+    assert_eq!(at(1).hits, 3, "{status:?}");
+    assert_eq!(
+        at(1).trace.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["seen a = 1"; 3]
+    );
+    assert_eq!(at(3).hits, 1);
+    assert_eq!(at(3).trace, ["once b = 2"]);
+    // A plain breakpoint is never a tracepoint, and the messages stay in
+    // the console as before.
+    assert_eq!(at(4).hits, 0);
+    assert_eq!(console(&f.ide).matches("seen a = 1").count(), 3);
+    // Changing another breakpoint in the file keeps the count.
+    f.ide.remove_breakpoint(&p, 4).unwrap();
+    let status = f.ide.debug_session().unwrap().breakpoints()[&p].clone();
+    assert_eq!(status.iter().find(|b| b.line == 1).unwrap().hits, 3);
+}
+
+#[test]
 fn a_condition_on_the_line_and_a_breakpoint_turned_off() {
     let mut f = fixture("a\nb\nc\nd\n");
     let p = f.program.clone();

@@ -36,6 +36,11 @@ pub(crate) fn plan(
     project: &ProjectDescriptor,
     request: &ProfileRequest,
 ) -> Result<ProfilePlan, ProviderError> {
+    if request.kind == ide_language_api::profiling::ProfileKind::Allocations {
+        return Err(ProviderError::Invalid(
+            "allocation profiles of .NET programs are not available yet: they need dotnet-trace's GC events, which Sorite does not read".into(),
+        ));
+    }
     let dll = match request.target.as_deref() {
         Some(target) if target.ends_with(".dll") => {
             [request.cwd.join(target), project.root.join(target)]
@@ -277,6 +282,7 @@ mod tests {
             args: vec!["--fast".into()],
             cwd: root.to_path_buf(),
             folder: root.join("capture"),
+            kind: Default::default(),
         }
     }
 

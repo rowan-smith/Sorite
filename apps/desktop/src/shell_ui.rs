@@ -111,6 +111,10 @@ fn tab_menu(
             actions.push(TabAction::CompareWithSaved(id));
             ui.close();
         }
+        if ui.button("Compare with Clipboard").clicked() {
+            actions.push(TabAction::CompareWithClipboard(id));
+            ui.close();
+        }
     }
 }
 
@@ -237,6 +241,7 @@ pub(super) enum TabAction {
     Command(String, usize, TabKey),
     /// Compare the tab's text with the file on disk.
     CompareWithSaved(DocumentId),
+    CompareWithClipboard(DocumentId),
 }
 
 /// What a view header or rail asks for.
@@ -844,10 +849,15 @@ impl SoriteApp {
         let caret = doc
             .and_then(|d| self.ide.document(d))
             .map(|d| d.selection.head);
+        // With the symbols of embedded regions (SQL in a string) under the
+        // host symbol that holds them.
         let outline = doc.and_then(|d| {
             self.views
                 .get(&d)
                 .and_then(|v| v.semantic().outline(&self.ide, d))
+                .map(|o| {
+                    ide_workbench::model::semantics::with_embedded(o, &self.ide.embedded_outline(d))
+                })
         });
         let go = crate::structure_ui::show(
             ui,
@@ -1553,6 +1563,10 @@ impl SoriteApp {
             TabAction::Close(group, TabKey::Restored(key)) => self.close_restored_tab(group, key),
             TabAction::Pin(group, doc, pinned) => self.shell.groups.pin(group, &doc, pinned),
             TabAction::CompareWithSaved(doc) => self.open_compare(doc),
+            TabAction::CompareWithClipboard(doc) => {
+                let text = crate::clipboard::system_text().ok();
+                self.open_clipboard_comparison(doc, text);
+            }
             TabAction::Command(id, group, key) if !self.is_extension_command(&id) => {
                 self.run_on_tab(&id, group, key, ctx);
             }

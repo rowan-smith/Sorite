@@ -98,9 +98,9 @@ The status column is the [P4-001 trace](./phase-4-validation.md#p4-001-trace) of
 | P4-020 | Framework intelligence contract and .NET frameworks | P1 | Define how framework-aware intelligence plugs in, and deliver it for representative .NET frameworks. | Done |
 | P4-021 | Framework intelligence: Java and JavaScript or TypeScript | P1 | Deliver framework modules for Spring and JPA, and for React, Angular, Vue and Node. | Done |
 | P4-022 | Framework and build intelligence: Python, Rust, C and C++ **(checkpoint)** | P1 | Deliver framework modules for Django, Flask and FastAPI, and build-aware intelligence for Rust and C or C++. | Done |
-| P4-023 | Advanced editor capabilities | P1 | Complete the functional editor: structural selection, templates and postfix completion, advanced folding and comparison, large documents and international text, on the authoritative Rust document model. | Partial |
-| P4-024 | Testing maturity: persistent discovery, history and impacted tests | P1 | Make test discovery persistent and incremental, keep evidence-based history, and identify tests likely affected by a change. | Partial |
-| P4-025 | Profiling maturity | P2 | Extend profiling with memory and allocation views where runtimes support them, comparison, and persistent sessions. | Partial |
+| P4-023 | Advanced editor capabilities | P1 | Complete the functional editor: structural selection, templates and postfix completion, advanced folding and comparison, large documents and international text, on the authoritative Rust document model. | Done |
+| P4-024 | Testing maturity: persistent discovery, history and impacted tests | P1 | Make test discovery persistent and incremental, keep evidence-based history, and identify tests likely affected by a change. | Done |
+| P4-025 | Profiling maturity | P2 | Extend profiling with memory and allocation views where runtimes support them, comparison, and persistent sessions. | Done |
 | P4-026 | Debugging maturity | P1 | Complete advanced debugging: tracepoints, multi-process and remote attach, visualisers, and debugging through generated and decompiled sources. | Partial |
 | P4-027 | Predictive debugging extensions **(checkpoint)** | P1 | Extend prediction with exception and nullability forecasts, state and lifecycle warnings, explanations and breakpoint suggestions, keeping observed, static and speculative results distinct. | Partial |
 | P4-028 | Database foundation: connections, credentials and safeguards | P1 (gated) | Introduce a modular database capability with secure connection profiles and safety controls for representative engines. | Gated |
@@ -131,3 +131,11 @@ Phase 4 is complete when every approved requirement is implemented, independentl
 ## Docker services (owner approval 2026-12-11)
 
 The owner approved the [Docker services plan](./docker-services.md) with Phase 4 placement: a reusable Services foundation (ADRs 0067 and 0068) that database tooling (P4-028, P4-029) also builds on, and the `sorite.docker` extension hosted as an interim compiled-in provider (ADR 0069). Its packages DS-001 to DS-023 are taken at the points marked in the Phase 4 queue. They are optional and never block the critical path. P4-038 is re-scoped to development containers and container execution targets.
+
+## Amendment 2026-12-23: contextual extension profiles and recommendations
+
+P4-035 additionally delivers composable extension profiles, declarative catalogue, project/dependency recommendations, shared Extensions UI, explicit profile application and generated language docs. Reuse P4-002/004/007–010/020–022 facts and EM-007/012/016 lifecycle/scopes; completed packages are not reopened. See [canonical requirements](../architecture/platform/extension-management.md#amendment-2026-12-23-contextual-extension-profiles-and-recommendations). P4-041 reviews security and P4-043 verifies the trace; Phase 4H measures it and Phase 4E supplies catalogue entries.
+
+## Amendment 2026-12-23: adaptive hybrid intelligence
+
+[Adaptive hybrid intelligence](../architecture/adaptive-hybrid-intelligence.md) is owner-authorised for P4-023/030/033–035/037/040–043. Reuse existing facts, indexes and lifecycle; no reopening completed packages. Phase 4H owns tuning; Phase 5 exposes validated settings.

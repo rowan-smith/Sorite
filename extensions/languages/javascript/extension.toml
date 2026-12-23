@@ -27,6 +27,7 @@ api = "^0.1"
 
 [[contributes.languages]]
 id = "typescript"
+comments = { line = "//", block = ["/*", "*/"] }
 name = "TypeScript"
 icon = { badge = "TS", tone = "blue" }
 extensions = ["ts", "mts", "cts"]
@@ -37,6 +38,7 @@ provider_contract = 3
 project = "sorite.javascript/project"
 toolchain = "sorite.javascript/toolchain"
 semantic = "sorite.javascript/typescript-language-server"
+literals = "sorite.javascript/literals"
 tasks = "sorite.javascript/tasks"
 tests = "sorite.javascript/tasks"
 debug = "sorite.javascript/debug"
@@ -46,6 +48,7 @@ profiling = "sorite.javascript/tasks"
 
 [[contributes.languages]]
 id = "typescriptreact"
+comments = { line = "//", block = ["/*", "*/"] }
 name = "TypeScript JSX"
 icon = { badge = "TSX", tone = "teal" }
 extensions = ["tsx"]
@@ -56,6 +59,7 @@ provider_contract = 3
 project = "sorite.javascript/project"
 toolchain = "sorite.javascript/toolchain"
 semantic = "sorite.javascript/typescript-language-server"
+literals = "sorite.javascript/literals"
 tasks = "sorite.javascript/tasks"
 tests = "sorite.javascript/tasks"
 debug = "sorite.javascript/debug"
@@ -65,6 +69,7 @@ profiling = "sorite.javascript/tasks"
 
 [[contributes.languages]]
 id = "javascript"
+comments = { line = "//", block = ["/*", "*/"] }
 name = "JavaScript"
 icon = { badge = "JS", tone = "yellow" }
 classify = [
@@ -88,6 +93,7 @@ provider_contract = 3
 project = "sorite.javascript/project"
 toolchain = "sorite.javascript/toolchain"
 semantic = "sorite.javascript/typescript-language-server"
+literals = "sorite.javascript/literals"
 tasks = "sorite.javascript/tasks"
 tests = "sorite.javascript/tasks"
 debug = "sorite.javascript/debug"

@@ -577,19 +577,21 @@ fn override_picker(ui: &mut egui::Ui, t: &tc::Toolchains, env: &Env, acts: &mut 
 fn associations(ui: &mut egui::Ui, env: &Env, acts: &mut Vec<Act>) {
     ui.add_space(style::spacing(ui.ctx()).m);
     subheading(ui, "File associations");
-    if env.associations.is_empty() {
-        ui.weak("No explicit associations: files are recognised by name and content.");
-    }
-    for a in &env.associations {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(&a.pattern);
-            ui.weak(match a.kind {
-                model::AssociationKind::Language => "language",
-                model::AssociationKind::Schema => "schema",
+    ui.push_id("associations", |ui| {
+        if env.associations.is_empty() {
+            ui.weak("No explicit associations: files are recognised by name and content.");
+        }
+        for a in &env.associations {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(&a.pattern);
+                ui.weak(match a.kind {
+                    model::AssociationKind::Language => "language",
+                    model::AssociationKind::Schema => "schema",
+                });
+                ui.label(&a.target);
             });
-            ui.label(&a.target);
-        });
-    }
+        }
+    });
     ui.horizontal_wrapped(|ui| {
         ui.weak("Edited under [files] and [schemas] in the settings file.");
         if ui.button("Open Settings File").clicked() {
@@ -604,7 +606,12 @@ fn toolchains_page(ui: &mut egui::Ui, t: &tc::Toolchains, env: &Env, acts: &mut 
     let sp = style::spacing(ui.ctx());
     let c = style::colors(ui.ctx());
     subheading(ui, model::section(Category::Languages).map_or("", |s| s.0));
-    error_line(ui, t);
+    // Every list whose length changes while the page shows (discovery
+    // finishing, an override set, an error) is drawn in its own id scope:
+    // egui numbers unnamed widgets in order, so a row more above a button
+    // would renumber it, and an accessibility action sent to the button a
+    // frame earlier would reach no widget (macOS CI 51108946213).
+    ui.push_id("toolchains-error", |ui| error_line(ui, t));
     ui.horizontal(|ui| {
         if ui.button("Rediscover").clicked() {
             acts.push(Act::Rediscover);
@@ -613,7 +620,7 @@ fn toolchains_page(ui: &mut egui::Ui, t: &tc::Toolchains, env: &Env, acts: &mut 
             ui.weak("Looking for installations…");
         }
     });
-    match &env.snapshot {
+    ui.push_id("toolchains-installations", |ui| match &env.snapshot {
         None => {
             ui.weak("Discovery has not run yet.");
         }
@@ -637,10 +644,19 @@ fn toolchains_page(ui: &mut egui::Ui, t: &tc::Toolchains, env: &Env, acts: &mut 
                 ui.weak("More installations were found than are listed.");
             }
         }
-    }
+    });
     ui.add_space(sp.m);
     subheading(ui, "Overrides");
     override_picker(ui, t, env, acts);
+    ui.push_id("toolchains-overrides", |ui| {
+        overrides(ui, env, acts);
+    });
+    associations(ui, env, acts);
+    managed_section(ui, t, acts);
+}
+
+/// The toolchain overrides, each with its origin.
+fn overrides(ui: &mut egui::Ui, env: &Env, acts: &mut Vec<Act>) {
     for (tool, path, from_view) in &env.overrides {
         ui.horizontal_wrapped(|ui| {
             ui.label(format!("{tool} = {}", path.display()));
@@ -656,7 +672,12 @@ fn toolchains_page(ui: &mut egui::Ui, t: &tc::Toolchains, env: &Env, acts: &mut 
             }
         });
     }
-    associations(ui, env, acts);
+}
+
+/// The installations Sorite manages, and their jobs.
+fn managed_section(ui: &mut egui::Ui, t: &tc::Toolchains, acts: &mut Vec<Act>) {
+    let sp = style::spacing(ui.ctx());
+    let c = style::colors(ui.ctx());
     let Some(m) = &t.managed else {
         return;
     };
@@ -882,4 +903,57 @@ fn scope_selector(ui: &mut egui::Ui, s: &Settings, acts: &mut Vec<Act>) {
             .response
             .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, &name));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    fn env(snapshot: Option<Snapshot>, overrides: usize) -> Env {
+        Env {
+            snapshot: snapshot.map(Arc::new),
+            overrides: (0..overrides)
+                .map(|i| (format!("tool{i}"), PathBuf::from("/bin/tool"), true))
+                .collect(),
+            discovering: false,
+            known_tools: Vec::new(),
+            associations: Vec::new(),
+        }
+    }
+
+    /// The Languages page's buttons keep their identity while the lists
+    /// above them change length, so an accessibility action sent in one
+    /// frame still reaches the button in the next (macOS CI 51108946213:
+    /// discovery finished between the two and the press was lost).
+    #[test]
+    fn page_buttons_keep_their_identity_while_lists_above_change() {
+        let mut h = Harness::builder().build_ui_state(
+            |ui, env: &mut Env| {
+                let mut acts = Vec::new();
+                toolchains_page(ui, &tc::Toolchains::default(), env, &mut acts);
+            },
+            env(None, 0),
+        );
+        h.run();
+        let ids = |h: &Harness<'_, Env>| {
+            ["Open Settings File", "Choose Executable…"]
+                .map(|label| h.get_by_label(label).accesskit_node().id())
+        };
+        let before = ids(&h);
+        *h.state_mut() = env(
+            Some(Snapshot {
+                truncated: true,
+                ..Snapshot::default()
+            }),
+            2,
+        );
+        h.run();
+        assert!(
+            h.query_by_label("More installations were found than are listed.")
+                .is_some()
+        );
+        assert_eq!(ids(&h), before);
+    }
 }

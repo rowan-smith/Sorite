@@ -646,6 +646,16 @@ fn breakpoints_tab(
                         &[(kind, c.muted), (&b.text, color), (status, c.muted)],
                     );
                 });
+                // A tracepoint's latest messages, under its row.
+                for text in &b.trace {
+                    let (rect, response) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), h),
+                        egui::Sense::hover(),
+                    );
+                    let name = format!("{} logged {text}", b.text);
+                    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &name));
+                    paint_texts(ui, labels, rect, style::sizes(ui.ctx()).indent * 2.0, &[(text, c.muted)]);
+                }
             }
             for (index, d) in view.data_breakpoints.iter().enumerate() {
                 ui.horizontal(|ui| {

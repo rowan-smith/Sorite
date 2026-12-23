@@ -213,6 +213,7 @@ mod tests {
                 path: native(path),
                 cursor: Some((line, 0)),
                 top_line: 0,
+                folds: Vec::new(),
             },
         }
     }

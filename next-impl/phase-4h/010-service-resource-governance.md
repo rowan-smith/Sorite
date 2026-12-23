@@ -122,3 +122,11 @@ This package must:
 ## Amendment 2026-12-20: memory-pressure unloading (owner decision at the P4-010 checkpoint)
 
 P4-010 unloads language services only after the idle grace, and through the resource monitor's manual Unload and Restart. Add memory-pressure unloading and reclamation of service and evaluation resources here. Requests made while a service restarts are already held and answered (P4-010).
+
+## Amendment 2026-12-23: contextual extension profiles and recommendations
+
+Measure profile catalogue overhead, activation on actual demand, workspace switches and reclamation. Detection alone must not start language servers or extension processes. Preserve shared owners, explicit grants and disable-is-dead; report actual process-tree memory/CPU and reclamation.
+
+## Amendment 2026-12-23: adaptive hybrid intelligence
+
+Implement Rust-first reversible experiments per /docs/docs/architecture/adaptive-hybrid-intelligence.md. Attribute whole-tree memory, test version-supported priming/concurrency/LRU/check scheduling; preserve semantic scope, explicit full checks, build context, trust and correctness. Evaluate sharing, hysteresis, leases, restart cost and Economy/Adaptive/Full modes; no arbitrary kills, workspace splitting or upstream fork. Baseline default pending owner review.

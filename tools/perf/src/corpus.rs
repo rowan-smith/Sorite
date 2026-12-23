@@ -127,6 +127,7 @@ fn semantic_state(ide: &Ide, doc: DocumentId) -> String {
         SemanticStatus::DisabledByProfile { .. } => "disabled by profile".into(),
         SemanticStatus::RestrictedWorkspace { .. } => "restricted workspace".into(),
         SemanticStatus::OutsideWorkspace => "outside workspace".into(),
+        SemanticStatus::LargeDocument { .. } => "large document".into(),
         SemanticStatus::Service { state, .. } => format!("{state:?}"),
     }
 }

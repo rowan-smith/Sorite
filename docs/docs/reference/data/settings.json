@@ -334,6 +334,19 @@
     "type": "integer"
   },
   {
+    "default": true,
+    "description": "Indent as the file already does (spaces and their width, or tabs) unless EditorConfig or a per-language setting says otherwise.",
+    "group": "Editor",
+    "key": "editor.detect_indentation",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Detect indentation from the file",
+    "type": "boolean"
+  },
+  {
     "default": false,
     "description": "Format with the language server before saving.",
     "group": "Editor",
@@ -371,6 +384,19 @@
       "language"
     ],
     "title": "Indent with spaces",
+    "type": "boolean"
+  },
+  {
+    "default": false,
+    "description": "Show a scaled overview of the document beside the editor, with problem, change, find and caret markers; click or drag it to scroll.",
+    "group": "Editor",
+    "key": "editor.minimap",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Show the minimap",
     "type": "boolean"
   },
   {
@@ -660,6 +686,21 @@
     "type": "string"
   },
   {
+    "default": 30,
+    "description": "Days a profile kept by name stays; older kept profiles are deleted when the Profiler next lists them.",
+    "group": "Build, Execution and Deployment",
+    "key": "profiling.kept_days",
+    "max": 3650,
+    "min": 0,
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Keep kept profiles (days)",
+    "type": "integer"
+  },
+  {
     "description": "Keep sampling processes while the Resources view is hidden. Off by default: a hidden monitor takes no samples.",
     "group": "Performance",
     "key": "resources.sample_when_hidden",
@@ -752,6 +793,38 @@
     ],
     "title": "Continuous testing",
     "type": "boolean"
+  },
+  {
+    "default": "affected",
+    "description": "What continuous testing runs after a source file (not a test file) changes: the affected tests (`affected`, never a complete list) or all of the project's tests (`all`).",
+    "group": "Build, Execution and Deployment",
+    "key": "tests.continuous_selection",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Continuous testing runs",
+    "type": "enum",
+    "values": [
+      "affected",
+      "all"
+    ]
+  },
+  {
+    "default": 30,
+    "description": "Days test results and coverage totals are kept in the test history; `0` keeps none.",
+    "group": "Build, Execution and Deployment",
+    "key": "tests.history_days",
+    "max": 3650,
+    "min": 0,
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Keep test history (days)",
+    "type": "integer"
   },
   {
     "default": false,

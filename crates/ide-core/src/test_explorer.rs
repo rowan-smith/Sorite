@@ -32,6 +32,16 @@ use ide_languages::testing::{
     TestSelection, TestSource,
 };
 
+#[path = "test_explorer/impact.rs"]
+mod impact;
+#[path = "test_explorer/store.rs"]
+mod store;
+pub use impact::{
+    AffectedState, AffectedTest, AffectedTests, ImpactBasis, MAX_AFFECTED_CHANGES,
+    MAX_AFFECTED_TESTS,
+};
+pub use store::{CoverageRecord, Flaky, MAX_COVERAGE_RECORDS, MAX_RECORDS, TestRecord, flaky_of};
+
 use crate::invalidations::Invalidation;
 use crate::subsystem::{Cx, Subsystem};
 use crate::tasks::{FinishedTests, RunId, RunState};
@@ -46,7 +56,8 @@ const RESCANS_PER_TURN: usize = 4;
 const RESCAN_QUIET: Duration = Duration::from_millis(400);
 
 /// What a test is known to be now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum TestStatus {
     /// No result yet, or the last run reported none for it.
     Unknown,
@@ -117,6 +128,13 @@ pub struct TestNode {
     /// Found by static discovery, a listing or only in a result.
     pub from_source: bool,
     pub from_listing: bool,
+    /// Recorded results with durations and code stamps, oldest first, at
+    /// most [`MAX_RECORDS`], kept across sessions (P4-024).
+    pub records: Vec<TestRecord>,
+    /// Passed and failed on the same code, with the evidence.
+    pub flaky: Option<Flaky>,
+    /// The status comes from an earlier session's result.
+    pub restored: bool,
 }
 
 impl TestNode {
@@ -140,6 +158,9 @@ impl TestNode {
             history: Vec::new(),
             from_source: false,
             from_listing: false,
+            records: Vec::new(),
+            flaky: None,
+            restored: false,
         }
     }
 
@@ -170,6 +191,14 @@ struct ProjectTests {
     scanned: bool,
     /// A listing has finished once.
     listed: bool,
+    /// Size and time of each test file when it was scanned (P4-024).
+    stamps: BTreeMap<String, (u64, u128)>,
+    /// Coverage totals of earlier coverage runs, oldest first.
+    coverage: Vec<CoverageRecord>,
+    /// The persisted index has been read (or there was none).
+    restored: bool,
+    /// Files the last scan read and reused.
+    scan_counts: (usize, usize),
 }
 
 impl ProjectTests {
@@ -183,7 +212,107 @@ impl ProjectTests {
             dropped: 0,
             scanned: false,
             listed: false,
+            stamps: BTreeMap::new(),
+            coverage: Vec::new(),
+            restored: false,
+            scan_counts: (0, 0),
         }
+    }
+
+    /// Put back what an earlier session saved, before the first scan
+    /// ends: the tree shows at once, earlier results are marked stale.
+    fn restore(&mut self, stored: store::StoredProject) {
+        for s in stored.nodes {
+            if self.nodes.len() >= MAX_TEST_ITEMS {
+                self.dropped += 1;
+                continue;
+            }
+            let mut node = TestNode::new(s.item(), &self.root);
+            node.from_source = s.from_source;
+            node.from_listing = s.from_listing;
+            if let Some(last) = s.records.last() {
+                node.status = last.status;
+                node.duration = last.duration_ms.map(Duration::from_millis);
+                node.history = s.records[..s.records.len() - 1]
+                    .iter()
+                    .rev()
+                    .take(MAX_TEST_HISTORY)
+                    .rev()
+                    .map(|r| r.status)
+                    .collect();
+                node.restored = true;
+                node.stale = true;
+                node.message = s.message;
+            }
+            node.flaky = flaky_of(&s.records);
+            node.records = s.records;
+            self.nodes.insert(node.item.id.clone(), node);
+        }
+        for (file, f) in stored.files {
+            if !f.ids.is_empty() {
+                self.files.insert(file.clone(), f.ids);
+            }
+            self.contexts.insert(file.clone(), f.context);
+            self.stamps.insert(file, (f.len, f.modified));
+        }
+        self.coverage = stored.coverage;
+    }
+
+    /// Test files a scan may reuse: their context, stamp and items.
+    fn reusable(&self) -> Reusable {
+        self.stamps
+            .iter()
+            .filter_map(|(file, stamp)| {
+                let context = self.contexts.get(file)?.clone();
+                let items = self
+                    .files
+                    .get(file)
+                    .map(|ids| {
+                        ids.iter()
+                            .filter_map(|id| self.nodes.get(id))
+                            .filter(|n| n.from_source)
+                            .map(|n| n.item.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Some((file.clone(), (context, *stamp, items)))
+            })
+            .collect()
+    }
+
+    /// What is saved for the project.
+    fn stored(&self, project: &str, days: u32) -> store::StoredProject {
+        let mut out = store::StoredProject {
+            version: 1,
+            project: project.to_owned(),
+            root: self.root.clone(),
+            coverage: self.coverage.clone(),
+            ..Default::default()
+        };
+        for (file, context) in &self.contexts {
+            let (len, modified) = self.stamps.get(file).copied().unwrap_or((0, 0));
+            out.files.insert(
+                file.clone(),
+                store::StoredFile {
+                    context: context.clone(),
+                    len,
+                    modified,
+                    ids: self.files.get(file).cloned().unwrap_or_default(),
+                },
+            );
+        }
+        for node in self.nodes.values() {
+            let mut s = store::StoredItem::of(&node.item);
+            s.from_source = node.from_source;
+            s.from_listing = node.from_listing;
+            s.records = node.records.clone();
+            if node.status.failing() {
+                s.message = node.message.clone();
+            }
+            out.nodes.push(s);
+        }
+        store::retain(&mut out, days, store::now_secs());
+        out
     }
 
     fn insert(&mut self, item: TestItem, listing: bool) {
@@ -359,14 +488,45 @@ pub(crate) struct PendingDebug {
 struct Scan {
     generation: u64,
     cancel: CancelToken,
-    results: Receiver<ScanResult>,
+    results: Receiver<ScanMessage>,
+}
+
+enum ScanMessage {
+    /// What an earlier session saved, read before the scan.
+    Restored(String, Box<store::StoredProject>),
+    Scanned(ScanResult),
 }
 
 struct ScanResult {
     project: String,
-    /// (file, context, items).
-    files: Vec<(String, String, Vec<TestItem>)>,
+    /// (file, context, items, size and time).
+    files: Vec<ScannedFile>,
     truncated: bool,
+    /// Files read, and reused unread.
+    counts: (usize, usize),
+}
+
+/// Test files a scan may reuse: file -> (context, size and time, items).
+type Reusable = BTreeMap<String, (String, (u64, u128), Vec<TestItem>)>;
+
+type ScannedFile = (String, String, Vec<TestItem>, Option<(u64, u128)>);
+
+/// What a scan may reuse: test files whose size and time are unchanged
+/// keep their items without being read.
+enum Previous {
+    /// The project's file in the store, read on the worker.
+    Disk(PathBuf, u32),
+    /// file -> (context, size and time, items).
+    Memory(Reusable),
+    None,
+}
+
+/// The code stamps of one run: when it started and when it ended.
+#[derive(Debug)]
+struct RunStamp {
+    project: String,
+    start: Option<Option<u64>>,
+    end: Option<Option<u64>>,
 }
 
 /// The tests subsystem.
@@ -383,6 +543,18 @@ pub(crate) struct TestExplorer {
     pub(crate) truncated: bool,
     /// Opt-in continuous testing (P2).
     continuous: Continuous,
+    /// The persisted index and history (P4-024): the folder and the
+    /// retention in days, set with the projects.
+    store_dir: Option<PathBuf>,
+    history_days: u32,
+    writer: store::Writer,
+    stamp_limits: SnapshotLimits,
+    stamp_tx: std::sync::mpsc::Sender<(TestRunId, bool, Option<u64>)>,
+    stamp_rx: Receiver<(TestRunId, bool, Option<u64>)>,
+    run_stamps: BTreeMap<TestRunId, RunStamp>,
+    /// Affected tests the person asked for (P4-024).
+    affected_job: Option<impact::AffectedJob>,
+    affected: Option<AffectedState>,
 }
 
 impl std::fmt::Debug for TestExplorer {
@@ -396,6 +568,7 @@ impl std::fmt::Debug for TestExplorer {
 
 impl TestExplorer {
     pub(crate) fn new() -> Self {
+        let (stamp_tx, stamp_rx) = std::sync::mpsc::channel();
         Self {
             projects: BTreeMap::new(),
             runs: VecDeque::new(),
@@ -406,6 +579,15 @@ impl TestExplorer {
             edited: BTreeMap::new(),
             truncated: false,
             continuous: Continuous::default(),
+            store_dir: None,
+            history_days: 0,
+            writer: store::Writer::default(),
+            stamp_limits: SnapshotLimits::default(),
+            stamp_tx,
+            stamp_rx,
+            run_stamps: BTreeMap::new(),
+            affected_job: None,
+            affected: None,
         }
     }
 
@@ -416,7 +598,13 @@ impl TestExplorer {
         cx: &mut Cx<'_>,
         projects: Vec<(ProjectDescriptor, Arc<dyn LanguageProvider>)>,
         limits: SnapshotLimits,
+        store: Option<(PathBuf, u32)>,
     ) {
+        if let Some((dir, days)) = store {
+            self.store_dir = Some(dir);
+            self.history_days = days;
+        }
+        self.stamp_limits = limits.clone();
         let ids: BTreeSet<&str> = projects.iter().map(|(p, _)| p.id.as_str()).collect();
         self.projects.retain(|id, _| ids.contains(id.as_str()));
         for (project, _) in &projects {
@@ -436,15 +624,55 @@ impl TestExplorer {
         let (tx, rx) = std::sync::mpsc::channel();
         let worker_cancel = cancel.clone();
         let waker = Arc::clone(cx.waker);
+        let projects: Vec<_> = projects
+            .into_iter()
+            .map(|(p, provider)| {
+                let previous = match self.projects.get(&p.id) {
+                    Some(t) if t.restored => Previous::Memory(t.reusable()),
+                    _ => match &self.store_dir {
+                        Some(dir) => {
+                            Previous::Disk(store::path_for(dir, &p.id, &p.root), self.history_days)
+                        }
+                        None => Previous::None,
+                    },
+                };
+                (p, provider, previous)
+            })
+            .collect();
         let spawned = std::thread::Builder::new()
             .name("test-discovery".into())
             .spawn(move || {
-                for (project, provider) in projects {
+                for (project, provider, previous) in projects {
                     if worker_cancel.check().is_err() {
                         return;
                     }
-                    let result = scan_project(&project, provider.as_ref(), &limits, &worker_cancel);
-                    if tx.send(result).is_err() {
+                    let previous = match previous {
+                        Previous::Disk(path, days) => {
+                            match store::read(&path, &project.id, &project.root, days) {
+                                Some(stored) => {
+                                    let reuse = reusable_from(&stored);
+                                    let message =
+                                        ScanMessage::Restored(project.id.clone(), Box::new(stored));
+                                    if tx.send(message).is_err() {
+                                        return;
+                                    }
+                                    waker();
+                                    reuse
+                                }
+                                None => BTreeMap::new(),
+                            }
+                        }
+                        Previous::Memory(m) => m,
+                        Previous::None => BTreeMap::new(),
+                    };
+                    let result = scan_project(
+                        &project,
+                        provider.as_ref(),
+                        &limits,
+                        &worker_cancel,
+                        &previous,
+                    );
+                    if tx.send(ScanMessage::Scanned(result)).is_err() {
                         return;
                     }
                     waker();
@@ -531,6 +759,9 @@ impl TestExplorer {
     ) {
         if let Some(tests) = self.projects.get_mut(project) {
             tests.replace_file(file, items);
+            // The items may come from unsaved text: the next scan reads
+            // the file again instead of reusing them.
+            tests.stamps.remove(file);
             cx.mark(Invalidation::Tests);
         }
     }
@@ -569,6 +800,19 @@ impl TestExplorer {
                     node.running = true;
                 }
             }
+            let root = tests.root.clone();
+            self.run_stamps.insert(
+                id,
+                RunStamp {
+                    project: project.to_owned(),
+                    start: None,
+                    end: None,
+                },
+            );
+            while self.run_stamps.len() > MAX_TEST_RUNS {
+                self.run_stamps.pop_first();
+            }
+            self.spawn_stamp(cx, id, false, root);
         }
         self.runs.push_back(TestRun {
             id,
@@ -703,7 +947,12 @@ impl TestExplorer {
                             }
                             node.status = status;
                         } else {
-                            record(node, status);
+                            record(node, status, r.duration, Some(run.0));
+                        }
+                        if let Some(last) = node.records.last_mut()
+                            && last.run == Some(run.0)
+                        {
+                            last.status = node.status;
                         }
                         node.message = r.message;
                         node.details = r.details;
@@ -729,7 +978,7 @@ impl TestExplorer {
                             && node.running
                         {
                             counts[4] += 1;
-                            record(node, TestStatus::Unknown);
+                            record(node, TestStatus::Unknown, None, None);
                             node.message = Some(match &state {
                                 TestRunState::Cancelled => "the run was cancelled".into(),
                                 _ => "the test tool reported no result for this test".into(),
@@ -757,6 +1006,127 @@ impl TestExplorer {
         r.malformed = outcome.malformed;
         r.dropped = outcome.dropped;
         cx.mark(Invalidation::Tests);
+        // The code as the run ended: results keep a stamp only if it is
+        // the one it started with.
+        if self.run_stamps.contains_key(&run)
+            && let Some(root) = self.projects.get(&project).map(|t| t.root.clone())
+        {
+            self.spawn_stamp(cx, run, true, root);
+        }
+        self.persist(&project);
+    }
+
+    /// Stamp the project's code on a worker.
+    fn spawn_stamp(&self, cx: &Cx<'_>, run: TestRunId, end: bool, root: PathBuf) {
+        let tx = self.stamp_tx.clone();
+        let limits = self.stamp_limits.clone();
+        let waker = Arc::clone(cx.waker);
+        let spawned = std::thread::Builder::new()
+            .name("test-code-stamp".into())
+            .spawn(move || {
+                let stamp = store::code_stamp(&root, &limits, &CancelToken::new());
+                if tx.send((run, end, stamp)).is_ok() {
+                    waker();
+                }
+            });
+        if let Err(err) = spawned {
+            log::warn!("could not stamp the code of a test run: {err}");
+        }
+    }
+
+    /// Stamps that arrived: once a run has both, its results get the
+    /// stamp (when equal) and flaky marks are computed again.
+    fn take_stamps(&mut self, cx: &mut Cx<'_>) {
+        let mut done = Vec::new();
+        while let Ok((run, end, stamp)) = self.stamp_rx.try_recv() {
+            let Some(s) = self.run_stamps.get_mut(&run) else {
+                continue;
+            };
+            if end {
+                s.end = Some(stamp);
+            } else {
+                s.start = Some(stamp);
+            }
+            if let (Some(a), Some(b)) = (s.start, s.end) {
+                done.push((run, if a == b { a } else { None }));
+            }
+        }
+        let mut changed = BTreeSet::new();
+        for (run, code) in done {
+            let Some(s) = self.run_stamps.remove(&run) else {
+                continue;
+            };
+            let Some(tests) = self.projects.get_mut(&s.project) else {
+                continue;
+            };
+            for node in tests.nodes.values_mut() {
+                let mut touched = false;
+                for r in node.records.iter_mut().filter(|r| r.run == Some(run.0)) {
+                    r.code = code;
+                    touched = true;
+                }
+                if touched {
+                    node.flaky = flaky_of(&node.records);
+                }
+            }
+            changed.insert(s.project);
+        }
+        for project in changed {
+            cx.mark(Invalidation::Tests);
+            self.persist(&project);
+        }
+    }
+
+    /// Save a project's index and history (on the writer thread).
+    fn persist(&mut self, project: &str) {
+        let (Some(dir), Some(tests)) = (&self.store_dir, self.projects.get(project)) else {
+            return;
+        };
+        let path = store::path_for(dir, project, &tests.root);
+        let stored = tests.stored(project, self.history_days);
+        self.writer.post(path, stored);
+    }
+
+    /// A coverage run of `project` was read: keep its totals.
+    pub(crate) fn record_coverage(
+        &mut self,
+        cx: &mut Cx<'_>,
+        project: &str,
+        mut record: CoverageRecord,
+    ) {
+        let Some(tests) = self.projects.get_mut(project) else {
+            return;
+        };
+        record.at = store::now_secs();
+        tests.coverage.push(record);
+        let cut = tests.coverage.len().saturating_sub(MAX_COVERAGE_RECORDS);
+        tests.coverage.drain(..cut);
+        cx.mark(Invalidation::Tests);
+        self.persist(project);
+    }
+
+    /// Forget every recorded result and coverage total, and save that.
+    pub(crate) fn clear_history(&mut self, cx: &mut Cx<'_>) {
+        let ids: Vec<String> = self.projects.keys().cloned().collect();
+        for tests in self.projects.values_mut() {
+            tests.coverage.clear();
+            for node in tests.nodes.values_mut() {
+                node.records.clear();
+                node.history.clear();
+                node.flaky = None;
+                if node.restored {
+                    node.status = TestStatus::Unknown;
+                    node.message = None;
+                    node.duration = None;
+                    node.restored = false;
+                    node.stale = false;
+                }
+            }
+        }
+        for id in ids {
+            self.persist(&id);
+        }
+        cx.mark(Invalidation::Tests);
     }
 
     /// The scan worker's results.
@@ -780,10 +1150,26 @@ impl TestExplorer {
             // A newer discovery replaced it: late results are dropped.
             return;
         }
-        for result in got {
+        let mut changed_projects = Vec::new();
+        for message in got {
+            let result = match message {
+                ScanMessage::Restored(project, stored) => {
+                    if let Some(tests) = self.projects.get_mut(&project)
+                        && !tests.restored
+                        && !tests.scanned
+                        && tests.nodes.is_empty()
+                    {
+                        tests.restore(*stored);
+                        tests.restored = true;
+                        cx.mark(Invalidation::Tests);
+                    }
+                    continue;
+                }
+                ScanMessage::Scanned(result) => result,
+            };
             if let Some(tests) = self.projects.get_mut(&result.project) {
                 let found: BTreeSet<String> =
-                    result.files.iter().map(|(f, _, _)| f.clone()).collect();
+                    result.files.iter().map(|(f, _, _, _)| f.clone()).collect();
                 let gone: Vec<String> = tests
                     .files
                     .keys()
@@ -794,14 +1180,24 @@ impl TestExplorer {
                     tests.replace_file(&file, Vec::new());
                 }
                 tests.contexts.clear();
-                for (file, context, items) in result.files {
+                tests.stamps.clear();
+                for (file, context, items, stamp) in result.files {
                     tests.replace_file(&file, items);
+                    if let Some(stamp) = stamp {
+                        tests.stamps.insert(file.clone(), stamp);
+                    }
                     tests.contexts.insert(file, context);
                 }
                 tests.scanned = true;
+                tests.restored = true;
+                tests.scan_counts = result.counts;
                 self.truncated |= result.truncated;
                 cx.mark(Invalidation::Tests);
+                changed_projects.push(result.project);
             }
+        }
+        for project in changed_projects {
+            self.persist(&project);
         }
         if done {
             self.scan = None;
@@ -910,7 +1306,7 @@ impl TestExplorer {
     }
 }
 
-fn record(node: &mut TestNode, status: TestStatus) {
+fn record(node: &mut TestNode, status: TestStatus, duration: Option<Duration>, run: Option<u64>) {
     // The first result has no earlier one to remember.
     if !(node.history.is_empty() && node.status == TestStatus::Unknown && node.message.is_none()) {
         node.history.push(node.status);
@@ -921,6 +1317,20 @@ fn record(node: &mut TestNode, status: TestStatus) {
     node.status = status;
     node.running = false;
     node.stale = false;
+    node.restored = false;
+    // A result the tool reported is recorded; "no result" is not one.
+    if status != TestStatus::Unknown {
+        node.records.push(TestRecord {
+            status,
+            duration_ms: duration.map(|d| d.as_millis().min(u128::from(u64::MAX)) as u64),
+            at: store::now_secs(),
+            code: None,
+            run,
+        });
+        let cut = node.records.len().saturating_sub(MAX_RECORDS);
+        node.records.drain(..cut);
+        node.flaky = flaky_of(&node.records);
+    }
 }
 
 /// Static discovery of one project, on the worker.
@@ -929,11 +1339,13 @@ fn scan_project(
     provider: &dyn LanguageProvider,
     limits: &SnapshotLimits,
     cancel: &CancelToken,
+    previous: &Reusable,
 ) -> ScanResult {
     let mut out = ScanResult {
         project: project.id.clone(),
         files: Vec::new(),
         truncated: false,
+        counts: (0, 0),
     };
     let Ok(snapshot) = WorkspaceSnapshot::scan(&project.root, limits, cancel) else {
         return out;
@@ -956,14 +1368,49 @@ fn scan_project(
         } = file;
         let context = ide_languages::testing::bounded(&context);
         let path = snapshot.absolute(&file);
+        let stamp = store::file_stamp(&path);
+        // Unchanged since the last scan (size, time, context): reuse.
+        if let (Some(stamp), Some((was_context, was, items))) = (stamp, previous.get(&file))
+            && *was == stamp
+            && stamp.1 != 0
+            && *was_context == context
+        {
+            out.files.push((file, context, items.clone(), Some(stamp)));
+            out.counts.1 += 1;
+            continue;
+        }
         let Some(text) = read_source(&path) else {
             continue;
         };
         let items = discover(provider, project, &file, &context, &text);
+        out.counts.0 += 1;
         // Kept even when empty: an edit may add the first test.
-        out.files.push((file, context, items));
+        out.files.push((file, context, items, stamp));
     }
     out
+}
+
+/// What a stored project lets a scan reuse.
+fn reusable_from(stored: &store::StoredProject) -> Reusable {
+    let by_id: BTreeMap<&str, &store::StoredItem> =
+        stored.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    stored
+        .files
+        .iter()
+        .map(|(file, f)| {
+            let items = f
+                .ids
+                .iter()
+                .filter_map(|id| by_id.get(id.as_str()))
+                .filter(|n| n.from_source)
+                .map(|n| n.item())
+                .collect();
+            (
+                file.clone(),
+                (f.context.clone(), (f.len, f.modified), items),
+            )
+        })
+        .collect()
 }
 
 /// A provider's static discovery of one file's text, bounded.
@@ -1001,6 +1448,41 @@ pub(crate) fn discover(
 impl Subsystem for TestExplorer {
     fn poll(&mut self, cx: &mut Cx<'_>) {
         self.take_scans(cx);
+        if !self.run_stamps.is_empty() {
+            self.take_stamps(cx);
+        }
+        if let Some(job) = &self.affected_job {
+            match job.result.try_recv() {
+                Ok(result) => {
+                    self.affected = Some(AffectedState::Ready(Arc::new(result)));
+                    self.affected_job = None;
+                    cx.mark(Invalidation::Tests);
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.affected = Some(AffectedState::Failed(
+                        "the affected tests could not be found".into(),
+                    ));
+                    self.affected_job = None;
+                    cx.mark(Invalidation::Tests);
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        if let Some((job, _, _)) = &self.continuous.job {
+            match job.result.try_recv() {
+                Ok(result) => {
+                    let (_, project, refs) = self.continuous.job.take().expect("checked");
+                    self.continuous.ready = Some((project, refs, result));
+                    cx.mark(Invalidation::Tests);
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.continuous.job = None;
+                    self.continuous.blocked = Some("the affected tests could not be found".into());
+                    cx.mark(Invalidation::Tests);
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
     }
 
     fn roots_changed(&mut self, cx: &mut Cx<'_>) {
@@ -1017,6 +1499,9 @@ impl Subsystem for TestExplorer {
         if let Some(scan) = self.scan.take() {
             scan.cancel.cancel();
         }
+        self.affected_job = None;
+        self.continuous.job = None;
+        self.writer.close();
     }
 }
 
@@ -1045,6 +1530,13 @@ pub struct TestProject {
     pub scanned: bool,
     /// A listing finished once.
     pub listed: bool,
+    /// Test files the last static scan read, and those it reused from
+    /// the saved index because their size and time had not changed.
+    pub files_read: usize,
+    pub files_reused: usize,
+    /// The tree was restored from the saved index and the first scan of
+    /// this session has not finished yet.
+    pub restored: bool,
 }
 
 /// A gutter mark: a test or suite declared on `line` (zero-based).
@@ -1075,7 +1567,11 @@ impl crate::Ide {
             .project_ids()
             .filter_map(|id| {
                 let (tests, dropped, scanned, listed, language) = self.test_explorer.summary(id)?;
+                let t = self.test_explorer.projects.get(id)?;
                 Some(TestProject {
+                    files_read: t.scan_counts.0,
+                    files_reused: t.scan_counts.1,
+                    restored: t.restored && !t.scanned,
                     id: id.clone(),
                     language: language.to_owned(),
                     root: self.test_explorer.root_of(id)?.to_path_buf(),
@@ -1126,6 +1622,49 @@ impl crate::Ide {
     }
 
     /// Test listings, runs and debugs, oldest first.
+    /// Coverage totals of `project`'s earlier coverage runs, oldest first
+    /// (P4-024), kept for `tests.history_days`.
+    pub fn test_coverage_history(&self, project: &str) -> Vec<CoverageRecord> {
+        self.test_explorer
+            .projects
+            .get(project)
+            .map(|t| t.coverage.clone())
+            .unwrap_or_default()
+    }
+
+    /// Forget every recorded test result and coverage total (the
+    /// discovered tests stay), here and in the saved history.
+    pub fn clear_test_history(&mut self) {
+        let crate::session::Parts {
+            mut cx,
+            test_explorer,
+            ..
+        } = self.parts(Instant::now());
+        test_explorer.clear_history(&mut cx);
+    }
+
+    /// Keep test results and coverage totals for `days` (`0`: none);
+    /// what is saved already is cut at the next save.
+    pub(crate) fn set_test_history_days(&mut self, days: u32) {
+        self.test_explorer.history_days = days.min(MAX_HISTORY_DAYS);
+        let ids: Vec<String> = self.test_explorer.projects.keys().cloned().collect();
+        for id in ids {
+            self.test_explorer.persist(&id);
+        }
+    }
+
+    /// Saved test history files written this session, and the last write
+    /// error, if the latest write failed.
+    pub fn test_history_writes(&self) -> (u64, Option<String>) {
+        self.test_explorer.writer.status()
+    }
+
+    /// Wait until the test history posted so far is written (bounded by
+    /// the writes; for tests and shutdown).
+    pub fn flush_test_history(&self) {
+        self.test_explorer.writer.flush();
+    }
+
     pub fn test_runs(&self) -> Vec<TestRun> {
         self.test_explorer.runs().iter().cloned().collect()
     }
@@ -1378,12 +1917,14 @@ impl crate::Ide {
         // build modules): the same entry bound, a deeper folder bound.
         let mut limits = self.snapshot_limits.clone();
         limits.max_depth = limits.max_depth.max(TEST_SCAN_DEPTH);
+        let dir = self.config_paths().cache_base().join("tests");
+        let days = self.settings.tests.history_days;
         let crate::session::Parts {
             mut cx,
             test_explorer,
             ..
         } = self.parts(Instant::now());
-        test_explorer.projects_changed(&mut cx, projects, limits);
+        test_explorer.projects_changed(&mut cx, projects, limits, Some((dir, days)));
     }
 
     /// A document changed: results in it are stale and it is scanned again
@@ -1489,13 +2030,45 @@ pub const CONTINUOUS_QUIET: Duration = Duration::from_millis(1_500);
 pub const MAX_CONTINUOUS_FILES: usize = 256;
 
 /// `[tests]` settings.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct TestSettings {
     /// Run the affected tests after files change (P2, experimental). Off
     /// unless the user turns it on: nothing runs in the background by
     /// default.
     pub continuous: bool,
+    /// What a continuous run runs after a source file changes: the
+    /// affected tests (default) or all of the project's tests.
+    pub continuous_selection: ContinuousSelection,
+    /// Days test results and coverage totals are kept (P4-024); `0`
+    /// keeps none.
+    pub history_days: u32,
+}
+
+impl Default for TestSettings {
+    fn default() -> Self {
+        Self {
+            continuous: false,
+            continuous_selection: ContinuousSelection::Affected,
+            history_days: DEFAULT_HISTORY_DAYS,
+        }
+    }
+}
+
+/// The default of `tests.history_days`.
+pub const DEFAULT_HISTORY_DAYS: u32 = 30;
+/// The largest `tests.history_days`.
+pub const MAX_HISTORY_DAYS: u32 = 3_650;
+
+/// What continuous testing runs after a source (not test) file changes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ContinuousSelection {
+    /// The tests [`crate::Ide::affected_tests`] suggests (never complete).
+    #[default]
+    Affected,
+    /// Every test of the project.
+    All,
 }
 
 /// What continuous testing is doing.
@@ -1527,6 +2100,8 @@ pub struct ContinuousStatus {
     pub runs: u64,
     /// Continuous runs cancelled because files changed again.
     pub cancelled: u64,
+    /// What the last continuous run ran ("3 affected tests", "all tests").
+    pub last_selection: Option<String>,
 }
 
 /// Changes of one project since its last continuous run.
@@ -1537,6 +2112,8 @@ struct Changed {
     /// A file that is not a test file changed (or too many changed): run
     /// every test of the project.
     everything: bool,
+    /// Files that are not test files, for the affected tests (P4-024).
+    sources: BTreeSet<PathBuf>,
 }
 
 #[derive(Debug, Default)]
@@ -1550,6 +2127,16 @@ struct Continuous {
     blocked: Option<String>,
     runs: u64,
     cancelled: u64,
+    /// Finding the affected tests of a project's changes: the job, the
+    /// project and the tests of its changed test files.
+    job: Option<(
+        impact::AffectedJob,
+        String,
+        Vec<ide_languages::testing::TestRef>,
+    )>,
+    ready: Option<(String, Vec<ide_languages::testing::TestRef>, AffectedTests)>,
+    /// What the last continuous run ran, for the status bar.
+    last_selection: Option<String>,
 }
 
 impl TestExplorer {
@@ -1562,6 +2149,8 @@ impl TestExplorer {
         let changed = self.continuous.changed.entry(project).or_default();
         if test_file && changed.test_files.len() < MAX_CONTINUOUS_FILES {
             changed.test_files.insert(file);
+        } else if !test_file && changed.sources.len() < MAX_CONTINUOUS_FILES {
+            changed.sources.insert(path.to_path_buf());
         } else {
             changed.everything = true;
         }
@@ -1600,6 +2189,10 @@ impl crate::Ide {
                 run: *run,
                 project: project.clone(),
             }
+        } else if c.job.is_some() {
+            ContinuousState::Waiting {
+                projects: c.changed.len() + 1,
+            }
         } else if let Some(reason) = &c.blocked {
             ContinuousState::Blocked(reason.clone())
         } else if !c.changed.is_empty() {
@@ -1613,6 +2206,7 @@ impl crate::Ide {
             state,
             runs: c.runs,
             cancelled: c.cancelled,
+            last_selection: c.last_selection.clone(),
         }
     }
 
@@ -1644,6 +2238,8 @@ impl crate::Ide {
         c.changed.clear();
         c.last_change = None;
         c.blocked = None;
+        c.job = None;
+        c.ready = None;
         if let Some((run, _)) = c.running.take() {
             self.cancel_test_run(run);
         }
@@ -1688,7 +2284,34 @@ impl crate::Ide {
             self.test_explorer.continuous.cancelling = false;
             self.mark(Invalidation::Tests);
         }
+        // Affected tests found for a project's changes: run them.
+        if self.test_explorer.continuous.running.is_none()
+            && let Some((project, mut refs, affected)) = self.test_explorer.continuous.ready.take()
+        {
+            let found = affected.selection(&project);
+            let count = found.len();
+            for r in found {
+                if !refs.iter().any(|x| x.id == r.id) {
+                    refs.push(r);
+                }
+            }
+            if refs.is_empty() {
+                self.test_explorer.continuous.last_selection =
+                    Some("no affected tests found".into());
+                self.mark(Invalidation::Tests);
+            } else {
+                let label = format!(
+                    "{} affected test{}",
+                    count,
+                    if count == 1 { "" } else { "s" }
+                );
+                self.start_continuous(project, TestSelection::Items(refs), label);
+            }
+        }
         let c = &self.test_explorer.continuous;
+        if c.job.is_some() {
+            return;
+        }
         let Some(last) = c.last_change else {
             return;
         };
@@ -1724,29 +2347,175 @@ impl crate::Ide {
             self.mark(Invalidation::Tests);
             return;
         }
-        let selection = if changed.everything {
-            TestSelection::All
-        } else {
-            let refs: Vec<_> = changed
-                .test_files
-                .iter()
-                .flat_map(|f| self.test_explorer.tops_in(&project, f))
-                .collect();
-            if refs.is_empty() {
-                TestSelection::All
-            } else {
-                TestSelection::Items(refs)
+        let refs: Vec<_> = changed
+            .test_files
+            .iter()
+            .flat_map(|f| self.test_explorer.tops_in(&project, f))
+            .collect();
+        let affected = self.settings.tests.continuous_selection == ContinuousSelection::Affected;
+        if !changed.everything && !changed.sources.is_empty() && affected {
+            // Source files changed: find the affected tests first (on a
+            // worker), then run them with the changed test files' tests.
+            let input = self.impact_input(changed.sources.into_iter().collect());
+            match impact::AffectedJob::start(input, Arc::clone(&self.waker)) {
+                Some(job) => self.test_explorer.continuous.job = Some((job, project, refs)),
+                None => {
+                    self.test_explorer.continuous.blocked =
+                        Some("could not start finding the affected tests".into())
+                }
             }
-        };
+            self.mark(Invalidation::Tests);
+            return;
+        }
+        let (selection, label) =
+            if changed.everything || !changed.sources.is_empty() || refs.is_empty() {
+                (TestSelection::All, "all tests".to_owned())
+            } else {
+                let label = format!("tests of {} changed file(s)", changed.test_files.len());
+                (TestSelection::Items(refs), label)
+            };
+        self.start_continuous(project, selection, label);
+    }
+
+    fn start_continuous(&mut self, project: String, selection: TestSelection, label: String) {
         match self.run_tests(&project, selection) {
             Ok(run) => {
                 let c = &mut self.test_explorer.continuous;
                 c.running = Some((run, project));
                 c.blocked = None;
                 c.runs += 1;
+                c.last_selection = Some(label);
             }
             Err(reason) => self.test_explorer.continuous.blocked = Some(reason),
         }
         self.mark(Invalidation::Tests);
+    }
+
+    /// What the affected-tests worker needs: every project with tests,
+    /// its test files and items, and the projects that depend on it.
+    fn impact_input(&self, changes: Vec<PathBuf>) -> impact::ImpactInput {
+        let model = self.project_model();
+        let index_of: BTreeMap<&str, usize> = model
+            .projects
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.id(), i))
+            .collect();
+        let mut projects = Vec::new();
+        for (id, tests) in &self.test_explorer.projects {
+            let mut dependents = Vec::new();
+            if let Some(&start) = index_of.get(id.as_str()) {
+                let mut seen = BTreeSet::from([start]);
+                let mut queue = std::collections::VecDeque::from([start]);
+                while let Some(p) = queue.pop_front() {
+                    for d in model.dependents(p) {
+                        if seen.insert(d) && seen.len() < 512 {
+                            dependents.push(model.projects[d].id().to_owned());
+                            queue.push_back(d);
+                        }
+                    }
+                }
+            }
+            let mut files = BTreeMap::new();
+            for (file, ids) in &tests.files {
+                let set: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
+                let items = ids
+                    .iter()
+                    .filter_map(|i| tests.nodes.get(i))
+                    .map(|n| impact::FileItem {
+                        id: n.item.id.clone(),
+                        label: n.item.label.clone(),
+                        kind: n.item.kind,
+                        line: n.item.line,
+                        top: n.item.parent.as_deref().is_none_or(|p| !set.contains(p)),
+                    })
+                    .collect();
+                files.insert(file.clone(), items);
+            }
+            projects.push(impact::ProjectInput {
+                id: id.clone(),
+                root: tests.root.clone(),
+                files,
+                dependents,
+            });
+        }
+        let grammars = crate::indexing::declarations::grammar_extensions(self.languages())
+            .into_iter()
+            .collect();
+        let texts = self
+            .documents
+            .values()
+            .filter(|d| d.is_dirty() && changes.contains(&d.path))
+            .map(|d| {
+                (
+                    d.path.clone(),
+                    d.text.slice_to_string(0..d.text.len_chars()),
+                )
+            })
+            .collect();
+        impact::ImpactInput {
+            changes,
+            projects,
+            grammars,
+            texts,
+            limits: self.test_explorer.stamp_limits.clone(),
+        }
+    }
+
+    /// Find the tests likely affected by `changes` (absolute paths), on a
+    /// worker; the answer arrives in [`Self::affected_tests`]. Each test
+    /// carries the basis it was found on, and the answer is never
+    /// complete (see [`ImpactBasis`]).
+    pub fn request_affected_tests(&mut self, changes: Vec<PathBuf>) -> Result<(), String> {
+        if changes.is_empty() {
+            return Err("there are no changed files".into());
+        }
+        if self.test_explorer.projects.is_empty() {
+            return Err("no project with tests is open".into());
+        }
+        let input = self.impact_input(changes);
+        let job = impact::AffectedJob::start(input, Arc::clone(&self.waker))
+            .ok_or("could not start finding the affected tests")?;
+        self.test_explorer.affected_job = Some(job);
+        self.test_explorer.affected = Some(AffectedState::Computing);
+        self.mark(Invalidation::Tests);
+        Ok(())
+    }
+
+    /// Find the tests likely affected by the files version control lists
+    /// as changed (staged, unstaged and untracked files).
+    pub fn request_affected_tests_for_changes(&mut self) -> Result<(), String> {
+        let mut changes = Vec::new();
+        for repo in self.vcs_repositories() {
+            for (path, _) in self.vcs_changes(&repo.provider, &repo.root) {
+                if !path.is_dir() {
+                    changes.push(path);
+                }
+            }
+        }
+        if changes.is_empty() {
+            return Err("version control lists no changed files".into());
+        }
+        self.request_affected_tests(changes)
+    }
+
+    /// The latest affected-tests answer, or that one is being worked out.
+    pub fn affected_tests(&self) -> Option<AffectedState> {
+        self.test_explorer.affected.clone()
+    }
+
+    /// Run the affected tests of the latest answer: one run per project.
+    pub fn run_affected_tests(&mut self) -> Result<Vec<TestRunId>, String> {
+        let Some(AffectedState::Ready(answer)) = self.affected_tests() else {
+            return Err("there is no affected-tests answer to run".into());
+        };
+        if answer.tests.is_empty() {
+            return Err("no affected tests were found".into());
+        }
+        let mut runs = Vec::new();
+        for project in answer.projects() {
+            runs.push(self.run_tests(&project, TestSelection::Items(answer.selection(&project)))?);
+        }
+        Ok(runs)
     }
 }

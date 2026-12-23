@@ -351,6 +351,13 @@
    "package": "NF-014",
    "note": "Keys go through the windowing layer's own clipboard events; the command acts on the focused editor"
   },
+  "edit.expandSelection": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor: keys",
+   "package": "P4-023",
+   "note": "Syntax tree from the syntax worker, merged with the language server's selection ranges when it offers them; every caret"
+  },
   "edit.find": {
    "native": "working",
    "native_entry": "palette, application menu, key",
@@ -385,6 +392,13 @@
    "place": "Editor: keys and context menu",
    "package": "NF-013",
    "note": ""
+  },
+  "edit.shrinkSelection": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor: keys",
+   "package": "P4-023",
+   "note": "Retraces the expansions while the selections are still the ones they made"
   },
   "edit.undo": {
    "native": "working",
@@ -470,6 +484,41 @@
    "package": "NF-013",
    "note": "CodeMirror's fold key Ctrl+Alt+[ (kept by the editor: the key map has no bracket keys yet); server ranges, else indentation"
   },
+  "editor.foldComments": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "View > Folding",
+   "package": "P4-023",
+   "note": "Runs of comments from the syntax tree, and the server's comment ranges"
+  },
+  "editor.foldImports": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "View > Folding",
+   "package": "P4-023",
+   "note": "Runs of imports from the syntax tree, and the server's imports ranges"
+  },
+  "editor.foldRegions": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "View > Folding",
+   "package": "P4-023",
+   "note": "region / endregion marker pairs from the syntax tree, and the server's region ranges"
+  },
+  "editor.toggleBlockComment": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor: keys",
+   "package": "P4-023",
+   "note": "Language-declared tokens (comments in the language contribution); every caret's lines or selection, one undo step"
+  },
+  "editor.toggleLineComment": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor: keys",
+   "package": "P4-023",
+   "note": "Language-declared tokens (comments in the language contribution); every caret's lines or selection, one undo step"
+  },
   "editor.unfold": {
    "native": "working",
    "native_entry": "palette, application menu, key, gutter",
@@ -539,6 +588,13 @@
    "place": "Application menu (toolbar); editor tab menu",
    "package": "UI-005",
    "note": ""
+  },
+  "file.compareWithClipboard": {
+   "native": "working",
+   "native_entry": "palette, editor tab menu",
+   "place": "Editor tab menu",
+   "package": "P4-023",
+   "note": "Clipboard text (as copied) against the editor's text; comparison bar offers Ignore Whitespace"
   },
   "file.compareWithSaved": {
    "native": "working",
@@ -1058,6 +1114,13 @@
    "package": "UI-007",
    "note": ""
   },
+  "view.customizeToolbar": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Application menu: View",
+   "package": "P4-023",
+   "note": ""
+  },
   "view.resetLayout": {
    "native": "working",
    "native_entry": "palette, application menu",
@@ -1393,6 +1456,27 @@
    "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
    "package": "Phase 3 027 / NF-027",
    "note": "Clears the results, the comparison and the editor marks"
+  },
+  "test.findAffected": {
+   "native": "working",
+   "native_entry": "Tests tool window; palette",
+   "place": "Left bar: Tests tool window",
+   "package": "P4-024",
+   "note": "Tests likely affected by version control's changed files, each with its basis; Tests tool window lists the answer"
+  },
+  "test.runAffected": {
+   "native": "working",
+   "native_entry": "Tests tool window; palette",
+   "place": "Left bar: Tests tool window",
+   "package": "P4-024",
+   "note": "Runs the latest affected-tests answer, one run per project"
+  },
+  "test.clearHistory": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Left bar: Tests tool window",
+   "package": "P4-024",
+   "note": "Forgets recorded results and coverage totals; discovered tests stay"
   },
   "test.toggleContinuous": {
    "native": "working",

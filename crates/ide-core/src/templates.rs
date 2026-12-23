@@ -14,6 +14,13 @@
 //! languages = ["rust", "typescript"]   # empty or absent: every language
 //! ```
 //!
+//! Templates can also come in *sets*: each `templates/<set>.toml` in the
+//! configuration folder holds `[[template]]` tables like the above, plus
+//! an optional `description` and `enabled = false` to keep a set without
+//! using it. Sets are read once, the first time a template is asked for,
+//! bounded by [`MAX_SET_FILES`] files of [`MAX_SET_BYTES`]; a set that does
+//! not parse is skipped and its error kept for [`Ide::template_sets`].
+//!
 //! A few language-neutral surround templates (brackets and quotes) are
 //! built in. Expansion is one undo step and starts a tab-stop session like
 //! a snippet completion.
@@ -34,6 +41,87 @@ pub const MAX_PREFIX: usize = 64;
 pub const MAX_BODY: usize = 4096;
 /// Longest selection a surround template wraps, in chars.
 pub const MAX_SURROUNDED: usize = 1 << 20;
+
+/// Template set files read (`templates/*.toml`, in name order).
+pub const MAX_SET_FILES: usize = 32;
+/// Largest set file read.
+pub const MAX_SET_BYTES: usize = 256 * 1024;
+
+/// One `templates/<set>.toml` file.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct SetFile {
+    description: String,
+    enabled: Option<bool>,
+    template: Vec<Template>,
+}
+
+/// A template set as read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemplateSet {
+    /// The file name without `.toml`.
+    pub name: String,
+    pub description: String,
+    pub enabled: bool,
+    pub templates: Vec<Template>,
+    /// Why the file was not used (too large, unreadable, not valid TOML).
+    pub error: Option<String>,
+}
+
+/// The sets found in the configuration folder.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TemplateSets {
+    pub sets: Vec<TemplateSet>,
+    /// More than [`MAX_SET_FILES`] files: the rest were not read.
+    pub truncated: bool,
+}
+
+/// Read the sets in `dir` (missing folder: none).
+pub fn read_template_sets(dir: &std::path::Path) -> TemplateSets {
+    let mut names: Vec<std::path::PathBuf> = match std::fs::read_dir(dir) {
+        Ok(entries) => entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "toml") && p.is_file())
+            .collect(),
+        Err(_) => return TemplateSets::default(),
+    };
+    names.sort();
+    let truncated = names.len() > MAX_SET_FILES;
+    let sets = names
+        .into_iter()
+        .take(MAX_SET_FILES)
+        .map(|path| {
+            let name = path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let parsed = crate::fsio::read_bounded(&path, MAX_SET_BYTES)
+                .map_err(|e| e.to_string())
+                .and_then(|(bytes, _)| {
+                    String::from_utf8(bytes).map_err(|_| "not UTF-8 text".to_owned())
+                })
+                .and_then(|text| toml::from_str::<SetFile>(&text).map_err(|e| e.to_string()));
+            match parsed {
+                Ok(file) => TemplateSet {
+                    name,
+                    description: file.description,
+                    enabled: file.enabled.unwrap_or(true),
+                    templates: file.template,
+                    error: None,
+                },
+                Err(error) => TemplateSet {
+                    name,
+                    description: String::new(),
+                    enabled: false,
+                    templates: Vec::new(),
+                    error: Some(error),
+                },
+            }
+        })
+        .collect();
+    TemplateSets { sets, truncated }
+}
 
 /// One user template (`[[template]]`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,17 +169,32 @@ fn is_surround(body: &str) -> bool {
 }
 
 impl Ide {
-    /// The templates that apply to a document's language: the user's
-    /// first (bounded), then the built-in surround templates.
+    /// The template sets in the configuration folder (read on first use).
+    pub fn template_sets(&self) -> &TemplateSets {
+        self.semantic
+            .template_sets
+            .get_or_init(|| read_template_sets(&self.paths.template_sets()))
+    }
+
+    /// The templates that apply to a document's language: the user's from
+    /// `settings.toml`, then those of enabled sets in name order (together
+    /// bounded by [`MAX_TEMPLATES`]), then the built-in surround templates.
     fn template_bodies(&self, id: DocumentId) -> Vec<(String, String, String)> {
         let Some(doc) = self.documents.get(&id) else {
             return Vec::new();
         };
         let language = doc.language.as_str();
+        let sets = self.template_sets();
         let mut out: Vec<(String, String, String)> = self
             .settings
             .template
             .iter()
+            .chain(
+                sets.sets
+                    .iter()
+                    .filter(|s| s.enabled)
+                    .flat_map(|s| s.templates.iter()),
+            )
             .take(MAX_TEMPLATES)
             .filter(|t| {
                 !t.prefix.trim().is_empty()

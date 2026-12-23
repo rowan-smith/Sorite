@@ -25,11 +25,23 @@ enum Act {
     CompareWith(Option<ProfileId>),
     BenchPair(Option<BenchmarkId>, Option<BenchmarkId>),
     Frame(ProfileId, u32),
+    /// The tests that reach the frame's file (P4-025).
+    FrameTests(ProfileId, u32),
+    /// The version-control history of the frame's file.
+    FrameHistory(ProfileId, u32),
+    Name(ProfileId),
+    Naming(String),
+    FinishNaming,
+    CancelNaming,
 }
 
 impl SoriteApp {
     pub(super) fn follow_profiler(&mut self) {
         let shown = self.shell_view_shown("profiler");
+        if shown {
+            // Kept profiles are listed once, the first time it is shown.
+            self.ide.restore_kept_profiles();
+        }
         self.profiler.follow(&self.ide, shown);
     }
 
@@ -55,7 +67,28 @@ impl SoriteApp {
                         p.export(&self.ide, id, &file);
                     }
                 }
-                Act::Select(id) => p.select(&self.ide, id),
+                Act::Select(id) => p.open(&mut self.ide, id),
+                Act::Name(id) => p.start_naming(id),
+                Act::Naming(text) => {
+                    if let Some((_, name)) = &mut p.naming {
+                        *name = text;
+                    }
+                }
+                Act::FinishNaming => p.finish_naming(&mut self.ide),
+                Act::CancelNaming => p.naming = None,
+                Act::FrameTests(id, frame) => match self.ide.profile_frame_location(id, frame) {
+                    Ok((path, _)) => match self.ide.request_affected_tests(vec![path]) {
+                        Ok(()) => self.show_view("tests"),
+                        Err(why) => self.profiler.error = Some(why),
+                    },
+                    Err(why) => self.profiler.error = Some(why),
+                },
+                Act::FrameHistory(id, frame) => match self.ide.profile_frame_location(id, frame) {
+                    Ok((path, _)) => {
+                        self.open_history(&path, false);
+                    }
+                    Err(why) => self.profiler.error = Some(why),
+                },
                 Act::Stop(id) => p.stop(&mut self.ide, id),
                 Act::Cancel(id) => p.cancel(&mut self.ide, id),
                 Act::Delete(id) => p.delete(&mut self.ide, id),
@@ -117,6 +150,7 @@ fn show(ui: &mut egui::Ui, m: &ProfilerView, labels: &mut Labels, acts: &mut Vec
             match m.tab {
                 Tab::Hotspots => hotspots(ui, m, labels, acts),
                 Tab::Flame => flame(ui, m, labels, acts),
+                Tab::Runtime => runtime(ui, m, acts),
                 Tab::Compare => compare(ui, m, acts),
                 Tab::Benchmarks => benchmarks(ui, m, acts),
             }
@@ -137,7 +171,7 @@ fn list(ui: &mut egui::Ui, m: &ProfilerView, acts: &mut Vec<Act>) {
                 let text = model::entry_text(e);
                 let r = ui.add(egui::Button::selectable(selected, &e.label).wrap());
                 r.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &text));
-                if r.clicked() && e.state == ProfileState::Ready {
+                if r.clicked() && matches!(e.state, ProfileState::Ready | ProfileState::Stored) {
                     acts.push(Act::Select(e.id));
                 }
                 ui.add(egui::Label::new(egui::RichText::new(&text).weak()).wrap());
@@ -155,11 +189,51 @@ fn list(ui: &mut egui::Ui, m: &ProfilerView, acts: &mut Vec<Act>) {
                         if e.state == ProfileState::Ready && ui.button("Export…").clicked() {
                             acts.push(Act::Export(e.id));
                         }
+                        let saved = e.kept.as_ref().is_some_and(|k| k.saved);
+                        let label = if e.kept.is_some() {
+                            "Rename…"
+                        } else {
+                            "Keep…"
+                        };
+                        let can = (e.kept.is_none() && e.state == ProfileState::Ready) || saved;
+                        if can
+                            && ui
+                                .button(label)
+                                .on_hover_text("Keep this profile between sessions under a name")
+                                .clicked()
+                        {
+                            acts.push(Act::Name(e.id));
+                        }
                         if ui.button("Delete").clicked() {
                             acts.push(Act::Delete(e.id));
                         }
                     }
                 });
+                if let Some((id, name)) = &m.naming
+                    && *id == e.id
+                {
+                    let mut text = name.clone();
+                    ui.horizontal(|ui| {
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut text)
+                                .hint_text("Name")
+                                .desired_width(style::sizes(ui.ctx()).field_narrow),
+                        );
+                        r.widget_info(|| {
+                            WidgetInfo::labeled(Role::TextInput, true, "Profile name")
+                        });
+                        if r.changed() {
+                            acts.push(Act::Naming(text.clone()));
+                        }
+                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if ui.button("Save").clicked() || enter {
+                            acts.push(Act::FinishNaming);
+                        }
+                        if ui.button("Cancel").clicked() {
+                            acts.push(Act::CancelNaming);
+                        }
+                    });
+                }
                 ui.separator();
             }
         });
@@ -229,6 +303,75 @@ fn hotspots(ui: &mut egui::Ui, m: &ProfilerView, labels: &mut Labels, acts: &mut
                 }
                 if response.double_clicked() {
                     acts.push(Act::Frame(s.id, hs.frame));
+                }
+                response.context_menu(|ui| frame_menu(ui, s.id, hs.frame, acts));
+            }
+        });
+}
+
+/// What a frame links to: its source, the tests that reach its file,
+/// and its file's history.
+fn frame_menu(ui: &mut egui::Ui, id: ProfileId, frame: u32, acts: &mut Vec<Act>) {
+    if ui.button("Open Source").clicked() {
+        acts.push(Act::Frame(id, frame));
+        ui.close();
+    }
+    if ui
+        .button("Find Tests for This File")
+        .on_hover_text("The tests that reach this function's file, with why each was found")
+        .clicked()
+    {
+        acts.push(Act::FrameTests(id, frame));
+        ui.close();
+    }
+    if ui.button("Show File History").clicked() {
+        acts.push(Act::FrameHistory(id, frame));
+        ui.close();
+    }
+}
+
+/// Threads and the runtime timeline (P4-025).
+fn runtime(ui: &mut egui::Ui, m: &ProfilerView, acts: &mut Vec<Act>) {
+    let Some(s) = &m.selected else {
+        ui.weak("Select a read profile.");
+        return;
+    };
+    let p = &s.profile;
+    egui::ScrollArea::vertical()
+        .id_salt("profiler-runtime")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.strong("Threads");
+            let threads = model::thread_lines(p);
+            if threads.is_empty() {
+                ui.weak("This capture does not say which thread ran each stack.");
+            }
+            for line in threads {
+                ui.label(line);
+            }
+            ui.separator();
+            ui.strong("Timeline");
+            if p.timeline.is_empty() && p.timeline_dropped == 0 {
+                ui.weak(
+                    "This capture has no runtime events (Java Flight Recorder records GC pauses and lock waits).",
+                );
+                return;
+            }
+            ui.weak(model::timeline_summary(p));
+            for e in &p.timeline {
+                let text = model::event_text(e);
+                match model::event_frame(p, e) {
+                    Some(frame) => {
+                        let r = ui
+                            .link(&text)
+                            .on_hover_text(format!("At {}", model::frame_name(p, frame)));
+                        if r.clicked() {
+                            acts.push(Act::Frame(s.id, frame));
+                        }
+                    }
+                    None => {
+                        ui.label(text);
+                    }
                 }
             }
         });
@@ -344,6 +487,9 @@ fn compare(ui: &mut egui::Ui, m: &ProfilerView, acts: &mut Vec<Act>) {
     });
     if let Some(id) = chosen {
         acts.push(Act::CompareWith(Some(id)));
+    }
+    for note in &m.comparison_notes {
+        ui.colored_label(c.warning, format!("Note: {note}"));
     }
     match &m.comparison {
         None => {

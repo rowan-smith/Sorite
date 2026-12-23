@@ -226,6 +226,93 @@ fn debugpy_stops_inspects_steps_and_ends() {
     );
 }
 
+#[test]
+#[ignore = "requires python3 with debugpy"]
+fn debugpy_debugs_and_runs_a_module_by_name() {
+    // A src-layout package started as `python -m calc 4` (P4-026).
+    let mut f = fixture(&[
+        (
+            "pyproject.toml",
+            "[project]\nname = \"calc\"\nversion = \"1.0\"\n",
+        ),
+        ("src/calc/__init__.py", ""),
+        (
+            "src/calc/__main__.py",
+            "import sys\nfrom calc.core import total\n\nprint(f\"value={total(int(sys.argv[1]))}\")\n",
+        ),
+        (
+            "src/calc/core.py",
+            "def total(n):\n    result = sum(range(n))\n    return result\n",
+        ),
+    ]);
+    let core = f.root.join("src/calc/core.py");
+    f.ide.toggle_breakpoint(&core, 3).unwrap();
+    let project = "sorite.python/project#.";
+    let mut config = ide_core::runconfig::RunConfiguration::new(
+        "calc",
+        "calc",
+        ide_core::runconfig::RunKind::Launch,
+    );
+    config.project = Some(project.into());
+    config.module = Some("calc".into());
+    config.args = vec!["4".into()];
+    f.ide
+        .save_run_configuration(config, ide_core::runconfig::Scope::Private, None)
+        .unwrap();
+    f.ide
+        .start_run_configuration("calc", ide_core::run_sessions::RunMode::Debug)
+        .unwrap();
+    wait(
+        &mut f.ide,
+        "the breakpoint in the module's import",
+        Duration::from_secs(60),
+        |ide| paused_at(ide, &core, 3),
+    );
+    assert_eq!(local(&mut f.ide, "result"), "6");
+    for (file, lines) in f.ide.breakpoints().clone() {
+        for line in lines {
+            f.ide.toggle_breakpoint(&file, line).unwrap();
+        }
+    }
+    f.ide.debug_continue().unwrap();
+    wait(&mut f.ide, "the end", Duration::from_secs(60), |ide| {
+        ide.debug_session().is_some_and(|s| !s.state().is_live())
+    });
+    let console: Vec<String> = f
+        .ide
+        .debug_session()
+        .unwrap()
+        .console()
+        .map(|l| l.text.clone())
+        .collect();
+    assert!(console.iter().any(|l| l.contains("value=6")), "{console:?}");
+
+    // Run starts the same module with the same arguments.
+    let session = f
+        .ide
+        .start_run_configuration("calc", ide_core::run_sessions::RunMode::Run)
+        .unwrap();
+    wait(&mut f.ide, "the run", Duration::from_secs(60), |ide| {
+        ide.run_session(&session).is_some_and(|s| s.is_finished())
+    });
+    let runs: Vec<RunId> = f.ide.run_session(&session).unwrap().components[0]
+        .runs
+        .clone();
+    let out = f
+        .ide
+        .task_output(*runs.last().unwrap(), OutputStream::Stdout)
+        .unwrap();
+    assert!(out.contains("value=6"), "{out}");
+
+    // A file is not a module name, and a debugger without module launches
+    // refuses rather than starting something else.
+    assert!(
+        f.ide
+            .debug_module_with(project, "src/calc", Vec::new())
+            .is_err()
+    );
+}
+
 const RUST_MAIN: &str = "fn total(items: &[i32]) -> i32 {
     let mut result = 0;
     for item in items {

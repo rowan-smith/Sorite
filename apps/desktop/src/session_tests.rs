@@ -50,6 +50,7 @@ fn twenty_and_conversations(ws: &Workspace) -> EditorSession {
                         path,
                         cursor: Some((i as u32 + 10, 3)),
                         top_line: i as u32,
+                        folds: Vec::new(),
                     })
                     .collect(),
                 pinned: 1,
@@ -169,5 +170,60 @@ fn a_deleted_file_is_not_reopened_and_says_so() {
             .iter()
             .any(|n| n.title.contains("no longer exist") || n.text.contains("no longer exist")),
         "a notice says a file is gone"
+    );
+}
+
+#[test]
+fn folds_are_saved_with_the_tab_and_put_back_where_they_still_fold() {
+    let text = "fn a() {\n    one();\n    two();\n}\nfn b() {\n    three();\n}\n";
+    let ws = Workspace::new()
+        .settings("[startup]\nmode = \"restoreSession\"\n")
+        .file("src/lib.rs", text);
+    let path = ws.path("src/lib.rs");
+    let mut h = ws.open();
+    h.state_mut().open_path_for_test(&path);
+    wait_until(&mut h, "the tab", |app| app.ide.documents().count() == 1);
+    frames(&mut h, 2);
+    let doc = h.state().ide.documents().next().unwrap().id;
+    h.state_mut()
+        .views
+        .get_mut(&doc)
+        .unwrap()
+        .fold_commands
+        .push(ide_workbench::model::folding::FoldCommand::FoldAll);
+    frames(&mut h, 2);
+    let folded = h.state().views[&doc].view(0).unwrap().folds().to_vec();
+    assert_eq!(folded, vec![1..3, 5..6]);
+    h.state_mut().save_session(true);
+    h.state().ide.flush_session();
+    let saved = h.state().capture_session();
+    let TabSession::File { folds, .. } = &saved.groups[0].tabs[0] else {
+        panic!("a file tab");
+    };
+    assert_eq!(folds, &vec![(0, 2), (4, 5)], "header and last hidden line");
+    drop(h);
+
+    // The second function no longer has a body to fold: only the first
+    // fold comes back.
+    std::fs::write(&path, "fn a() {\n    one();\n    two();\n}\nfn b() {}\n").unwrap();
+    let mut h = ws.open();
+    wait_until(&mut h, "the restored tab", |app| {
+        app.ide.documents().count() == 1
+    });
+    let doc = h.state().ide.documents().next().unwrap().id;
+    let start = Instant::now();
+    while h
+        .state()
+        .views
+        .get(&doc)
+        .is_none_or(|v| v.restore_folds.is_some())
+        && start.elapsed() < std::time::Duration::from_secs(10)
+    {
+        frames(&mut h, 1);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(
+        h.state().views[&doc].view(0).unwrap().folds(),
+        &[std::ops::Range { start: 1, end: 3 }]
     );
 }

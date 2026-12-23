@@ -1,6 +1,6 @@
 # 0110: Build selection reaches language servers
 
-- Status: Proposed (P4-022, 2026-12-22)
+- Status: Accepted (owner, 2026-12-23, at the P4-022 checkpoint, subject to the recorded capability limitations); proposed in P4-022
 - Date: 2026-12-22
 - Builds on: [0103](./0103-logical-project-model.md) (project model), [0105](./0105-workspace-refactoring-transactions.md) (refactoring transactions)
 
@@ -31,3 +31,16 @@ Measurement against rust-analyzer 1.97 also showed that it reports its own diagn
 - **Restart every server on any selection change.** Rejected: unrelated services lose their state and the acceptance criterion forbids it.
 - **Configure CMake automatically for the selected configuration.** Rejected: it runs workspace-controlled build code, which needs execution permission and consent.
 - **Offer pull diagnostics to every server.** Rejected for now: servers differ in how they combine pull and push; each needs its own measurement.
+
+## Addendum: selected, requested, applied and verified (2026-12-23)
+
+Required by the owner's acceptance of this ADR: a selection is reported at one of four states, each including the ones before it (`ide_core::semantics::ContextState`, on `SemanticContext.states` beside each selection).
+
+| State | Meaning | How it is decided |
+|---|---|---|
+| Selected | The person chose it; the server cannot be told about it | The provider's `apply_selection` does not honour the key |
+| Requested | The server's launch would carry it, but the process answering now was not started from that launch | Honoured on a fresh launch, but the service is not starting or running, or its launch configuration lacks it (for example a compile database written after the selection, with the server still running the earlier launch) |
+| Applied | The process answering now was launched with it; Sorite changed the launch, the server has not confirmed it | The service is starting or running, and applying the selection to the launch configuration it was started from changes nothing (`apply_selection` is now documented as idempotent) |
+| Verified | The server reported evidence that it uses it | No server reports its build context today, so nothing is verified yet; a per-server probe (for example clangd's inactive regions or rust-analyzer's inactive-code diagnostics against the selection) is carried |
+
+This replaces decision 2's single answer: a project is applied only when every selection is at least *applied*, which now also needs the running process to have been started from the launch, not just the launch to follow the selection. Results and refusals keep the P4-013 behaviour and name the lowest state reached ("requested, but its language server has not restarted with it yet; results may still follow its previous configuration"). Stale-generation protection, cancellation and the refusal of code changes on an unapplied context are unchanged. Choosing a build context in the native picker reports where the choice reached. No contract version change: the provider method is unchanged and the idempotency it already had is now stated.

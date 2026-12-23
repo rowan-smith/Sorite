@@ -261,6 +261,32 @@ fn line_keys_move_copy_and_delete_lines_as_the_webview_editor() {
     assert_eq!(active_text(h.state()), "two\none\nthree\n");
 }
 
+/// Comment toggling (P4-023) uses the tokens the document's language
+/// declares: `#` for TOML, none at all for plain text.
+#[test]
+fn comment_keys_toggle_the_languages_own_comments() {
+    let (_dir, mut h) = editor_in("conf.toml", "a = 1\n  b = 2\n", "", None);
+    caret(&mut h, 2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Slash);
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "# a = 1\n  b = 2\n");
+    assert_eq!(core_selection(&h), (4, 4), "the caret follows its text");
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("editor.toggleLineComment", &ctx);
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "a = 1\n  b = 2\n");
+    // TOML has no block comment: said, nothing changes.
+    h.state_mut().run_command("editor.toggleBlockComment", &ctx);
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "a = 1\n  b = 2\n");
+    let said = super::kit::notices(h.state());
+    assert!(said.contains("declares no block comments"), "{said}");
+    // One undo step brings the comment back.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "# a = 1\n  b = 2\n");
+}
+
 #[test]
 fn split_panes_show_one_document_and_keep_their_own_carets() {
     let (_dir, mut h) = editor_with("one\ntwo\nthree\n", "");
@@ -1694,4 +1720,110 @@ fn hostile_drops_are_bounded_and_never_block() {
     frames(&mut h, 200);
     let opened = h.state().ide.documents().count() - before;
     assert!(opened <= crate::app::MAX_DROPPED_FILES, "{opened} opened");
+}
+
+#[test]
+fn expand_selection_keys_grow_and_shrink_by_syntax() {
+    let (_dir, mut h) = editor_in("conf.toml", "[table]\nkey = \"value\"\n", "", None);
+    caret(&mut h, 10);
+    let grow = Modifiers::COMMAND | Modifiers::SHIFT | Modifiers::ALT;
+    h.key_press_modifiers(grow, Key::ArrowRight);
+    let mut grown = core_selection(&h);
+    for _ in 0..200 {
+        if grown != (10, 10) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        frames(&mut h, 1);
+        grown = core_selection(&h);
+    }
+    assert_eq!(grown, (8, 11), "the key's bare name");
+    h.key_press_modifiers(grow, Key::ArrowLeft);
+    frames(&mut h, 2);
+    assert_eq!(core_selection(&h), (10, 10), "back to the caret");
+    assert_eq!(active_text(h.state()), "[table]\nkey = \"value\"\n");
+}
+
+#[test]
+fn comments_imports_and_regions_fold_by_kind() {
+    let text = "\
+use std::fmt;
+use std::io;
+// region: helpers
+/// One.
+/// Two.
+fn a() {
+    one();
+}
+// endregion
+fn b() {}
+";
+    let (_dir, mut h) = editor_in("kinds.rs", text, "", None);
+    let folds = |h: &Harness<'static, SoriteApp>| {
+        let id = doc_id(h);
+        h.state().views[&id].view(0).unwrap().folds().to_vec()
+    };
+    // The syntax tree's folds arrive after the typing pause.
+    let id = doc_id(&h);
+    for _ in 0..300 {
+        frames(&mut h, 1);
+        if h.state().ide.syntax_folds(id).is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(
+        h.state().ide.syntax_folds(id).is_some(),
+        "syntax folds arrived"
+    );
+    frames(&mut h, 2);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("editor.foldComments", &ctx);
+    frames(&mut h, 2);
+    assert_eq!(folds(&h), vec![4..5], "the doc comment");
+    h.state_mut().run_command("editor.foldImports", &ctx);
+    frames(&mut h, 2);
+    let mut both = folds(&h);
+    both.sort_by_key(|r| r.start);
+    assert_eq!(both, vec![1..2, 4..5], "and the imports");
+    h.state_mut().run_command("editor.unfoldAll", &ctx);
+    h.state_mut().run_command("editor.foldRegions", &ctx);
+    frames(&mut h, 2);
+    assert_eq!(folds(&h), vec![3..9], "the region, through its end marker");
+}
+
+/// P4-023 minimap: off by default (no strip, nothing drawn); with the
+/// setting on, a strip labelled "Minimap" beside the text, and a click
+/// near its bottom scrolls the editor down there.
+#[test]
+fn the_minimap_is_off_by_default_and_scrolls_when_on() {
+    let text: String = (0..400)
+        .map(|i| format!("line {i} with some text\n"))
+        .collect();
+    let (_dir, h) = editor_in("doc.txt", &text, "", None);
+    assert!(h.query_by_label("Minimap").is_none(), "off by default");
+    drop(h);
+    let (_dir, mut h) = editor_in("doc.txt", &text, "[editor]\nminimap = true\n", None);
+    let top = |h: &Harness<'static, SoriteApp>| {
+        let id = doc_id(h);
+        h.state().views[&id].view(0).unwrap().top_line()
+    };
+    assert_eq!(top(&h), 0);
+    let strip = h.get_by_label("Minimap").rect();
+    let at = egui::pos2(strip.center().x, strip.min.y + strip.height() * 0.9);
+    h.hover_at(at);
+    h.event(egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    });
+    h.event(egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    });
+    frames(&mut h, 3);
+    assert!(top(&h) > 100, "scrolled to the clicked part: {}", top(&h));
 }

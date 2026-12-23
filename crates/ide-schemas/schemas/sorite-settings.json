@@ -104,7 +104,9 @@
         "rainbow_brackets": {"type": "boolean", "deprecated": true, "description": "Deprecated: enable the Rainbow Brackets extension instead. Read once to initialise its enablement when there is no explicit choice; never written."},
         "format_on_save": {"type": "boolean", "default": false, "description": "Format with the language server before saving."},
         "tab_size": {"type": "integer", "minimum": 1, "maximum": 16, "default": 4, "description": "Indentation width in columns."},
-        "insert_spaces": {"type": "boolean", "default": true, "description": "Indent with spaces instead of tabs."}
+        "insert_spaces": {"type": "boolean", "default": true, "description": "Indent with spaces instead of tabs."},
+        "detect_indentation": {"type": "boolean", "default": true, "description": "Indent as the file already does (spaces and their width, or tabs) unless EditorConfig or a per-language setting says otherwise."},
+        "minimap": {"type": "boolean", "default": false, "description": "Show a scaled overview of the document beside the editor, with problem, change, find and caret markers; click or drag it to scroll."}
       }
     },
     "keymap": {"type": "string", "description": "Base keymap, `publisher.extension/id` of a contributed keymap, such as `sorite.keymap-intellij/intellij`; unset uses Sorite's keys. `[keybindings]` still win."},
@@ -115,7 +117,17 @@
       "description": "Tests (`[tests]`).",
       "additionalProperties": false,
       "properties": {
-        "continuous": {"type": "boolean", "description": "Run the affected tests after files change (experimental). Off by default."}
+        "continuous": {"type": "boolean", "description": "Run the affected tests after files change (experimental). Off by default."},
+        "continuous_selection": {"enum": ["affected", "all"], "default": "affected", "description": "What continuous testing runs after a source file (not a test file) changes: the affected tests (`affected`, never a complete list) or all of the project's tests (`all`)."},
+        "history_days": {"type": "integer", "minimum": 0, "maximum": 3650, "default": 30, "description": "Days test results and coverage totals are kept in the test history; `0` keeps none."}
+      }
+    },
+    "profiling": {
+      "type": "object",
+      "description": "Profiles (`[profiling]`).",
+      "additionalProperties": false,
+      "properties": {
+        "kept_days": {"type": "integer", "minimum": 0, "maximum": 3650, "default": 30, "description": "Days a profile kept by name stays; older kept profiles are deleted when the Profiler next lists them."}
       }
     },
     "experiments": {

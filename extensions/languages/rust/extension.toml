@@ -25,6 +25,7 @@ api = "^0.1"
 
 [[contributes.languages]]
 id = "rust"
+comments = { line = "//", block = ["/*", "*/"] }
 name = "Rust"
 icon = { badge = "RS", tone = "orange" }
 classify = [

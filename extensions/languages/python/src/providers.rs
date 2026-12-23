@@ -900,6 +900,16 @@ impl LanguageProvider for PythonTasks {
                 }
                 (vec!["-m".into(), name.into()], PythonParser::default())
             }
+            // A run configuration's module (P4-026): any dotted module
+            // name, listed or not, run from the project's folder.
+            Some(("module", name)) => {
+                if !ide_language_api::provider::DebugRequest::valid_module(name) {
+                    return Err(ProviderError::Invalid(format!(
+                        "`{name}` is not a Python module name"
+                    )));
+                }
+                (vec!["-m".into(), name.into()], PythonParser::default())
+            }
             Some(("test", "pytest")) => {
                 let report = results_file();
                 (
@@ -1197,6 +1207,12 @@ pub(crate) fn src_layout_root(program: &Path) -> Option<PathBuf> {
         .then(|| src.to_path_buf())
 }
 
+/// What a Python debug session runs.
+enum Target {
+    Program(PathBuf),
+    Module(String),
+}
+
 #[derive(Debug)]
 pub(crate) struct PythonDebug {
     id: ProviderId,
@@ -1355,18 +1371,45 @@ impl LanguageProvider for PythonDebug {
     /// debugpy.adapter`), run by the selected interpreter. The adapter
     /// talks to the program it starts over a loopback connection only.
     fn debug_plan(&self, config: &DebugConfig) -> Result<LaunchPlan, ProviderError> {
-        let DebugRequest::Launch { program, .. } = &config.request else {
-            return self.attach_plan(config);
+        // What runs: a script file, or a module by name (`python -m`,
+        // contract 3.24) from the project's folder.
+        let (target, args, src) = match &config.request {
+            DebugRequest::Attach { .. } => return self.attach_plan(config),
+            DebugRequest::Launch { program, args } => {
+                let script = program
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("py"));
+                if !program.is_absolute() || !program.is_file() || !script {
+                    return Err(ProviderError::Invalid(format!(
+                        "{} is not a Python file",
+                        program.display()
+                    )));
+                }
+                (
+                    Target::Program(program.clone()),
+                    args.clone(),
+                    src_layout_root(program),
+                )
+            }
+            DebugRequest::Module { module, args } => {
+                if !DebugRequest::valid_module(module) {
+                    return Err(ProviderError::Invalid(format!(
+                        "`{module}` is not a Python module name"
+                    )));
+                }
+                let Some(cwd) = config.cwd.as_deref().filter(|c| c.is_absolute()) else {
+                    return Err(ProviderError::Invalid(
+                        "a module is started from its project's folder, and none was given".into(),
+                    ));
+                };
+                // A `src`-layout package imports as tasks run it.
+                let top = module.split('.').next().unwrap_or(module);
+                let src = cwd.join("src");
+                let src = (src.join(top).is_dir() || src.join(format!("{top}.py")).is_file())
+                    .then_some(src);
+                (Target::Module(module.clone()), args.clone(), src)
+            }
         };
-        let script = program
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("py"));
-        if !program.is_absolute() || !program.is_file() || !script {
-            return Err(ProviderError::Invalid(format!(
-                "{} is not a Python file",
-                program.display()
-            )));
-        }
         let interpreter = config
             .toolchain
             .clone()
@@ -1384,18 +1427,17 @@ impl LanguageProvider for PythonDebug {
         let cwd = config
             .cwd
             .clone()
-            .or_else(|| program.parent().map(Path::to_path_buf))
+            .or_else(|| match &target {
+                Target::Program(p) => p.parent().map(Path::to_path_buf),
+                Target::Module(_) => None,
+            })
             .unwrap_or_default();
-        let DebugRequest::Launch { args, .. } = &config.request else {
-            unreachable!("attach was refused above")
-        };
         // debugpy's documented launch configuration: output comes back as
         // protocol events, and only the user's code is stepped into.
         let mut arguments = json!({
             "name": config.name,
             "type": "debugpy",
             "request": "launch",
-            "program": program,
             "args": args,
             "cwd": cwd,
             "python": [interpreter.clone()],
@@ -1405,9 +1447,11 @@ impl LanguageProvider for PythonDebug {
             "showReturnValue": false,
             "env": config.env,
         });
-        // A module of a `src`-layout package imports the package as tasks
-        // run it: with `src` on the import path.
-        if let Some(src) = src_layout_root(program) {
+        match &target {
+            Target::Program(p) => arguments["program"] = json!(p),
+            Target::Module(m) => arguments["module"] = json!(m),
+        }
+        if let Some(src) = src {
             let mut path = src.to_string_lossy().into_owned();
             if let Some(existing) = std::env::var_os("PYTHONPATH").filter(|p| !p.is_empty()) {
                 path.push(if cfg!(windows) { ';' } else { ':' });

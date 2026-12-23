@@ -51,8 +51,44 @@ pub struct SemanticContext {
     /// The project's explicit selections: (setting key, value), such as
     /// `project.configuration = Release` or `project.variant = net8.0`.
     pub selected: Vec<(String, String)>,
-    /// Whether the semantic answers for this project follow them.
+    /// How far each selection reached, in the order of `selected`.
+    pub states: Vec<ContextState>,
+    /// Whether the semantic answers for this project follow every
+    /// selection: each is at least [`ContextState::Applied`].
     pub applied: bool,
+}
+
+/// How far one selected build context reached the project's language
+/// server. Each state includes the ones before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ContextState {
+    /// Chosen by the person; the server cannot be told about it, so its
+    /// answers follow its own default.
+    Selected,
+    /// The server's launch carries it (its provider changes the launch
+    /// for it), but the process answering now was not started from that
+    /// launch: it is not running, or it still runs the launch from
+    /// before the selection changed.
+    Requested,
+    /// The process answering now (starting or running) was launched with
+    /// it. Sorite changed the launch; the server has not confirmed it.
+    Applied,
+    /// The server reported evidence that it uses it. No server reports
+    /// its build context today, so nothing reaches this state yet.
+    Verified,
+}
+
+impl ContextState {
+    fn words(self) -> &'static str {
+        match self {
+            Self::Selected => "not applied by its language server",
+            Self::Requested => "requested, but its language server has not restarted with it yet",
+            Self::Applied => {
+                "applied when its language server started, not confirmed by the server"
+            }
+            Self::Verified => "confirmed by its language server",
+        }
+    }
 }
 
 impl SemanticContext {
@@ -61,37 +97,102 @@ impl SemanticContext {
         if self.applied || self.selected.is_empty() {
             return None;
         }
-        let chosen: Vec<String> = self
-            .selected
+        let (state, chosen) = self.least();
+        let tail = match state {
+            ContextState::Requested => "results may still follow its previous configuration",
+            _ => "results follow the server's default",
+        };
+        Some(format!(
+            "{project}: the selected {} is {}; {tail}",
+            chosen.join(" and "),
+            state.words()
+        ))
+    }
+
+    /// One sentence per selection state, for a project's details (also
+    /// when every selection is applied), or `None` with no selection.
+    pub fn describe(&self, project: &str) -> Option<String> {
+        if self.selected.is_empty() {
+            return None;
+        }
+        let mut parts = Vec::new();
+        for state in [
+            ContextState::Selected,
+            ContextState::Requested,
+            ContextState::Applied,
+            ContextState::Verified,
+        ] {
+            let chosen = self.with_state(state);
+            if !chosen.is_empty() {
+                parts.push(format!("{} {}", chosen.join(" and "), state.words()));
+            }
+        }
+        Some(format!("{project}: selected {}", parts.join("; ")))
+    }
+
+    /// The lowest state any selection reached, and those selections.
+    fn least(&self) -> (ContextState, Vec<String>) {
+        let state = self
+            .states
             .iter()
-            .map(|(key, value)| {
+            .copied()
+            .min()
+            .unwrap_or(ContextState::Selected);
+        (state, self.with_state(state))
+    }
+
+    fn with_state(&self, state: ContextState) -> Vec<String> {
+        self.selected
+            .iter()
+            .zip(&self.states)
+            .filter(|(_, s)| **s == state)
+            .map(|((key, value), _)| {
                 format!(
                     "{} {value}",
                     key.strip_prefix("project.").unwrap_or(key.as_str())
                 )
             })
-            .collect();
-        Some(format!(
-            "{project}: the selected {} is not applied by its language server; results follow the server's default",
-            chosen.join(" and ")
-        ))
+            .collect()
     }
 }
 
 impl Ide {
     /// How semantic answers for `project` relate to its explicitly
     /// selected configuration, target or environment. A selection is
-    /// applied when the project's language server is launched to follow
-    /// it (P4-022: clangd reads the selected configuration's compile
-    /// database, rust-analyzer enables a selected feature variant); any
-    /// other leaves the project not applied, so operations that change
-    /// code on its strength refuse (P4-013) and results say so.
+    /// requested when the project's language server's launch follows it
+    /// (P4-022: clangd reads the selected configuration's compile
+    /// database, rust-analyzer enables a selected feature variant), and
+    /// applied once the process answering was started from that launch.
+    /// Anything short of applied leaves the project not applied, so
+    /// operations that change code on its strength refuse (P4-013) and
+    /// results say so ([`ContextState`]).
     pub fn semantic_context(&self, project: &str) -> SemanticContext {
         let selected = self.project_selections(project);
-        let honoured = self.applied_selections(project);
+        if selected.is_empty() {
+            return SemanticContext {
+                selected,
+                states: Vec::new(),
+                applied: true,
+            };
+        }
+        let requested = self.requested_selections(project);
+        let launched = self.launched_selections(project, &selected);
+        let states: Vec<ContextState> = selected
+            .iter()
+            .map(|(key, _)| {
+                if !requested.contains(key) {
+                    ContextState::Selected
+                } else if launched.contains(key) {
+                    ContextState::Applied
+                } else {
+                    ContextState::Requested
+                }
+            })
+            .collect();
         SemanticContext {
-            applied: selected.iter().all(|(key, _)| honoured.contains(key)),
+            applied: states.iter().all(|s| *s >= ContextState::Applied),
             selected,
+            states,
         }
     }
 

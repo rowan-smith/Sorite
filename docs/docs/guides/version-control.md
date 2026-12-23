@@ -46,6 +46,10 @@ Operations never ask for passwords. HTTPS remotes need a credential helper and S
 
 **Compare with Revision…** (palette) asks for a revision, branch or tag and compares it with the file as it is now. These comparisons are read-only.
 
+**Ignore Whitespace** on the comparison bar counts lines that differ only in spaces and tabs as unchanged, so a reindented block stops hiding the real change. While it is on, the comparison offers no stage or other provider actions, because they would leave out the whitespace changes.
+
+**Compare with Saved** and **Compare with Clipboard** (palette and the editor tab's menu) work in any open folder, with or without version control. Compare with Clipboard compares the text you copied with the editor's text, as it was when you asked. A local history copy compares from the file's history (see the editor guide).
+
 <ThemedImage
   alt="Unstaged changes of lib.rs side by side: line 5 changed from “net * 12 / 10” to “net * 6 / 5”, with Stage Selection and Stage File."
   sources={{
@@ -84,7 +88,7 @@ A file with conflicts shows as a conflict in the Version Control tool window and
 
 - The pane shows **Ours** (your branch), **Base** (the common ancestor, where there is one) and **Theirs** (the branch being merged), as the provider names them. The file below is the result, and you edit it as usual.
 - **Previous Conflict** and **Next Conflict** move between conflicts, and the counter says which one you are on. **Accept Ours**, **Accept Theirs**, **Accept Both** and **Accept Base** replace the current conflict. **Merge Automatically** merges every conflict that can be merged line by line.
-- **Mark Resolved** is enabled once no conflict marker lines are left; until then its tooltip says how many remain. It saves nothing for you: save the file first. **Close Merge** closes the pane and leaves the file as it is.
+- **Mark Resolved** is enabled once no conflict marker lines are left; until then its tooltip says how many remain (every marker line of a conflict block, plus any stray `<<<<<<<` or `>>>>>>>` line). It saves nothing for you: save the file first. **Close Merge** closes the pane and leaves the file as it is.
 
 ![The merge editor for a conflict in lib.rs: Ours, Base and Theirs side by side with Accept Ours, Accept Theirs, Accept Both and Merge Automatically, and the result below.](/img/docs/guides/version-control/merge-dark.png)
 

@@ -65,6 +65,51 @@ fn compare_with_saved_shows_the_cores_hunks_against_the_file_on_disk() {
     assert_every_control_named(h.root().accesskit_node());
 }
 
+/// Compare with Clipboard (P4-023): the clipboard's text against the
+/// editor's, with Ignore Whitespace on the comparison bar; with nothing on
+/// the clipboard it says so and opens nothing.
+#[test]
+fn compare_with_clipboard_and_ignore_whitespace() {
+    let ws = Workspace::new().file("src/main.rs", "fn main() {\n    run();\n}\n");
+    let mut h = ws.open_file("src/main.rs");
+    frames(&mut h, 2);
+    let doc = h.state().active().unwrap();
+    h.state_mut()
+        .open_clipboard_comparison(doc, Some(String::new()));
+    frames(&mut h, 2);
+    assert!(super::kit::notices(h.state()).contains("holds no text"));
+    assert!(
+        h.state()
+            .shell
+            .active_tab()
+            .and_then(|t| t.comparison())
+            .is_none()
+    );
+
+    let copied = "fn main() {\n\trun( );\n}\n".to_owned();
+    h.state_mut().open_clipboard_comparison(doc, Some(copied));
+    let hunks = |app: &super::super::SoriteApp| {
+        let id = app.shell.active_tab().and_then(|t| t.comparison())?;
+        match app.ide.vcs_comparison(id) {
+            Some(ide_core::vcs::diff::ComparisonState::Ready(v))
+                if matches!(v.left.side, ide_core::vcs::diff::DiffSide::Clipboard(_)) =>
+            {
+                Some((v.diff.as_ref()?.hunks.len(), v.ignore_whitespace))
+            }
+            _ => None,
+        }
+    };
+    wait_until(&mut h, "the clipboard comparison", |app| {
+        hunks(app) == Some((1, false))
+    });
+    frames(&mut h, 2);
+    h.get_by_label("Ignore Whitespace").click();
+    wait_until(&mut h, "whitespace ignored", |app| {
+        hunks(app) == Some((0, true))
+    });
+    assert_every_control_named(h.root().accesskit_node());
+}
+
 /// A confirmation answers Cancel by default: Enter on a fresh dialog
 /// takes the safe answer, here "Stay restricted".
 #[test]

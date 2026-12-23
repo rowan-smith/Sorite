@@ -860,6 +860,8 @@ impl Ide {
                 // a build output: remember when it was built.
                 std::fs::metadata(program).and_then(|m| m.modified()).ok()
             }
+            // A module runs from source: nothing was built.
+            DebugRequest::Module { .. } => None,
         };
         let id = self.debug.next_id;
         self.debug.next_id += 1;
@@ -872,7 +874,7 @@ impl Ide {
             },
             adapter_id: plan.adapter_id.clone(),
             request: match plan.request {
-                DebugRequest::Launch { .. } => RequestKind::Launch,
+                DebugRequest::Launch { .. } | DebugRequest::Module { .. } => RequestKind::Launch,
                 DebugRequest::Attach { .. } => RequestKind::Attach,
             },
             arguments: plan.arguments.clone(),
@@ -893,7 +895,7 @@ impl Ide {
             } => {
                 let folder = match &plan.request {
                     DebugRequest::Launch { program, .. } => program.clone(),
-                    DebugRequest::Attach { .. } => plan.cwd.clone(),
+                    DebugRequest::Attach { .. } | DebugRequest::Module { .. } => plan.cwd.clone(),
                 };
                 let (key, config) = self.debug_language_server(&folder, language)?;
                 self.services
@@ -953,6 +955,8 @@ impl Ide {
         let evidence = Arc::new(Mutex::new(Evidence::default()));
         let program = match &plan.request {
             DebugRequest::Launch { program, .. } => program.clone(),
+            // A module runs from its project's folder (checked above).
+            DebugRequest::Module { .. } => plan.cwd.clone(),
             DebugRequest::Attach { .. } => {
                 evidence.lock().unwrap_or_else(|p| p.into_inner()).done = true;
                 self.debug.sessions.push(Active {
@@ -1304,6 +1308,41 @@ impl Ide {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         self.start_debugging_masked(plan, &label, secrets, Some(project), holder)
+    }
+
+    /// Debug a module of `project` by name (Python's `python -m`) as a
+    /// run configuration describes it.
+    pub(crate) fn debug_module_options(
+        &mut self,
+        project: &str,
+        module: &str,
+        options: LaunchOptions,
+        holder: Holder,
+    ) -> Result<u64, String> {
+        let secrets = options.secret_values.clone();
+        let mut plan = self.debug_launch_plan_for_module(project, module, options)?;
+        if let Some(provider) = self.debug_provider_of(project) {
+            self.approve_declared_plan(&provider, &mut plan)?;
+        }
+        self.start_debugging_masked(plan, module, secrets, Some(project), holder)
+    }
+
+    /// Debug a module of `project` by name, with arguments.
+    pub fn debug_module_with(
+        &mut self,
+        project: &str,
+        module: &str,
+        args: Vec<String>,
+    ) -> Result<u64, String> {
+        self.debug_module_options(
+            project,
+            module,
+            LaunchOptions {
+                args,
+                ..Default::default()
+            },
+            Holder::Person,
+        )
     }
 
     /// Debug an executable a task run reported building.

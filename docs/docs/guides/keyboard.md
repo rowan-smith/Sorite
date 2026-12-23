@@ -49,10 +49,12 @@ These keys belong to the controls themselves, not to commands, so they cannot be
 
 | Command | Windows and Linux | macOS | Id |
 |---|---|---|---|
+| Expand Selection | Ctrl+Alt+Shift+Right | ⌘⌥⇧→ | `edit.expandSelection` |
 | Find | Ctrl+F | ⌘F | `edit.find` |
 | Redo | Ctrl+Shift+Z | ⌘⇧Z | `edit.redo` |
 | Replace | Ctrl+H | ⌘H | `edit.replace` |
 | Select All | Ctrl+A | ⌘A | `edit.selectAll` |
+| Shrink Selection | Ctrl+Alt+Shift+Left | ⌘⌥⇧← | `edit.shrinkSelection` |
 | Undo | Ctrl+Z | ⌘Z | `edit.undo` |
 
 ## File
@@ -136,5 +138,7 @@ The native workbench's own commands. They give way to the shortcuts above on a c
 | Copy Line Up | Alt+Shift+Up | ⌥⇧↑ | `editor.copyLineUp` |
 | Duplicate Line | Alt+Shift+Down | ⌥⇧↓ | `editor.duplicateLine` |
 | Delete Line | Ctrl+Shift+K | ⌘⇧K | `editor.deleteLine` |
+| Toggle Line Comment | Ctrl+/ | ⌘/ | `editor.toggleLineComment` |
+| Toggle Block Comment | Alt+Shift+A | ⌥⇧A | `editor.toggleBlockComment` |
 | Go to Next Change | Alt+F5 | ⌥F5 | `vcs.nextChange` |
 | Go to Previous Change | Alt+Shift+F5 | ⌥⇧F5 | `vcs.previousChange` |

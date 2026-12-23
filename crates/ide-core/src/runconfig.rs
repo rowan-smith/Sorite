@@ -257,6 +257,31 @@ impl Component {
     }
 }
 
+/// What a profile configuration measures (P4-025), as written:
+/// `profile_kind = "allocations"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProfileMeasure {
+    #[default]
+    Cpu,
+    Allocations,
+}
+
+impl ProfileMeasure {
+    fn is_cpu(&self) -> bool {
+        *self == ProfileMeasure::Cpu
+    }
+}
+
+impl From<ProfileMeasure> for ide_languages::profiling::ProfileKind {
+    fn from(m: ProfileMeasure) -> Self {
+        match m {
+            ProfileMeasure::Cpu => Self::Cpu,
+            ProfileMeasure::Allocations => Self::Allocations,
+        }
+    }
+}
+
 /// One configuration as written in a file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -291,6 +316,10 @@ pub struct RunConfiguration {
     /// (custom).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
+    /// Launch: a module of the project run by name (`python -m
+    /// <module>`, P4-026) instead of a program or target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,
     /// Relative to the folder.
@@ -309,6 +338,9 @@ pub struct RunConfiguration {
     /// `launchSettings.json` profile).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_profile: Option<String>,
+    /// Profile: what to measure (P4-025); CPU when not written.
+    #[serde(default, skip_serializing_if = "ProfileMeasure::is_cpu")]
+    pub profile_kind: ProfileMeasure,
     #[serde(default)]
     pub console: Console,
     /// A page to open once started (the person's browser; never fetched).
@@ -338,12 +370,14 @@ impl RunConfiguration {
             toolchain: None,
             build_configuration: None,
             program: None,
+            module: None,
             args: Vec::new(),
             cwd: None,
             env: Vec::new(),
             before: Vec::new(),
             adapter: None,
             launch_profile: None,
+            profile_kind: ProfileMeasure::Cpu,
             console: Console::default(),
             browser: None,
             process: None,
@@ -1057,10 +1091,29 @@ pub fn check(config: &RunConfiguration, scope: Scope) -> Vec<Issue> {
     }
     match &config.kind {
         RunKind::Launch => {
-            if config.target.is_none() && config.program.is_none() {
+            let starts = [
+                config.target.is_some(),
+                config.program.is_some(),
+                config.module.is_some(),
+            ];
+            match starts.iter().filter(|s| **s).count() {
+                0 => issues.push(Issue::error(
+                    Some(id),
+                    "a launch needs a target, a program or a module",
+                )),
+                1 => {}
+                _ if config.module.is_some() => issues.push(Issue::error(
+                    Some(id),
+                    "a launch of a module names no target or program",
+                )),
+                _ => {}
+            }
+            if let Some(module) = &config.module
+                && !ide_languages::provider::DebugRequest::valid_module(module)
+            {
                 issues.push(Issue::error(
                     Some(id),
-                    "a launch needs a target or a program",
+                    format!("`{module}` is not a module name (dotted names only, as `pkg.cli`)"),
                 ));
             }
             if let Some(program) = &config.program
