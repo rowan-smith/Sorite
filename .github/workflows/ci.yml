@@ -793,6 +793,18 @@ jobs:
         env:
           LLVM_OBJDUMP: llvm-objdump-18
         run: cargo test --locked -p ide-artifacts-native --test native_real -- --ignored
+      - name: Semantic readiness of on-demand servers (Pyright, TypeScript, clangd; P4-034 checkpoint)
+        # The first rename after opening must cover every user, and servers
+        # that can never load a project (no tsconfig, no compile database)
+        # must refuse it.
+        if: ${{ !cancelled() && matrix.slice == 'core' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/clangd-bin"
+          ln -sf "$(command -v clangd-18)" "$RUNNER_TEMP/clangd-bin/clangd"
+          export PATH="$RUNNER_TEMP/clangd-bin:$PATH"
+          export SORITE_TS5="$(dirname "$(npm root --global)")"
+          test -f "$SORITE_TS5/node_modules/typescript/lib/tsserver.js"
+          cargo test --locked -p ide-core --features testing --test refactoring_real -- --ignored --test-threads=1 first_rename_after_opening without_a
       - name: Managed installs from the bundled catalogue (Node.js, .NET SDK)
         # Real downloads from the vendors, verified, then discovered (013C).
         if: ${{ !cancelled() && matrix.slice == 'core' }}
