@@ -1791,3 +1791,39 @@ fn b() {}
     frames(&mut h, 2);
     assert_eq!(folds(&h), vec![3..9], "the region, through its end marker");
 }
+
+/// P4-023 minimap: off by default (no strip, nothing drawn); with the
+/// setting on, a strip labelled "Minimap" beside the text, and a click
+/// near its bottom scrolls the editor down there.
+#[test]
+fn the_minimap_is_off_by_default_and_scrolls_when_on() {
+    let text: String = (0..400)
+        .map(|i| format!("line {i} with some text\n"))
+        .collect();
+    let (_dir, h) = editor_in("doc.txt", &text, "", None);
+    assert!(h.query_by_label("Minimap").is_none(), "off by default");
+    drop(h);
+    let (_dir, mut h) = editor_in("doc.txt", &text, "[editor]\nminimap = true\n", None);
+    let top = |h: &Harness<'static, SoriteApp>| {
+        let id = doc_id(h);
+        h.state().views[&id].view(0).unwrap().top_line()
+    };
+    assert_eq!(top(&h), 0);
+    let strip = h.get_by_label("Minimap").rect();
+    let at = egui::pos2(strip.center().x, strip.min.y + strip.height() * 0.9);
+    h.hover_at(at);
+    h.event(egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    });
+    h.event(egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    });
+    frames(&mut h, 3);
+    assert!(top(&h) > 100, "scrolled to the clicked part: {}", top(&h));
+}

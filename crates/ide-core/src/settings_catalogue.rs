@@ -293,6 +293,7 @@ const META: &[Meta] = &[
         C::Editor,
         Live,
     ),
+    meta("editor.minimap", "Show the minimap", C::Editor, Live),
     meta("inspections.profile", "Inspection profile", C::Editor, Live),
     meta(
         "schemas.enabled",

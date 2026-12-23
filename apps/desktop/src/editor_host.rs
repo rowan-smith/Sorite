@@ -1225,7 +1225,17 @@ pub fn show(
     let full = ui.available_rect_before_wrap();
     let tokens = crate::style::tokens(ui.ctx());
     let scrollbar = tokens.sizes.scrollbar;
-    let rect = Rect::from_min_max(full.min, Pos2::new(full.max.x - scrollbar, full.max.y));
+    // The minimap strip, between the text and the scroll bar, only while
+    // its setting is on and the editor is wide enough.
+    let minimap_w = if ide.settings().editor.minimap && full.width() > 4.0 * crate::minimap::WIDTH {
+        crate::minimap::WIDTH
+    } else {
+        0.0
+    };
+    let rect = Rect::from_min_max(
+        full.min,
+        Pos2::new(full.max.x - scrollbar - minimap_w, full.max.y),
+    );
     // The editor is a `Ui` of its own that senses input, so that its id is
     // at once the focused widget, the text input node of the accessibility
     // tree and the parent of the text run nodes. Its id does not depend on
@@ -1498,10 +1508,26 @@ pub fn show(
     }
 
     // Scroll bar.
-    let bar = Rect::from_min_max(Pos2::new(rect.max.x, rect.min.y), full.max);
+    let bar = Rect::from_min_max(Pos2::new(rect.max.x + minimap_w, rect.min.y), full.max);
     let bar_response = ui.interact(bar, widget_id.with("scrollbar"), Sense::click_and_drag());
     let (top_frac, shown_frac) = view.scroll_fraction(&src!());
     let lines = ide.document(id).map_or(1, |d| d.text.len_lines()).max(1);
+    // Minimap: a click or drag centres the editor on that line.
+    let minimap = (minimap_w > 0.0).then(|| {
+        Rect::from_min_max(
+            Pos2::new(rect.max.x, rect.min.y),
+            Pos2::new(rect.max.x + minimap_w, full.max.y),
+        )
+    });
+    if let Some(strip) = minimap {
+        let response = ui.interact(strip, widget_id.with("minimap"), Sense::click_and_drag());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ScrollBar, true, "Minimap"));
+        if let Some(p) = response.interact_pointer_pos() {
+            let line = crate::minimap::line_at(strip, lines, p.y);
+            let shown = view.visible_lines().len();
+            view.scroll_to_line(line.saturating_sub(shown / 2));
+        }
+    }
     if let Some(p) = bar_response.interact_pointer_pos() {
         let thumb_h = (bar.height() * shown_frac).max(tokens.sizes.thumb_min);
         let pv = &mut state.panes[pane];
@@ -1983,6 +2009,49 @@ pub fn show(
             thumb,
             crate::style::radius(tokens.shape.radius),
             color(extras.theme.gutter_foreground).gamma_multiply(0.5),
+        );
+    }
+
+    if let (Some(strip), Some(d)) = (minimap, ide.document(id)) {
+        let line_of = |c: usize| d.text.char_to_position(c.min(d.text.len_chars())).line;
+        let marks = crate::minimap::Marks {
+            problems: d
+                .diagnostics
+                .iter()
+                .filter_map(|p| match p.severity {
+                    ide_core::documents::Severity::Error => Some((line_of(p.range.start), true)),
+                    ide_core::documents::Severity::Warning => Some((line_of(p.range.start), false)),
+                    _ => None,
+                })
+                .take(crate::minimap::MAX_MARKERS)
+                .collect(),
+            changes: extras.changes.iter().map(|m| m.lines.clone()).collect(),
+            found: extras
+                .found
+                .iter()
+                .flat_map(|f| f.iter())
+                .take(crate::minimap::MAX_MARKERS)
+                .map(|r| line_of(r.start))
+                .collect(),
+            carets: view.selections().iter().map(|s| s.head.line).collect(),
+        };
+        let colors = crate::minimap::Colors {
+            background: color(extras.theme.gutter_background),
+            text: color(extras.theme.foreground).gamma_multiply(0.45),
+            viewport: color(extras.theme.selection).gamma_multiply(0.5),
+            error: color(extras.theme.error),
+            warning: color(extras.theme.warning),
+            change: color(extras.theme.info),
+            found: color(extras.theme.highlight),
+            caret: color(extras.theme.caret).gamma_multiply(0.6),
+        };
+        crate::minimap::paint(
+            &ui.painter_at(strip),
+            strip,
+            &d.text,
+            view.visible_lines(),
+            &marks,
+            &colors,
         );
     }
 

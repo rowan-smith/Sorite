@@ -1124,6 +1124,8 @@ pub struct EditorSettings {
     /// Indent as the file already does (spaces and their width, or tabs)
     /// unless EditorConfig or a `[language.<id>]` setting says otherwise.
     pub detect_indentation: bool,
+    /// The minimap beside the editor (P4-023); off by default.
+    pub minimap: bool,
 }
 
 /// Per-language overrides (`[language.rust]` and so on); unset values use
@@ -1177,6 +1179,7 @@ impl Default for EditorSettings {
             tab_size: 4,
             insert_spaces: true,
             detect_indentation: true,
+            minimap: false,
         }
     }
 }

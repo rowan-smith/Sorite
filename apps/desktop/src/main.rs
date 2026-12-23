@@ -17,6 +17,7 @@ mod hierarchy_ui;
 mod icons;
 mod labels;
 mod macos_menu;
+mod minimap;
 mod panel_hosts;
 mod present;
 mod preview_host;

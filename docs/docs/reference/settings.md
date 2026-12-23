@@ -363,6 +363,16 @@ Indent with spaces instead of tabs.
 - **Default:** `true`
 - **Scopes:** application, language
 
+### Show the minimap
+
+`editor.minimap`
+
+Show a scaled overview of the document beside the editor, with problem, change, find and caret markers; click or drag it to scroll.
+
+- **Type:** boolean
+- **Default:** `false`
+- **Scopes:** application
+
 ### Tab size
 
 `editor.tab_size`

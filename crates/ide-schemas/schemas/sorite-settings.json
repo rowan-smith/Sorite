@@ -105,7 +105,8 @@
         "format_on_save": {"type": "boolean", "default": false, "description": "Format with the language server before saving."},
         "tab_size": {"type": "integer", "minimum": 1, "maximum": 16, "default": 4, "description": "Indentation width in columns."},
         "insert_spaces": {"type": "boolean", "default": true, "description": "Indent with spaces instead of tabs."},
-        "detect_indentation": {"type": "boolean", "default": true, "description": "Indent as the file already does (spaces and their width, or tabs) unless EditorConfig or a per-language setting says otherwise."}
+        "detect_indentation": {"type": "boolean", "default": true, "description": "Indent as the file already does (spaces and their width, or tabs) unless EditorConfig or a per-language setting says otherwise."},
+        "minimap": {"type": "boolean", "default": false, "description": "Show a scaled overview of the document beside the editor, with problem, change, find and caret markers; click or drag it to scroll."}
       }
     },
     "keymap": {"type": "string", "description": "Base keymap, `publisher.extension/id` of a contributed keymap, such as `sorite.keymap-intellij/intellij`; unset uses Sorite's keys. `[keybindings]` still win."},

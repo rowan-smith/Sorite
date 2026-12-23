@@ -96,12 +96,13 @@ Folds are saved with the folder's session and come back when the tab reopens, bu
   }}
 />
 
-## Guides, brackets and sticky scroll
+## Guides, brackets, sticky scroll and minimap
 
 - **Indentation guides:** a thin line at each indentation level. On by default; set `indent_guides = false` under `[editor]` in `settings.toml` to turn them off. With the bundled Rainbow Indents extension on, its guides (coloured by level, as lines or bands, with the scope around the caret drawn stronger) replace these ([editor appearance extensions](./editor-appearance.md)).
 - **Rainbow brackets:** brackets coloured by nesting depth, with the bundled Rainbow Brackets extension ([editor appearance extensions](./editor-appearance.md)); off by default. Brackets in strings and comments are not coloured; an unmatched closing bracket is drawn in the error colour.
 - **Bracket matching:** the bracket at the caret and its partner are highlighted. A bracket with no partner, or the wrong one, is highlighted in the error colour.
 - **Sticky scroll:** the lines that open the blocks around the top of the view stay pinned there. Click one to go to it. **View › Toggle Sticky Scroll** turns it off.
+- **Minimap:** a scaled overview of the file beside the text, with the lines on screen shaded. It is marked like the editor: problems in the error and warning colours at the right edge, version control changes at the left edge, find matches, and caret lines. Click or drag it to scroll there. Off by default; set `minimap = true` under `[editor]` to show it. It needs an editor wider than four strips. A long file is sampled, one line per two-point row, so drawing it costs the same at any file size. While it is off nothing is drawn or computed. Native app only.
 
 ## Snippets and templates
 

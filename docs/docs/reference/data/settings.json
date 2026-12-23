@@ -387,6 +387,19 @@
     "type": "boolean"
   },
   {
+    "default": false,
+    "description": "Show a scaled overview of the document beside the editor, with problem, change, find and caret markers; click or drag it to scroll.",
+    "group": "Editor",
+    "key": "editor.minimap",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Show the minimap",
+    "type": "boolean"
+  },
+  {
     "default": 4,
     "description": "Indentation width in columns.",
     "group": "Editor",
