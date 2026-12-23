@@ -2,6 +2,9 @@
 title: Tests and coverage
 ---
 
+import ThemedImage from '@theme/ThemedImage';
+import useBaseUrl from '@docusaurus/useBaseUrl';
+
 # Tests and coverage
 
 The **Tests** view lists every test Sorite finds in your projects, runs and debugs them, and shows coverage in the editor. It works for all six ecosystems with their own test tools ([language guides](../languages/index.md)).
@@ -54,6 +57,14 @@ A name in a test chooses the nearest test above it. A name above every test, suc
 :::warning Not a complete list
 Names are matched as words, not resolved, so a test reached through configuration, reflection, data files or an unrelated name can be missed. When you need certainty, run all tests. On Flask, the suggestion missed none of the failing tests from 40 injected faults, but it picked almost every test because Flask's modules all use one another ([measurement](../roadmap/phase-4-validation.md#p4-024-measurement)).
 :::
+
+<ThemedImage
+  alt="The Tests window after a change to prices.py: one affected test file with the reason it was found, above the test results."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/testing/affected-tests-light.png'),
+    dark: useBaseUrl('/img/docs/guides/testing/affected-tests-dark.png'),
+  }}
+/>
 
 ## Debug a test
 

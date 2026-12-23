@@ -195,7 +195,7 @@ Status of every Phase 4 package against what Phase 3 delivered, read from the [P
 | P4-024 Testing maturity | Done | Test explorer, coverage, opt-in continuous testing (026, 027) | Persistent index, history, flaky evidence, impacted tests |
 | P4-025 Profiling maturity | Done | Profilers in six ecosystems (031 to 033) | Memory, GC and threads (approved deferral from 032), comparison, persistence |
 | P4-026 Debugging maturity | Done | Logpoints, conditional, function and data breakpoints, attach, concurrent sessions (019) | Tracepoints, Python module launch, loopback endpoint attach, source labels ([P4-026](#p4-026)); Java, hot reload, js-debug features and visualisers carried |
-| P4-027 Predictive debugging | Partial | Prediction in six ecosystems (020) | Exception and nullability forecasts, explanations, suggestions |
+| P4-027 Predictive debugging | Done | Prediction in six ecosystems (020) | Hazards from the languages' analysers joined with observed values, inputs classed observed/static/speculative, predicted state, suggested breakpoints ([P4-027](#p4-027)) |
 | P4-028, P4-029 Database | Gated | `sorite.sql` language, embedded SQL, plan inspector (no connections) | Owner approval needed |
 | P4-030 Change impact | Missing | Inputs exist: VCS diffs (007), dependency graph (028), tests (026) | All |
 | P4-031 Architecture views | Missing | Dependency graph view (028) as input | All |
@@ -2315,6 +2315,87 @@ Everything is in the Debugger workspace of the bottom dock and the Run/Debug Con
 - **Platform verification of the 019 security checks and the P4-026 endpoint checks on Windows and macOS:** carried to P4-042.
 - **Tracepoint counts** need adapters that name the line of logpoint output; debugpy 1.8 does not.
 - **Endpoints** are IPv4 loopback only; off-machine endpoints wait for the owner's decision and the remote-development gate.
+
+## P4-027: Predictive debugging extensions {#p4-027}
+
+A prediction now says what it rests on. Each predicted statement lists its inputs as observed (shown by the debugger at this stop), static (written in the source, or reported by the language's analyser) or speculative (worked out from an earlier prediction). The Debug panel shows the predicted state of the variables, the hazards the language's compiler or analyser already reported on the predicted lines (possible null dereferences, exceptions, resource lifecycle), and a suggested breakpoint where prediction stops. When an observed value makes a hazard real (Pyright warns `user.upper()` may be on `None`, and `user` is `None`), the status line says that line may fail, still labelled as the analyser's report. Nothing runs and the debugger is asked nothing.
+
+![Paused on line 4 of a Python file: the status says line 6 may fail (Pyright/reportOptionalMemberAccess) because user is observed as null; Prediction details list the analyser's report, inputs with classes, the predicted state and Set Suggested Breakpoint.](/img/docs/guides/debugging/prediction-hazards-dark.png)
+
+### Changed files {#p4-027-files}
+
+- Contract 3.28 (`crates/ide-language-api/src/predict.rs`, `provider.rs`): `HazardKind`, `PredictionHazard`, `hazard_of`, `LanguageProvider::prediction_hazards` (default none), `observed_evidence` and `parse_observed` (the evidence line format every language now writes through). 3.27 is ADR 0108 stage 2's.
+- Providers: hazard tables in the prediction providers of Python (Pyright optional rules), C# (CS8600/8602/8603/8604, CA2000/CA1001/CA2213), JavaScript and TypeScript (2531–2533, 18047–18049), Rust (`unconditional_panic`, `arithmetic_overflow`) and C and C++ (`-Wnull-dereference`, `-Wdivision-by-zero`, `bugprone-use-after-move`). Java has none.
+- Core: `prediction_insight.rs` (new: `derive`, input classes, state, hazards on the path with the value that makes them real, suggestion; bounds `MAX_INPUTS` 8, `MAX_STATE` 16, `MAX_HAZARDS` 16, `MAX_CANDIDATES` 64), `prediction.rs` (insight computed on the worker and cached with the result; hazard diagnostics in the context key; `prediction_insight`, `set_suggested_breakpoint`), `semantics.rs` (`hazard_candidates`), `agent_evidence.rs` (inputs, hazards and the suggestion in the Predicted record).
+- Workbench and native app: `model/debug.rs` (`InsightParts`, status wording, hazard notes in the editor, `Intent::SetSuggestedBreakpoint`), `debug_ui.rs` (three new groups in **Prediction details** and **Set Suggested Breakpoint**), `docs_screenshots.rs` (scene `guides/debugging/prediction-hazards`).
+- Tests: `prediction_insight.rs` unit tests, `predict.rs` contract test, `ide-core/tests/prediction.rs` (fake adapter), `ide-workbench/tests/debugger.rs`, `debug_real.rs` (real debugpy and Pyright forecast; measurement).
+- Docs: `architecture/prediction.md` (new section and table), `guides/debugging.md`, the Python language matrix, `limitations.md`.
+
+### Decisions {#p4-027-decisions}
+
+- **Hazards come from the languages' own tools.** Sorite writes no null analysis. A provider declares, as data, which diagnostics are hazards; the host only reads diagnostics a running server already published (an open document's live ones, otherwise the last published). Without a server there are no hazards, and nothing is started or requested for them.
+- **A hazard is a forecast only with a value.** An analyser warning on the path is listed as *reported*; it becomes "this line may fail" only when a name in it (or the receiver just before the marked member, as Pyright marks `upper` in `user.upper`) is null at this stop or predicted null. It is never shown as a predicted failure (`PredictEnd` is unchanged).
+- **Null locals count even when unused.** The interpreter often stops at a call before reaching the receiver, so the null check also reads the frame's typed locals, not only the evidence the provider used. Found by the real Pyright test.
+- **Input classes by token scan.** Names and numbers of the predicted statement's source range are classed by the prediction's own data (evidence, earlier assignments, opaque locals). Language-independent and bounded; it cannot see syntax (a keyword never matches a local, so it is skipped). Recorded as a limit.
+- **Suggestion = the first unknown point**, never the line already stopped on. Setting it is the person's own plain breakpoint through the normal breakpoint path; agents get it in evidence and may only set their own unconditional breakpoint within their charter (AG-012 amendment).
+- **Diagnostics in the context.** A change in the file's hazard diagnostics starts a new prediction, so a warning that arrives after the stop is not missed; it is the same bounded, cancellable job.
+
+### Requirement trace {#p4-027-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Exception and null-dereference prediction from observed values plus provider static facts | `debug_real.rs::debugpy_and_pyright_forecast_a_none_dereference_that_the_run_confirms` (the run raises `AttributeError` on the forecast line); `prediction_insight.rs::a_static_null_hazard_on_the_path_names_the_observed_none`; per-language failures from Phase 3 020 unchanged |
+| Branch outcome and variable state summaries | `prediction.rs::a_prediction_explains_its_inputs_and_suggests_a_breakpoint_where_it_stops` (state), branches from 020 |
+| Resource lifecycle and invalid-state warnings where the provider reports them | C# CA2000/CA1001/CA2213 and clang-tidy use-after-move tables; matching tested in `predict.rs` and `prediction_insight.rs`; no real C# or C++ lifecycle run (limit) |
+| Explanation listing inputs and their class | `prediction_insight.rs::inputs_are_classed_observed_static_or_speculative`, `a_predicted_value_is_speculative…`; `debugger.rs::the_prediction_section_explains_inputs_and_sets_the_suggested_breakpoint` |
+| Suggested breakpoints at the first unknown point | same core and workbench tests (the person's breakpoint is set; a second request is refused; only `setBreakpoints` reaches the adapter) |
+| Bounded, cancelled on resume, step or edit | insight runs inside the existing worker job (same cancellation and context); bounds above; `prediction.rs` suite unchanged and passing |
+| No evaluation or state change | fake-adapter command record in the new core test; real tests use only inspection |
+| Step latency with and without prediction | measurements below |
+| Controlled programs comparing predictions with execution | `measure_prediction_step_latency_and_false_forecasts` (six Python programs); `debugpy_predictions_match_the_run`, `lldb_dap_predictions_match_the_run`, `lldb_dap_cpp_predictions_match_the_run` pass |
+
+### Measurements {#p4-027-measurements}
+
+Development VM, Linux x86_64, Python 3.13, debugpy 1.8.23, Pyright (npm), debug build, advisory only.
+
+| Measure | Prediction off | Prediction on |
+|---|---|---|
+| Step Over to the stop, p50 / p95 (2 × 30 steps) | 226.1 / 228.3 ms; 226.7 / 229.6 ms | 225.8 / 228.3 ms; 223.4 / 227.7 ms |
+| Step to the prediction shown, p50 / p95 | n/a | 308.5 / 311.7 ms; 305.3 / 311.2 ms |
+
+Prediction adds no measurable step latency: the stop arrives at the same time, and the prediction (including insight) follows about 80 ms later on its worker, most of it the Locals request that debugpy needs first.
+
+| Controlled program (all typed `str \| None`, so Pyright warns in every one) | Forecast | Run failed |
+|---|---|---|
+| unset environment variable | yes | yes |
+| set environment variable | no | no |
+| conditional `None` | yes | yes |
+| conditional value | no | no |
+| missing dictionary key | yes | yes |
+| present dictionary key | no | no |
+
+6 of 6 right, 0 false forecasts, 0 missed. A bare Pyright warning would have been wrong in 3 of 6; joining it with the observed value removed those. The step-by-step comparisons of Phase 3 020 (debugpy, lldb-dap for Rust and C++) still match.
+
+### Unified UI {#p4-027-unified-ui}
+
+Everything is in the Debugger workspace of the bottom dock: the status line, the editor's inline notes (a hazard note on its line) and **Prediction details** with the analyser's reports, inputs, predicted state and **Set Suggested Breakpoint**. No new command or view.
+
+### Validation {#p4-027-validation}
+
+- `cargo test -p ide-language-api` and the six language crates; `cargo test -p ide-core --features testing --lib --test prediction --test agent_evidence --test subsystems --test foundations --test breakpoints --test debugger --test agent_debug --test agent_access --test access --test commands --test presentation --test debug_inspection`; `cargo test -p ide-workbench --lib --test debugger`; `cargo test -p sorite-desktop`: all pass.
+- Real (development VM): `debug_real` debugpy tests (six, including the new forecast), `lldb_dap_predictions_match_the_run` (run without `CARGO_PROFILE_DEV_DEBUG=line-tables-only`, which strips the debuggee's locals) and `lldb_dap_cpp_predictions_match_the_run`: pass. `netcoredbg_predictions_match_the_run`: not run (netcoredbg not installed).
+- Screenshot: `DOC_SHOTS=prediction-hazards cargo test -p sorite-desktop --bin sorite docs_screenshots -- --ignored` (wgpu through Mesa lavapipe on the VM).
+- `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --check`, session-host `cargo check`: clean. `tools/docs/language_matrix.py --check`: ok.
+- Not run: Windows and macOS, real C#, TypeScript, Rust and C++ hazard diagnostics, the docs site build.
+
+### Limits and carried items {#p4-027-carried}
+
+- **Only Python hazards were checked against real tools.** The C#, TypeScript, Rust and C++ tables follow the tools' documented codes and are unit-tested; real-server runs are carried to P4-042 with the platform verification.
+- **Java has no hazard table:** the JDT LS problem ids for null analysis were not verified, and stepped Java prediction is still blocked on java-debug (P4-037).
+- **clangd reports few hazards:** its static analyser is off, so C and C++ leaks and most null paths never reach prediction.
+- **Inputs by token scan:** a name inside a string or comment form the scan does not know could be listed; member names after `.` are skipped.
+- **Null text:** a local observed as null but not used by the interpreter is shown as "observed as null", not in the language's spelling.
+- **Exception forecasts beyond nulls** rest on the 020 interpreters and on the few exception rules above; no general exception-flow analysis.
 
 ## ADR 0108 stage 1: Roslyn language server trial {#adr-0108-stage-1}
 

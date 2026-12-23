@@ -164,13 +164,15 @@
     },
     "debugging-testing": {
       "status": "verified",
-      "summary": "debugpy: stop, inspect, step, end; module launch and loopback endpoint attach (P4-026); pytest via JUnit report, unittest via output.",
+      "summary": "debugpy: stop, inspect, step; module launch, loopback attach (P4-026); None-dereference forecasts with Pyright (P4-027); pytest via JUnit, unittest via output.",
       "evidence": [
         "test:crates/ide-core/tests/debug_real.rs::debugpy_stops_inspects_steps_and_ends",
         "test:crates/ide-core/tests/python_real.rs::the_chosen_interpreter_runs_the_package_and_its_tests",
         "test:crates/ide-core/tests/debug_real.rs::debugpy_debugs_and_runs_a_module_by_name",
         "test:crates/ide-core/tests/debug_real.rs::debugpy_attaches_to_a_listening_program_and_detaching_leaves_it_running",
-        "doc:docs/docs/roadmap/phase-4-validation.md#p4-026"
+        "test:crates/ide-core/tests/debug_real.rs::debugpy_and_pyright_forecast_a_none_dereference_that_the_run_confirms",
+        "doc:docs/docs/roadmap/phase-4-validation.md#p4-026",
+        "doc:docs/docs/roadmap/phase-4-validation.md#p4-027"
       ],
       "platforms": [
         "Linux x86_64 (CI runner)",

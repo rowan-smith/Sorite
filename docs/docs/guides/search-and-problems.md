@@ -3,6 +3,9 @@ title: Search and Problems
 description: Find and replace across the workspace, and work through errors, warnings and inspections, in the native workbench.
 ---
 
+import ThemedImage from '@theme/ThemedImage';
+import useBaseUrl from '@docusaurus/useBaseUrl';
+
 # Search and Problems
 
 **Search** finds text in every file of the workspace and replaces it after you review the change. **Problems** lists what the language servers report and lets you change how loudly each rule is shown. Both are in the native workbench. Workspace symbols are in [Search Everywhere](toolbar.md).
@@ -97,6 +100,14 @@ Switch the Search window to **Structural** to find code by its shape rather than
 - The status line says **by syntax**: matches follow the shape of the code, not what its names refer to.
 
 **Replace.** Open the replace field with the chevron, type a replacement that uses the same placeholders, such as `$s.expect("checked")`, and choose **Replace All…**. Each row shows what the match becomes. You review the change in the Refactoring preview, which labels it *Structural change (matched by syntax, not by meaning)*, and one undo reverts every file. A match inside another match is left for a second run. A file changed since the search is refused.
+
+<ThemedImage
+  alt="Structural search for $a * $b / $c in Rust: two matches, each shown with its replacement ratio(…)."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/search-and-problems/structural-search-light.png'),
+    dark: useBaseUrl('/img/docs/guides/search-and-problems/structural-search-dark.png'),
+  }}
+/>
 
 **By meaning.** When the active file's language server offers structural search (rust-analyzer does), tick **Use language server**. The server then resolves the names, so `calc::add($a, $b)` also finds `super::add(2, 3)` when that is the same function, and not another function called `add`. The status line says **by meaning** with the server's name. With a replacement, the server's change opens for review. The box is greyed out when the server does not offer it.
 

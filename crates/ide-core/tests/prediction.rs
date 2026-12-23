@@ -452,3 +452,51 @@ fn a_superseded_prediction_is_cancelled_and_never_shown() {
     assert_eq!(*cancelled.lock().unwrap(), [2]);
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn a_prediction_explains_its_inputs_and_suggests_a_breakpoint_where_it_stops() {
+    use ide_core::prediction_insight::InputClass;
+    let text = "x = 1\ny = line * 10\nz = compute(y)\nprint(z)\n";
+    let mut f = fixture("main.py", text, |_| {});
+    start_at(&mut f, "debugpy", true, 2);
+    poll_until(&mut f.ide, "a prediction", |ide| ready(ide).is_some());
+    let insight = f.ide.prediction_insight().expect("insight").clone();
+    // Line 2: `line` was observed, 10 is written in the source.
+    let first = &insight.explanations[0];
+    assert_eq!(first.line, 2);
+    let classes: Vec<_> = first
+        .inputs
+        .iter()
+        .map(|i| (i.name.as_str(), i.class))
+        .collect();
+    assert_eq!(
+        classes,
+        [("line", InputClass::Observed), ("10", InputClass::Static)]
+    );
+    assert_eq!(insight.state, [("y".to_string(), "20".to_string())]);
+    // The call on line 3 is where prediction stops: a breakpoint there is
+    // suggested, and setting it is the person's plain breakpoint.
+    let suggestion = insight.suggestion.clone().expect("a suggestion");
+    assert_eq!(suggestion.line, 3);
+    assert!(f.ide.breakpoint(&f.program, 3).is_none());
+    let before = commands(&f).len();
+    assert_eq!(
+        f.ide.set_suggested_breakpoint().unwrap(),
+        (f.program.clone(), 3)
+    );
+    let entry = f.ide.breakpoint(&f.program, 3).expect("set");
+    assert!(entry.enabled);
+    assert!(
+        f.ide
+            .set_suggested_breakpoint()
+            .unwrap_err()
+            .contains("already has a breakpoint")
+    );
+    // Setting it only sent the file's breakpoints: nothing was evaluated.
+    poll_until(&mut f.ide, "breakpoints sent", |_| true);
+    let after: Vec<String> = commands(&f).into_iter().skip(before).collect();
+    assert!(
+        after.iter().all(|c| c == "setBreakpoints"),
+        "only breakpoints were sent: {after:?}"
+    );
+}

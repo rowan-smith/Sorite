@@ -262,6 +262,55 @@ fn a_logpoint_row_shows_its_hits_and_latest_messages() {
 }
 
 #[test]
+fn the_prediction_section_explains_inputs_and_sets_the_suggested_breakpoint() {
+    let mut r = rig();
+    let mut dock = Debugger::default();
+    let p = r.root.join("main.py");
+    fs::write(&p, "x = 1\ny = line * 10\nz = compute(y)\nprint(z)\n").unwrap();
+    r.program = p.clone();
+    r.ide.toggle_breakpoint(&p, 2).unwrap();
+    let plan = LaunchPlan {
+        adapter: Invocation {
+            program: fake_adapter(),
+            args: Vec::new(),
+            cwd: r.root.clone(),
+            env: Default::default(),
+        },
+        adapter_id: "debugpy".into(),
+        adapter_version: None,
+        request: DebugRequest::Launch {
+            program: p.clone(),
+            args: Vec::new(),
+        },
+        arguments: serde_json::json!({ "program": p }),
+        cwd: r.root.clone(),
+        locals_without_side_effects: true,
+        transport: AdapterTransport::Stdio,
+    };
+    r.ide.start_debugging(plan, "main").unwrap();
+    wait(&mut r, "a prediction", |ide| {
+        ide.prediction_insight().is_some()
+    });
+    let view = dock.view(&r.ide, Vec::new());
+    let insight = view.prediction.insight.expect("insight");
+    assert_eq!(
+        insight.inputs,
+        ["Line 2: line = 2 (observed in Locals.line); 10 (static: written in the source)"]
+    );
+    assert_eq!(insight.state, ["y = 20"]);
+    assert_eq!(
+        insight.suggestion.as_deref(),
+        Some("Line 3: calls are not followed")
+    );
+    assert!(!insight.suggestion_set);
+    dock.apply(&mut r.ide, Intent::SetSuggestedBreakpoint)
+        .unwrap();
+    assert!(r.ide.breakpoint(&p, 3).is_some());
+    let view = dock.view(&r.ide, Vec::new());
+    assert!(view.prediction.insight.unwrap().suggestion_set);
+}
+
+#[test]
 fn a_frame_in_a_dependency_says_where_its_source_comes_from() {
     let mut r = rig();
     let mut dock = Debugger::default();

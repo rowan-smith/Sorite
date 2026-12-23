@@ -191,6 +191,8 @@ mod toolchains;
 pub mod debug;
 #[path = "prediction.rs"]
 pub mod prediction;
+#[path = "prediction_insight.rs"]
+pub mod prediction_insight;
 #[path = "replica.rs"]
 pub mod replica;
 

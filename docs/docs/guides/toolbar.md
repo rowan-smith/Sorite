@@ -2,6 +2,9 @@
 title: Toolbar and Search Everywhere
 ---
 
+import ThemedImage from '@theme/ThemedImage';
+import useBaseUrl from '@docusaurus/useBaseUrl';
+
 # Toolbar and Search Everywhere
 
 The native workbench, Sorite's default desktop IDE, has one toolbar along the top of the window. Every item on it is a command, so you can also reach each one with its key or from Search Everywhere. Keys below are the Windows and Linux defaults; macOS uses ⌘ for Ctrl.
@@ -32,6 +35,14 @@ Add commands you use often as buttons after the toolbar's own items: **View › 
 3. **Reset to Default** removes all of them; **Reset Layout** does too.
 
 Your items are saved with the window layout, up to 12. When they do not fit, they share one **Your Toolbar Items** menu. A button runs its command exactly as the palette would, so a command from an extension still needs that extension's permissions. If a command is no longer available (its extension was removed or turned off), its button is removed and a notification names it. Native app only.
+
+<ThemedImage
+  alt="Customize Toolbar: Analyze Workspace and Run Affected Tests added to the toolbar, and the commands that match &quot;rename&quot; to add."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/toolbar/customize-light.png'),
+    dark: useBaseUrl('/img/docs/guides/toolbar/customize-dark.png'),
+  }}
+/>
 
 ## Run configurations
 

@@ -134,10 +134,16 @@ fn show(ui: &mut egui::Ui, m: &ProfilerView, labels: &mut Labels, acts: &mut Vec
     let width = ui.available_width();
     ui.horizontal_top(|ui| {
         let list_width = (width * 0.3).max(style::sizes(ui.ctx()).field_narrow);
-        ui.allocate_ui(egui::vec2(list_width, height), |ui| {
-            ui.set_width(list_width);
-            list(ui, m, acts);
-        });
+        // A column: the row's own direction would put each profile's name,
+        // text and buttons side by side and push the tabs off the window.
+        ui.allocate_ui_with_layout(
+            egui::vec2(list_width, height),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_width(list_width);
+                list(ui, m, acts);
+            },
+        );
         ui.separator();
         ui.vertical(|ui| {
             ui.horizontal(|ui| {

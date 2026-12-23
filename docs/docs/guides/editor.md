@@ -104,6 +104,14 @@ Folds are saved with the folder's session and come back when the tab reopens, bu
 - **Sticky scroll:** the lines that open the blocks around the top of the view stay pinned there. Click one to go to it. **View › Toggle Sticky Scroll** turns it off.
 - **Minimap:** a scaled overview of the file beside the text, with the lines on screen shaded. It is marked like the editor: problems in the error and warning colours at the right edge, version control changes at the left edge, find matches, and caret lines. Click or drag it to scroll there. Off by default; set `minimap = true` under `[editor]` to show it. It needs an editor wider than four strips. A long file is sampled, one line per two-point row, so drawing it costs the same at any file size. While it is off nothing is drawn or computed. Native app only.
 
+<ThemedImage
+  alt="The minimap to the right of a Rust file, with the visible lines shaded and find matches marked."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/editor/minimap-light.png'),
+    dark: useBaseUrl('/img/docs/guides/editor/minimap-dark.png'),
+  }}
+/>
+
 ## Snippets and templates
 
 When a completion inserts a snippet, or a template expands, its tab stops are highlighted:
@@ -235,6 +243,14 @@ Every level comes from the language server: Sorite does not guess calls or inher
 A tree keeps up to 2,000 rows and 200 children per row (the row says when more were cut). Up to 8 expansions can wait for the server at once.
 :::
 
+<ThemedImage
+  alt="The Hierarchy window: the callers of with_vat, with basket_total opened to show its own callers."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/editor/call-hierarchy-light.png'),
+    dark: useBaseUrl('/img/docs/guides/editor/call-hierarchy-dark.png'),
+  }}
+/>
+
 ### Go to Test or Source
 
 **Go to Test or Source** (Ctrl+Shift+T) goes from a file to its tests, or from a test file to the file it tests. Files are paired by name: `cart.go` and `cart_test.go`, `Cart.cs` and `CartTests.cs`, `cart.py` and `test_cart.py`, `cart.ts` and `cart.spec.ts`, with the same extension. One match opens; several are listed in the **References** window. Name pairs are a convention, so they are marked approximate. Tests the [test explorer](./testing.md) has found in those files, or in the file itself (such as a Rust `mod tests`), are listed too, at their lines.
@@ -270,6 +286,14 @@ When a project has a selected configuration, target or interpreter (in its proje
 :::
 
 Limits: up to 1000 files and 50 000 changes in one refactoring; a save copies at most 256 MiB into its journal (save larger changes file by file).
+
+<ThemedImage
+  alt="The Refactoring Preview of a rename by rust-analyzer: three changes in two files, each with a tick box, and Open Diff, Apply Changes and Cancel."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/editor/refactoring-preview-light.png'),
+    dark: useBaseUrl('/img/docs/guides/editor/refactoring-preview-dark.png'),
+  }}
+/>
 
 ### Refactoring operations
 

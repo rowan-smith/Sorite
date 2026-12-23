@@ -76,6 +76,12 @@ fn the_profiler_window_shows_threads_the_timeline_and_keeps_a_profile() {
             .is_some()
     );
 
+    // The list is a column beside the tabs, so the last tab fits.
+    let list = h.query_by_label("Keep…").unwrap().rect();
+    let last_tab = h.query_by_label("Benchmarks").unwrap().rect();
+    assert!(list.right() < h.query_by_label("Hotspots").unwrap().rect().left());
+    assert!(last_tab.right() < h.ctx.content_rect().right());
+
     h.query_by_label("Threads and Timeline").unwrap().click();
     frames(&mut h, 3);
     assert!(h.query_by_label_contains("main: 75.0% (3.0 MiB)").is_some());

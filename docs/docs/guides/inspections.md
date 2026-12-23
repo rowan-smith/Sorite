@@ -3,6 +3,9 @@ title: Inspections
 description: Inspection rules, profiles shared with the repository, suppressions written in the source, safe batch fixes, the explicit workspace-wide analysis, unused code and unused dependencies.
 ---
 
+import ThemedImage from '@theme/ThemedImage';
+import useBaseUrl from '@docusaurus/useBaseUrl';
+
 # Inspections
 
 Inspections are the findings of the tools your projects already use: compilers, analysers and linters such as rustc and Clippy, the Roslyn analysers, Pyright and Ruff, ESLint and clang-tidy. Sorite does not write its own analyser. It shows their findings in one place, lets you decide how loudly each rule is shown, and applies their fixes and suppressions as changes you review first.
@@ -16,6 +19,14 @@ Open **Problems** (**Ctrl+Shift+M**) and choose the **Inspections** tab. It has:
 - **Export Profile…** and **Import Profile…**: share inspection settings.
 - **Findings** of the last analysis, most severe first, 200 per page.
 - **Rules**: every rule seen in the current findings or named in your settings, with its kind of tool, whether its findings are confirmed or heuristic, the level that applies, how many findings it has, and a **Docs** link where the tool documents its rules.
+
+<ThemedImage
+  alt="The Inspections tab after a workspace analysis: compiler warnings marked heuristic or confirmed, one function with no reference in the workspace, and the analysis buttons above."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/inspections/inspections-light.png'),
+    dark: useBaseUrl('/img/docs/guides/inspections/inspections-dark.png'),
+  }}
+/>
 
 ## Confirmed and heuristic findings
 

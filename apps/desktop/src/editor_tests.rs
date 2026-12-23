@@ -784,6 +784,30 @@ fn syntax_colours_arrive_after_opening() {
     });
 }
 
+/// A class the theme gives no colour of its own (plain variables) takes
+/// the theme's text colour, not the view's fallback, which suits dark
+/// backgrounds only and left variables almost invisible in Light.
+#[test]
+fn variables_take_the_light_themes_text_colour() {
+    use ide_core::languages::HighlightClass;
+    let (_dir, mut h) = editor_in(
+        "main.py",
+        "def total(net):\n    price = net\n    return price\n",
+        "theme = \"builtin.light\"\n",
+        None,
+    );
+    let theme = ide_workbench::model::tokens::editor_theme(h.state().ide.theme());
+    let keyword = theme.syntax_color(HighlightClass::Keyword).0;
+    wait_until(&mut h, "keyword colour", |app| {
+        app.editor.scene().glyphs.iter().any(|g| g.color == keyword)
+    });
+    let fallback = ide_workbench::doc::color_of(HighlightClass::Variable);
+    assert_ne!(theme.foreground.0, fallback);
+    let scene = h.state().editor.scene();
+    assert!(scene.glyphs.iter().any(|g| g.color == theme.foreground.0));
+    assert!(scene.glyphs.iter().all(|g| g.color != fallback));
+}
+
 /// NF-006: keys go through the key map with the focused widget as the
 /// when-context. Select All in the editor selects the document; in the
 /// find bar's field it is the field's own key, while find keys and the

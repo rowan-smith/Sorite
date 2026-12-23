@@ -326,6 +326,65 @@ fn debug_at(theme: &str, line: u32, page: &str) {
     frames(&mut h, 10);
 }
 
+/// Python (debugpy and Pyright): paused before a `None` is dereferenced.
+/// The prediction joins Pyright's optional-member warning with the
+/// observed `None`, explains its inputs and suggests a breakpoint.
+fn python_prediction_hazard(theme: &str) {
+    let ws = example(theme, "python");
+    let file = ws.path("shop/lookup.py");
+    std::fs::write(
+        &file,
+        "import os\n\nuser = os.environ.get(\"SHOP_USER\")\ncount = 2\ntotal = count * 10 + 1\nprint(user.upper(), total)\n",
+    )
+    .unwrap();
+    let mut h = launch_trusted_sized(&ws, egui::vec2(1280.0, 1080.0));
+    open_file(&mut h, &file);
+    wait_for_server(&mut h);
+    wait_long(&mut h, "Pyright's warning", |app| {
+        app.ide.problems().iter().any(|f| {
+            f.problems
+                .iter()
+                .any(|p| p.code.as_deref() == Some("reportOptionalMemberAccess"))
+        })
+    });
+    h.state_mut().ide.toggle_breakpoint(&file, 4).unwrap();
+    wait_long(&mut h, "the debug target", |app| {
+        app.debug_targets().iter().any(|t| {
+            matches!(t, ide_workbench::model::debug::DebugTarget::Program { path, .. } if *path == file)
+        })
+    });
+    let target = h
+        .state()
+        .debug_targets()
+        .into_iter()
+        .find(|t| matches!(t, ide_workbench::model::debug::DebugTarget::Program { path, .. } if *path == file))
+        .unwrap();
+    h.state_mut().debug.model.target = Some(target);
+    h.state_mut().toasts.clear();
+    h.key_press(Key::F5);
+    wait_long(&mut h, "the breakpoint", |app| {
+        app.ide.debug_position() == Some((file.as_path(), 4))
+            && app
+                .ide
+                .debug_session()
+                .is_some_and(|s| !s.scopes().is_empty())
+    });
+    h.get_by_label("Locals").focus();
+    frames(&mut h, 2);
+    h.key_press(Key::ArrowRight);
+    wait_long(&mut h, "the prediction", |app| {
+        app.ide
+            .prediction_insight()
+            .is_some_and(|i| i.hazards.iter().any(|h| h.because.is_some()))
+    });
+    h.get_by_label("Prediction details").click();
+    frames(&mut h, 4);
+    h.state_mut().toasts.clear();
+    shoot(&mut h, "guides/debugging/prediction-hazards", theme);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F5);
+    frames(&mut h, 10);
+}
+
 /// Version Control: changed files of a Git repository and their diff.
 fn vcs_changes(theme: &str) {
     let ws = example(theme, "rust").file(".gitignore", "/target\n");
@@ -1325,6 +1384,487 @@ fn vcs_merge(theme: &str) {
     shoot(&mut h, "guides/version-control/merge", theme);
 }
 
+// ---- Phase 4 scenes ------------------------------------------------------
+
+/// Wait for a language server's answer that may fail while it still
+/// loads the project: run `id` again every 5 seconds until `done`.
+fn command_until(
+    h: &mut Harness<'static, SoriteApp>,
+    id: &str,
+    what: &str,
+    done: impl Fn(&SoriteApp) -> bool,
+) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(300);
+    while !done(h.state()) {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        command(h, id);
+        let until = Instant::now() + std::time::Duration::from_secs(5);
+        while Instant::now() < until && !done(h.state()) {
+            h.step();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+    frames(h, 2);
+}
+
+/// Make the bottom dock tall enough for scenes about it.
+fn tall_dock(h: &mut Harness<'static, SoriteApp>) {
+    h.state_mut().shell.change_layout(|l| l.panel_height = 440);
+    frames(h, 2);
+}
+
+/// The Inspections tab after a workspace analysis and the unused
+/// declarations scan.
+fn inspections(theme: &str) {
+    use ide_core::unused_code::ScanState;
+    let ws = example(theme, "rust").file(
+        "src/stock.rs",
+        "//! Stock levels.\n\n/// Whether an item can be sold.\npub fn in_stock(count: u32) -> bool {\n    count > 0\n}\n\n/// How many items run low.\npub fn reorder(counts: &[u32]) -> usize {\n    let threshold = 5;\n    counts.iter().filter(|c| !in_stock(**c)).count()\n}\n",
+    );
+    let lib = ws.path("src/lib.rs");
+    let text = std::fs::read_to_string(&lib).unwrap();
+    std::fs::write(
+        &lib,
+        text.replacen(
+            "//! Prices for the shop.\n",
+            "//! Prices for the shop.\n\npub mod stock;\n",
+            1,
+        ),
+    )
+    .unwrap();
+    let mut h = launch_trusted_sized(&ws, TALL);
+    open_file(&mut h, &lib);
+    wait_for_server(&mut h);
+    command(&mut h, ids::ANALYZE_WORKSPACE);
+    wait_long(&mut h, "the analysis", |app| {
+        !app.ide.workspace_analysis_running() && !app.ide.task_runs().is_empty()
+    });
+    command(&mut h, ids::FIND_UNUSED_DECLARATIONS);
+    wait_long(&mut h, "the unused scan", |app| {
+        app.ide
+            .unused_declaration_scan()
+            .is_some_and(|s| s.state != ScanState::Running)
+    });
+    h.state_mut().show_view("problems");
+    frames(&mut h, 3);
+    tall_dock(&mut h);
+    h.get_by_label("Inspections tab").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/inspections/inspections", theme);
+}
+
+/// Structural search: assertions found by shape, with their replacement.
+fn structural_search(theme: &str) {
+    use egui::accesskit::Role;
+    use ide_core::structural_search::StructuralState;
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    command(&mut h, ids::FIND_IN_FILES);
+    h.get_by_role_and_label(Role::Tab, "Structural").click();
+    frames(&mut h, 2);
+    h.get_by_label("Structural pattern").click();
+    frames(&mut h, 1);
+    h.get_by_label("Structural pattern")
+        .type_text("$a * $b / $c");
+    h.get_by_label("Replace").click();
+    frames(&mut h, 2);
+    h.get_by_label("Structural replacement").click();
+    frames(&mut h, 1);
+    h.get_by_label("Structural replacement")
+        .type_text("ratio($a, $b, $c)");
+    h.get_by_label("Structural pattern").click();
+    frames(&mut h, 1);
+    h.key_press(Key::Enter);
+    wait_until(&mut h, "the structural matches", |app| {
+        app.ide
+            .structural_results()
+            .is_some_and(|r| r.state == StructuralState::Done && !r.hits.is_empty())
+    });
+    settle(&mut h);
+    shoot(
+        &mut h,
+        "guides/search-and-problems/structural-search",
+        theme,
+    );
+}
+
+/// The Frameworks window on a small FastAPI service.
+fn frameworks(theme: &str) {
+    let ws = themed(theme)
+        .file(
+            "pyproject.toml",
+            "[project]\nname = \"shop-api\"\nversion = \"1.0\"\nrequires-python = \">=3.12\"\ndependencies = [\"fastapi==0.168.4\", \"SQLAlchemy>=2.1\"]\n",
+        )
+        .file("app/__init__.py", "")
+        .file("app/main.py", FASTAPI_MAIN)
+        .file("app/models.py", FASTAPI_MODELS);
+    let main = ws.path("app/main.py");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &main);
+    wait_long(&mut h, "the project model", |app| {
+        app.ide.framework_project_of(&main).is_some()
+    });
+    command(&mut h, ids::PROJECT_SHOW_FRAMEWORKS);
+    wait_long(&mut h, "the framework scan", |app| {
+        app.ide
+            .framework_report()
+            .is_some_and(|r| r.state == ide_core::frameworks::ReportState::Done)
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/frameworks/frameworks", theme);
+}
+
+const FASTAPI_MAIN: &str = r#""""Orders of the shop."""
+
+from fastapi import APIRouter, Depends, FastAPI
+
+app = FastAPI()
+router = APIRouter(prefix="/orders")
+
+
+def get_db():
+    """One database session per request."""
+    yield None
+
+
+@router.get("/{order_id}")
+def read_order(order_id: int, db=Depends(get_db)):
+    return {"id": order_id}
+
+
+@router.post("/")
+def create_order(db=Depends(get_db)):
+    return {"created": True}
+
+
+@router.delete("/{order_id}")
+def cancel_order(order_id: int, db=Depends(get_db)):
+    return {"cancelled": order_id}
+
+
+@app.get("/health")
+def health():
+    return {"ok": True}
+
+
+app.include_router(router)
+"#;
+
+const FASTAPI_MODELS: &str = r#"from sqlalchemy import ForeignKey
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Order(Base):
+    __tablename__ = "orders"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    items: Mapped[list["OrderItem"]] = relationship(back_populates="order")
+
+
+class OrderItem(Base):
+    __tablename__ = "order_items"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"))
+    order: Mapped["Order"] = relationship(back_populates="items")
+"#;
+
+/// A rename by rust-analyzer in the Refactoring Preview.
+fn refactoring_preview(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted_sized(&ws, TALL);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    wait_for_server(&mut h);
+    // rust-analyzer answers a rename from what it has loaded so far: wait
+    // until it knows the callers in the other files.
+    caret_on(&mut h, 4, "with_vat");
+    command_until(&mut h, ids::INCOMING_CALLS, "the callers", |app| {
+        app.ide
+            .hierarchy()
+            .is_some_and(|t| t.children(0).len() == 2)
+    });
+    h.state_mut().ide.close_hierarchy();
+    let lib = ws.path("src/lib.rs");
+    open_file(&mut h, &lib);
+    caret_on(&mut h, 9, "basket_total");
+    command_until(&mut h, ids::RENAME_SYMBOL, "the rename dialog", |app| {
+        matches!(app.dialog, Some(Dialog::RenameSymbol { .. }))
+    });
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.event(egui::Event::Text("total_with_vat".into()));
+    frames(&mut h, 1);
+    h.key_press(Key::Enter);
+    wait_long(&mut h, "the preview", |app| app.ide.refactoring().is_some());
+    // The room the closed hierarchy left.
+    h.state_mut()
+        .shell
+        .change_layout(|l| l.right_visible = false);
+    settle(&mut h);
+    shoot(&mut h, "guides/editor/refactoring-preview", theme);
+}
+
+/// The callers of `with_vat`, one level opened.
+fn call_hierarchy(theme: &str) {
+    use ide_core::semantics::Children;
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    wait_for_server(&mut h);
+    caret_on(&mut h, 4, "with_vat");
+    command_until(&mut h, ids::INCOMING_CALLS, "the callers", |app| {
+        app.ide
+            .hierarchy()
+            .is_some_and(|t| t.children(0).len() == 2)
+    });
+    let row = h.get_by_label_contains("basket_total, function");
+    row.click();
+    frames(&mut h, 2);
+    h.key_press(Key::ArrowRight);
+    wait_long(&mut h, "the next level", |app| {
+        let t = app.ide.hierarchy().unwrap();
+        let next = t
+            .children(0)
+            .iter()
+            .find(|n| t.nodes[**n].name == "basket_total")
+            .unwrap();
+        matches!(t.nodes[*next].children, Children::Ready(_))
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/editor/call-hierarchy", theme);
+}
+
+/// The minimap beside a longer file (one of Sorite's own), with find
+/// matches marked on it.
+fn minimap(theme: &str) {
+    let ws = themed(theme)
+        .settings(&format!(
+            "theme = \"builtin.{theme}\"\n\n[editor]\nminimap = true\n"
+        ))
+        .file("src/minimap.rs", include_str!("minimap.rs"));
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/minimap.rs"));
+    command(&mut h, ids::FIND);
+    h.event(egui::Event::Text("rect".into()));
+    settle(&mut h);
+    shoot(&mut h, "guides/editor/minimap", theme);
+}
+
+/// Customize Toolbar, with two commands of the person's own.
+fn customize_toolbar(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    h.state_mut().shell.change_layout(|l| {
+        l.toolbar = vec![ids::ANALYZE_WORKSPACE.into(), ids::TEST_RUN_AFFECTED.into()];
+    });
+    command(&mut h, "view.customizeToolbar");
+    frames(&mut h, 2);
+    h.get_by_label("Find a command to add").click();
+    frames(&mut h, 1);
+    h.get_by_label("Find a command to add").type_text("rename");
+    settle(&mut h);
+    shoot(&mut h, "guides/toolbar/customize", theme);
+}
+
+/// The Tests window: the tests an uncommitted change affects, each with
+/// why it was found.
+fn affected_tests(theme: &str) {
+    use ide_core::test_explorer::AffectedState;
+    let ws = example(theme, "python");
+    git(&ws.root, &["init", "-q"]);
+    git(&ws.root, &["add", "."]);
+    git(&ws.root, &["commit", "-q", "-m", "Prices with VAT"]);
+    let lib = ws.path("shop/prices.py");
+    let mut text = std::fs::read_to_string(&lib).unwrap();
+    text.push_str("\n\ndef free_delivery(total: int) -> bool:\n    \"\"\"Whether a total ships for free.\"\"\"\n    return total >= 5000\n");
+    std::fs::write(&lib, text).unwrap();
+    let mut h = launch_trusted_sized(&ws, TALL);
+    open_file(&mut h, &lib);
+    h.state_mut().show_view("tests");
+    wait_long(&mut h, "the discovered tests", |app| {
+        app.ide
+            .test_projects()
+            .iter()
+            .any(|p| p.scanned && p.tests > 0)
+    });
+    h.get_by_label("Run All Tests").click();
+    wait_long(&mut h, "the test run", |app| {
+        let runs = app.ide.test_runs();
+        !runs.is_empty()
+            && runs
+                .iter()
+                .all(|r| r.state != ide_core::test_explorer::TestRunState::Running)
+    });
+    h.state_mut()
+        .ide
+        .request_affected_tests_for_changes()
+        .unwrap();
+    wait_long(&mut h, "the affected tests", |app| {
+        matches!(app.tests.affected, Some(AffectedState::Ready(_)))
+    });
+    frames(&mut h, 2);
+    h.get_by_label_contains("likely affected by").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/testing/affected-tests", theme);
+}
+
+/// An allocation profile of a small Node.js program, by `node --heap-prof`.
+fn allocation_profile(theme: &str) {
+    profile_scene(
+        theme,
+        ide_core::runconfig::ProfileMeasure::Allocations,
+        ide_workbench::model::profiler::Tab::Hotspots,
+        "guides/profiling-and-resources/allocations",
+    );
+}
+
+/// A CPU profile of the same program as a flame graph.
+fn flame_graph(theme: &str) {
+    profile_scene(
+        theme,
+        ide_core::runconfig::ProfileMeasure::default(),
+        ide_workbench::model::profiler::Tab::Flame,
+        "guides/profiling-and-resources/flame-graph",
+    );
+}
+
+const REPORT_JS: &str = "// Builds the shop's sales report.
+
+function price(order) {
+  let cents = 0;
+  for (let i = 0; i < 400; i++) cents = (cents * 31 + order * i) % 99991;
+  return cents;
+}
+
+function loadOrders(count) {
+  const orders = [];
+  for (let id = 0; id < count; id++) {
+    orders.push({ id, item: `item-${id % 97}`, cents: price(id) });
+  }
+  return orders;
+}
+
+function groupByItem(orders) {
+  const groups = new Map();
+  for (const order of orders) {
+    const group = groups.get(order.item) ?? [];
+    group.push({ ...order });
+    groups.set(order.item, group);
+  }
+  return groups;
+}
+
+function render(groups) {
+  const lines = [];
+  for (const [item, orders] of groups) {
+    const total = orders.reduce((sum, order) => sum + order.cents, 0);
+    lines.push(`${item}: ${orders.length} orders, ${total} cents`);
+  }
+  return lines.join('\\n');
+}
+
+// Kept for the whole run, as a cache would be.
+globalThis.orders = loadOrders(300000);
+globalThis.groups = groupByItem(orders);
+console.log(render(groups).length, orders.length);
+";
+
+fn profile_scene(
+    theme: &str,
+    measure: ide_core::runconfig::ProfileMeasure,
+    tab: ide_workbench::model::profiler::Tab,
+    page: &str,
+) {
+    use ide_core::profiling::ProfileState;
+    use ide_core::runconfig::{RunConfiguration, RunKind, Scope};
+    let ws = themed(theme)
+        .file(
+            "package.json",
+            "{ \"name\": \"shop-report\", \"version\": \"1.0.0\", \"private\": true }\n",
+        )
+        .file("report.js", REPORT_JS);
+    let mut h = launch_trusted_sized(&ws, TALL);
+    open_file(&mut h, &ws.path("report.js"));
+    let _ = h.state_mut().ide.request_projects();
+    wait_long(
+        &mut h,
+        "the project",
+        |app| matches!(app.ide.projects(), ide_core::ProjectsState::Ready(r) if !r.projects.is_empty()),
+    );
+    let ide_core::ProjectsState::Ready(report) = h.state().ide.projects() else {
+        unreachable!()
+    };
+    let project = report.projects[0].id.clone();
+    let mut config = RunConfiguration::new("report", "Sales report", RunKind::Profile);
+    config.project = Some(project);
+    config.target = Some("report.js".into());
+    config.profile_kind = measure;
+    let ide = &mut h.state_mut().ide;
+    ide.save_run_configuration(config, Scope::Private, None)
+        .unwrap();
+    ide.select_run_configuration("report").unwrap();
+    ide.profile_run_configuration("report").unwrap();
+    h.state_mut().show_view("profiler");
+    wait_long(&mut h, "the profile", |app| {
+        app.ide
+            .performance_profiles()
+            .iter()
+            .any(|p| p.state.is_finished())
+    });
+    let entry = h.state().ide.performance_profiles().pop().unwrap();
+    assert_eq!(entry.state, ProfileState::Ready, "{entry:?}");
+    wait_long(&mut h, "the profile selected", |app| {
+        app.profiler.selected.is_some()
+    });
+    tall_dock(&mut h);
+    settle(&mut h);
+    h.state_mut().profiler.tab = tab;
+    settle(&mut h);
+    shoot(&mut h, page, theme);
+}
+
+/// A logpoint's messages in the debug console, with the program stopped
+/// at a breakpoint later on.
+fn logpoints(theme: &str) {
+    use ide_core::debug::BreakpointOptions;
+    let ws = example(theme, "rust").file(
+        "src/main.rs",
+        "fn main() {\n    let basket = [1999, 450, 1200];\n    for price in basket {\n        println!(\"{}\", shop::with_vat(price));\n    }\n    let total = shop::basket_total(&basket);\n    println!(\"Total: {total}\");\n}\n",
+    );
+    let mut h = launch_trusted_sized(&ws, egui::vec2(1280.0, 1080.0));
+    let lib = ws.path("src/lib.rs");
+    open_file(&mut h, &ws.path("src/main.rs"));
+    run_to_end(&mut h, ids::BUILD_TASK);
+    let build = h.state().ide.task_runs().last().unwrap().id;
+    let log = BreakpointOptions {
+        log_message: Some("net is {net}".into()),
+        ..BreakpointOptions::default()
+    };
+    let ide = &mut h.state_mut().ide;
+    ide.set_breakpoint(&lib, 5, log, true).unwrap();
+    ide.toggle_breakpoint(&lib, 11).unwrap();
+    let target = h
+        .state()
+        .debug_targets()
+        .into_iter()
+        .find(|t| matches!(t, ide_workbench::model::debug::DebugTarget::Artifact { run, target } if *run == build && target == "shop"))
+        .expect("the shop binary as a debug target");
+    h.state_mut().debug.model.target = Some(target);
+    h.key_press(Key::F5);
+    wait_long(&mut h, "the breakpoint", |app| {
+        app.ide.debug_position() == Some((lib.as_path(), 11))
+    });
+    h.state_mut().debug.model.tab = ide_workbench::model::debug::Tab::Console;
+    tall_dock(&mut h);
+    settle(&mut h);
+    shoot(&mut h, "guides/debugging/logpoints", theme);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F5);
+    frames(&mut h, 10);
+}
+
 /// The reference pages' data: every command and setting of the running
 /// application, as `docs/docs/reference/data/{commands,settings}.json`.
 /// Sorted and pretty-printed so a change shows as a small diff.
@@ -1510,8 +2050,40 @@ const BOTH: &[&str] = &["dark", "light"];
 const DARK: &[&str] = &["dark"];
 
 const SCENES: &[(&str, Scene, &[&str])] = &[
+    ("guides/inspections/inspections", inspections, BOTH),
+    (
+        "guides/search-and-problems/structural-search",
+        structural_search,
+        BOTH,
+    ),
+    ("guides/frameworks/frameworks", frameworks, BOTH),
+    (
+        "guides/editor/refactoring-preview",
+        refactoring_preview,
+        BOTH,
+    ),
+    ("guides/editor/call-hierarchy", call_hierarchy, BOTH),
+    ("guides/editor/minimap", minimap, BOTH),
+    ("guides/toolbar/customize", customize_toolbar, BOTH),
+    ("guides/testing/affected-tests", affected_tests, BOTH),
+    (
+        "guides/profiling-and-resources/allocations",
+        allocation_profile,
+        BOTH,
+    ),
+    (
+        "guides/profiling-and-resources/flame-graph",
+        flame_graph,
+        BOTH,
+    ),
+    ("guides/debugging/logpoints", logpoints, BOTH),
     ("reference/data", reference, DARK),
     ("guides/debugging/predictions", rust_prediction, DARK),
+    (
+        "guides/debugging/prediction-hazards",
+        python_prediction_hazard,
+        DARK,
+    ),
     ("guides/version-control/merge", vcs_merge, DARK),
     ("guides/editor/multi-caret", multi_caret, DARK),
     ("guides/editor-appearance/rainbow", rainbow, BOTH),

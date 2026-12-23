@@ -2,6 +2,9 @@
 title: Debug and predict
 ---
 
+import ThemedImage from '@theme/ThemedImage';
+import useBaseUrl from '@docusaurus/useBaseUrl';
+
 # Debug and predict
 
 Sorite debugs through the Debug Adapter Protocol with the adapter you install:
@@ -47,7 +50,8 @@ flowchart LR
 ```
 
 - Notes in the editor say **predicted** (for example `predicted: c = 16`), and a branch that will not run is struck through.
-- The prediction stops at the first thing it does not model (a call, a loop), and says why.
+- The prediction stops at the first thing it does not model (a call, a loop), says why and suggests a breakpoint there.
+- When the language's analyser warns about a line the program is about to run (for example Pyright: a value may be `None`) and a value at this stop makes it real, the Debug panel says that line may fail.
 - For Python and C#, open **Locals** first: listing their values can run program code, so Sorite waits until you do.
 - Turn it off with **Predict next steps** in the Debug panel, or per language in `settings.toml` under `[prediction]`.
 
@@ -68,7 +72,7 @@ In the native workbench the Debugger sits in the bottom dock (bug icon in the le
 - **Loaded Sources** lists the scripts and modules the program loaded, when its debugger reports them. A source with a file opens in the editor; one the debugger serves (generated code) is shown read-only.
 - **Disassembly** shows the machine code from the paused instruction, with the source lines between instructions, and **Step Instruction** and **Step Into Instruction** when the debugger can step by instruction. **Memory** reads 256 bytes at an address you type (read only).
 - Each of these appears only when the running debugger supports it, and says so otherwise.
-- **Prediction details** keeps three things apart: what the paused program reported (observed), what the source alone says (which lines run), and what was predicted without running anything.
+- **Prediction details** keeps three things apart: what the paused program reported (observed), what the source alone says (which lines run), and what was predicted without running anything. It also lists each prediction's inputs as observed, static or speculative, the predicted state of the variables, hazards the language's analyser reported on the predicted lines, and a **Set Suggested Breakpoint** button where the prediction stops ([why it predicts that](../architecture/prediction.md#why-it-predicts-that-p4-027)).
 
 Closing the dock does not end a session.
 
@@ -87,6 +91,14 @@ The debugger connects to whatever program listens at the endpoint and can run co
 Endpoints on this computer only: Sorite refuses other hosts, a port that also listens beyond loopback (other computers could control that program), and on Linux a port opened by another user. An endpoint written in a shared configuration file is used only after you press **Allow Attaching to …** in the configuration's Debug preview; the permission lasts until Sorite closes or the endpoint changes. Agents never attach.
 
 A frame whose source is not your own says so in the call stack: `(npm package)`, `(Python package)`, `(generated)`, `(outside the workspace)`, or `(from the debugger, not a file)` for code the debugger serves itself (generated or decompiled). Async boundaries the debugger reports appear as separators that cannot be selected.
+
+<ThemedImage
+  alt="The debugger stopped at a breakpoint, with the Console showing the messages a logpoint wrote on the way (&quot;net is 1999&quot;) between the program's own output."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/debugging/logpoints-light.png'),
+    dark: useBaseUrl('/img/docs/guides/debugging/logpoints-dark.png'),
+  }}
+/>
 
 ## Ask AI about the paused program
 

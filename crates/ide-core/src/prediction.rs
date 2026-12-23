@@ -34,6 +34,7 @@ use ide_languages::predict::{
 use ide_languages::provider::{CancelToken, LanguageProvider, ProviderId, ProviderRole};
 
 use super::Ide;
+use super::prediction_insight::{self, HazardCandidate, PredictionInsight};
 
 /// Results kept for contexts seen recently.
 const CACHE_ENTRIES: usize = 8;
@@ -107,12 +108,20 @@ struct Key {
     /// Hash of the observed locals used.
     locals: u64,
     build: BuildFacts,
+    /// Hash of the file's hazard diagnostics.
+    hazards: u64,
 }
+
+/// A finished prediction and what it rests on.
+type Shown = (Arc<PredictResult>, Arc<PredictionInsight>);
+
+/// What a worker sends back.
+type Outcome = Result<(PredictResult, PredictionInsight), String>;
 
 struct Job {
     key: Key,
     cancel: CancelToken,
-    results: mpsc::Receiver<Result<PredictResult, String>>,
+    results: mpsc::Receiver<Outcome>,
 }
 
 struct Queued {
@@ -129,21 +138,25 @@ pub(crate) struct SourceCheck {
     pub(crate) hashes: Arc<Mutex<super::debug::Evidence>>,
     /// Build time of a compiled program.
     pub(crate) built: Option<SystemTime>,
+    /// The file's diagnostics that may be hazards (P4-027).
+    pub(crate) hazards: Vec<HazardCandidate>,
 }
 
 pub(crate) struct PredictionState {
     limits: PredictLimits,
     view: PredictionView,
+    /// What the shown prediction rests on.
+    insight: Option<Arc<PredictionInsight>>,
     current: Option<Key>,
     running: Option<Job>,
     queued: Option<Queued>,
-    cache: VecDeque<(Key, Arc<PredictResult>)>,
+    cache: VecDeque<(Key, Arc<PredictResult>, Arc<PredictionInsight>)>,
     /// Worker threads started (for tests).
     started: u64,
     /// The one prediction an agent session asked for (AG-009), apart from
     /// the person's view so that neither cancels the other.
     agent: Option<Job>,
-    agent_cache: VecDeque<(Key, Result<Arc<PredictResult>, String>)>,
+    agent_cache: VecDeque<(Key, Result<Shown, String>)>,
 }
 
 /// Results kept for agent sessions' stops.
@@ -168,6 +181,7 @@ pub(crate) struct PredictionFor {
     pub(crate) revision: u64,
     pub(crate) provider: ProviderId,
     pub(crate) result: Arc<PredictResult>,
+    pub(crate) insight: Arc<PredictionInsight>,
 }
 
 impl std::fmt::Debug for PredictionState {
@@ -184,6 +198,7 @@ impl PredictionState {
         Self {
             limits,
             view: PredictionView::Hidden,
+            insight: None,
             current: None,
             running: None,
             queued: None,
@@ -202,6 +217,7 @@ impl PredictionState {
             job.cancel.cancel();
         }
         self.view = view;
+        self.insight = None;
     }
 
     pub(crate) fn shutdown(&mut self) {
@@ -226,7 +242,7 @@ fn work(
     mut input: PredictInput,
     check: &SourceCheck,
     cancel: &CancelToken,
-) -> Result<PredictResult, String> {
+) -> Outcome {
     // Bounded, no link followed, regular files only.
     let bytes = match crate::fsio::read_bounded(&input.path, input.limits.max_source_bytes) {
         Ok((bytes, _)) => bytes,
@@ -262,13 +278,45 @@ fn work(
     result
         .evidence
         .insert(0, "the source matches what was running".into());
-    Ok(result)
+    let insight = prediction_insight::derive(&input, &result, &check.hazards);
+    Ok((result, insight))
 }
 
 impl Ide {
     /// What prediction shows for the current stop.
     pub fn prediction(&self) -> &PredictionView {
         &self.prediction.view
+    }
+
+    /// What the shown prediction rests on: each annotation's inputs and
+    /// how they are known, the predicted state, hazards the language's
+    /// analysers reported on the path and a suggested breakpoint
+    /// (P4-027). `None` unless a prediction is shown.
+    pub fn prediction_insight(&self) -> Option<&PredictionInsight> {
+        match self.prediction.view {
+            PredictionView::Ready { .. } => self.prediction.insight.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Set a plain breakpoint where the shown prediction suggests one
+    /// (P4-027): the person's own breakpoint, exactly as if they had set
+    /// it in the gutter. Returns where it was set; refuses when there is
+    /// no suggestion or a breakpoint is already there.
+    pub fn set_suggested_breakpoint(&mut self) -> Result<(PathBuf, u32), String> {
+        let Some(s) = self.prediction_insight().and_then(|i| i.suggestion.clone()) else {
+            return Err("the prediction suggests no breakpoint".into());
+        };
+        if self.breakpoint(&s.path, s.line).is_some() {
+            return Err(format!("line {} already has a breakpoint", s.line));
+        }
+        self.set_breakpoint(
+            &s.path,
+            s.line,
+            ide_debug::BreakpointOptions::default(),
+            true,
+        )?;
+        Ok((s.path, s.line))
     }
 
     /// Prediction workers started so far (for tests).
@@ -314,12 +362,14 @@ impl Ide {
             Ok(Some((key, provider, input, check))) => {
                 if self.prediction.current.as_ref() != Some(&key) {
                     self.prediction.invalidate(PredictionView::Waiting);
-                    if let Some((_, result)) = self.prediction.cache.iter().find(|(k, _)| *k == key)
+                    if let Some((_, result, insight)) =
+                        self.prediction.cache.iter().find(|(k, _, _)| *k == key)
                     {
                         self.prediction.view = PredictionView::Ready {
                             path: key.path.clone(),
                             result: Arc::clone(result),
                         };
+                        self.prediction.insight = Some(Arc::clone(insight));
                     } else {
                         self.prediction.queued = Some(Queued {
                             key: key.clone(),
@@ -357,7 +407,7 @@ impl Ide {
                 let job = self.prediction.agent.take().expect("checked");
                 self.prediction
                     .agent_cache
-                    .push_back((job.key, outcome.map(Arc::new)));
+                    .push_back((job.key, outcome.map(|(r, i)| (Arc::new(r), Arc::new(i)))));
                 while self.prediction.agent_cache.len() > AGENT_CACHE_ENTRIES {
                     self.prediction.agent_cache.pop_front();
                 }
@@ -374,7 +424,7 @@ impl Ide {
         };
         if let Some((_, outcome)) = self.prediction.agent_cache.iter().find(|(k, _)| *k == key) {
             return match outcome {
-                Ok(result) => AgentPrediction::Ready(PredictionFor {
+                Ok((result, insight)) => AgentPrediction::Ready(PredictionFor {
                     stop: key.suspend,
                     frame: key.frame,
                     path: key.path.clone(),
@@ -382,6 +432,7 @@ impl Ide {
                     revision: key.revision,
                     provider: key.provider.clone(),
                     result: Arc::clone(result),
+                    insight: Arc::clone(insight),
                 }),
                 Err(why) => AgentPrediction::Unavailable(why.clone()),
             };
@@ -434,11 +485,15 @@ impl Ide {
             return;
         }
         match outcome {
-            Ok(result) => {
+            Ok((result, insight)) => {
                 let result = Arc::new(result);
-                self.prediction
-                    .cache
-                    .push_back((job.key.clone(), Arc::clone(&result)));
+                let insight = Arc::new(insight);
+                self.prediction.cache.push_back((
+                    job.key.clone(),
+                    Arc::clone(&result),
+                    Arc::clone(&insight),
+                ));
+                self.prediction.insight = Some(insight);
                 while self.prediction.cache.len() > CACHE_ENTRIES {
                     self.prediction.cache.pop_front();
                 }
@@ -629,6 +684,7 @@ impl Ide {
             }
         }
         let build = BuildFacts::default();
+        let hazards = self.hazard_candidates(&path, provider.prediction_hazards());
         let key = Key {
             session: session_id,
             suspend: snapshot.suspend,
@@ -647,6 +703,7 @@ impl Ide {
                 opaque.iter().map(|o| (&o.name, &o.why)).collect::<Vec<_>>(),
             )),
             build,
+            hazards: hash_of(&hazards),
         };
         let input = PredictInput {
             session: session_id,
@@ -667,6 +724,7 @@ impl Ide {
         let check = SourceCheck {
             hashes: Arc::clone(&active.evidence),
             built: active.built,
+            hazards,
         };
         Ok(Some((key, provider, input, check)))
     }

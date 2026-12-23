@@ -1210,11 +1210,11 @@ pub fn show(
     {
         let mut cache = state.cache.borrow_mut();
         cache.skip_diagnostics = true;
-        let palette: HashMap<_, _> = extras
-            .theme
-            .syntax
+        // Every class, not only those the theme names: a class without its
+        // own colour (plain variables) takes the theme's text colour.
+        let palette: HashMap<_, _> = ide_core::languages::HighlightClass::ALL
             .iter()
-            .map(|(k, v)| (*k, rgba(*v)))
+            .map(|class| (*class, rgba(extras.theme.syntax_color(*class))))
             .collect();
         if cache.palette.as_ref() != Some(&palette) {
             cache.palette = Some(palette);
