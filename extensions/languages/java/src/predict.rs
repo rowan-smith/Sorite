@@ -643,7 +643,11 @@ impl<'s> Interp<'s, '_> {
             Some(Binding::Known { value, origin }) => {
                 if let Some(origin) = origin {
                     self.rec
-                        .evidence(format!("{name} = {} (observed, {origin})", render(value)));
+                        .evidence(ide_language_api::predict::observed_evidence(
+                            name,
+                            &render(value),
+                            &origin,
+                        ));
                 }
                 Ok(value)
             }

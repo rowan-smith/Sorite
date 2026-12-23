@@ -326,6 +326,65 @@ fn debug_at(theme: &str, line: u32, page: &str) {
     frames(&mut h, 10);
 }
 
+/// Python (debugpy and Pyright): paused before a `None` is dereferenced.
+/// The prediction joins Pyright's optional-member warning with the
+/// observed `None`, explains its inputs and suggests a breakpoint.
+fn python_prediction_hazard(theme: &str) {
+    let ws = example(theme, "python");
+    let file = ws.path("shop/lookup.py");
+    std::fs::write(
+        &file,
+        "import os\n\nuser = os.environ.get(\"SHOP_USER\")\ncount = 2\ntotal = count * 10 + 1\nprint(user.upper(), total)\n",
+    )
+    .unwrap();
+    let mut h = launch_trusted_sized(&ws, egui::vec2(1280.0, 1080.0));
+    open_file(&mut h, &file);
+    wait_for_server(&mut h);
+    wait_long(&mut h, "Pyright's warning", |app| {
+        app.ide.problems().iter().any(|f| {
+            f.problems
+                .iter()
+                .any(|p| p.code.as_deref() == Some("reportOptionalMemberAccess"))
+        })
+    });
+    h.state_mut().ide.toggle_breakpoint(&file, 4).unwrap();
+    wait_long(&mut h, "the debug target", |app| {
+        app.debug_targets().iter().any(|t| {
+            matches!(t, ide_workbench::model::debug::DebugTarget::Program { path, .. } if *path == file)
+        })
+    });
+    let target = h
+        .state()
+        .debug_targets()
+        .into_iter()
+        .find(|t| matches!(t, ide_workbench::model::debug::DebugTarget::Program { path, .. } if *path == file))
+        .unwrap();
+    h.state_mut().debug.model.target = Some(target);
+    h.state_mut().toasts.clear();
+    h.key_press(Key::F5);
+    wait_long(&mut h, "the breakpoint", |app| {
+        app.ide.debug_position() == Some((file.as_path(), 4))
+            && app
+                .ide
+                .debug_session()
+                .is_some_and(|s| !s.scopes().is_empty())
+    });
+    h.get_by_label("Locals").focus();
+    frames(&mut h, 2);
+    h.key_press(Key::ArrowRight);
+    wait_long(&mut h, "the prediction", |app| {
+        app.ide
+            .prediction_insight()
+            .is_some_and(|i| i.hazards.iter().any(|h| h.because.is_some()))
+    });
+    h.get_by_label("Prediction details").click();
+    frames(&mut h, 4);
+    h.state_mut().toasts.clear();
+    shoot(&mut h, "guides/debugging/prediction-hazards", theme);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F5);
+    frames(&mut h, 10);
+}
+
 /// Version Control: changed files of a Git repository and their diff.
 fn vcs_changes(theme: &str) {
     let ws = example(theme, "rust").file(".gitignore", "/target\n");
@@ -1512,6 +1571,11 @@ const DARK: &[&str] = &["dark"];
 const SCENES: &[(&str, Scene, &[&str])] = &[
     ("reference/data", reference, DARK),
     ("guides/debugging/predictions", rust_prediction, DARK),
+    (
+        "guides/debugging/prediction-hazards",
+        python_prediction_hazard,
+        DARK,
+    ),
     ("guides/version-control/merge", vcs_merge, DARK),
     ("guides/editor/multi-caret", multi_caret, DARK),
     ("guides/editor-appearance/rainbow", rainbow, BOTH),

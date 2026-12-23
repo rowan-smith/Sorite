@@ -3382,6 +3382,67 @@ impl Ide {
         }
     }
 
+    /// The diagnostics of `path` that `hazards` name (P4-027): an open
+    /// document's live ones (which follow edits), otherwise what the
+    /// server last published. Bounded; read only, nothing is asked for.
+    pub(crate) fn hazard_candidates(
+        &self,
+        path: &Path,
+        hazards: &[ide_languages::predict::PredictionHazard],
+    ) -> Vec<crate::session::prediction_insight::HazardCandidate> {
+        use crate::session::prediction_insight::{HazardCandidate, MAX_CANDIDATES};
+        use ide_languages::predict::hazard_of;
+        let mut out = Vec::new();
+        if hazards.is_empty() {
+            return out;
+        }
+        let rule = |source: Option<&str>, code: &str| match source {
+            Some(s) => format!("{s}/{code}"),
+            None => code.to_owned(),
+        };
+        if let Some(doc) = self.documents.values().find(|d| d.path == path) {
+            for d in &doc.diagnostics {
+                if out.len() == MAX_CANDIDATES {
+                    break;
+                }
+                let Some(kind) = hazard_of(hazards, d.source.as_deref(), d.code.as_deref()) else {
+                    continue;
+                };
+                let start = doc.text.char_to_utf16(d.range.start);
+                let end = doc.text.char_to_utf16(d.range.end);
+                out.push(HazardCandidate {
+                    line: start.line + 1,
+                    start: (start.line, start.character),
+                    end: (end.line, end.character),
+                    kind,
+                    rule: rule(d.source.as_deref(), d.code.as_deref().unwrap_or_default()),
+                    message: d.message.clone(),
+                });
+            }
+            return out;
+        }
+        if let Some(stored) = self.semantic.diagnostics.files.get(path) {
+            for d in &stored.diagnostics {
+                if out.len() == MAX_CANDIDATES {
+                    break;
+                }
+                let code = d.code.as_ref().map(super::code_text);
+                let Some(kind) = hazard_of(hazards, d.source.as_deref(), code.as_deref()) else {
+                    continue;
+                };
+                out.push(HazardCandidate {
+                    line: d.range.start.line + 1,
+                    start: (d.range.start.line, d.range.start.character),
+                    end: (d.range.end.line, d.range.end.character),
+                    kind,
+                    rule: rule(d.source.as_deref(), code.as_deref().unwrap_or_default()),
+                    message: d.message.clone(),
+                });
+            }
+        }
+        out
+    }
+
     // ---- problems ---------------------------------------------------------------
 
     /// Problems in the folder, grouped by file: most severe files first.

@@ -28,6 +28,32 @@ languages = { rust = false }   # per-language override
 
 Every note says "predicted" so it is never mistaken for an observed value, and none relies on colour alone. Hovering a note shows the evidence (the observed values used, and that the source matched what was running) and the assumptions. The Debug panel shows the same summary as text. Everything disappears the moment the program resumes, the frame changes, the file is edited or prediction is turned off.
 
+## Why it predicts that (P4-027)
+
+**Prediction details** in the Debug panel also says what each prediction rests on:
+
+- **Inputs of each prediction.** Every name and number a predicted statement uses, with its class: *observed* (the debugger showed it at this stop), *static* (written in the source, or reported by the language's own analyser) or *speculative* (worked out from an earlier prediction, so right only if everything before it was).
+- **Predicted state.** Each variable's last predicted value for the rest of the analysed code (16 at most).
+- **Reported by the language's analysers.** Diagnostics the language's compiler or analyser already published on the predicted lines, for possible null dereferences, exceptions and resource lifecycle problems. When a value at this stop makes one real (Pyright says `user.upper()` may be on `None`, and `user` is observed as `None`), the status line says that line may fail and why. It stays labelled as the analyser's report, never as a certainty.
+- **Suggested breakpoint.** Where the prediction stops (a call, a loop), with **Set Suggested Breakpoint**. That sets your own plain breakpoint, exactly as the gutter does. Nothing is suggested at the line you are already stopped on.
+
+![Paused on line 4 of a Python file. The status says line 6 may fail: possible null dereference (Pyright/reportOptionalMemberAccess), and user is observed as null. Prediction details list the analyser's report, inputs with their classes, the predicted state and a Set Suggested Breakpoint button.](/img/docs/guides/debugging/prediction-hazards-dark.png)
+
+| Language | Diagnostics read as hazards |
+|---|---|
+| Python | Pyright (and basedpyright) `reportOptionalMemberAccess`, `…Subscript`, `…Call`, `…Iterable`, `…Operand`, `…ContextManager` |
+| C# | compiler `CS8600`, `CS8602`, `CS8603`, `CS8604` (nullable); analysers `CA2000`, `CA1001`, `CA2213` (disposal) |
+| JavaScript and TypeScript | TypeScript `2531`, `2532`, `2533`, `18047`, `18048`, `18049` (possibly null or undefined) |
+| Rust | rustc `unconditional_panic`, `arithmetic_overflow` |
+| C and C++ | clang `-Wnull-dereference`, `-Wdivision-by-zero`; clang-tidy `bugprone-use-after-move` |
+| Java | none yet: the codes JDT LS sends for null analysis are not verified |
+
+Each language declares its table as data (`LanguageProvider::prediction_hazards`, provider contract 3.28). The host takes at most 64 matching diagnostics of the paused file (an open document's live ones, otherwise what the server last published), keeps those on the predicted path (16 at most) and matches them on the prediction worker. Nothing is run or requested for it: without a running language server, there are simply no hazards. A change in those diagnostics starts a new prediction. Agents get the same inputs, hazards and suggestion in their Predicted evidence record; an agent may set a suggested breakpoint only as its own unconditional breakpoint within its charter.
+
+:::note clangd reports few hazards
+clangd turns the Clang static analyser off, so leaks and most null paths in C and C++ are not reported. Only compiler warnings and the clang-tidy checks you enable reach prediction.
+:::
+
 ## How it works
 
 ```mermaid
@@ -86,6 +112,7 @@ Build settings are not read yet, so Rust overflow and C# overflow outside an exp
 - Truth tables per language in each language crate (negative division, overflow by build mode, zero, `MIN / -1`, short circuit around an unknown call, early return, `null`/`None`, unsupported calls, shadowed locals, limits and cancellation).
 - `ide-core` `tests/prediction.rs` with the fake adapter: no request other than inspection reaches the adapter, resume hides at once, the guarantee for listing locals, unsaved edits, changed sources, settings, tiny limits, and a slow provider whose superseded result is cancelled and never shown.
 - `tests/debug_real.rs` (opt-in): with lldb-dap (Rust and C++), debugpy and netcoredbg, a call is unknown, assignment, branch and return are predicted and then the real steps follow the predicted lines, and a predicted failure is then observed in the program's output (for C++, the division by zero is predicted unknown). `javascript_real.rs` does the same through js-debug.
+- `debug_real.rs` `debugpy_and_pyright_forecast_a_none_dereference_that_the_run_confirms` (opt-in): Pyright's warning plus the observed `None` forecast a failure, and the run then raises `AttributeError` on that line. `measure_prediction_step_latency_and_false_forecasts` records step latency with prediction on and off and the forecasts on six controlled programs ([measurements](../roadmap/phase-4-validation.md#p4-027)).
 - `predict_real` in `ide-lang-java`, `ide-lang-javascript` and `ide-lang-cpp` (opt-in): dozens of small functions are predicted, then run on a real JVM, Node.js, or compiled with the undefined-behaviour sanitizer, and every predicted result must match.
 
 :::warning Java is not checked step by step

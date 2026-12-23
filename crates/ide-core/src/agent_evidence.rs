@@ -434,6 +434,51 @@ impl Ide {
             "assumptions": result.assumptions.iter().map(|a| clip(a)).collect::<Vec<_>>(),
             "truncated": result.truncated,
         });
+        // What it rests on (P4-027): inputs by class, analyser hazards and
+        // a breakpoint suggestion. A suggestion is only offered: an agent
+        // may set it only as its own unconditional breakpoint.
+        let insight = &found.insight;
+        value["inputs"] = json!(
+            insight
+                .explanations
+                .iter()
+                .map(|x| json!({
+                    "line": x.line,
+                    "inputs": x.inputs.iter().map(|i| json!({
+                        "name": clip(&i.name),
+                        "class": i.class.label(),
+                        "value": i.value.as_deref().map(clip),
+                    "source": clip(&i.source),
+                    })).collect::<Vec<_>>(),
+                }))
+                .collect::<Vec<_>>()
+        );
+        value["hazards"] = json!(
+            insight
+                .hazards
+                .iter()
+                .map(|h| json!({
+                    "line": h.line,
+                    "kind": h.kind.label(),
+                    "rule": clip(&h.rule),
+                    "message": clip(&h.message),
+                    "because": h.because.as_ref().map(|b| json!({
+                        "name": clip(&b.name),
+                        "class": b.class.label(),
+                        "value": b.value.as_deref().map(clip),
+                    "source": clip(&b.source),
+                    })),
+                }))
+                .collect::<Vec<_>>()
+        );
+        if let Some(s) = &insight.suggestion {
+            value["suggested_breakpoint"] = json!({
+                "path": s.path,
+                "line": s.line,
+                "reason": clip(&s.reason),
+                "agent_may_set": "only as its own unconditional breakpoint",
+            });
+        }
         // One record per stop and frame: asking again returns the same.
         let known = self.evidence_of(session).and_then(|e| {
             e.predictions

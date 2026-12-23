@@ -421,6 +421,18 @@ pub fn marks(ide: &Ide, path: &Path) -> Marks {
             let failure = notes.iter().any(|n| n.kind == NoteKind::Failure);
             out.notes.insert(line, (text, failure));
         }
+        if let Some(insight) = ide.prediction_insight() {
+            for h in &insight.hazards {
+                let note = format!("{} ({})", h.kind.label(), h.rule);
+                let entry = out.notes.entry(h.line).or_insert((String::new(), false));
+                if !entry.0.is_empty() {
+                    entry.0.push_str("; ");
+                }
+                entry.0.push_str(&note);
+                // Shown as a failure only when a value makes it real here.
+                entry.1 |= h.because.is_some();
+            }
+        }
         out.next_line = result.next_line();
         out.failure_line = match &result.end {
             PredictEnd::Fails { line, .. } => Some(*line),
@@ -614,6 +626,8 @@ pub enum Intent {
     /// Override prediction for one language (`None` follows the global
     /// setting).
     SetPredictionFor(LanguageId, Option<bool>),
+    /// Set a breakpoint where the prediction suggests one.
+    SetSuggestedBreakpoint,
 }
 
 /// A row of the call stack.
@@ -757,6 +771,72 @@ pub struct PredictionSection {
     pub status: Option<String>,
     pub explanation: Option<String>,
     pub parts: Option<PredictionParts>,
+    /// What the prediction rests on (P4-027).
+    pub insight: Option<InsightParts>,
+}
+
+/// The prediction's inputs, hazards, state and suggested breakpoint as
+/// words, all bounded.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InsightParts {
+    /// "Line 2: n = 2 (observed in Locals.n); 1 (static, written in the source)".
+    pub inputs: Vec<String>,
+    /// "Line 5: possible null dereference (Pyright/reportOptionalMemberAccess): …".
+    pub hazards: Vec<String>,
+    /// "m = 3".
+    pub state: Vec<String>,
+    /// "Line 7: calls are not followed".
+    pub suggestion: Option<String>,
+    /// A breakpoint is already at the suggested line.
+    pub suggestion_set: bool,
+}
+
+/// [`InsightParts`] of `insight`.
+pub fn insight_parts(
+    ide: &Ide,
+    insight: &ide_core::prediction_insight::PredictionInsight,
+) -> InsightParts {
+    let mut parts = InsightParts::default();
+    for x in insight
+        .explanations
+        .iter()
+        .filter(|x| !x.inputs.is_empty())
+        .take(MAX_NOTES)
+    {
+        let mut inputs: Vec<String> = x.inputs.iter().map(|i| i.text()).collect();
+        if x.more {
+            inputs.push("…".into());
+        }
+        parts
+            .inputs
+            .push(format!("Line {}: {}", x.line, inputs.join("; ")));
+    }
+    for h in insight.hazards.iter().take(MAX_NOTES) {
+        let mut text = format!(
+            "Line {}: {} ({}): {}",
+            h.line,
+            h.kind.label(),
+            h.rule,
+            h.message
+        );
+        if let Some(b) = &h.because {
+            text.push_str(&format!(". Here {}", b.text()));
+        }
+        parts.hazards.push(text);
+    }
+    parts.state = insight
+        .state
+        .iter()
+        .map(|(n, v)| format!("{n} = {v}"))
+        .collect();
+    if insight.state_more {
+        parts.state.push("…".into());
+    }
+    if let Some(s) = &insight.suggestion {
+        parts.suggestion = Some(format!("Line {}: {}", s.line, s.reason));
+        parts.suggestion_set = ide.breakpoint(&s.path, s.line).is_some();
+    }
+    parts
 }
 
 /// Which execution controls are enabled.
@@ -1321,6 +1401,10 @@ impl Debugger {
                 ide.set_prediction_for_language(&language, value);
                 Ok(Vec::new())
             }
+            Intent::SetSuggestedBreakpoint => {
+                ide.set_suggested_breakpoint()?;
+                Ok(Vec::new())
+            }
         }
     }
 
@@ -1774,6 +1858,22 @@ fn prediction_section(ide: &Ide) -> PredictionSection {
     if let PredictionView::Ready { result, .. } = ide.prediction() {
         section.explanation = Some(explanation(result));
         section.parts = Some(prediction_parts(result));
+        section.insight = ide.prediction_insight().map(|i| insight_parts(ide, i));
+        // A hazard a value makes real here is the forecast worth seeing
+        // first; it stays labelled as the analyser's, not a certainty.
+        if let Some(h) = ide
+            .prediction_insight()
+            .and_then(|i| i.hazards.iter().find(|h| h.because.is_some()))
+            && let (Some(status), Some(b)) = (section.status.as_mut(), &h.because)
+        {
+            status.push_str(&format!(
+                " Line {} may fail: {} ({}), and here {}.",
+                h.line,
+                h.kind.label(),
+                h.rule,
+                b.text()
+            ));
+        }
     }
     section
 }

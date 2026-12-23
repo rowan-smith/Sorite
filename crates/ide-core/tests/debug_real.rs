@@ -1416,3 +1416,247 @@ fn lldb_dap_agent_sessions_never_source_the_persons_lldbinit() {
         });
     }
 }
+
+const PYTHON_NONE: &str = "import os
+user = os.environ.get(\"SORITE_SURELY_UNSET_VARIABLE\")
+size = 1
+print(user.upper())
+";
+
+/// P4-027: Pyright's optional-member warning on the predicted path, joined
+/// with the observed `None`, forecasts the failure; the run then fails
+/// exactly there. Needs debugpy and `pyright-langserver` on PATH.
+#[test]
+#[ignore = "requires python3 with debugpy and pyright-langserver"]
+fn debugpy_and_pyright_forecast_a_none_dereference_that_the_run_confirms() {
+    use ide_core::languages::predict::HazardKind;
+    use ide_core::prediction_insight::InputClass;
+    let mut f = fixture(&[
+        (
+            "pyproject.toml",
+            "[project]\nname = \"calc\"\nversion = \"1.0\"\n",
+        ),
+        ("main.py", PYTHON_NONE),
+    ]);
+    let main = f.root.join("main.py");
+    // Pyright reports the hazard once the file is open.
+    let doc = f.ide.open_file(&main).unwrap();
+    wait(
+        &mut f.ide,
+        "Pyright's optional member warning",
+        Duration::from_secs(120),
+        |ide| {
+            ide.document(doc).is_some_and(|d| {
+                d.diagnostics
+                    .iter()
+                    .any(|x| x.code.as_deref() == Some("reportOptionalMemberAccess"))
+            })
+        },
+    );
+    f.ide.toggle_breakpoint(&main, 3).unwrap();
+    f.ide
+        .debug_program("sorite.python/project#.", &main)
+        .unwrap();
+    wait(&mut f.ide, "line 3", Duration::from_secs(60), |ide| {
+        paused_at(ide, &main, 3)
+    });
+    open_locals(&mut f.ide);
+    let result = predicted(&mut f.ide, 3);
+    let insight = f.ide.prediction_insight().expect("insight").clone();
+    eprintln!("prediction: {result:?}\ninsight: {insight:?}");
+    let hazard = insight
+        .hazards
+        .iter()
+        .find(|h| h.line == 4)
+        .expect("the hazard on line 4");
+    assert_eq!(hazard.kind, HazardKind::Null);
+    assert!(
+        hazard.rule.ends_with("reportOptionalMemberAccess"),
+        "{hazard:?}"
+    );
+    let because = hazard.because.as_ref().expect("the observed None");
+    assert_eq!(because.name, "user");
+    assert_eq!(because.class, InputClass::Observed);
+    // The run confirms it: AttributeError on line 4.
+    f.ide.debug_continue().unwrap();
+    wait(&mut f.ide, "the failure", Duration::from_secs(60), |ide| {
+        ide.debug_session().is_some_and(|s| {
+            s.console().any(|l| l.text.contains("AttributeError"))
+                || (*s.state() == SessionState::Stopped
+                    && ide.debug_position().map(|p| p.1) == Some(4))
+        })
+    });
+    if f.ide.debug_position().map(|p| p.1) == Some(4) {
+        // Stopped on the uncaught exception, at the line forecast.
+        f.ide.debug_continue().unwrap();
+    }
+    f.ide.debug_stop();
+}
+
+/// P4-027 measurement (prints, asserts only that it ran): step latency
+/// with prediction on and off, and the time to a prediction; then the
+/// null-dereference forecasts on six controlled programs against what
+/// each run does. Needs debugpy and `pyright-langserver`.
+#[test]
+#[ignore = "measurement; requires python3 with debugpy and pyright-langserver"]
+fn measure_prediction_step_latency_and_false_forecasts() {
+    // ---- step latency -------------------------------------------------
+    let steps = 30u32;
+    let mut body = String::from("i = 0\n");
+    for _ in 0..steps + 2 {
+        body.push_str("i = i + 1\n");
+    }
+    for on in [false, true, false, true] {
+        let mut f = fixture(&[
+            (
+                "pyproject.toml",
+                "[project]\nname = \"calc\"\nversion = \"1.0\"\n",
+            ),
+            ("main.py", &body),
+        ]);
+        let main = f.root.join("main.py");
+        f.ide.set_prediction_enabled(on);
+        f.ide.toggle_breakpoint(&main, 2).unwrap();
+        f.ide
+            .debug_program("sorite.python/project#.", &main)
+            .unwrap();
+        wait(&mut f.ide, "line 2", Duration::from_secs(60), |ide| {
+            paused_at(ide, &main, 2)
+        });
+        open_locals(&mut f.ide);
+        let mut stop_ms = Vec::new();
+        let mut predict_ms = Vec::new();
+        for n in 0..steps {
+            let line = 3 + n;
+            let t = Instant::now();
+            f.ide.debug_step_over().unwrap();
+            wait(&mut f.ide, "the step", Duration::from_secs(60), |ide| {
+                paused_at(ide, &main, line)
+            });
+            stop_ms.push(t.elapsed().as_secs_f64() * 1000.0);
+            if on {
+                open_locals(&mut f.ide);
+                wait(
+                    &mut f.ide,
+                    "the prediction",
+                    Duration::from_secs(60),
+                    |ide| matches!(ide.prediction(), PredictionView::Ready { result, .. } if result.path.first() == Some(&line)),
+                );
+                predict_ms.push(t.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+        let stats = |v: &mut Vec<f64>| {
+            v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            (v[v.len() / 2], v[v.len() * 95 / 100])
+        };
+        let (p50, p95) = stats(&mut stop_ms);
+        eprintln!(
+            "MEASURE step prediction={on}: stop p50 {p50:.1} ms p95 {p95:.1} ms over {steps} steps"
+        );
+        if on {
+            let (p50, p95) = stats(&mut predict_ms);
+            eprintln!("MEASURE step to prediction shown: p50 {p50:.1} ms p95 {p95:.1} ms");
+        }
+        f.ide.debug_stop();
+    }
+
+    // ---- forecasts on controlled programs --------------------------------
+    // (name, source, line to stop at, fails when run)
+    let programs: [(&str, &str, u32, bool); 6] = [
+        (
+            "unset environment variable",
+            "import os\nuser = os.environ.get(\"SORITE_SURELY_UNSET\")\nsize = 1\nprint(user.upper())\n",
+            3,
+            true,
+        ),
+        (
+            "set environment variable",
+            "import os\nuser = os.environ.get(\"PATH\")\nsize = 1\nprint(user.upper()[:1])\n",
+            3,
+            false,
+        ),
+        (
+            "conditional None",
+            "count = 1\nuser = None if count > 0 else \"x\"\nsize = 1\nprint(user.upper())\n",
+            3,
+            true,
+        ),
+        (
+            "conditional value",
+            "count = 0\nuser = None if count > 0 else \"x\"\nsize = 1\nprint(user.upper())\n",
+            3,
+            false,
+        ),
+        (
+            "missing key",
+            "d = {\"a\": \"x\"}\nuser = d.get(\"b\")\nsize = 1\nprint(user.upper())\n",
+            3,
+            true,
+        ),
+        (
+            "present key",
+            "d = {\"a\": \"x\"}\nuser = d.get(\"a\")\nsize = 1\nprint(user.upper())\n",
+            3,
+            false,
+        ),
+    ];
+    let (mut right, mut false_forecasts, mut missed) = (0, 0, 0);
+    for (name, source, line, fails) in programs {
+        let mut f = fixture(&[
+            (
+                "pyproject.toml",
+                "[project]\nname = \"calc\"\nversion = \"1.0\"\n",
+            ),
+            ("main.py", source),
+        ]);
+        let main = f.root.join("main.py");
+        let doc = f.ide.open_file(&main).unwrap();
+        // Pyright's warning first (all six are typed `str | None`).
+        wait(&mut f.ide, "Pyright", Duration::from_secs(120), |ide| {
+            ide.document(doc).is_some_and(|d| {
+                d.diagnostics
+                    .iter()
+                    .any(|x| x.code.as_deref() == Some("reportOptionalMemberAccess"))
+            })
+        });
+        f.ide.toggle_breakpoint(&main, line).unwrap();
+        f.ide
+            .debug_program("sorite.python/project#.", &main)
+            .unwrap();
+        wait(&mut f.ide, "the stop", Duration::from_secs(60), |ide| {
+            paused_at(ide, &main, line)
+        });
+        open_locals(&mut f.ide);
+        predicted(&mut f.ide, line);
+        let insight = f.ide.prediction_insight().expect("insight").clone();
+        let forecast = insight.hazards.iter().any(|h| h.because.is_some());
+        let reported = !insight.hazards.is_empty();
+        f.ide.toggle_breakpoint(&main, line).unwrap();
+        f.ide.debug_continue().unwrap();
+        wait(&mut f.ide, "the end", Duration::from_secs(60), |ide| {
+            ide.debug_session().is_some_and(|s| {
+                !s.state().is_live()
+                    || (*s.state() == SessionState::Stopped)
+                    || s.console().any(|l| l.text.contains("AttributeError"))
+            })
+        });
+        let failed = f.ide.debug_session().is_some_and(|s| {
+            s.console().any(|l| l.text.contains("AttributeError"))
+                || (*s.state() == SessionState::Stopped)
+        });
+        assert_eq!(
+            failed, fails,
+            "{name}: the controlled program behaves as written"
+        );
+        match (forecast, failed) {
+            (true, false) => false_forecasts += 1,
+            (false, true) => missed += 1,
+            _ => right += 1,
+        }
+        eprintln!(
+            "MEASURE forecast {name}: analyser reported {reported}, forecast {forecast}, run failed {failed}"
+        );
+        f.ide.debug_stop();
+    }
+    eprintln!("MEASURE forecasts: {right} right, {false_forecasts} false, {missed} missed of 6");
+}
