@@ -17,19 +17,21 @@ use super::kit::{Workspace, assert_every_control_named, frames, wait_for_label, 
 
 const TOKEN: &str = "glpat-synthetic-ui-0123456789";
 const P: &str = "/api/v4/projects/group%2Fproj";
+const THREAD: &str = "6a9c1750b37d513a43987b574953fceb50b03ce7";
+const HEAD: &str = "4444444444444444444444444444444444444444";
 
 /// One request as the fixture saw it: request line, headers (lower
 /// case), body.
-type Seen = (String, String, String);
+pub(super) type Seen = (String, String, String);
 
-fn fixture(name: &str) -> Vec<u8> {
+pub(super) fn fixture(name: &str) -> Vec<u8> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../extensions/version-control/gitlab/tests/fixtures");
     std::fs::read(dir.join(name)).unwrap()
 }
 
 /// The loopback API: answers the routes, records everything it gets.
-fn serve(routes: BTreeMap<String, (u16, Vec<u8>)>) -> (String, Arc<Mutex<Vec<Seen>>>) {
+pub(super) fn serve(routes: BTreeMap<String, (u16, Vec<u8>)>) -> (String, Arc<Mutex<Vec<Seen>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let web = format!("http://{}", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -81,7 +83,7 @@ fn serve(routes: BTreeMap<String, (u16, Vec<u8>)>) -> (String, Arc<Mutex<Vec<See
     (web, seen)
 }
 
-fn git(root: &Path, args: &[&str]) {
+pub(super) fn git(root: &Path, args: &[&str]) {
     let out = std::process::Command::new("git")
         .current_dir(root)
         .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
@@ -117,8 +119,8 @@ fn merge_requests_are_read_when_asked_and_a_comment_is_sent_once_as_shown() {
         (200, fixture("diffs.json")),
     );
     routes.insert(
-        get("/merge_requests/7/notes?sort=asc&order_by=created_at&per_page=50&page=1"),
-        (200, fixture("notes.json")),
+        get("/merge_requests/7/discussions?per_page=50&page=1"),
+        (200, fixture("discussions.json")),
     );
     routes.insert(
         get("/repository/commits/4444444444444444444444444444444444444444/statuses?per_page=50&page=1"),
@@ -127,6 +129,14 @@ fn merge_requests_are_read_when_asked_and_a_comment_is_sent_once_as_shown() {
     routes.insert(
         format!("POST {P}/merge_requests/7/notes"),
         (201, b"{\"id\":901}".to_vec()),
+    );
+    routes.insert(
+        format!("POST {P}/merge_requests/7/approve"),
+        (201, b"{\"approved\":true}".to_vec()),
+    );
+    routes.insert(
+        format!("PUT {P}/merge_requests/7/discussions/{THREAD}"),
+        (200, format!("{{\"id\":\"{THREAD}\"}}").into_bytes()),
     );
     let (web, seen) = serve(routes);
 
@@ -261,11 +271,11 @@ fn merge_requests_are_read_when_asked_and_a_comment_is_sent_once_as_shown() {
             .any(|a| matches!(a.state, ide_core::hosting::HostingActionState::Done(_)))
     });
     frames(&mut h, 3);
-    let posts = posts();
-    assert_eq!(posts.len(), 1, "{posts:?}");
-    assert_eq!(posts[0].2, "{\"body\":\"Measured: 12% faster.\"}");
+    let comments = posts();
+    assert_eq!(comments.len(), 1, "{comments:?}");
+    assert_eq!(comments[0].2, "{\"body\":\"Measured: 12% faster.\"}");
     assert!(
-        posts[0].1.contains(&format!(
+        comments[0].1.contains(&format!(
             "authorization: bearer {}",
             TOKEN.to_ascii_lowercase()
         )),
@@ -273,4 +283,94 @@ fn merge_requests_are_read_when_asked_and_a_comment_is_sent_once_as_shown() {
     );
     assert!(h.state().dialog.is_none());
     assert_every_control_named(h.root().accesskit_node());
+
+    // ADR 0094 D2: approving, bound to the head shown. GitLab has no
+    // request for "request changes", so that control says why.
+    {
+        let app = h.state();
+        let view = app.change_requests.read(&app.ide);
+        let offers: Vec<_> = view.reviews.iter().map(|(v, o)| (*v, o.is_ok())).collect();
+        assert_eq!(
+            offers,
+            [
+                (cr::ReviewVerdict::Comment, false),
+                (cr::ReviewVerdict::Approve, true),
+                (cr::ReviewVerdict::RequestChanges, false),
+            ]
+        );
+        assert!(view.resolve.is_ok());
+    }
+    let sent = |method: &'static str| {
+        let seen = Arc::clone(&seen);
+        move || {
+            seen.lock()
+                .unwrap()
+                .iter()
+                .filter(|(line, _, _)| line.starts_with(method))
+                .cloned()
+                .collect::<Vec<_>>()
+        }
+    };
+    let (gets, puts) = (sent("GET "), sent("PUT "));
+    h.get_by_label("Approve…").click();
+    wait_for_label(&mut h, "Review comment");
+    frames(&mut h, 2);
+    h.get_by_label("Review…").click();
+    wait_until(&mut h, "the approval as it would be sent", |app| {
+        matches!(app.dialog, Some(super::Dialog::HostSend(_)))
+    });
+    frames(&mut h, 3);
+    h.get_by_label(&format!("{{\"sha\":\"{HEAD}\"}}"));
+    let before = gets().len();
+    h.get_by_role_and_label(eframe::egui::accesskit::Role::Button, "Send Review")
+        .click();
+    wait_until(&mut h, "the approval to be sent", |app| {
+        app.ide.hosting_actions().iter().any(|a| {
+            a.kind == cr::ActionKind::Review(cr::ReviewVerdict::Approve)
+                && matches!(a.state, ide_core::hosting::HostingActionState::Done(_))
+        })
+    });
+    // The head was read again just before sending.
+    assert!(
+        gets()[before..]
+            .iter()
+            .any(|(line, _, _)| line == &format!("GET {P}/merge_requests/7 HTTP/1.1")),
+        "{:?}",
+        gets()
+    );
+    let approvals: Vec<_> = posts()
+        .into_iter()
+        .filter(|(line, _, _)| line.contains("/approve"))
+        .collect();
+    assert_eq!(approvals.len(), 1);
+    assert_eq!(approvals[0].2, format!("{{\"sha\":\"{HEAD}\"}}"));
+
+    // Resolving the line thread: described, shown, sent once.
+    frames(&mut h, 2);
+    // The thread's control is under its last comment, below the fold at
+    // this window size: fold the files and checks away.
+    h.get_by_label("Changed files (3)").click();
+    frames(&mut h, 2);
+    h.get_by_label("Checks (4)").click();
+    frames(&mut h, 3);
+    h.get_by_label("Resolve Thread…").scroll_to_me();
+    frames(&mut h, 5);
+    h.get_by_label("Resolve Thread…").click();
+    wait_until(&mut h, "the thread change as it would be sent", |app| {
+        matches!(app.dialog, Some(super::Dialog::HostSend(_)))
+    });
+    frames(&mut h, 3);
+    assert!(puts().is_empty());
+    assert_every_control_named(h.root().accesskit_node());
+    h.get_by_role_and_label(eframe::egui::accesskit::Role::Button, "Resolve Thread")
+        .click();
+    wait_until(&mut h, "the thread to be resolved", |app| {
+        app.ide.hosting_actions().iter().any(|a| {
+            a.kind == cr::ActionKind::ResolveThread
+                && matches!(a.state, ide_core::hosting::HostingActionState::Done(_))
+        })
+    });
+    let puts = puts();
+    assert_eq!(puts.len(), 1, "{puts:?}");
+    assert_eq!(puts[0].2, "{\"resolved\":true}");
 }

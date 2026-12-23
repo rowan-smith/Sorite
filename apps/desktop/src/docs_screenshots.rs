@@ -572,6 +572,107 @@ fn vcs_history_context(theme: &str) {
     shoot(&mut h, "guides/version-control/history-context", theme);
 }
 
+/// Pull and merge requests (P4-032 hosted follow-up) against a local
+/// GitLab API fixture: a merge request with its checks, its review
+/// controls and a resolvable thread, then an approval as it would be
+/// sent. No real service or account.
+fn vcs_change_requests(theme: &str) {
+    use super::change_requests::{fixture, git, serve};
+    use ide_workbench::model::change_requests as cr;
+    use std::collections::BTreeMap;
+    let p = "/api/v4/projects/group%2Fproj";
+    let head = "4444444444444444444444444444444444444444";
+    let list: serde_json::Value = serde_json::from_slice(&fixture("merge_requests.json")).unwrap();
+    let mut routes = BTreeMap::new();
+    let get = |path: &str| format!("GET {p}{path}");
+    routes.insert(
+        get("/merge_requests?state=opened&order_by=updated_at&sort=desc&per_page=50&page=1"),
+        (200, fixture("merge_requests.json")),
+    );
+    routes.insert(
+        get("/merge_requests/7"),
+        (200, list[0].to_string().into_bytes()),
+    );
+    routes.insert(
+        get("/merge_requests/7/diffs?per_page=50&page=1"),
+        (200, fixture("diffs.json")),
+    );
+    routes.insert(
+        get("/merge_requests/7/discussions?per_page=50&page=1"),
+        (200, fixture("discussions.json")),
+    );
+    routes.insert(
+        get(&format!(
+            "/repository/commits/{head}/statuses?per_page=50&page=1"
+        )),
+        (200, fixture("statuses.json")),
+    );
+    let (web, _seen) = serve(routes);
+    let ws = Workspace::new().file("a.txt", "one\n").settings(&format!(
+        "theme = \"builtin.{theme}\"\n[[hosting.instance]]\nprovider = \"gitlab\"\nurl = \"{web}\"\n"
+    ));
+    git(&ws.root, &["init", "-q"]);
+    git(&ws.root, &["add", "."]);
+    git(&ws.root, &["commit", "-q", "-m", "init"]);
+    git(
+        &ws.root,
+        &["remote", "add", "origin", &format!("{web}/group/proj.git")],
+    );
+    let mut h = launch_trusted_sized(&ws, TALL);
+    h.state_mut().show_view("vcs");
+    frames(&mut h, 3);
+    h.get_by_label("Pull and Merge Requests").click();
+    frames(&mut h, 2);
+    h.get_by_label("Find Hosted Repositories").click();
+    wait_until(&mut h, "the hosted repository", |app| {
+        !app.ide.hosting_repositories().is_empty() && app.ide.credential_status().loaded
+    });
+    let web_url = h.state().ide.hosting_repositories()[0]
+        .hosted
+        .instance
+        .web
+        .clone();
+    h.state_mut()
+        .ide
+        .set_hosting_token(&web_url, Some("glpat-synthetic-docs".into()))
+        .unwrap();
+    h.get_by_label("Show Merge Requests").click();
+    wait_until(&mut h, "the merge requests", |app| {
+        app.change_requests.read(&app.ide).list.items.len() == 2
+    });
+    let row = {
+        let app = h.state();
+        let view = app.change_requests.read(&app.ide);
+        let first = &view.list.items[0];
+        format!("{}, {}", cr::row_text(first), cr::row_detail(first))
+    };
+    h.get_by_label(&row).click();
+    wait_until(&mut h, "the merge request", |app| {
+        let v = app.change_requests.read(&app.ide);
+        v.request.is_some() && v.checks.items.len() == 4 && v.comments.items.len() == 3
+    });
+    frames(&mut h, 2);
+    h.get_by_label("Changed files (3)").click();
+    frames(&mut h, 3);
+    h.state_mut().toasts.clear();
+    frames(&mut h, 2);
+    shoot(&mut h, "guides/version-control/change-requests", theme);
+
+    h.get_by_label("Approve…").click();
+    frames(&mut h, 3);
+    h.get_by_label("Review…").click();
+    wait_until(&mut h, "the approval as it would be sent", |app| {
+        matches!(app.dialog, Some(super::super::Dialog::HostSend(_)))
+    });
+    h.state_mut().toasts.clear();
+    frames(&mut h, 4);
+    shoot(
+        &mut h,
+        "guides/version-control/change-request-approve",
+        theme,
+    );
+}
+
 /// Find in Files over a project.
 fn find_in_files(theme: &str) {
     let ws = example(theme, "rust");
@@ -2321,6 +2422,11 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     (
         "guides/version-control/history-context",
         vcs_history_context,
+        BOTH,
+    ),
+    (
+        "guides/version-control/change-requests",
+        vcs_change_requests,
         BOTH,
     ),
     ("guides/testing/test-results", rust_tests, DARK),

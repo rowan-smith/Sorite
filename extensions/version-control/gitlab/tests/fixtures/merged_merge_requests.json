@@ -1,0 +1,8 @@
+[
+  { "iid": 40, "title": "Cache parsed manifests", "author": { "username": "alex" }, "state": "merged", "draft": false,
+    "source_branch": "cache", "target_branch": "main", "sha": "4040404040404040404040404040404040404040",
+    "updated_at": "2026-12-01T08:00:00.000Z", "web_url": "https://gitlab.com/group/sub/proj/-/merge_requests/40", "description": "", "labels": [] },
+  { "iid": 38, "title": "Faster startup", "author": { "username": "sam" }, "state": "merged", "draft": false,
+    "source_branch": "startup", "target_branch": "main", "sha": "3838383838383838383838383838383838383838",
+    "updated_at": "2026-11-29T08:00:00.000Z", "web_url": "https://gitlab.com/group/sub/proj/-/merge_requests/38", "description": "", "labels": [] }
+]

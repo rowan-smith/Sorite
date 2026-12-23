@@ -2,8 +2,9 @@
 //! REST API's documented answers (no real account, nothing sent).
 
 use ide_hosting::{
-    Action, Answer, ApiResponse, ChangeState, CheckState, FileStatus, HostedRepo, HostingError,
-    HostingProvider, Method, PatchState, Query, Registration, Registry, StateFilter,
+    Action, ActionKind, Answer, ApiResponse, ChangeState, CheckKind, CheckState, FileStatus,
+    HostedRepo, HostingError, HostingProvider, Method, PatchState, Query, QueryKind, Registration,
+    Registry, ReviewVerdict, StateFilter,
 };
 use ide_hosting_github::GitHub;
 use std::sync::Arc;
@@ -100,6 +101,10 @@ fn pull_requests_are_read_with_their_state_and_branches() {
     };
     assert_eq!(page.next, Some(2));
     assert_eq!(page.items.len(), 2, "an item without a number is skipped");
+    assert_eq!(
+        page.incomplete.as_deref(),
+        Some("1 entry could not be read")
+    );
     let first = &page.items[0];
     assert_eq!((first.number, first.state), (42, ChangeState::Open));
     assert_eq!(first.source_branch, "feature/parser");
@@ -200,6 +205,8 @@ fn files_comments_and_checks() {
         checks.items[1].description.as_deref(),
         Some("3 tests failed")
     );
+    assert!(checks.items.iter().all(|c| c.kind == CheckKind::Run));
+    assert_eq!(checks.incomplete, None, "4 counted, 4 sent");
 }
 
 #[test]
@@ -330,4 +337,208 @@ fn messages_name_pull_requests() {
             "https://github.com/octo-org/hello/pull/12".to_owned()
         )]
     );
+}
+
+/// ADR 0094 D3: GitHub has no merged filter, so both closed states read
+/// `state=closed` and keep the matching items, saying what was left out.
+#[test]
+fn closed_pull_requests_are_split_by_merge_state() {
+    let p = GitHub;
+    let r = repo();
+    for state in [StateFilter::Merged, StateFilter::ClosedUnmerged] {
+        let request = p
+            .request(&r, &Query::ChangeRequests { state, page: 1 })
+            .unwrap();
+        assert!(request.path.contains("state=closed&"), "{}", request.path);
+    }
+    let read = |state| {
+        let Answer::ChangeRequests(page) = p
+            .parse(
+                &r,
+                &Query::ChangeRequests { state, page: 1 },
+                &ok("closed_pulls.json", None),
+            )
+            .unwrap()
+        else {
+            panic!()
+        };
+        page
+    };
+    let merged = read(StateFilter::Merged);
+    assert_eq!(
+        merged.items.iter().map(|c| c.number).collect::<Vec<_>>(),
+        [40, 38]
+    );
+    assert!(merged.items.iter().all(|c| c.state_label == "merged"));
+    assert!(
+        merged
+            .incomplete
+            .as_deref()
+            .unwrap()
+            .contains("1 closed pull request"),
+        "{:?}",
+        merged.incomplete
+    );
+    let closed = read(StateFilter::ClosedUnmerged);
+    assert_eq!(
+        closed.items.iter().map(|c| c.number).collect::<Vec<_>>(),
+        [39]
+    );
+    assert_eq!(closed.items[0].state, ChangeState::Closed);
+}
+
+/// ADR 0094 D4: legacy statuses are read alongside check runs, each with
+/// its own kind, id and commit.
+#[test]
+fn legacy_statuses_are_read_with_their_identity_and_commit() {
+    let p = GitHub;
+    let r = repo();
+    assert!(p.supports(QueryKind::Statuses));
+    let commit = "1111111111111111111111111111111111111111".to_owned();
+    let request = p
+        .request(
+            &r,
+            &Query::Statuses {
+                commit: commit.clone(),
+                page: 1,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        request.path,
+        format!("/repos/octo-org/hello/commits/{commit}/status?per_page=50&page=1")
+    );
+    let Answer::Checks(statuses) = p
+        .parse(
+            &r,
+            &Query::Statuses {
+                commit: commit.clone(),
+                page: 1,
+            },
+            &ok("combined_status.json", None),
+        )
+        .unwrap()
+    else {
+        panic!()
+    };
+    let read: Vec<_> = statuses
+        .items
+        .iter()
+        .map(|s| (s.kind, s.id.as_deref(), s.name.as_str(), s.state))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (
+                CheckKind::Status,
+                Some("1001"),
+                "ci/jenkins",
+                CheckState::Success
+            ),
+            (
+                CheckKind::Status,
+                Some("1002"),
+                "build",
+                CheckState::Failure
+            ),
+            (
+                CheckKind::Status,
+                Some("1003"),
+                "coverage",
+                CheckState::Pending
+            ),
+        ]
+    );
+    assert_eq!(statuses.items[1].state_label, "error");
+    assert!(
+        statuses
+            .items
+            .iter()
+            .all(|s| s.revision.as_deref() == Some(commit.as_str()))
+    );
+
+    // A count the pages cannot reach is reported.
+    let mut short = ok("combined_status.json", None);
+    short.body = String::from_utf8(short.body)
+        .unwrap()
+        .replace("\"total_count\": 3", "\"total_count\": 5")
+        .into_bytes();
+    let Answer::Checks(short) = p
+        .parse(&r, &Query::Statuses { commit, page: 1 }, &short)
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        short.incomplete.as_deref(),
+        Some("GitHub counted 5 statuses; 3 were sent")
+    );
+}
+
+/// ADR 0094 D2: a review names the head it reviews; thread resolution
+/// is not offered (GraphQL only) and says why.
+#[test]
+fn reviews_name_their_head_and_threads_are_not_resolved() {
+    let p = GitHub;
+    let r = repo();
+    let head = "1111111111111111111111111111111111111111".to_owned();
+    let review = |verdict, body: &str| Action::Review {
+        number: 42,
+        head: head.clone(),
+        verdict,
+        body: body.into(),
+    };
+    let approve = p
+        .action_request(&r, &review(ReviewVerdict::Approve, ""))
+        .unwrap();
+    assert_eq!(approve.path, "/repos/octo-org/hello/pulls/42/reviews");
+    let body: serde_json::Value = serde_json::from_str(approve.body.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({ "commit_id": head, "event": "APPROVE" })
+    );
+    let changes = p
+        .action_request(&r, &review(ReviewVerdict::RequestChanges, "Split this"))
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_str(changes.body.as_deref().unwrap()).unwrap();
+    assert_eq!(body["event"], "REQUEST_CHANGES");
+    assert_eq!(body["body"], "Split this");
+    // Requesting changes and commenting need words; approving does not.
+    assert!(
+        p.action_request(&r, &review(ReviewVerdict::RequestChanges, " "))
+            .is_err()
+    );
+    assert!(
+        p.action_request(&r, &review(ReviewVerdict::Comment, ""))
+            .is_err()
+    );
+    let answered = ApiResponse {
+        status: 200,
+        headers: Vec::new(),
+        body: br#"{"id": 80, "html_url": "https://github.com/octo-org/hello/pull/42#pullrequestreview-80"}"#.to_vec(),
+        truncated: false,
+    };
+    let outcome = p
+        .parse_action(&r, &review(ReviewVerdict::Approve, ""), &answered)
+        .unwrap();
+    assert_eq!(outcome.id.as_deref(), Some("80"));
+
+    assert!(
+        p.offers(ActionKind::Review(ReviewVerdict::RequestChanges))
+            .is_ok()
+    );
+    let why = p.offers(ActionKind::ResolveThread).unwrap_err();
+    assert!(why.contains("GraphQL"), "{why}");
+    assert!(matches!(
+        p.action_request(
+            &r,
+            &Action::ResolveThread {
+                number: 42,
+                head,
+                thread: "abc".into(),
+                resolve: true
+            }
+        ),
+        Err(HostingError::Unsupported(_))
+    ));
 }

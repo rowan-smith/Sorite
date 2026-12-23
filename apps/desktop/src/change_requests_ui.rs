@@ -1,8 +1,10 @@
 //! Pull and merge requests (Phase 3 037) as a section of the Version
 //! Control tool window (unified UI U10). The model is
 //! `ide_workbench::model::change_requests`; the core reads the services
-//! and sends a comment only after the person confirmed the exact request
-//! (method, address and body) in the shared dialog. Nothing is read until
+//! and sends a comment, a review or a thread resolution only after the
+//! person confirmed the exact request (method, address and body) in the
+//! shared dialog. Reviews and thread resolution are bound to the head
+//! shown: the core reads it again before sending. Nothing is read until
 //! the person asks, and nothing else on the service is changed.
 //!
 //! Every text that comes from a service (titles, descriptions, comments,
@@ -11,8 +13,10 @@
 use eframe::egui::{self, Role, WidgetInfo};
 use ide_core::Notice;
 use ide_core::hosting::{HostingActionPreview, HostingDetection};
+
 use ide_workbench::model::change_requests::{
-    self as cr, ChangeRequestsView, ChangedFile, LineKind, PatchState, Slot, StateFilter,
+    self as cr, Action, ChangeRequestsView, ChangedFile, LineKind, PatchState, ReviewVerdict, Slot,
+    StateFilter,
 };
 use ide_workbench::model::icons::Icon;
 
@@ -39,6 +43,10 @@ pub(super) enum CrAsk {
     SignOut,
     /// Write a comment: on the request, or on a line of a file.
     Compose(Option<(String, u32)>),
+    /// Write a review with this verdict.
+    Review(ReviewVerdict),
+    /// Resolve (true) or reopen (false) a thread.
+    Resolve(String, bool),
     Compare(Box<ChangedFile>),
     CopyLink(String),
 }
@@ -89,6 +97,9 @@ fn list_state<T>(
         if ui.button(format!("Read {what} Again")).clicked() {
             asks.push(retry);
         }
+    }
+    for note in &listing.incomplete {
+        status(ui, &format!("Incomplete: {note}."), c.muted);
     }
     if let Some(slot) = more
         && listing.more
@@ -195,7 +206,7 @@ fn body(ui: &mut egui::Ui, labels: &mut Labels, view: &ChangeRequestsView, asks:
         egui::ComboBox::from_id_salt("vcs-change-request-filter")
             .selected_text(cr::filter_label(view.filter))
             .show_ui(ui, |ui| {
-                for f in [StateFilter::Open, StateFilter::Closed, StateFilter::All] {
+                for f in StateFilter::ALL {
                     if ui
                         .selectable_label(f == view.filter, cr::filter_label(f))
                         .clicked()
@@ -299,6 +310,27 @@ fn details(
         if ui.button("Comment…").clicked() {
             asks.push(CrAsk::Compose(None));
         }
+        for (verdict, offered) in &view.reviews {
+            let why = match (offered, &request.head) {
+                (Err(why), _) => Some(why.clone()),
+                (Ok(()), None) => Some(format!(
+                    "The {} does not say which commit is its head",
+                    view.noun
+                )),
+                (Ok(()), Some(_)) => None,
+            };
+            let r = ui.add_enabled(
+                why.is_none(),
+                egui::Button::new(format!("{}…", verdict.label())),
+            );
+            let r = match &why {
+                Some(why) => r.on_disabled_hover_text(why),
+                None => r.on_hover_text("Bound to the head shown: nothing is sent if it moves"),
+            };
+            if r.clicked() {
+                asks.push(CrAsk::Review(*verdict));
+            }
+        }
         if ui
             .button("Copy Link")
             .on_hover_text("Copy the address of its page on the service")
@@ -328,11 +360,7 @@ fn details(
                     cr::CheckState::Failure => c.error,
                     _ => c.text,
                 };
-                let line = match &check.description {
-                    Some(d) => format!("{} · {} · {d}", check.name, cr::check_words(check.state)),
-                    None => format!("{} · {}", check.name, cr::check_words(check.state)),
-                };
-                text(ui, labels, &line, color);
+                text(ui, labels, &cr::check_line(check), color);
             }
             if !view.checks.loading && view.checks.failed.is_none() && view.checks.items.is_empty()
             {
@@ -385,6 +413,7 @@ fn details(
         .id_salt(("change-request-comments", number))
         .default_open(true)
         .show(ui, |ui| {
+            let mut threads_shown: Vec<&str> = Vec::new();
             for comment in &view.comments.items {
                 let place = match (&comment.path, comment.line) {
                     (Some(p), Some(l)) => format!(" on {p}:{l}"),
@@ -392,13 +421,54 @@ fn details(
                     _ => String::new(),
                 };
                 let outdated = if comment.outdated { " (outdated)" } else { "" };
+                let resolved = match comment.resolved {
+                    Some(true) => " (resolved)",
+                    _ => "",
+                };
                 text(
                     ui,
                     labels,
-                    &format!("{}{place}{outdated} · {}", comment.author, comment.created),
+                    &format!(
+                        "{}{place}{outdated}{resolved} · {}",
+                        comment.author, comment.created
+                    ),
                     c.muted,
                 );
                 text(ui, labels, &shown(&comment.body, SHOWN_TEXT), c.text);
+                // One control per thread, under its last comment.
+                if let (Some(thread), Some(resolved)) = (&comment.thread, comment.resolved) {
+                    let last = !view
+                        .comments
+                        .items
+                        .iter()
+                        .skip_while(|o| !std::ptr::eq(*o, comment))
+                        .skip(1)
+                        .any(|o| o.thread.as_ref() == Some(thread));
+                    if last && !threads_shown.contains(&thread.as_str()) {
+                        threads_shown.push(thread);
+                        let label = if resolved {
+                            "Reopen Thread…"
+                        } else {
+                            "Resolve Thread…"
+                        };
+                        let why = match (&view.resolve, &request.head) {
+                            (Err(why), _) => Some(why.clone()),
+                            (Ok(()), None) => Some(format!(
+                                "The {} does not say which commit is its head",
+                                view.noun
+                            )),
+                            (Ok(()), Some(_)) => None,
+                        };
+                        let r = ui.add_enabled(why.is_none(), egui::Button::new(label));
+                        let r = match &why {
+                            Some(why) => r.on_disabled_hover_text(why),
+                            None => r,
+                        };
+                        if r.clicked() {
+                            asks.push(CrAsk::Resolve(thread.clone(), !resolved));
+                        }
+                    }
+                }
                 ui.add_space(style::spacing(ui.ctx()).s);
             }
             list_state(
@@ -501,6 +571,12 @@ impl SoriteApp {
             CrAsk::SignIn => self.sign_in_to_host(),
             CrAsk::SignOut => self.sign_out_of_host(),
             CrAsk::Compose(line) => self.compose_comment(line),
+            CrAsk::Review(verdict) => {
+                if self.change_requests.read(&self.ide).request.is_some() {
+                    self.dialog = Some(Dialog::HostReview { verdict });
+                }
+            }
+            CrAsk::Resolve(thread, resolve) => self.resolve_thread(&thread, resolve),
             CrAsk::Compare(file) => self.compare_change_request_file(&file),
             CrAsk::CopyLink(url) => {
                 ctx.copy_text(url);
@@ -546,6 +622,26 @@ impl SoriteApp {
             return;
         }
         self.dialog = Some(Dialog::HostComment { line });
+    }
+
+    /// Describe resolving or reopening `thread`; the send dialog shows it.
+    fn resolve_thread(&mut self, thread: &str, resolve: bool) {
+        let view = self.change_requests.read(&self.ide);
+        let (Some(request), Some(repo)) = (&view.request, view.repositories.get(view.chosen))
+        else {
+            return;
+        };
+        let Some(action) = self.change_requests.resolve(request, thread, resolve) else {
+            self.notify(Notice::Info(format!(
+                "The {} does not say which commit is its head",
+                view.noun
+            )));
+            return;
+        };
+        match self.ide.hosting_prepare_action(&repo.hosted, action) {
+            Ok(preview) => self.dialog = Some(Dialog::HostSend(Box::new(preview))),
+            Err(e) => self.notify(Notice::Warning(e)),
+        }
     }
 
     fn compare_change_request_file(&mut self, file: &ChangedFile) {
@@ -727,7 +823,85 @@ impl SoriteApp {
         Some(Dialog::HostComment { line })
     }
 
-    /// The comment exactly as it would be sent; Send sends it once.
+    /// Write a review with `verdict`; Review shows exactly what would be
+    /// sent. An approval may be sent without words.
+    pub(super) fn host_review_dialog(
+        &mut self,
+        ctx: &egui::Context,
+        verdict: ReviewVerdict,
+        escape: bool,
+    ) -> Option<Dialog> {
+        let view = self.change_requests.view(&mut self.ide);
+        let request = view.request.clone()?;
+        let short: String = request
+            .head
+            .as_deref()
+            .unwrap_or("")
+            .chars()
+            .take(7)
+            .collect();
+        let title = format!("{} {} {}", verdict.label(), view.noun, request.number);
+        let (mut review, mut cancel) = (false, escape);
+        let draft = &mut self.change_requests.draft;
+        let ready = verdict == ReviewVerdict::Approve || !draft.trim().is_empty();
+        let shown = components::dialog(
+            ctx,
+            egui::Id::unique("host-review"),
+            &title,
+            |ui| {
+                ui.weak(format!(
+                    "For the head {short}: if the {} moves before you send, nothing is sent.",
+                    view.noun
+                ));
+                let r = named(
+                    ui.add(
+                        egui::TextEdit::multiline(draft)
+                            .desired_rows(6)
+                            .desired_width(f32::INFINITY),
+                    ),
+                    "Review comment",
+                );
+                if draft.is_empty() && !r.has_focus() {
+                    r.request_focus();
+                }
+            },
+            |ui| {
+                if ui
+                    .add_enabled(ready, egui::Button::new("Review…"))
+                    .on_disabled_hover_text("Write the review comment first")
+                    .clicked()
+                {
+                    review = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+            },
+        );
+        if review {
+            let repo = view.repositories.get(view.chosen)?;
+            let Some(action) = self.change_requests.review(&request, verdict) else {
+                self.notify(Notice::Info(format!(
+                    "The {} does not say which commit is its head",
+                    view.noun
+                )));
+                return None;
+            };
+            return match self.ide.hosting_prepare_action(&repo.hosted, action) {
+                Ok(preview) => Some(Dialog::HostSend(Box::new(preview))),
+                Err(e) => {
+                    self.notify(Notice::Warning(e));
+                    Some(Dialog::HostReview { verdict })
+                }
+            };
+        }
+        if cancel || shown.escape {
+            return None;
+        }
+        Some(Dialog::HostReview { verdict })
+    }
+
+    /// The change exactly as it would be sent; Send sends it once.
     pub(super) fn host_send_dialog(
         &mut self,
         ctx: &egui::Context,
@@ -740,10 +914,17 @@ impl SoriteApp {
                 .get_temp::<u64>(egui::Id::unique("host-send"))
                 .is_some_and(|k| k == preview.id)
         });
+        let (title, button) = match &preview.action {
+            Action::Comment { .. } | Action::LineComment { .. } => ("Send Comment", "Send Comment"),
+            Action::Review { .. } => ("Send Review", "Send Review"),
+            Action::ResolveThread { resolve: true, .. } => ("Resolve Thread", "Resolve Thread"),
+            Action::ResolveThread { resolve: false, .. } => ("Reopen Thread", "Reopen Thread"),
+        };
+        let bound = preview.action.bound_head().is_some();
         let shown = components::dialog(
             ctx,
             egui::Id::unique("host-send-dialog"),
-            "Send Comment",
+            title,
             |ui| {
                 ui.set_width(style::sizes(ui.ctx()).dialog_wide);
                 let labels = &mut self.labels;
@@ -760,9 +941,12 @@ impl SoriteApp {
                     .max_height(style::sizes(ui.ctx()).list_short)
                     .show(ui, |ui| text(ui, labels, &preview.body, c.text));
                 ui.weak("This is sent once, as you, to the address above. Nothing else on the service changes.");
+                if bound {
+                    ui.weak("The head is read again first; if it moved, or you signed in as someone else, nothing is sent.");
+                }
             },
             |ui| {
-                if ui.button("Send Comment").clicked() {
+                if ui.button(button).clicked() {
                     send = true;
                 }
                 let r = ui.button("Cancel");

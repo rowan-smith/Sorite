@@ -11,25 +11,32 @@
 //! | Comments | `GET /repos/{owner}/{repo}/issues/{number}/comments` |
 //! | Line comments | `GET /repos/{owner}/{repo}/pulls/{number}/comments` |
 //! | Checks | `GET /repos/{owner}/{repo}/commits/{sha}/check-runs` |
+//! | Legacy statuses | `GET /repos/{owner}/{repo}/commits/{sha}/status` (latest per context) |
 //! | Comment | `POST /repos/{owner}/{repo}/issues/{number}/comments` |
 //! | Line comment | `POST /repos/{owner}/{repo}/pulls/{number}/comments` |
+//! | Review (comment, approve, request changes) | `POST /repos/{owner}/{repo}/pulls/{number}/reviews` |
 //!
-//! Legacy commit statuses (`/commits/{sha}/status`) are not read; checks
-//! cover GitHub Actions and most current integrations.
+//! The pull request list has no merged filter: Merged and Closed without
+//! merge list `state=closed` and keep the matching items, saying so on
+//! the page. Review threads are resolved only through GitHub's GraphQL
+//! API, which Sorite does not send, so thread resolution is not offered.
 
 use ide_hosting::json::{at, commit, flag, items, number, opt_text, text};
 use ide_hosting::patch;
 use ide_hosting::{
-    Action, ActionOutcome, Answer, ApiRequest, ApiResponse, ChangeRequest, ChangeState,
-    ChangedFile, Check, CheckState, Comment, FileStatus, HostedRepo, HostingError, HostingProvider,
-    Instance, MAX_LABELS, MAX_PAGE_ITEMS, MAX_PATCH_LINES, MAX_SHORT, MAX_TEXT, Page, PatchState,
-    Query, QueryKind, StateFilter, next_page_from_link, status_error,
+    Action, ActionKind, ActionOutcome, Answer, ApiRequest, ApiResponse, ChangeRequest, ChangeState,
+    ChangedFile, Check, CheckKind, CheckState, Comment, FileStatus, HostedRepo, HostingError,
+    HostingProvider, Instance, MAX_LABELS, MAX_PAGE_ITEMS, MAX_PATCH_LINES, MAX_SHORT, MAX_TEXT,
+    Page, PatchState, Query, QueryKind, ReviewVerdict, StateFilter, next_page_from_link,
+    status_error,
 };
 use serde_json::{Value, json};
 
 pub const ID: &str = "github";
 /// Items asked for per page.
 const PER_PAGE: usize = 50;
+const RESOLVE_UNSUPPORTED: &str =
+    "GitHub resolves review threads only through its GraphQL API, which Sorite does not send";
 
 #[derive(Debug, Default)]
 pub struct GitHub;
@@ -132,6 +139,9 @@ fn comment(v: &Value) -> Option<Comment> {
         outdated: path.is_some() && line.is_none(),
         path,
         line,
+        // Review threads are resolved only through GraphQL.
+        thread: None,
+        resolved: None,
     })
 }
 
@@ -152,6 +162,9 @@ fn check(v: &Value) -> Option<Check> {
         _ => CheckState::Other,
     };
     Some(Check {
+        kind: CheckKind::Run,
+        id: number(v, &["id"]).map(|n| n.to_string()),
+        revision: commit(v, &["head_sha"]),
         name,
         state,
         state_label: if conclusion.is_empty() {
@@ -164,16 +177,58 @@ fn check(v: &Value) -> Option<Check> {
     })
 }
 
+/// A legacy commit status (one context's latest, from the combined
+/// status).
+fn status(v: &Value) -> Option<Check> {
+    let name = opt_text(v, &["context"], MAX_SHORT)?;
+    let label = text(v, &["state"], 32);
+    let state = match label.as_str() {
+        "pending" => CheckState::Pending,
+        "success" => CheckState::Success,
+        "failure" | "error" => CheckState::Failure,
+        _ => CheckState::Other,
+    };
+    Some(Check {
+        kind: CheckKind::Status,
+        id: number(v, &["id"]).map(|n| n.to_string()),
+        revision: None,
+        name,
+        state,
+        state_label: label,
+        description: opt_text(v, &["description"], MAX_SHORT),
+        web_url: opt_text(v, &["target_url"], 2048),
+    })
+}
+
 fn page<T>(
     response: &ApiResponse,
     list: Option<&[Value]>,
     read: fn(&Value) -> Option<T>,
 ) -> Result<Page<T>, HostingError> {
     let list = list.ok_or_else(|| HostingError::Invalid("expected a list".into()))?;
-    Ok(Page {
-        items: list.iter().filter_map(read).collect(),
-        next: next_page_from_link(response),
-    })
+    let items: Vec<T> = list.iter().filter_map(read).collect();
+    let mut page = Page::new(items, next_page_from_link(response));
+    let skipped = list.len() - page.items.len();
+    if skipped > 0 {
+        page.incomplete = Some(format!(
+            "{skipped} {} could not be read",
+            if skipped == 1 { "entry" } else { "entries" }
+        ));
+    }
+    Ok(page)
+}
+
+/// Report a count GitHub sent (`total_count`) that the pages read cannot
+/// reach: the last page arrived and fewer were sent than counted.
+fn counted(page: &mut Page<Check>, v: &Value, asked: u32, noun: &str) {
+    let Some(total) = number(v, &["total_count"]) else {
+        return;
+    };
+    let before = u64::from(asked.max(1) - 1) * PER_PAGE as u64;
+    let read = before + page.items.len() as u64;
+    if page.next.is_none() && total > read && page.incomplete.is_none() {
+        page.incomplete = Some(format!("GitHub counted {total} {noun}; {read} were sent"));
+    }
 }
 
 impl HostingProvider for GitHub {
@@ -231,9 +286,10 @@ impl HostingProvider for GitHub {
         let page = query.page().max(1);
         Ok(get(match query {
             Query::ChangeRequests { state, .. } => {
+                // No merged filter: both closed lists read `closed`.
                 let state = match state {
                     StateFilter::Open => "open",
-                    StateFilter::Closed => "closed",
+                    StateFilter::Merged | StateFilter::ClosedUnmerged => "closed",
                     StateFilter::All => "all",
                 };
                 format!(
@@ -256,6 +312,12 @@ impl HostingProvider for GitHub {
                 }
                 format!("{base}/commits/{commit}/check-runs?per_page={PER_PAGE}&page={page}")
             }
+            Query::Statuses { commit, .. } => {
+                if !ide_hosting::is_commit_id(commit) {
+                    return Err(HostingError::Invalid("not a commit id".into()));
+                }
+                format!("{base}/commits/{commit}/status?per_page={PER_PAGE}&page={page}")
+            }
         }))
     }
 
@@ -271,8 +333,19 @@ impl HostingProvider for GitHub {
         let v = response.json()?;
         let top = || items(&v, None, MAX_PAGE_ITEMS);
         Ok(match query {
-            Query::ChangeRequests { .. } => {
-                Answer::ChangeRequests(page(response, top(), change_request)?)
+            Query::ChangeRequests { state, .. } => {
+                let mut list = page(response, top(), change_request)?;
+                let before = list.items.len();
+                list.items.retain(|c| state.matches(c.state));
+                let left_out = before - list.items.len();
+                if left_out > 0 {
+                    list.incomplete = Some(format!(
+                        "GitHub has no merged filter: {left_out} closed pull {} on this page {} left out, so it can hold fewer than {PER_PAGE}",
+                        if left_out == 1 { "request" } else { "requests" },
+                        if left_out == 1 { "was" } else { "were" },
+                    ));
+                }
+                Answer::ChangeRequests(list)
             }
             Query::ChangeRequest { .. } => Answer::ChangeRequest(Box::new(
                 change_request(&v)
@@ -282,11 +355,28 @@ impl HostingProvider for GitHub {
             Query::Comments { .. } | Query::ReviewComments { .. } => {
                 Answer::Comments(page(response, top(), comment)?)
             }
-            Query::Checks { .. } => Answer::Checks(page(
-                response,
-                items(&v, Some("check_runs"), MAX_PAGE_ITEMS),
-                check,
-            )?),
+            Query::Checks { page: asked, .. } => {
+                let mut list = page(
+                    response,
+                    items(&v, Some("check_runs"), MAX_PAGE_ITEMS),
+                    check,
+                )?;
+                counted(&mut list, &v, *asked, "check runs");
+                Answer::Checks(list)
+            }
+            Query::Statuses { page: asked, .. } => {
+                let mut list = page(
+                    response,
+                    items(&v, Some("statuses"), MAX_PAGE_ITEMS),
+                    status,
+                )?;
+                let revision = commit(&v, &["sha"]);
+                for s in &mut list.items {
+                    s.revision.clone_from(&revision);
+                }
+                counted(&mut list, &v, *asked, "statuses");
+                Answer::Checks(list)
+            }
         })
     }
 
@@ -319,19 +409,52 @@ impl HostingProvider for GitHub {
                     "side": "RIGHT",
                 }),
             ),
+            Action::Review {
+                number,
+                head,
+                verdict,
+                body,
+            } => {
+                let event = match verdict {
+                    ReviewVerdict::Comment => "COMMENT",
+                    ReviewVerdict::Approve => "APPROVE",
+                    ReviewVerdict::RequestChanges => "REQUEST_CHANGES",
+                };
+                let mut review = json!({ "commit_id": head, "event": event });
+                if !body.trim().is_empty() {
+                    review["body"] = json!(body);
+                }
+                ApiRequest::post(format!("{base}/pulls/{number}/reviews"), &review)
+            }
+            Action::ResolveThread { .. } => {
+                return Err(HostingError::Unsupported(RESOLVE_UNSUPPORTED.into()));
+            }
         };
         Ok(request
             .header("accept", "application/vnd.github+json")
             .header("x-github-api-version", "2022-11-28"))
     }
 
+    fn offers(&self, kind: ActionKind) -> Result<(), String> {
+        match kind {
+            ActionKind::ResolveThread => Err(RESOLVE_UNSUPPORTED.into()),
+            ActionKind::Comment | ActionKind::LineComment | ActionKind::Review(_) => Ok(()),
+        }
+    }
+
     fn parse_action(
         &self,
         _repo: &HostedRepo,
-        _action: &Action,
+        action: &Action,
         response: &ApiResponse,
     ) -> Result<ActionOutcome, HostingError> {
-        if response.status != 201 {
+        // A review is answered 200; a comment 201.
+        let expected = if matches!(action, Action::Review { .. }) {
+            200
+        } else {
+            201
+        };
+        if response.status != expected {
             return Err(status_error(response));
         }
         let v = response.json()?;

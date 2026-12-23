@@ -1,6 +1,6 @@
 [
-  { "name": "build", "status": "success", "target_url": "https://gitlab.com/group/sub/proj/-/jobs/1", "description": null },
-  { "name": "test", "status": "failed", "target_url": "https://gitlab.com/group/sub/proj/-/jobs/2", "description": "exit code 1" },
-  { "name": "deploy", "status": "manual" },
-  { "name": "lint", "status": "running" }
+  { "id": 91, "sha": "4444444444444444444444444444444444444444", "name": "build", "status": "success", "target_url": "https://gitlab.com/group/sub/proj/-/jobs/1", "description": null },
+  { "id": 92, "sha": "4444444444444444444444444444444444444444", "name": "test", "status": "failed", "target_url": "https://gitlab.com/group/sub/proj/-/jobs/2", "description": "exit code 1" },
+  { "id": 93, "sha": "4444444444444444444444444444444444444444", "name": "deploy", "status": "manual" },
+  { "id": 94, "sha": "4444444444444444444444444444444444444444", "name": "lint", "status": "running" }
 ]

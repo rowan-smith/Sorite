@@ -15,14 +15,20 @@
 //!   store when they signed in to that instance; answers are bounded,
 //!   redirects are never followed and the token is masked in anything
 //!   shown;
-//! - [`Ide::hosting_prepare_action`] describes a comment exactly as it
-//!   would be sent, and [`Ide::hosting_run_action`] sends that described
-//!   comment once, after the person confirmed it.
+//! - [`Ide::hosting_prepare_action`] describes a comment, a review or a
+//!   thread resolution exactly as it would be sent, and
+//!   [`Ide::hosting_run_action`] sends that described action once, after
+//!   the person confirmed it. A preview is bound to the repository, the
+//!   signed-in account (a fingerprint of the saved token, kept in memory
+//!   with a per-session key) and, for reviews and thread resolution, the
+//!   change request's head: the head is read again just before sending,
+//!   and a changed account or head voids the preview (ADR 0094 D2).
 //!
 //! Nothing polls in the background, and nothing pushes, merges, closes,
-//! approves, deletes or publishes: there is no such action.
+//! deletes or publishes: there is no such action.
 
 use std::collections::VecDeque;
+use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -30,8 +36,8 @@ use std::time::Duration;
 
 use ide_credentials::Secret;
 use ide_hosting::{
-    Action, ActionOutcome, Answer, ApiRequest, ApiResponse, HostedRepo, HostingProvider, Instance,
-    Method, Query, Registration, Registry,
+    Action, ActionKind, ActionOutcome, Answer, ApiRequest, ApiResponse, HostedRepo,
+    HostingProvider, Instance, Method, Query, Registration, Registry, ReviewVerdict,
 };
 use ide_http::resolve::{Redactor, is_credential_header};
 use ide_http::send::Cancel;
@@ -162,6 +168,7 @@ pub enum HostingActionState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostingActionView {
     pub id: u64,
+    pub kind: ActionKind,
     pub description: String,
     pub state: HostingActionState,
 }
@@ -172,6 +179,9 @@ struct Token {
     header: String,
     value: Secret,
     mask: Redactor,
+    /// The account's fingerprint: the saved token hashed with the
+    /// session's key.
+    account: u64,
 }
 
 struct Fetch {
@@ -193,7 +203,11 @@ pub(crate) struct HostingState {
     pending: Vec<(u64, PathBuf)>,
     repositories: Vec<HostedRepositoryView>,
     fetches: VecDeque<Fetch>,
-    previews: VecDeque<HostingActionPreview>,
+    /// Described actions with the fingerprint of the account they were
+    /// described for.
+    previews: VecDeque<(HostingActionPreview, u64)>,
+    /// The per-session key of account fingerprints; never stored.
+    account_key: RandomState,
     actions: VecDeque<ActionRun>,
     /// Comments whose outcome came in, to be reported through the
     /// notification service by [`Ide::hosting_tick`].
@@ -213,6 +227,7 @@ impl HostingState {
             repositories: Vec::new(),
             fetches: VecDeque::new(),
             previews: VecDeque::new(),
+            account_key: RandomState::new(),
             actions: VecDeque::new(),
             finished: Vec::new(),
             next: 1,
@@ -365,6 +380,7 @@ fn exchange(
     let method = match request.method {
         Method::Get => outbound::Method::Get,
         Method::Post => outbound::Method::Post,
+        Method::Put => outbound::Method::Put,
     };
     let mut call = outbound::Request::new(Purpose::Hosting, caller, method, &url)
         .timeouts(Timeouts {
@@ -604,16 +620,19 @@ impl Ide {
     /// (the outcome also stays in [`Self::hosting_actions`]).
     fn notify_hosting_action(&mut self, view: &HostingActionView) {
         use crate::notifications as n;
+        let (sent, not_sent) = match view.kind {
+            ActionKind::Comment | ActionKind::LineComment => ("Comment sent", "Comment not sent"),
+            ActionKind::Review(_) => ("Review sent", "Review not sent"),
+            ActionKind::ResolveThread => ("Thread updated", "Thread not updated"),
+        };
         let (level, title, text) = match &view.state {
             HostingActionState::Sending => return,
-            HostingActionState::Done(_) => (
-                n::NotificationLevel::Info,
-                "Comment sent",
-                view.description.clone(),
-            ),
+            HostingActionState::Done(_) => {
+                (n::NotificationLevel::Info, sent, view.description.clone())
+            }
             HostingActionState::Failed(why) => (
                 n::NotificationLevel::Error,
-                "Comment not sent",
+                not_sent,
                 format!("{}: {why}", view.description),
             ),
         };
@@ -689,12 +708,14 @@ impl Ide {
             );
         }
         let account = crate::credentials::account(TOKEN_NAMESPACE, &repo.instance.host());
+        let key = &self.hosting.account_key;
         Ok(self.credentials.value(&account).map(|secret| {
             let (header, value) = provider.auth_header(secret.expose());
             Token {
                 header,
                 value: Secret::new(value),
                 mask: Redactor::new(vec![secret.expose().to_owned()]),
+                account: key.hash_one(secret.expose()),
             }
         }))
     }
@@ -837,6 +858,12 @@ impl Ide {
         Ok(())
     }
 
+    /// Whether the repository's provider describes actions of `kind`,
+    /// and when it does not, why (for offering or labelling a control).
+    pub fn hosting_offers(&self, repo: &HostedRepo, kind: ActionKind) -> Result<(), String> {
+        self.hosting.provider(repo)?.offers(kind)
+    }
+
     /// Describe `action` exactly as it would be sent. Nothing is sent.
     pub fn hosting_prepare_action(
         &mut self,
@@ -844,57 +871,88 @@ impl Ide {
         action: Action,
     ) -> Result<HostingActionPreview, String> {
         let provider = self.hosting_check_repo(repo)?;
+        provider.offers(action.kind())?;
         action.check()?;
         let request = provider
             .action_request(repo, &action)
             .map_err(|e| e.to_string())?;
-        let host = repo.instance.host();
-        let account = crate::credentials::account(TOKEN_NAMESPACE, &host);
-        self.credentials.ensure_started();
-        if self.credentials.value(&account).is_none() {
-            return Err(format!(
-                "sign in to {} first: comments are sent as you",
-                repo.instance.web
-            ));
+        if request.method == Method::Get {
+            return Err(format!("{} described a change as a read", provider.label()));
         }
+        let host = repo.instance.host();
+        let token = self
+            .hosting_token(repo, provider.as_ref())?
+            .ok_or_else(|| {
+                format!(
+                    "sign in to {} first: changes are sent as you",
+                    repo.instance.web
+                )
+            })?;
         let noun = provider.change_request_noun();
+        let short = |head: &str| head.chars().take(7).collect::<String>();
         let what = match &action {
             Action::Comment { number, .. } => format!("Comment on {noun} {number}"),
             Action::LineComment {
                 number, path, line, ..
             } => format!("Comment on line {line} of {path} in {noun} {number}"),
+            Action::Review {
+                number,
+                head,
+                verdict,
+                ..
+            } => {
+                let verb = match verdict {
+                    ReviewVerdict::Comment => "Submit a review of",
+                    ReviewVerdict::Approve => "Approve",
+                    ReviewVerdict::RequestChanges => "Request changes on",
+                };
+                format!("{verb} {noun} {number} at {}", short(head))
+            }
+            Action::ResolveThread {
+                number,
+                head,
+                resolve,
+                ..
+            } => format!(
+                "{} a thread of {noun} {number} at {}",
+                if *resolve { "Resolve" } else { "Reopen" },
+                short(head)
+            ),
         };
         let id = self.hosting.id();
         let preview = HostingActionPreview {
             id,
             repo: repo.clone(),
             description: format!("{what} of {} on {host}", repo.path),
-            method: match request.method {
-                Method::Get => "GET",
-                Method::Post => "POST",
-            }
-            .into(),
+            method: request.method.name().into(),
             url: format!("{}{}", repo.instance.api, request.path),
             body: request.body.clone().unwrap_or_default(),
             action,
         };
-        self.hosting.previews.push_back(preview.clone());
+        self.hosting
+            .previews
+            .push_back((preview.clone(), token.account));
         while self.hosting.previews.len() > MAX_PREVIEWS {
             self.hosting.previews.pop_front();
         }
         Ok(preview)
     }
 
-    /// Send the comment `preview` described: the person confirmed it. The
-    /// preview must be the one this session described, unchanged; it is
-    /// used once. The outcome arrives through [`Self::hosting_actions`].
+    /// Send the action `preview` described: the person confirmed it. The
+    /// preview must be the one this session described, unchanged, for the
+    /// account signed in now; it is used once. A review or thread
+    /// resolution is sent only when the change request's head, read again
+    /// first, is still the one described. The outcome arrives through
+    /// [`Self::hosting_actions`].
     pub fn hosting_run_action(&mut self, preview: &HostingActionPreview) -> Result<u64, String> {
         let at = self
             .hosting
             .previews
             .iter()
-            .position(|p| p == preview)
-            .ok_or("this comment was not described here, or was changed or already sent; describe it again")?;
+            .position(|(p, _)| p == preview)
+            .ok_or(
+                "this was not described here, or was changed or already sent; describe it again",
+            )?;
         let provider = self.hosting_check_repo(&preview.repo)?;
         // Described again now: anything different is not what was shown.
         let request = provider
@@ -902,12 +960,40 @@ impl Ide {
             .map_err(|e| e.to_string())?;
         if format!("{}{}", preview.repo.instance.api, request.path) != preview.url
             || request.body.as_deref().unwrap_or_default() != preview.body
+            || request.method.name() != preview.method
         {
-            return Err("the comment would no longer be sent as shown; describe it again".into());
+            return Err("this would no longer be sent as shown; describe it again".into());
         }
         let token = self
             .hosting_token(&preview.repo, provider.as_ref())?
-            .ok_or("sign in first: comments are sent as you")?;
+            .ok_or("sign in first: changes are sent as you")?;
+        if token.account != self.hosting.previews[at].1 {
+            self.hosting.previews.remove(at);
+            return Err(
+                "the signed-in account changed since this was described; describe it again".into(),
+            );
+        }
+        // Read before sending; refused like any read that changes something.
+        let head_read = match preview.action.bound_head() {
+            Some(head) => {
+                let read = provider
+                    .request(
+                        &preview.repo,
+                        &Query::ChangeRequest {
+                            number: preview.action.number(),
+                        },
+                    )
+                    .map_err(|e| e.to_string())?;
+                if read.method != Method::Get || read.body.is_some() {
+                    return Err(format!(
+                        "{} described a read that changes something",
+                        provider.label()
+                    ));
+                }
+                Some((head.to_owned(), read))
+            }
+            None => None,
+        };
         self.hosting.previews.remove(at);
         let id = self.hosting.id();
         let (tx, rx) = mpsc::channel();
@@ -915,22 +1001,66 @@ impl Ide {
         let (repo, action) = (preview.repo.clone(), preview.action.clone());
         let caller = format!("sorite.hosting.{}", provider.id());
         std::thread::Builder::new()
-            .name("hosting-comment".into())
+            .name("hosting-action".into())
             .spawn(move || {
                 let cancel = Cancel::default();
-                let state = match exchange(
-                    &repo.instance,
-                    &caller,
-                    &request,
-                    Some((token.header.as_str(), token.value.clone())),
-                    &token.mask,
-                    &cancel,
-                ) {
+                let auth = || Some((token.header.as_str(), token.value.clone()));
+                let state = (|| {
+                    if let Some((head, read)) = &head_read {
+                        let response = exchange(
+                            &repo.instance,
+                            &caller,
+                            read,
+                            auth(),
+                            &token.mask,
+                            &cancel,
+                        )
+                        .map_err(|e| format!("the head could not be read again: {e}"))?;
+                        let current = match provider.parse(
+                            &repo,
+                            &Query::ChangeRequest {
+                                number: action.number(),
+                            },
+                            &response,
+                        ) {
+                            Ok(Answer::ChangeRequest(cr)) => cr.head,
+                            Ok(_) => None,
+                            Err(e) => {
+                                return Err(format!("the head could not be read again: {e}"));
+                            }
+                        };
+                        match current {
+                            Some(current) if current == *head => {}
+                            Some(current) => {
+                                return Err(format!(
+                                    "the head moved from {} to {} since this was described; nothing was sent, describe it again",
+                                    &head[..head.len().min(7)],
+                                    &current[..current.len().min(7)]
+                                ));
+                            }
+                            None => {
+                                return Err(
+                                    "the service did not say what the head is now; nothing was sent"
+                                        .into(),
+                                );
+                            }
+                        }
+                    }
+                    let response = exchange(
+                        &repo.instance,
+                        &caller,
+                        &request,
+                        auth(),
+                        &token.mask,
+                        &cancel,
+                    )?;
+                    provider
+                        .parse_action(&repo, &action, &response)
+                        .map_err(|e| e.to_string())
+                })();
+                let state = match state {
+                    Ok(outcome) => HostingActionState::Done(outcome),
                     Err(e) => HostingActionState::Failed(token.mask.text(&e)),
-                    Ok(response) => match provider.parse_action(&repo, &action, &response) {
-                        Ok(outcome) => HostingActionState::Done(outcome),
-                        Err(e) => HostingActionState::Failed(token.mask.text(&e.to_string())),
-                    },
                 };
                 let _ = tx.send(state);
                 waker();
@@ -939,6 +1069,7 @@ impl Ide {
         self.hosting.actions.push_back(ActionRun {
             view: HostingActionView {
                 id,
+                kind: preview.action.kind(),
                 description: preview.description.clone(),
                 state: HostingActionState::Sending,
             },
@@ -961,7 +1092,7 @@ impl Ide {
         Ok(id)
     }
 
-    /// Comments sent this session, oldest first.
+    /// Actions sent this session, oldest first.
     pub fn hosting_actions(&self) -> Vec<HostingActionView> {
         self.hosting
             .actions

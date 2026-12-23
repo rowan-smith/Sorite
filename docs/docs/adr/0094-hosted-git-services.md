@@ -49,7 +49,7 @@ Accepted at the Phase 3 037 final approval. Explicit reads, outbound restriction
 - **D3 Filters:** provider-neutral states Open, Merged, Closed without merge and All, keeping provider-specific state information, pagination, ordering and incomplete-result reporting. In the hosted Git follow-up.
 - **D4 Checks:** both GitHub legacy commit statuses and check runs, with distinct result identities, revision association and incomplete-result reporting, and no background polling. In the hosted Git follow-up.
 
-The follow-up (D2 to D4, and D1 after its design) is carried by [P4-032](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-yyz7ay/next-impl/phase-4/032-code-evolution-context.md).
+The follow-up (D2 to D4, and D1 after its design) is carried by [P4-032](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-yyz7ay/next-impl/phase-4/032-code-evolution-context.md). D2 to D4 were delivered in P4-032 ([ledger](../roadmap/phase-4-validation.md#p4-032-hosted)); D1 still needs its authentication design.
 
 ## Alternatives considered
 

@@ -57,13 +57,46 @@ impl HostedRepo {
     }
 }
 
-/// Which change requests to list.
+/// Which change requests to list: the same four states on every
+/// provider (ADR 0094 D3). A provider without a filter of its own for a
+/// state lists a broader state and keeps only the matching items,
+/// reporting that on the page ([`Page::incomplete`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub enum StateFilter {
     #[default]
     Open,
-    Closed,
+    Merged,
+    /// Closed without being merged.
+    ClosedUnmerged,
     All,
+}
+
+impl StateFilter {
+    pub const ALL: [StateFilter; 4] = [
+        StateFilter::Open,
+        StateFilter::Merged,
+        StateFilter::ClosedUnmerged,
+        StateFilter::All,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            StateFilter::Open => "Open",
+            StateFilter::Merged => "Merged",
+            StateFilter::ClosedUnmerged => "Closed without merge",
+            StateFilter::All => "All",
+        }
+    }
+
+    /// Whether a change request in `state` belongs in this list.
+    pub fn matches(self, state: ChangeState) -> bool {
+        match self {
+            StateFilter::Open => state == ChangeState::Open,
+            StateFilter::Merged => state == ChangeState::Merged,
+            StateFilter::ClosedUnmerged => state == ChangeState::Closed,
+            StateFilter::All => true,
+        }
+    }
 }
 
 /// Where a change request stands.
@@ -156,6 +189,11 @@ pub struct Comment {
     pub line: Option<u32>,
     /// The line comment no longer matches the latest changes.
     pub outdated: bool,
+    /// The thread (GitLab discussion) the comment belongs to, when the
+    /// service names one that can be resolved.
+    pub thread: Option<String>,
+    /// Whether that thread is resolved; `None` when it cannot be.
+    pub resolved: Option<bool>,
 }
 
 /// How a check or status ended, or that it has not.
@@ -173,10 +211,24 @@ pub enum CheckState {
     Other,
 }
 
-/// A check run (GitHub) or commit status (GitLab) of the change request's
-/// head commit.
+/// What kind of result a [`Check`] is. GitHub keeps check runs and the
+/// older commit statuses apart; a name can appear as both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CheckKind {
+    /// A GitHub check run.
+    Run,
+    /// A commit status (GitHub's legacy statuses, GitLab's statuses).
+    Status,
+}
+
+/// A check run or commit status of a commit (the change request's head).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Check {
+    pub kind: CheckKind,
+    /// The service's id for this result, when it sends one.
+    pub id: Option<String>,
+    /// The commit the result is for, as the service reported it.
+    pub revision: Option<String>,
     pub name: String,
     pub state: CheckState,
     /// The service's own words for the state.
@@ -211,8 +263,15 @@ pub enum Query {
         number: u64,
         page: u32,
     },
-    /// Checks and statuses of a commit (the change request's head).
+    /// Checks of a commit (the change request's head): GitHub check runs,
+    /// GitLab commit statuses.
     Checks {
+        commit: String,
+        page: u32,
+    },
+    /// GitHub's legacy commit statuses of a commit, the latest one per
+    /// context, read alongside its check runs.
+    Statuses {
         commit: String,
         page: u32,
     },
@@ -227,6 +286,7 @@ impl Query {
             Query::Comments { .. } => QueryKind::Comments,
             Query::ReviewComments { .. } => QueryKind::ReviewComments,
             Query::Checks { .. } => QueryKind::Checks,
+            Query::Statuses { .. } => QueryKind::Statuses,
         }
     }
 
@@ -237,7 +297,8 @@ impl Query {
             | Query::Files { page, .. }
             | Query::Comments { page, .. }
             | Query::ReviewComments { page, .. }
-            | Query::Checks { page, .. } => *page,
+            | Query::Checks { page, .. }
+            | Query::Statuses { page, .. } => *page,
             Query::ChangeRequest { .. } => 1,
         }
     }
@@ -251,6 +312,7 @@ pub enum QueryKind {
     Comments,
     ReviewComments,
     Checks,
+    Statuses,
 }
 
 /// One page of a list; `next` is the next page's number, if any.
@@ -258,6 +320,20 @@ pub enum QueryKind {
 pub struct Page<T> {
     pub items: Vec<T>,
     pub next: Option<u32>,
+    /// Why this page may not hold everything it stands for, when it may
+    /// not: a filter applied after reading, entries the service counted
+    /// but did not send, or entries that could not be read.
+    pub incomplete: Option<String>,
+}
+
+impl<T> Page<T> {
+    pub fn new(items: Vec<T>, next: Option<u32>) -> Self {
+        Self {
+            items,
+            next,
+            incomplete: None,
+        }
+    }
 }
 
 /// A provider's reading of an answer.
@@ -270,9 +346,41 @@ pub enum Answer {
     Checks(Page<Check>),
 }
 
+/// The verdict of a submitted review.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ReviewVerdict {
+    /// Comments without a verdict.
+    Comment,
+    Approve,
+    RequestChanges,
+}
+
+impl ReviewVerdict {
+    pub fn label(self) -> &'static str {
+        match self {
+            ReviewVerdict::Comment => "Submit review",
+            ReviewVerdict::Approve => "Approve",
+            ReviewVerdict::RequestChanges => "Request changes",
+        }
+    }
+}
+
+/// The kinds of [`Action`], for asking a provider what it offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ActionKind {
+    Comment,
+    LineComment,
+    Review(ReviewVerdict),
+    /// Resolving or reopening a thread.
+    ResolveThread,
+}
+
 /// A change on the service, sent only after the person confirmed this
-/// exact action. Comments are the only remote changes offered: nothing
-/// pushes, merges, closes, approves, deletes or publishes.
+/// exact action. Comments, reviews and thread resolution are the only
+/// remote changes offered: nothing pushes, merges, closes, deletes or
+/// publishes. Reviews and thread resolution are bound to the change
+/// request's head: the core reads the head again before sending and
+/// sends nothing when it moved (ADR 0094 D2).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Action {
     /// A comment on the change request as a whole.
@@ -289,23 +397,102 @@ pub enum Action {
         line: u32,
         body: String,
     },
+    /// A review of the change request at `head`. The body may be empty
+    /// only for an approval.
+    Review {
+        number: u64,
+        head: String,
+        verdict: ReviewVerdict,
+        body: String,
+    },
+    /// Resolve (or, with `resolve` false, reopen) one thread.
+    ResolveThread {
+        number: u64,
+        head: String,
+        thread: String,
+        resolve: bool,
+    },
 }
+
+/// The longest thread id taken.
+pub const MAX_THREAD_ID: usize = 128;
 
 impl Action {
     pub fn number(&self) -> u64 {
         match self {
-            Action::Comment { number, .. } | Action::LineComment { number, .. } => *number,
+            Action::Comment { number, .. }
+            | Action::LineComment { number, .. }
+            | Action::Review { number, .. }
+            | Action::ResolveThread { number, .. } => *number,
         }
     }
 
     pub fn body(&self) -> &str {
         match self {
-            Action::Comment { body, .. } | Action::LineComment { body, .. } => body,
+            Action::Comment { body, .. }
+            | Action::LineComment { body, .. }
+            | Action::Review { body, .. } => body,
+            Action::ResolveThread { .. } => "",
+        }
+    }
+
+    pub fn kind(&self) -> ActionKind {
+        match self {
+            Action::Comment { .. } => ActionKind::Comment,
+            Action::LineComment { .. } => ActionKind::LineComment,
+            Action::Review { verdict, .. } => ActionKind::Review(*verdict),
+            Action::ResolveThread { .. } => ActionKind::ResolveThread,
+        }
+    }
+
+    /// The head the action must still find before it is sent, for the
+    /// actions bound to it (reviews and thread resolution).
+    pub fn bound_head(&self) -> Option<&str> {
+        match self {
+            Action::Review { head, .. } | Action::ResolveThread { head, .. } => Some(head),
+            Action::Comment { .. } | Action::LineComment { .. } => None,
         }
     }
 
     /// Checked before anything is described or sent.
     pub fn check(&self) -> Result<(), String> {
+        match self {
+            Action::Review {
+                head,
+                verdict,
+                body,
+                ..
+            } => {
+                if !is_commit_id(head) {
+                    return Err("the change request's head commit is not known".into());
+                }
+                if *verdict != ReviewVerdict::Approve && body.trim().is_empty() {
+                    return Err("the review needs a comment".into());
+                }
+                if body.len() > crate::MAX_SENT_COMMENT {
+                    return Err(format!(
+                        "the review is longer than {} KiB",
+                        crate::MAX_SENT_COMMENT / 1024
+                    ));
+                }
+                return Ok(());
+            }
+            Action::ResolveThread { head, thread, .. } => {
+                if !is_commit_id(head) {
+                    return Err("the change request's head commit is not known".into());
+                }
+                if thread.is_empty()
+                    || thread.len() > MAX_THREAD_ID
+                    || !thread
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                {
+                    return Err("the thread id is not valid".into());
+                }
+                return Ok(());
+            }
+            Action::Comment { .. } | Action::LineComment { .. } => {}
+        }
         let body = self.body();
         if body.trim().is_empty() {
             return Err("the comment is empty".into());

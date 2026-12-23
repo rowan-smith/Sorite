@@ -19,8 +19,8 @@ use ide_core::credentials::{CredentialChoice, MemoryStore};
 use ide_core::hosting::{HostingActionState, HostingDetection, HostingFetchState};
 use ide_core::{Ide, IdeOptions};
 use ide_hosting::{
-    Action, Answer, ApiRequest, ApiResponse, ChangeState, HostedRepo, HostingError,
-    HostingProvider, Instance, Query, QueryKind, Registration, StateFilter,
+    Action, ActionKind, Answer, ApiRequest, ApiResponse, ChangeState, HostedRepo, HostingError,
+    HostingProvider, Instance, Query, QueryKind, Registration, ReviewVerdict, StateFilter,
 };
 
 const TOKEN: &str = "glpat-synthetic-0123456789";
@@ -421,10 +421,10 @@ fn files_comments_and_checks_are_read_and_bounded() {
     );
     f.server.route(
         "GET",
-        &format!("{p}/merge_requests/7/notes?sort=asc&order_by=created_at&per_page=50&page=1"),
+        &format!("{p}/merge_requests/7/discussions?per_page=50&page=1"),
         200,
         &[("X-Next-Page", "2")],
-        gitlab_fixture("notes.json"),
+        gitlab_fixture("discussions.json"),
     );
     f.server.route(
         "GET",
@@ -823,4 +823,284 @@ fn a_changed_file_is_compared_locally_without_fetching() {
             .is_err()
     );
     assert!(f.server.seen().is_empty());
+}
+
+const HEAD: &str = "4444444444444444444444444444444444444444";
+const MR: &str = "/api/v4/projects/group%2Fproj/merge_requests/7";
+
+/// One merge request whose head is `head`, as GitLab answers it.
+fn merge_request(head: &str) -> Vec<u8> {
+    format!(
+        r#"{{"iid": 7, "title": "Speed up", "author": {{"username": "alex"}}, "state": "opened",
+        "source_branch": "faster", "target_branch": "main", "sha": "{head}",
+        "diff_refs": {{"base_sha": "5555555555555555555555555555555555555555", "head_sha": "{head}",
+        "start_sha": "6666666666666666666666666666666666666666"}},
+        "updated_at": "2026-12-02T08:00:00.000Z", "web_url": "x", "description": "", "labels": []}}"#
+    )
+    .into_bytes()
+}
+
+impl Fixture {
+    fn send(&mut self, preview: &ide_core::hosting::HostingActionPreview) -> HostingActionState {
+        let id = self.ide.hosting_run_action(preview).unwrap();
+        self.settle("the action", |ide| {
+            ide.hosting_actions()
+                .iter()
+                .any(|a| a.id == id && a.state != HostingActionState::Sending)
+        });
+        self.ide
+            .hosting_actions()
+            .into_iter()
+            .find(|a| a.id == id)
+            .unwrap()
+            .state
+    }
+}
+
+/// ADR 0094 D2: a review preview is bound to the signed-in account and
+/// the head it was described for; it works once, and a changed account
+/// or head voids it before anything changes on the service.
+#[test]
+fn a_review_is_bound_to_the_account_and_head_it_was_described_for() {
+    let mut f = fixture("");
+    let repo = f.detect();
+    f.credentials_loaded();
+    let approve = Action::Review {
+        number: 7,
+        head: HEAD.into(),
+        verdict: ReviewVerdict::Approve,
+        body: String::new(),
+    };
+    // Sent as the person: signed out, nothing is described.
+    let err = f
+        .ide
+        .hosting_prepare_action(&repo, approve.clone())
+        .unwrap_err();
+    assert!(err.contains("sign in"), "{err}");
+    f.ide
+        .set_hosting_token(&repo.instance.web, Some(TOKEN.into()))
+        .unwrap();
+
+    // A verdict GitLab has no request for is refused with its reason.
+    let err = f
+        .ide
+        .hosting_prepare_action(
+            &repo,
+            Action::Review {
+                number: 7,
+                head: HEAD.into(),
+                verdict: ReviewVerdict::RequestChanges,
+                body: "Split it".into(),
+            },
+        )
+        .unwrap_err();
+    assert!(err.contains("GitLab offers no REST request"), "{err}");
+    assert!(
+        f.ide
+            .hosting_offers(&repo, ActionKind::Review(ReviewVerdict::RequestChanges))
+            .is_err()
+    );
+    assert!(
+        f.ide
+            .hosting_offers(&repo, ActionKind::ResolveThread)
+            .is_ok()
+    );
+
+    // 1. Another account signed in after describing: refused, voided.
+    let preview = f
+        .ide
+        .hosting_prepare_action(&repo, approve.clone())
+        .unwrap();
+    assert_eq!(preview.method, "POST");
+    assert!(
+        preview.url.ends_with("/merge_requests/7/approve"),
+        "{}",
+        preview.url
+    );
+    assert_eq!(preview.body, format!("{{\"sha\":\"{HEAD}\"}}"));
+    assert!(
+        preview
+            .description
+            .contains("Approve merge request 7 at 4444444"),
+        "{}",
+        preview.description
+    );
+    assert!(!format!("{preview:?}").contains(TOKEN));
+    f.ide
+        .set_hosting_token(&repo.instance.web, Some("glpat-someone-else-9876".into()))
+        .unwrap();
+    let err = f.ide.hosting_run_action(&preview).unwrap_err();
+    assert!(err.contains("account changed"), "{err}");
+    assert!(f.ide.hosting_run_action(&preview).is_err(), "voided");
+    // Signing back in as the first account does not revive it.
+    f.ide
+        .set_hosting_token(&repo.instance.web, Some(TOKEN.into()))
+        .unwrap();
+    assert!(f.ide.hosting_run_action(&preview).is_err());
+    assert!(f.server.seen().is_empty(), "nothing was read or sent");
+
+    // 2. The head moved: the head is read again, the approval is not sent.
+    f.server.route(
+        "GET",
+        MR,
+        200,
+        &[],
+        merge_request("9999999999999999999999999999999999999999"),
+    );
+    let preview = f
+        .ide
+        .hosting_prepare_action(&repo, approve.clone())
+        .unwrap();
+    let state = f.send(&preview);
+    let HostingActionState::Failed(why) = &state else {
+        panic!("{state:?}")
+    };
+    assert!(why.contains("moved from 4444444 to 9999999"), "{why}");
+    assert!(!why.contains(TOKEN));
+    let seen = f.server.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(
+        (seen[0].method.as_str(), seen[0].target.as_str()),
+        ("GET", MR)
+    );
+    assert!(f.ide.hosting_run_action(&preview).is_err(), "used once");
+
+    // 3. The head is still the one described: read, then sent, once.
+    f.server.route("GET", MR, 200, &[], merge_request(HEAD));
+    f.server.route(
+        "POST",
+        &format!("{MR}/approve"),
+        201,
+        &[],
+        br#"{"id": 7, "approved": true}"#.to_vec(),
+    );
+    let preview = f.ide.hosting_prepare_action(&repo, approve).unwrap();
+    let state = f.send(&preview);
+    assert!(matches!(state, HostingActionState::Done(_)), "{state:?}");
+    let seen = f.server.seen();
+    let last: Vec<_> = seen[1..]
+        .iter()
+        .map(|s| (s.method.as_str(), s.target.as_str()))
+        .collect();
+    let approve_path = format!("{MR}/approve");
+    assert_eq!(last, [("GET", MR), ("POST", approve_path.as_str())]);
+    assert_eq!(seen[2].body, preview.body);
+    assert!(seen[2].head.contains("authorization: bearer"));
+    assert!(f.ide.hosting_run_action(&preview).is_err(), "used once");
+    f.ide.poll(Instant::now());
+    let reported = f
+        .ide
+        .notifications_since(0)
+        .changed
+        .into_iter()
+        .filter(|n| n.title == "Review sent")
+        .count();
+    assert_eq!(reported, 1);
+}
+
+/// ADR 0094 D2: a thread is resolved with a described PUT, bound to the
+/// head like a review.
+#[test]
+fn a_thread_is_resolved_only_as_described() {
+    let mut f = fixture("");
+    let repo = f.detect();
+    f.credentials_loaded();
+    f.ide
+        .set_hosting_token(&repo.instance.web, Some(TOKEN.into()))
+        .unwrap();
+    let thread = "6a9c1750b37d513a43987b574953fceb50b03ce7";
+    let target = format!("{MR}/discussions/{thread}");
+    f.server.route("GET", MR, 200, &[], merge_request(HEAD));
+    f.server.route(
+        "PUT",
+        &target,
+        200,
+        &[],
+        format!(r#"{{"id": "{thread}", "notes": []}}"#).into_bytes(),
+    );
+    let preview = f
+        .ide
+        .hosting_prepare_action(
+            &repo,
+            Action::ResolveThread {
+                number: 7,
+                head: HEAD.into(),
+                thread: thread.into(),
+                resolve: true,
+            },
+        )
+        .unwrap();
+    assert_eq!(preview.method, "PUT");
+    assert_eq!(preview.body, "{\"resolved\":true}");
+    // A changed method is not what the person confirmed.
+    let mut changed = preview.clone();
+    changed.method = "POST".into();
+    assert!(f.ide.hosting_run_action(&changed).is_err());
+    assert!(f.server.seen().is_empty());
+    let state = f.send(&preview);
+    assert!(matches!(state, HostingActionState::Done(_)), "{state:?}");
+    let seen = f.server.seen();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(
+        (seen[1].method.as_str(), seen[1].target.as_str()),
+        ("PUT", target.as_str())
+    );
+    assert_eq!(seen[1].body, "{\"resolved\":true}");
+}
+
+/// ADR 0094 D3: the provider-neutral filters give the same change
+/// requests on both providers for the same states (one repository's
+/// history written as each service's API would answer).
+#[test]
+fn filters_mean_the_same_on_both_providers() {
+    use ide_hosting::{ApiResponse, Registry};
+    let read = |p: &dyn HostingProvider, repo: &HostedRepo, state, file: &str| {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../extensions/version-control/{file}"));
+        let response = ApiResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: fs::read(dir).unwrap(),
+            truncated: false,
+        };
+        let Answer::ChangeRequests(page) = p
+            .parse(repo, &Query::ChangeRequests { state, page: 1 }, &response)
+            .unwrap()
+        else {
+            panic!()
+        };
+        let mut numbers: Vec<u64> = page.items.iter().map(|c| c.number).collect();
+        numbers.sort_unstable();
+        numbers
+    };
+    let mut registry = Registry::default();
+    registry.register(Registration::built_in(Arc::new(ide_hosting_github::GitHub)));
+    registry.register(Registration::built_in(Arc::new(ide_hosting_gitlab::GitLab)));
+    let github = registry
+        .match_remote("https://github.com/octo-org/hello", &[])
+        .unwrap();
+    let gitlab = registry
+        .match_remote("https://gitlab.com/group/sub/proj", &[])
+        .unwrap();
+    let (gh, gl) = (ide_hosting_github::GitHub, ide_hosting_gitlab::GitLab);
+    for (state, gitlab_file) in [
+        (
+            StateFilter::Merged,
+            "gitlab/tests/fixtures/merged_merge_requests.json",
+        ),
+        (
+            StateFilter::ClosedUnmerged,
+            "gitlab/tests/fixtures/closed_merge_requests.json",
+        ),
+    ] {
+        let on_github = read(
+            &gh,
+            &github,
+            state,
+            "github/tests/fixtures/closed_pulls.json",
+        );
+        let on_gitlab = read(&gl, &gitlab, state, gitlab_file);
+        assert_eq!(on_github, on_gitlab, "{state:?}");
+        assert!(!on_github.is_empty());
+    }
 }

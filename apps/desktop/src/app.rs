@@ -223,7 +223,11 @@ enum Dialog {
     HostComment {
         line: Option<(String, u32)>,
     },
-    /// The comment exactly as it would be sent.
+    /// Write a review of the selected change request.
+    HostReview {
+        verdict: ide_workbench::model::change_requests::ReviewVerdict,
+    },
+    /// The comment, review or thread change exactly as it would be sent.
     HostSend(Box<ide_core::hosting::HostingActionPreview>),
     /// Version Control Operations…: the operations of the repository
     /// owning the active file, to pick one.
@@ -4144,6 +4148,9 @@ impl SoriteApp {
                 next = self.host_sign_in_dialog(ctx, web, label, escape);
             }
             Dialog::HostComment { line } => next = self.host_comment_dialog(ctx, line, escape),
+            Dialog::HostReview { verdict } => {
+                next = self.host_review_dialog(ctx, verdict, escape);
+            }
             Dialog::HostSend(preview) => next = self.host_send_dialog(ctx, preview, escape),
             Dialog::VcsResults(results) => {
                 next = self

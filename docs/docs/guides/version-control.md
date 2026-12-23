@@ -123,11 +123,39 @@ A file with conflicts shows as a conflict in the Version Control tool window and
 The **Pull and Merge Requests** section of the version-control tool window works with GitHub and GitLab repositories, found from your remotes without any network access.
 
 1. Sign in by pasting a personal access token. It is kept in your operating system's credential store and sent only to the service it belongs to. Without a token, public repositories can still be read.
-2. List open, closed or all requests; open one to see its changed files and patches, comments, review comments and checks.
-3. Compare a changed file locally when both revisions are in your clone.
-4. Comment on the request or on a diff line: Sorite shows the exact request it will send and sends it only after you confirm.
+2. List **Open**, **Merged**, **Closed without merge** or **All** requests. The four filters mean the same on GitHub and GitLab. GitHub has no merged filter, so for the two closed lists Sorite reads its closed list and keeps the matching ones; a page can then hold fewer than 50, and the section says so under **Incomplete**.
+3. Open a request to see its changed files and patches, comments, review comments and checks. On GitHub, checks list both check runs and the older commit statuses, marked **(status)**.
+4. Compare a changed file locally when both revisions are in your clone.
+5. Comment on the request or on a diff line, or review it: **Submit review…**, **Approve…** and **Request changes…** above the description, and **Resolve Thread…** or **Reopen Thread…** under a thread's last comment. Each shows the exact request it will send (method, address, body) and sends it once, only after you click **Send**.
 
-Sorite does not push, merge, close, approve or label anything here, and nothing refreshes in the background. Self-hosted GitLab or GitHub Enterprise instances are added under `[[hosting.instance]]` in `settings.toml` (`https` only); `hosting.enabled = false` turns the feature off. Details: [Hosted Git services](../architecture/hosted-git.md).
+<ThemedImage
+  alt="The Merge Requests section: merge request 7 with Comment, Approve and Copy Link available, Submit review and Request changes greyed out, and four commit statuses."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/version-control/change-requests-light.png'),
+    dark: useBaseUrl('/img/docs/guides/version-control/change-requests-dark.png'),
+  }}
+/>
+
+A review or thread change is tied to the head commit you saw and to the account you are signed in as. Just before sending, Sorite reads the request's head again. If the head moved, or you signed in as someone else since the preview, nothing is sent and you describe it again.
+
+<ThemedImage
+  alt="The Send Review dialog: Approve merge request 7 at 4444444, the POST address of the approve endpoint, and the body naming the head commit."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/version-control/change-request-approve-light.png'),
+    dark: useBaseUrl('/img/docs/guides/version-control/change-request-approve-dark.png'),
+  }}
+/>
+
+| | GitHub | GitLab |
+|---|---|---|
+| Submit review (comment) | Yes | No: GitLab reviews are published draft notes; write a comment instead |
+| Approve | Yes | Yes (GitLab also refuses it if the head moved) |
+| Request changes | Yes | No: GitLab has no REST request for it |
+| Resolve or reopen a thread | No: GitHub offers it only through GraphQL | Yes |
+
+A control that is not offered stays visible but greyed out, with the reason on hover.
+
+Sorite does not push, merge, close or label anything here, and nothing refreshes in the background. Self-hosted GitLab or GitHub Enterprise instances are added under `[[hosting.instance]]` in `settings.toml` (`https` only); `hosting.enabled = false` turns the feature off. Details: [Hosted Git services](../architecture/hosted-git.md).
 
 ## Change impact (experimental)
 

@@ -2,8 +2,9 @@
 //! REST API v4's documented answers (no real account, nothing sent).
 
 use ide_hosting::{
-    Action, Answer, ApiResponse, ChangeState, CheckState, FileStatus, HostedRepo, HostingError,
-    HostingProvider, Instance, PatchState, Query, QueryKind, Registration, Registry, StateFilter,
+    Action, ActionKind, Answer, ApiResponse, ChangeState, CheckKind, CheckState, FileStatus,
+    HostedRepo, HostingError, HostingProvider, Instance, Method, PatchState, Query, QueryKind,
+    Registration, Registry, ReviewVerdict, StateFilter,
 };
 use ide_hosting_gitlab::GitLab;
 use std::sync::Arc;
@@ -135,15 +136,25 @@ fn merge_requests_files_notes_and_statuses() {
         .parse(
             &r,
             &Query::Comments { number: 7, page: 1 },
-            &ok("notes.json", ""),
+            &ok("discussions.json", ""),
         )
         .unwrap()
     else {
         panic!()
     };
-    assert_eq!(notes.items.len(), 2, "system notes are left out");
+    assert_eq!(notes.items.len(), 3, "system notes are left out");
     assert_eq!(notes.items[1].path.as_deref(), Some("src/index.rs"));
     assert_eq!(notes.items[1].line, Some(11));
+    // A general comment cannot be resolved; a line thread can, and both of
+    // its comments name it.
+    assert_eq!(
+        (notes.items[0].thread.as_deref(), notes.items[0].resolved),
+        (None, None)
+    );
+    let thread = Some("6a9c1750b37d513a43987b574953fceb50b03ce7");
+    assert_eq!(notes.items[1].thread.as_deref(), thread);
+    assert_eq!(notes.items[2].thread.as_deref(), thread);
+    assert_eq!(notes.items[2].resolved, Some(false));
 
     let Answer::Checks(checks) = p
         .parse(
@@ -168,6 +179,8 @@ fn merge_requests_files_notes_and_statuses() {
             CheckState::Running
         ]
     );
+    assert!(checks.items.iter().all(|c| c.kind == CheckKind::Status));
+    assert!(checks.items.iter().all(|c| c.id.is_some()));
 }
 
 #[test]
@@ -232,4 +245,119 @@ fn messages_name_merge_requests() {
         "{:?}",
         refs
     );
+}
+
+/// ADR 0094 D3: each provider-neutral state maps to GitLab's own filter.
+#[test]
+fn every_state_filter_maps_to_gitlabs_own() {
+    let p = GitLab;
+    let r = repo();
+    let path = |state| {
+        p.request(&r, &Query::ChangeRequests { state, page: 1 })
+            .unwrap()
+            .path
+    };
+    for (state, word) in [
+        (StateFilter::Open, "opened"),
+        (StateFilter::Merged, "merged"),
+        (StateFilter::ClosedUnmerged, "closed"),
+        (StateFilter::All, "all"),
+    ] {
+        assert!(path(state).contains(&format!("state={word}&")), "{state:?}");
+    }
+    let Answer::ChangeRequests(merged) = p
+        .parse(
+            &r,
+            &Query::ChangeRequests {
+                state: StateFilter::Merged,
+                page: 1,
+            },
+            &ok("merged_merge_requests.json", ""),
+        )
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        merged.items.iter().map(|m| m.number).collect::<Vec<_>>(),
+        [40, 38]
+    );
+    assert_eq!(merged.incomplete, None, "GitLab filters on the service");
+    assert!(!p.supports(QueryKind::Statuses));
+}
+
+/// ADR 0094 D2: approving names the head, resolving names the thread,
+/// and the verdicts GitLab has no request for are refused with a reason.
+#[test]
+fn approvals_and_thread_resolution_are_described_exactly() {
+    let p = GitLab;
+    let r = repo();
+    let head = "4444444444444444444444444444444444444444".to_owned();
+    let approve = Action::Review {
+        number: 7,
+        head: head.clone(),
+        verdict: ReviewVerdict::Approve,
+        body: String::new(),
+    };
+    let request = p.action_request(&r, &approve).unwrap();
+    assert_eq!(request.method, Method::Post);
+    assert_eq!(
+        request.path,
+        "/projects/group%2Fsub%2Fproj/merge_requests/7/approve"
+    );
+    assert_eq!(
+        request.body.as_deref(),
+        Some(format!("{{\"sha\":\"{head}\"}}").as_str())
+    );
+    let answer = |status: u16| ApiResponse {
+        status,
+        headers: Vec::new(),
+        body: b"{}".to_vec(),
+        truncated: false,
+    };
+    assert!(p.parse_action(&r, &approve, &answer(201)).is_ok());
+    let moved = p.parse_action(&r, &approve, &answer(409)).unwrap_err();
+    assert!(moved.to_string().contains("changed"), "{moved}");
+
+    for verdict in [ReviewVerdict::RequestChanges, ReviewVerdict::Comment] {
+        assert!(p.offers(ActionKind::Review(verdict)).is_err());
+        let refused = p.action_request(
+            &r,
+            &Action::Review {
+                number: 7,
+                head: head.clone(),
+                verdict,
+                body: "Please split this".into(),
+            },
+        );
+        assert!(
+            matches!(refused, Err(HostingError::Unsupported(_))),
+            "{refused:?}"
+        );
+    }
+    assert!(p.offers(ActionKind::ResolveThread).is_ok());
+
+    let resolve = Action::ResolveThread {
+        number: 7,
+        head: head.clone(),
+        thread: "6a9c1750b37d513a43987b574953fceb50b03ce7".into(),
+        resolve: true,
+    };
+    let request = p.action_request(&r, &resolve).unwrap();
+    assert_eq!(request.method, Method::Put);
+    assert_eq!(
+        request.path,
+        "/projects/group%2Fsub%2Fproj/merge_requests/7/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7"
+    );
+    assert_eq!(request.body.as_deref(), Some("{\"resolved\":true}"));
+    assert!(p.parse_action(&r, &resolve, &answer(200)).is_ok());
+    // A thread id that could change the path is refused before it is
+    // described.
+    let bad = Action::ResolveThread {
+        number: 7,
+        head,
+        thread: "../../x".into(),
+        resolve: false,
+    };
+    assert!(p.action_request(&r, &bad).is_err());
 }

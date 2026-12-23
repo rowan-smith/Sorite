@@ -2,8 +2,8 @@
 //! the Version Control tool window.
 //!
 //! The core finds hosted repositories, reads the services and sends the
-//! one remote change it offers (a comment) after the person confirmed the
-//! exact request. This model keeps what the section shows: the chosen
+//! remote changes it offers (comments, reviews, thread resolution) after
+//! the person confirmed the exact request. This model keeps what the section shows: the chosen
 //! repository and filter, the reads it asked for and the selected change
 //! request. It never reads on its own: the person asks (Find, Refresh, a
 //! row, More), and the answers arrive with `Invalidation::Hosting`.
@@ -17,8 +17,8 @@ use ide_core::Ide;
 use ide_core::hosting::{HostedRepositoryView, HostingDetection, HostingFetchState};
 pub use ide_hosting::patch::{Hunk, LineKind, PatchLine};
 pub use ide_hosting::{
-    Action, Answer, ChangeRequest, ChangeState, ChangedFile, Check, CheckState, Comment,
-    FileStatus, HostedRepo, PatchState, Query, StateFilter,
+    Action, ActionKind, Answer, ChangeRequest, ChangeState, ChangedFile, Check, CheckKind,
+    CheckState, Comment, FileStatus, HostedRepo, PatchState, Query, ReviewVerdict, StateFilter,
 };
 
 /// The core's refusals that mean "not yet": four reads already run, or
@@ -37,7 +37,19 @@ pub enum Slot {
     Comments,
     ReviewComments,
     Checks,
+    /// GitHub's legacy commit statuses, shown with the checks.
+    Statuses,
 }
+
+const SLOTS: [Slot; 7] = [
+    Slot::List,
+    Slot::Request,
+    Slot::Files,
+    Slot::Comments,
+    Slot::ReviewComments,
+    Slot::Checks,
+    Slot::Statuses,
+];
 
 /// The reads behind one list: one per page, in order.
 #[derive(Debug, Default, Clone)]
@@ -56,6 +68,8 @@ pub struct Listing<T> {
     pub failed: Option<String>,
     /// Another page can be read.
     pub more: bool,
+    /// Why the pages read may not hold everything (each reason once).
+    pub incomplete: Vec<String>,
 }
 
 impl<T> Default for Listing<T> {
@@ -65,12 +79,13 @@ impl<T> Default for Listing<T> {
             loading: false,
             failed: None,
             more: false,
+            incomplete: Vec::new(),
         }
     }
 }
 
 /// What the section draws.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangeRequestsView {
     /// Why nothing can be shown (hosting turned off, a refusal).
     pub note: Option<String>,
@@ -91,9 +106,38 @@ pub struct ChangeRequestsView {
     /// Comments on the request and on its lines (GitHub keeps the latter
     /// apart; both are shown together).
     pub comments: Listing<Comment>,
+    /// Check runs and legacy statuses together, each with its kind.
     pub checks: Listing<Check>,
-    /// Comments sent this session, newest last, with how they ended.
+    /// Which review verdicts the service offers, and why not when not.
+    pub reviews: Vec<(ReviewVerdict, Result<(), String>)>,
+    /// Whether threads can be resolved here, and why not when not.
+    pub resolve: Result<(), String>,
+    /// Changes sent this session, newest last, with how they ended.
     pub sent: Vec<(String, String)>,
+}
+
+impl Default for ChangeRequestsView {
+    fn default() -> Self {
+        Self {
+            note: None,
+            detection: HostingDetection::default(),
+            repositories: Vec::new(),
+            chosen: 0,
+            title: String::new(),
+            noun: String::new(),
+            filter: StateFilter::default(),
+            list: Listing::default(),
+            selected: None,
+            request: None,
+            request_failed: None,
+            files: Listing::default(),
+            comments: Listing::default(),
+            checks: Listing::default(),
+            reviews: Vec::new(),
+            resolve: Err("find a hosted repository first".into()),
+            sent: Vec::new(),
+        }
+    }
 }
 
 impl ChangeRequestsView {
@@ -121,6 +165,7 @@ pub struct ChangeRequests {
     comments: Pages,
     review: Pages,
     checks: Pages,
+    statuses: Pages,
     /// The head commit whose checks were asked for.
     checks_for: Option<String>,
     /// Reads waiting for a free place, oldest first.
@@ -187,10 +232,20 @@ pub fn check_words(state: CheckState) -> &'static str {
 }
 
 pub fn filter_label(filter: StateFilter) -> &'static str {
-    match filter {
-        StateFilter::Open => "Open",
-        StateFilter::Closed => "Closed",
-        StateFilter::All => "All",
+    filter.label()
+}
+
+/// A check's line: its name, what kind of result it is where the service
+/// keeps two kinds, and how it stands.
+pub fn check_line(check: &Check) -> String {
+    let kind = match check.kind {
+        CheckKind::Run => "",
+        CheckKind::Status => " (status)",
+    };
+    let words = check_words(check.state);
+    match &check.description {
+        Some(d) => format!("{}{kind} · {words} · {d}", check.name),
+        None => format!("{}{kind} · {words}", check.name),
     }
 }
 
@@ -274,14 +329,8 @@ impl ChangeRequests {
         if self.selected == Some(number) {
             return;
         }
-        for slot in [
-            Slot::Request,
-            Slot::Files,
-            Slot::Comments,
-            Slot::ReviewComments,
-            Slot::Checks,
-        ] {
-            self.cancel(ide, slot);
+        for slot in &SLOTS[1..] {
+            self.cancel(ide, *slot);
         }
         self.selected = Some(number);
         self.checks_for = None;
@@ -315,14 +364,7 @@ impl ChangeRequests {
 
     /// Forget everything read (another repository, or signing in or out).
     pub fn forget(&mut self, ide: &mut Ide) {
-        for slot in [
-            Slot::List,
-            Slot::Request,
-            Slot::Files,
-            Slot::Comments,
-            Slot::ReviewComments,
-            Slot::Checks,
-        ] {
+        for slot in SLOTS {
             self.cancel(ide, slot);
         }
         self.selected = None;
@@ -338,6 +380,7 @@ impl ChangeRequests {
             Slot::Comments => &mut self.comments,
             Slot::ReviewComments => &mut self.review,
             Slot::Checks => &mut self.checks,
+            Slot::Statuses => &mut self.statuses,
         }
     }
 
@@ -378,9 +421,10 @@ impl ChangeRequests {
                     self.pages(slot).ids.push(id);
                 }
                 Err(e) if NOT_YET.iter().any(|w| e.starts_with(w)) => break,
-                // GitLab keeps line comments with the others: nothing to
-                // read apart, and nothing to report.
-                Err(_) if slot == Slot::ReviewComments => {}
+                // GitLab keeps line comments with the others, and its
+                // statuses are its checks: nothing to read apart, and
+                // nothing to report.
+                Err(_) if matches!(slot, Slot::ReviewComments | Slot::Statuses) => {}
                 Err(e) => self.pages(slot).refused = Some(e),
             }
             self.queue.pop_front();
@@ -402,9 +446,17 @@ impl ChangeRequests {
         {
             self.checks_for = Some(head.clone());
             self.cancel(ide, Slot::Checks);
+            self.cancel(ide, Slot::Statuses);
             self.want(
                 Slot::Checks,
                 Query::Checks {
+                    commit: head.clone(),
+                    page: 1,
+                },
+            );
+            self.want(
+                Slot::Statuses,
+                Query::Statuses {
                     commit: head,
                     page: 1,
                 },
@@ -429,13 +481,27 @@ impl ChangeRequests {
         if let Some(repo) = repositories.get(self.chosen) {
             v.noun = repo.noun.clone();
             v.title = title(&repo.noun);
+            v.reviews = [
+                ReviewVerdict::Comment,
+                ReviewVerdict::Approve,
+                ReviewVerdict::RequestChanges,
+            ]
+            .into_iter()
+            .map(|verdict| {
+                (
+                    verdict,
+                    ide.hosting_offers(&repo.hosted, ActionKind::Review(verdict)),
+                )
+            })
+            .collect();
+            v.resolve = ide.hosting_offers(&repo.hosted, ActionKind::ResolveThread);
         } else {
             v.noun = "change request".into();
             v.title = "Pull and Merge Requests".into();
         }
         v.repositories = repositories;
         v.list = collect(ide, &self.list, self.has_queued(Slot::List), |a| match a {
-            Answer::ChangeRequests(p) => Some((p.items.clone(), p.next.is_some())),
+            Answer::ChangeRequests(p) => Some(page(p)),
             _ => None,
         });
         if self.selected.is_some() {
@@ -444,7 +510,7 @@ impl ChangeRequests {
                 &self.request,
                 self.has_queued(Slot::Request),
                 |a| match a {
-                    Answer::ChangeRequest(cr) => Some((vec![(**cr).clone()], false)),
+                    Answer::ChangeRequest(cr) => Some((vec![(**cr).clone()], false, None)),
                     _ => None,
                 },
             );
@@ -455,12 +521,12 @@ impl ChangeRequests {
                 &self.files,
                 self.has_queued(Slot::Files),
                 |a| match a {
-                    Answer::Files(p) => Some((p.items.clone(), p.next.is_some())),
+                    Answer::Files(p) => Some(page(p)),
                     _ => None,
                 },
             );
             let read = |a: &Answer| match a {
-                Answer::Comments(p) => Some((p.items.clone(), p.next.is_some())),
+                Answer::Comments(p) => Some(page(p)),
                 _ => None,
             };
             let mut comments = collect(ide, &self.comments, self.has_queued(Slot::Comments), read);
@@ -470,19 +536,16 @@ impl ChangeRequests {
                 self.has_queued(Slot::ReviewComments),
                 read,
             );
-            comments.items.extend(review.items);
-            comments.loading |= review.loading;
-            comments.failed = comments.failed.or(review.failed);
+            merge(&mut comments, review);
             v.comments = comments;
-            v.checks = collect(
-                ide,
-                &self.checks,
-                self.has_queued(Slot::Checks),
-                |a| match a {
-                    Answer::Checks(p) => Some((p.items.clone(), p.next.is_some())),
-                    _ => None,
-                },
-            );
+            let checks = |a: &Answer| match a {
+                Answer::Checks(p) => Some(page(p)),
+                _ => None,
+            };
+            let mut runs = collect(ide, &self.checks, self.has_queued(Slot::Checks), checks);
+            let statuses = collect(ide, &self.statuses, self.has_queued(Slot::Statuses), checks);
+            merge(&mut runs, statuses);
+            v.checks = runs;
         }
         v.sent = ide
             .hosting_actions()
@@ -497,6 +560,28 @@ impl ChangeRequests {
             })
             .collect();
         v
+    }
+
+    /// The review action for the draft at the request's head, when the
+    /// head is known.
+    pub fn review(&self, request: &ChangeRequest, verdict: ReviewVerdict) -> Option<Action> {
+        Some(Action::Review {
+            number: request.number,
+            head: request.head.clone()?,
+            verdict,
+            body: self.draft.trim_end().to_owned(),
+        })
+    }
+
+    /// Resolve or reopen `thread` of the request at its head, when the
+    /// head is known.
+    pub fn resolve(&self, request: &ChangeRequest, thread: &str, resolve: bool) -> Option<Action> {
+        Some(Action::ResolveThread {
+            number: request.number,
+            head: request.head.clone()?,
+            thread: thread.to_owned(),
+            resolve,
+        })
     }
 
     fn has_queued(&self, slot: Slot) -> bool {
@@ -525,6 +610,24 @@ impl ChangeRequests {
     }
 }
 
+type Read<T> = (Vec<T>, bool, Option<String>);
+
+fn page<T: Clone>(p: &ide_hosting::Page<T>) -> Read<T> {
+    (p.items.clone(), p.next.is_some(), p.incomplete.clone())
+}
+
+/// Add a second list read beside the first (line comments, statuses).
+fn merge<T>(into: &mut Listing<T>, other: Listing<T>) {
+    into.items.extend(other.items);
+    into.loading |= other.loading;
+    into.failed = into.failed.take().or(other.failed);
+    for note in other.incomplete {
+        if !into.incomplete.contains(&note) {
+            into.incomplete.push(note);
+        }
+    }
+}
+
 /// Items of the pages read so far, in order; the list is loading while a
 /// read runs or waits, failed with the first failure, and has more when
 /// the last page says so.
@@ -532,7 +635,7 @@ fn collect<T>(
     ide: &Ide,
     pages: &Pages,
     queued: bool,
-    read: impl Fn(&Answer) -> Option<(Vec<T>, bool)>,
+    read: impl Fn(&Answer) -> Option<Read<T>>,
 ) -> Listing<T> {
     let mut out = Listing {
         loading: queued,
@@ -543,9 +646,14 @@ fn collect<T>(
         match ide.hosting_fetch_state(*id) {
             Some(HostingFetchState::Loading) => out.loading = true,
             Some(HostingFetchState::Ready(answer)) => {
-                if let Some((items, more)) = read(answer.as_ref()) {
+                if let Some((items, more, incomplete)) = read(answer.as_ref()) {
                     out.items.extend(items);
                     out.more = more;
+                    if let Some(note) = incomplete
+                        && !out.incomplete.contains(&note)
+                    {
+                        out.incomplete.push(note);
+                    }
                 }
             }
             Some(HostingFetchState::Failed(e)) => {

@@ -199,7 +199,7 @@ Status of every Phase 4 package against what Phase 3 delivered, read from the [P
 | P4-028, P4-029 Database | Gated | `sorite.sql` language, embedded SQL, plan inspector (no connections) | Owner approval needed |
 | P4-030 Change impact | Done (experimental) | Inputs exist: VCS diffs (007), dependency graph (028), tests (026) | Changed declarations, public API changes, dependent projects and files, affected tests and upgrade previews, each with its basis; corpus precision and recall published ([P4-030](#p4-030)) |
 | P4-031 Architecture views | Done | Dependency graph view (028) as input | Project and package graph with cycles, boundary rules with schema, violations in Problems and the editor; no module view (no provider supplies imports) ([P4-031](#p4-031)) |
-| P4-032 Code evolution | Partial | History, annotations, graph (009) | Symbol-level history, change frequency, co-change |
+| P4-032 Code evolution | Done | History, annotations, graph (009) | Symbol-level history, change frequency, co-change, review links; ADR 0094 D2 to D4 (neutral filters, legacy statuses, bound review operations); D1 OAuth waits for its design ([P4-032](#p4-032)) |
 | P4-033 Repository-aware AI | Partial | Context sources and typed tools (036) | Index-backed retrieval, new Phase 4 sources |
 | P4-034 AI workflows | Missing | — | All (needs P4-033, P4-030) |
 | P4-035 Extension API maturity | Partial | Declarative extensions, contracts (Phase 3A), EM Stage A | Versioned APIs, dependencies, contribution points; EM-007 to EM-016 first |
@@ -2655,7 +2655,7 @@ Built on the shared shell: registered right-dock view (contextual, `views.rs`, e
 
 ## P4-032: Code evolution and historical context {#p4-032}
 
-History at the point of use. The **History of the current file** section in the Version Control tool window shows, for the file in the editor and the symbol at the caret: how often and how recently each changed, the revisions that changed the symbol's lines, the files that tend to change with the file, and links to the pull or merge requests revision messages name. **Show History of Symbol at Caret** opens the symbol's lines as a history tab ([guide](../guides/version-control.md#history-of-the-current-file-and-symbol)). The ADR 0094 hosted follow-up carried by this package is recorded in its own subsection below when it lands.
+History at the point of use. The **History of the current file** section in the Version Control tool window shows, for the file in the editor and the symbol at the caret: how often and how recently each changed, the revisions that changed the symbol's lines, the files that tend to change with the file, and links to the pull or merge requests revision messages name. **Show History of Symbol at Caret** opens the symbol's lines as a history tab ([guide](../guides/version-control.md#history-of-the-current-file-and-symbol)). The ADR 0094 hosted follow-up carried by this package (D2 to D4) is recorded in [its own subsection](#p4-032-hosted).
 
 ![The History section: lib.rs changed in 4 revisions; basket_total changed in 3, listed; CHANGELOG.md changed with it in 2 of 4.](/img/docs/guides/version-control/history-context-dark.png)
 
@@ -2695,6 +2695,54 @@ History at the point of use. The **History of the current file** section in the 
 ### Measurements {#p4-032-measurements}
 
 Advisory. Development VM (Linux x86_64, 4 vCPU), debug build, Git 2.43.0: on a file with 600 revisions, from the request to the answer (including repository discovery on first activation), **6.5 s**. That covers 500 file revisions in 3 pages, 200 line-range revisions, and 100 revision details read one Git process each. The co-change part dominates, because it starts one process per revision. A batched provider call is a P4H candidate. The five-commit fixture answers in well under a second.
+
+### Hosted Git follow-up: ADR 0094 D2 to D4 {#p4-032-hosted}
+
+Pull and merge requests now filter by four provider-neutral states, GitHub's legacy commit statuses appear beside its check runs, and reviews and thread resolution can be sent through previews bound to the account and the head ([guide](../guides/version-control.md#pull-and-merge-requests), [architecture](../architecture/hosted-git.md#contract-11-additions-p4-032)). D1 (OAuth) is not in this package: it needs a separate owner-approved authentication design.
+
+![An approval as it would be sent: POST to the approve endpoint, with the head commit in the body.](/img/docs/guides/version-control/change-request-approve-dark.png)
+
+**Changed files**
+
+- Hosting contract 1.1 (`ide-hosting`, still 1.1: unreleased since part 1): `StateFilter` `Open`/`Merged`/`ClosedUnmerged`/`All` with `matches`; `Page::incomplete`; `Check { kind, id, revision }`; `Query::Statuses`; `Comment { thread, resolved }`; `Action::Review`, `Action::ResolveThread`, `ReviewVerdict`, `ActionKind`, `Action::bound_head`; `Method::Put`; defaulted `HostingProvider::offers`.
+- GitHub: closed lists split by merge state with a report; `/commits/{sha}/status` read as statuses; `POST /pulls/{n}/reviews`; thread resolution refused (GraphQL only). GitLab: `merged` and `closed` filters; comments read through discussions; `POST /approve` with `sha`; `PUT /discussions/{id}`; request changes and comment reviews refused.
+- Core (`hosting.rs`): previews keep an account fingerprint (saved token hashed with a per-session `RandomState` key); `hosting_run_action` refuses a changed account (and voids the preview) and, for bound actions, reads the head first on the sending thread and sends nothing if it moved; `hosting_offers`; notification titles per kind.
+- Workbench (`model/change_requests.rs`): four filters, statuses read with checks, incomplete notes, review offers, `review` and `resolve`. Native (`change_requests_ui.rs`, `app.rs`): review buttons with reasons when not offered, Resolve or Reopen Thread per thread, the review dialog, send dialog titles.
+- Fixtures: GitHub `closed_pulls.json`, `combined_status.json`; GitLab `discussions.json` (replaces `notes.json`), `merged_merge_requests.json`, `closed_merge_requests.json`, ids and commits in `statuses.json` (as GitLab documents them).
+- Screenshots `change-requests` and `change-request-approve` in both themes (scene `vcs_change_requests`, local fixture server).
+
+**Decisions**
+
+- **Bound by re-reading, not by trusting the preview.** The head is read again on the sending thread just before the write, with the same token; a moved head or an unreadable one sends nothing. GitHub's review names `commit_id` and GitLab's approval names `sha` (GitLab answers 409 if it moved), so the services check too.
+- **Account by token fingerprint.** No extra request to learn the login: the fingerprint changes when the saved token changes. A preview made for one token is void for any other, even after signing back in.
+- **Unsupported operations stay visible.** A provider says why (`offers`); the UI greys the control out and shows the reason instead of hiding it.
+- **No GraphQL.** GitHub thread resolution would need GraphQL requests and thread ids that REST does not give; not added.
+- **Statuses beside check runs, not merged into them.** Each keeps its kind, id and commit; the same name can appear as both.
+
+**Requirement trace**
+
+| Requirement | Evidence |
+|---|---|
+| Filters equivalent across providers | `filters_mean_the_same_on_both_providers` (core): Merged gives 38, 40 and Closed without merge gives 39 on both; `every_state_filter_maps_to_gitlabs_own`, `closed_pull_requests_are_split_by_merge_state` |
+| Provider state labels, pagination, ordering, incomplete results | GitHub `state_label` "merged" kept; `Page::incomplete` asserted for filtered pages, unreadable entries and counted-but-not-sent statuses; sort order unchanged (`updated` descending) |
+| Legacy statuses with identity and revision; read only when asked | `legacy_statuses_are_read_with_their_identity_and_commit`; read only when a change request is opened (desktop test counts reads) |
+| Preview refused after an account change; works once | `a_review_is_bound_to_the_account_and_head_it_was_described_for` part 1: refused, voided, not revived by signing back in, nothing sent |
+| Preview refused after a head change | Same test part 2: one GET, no POST, "moved from 4444444 to 9999999" |
+| Works once | Same test part 3 and `a_thread_is_resolved_only_as_described`; desktop test sends approval and resolution once each |
+| No request without a person's action | Describing sends nothing (asserted); the head read happens only on Send |
+| Tokens never in logs, previews or errors | Preview `Debug` and failure text checked for the token; errors pass the token's redactor |
+| Local fixtures without personal credentials | Synthetic tokens, loopback server, hand-written fixtures shaped like the documented answers |
+| No merge, close or push | No such action in the contract |
+
+**Checks run** (Development VM, Linux x86_64): `cargo test -p ide-hosting -p ide-hosting-github -p ide-hosting-gitlab -p ide-extensions -p ide-vcs`: all pass (GitHub 9 and GitLab 7 integration tests, including the new filter, status, review and resolution tests). `cargo test -p ide-core --features testing --lib --test hosting --test history_context --test commands`: 279 + 11 + 3 + 10 passed (hosting 11 of 11, including account change, moved head, single use and filter equivalence). `cargo test -p ide-workbench`: all pass (347 unit tests and the integration targets). `cargo test -p sorite-desktop`: 280 passed, 8 ignored (the change requests UI test approves and resolves a thread against the fixture; passed 3 runs in a row). Workspace clippy with `-D warnings` and the Windows cross clippy of the touched crates are clean; the docs build succeeds. The full ide-core suite was not re-run for this part: only `hosting.rs` changed in the core, and its test files ran. macOS and Windows were not run locally.
+
+**Limits**
+
+- GitHub thread resolution and GitLab request changes or comment-only reviews are not offered (no REST request).
+- GitHub's two closed lists can show short pages (reported).
+- The head check narrows the race with a push but cannot close it.
+- Signing in with a new token for the same person voids open previews.
+- Not tried against the real services in this package: the fixtures follow the documented REST answers (GitHub REST 2022-11-28, GitLab v4).
 
 ### Checks run {#p4-032-checks}
 

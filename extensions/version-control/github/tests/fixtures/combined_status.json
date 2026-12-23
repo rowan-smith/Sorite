@@ -1,0 +1,10 @@
+{
+  "state": "failure",
+  "sha": "1111111111111111111111111111111111111111",
+  "total_count": 3,
+  "statuses": [
+    { "id": 1001, "state": "success", "context": "ci/jenkins", "description": "Build #12 passed", "target_url": "https://ci.example.org/12", "created_at": "2026-12-02T08:00:00Z", "updated_at": "2026-12-02T08:05:00Z" },
+    { "id": 1002, "state": "error", "context": "build", "description": "Could not start", "target_url": null, "created_at": "2026-12-02T08:00:00Z", "updated_at": "2026-12-02T08:01:00Z" },
+    { "id": 1003, "state": "pending", "context": "coverage", "description": null, "target_url": null, "created_at": "2026-12-02T08:00:00Z", "updated_at": "2026-12-02T08:00:00Z" }
+  ]
+}

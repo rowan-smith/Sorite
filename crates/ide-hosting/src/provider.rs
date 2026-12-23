@@ -4,14 +4,27 @@ use std::fmt;
 
 use ide_contracts::ContractVersion;
 
-use crate::model::{Action, ActionOutcome, Answer, HostedRepo, Instance, Query, QueryKind};
+use crate::model::{
+    Action, ActionKind, ActionOutcome, Answer, HostedRepo, Instance, Query, QueryKind,
+};
 
 /// The methods a provider's requests use. Reading is `Get`; only an
-/// [`Action`] may use `Post`.
+/// [`Action`] may use `Post` or `Put`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Method {
     Get,
     Post,
+    Put,
+}
+
+impl Method {
+    pub fn name(self) -> &'static str {
+        match self {
+            Method::Get => "GET",
+            Method::Post => "POST",
+            Method::Put => "PUT",
+        }
+    }
 }
 
 /// A request a provider describes. The core adds the token, sends it and
@@ -54,6 +67,13 @@ impl ApiRequest {
             path: path.into(),
             headers: vec![("content-type".into(), "application/json".into())],
             body: Some(body.to_string()),
+        }
+    }
+
+    pub fn put(path: impl Into<String>, body: &serde_json::Value) -> Self {
+        Self {
+            method: Method::Put,
+            ..Self::post(path, body)
         }
     }
 
@@ -215,6 +235,17 @@ pub trait HostingProvider: Send + Sync + fmt::Debug {
     fn valid_path(&self, path: &str) -> bool;
     /// Which queries the service answers.
     fn supports(&self, kind: QueryKind) -> bool;
+    /// Whether the provider describes actions of `kind`, and when it does
+    /// not, why (shown to people). Comments by default; reviews and
+    /// thread resolution only where the provider says so (contract 1.1).
+    fn offers(&self, kind: ActionKind) -> Result<(), String> {
+        match kind {
+            ActionKind::Comment | ActionKind::LineComment => Ok(()),
+            ActionKind::Review(_) | ActionKind::ResolveThread => {
+                Err(format!("{} does not offer this", self.label()))
+            }
+        }
+    }
     /// The header carrying a token; the value is never kept by the
     /// provider.
     fn auth_header(&self, token: &str) -> (String, String);
