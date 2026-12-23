@@ -43,3 +43,7 @@ Rejected: reading `.nettrace` or `.jfr` in Sorite (two large binary formats for 
 - **A profiler bundled in Sorite** (sampling through ptrace or OS APIs): new unsafe code and per-platform work, while each ecosystem already has a maintained profiler.
 - **Keeping captures in the workspace**: they hold private names, paths and arguments and would be committed or shared by accident.
 - **Comparing absolute times across runs**: misleading when the runs' lengths or machines differ; shares and metadata checks are honest.
+
+## Amendment 2026-12-23: launched application monitoring and profiler integration
+
+Owner requests P4-037A live attachment and optional counters through the existing profiling role and launched Application Monitor. Preserve launch-only plans and one shared bounded reader/state, explicit user consent, verified local owned identity, trust, tool/version compatibility and cleanup. Attached collector stop does not stop target. Only reviewed provider plans; no arbitrary process attachment, privilege escalation, raw live environment reads or new agent/remote authority. Core contracts extended minimally and reviewed before rollout; first real supported slice, other unavailable collectors labelled. Existing capture privacy/retention stays. See [profiling](../architecture/profiling.md#amendment-2026-12-23-launched-application-monitoring-and-profiler-integration).

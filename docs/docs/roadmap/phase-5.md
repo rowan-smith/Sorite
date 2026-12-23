@@ -111,3 +111,7 @@ Expose only validated existing Economy/Adaptive/Full modes (P5-009/010/013) with
 ## Amendment 2026-12-23: analyser feature ownership and selectable runtimes
 
 P5-009/010 expose common feature ownership and provider-specific validated settings, effective state and restart/coverage trade-offs, plus existing cross-language interpreter/SDK/environment selection. See [shared specification](../architecture/adaptive-hybrid-intelligence.md#analyser-feature-ownership-and-selectable-runtimes). Preserve permission and correctness requirements.
+
+## Amendment 2026-12-23: optional tooling and launched application monitor
+
+P5-008/013 polish the existing P4-037A run-specific Application Monitor (CPU/memory/history, process tree, masked launch environment, profiler actions and unavailable states) within Run/Debug/Profiler/Resources. P5-010 integrates discovered/managed tool inventory, first-open plan, install/repair/remove/version pins, disk usage and optional profiler provisioning with existing unified settings. No new shell, sampler or release work.

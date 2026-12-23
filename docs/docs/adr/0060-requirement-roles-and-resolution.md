@@ -31,3 +31,7 @@
 ## Validation
 
 `ide-toolchains` requirement tests (documented roll-forward cases, prefixes, ranges, overrides, selections, ambiguity, channels, architecture, and seeded property tests). `ide-languages` reader tests: one row per recognised file, plus malformed, oversized, deeply nested and conflicting inputs, and the nested `.nvmrc` monorepo. `ide-core` `project_requirements`: a .NET 8 project beside a .NET 10 service, saved choices, and edits picked up. `src-tauri` `toolchains`: the bridge.
+
+## Amendment 2026-12-23: discovery-first optional tools and language-version fallback
+
+Refine origin preference only after explicit override/choice, project requirement/roll-forward, trust, ABI and provider compatibility (including tested server/extension pins) are satisfied: reuse compatible developer-installed tools before otherwise equivalent managed copies or new downloads. Keep project versus service runtime separation and pure resolution, explain conflicts/ambiguity, no silent override or workspace execution. Apply to optional collectors/converters and language services through existing registry; see [toolchains](../architecture/toolchains.md#amendment-2026-12-23-discovery-first-optional-tools-and-language-version-fallback).

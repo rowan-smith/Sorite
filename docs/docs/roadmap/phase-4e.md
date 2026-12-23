@@ -152,3 +152,7 @@ Each first-party extension package adds or updates entries in the shared P4-035 
 ## Amendment 2026-12-23: verified hybrid intelligence
 
 P4E-001/900 apply [verified hybrid intelligence](../architecture/adaptive-hybrid-intelligence.md#verified-hybrid-intelligence-differential-verification-and-capability-promotion) to intelligence-consuming extensions: shared eligible capability routing, authority/provenance/freshness, honest partial/unsupported state, no independent indexes or provider startup for cheap sufficient queries. Exercise disabled/unavailable and stale cases. Recommendation profiles are separate from resource modes.
+
+## Amendment 2026-12-23: optional tooling and launched application monitor
+
+P4E-001/900 require extension tool dependencies to use shared discovery-first provider/toolchain contracts, optional feature-scoped activation, approved catalogue provisioning and compatibility/version fallback. No extension-local installers or bundled external executables by default. P4E-042 Resource Monitor Plus extends P4-037A's run view and shared sampler, P4E-028 debug insights reuses run identity/timing/captures; no parallel telemetry. See [toolchains](../architecture/toolchains.md) and [resource monitor](../architecture/resource-monitor.md).

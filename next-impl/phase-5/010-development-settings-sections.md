@@ -87,3 +87,7 @@ Requested by the owner on 2026-12-11; ADR 0065 accepted with conditions the same
 ## Amendment 2026-12-23: analyser feature ownership and selectable runtimes
 
 Polish existing Development Environment and analyser settings into common feature ownership controls (Auto, Prefer external, Native-only where supported, Off for optional features) with per-provider advanced validated config, requested/applied/verified status, dependency warnings, preview/reset, scope and restart indications. Present interpreter/SDK/toolchain selector with real version, implementation, env/manager, origin/path, architecture and health. Python versions and Conda/uv/Poetry/venv/pyenv selection; equivalent other language contexts. Use existing contracts, permission flows, persistence and accessibility; no new runtime manager or unverified resource promises. See /docs/docs/architecture/adaptive-hybrid-intelligence.md.
+
+## Amendment 2026-12-23: optional tooling and launched application monitor
+
+Polish shared discovery-first tool management: installed vs managed vs missing/optional, version/ABI/OS compatibility and source, project versus service runtime, review/skip download plans, offline use, update/pin/repair/remove, usage/lease-safe cleanup. Minimal distribution policy and verified language-version fallback surfaced honestly. Use existing toolchain and consent mechanisms; no background downloads or global PATH changes.

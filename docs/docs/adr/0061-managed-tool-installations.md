@@ -37,3 +37,7 @@ Discovery (013A) and resolution (013B) can say that a project needs Node 26 or t
 - Download sources stay opt-in: off by default, enabled per source by the user.
 - The catalogue is maintained in this repository and changed only through review, like code.
 - Tracked limitations (backlog): removing a tool that an active task or debug session is using; vendor signature verification (only pinned hashes are checked today); validation on physical Windows and macOS machines.
+
+## Amendment 2026-12-23: discovery-first optional tools and language-version fallback
+
+Default distribution bundles integrations and essential native functionality, not every external analyser, debugger, profiler or SDK. Reuse compatible discovered tools and provision only missing requested dependencies via existing reviewed opt-in catalogue; no changes to source consent, checksums, licences, extraction or release-signing gates. Plan durable machine-local versioned shared storage with safe migration from existing <config>/toolchains, cache separation, usage/repair/cleanup and cross-window leases for all active consumers. No automatic system-wide changes, temp/roaming executable store or unapproved redistribution. Offline-pack and installer design at P4H-015. Details: [toolchains](../architecture/toolchains.md#amendment-2026-12-23-discovery-first-optional-tools-and-language-version-fallback).

@@ -61,6 +61,7 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - DS Stages B and C: `../docker-services/` DS-007 to DS-016; checkpoints at DS-010 and DS-016
 - AG-016: Docker Services orchestration (`../agentic/`; after DS-016; deferred with a blocker note otherwise)
 - 037: Toolchain and environment maturity (`037-toolchain-maturity.md`; depends: Phase 3 013A–013E; P4-008, P4-009)
+- 037A: Launched application monitor and profiler integration (`037A-launched-application-monitor.md`; depends: P4-025, P4-026, P4-037; ADRs 0087/0088).
 - 038: Containers, development containers and multi-service execution (`038-containers-multi-service.md`; depends: Phase 3 018; P4-037)
 - 039: Remote, SSH and WSL development: contract and assessment (`039-remote-development-assessment.md`; depends: P4-037, P4-038)
 - DS Stages D and E: `../docker-services/` DS-017 to DS-022; checkpoint at DS-022 (DS-023 waits for a runtime decision)
@@ -123,3 +124,7 @@ Standing owner-authorised requirements: /docs/docs/architecture/adaptive-hybrid-
 ## Amendment 2026-12-23: verified hybrid intelligence
 
 Read /docs/docs/architecture/adaptive-hybrid-intelligence.md and ADRs 0099/0108. Stage 2 supplies initial C# differential tests and LINQ oracle; P4-035/037 reuse capability/version/context metadata; P4-040–043 enforce deterministic regressions, authority/privacy, cross-platform evidence and independent acceptance trace. No product shadow queries, duplicate semantic engines, confidence elevation from agreement or default C# provider change. Existing gates and completed packages preserved.
+
+## Amendment 2026-12-23: launched application monitoring and profiler integration
+
+Owner-requested P4-037A follows 037 before 038; reuse the existing resource sampler, run/debug ownership and profiling plans. Do not reopen P4-025/026 or change existing checkpoints/gated scopes. See /docs/docs/architecture/resource-monitor.md and profiling.md; discovery-first optional tools and language-version fallback belong to 035/037 and Phase 4H.

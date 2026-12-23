@@ -87,3 +87,7 @@ The owner deferred the outstanding advisory measurements of Phase 3 039 to the P
 ## Amendment 2026-12-20: evaluated-model cache (owner decision at the P4-010 checkpoint)
 
 If evaluated project models (ADR 0104) are cached across restarts, size and evict that cache here, and invalidate it from the inputs each model names.
+
+## Amendment 2026-12-23: optional tooling and launched application monitor
+
+Include P4-037 managed durable tool store/download cache and P4-037A bounded run history and capture storage in the audit. Record actual paths, usage, per-owner bounds, age/quota, active/pinned version leases across windows and user cleanup/repair policy; never evict active installs or external tools, no secret environment persistence, safe migration rollback. Validate cache truncation, history eviction/gaps, final run summary and capture deletion/retention. Distinguish reclaimable archives/cache from durable installed tools.

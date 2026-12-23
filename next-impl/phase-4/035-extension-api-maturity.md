@@ -149,3 +149,7 @@ Implement the owner-requested [contextual extension profiles and recommendations
 ## Amendment 2026-12-23: analyser feature ownership and selectable runtimes
 
 Reuse provider capability and declarative settings contracts for per-feature ownership, supported version/platform controls, client-vs-server suppression, dependency scope, dynamic/restart application, effective-state evidence and fallback. Typed common Auto/Prefer external/Native-only/Off controls plus validated advanced provider configuration, preview/reset/inheritance. No setting bypasses host permission/security policy. Follow /docs/docs/architecture/adaptive-hybrid-intelligence.md. Do not automatically promote near-parity features or change defaults without evidence and approval.
+
+## Amendment 2026-12-23: discovery-first optional tools and language-version fallback
+
+Extend existing capability metadata with effective language version/edition, feature flags, compiler/provider/grammar compatibility and verified construct coverage. New/unknown syntax or context invalidates eligibility; retain valid native subsets and safely re-enable/route unsupported features to the selected compatible provider. Label missing grammar-dependent operations and suppress false native syntax diagnostics in unsupported regions; no silent backend switch or duplicate host. Extension tool dependencies use existing toolchain roles/catalogue (optional feature, version/ABI/platform, acquisition/permission), no independent installers. See /docs/docs/architecture/adaptive-hybrid-intelligence.md and toolchains.md.

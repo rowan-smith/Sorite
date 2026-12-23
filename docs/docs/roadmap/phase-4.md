@@ -113,6 +113,7 @@ The status column is the [P4-001 trace](./phase-4-validation.md#p4-001-trace) of
 | P4-035 | Extension API maturity | P1 | Stabilise declarative extensions: versioned manifests and APIs, dependencies, lifecycle, and the full set of contribution points. | Partial |
 | P4-036 | Executable extension runtime: evaluation and isolated prototype | P2 | Evaluate execution and isolation models for code-running extensions and prototype the preferred one behind a flag, for an owner decision. | Partial |
 | P4-037 | Toolchain and environment maturity | P1 | Complete the development-environment experience on top of the Phase 3 toolchain service: health checks, environment configuration, build-system discovery and all six ecosystems. | Partial |
+| P4-037A | Launched application monitor and profiler integration | P1 | Run-specific CPU/memory history, process identity and redacted launch environment; attach supported optional profilers to owned live runs through shared lifecycle and sampler. | Planned |
 | P4-038 | Containers: development containers and container execution targets (re-scoped 2026-12-11; Docker and Compose management moved to the [Docker services queue](./docker-services.md)) | P2 | Support container-based workflows through a modular provider: run and inspect containers, recognise development container definitions, and run multi-service applications. | Missing |
 | P4-039 | Remote, SSH and WSL development: contract and assessment | P2 | Decide how Sorite should support remote toolchains and define the provider contract, with a WSL or SSH vertical slice only if the owner approves the architecture. | Partial |
 | P4-040 | Reliability, recovery and failure isolation | P0 | Make Sorite dependable over long sessions: recover from crashes and failed services, migrate state safely, and stay consistent across windows. | Partial |
@@ -147,3 +148,7 @@ P4-035 additionally delivers composable extension profiles, declarative catalogu
 ## Amendment 2026-12-23: analyser feature ownership and selectable runtimes
 
 [Shared analyser feature ownership and runtime selection](../architecture/adaptive-hybrid-intelligence.md#analyser-feature-ownership-and-selectable-runtimes) extends P4-035/037 and P4-040–043: version-aware controls, user overrides, verified native substitution and consistent selected runtime context (fix Python evaluation mismatch). P4H owns measured suppression/default review; P5 settings polish. No new package or reopened work.
+
+## Amendment 2026-12-23: discovery-first optional tools and language-version fallback
+
+[Discovery-first optional tooling](../architecture/toolchains.md#amendment-2026-12-23-discovery-first-optional-tools-and-language-version-fallback) and language-version fallback extend P4-035/037; P4-037A adds the [application monitor](../architecture/resource-monitor.md#amendment-2026-12-23-launched-application-monitoring-and-profiler-integration). Preserve existing completed packages and checkpoint order.

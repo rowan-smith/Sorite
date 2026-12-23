@@ -118,3 +118,7 @@ Review P4-035 profiles: untrusted repository/imported/third-party metadata is bo
 ## Amendment 2026-12-23: verified hybrid intelligence
 
 Audit routing/comparison boundaries against ADR 0099 and /docs/docs/architecture/adaptive-hybrid-intelligence.md: confidence not raised by agreement, no mutations from approximate/stale/inadequate context, no cross-root/generation leakage, reviewed trusted fixtures only, no customer source/secrets exported, bounded input/results, no extra production provider or implicit execution. Add negative regressions for confirmed flaws.
+
+## Amendment 2026-12-23: launched application monitoring and profiler integration
+
+Review launch-plan redaction and environment provenance, no raw secrets through monitor/export/history/log/AI, typed ownership/PID-reuse checks, no arbitrary attachment/elevation, capture privacy/limits and collector cleanup. Audit managed-tool catalogue/consent/hashes/archives, durable storage migration and leases, no workspace-controlled URL/executable bypass or implicit network, fallback retains semantic authority. Record residual limitations and regression tests.
