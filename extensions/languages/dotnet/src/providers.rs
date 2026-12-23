@@ -611,6 +611,9 @@ impl LanguageProvider for DotnetProjects {
     ) -> Vec<std::sync::Arc<dyn ide_language_api::frameworks::FrameworkModule>> {
         crate::frameworks::modules()
     }
+    fn queries(&self) -> Option<&dyn ide_language_api::queries::QuerySupport> {
+        Some(&crate::queries::Linq)
+    }
     fn id(&self) -> &ProviderId {
         &self.id
     }

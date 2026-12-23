@@ -20,8 +20,9 @@ use std::ops::Range;
 use tree_sitter::Node;
 
 use ide_language_api::predict::{
-    Budget, BuildFacts, Halt, IntType, PredictEnd, PredictInput, PredictKind, PredictResult,
-    Recorder, Value, last_line_of, line_of, node_at_line, operator, parse, parse_decimal,
+    Budget, BuildFacts, Halt, HazardKind, IntType, PredictEnd, PredictInput, PredictKind,
+    PredictResult, PredictionHazard, Recorder, Value, last_line_of, line_of, node_at_line,
+    operator, parse, parse_decimal,
 };
 use ide_language_api::prelude::{
     CancelToken, LanguageProvider, ProviderError, ProviderId, ProviderRole,
@@ -83,7 +84,18 @@ fn source_int_type(name: &str) -> Option<IntType> {
     })
 }
 
+/// rustc's deny-by-default lints for operations that always panic.
+const HAZARDS: &[PredictionHazard] = &[PredictionHazard {
+    kind: HazardKind::Exception,
+    sources: &["rustc"],
+    codes: &["unconditional_panic", "arithmetic_overflow"],
+    code_prefixes: &[],
+}];
+
 impl LanguageProvider for RustPrediction {
+    fn prediction_hazards(&self) -> &'static [PredictionHazard] {
+        HAZARDS
+    }
     fn id(&self) -> &ProviderId {
         &self.id
     }
@@ -620,7 +632,11 @@ impl<'s> Interp<'s, '_> {
             Some(Binding::Known { value, origin }) => {
                 if let Some(origin) = origin {
                     self.rec
-                        .evidence(format!("{name} = {} (observed, {origin})", render(value)));
+                        .evidence(ide_language_api::predict::observed_evidence(
+                            name,
+                            &render(value),
+                            &origin,
+                        ));
                 }
                 Ok(value)
             }

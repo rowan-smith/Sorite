@@ -22,6 +22,14 @@ use crate::fsio::{ReadError, read_bounded};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DocumentId(pub(crate) u64);
 
+#[cfg(any(test, feature = "testing"))]
+impl DocumentId {
+    /// An id for a model test that opens no document.
+    pub fn for_tests(id: u64) -> Self {
+        Self(id)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiskState {
     InSync,

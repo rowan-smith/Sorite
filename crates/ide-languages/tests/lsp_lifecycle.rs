@@ -1504,6 +1504,7 @@ fn loading_server(delay_ms: u64, record: &Path) -> ServerConfig {
             serde_json::json!({ "solution": "file:///w/App.sln" }),
         )],
         ready: Some("workspace/projectInitializationComplete".into()),
+        extension: None,
     });
     config
 }

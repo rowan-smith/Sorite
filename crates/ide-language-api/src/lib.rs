@@ -27,6 +27,7 @@ pub mod profiling;
 pub mod project_model;
 pub mod project_templates;
 pub mod provider;
+pub mod queries;
 pub mod refactoring;
 pub mod relations;
 mod server;
@@ -38,7 +39,7 @@ pub mod uri;
 
 pub use capability::{Capability, CapabilitySet, DocumentCapabilities, ProviderKind};
 pub use language::{DefinitionSource, LanguageId, PLAIN_TEXT};
-pub use server::{ServerConfig, ServerStartup};
+pub use server::{ServerConfig, ServerExtension, ServerStartup};
 
 /// The contract types a provider implementation uses, in one import.
 pub mod prelude {
@@ -51,5 +52,7 @@ pub mod prelude {
     pub use crate::testing::{
         TestDebug, TestFile, TestItem, TestKind, TestRef, TestRequest, TestSelection, TestSource,
     };
-    pub use crate::{Capability, CapabilitySet, LanguageId, ServerConfig, ServerStartup};
+    pub use crate::{
+        Capability, CapabilitySet, LanguageId, ServerConfig, ServerExtension, ServerStartup,
+    };
 }

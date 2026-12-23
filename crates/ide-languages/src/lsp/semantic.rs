@@ -124,6 +124,9 @@ pub enum SemanticOp {
     /// `textDocument/selectionRange`: the ranges around positions, for
     /// structural selection (P4-023).
     SelectionRanges,
+    /// The query pipelines of a document, from Sorite's extension inside
+    /// the server (ADR 0108 stage 2; `lsp::extension`).
+    QueryFacts,
 }
 
 /// Marked under `experimental` for servers that answer
@@ -184,6 +187,7 @@ impl SemanticOp {
             SemanticOp::SwitchSourceHeader => "textDocument/switchSourceHeader",
             SemanticOp::DocumentLinks => "textDocument/documentLink",
             SemanticOp::SelectionRanges => "textDocument/selectionRange",
+            SemanticOp::QueryFacts => super::extension::DISPATCH_DOCUMENT,
         }
     }
 
@@ -222,6 +226,7 @@ impl SemanticOp {
             SemanticOp::SwitchSourceHeader => "header and source switching",
             SemanticOp::DocumentLinks => "includes",
             SemanticOp::SelectionRanges => "structural selection",
+            SemanticOp::QueryFacts => "query analysis",
         }
     }
 
@@ -310,6 +315,9 @@ impl SemanticOp {
                 .experimental
                 .as_ref()
                 .is_some_and(|e| e.get(SWITCH_SOURCE_HEADER_KEY) == Some(&Value::Bool(true))),
+            SemanticOp::QueryFacts => caps.experimental.as_ref().is_some_and(|e| {
+                e.get(super::extension::QUERY_FACTS_KEY) == Some(&Value::Bool(true))
+            }),
             SemanticOp::DocumentLinks => caps.document_link_provider.is_some(),
             SemanticOp::SelectionRanges => !matches!(
                 caps.selection_range_provider,
@@ -515,6 +523,11 @@ pub enum SemanticRequest {
     SelectionRanges {
         positions: Vec<Position>,
     },
+    /// Asked of the extension's `handler` with its own `message`.
+    QueryFacts {
+        handler: String,
+        message: Value,
+    },
 }
 
 impl SemanticRequest {
@@ -554,6 +567,7 @@ impl SemanticRequest {
             SemanticRequest::SwitchSourceHeader => SemanticOp::SwitchSourceHeader,
             SemanticRequest::DocumentLinks => SemanticOp::DocumentLinks,
             SemanticRequest::SelectionRanges { .. } => SemanticOp::SelectionRanges,
+            SemanticRequest::QueryFacts { .. } => SemanticOp::QueryFacts,
         }
     }
 
@@ -657,6 +671,11 @@ impl SemanticRequest {
             SemanticRequest::ExpandMacro { position } => serde_json::to_value(at(position)),
             SemanticRequest::SwitchSourceHeader => serde_json::to_value(document()),
             SemanticRequest::DocumentLinks => Ok(serde_json::json!({ "textDocument": document() })),
+            SemanticRequest::QueryFacts { handler, message } => Ok(serde_json::json!({
+                "textDocument": document(),
+                "messageName": handler,
+                "message": message.to_string(),
+            })),
             SemanticRequest::SelectionRanges { positions } => {
                 serde_json::to_value(lsp_types::SelectionRangeParams {
                     text_document: document(),
@@ -862,6 +881,9 @@ pub enum SemanticResponse {
     /// A macro's expansion: its name and the expanded text (clipped to
     /// [`MAX_EXPANSION`]); `None` when nothing expands at the position.
     Expansion(Option<(String, String)>),
+    /// The server extension's answer, still to be checked against its
+    /// contract.
+    ExtensionAnswer(String),
     /// The item(s) at a position, for a hierarchy's second request.
     CallItems(Vec<lsp_types::CallHierarchyItem>),
     /// Type hierarchy items: the item(s) at a position, or an item's
@@ -1164,6 +1186,9 @@ pub fn decode(op: SemanticOp, value: Value) -> Result<SemanticResponse, String> 
                 }
             };
             SemanticResponse::Expansion(expansion)
+        }
+        SemanticOp::QueryFacts => {
+            SemanticResponse::ExtensionAnswer(super::extension::answer(&value)?)
         }
         SemanticOp::SwitchSourceHeader => {
             let target: Option<Uri> = parse(op, value)?;

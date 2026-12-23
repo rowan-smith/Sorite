@@ -13,6 +13,7 @@ mod icon;
 mod id;
 mod invalidation;
 mod proposal;
+mod query_facts;
 mod resource;
 mod version;
 
@@ -50,6 +51,10 @@ pub use invalidation::{
 pub use proposal::{
     Change, Expect, FileVersion, MAX_CHANGES, MAX_EDITS, Position, Proposal, TextEdit, TextTarget,
     WorkspacePath,
+};
+pub use query_facts::{
+    QueryEvidence, QueryExecution, QueryFact, QueryFlow, QueryForm, QueryOutcome, QuerySource,
+    QueryStep,
 };
 pub use resource::{
     AppFileKind, DocumentId, ExecutionTarget, LooseFileId, Place, RelPath, ResourceId, RootId,

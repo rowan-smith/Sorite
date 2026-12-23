@@ -500,6 +500,9 @@ impl Ide {
             config.command = path.to_path_buf();
         }
         config.env = self.server_runtime_environment(&config.runtimes);
+        if let Some(extension) = config.startup.as_mut().and_then(|s| s.extension.as_mut()) {
+            extension.path = self.server_extension_file(&extension.file);
+        }
         if config.args.iter().any(|a| a.contains("{data}")) {
             let data = server_data_folder(&self.paths.server_data(), &config.id, root);
             let _ = std::fs::create_dir_all(&data);
@@ -537,6 +540,15 @@ impl Ide {
             provider.apply_selection(project, &selected, &mut config);
         }
         config
+    }
+
+    /// An installed server extension by file name, never one a workspace
+    /// could have put there.
+    fn server_extension_file(&self, file: &str) -> Option<PathBuf> {
+        self.server_extensions
+            .iter()
+            .filter_map(|folder| crate::workspace::canonicalize(&folder.join(file)).ok())
+            .find(|path| path.is_file() && !self.roots().iter().any(|r| path.starts_with(r.root())))
     }
 
     /// Which of `project`'s explicit selections its language server's

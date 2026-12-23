@@ -101,6 +101,9 @@ pub mod ids {
     pub const RELATED_SYMBOLS: &str = "language.showRelatedSymbols";
     pub const CROSS_LANGUAGE: &str = "language.showCrossLanguageRelations";
     pub const EXPAND_MACRO: &str = "language.expandMacro";
+    /// List the query pipelines of the document (LINQ) with their types
+    /// and when they run (ADR 0108 stage 2; runs nothing).
+    pub const INSPECT_QUERIES: &str = "language.inspectQueries";
     pub const SWITCH_SOURCE_HEADER: &str = "language.switchSourceHeader";
     pub const SHOW_INCLUDES: &str = "language.showIncludes";
     pub const SELECT_BUILD_CONTEXT: &str = "project.selectBuildConfiguration";
@@ -743,6 +746,7 @@ fn builtin_group(id: &str) -> &'static str {
         | RELATED_SYMBOLS
         | CROSS_LANGUAGE
         | EXPAND_MACRO
+        | INSPECT_QUERIES
         | SWITCH_SOURCE_HEADER
         | SHOW_INCLUDES
         | GO_TO_LINE
@@ -881,6 +885,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::RELATED_SYMBOLS,
         ids::CROSS_LANGUAGE,
         ids::EXPAND_MACRO,
+        ids::INSPECT_QUERIES,
         ids::SWITCH_SOURCE_HEADER,
         ids::SHOW_INCLUDES,
         ids::RENAME_SYMBOL,
@@ -1046,6 +1051,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::RELATED_SYMBOLS,
         ids::CROSS_LANGUAGE,
         ids::EXPAND_MACRO,
+        ids::INSPECT_QUERIES,
         ids::SWITCH_SOURCE_HEADER,
         ids::SHOW_INCLUDES,
         ids::REFACTOR,
@@ -1235,6 +1241,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         | ids::FIND_REFERENCES
         | ids::GOTO_IMPLEMENTATIONS
         | ids::EXPAND_MACRO
+        | ids::INSPECT_QUERIES
         | ids::SWITCH_SOURCE_HEADER
         | ids::SHOW_INCLUDES
         | ids::INCOMING_CALLS
@@ -1363,6 +1370,7 @@ impl CommandRegistry {
             (ids::GO_TO_TEST, "Go to Test or Source"),
             (ids::RELATED_SYMBOLS, "Show Related Symbols"),
             (ids::EXPAND_MACRO, "Expand Macro"),
+            (ids::INSPECT_QUERIES, "Inspect LINQ Queries"),
             (ids::SWITCH_SOURCE_HEADER, "Switch Header/Source"),
             (ids::SHOW_INCLUDES, "Show Includes"),
             (ids::SELECT_BUILD_CONTEXT, "Select Build Configuration…"),

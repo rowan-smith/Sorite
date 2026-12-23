@@ -25,8 +25,9 @@ use std::ops::Range;
 use tree_sitter::Node;
 
 use ide_language_api::predict::{
-    Budget, BuildFacts, Halt, IntType, PredictEnd, PredictInput, PredictKind, PredictResult,
-    Recorder, Value, last_line_of, line_of, node_at_line, operator, parse, parse_decimal,
+    Budget, BuildFacts, Halt, HazardKind, IntType, PredictEnd, PredictInput, PredictKind,
+    PredictResult, PredictionHazard, Recorder, Value, last_line_of, line_of, node_at_line,
+    operator, parse, parse_decimal,
 };
 use ide_language_api::prelude::{
     CancelToken, LanguageProvider, ProviderError, ProviderId, ProviderRole,
@@ -92,7 +93,29 @@ const NULL_REFERENCE: &str =
 const DIVIDE_BY_ZERO: &str = "System.DivideByZeroException: Attempted to divide by zero.";
 const OVERFLOW: &str = "System.OverflowException: Arithmetic operation resulted in an overflow.";
 
+/// The C# compiler's nullable warnings and the analysers' disposal rules.
+const HAZARDS: &[PredictionHazard] = &[
+    PredictionHazard {
+        kind: HazardKind::Null,
+        sources: &[],
+        // Dereference, conversion, return and argument of a possibly
+        // null value.
+        codes: &["CS8600", "CS8602", "CS8603", "CS8604"],
+        code_prefixes: &[],
+    },
+    PredictionHazard {
+        kind: HazardKind::Lifecycle,
+        sources: &[],
+        // Dispose objects before losing scope; disposable fields.
+        codes: &["CA2000", "CA1001", "CA2213"],
+        code_prefixes: &[],
+    },
+];
+
 impl LanguageProvider for CSharpPrediction {
+    fn prediction_hazards(&self) -> &'static [PredictionHazard] {
+        HAZARDS
+    }
     fn id(&self) -> &ProviderId {
         &self.id
     }
@@ -787,7 +810,11 @@ impl<'s> Interp<'s, '_> {
             Some(Binding::Known { value, origin }) => {
                 if let Some(origin) = origin {
                     self.rec
-                        .evidence(format!("{name} = {} (observed, {origin})", render(value)));
+                        .evidence(ide_language_api::predict::observed_evidence(
+                            name,
+                            &render(value),
+                            &origin,
+                        ));
                 }
                 Ok(value)
             }

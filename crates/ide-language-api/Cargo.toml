@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 ide-contracts.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tree-sitter = { workspace = true, optional = true }

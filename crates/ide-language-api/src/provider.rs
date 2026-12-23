@@ -76,7 +76,11 @@ use crate::task::{TaskAction, TaskPlan};
 /// that are told which project to open ([`LanguageProvider::open_project`],
 /// [`crate::ServerStartup`]), ADR 0108 stage 1. 3.26 added endpoint attach
 /// ([`DebugRequest::Connect`], [`AdapterTransport::Endpoint`], loopback
-/// only), P4-026.
+/// only), P4-026. 3.27 added query facts ([`LanguageProvider::queries`])
+/// and Sorite's own extensions of a server ([`crate::ServerExtension`]),
+/// ADR 0108 stage 2. 3.28 added the diagnostics prediction reads as
+/// hazards ([`LanguageProvider::prediction_hazards`],
+/// [`crate::predict::PredictionHazard`]), P4-027.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -85,7 +89,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 26);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 28);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
@@ -881,6 +885,12 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
         None
     }
 
+    /// How this language's query pipelines are read (LINQ), if it has
+    /// any. Contract 3.27.
+    fn queries(&self) -> Option<&dyn crate::queries::QuerySupport> {
+        None
+    }
+
     /// Answers to the language server's `workspace/configuration`
     /// requests for `project` (for example its selected interpreter).
     fn server_settings(&self, _project: &ProjectDescriptor) -> Option<serde_json::Value> {
@@ -1180,6 +1190,12 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
             self.id(),
             ProviderRole::Prediction,
         ))
+    }
+
+    /// The compiler and analyser diagnostics that prediction shows as
+    /// hazards on the predicted path (P4-027). Contract 3.28.
+    fn prediction_hazards(&self) -> &'static [crate::predict::PredictionHazard] {
+        &[]
     }
 }
 

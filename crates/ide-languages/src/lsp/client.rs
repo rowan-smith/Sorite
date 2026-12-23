@@ -89,6 +89,9 @@ pub enum PendingKind {
     PullDiagnostics {
         tag: u64,
     },
+    /// Loading Sorite's extension into the server, or asking its versions
+    /// (sent by the manager itself).
+    Extension(super::extension::Step),
 }
 
 /// A message from the server. Payloads the UI applies are decoded into

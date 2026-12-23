@@ -155,3 +155,6 @@ analysis
 # settings (P4-007, ADR 0103).
 project_model
 workspace_session
+# Launch configuration, not feature state: the folders language-server
+# extensions are installed in, as given in `IdeOptions` (ADR 0108 stage 2).
+server_extensions

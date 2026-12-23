@@ -183,7 +183,7 @@ pub fn show(
     for warning in view.exception.iter().chain(&view.source_warning) {
         ui.colored_label(c.warning, warning);
     }
-    prediction(ui, &view);
+    prediction(ui, &view, &mut intents);
 
     // Tabs.
     ui.horizontal(|ui| {
@@ -253,7 +253,7 @@ fn prediction_switches(ui: &mut egui::Ui, view: &DebugView, intents: &mut Vec<In
     });
 }
 
-fn prediction(ui: &mut egui::Ui, view: &DebugView) {
+fn prediction(ui: &mut egui::Ui, view: &DebugView, intents: &mut Vec<Intent>) {
     let p = &view.prediction;
     if let Some(status) = &p.status {
         let r = ui.label(status);
@@ -284,6 +284,40 @@ fn prediction(ui: &mut egui::Ui, view: &DebugView) {
             }
             if parts.truncated {
                 ui.weak("Some annotations were left out (limit reached).");
+            }
+            let Some(insight) = &p.insight else {
+                return;
+            };
+            let groups = [
+                ("Reported by the language's analysers", &insight.hazards),
+                ("Inputs of each prediction", &insight.inputs),
+                ("Predicted state", &insight.state),
+            ];
+            for (title, lines) in groups {
+                if lines.is_empty() {
+                    continue;
+                }
+                ui.strong(title);
+                for line in lines {
+                    ui.label(format!("• {line}"));
+                }
+            }
+            if let Some(suggestion) = &insight.suggestion {
+                ui.strong("Suggested breakpoint");
+                ui.horizontal(|ui| {
+                    ui.label(suggestion);
+                    if insight.suggestion_set {
+                        ui.weak("(set)");
+                    } else if ui
+                        .button("Set Suggested Breakpoint")
+                        .on_hover_text(
+                            "Prediction cannot tell what happens here. Stop here to see it.",
+                        )
+                        .clicked()
+                    {
+                        intents.push(Intent::SetSuggestedBreakpoint);
+                    }
+                });
             }
         });
 }

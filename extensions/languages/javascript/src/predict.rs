@@ -26,8 +26,9 @@ use std::ops::Range;
 use tree_sitter::Node;
 
 use ide_language_api::predict::{
-    Budget, Halt, IntType, PredictEnd, PredictInput, PredictKind, PredictResult, Recorder, Value,
-    last_line_of, line_of, node_at_line, operator, parse, parse_decimal,
+    Budget, Halt, HazardKind, IntType, PredictEnd, PredictInput, PredictKind, PredictResult,
+    PredictionHazard, Recorder, Value, last_line_of, line_of, node_at_line, operator, parse,
+    parse_decimal,
 };
 use ide_language_api::prelude::{
     CancelToken, LanguageProvider, ProviderError, ProviderId, ProviderRole,
@@ -55,7 +56,18 @@ fn type_error_reading(name: &str) -> String {
     format!("TypeError: Cannot read properties of null (reading '{name}')")
 }
 
+/// TypeScript's possibly-null and possibly-undefined errors.
+const HAZARDS: &[PredictionHazard] = &[PredictionHazard {
+    kind: HazardKind::Null,
+    sources: &["typescript", "ts", "tsc"],
+    codes: &["2531", "2532", "2533", "18047", "18048", "18049"],
+    code_prefixes: &[],
+}];
+
 impl LanguageProvider for JsPrediction {
+    fn prediction_hazards(&self) -> &'static [PredictionHazard] {
+        HAZARDS
+    }
     fn id(&self) -> &ProviderId {
         &self.id
     }
@@ -671,7 +683,11 @@ impl<'s> Interp<'s, '_> {
             Some(Binding::Known { value, origin }) => {
                 if let Some(origin) = origin {
                     self.rec
-                        .evidence(format!("{name} = {} (observed, {origin})", render(value)));
+                        .evidence(ide_language_api::predict::observed_evidence(
+                            name,
+                            &render(value),
+                            &origin,
+                        ));
                 }
                 Ok(value)
             }

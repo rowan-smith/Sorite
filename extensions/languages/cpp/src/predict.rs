@@ -29,8 +29,9 @@ use std::ops::Range;
 use tree_sitter::Node;
 
 use ide_language_api::predict::{
-    Budget, Halt, IntType, PredictEnd, PredictInput, PredictKind, PredictResult, Recorder, Value,
-    last_line_of, line_of, node_at_line, operator, parse, parse_decimal,
+    Budget, Halt, HazardKind, IntType, PredictEnd, PredictInput, PredictKind, PredictResult,
+    PredictionHazard, Recorder, Value, last_line_of, line_of, node_at_line, operator, parse,
+    parse_decimal,
 };
 use ide_language_api::prelude::{
     CancelToken, LanguageProvider, ProviderError, ProviderId, ProviderRole,
@@ -135,7 +136,34 @@ fn type_text(text: &str) -> String {
         .join(" ")
 }
 
+/// clang's warnings for a null dereference or a division by zero, and
+/// clang-tidy's use-after-move check. clangd turns the static analyser's
+/// checks off, so leaks and most null paths are not reported.
+const HAZARDS: &[PredictionHazard] = &[
+    PredictionHazard {
+        kind: HazardKind::Null,
+        sources: &["clang", "clangd"],
+        codes: &["-Wnull-dereference"],
+        code_prefixes: &[],
+    },
+    PredictionHazard {
+        kind: HazardKind::Exception,
+        sources: &["clang", "clangd"],
+        codes: &["-Wdivision-by-zero"],
+        code_prefixes: &[],
+    },
+    PredictionHazard {
+        kind: HazardKind::Lifecycle,
+        sources: &["clang-tidy"],
+        codes: &["bugprone-use-after-move"],
+        code_prefixes: &[],
+    },
+];
+
 impl LanguageProvider for CppPrediction {
+    fn prediction_hazards(&self) -> &'static [PredictionHazard] {
+        HAZARDS
+    }
     fn id(&self) -> &ProviderId {
         &self.id
     }
@@ -866,7 +894,11 @@ impl<'s> Interp<'s, '_> {
             Some(Binding::Known { value, origin }) => {
                 if let Some(origin) = origin {
                     self.rec
-                        .evidence(format!("{name} = {} (observed, {origin})", render(value)));
+                        .evidence(ide_language_api::predict::observed_evidence(
+                            name,
+                            &render(value),
+                            &origin,
+                        ));
                 }
                 Ok(value)
             }

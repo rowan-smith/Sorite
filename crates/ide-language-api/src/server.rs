@@ -53,6 +53,31 @@ pub struct ServerConfig {
     pub startup: Option<ServerStartup>,
 }
 
+/// Code of Sorite's that runs inside a language server and answers what
+/// the protocol has no request for (ADR 0108 stage 2). It is loaded on
+/// first use, asked for its versions before anything else, and not used
+/// when one of them is not exactly what is named here.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServerExtension {
+    /// Shown to a person and named as the source of its facts.
+    pub id: String,
+    /// The file's name in the host's folder of server extensions.
+    pub file: String,
+    /// Where it is, filled by the host; `None` when it is not installed.
+    /// Never a path from the workspace.
+    pub path: Option<PathBuf>,
+    /// The one version of the extension this provider works with.
+    pub version: String,
+    /// The versions of the server it was tested with.
+    pub servers: Vec<String>,
+    /// The message contract both sides speak.
+    pub contract: u32,
+    /// The handler that says the versions, and the one that reads the
+    /// queries of a document ([`crate::queries`]).
+    pub hello: String,
+    pub queries: String,
+}
+
 /// Opening a project on a server that does not find one itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ServerStartup {
@@ -64,6 +89,10 @@ pub struct ServerStartup {
     /// it, requests a person made wait, and nothing is answered from a
     /// partly loaded project. `None`: ready once initialised.
     pub ready: Option<String>,
+    /// Sorite's own extension for this server (contract 3.27), loaded into
+    /// its process the first time something needs it. `None` for servers
+    /// without one.
+    pub extension: Option<ServerExtension>,
 }
 
 impl ServerConfig {

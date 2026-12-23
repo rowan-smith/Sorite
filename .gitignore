@@ -14,3 +14,9 @@ __pycache__/
 # .NET build output in fixtures
 fixtures/**/bin/
 fixtures/**/obj/
+
+# .NET build output of the Roslyn server extension
+extensions/languages/dotnet/roslyn/**/bin/
+extensions/languages/dotnet/roslyn/**/obj/
+extensions/languages/dotnet/tests/fixtures/**/bin/
+extensions/languages/dotnet/tests/fixtures/**/obj/

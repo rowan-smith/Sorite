@@ -54,6 +54,7 @@ pub mod output;
 pub mod palette;
 pub mod problems;
 pub mod profiler;
+pub mod queries;
 pub mod references;
 pub mod resource_monitor;
 pub mod resources;

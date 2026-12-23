@@ -1,7 +1,9 @@
 //! Microsoft's Roslyn language server (`roslyn-language-server`, MIT), the
 //! server behind the C# extension for VS Code, as an experimental
-//! alternative to csharp-ls (ADR 0108, stage 1). It runs unmodified: no
-//! Sorite code is loaded into it (`--extension` is never passed).
+//! alternative to csharp-ls (ADR 0108, stage 1). It starts unmodified
+//! (`--extension` is never passed). Sorite's read-only extension
+//! (`roslyn/`, stage 2) is loaded into it only when the LINQ Inspector
+//! first asks, and only in the exact versions named here.
 //!
 //! How it differs from csharp-ls, and what that means here:
 //!
@@ -15,7 +17,7 @@
 use std::path::Path;
 
 use ide_language_api::prelude::{
-    ExperimentalServer, ProjectDescriptor, ServerConfig, ServerStartup, TargetKind,
+    ExperimentalServer, ProjectDescriptor, ServerConfig, ServerExtension, ServerStartup, TargetKind,
 };
 use ide_language_api::refactoring::{
     Mechanism, NO_SAFE_DELETE, RefactorEntry as E, RefactorOp as O, Support as S,
@@ -32,6 +34,27 @@ pub const EXPERIMENT: ExperimentalServer = ExperimentalServer {
     title: "Roslyn language server for C#",
     description: "Experimental. Uses Microsoft's Roslyn language server instead of csharp-ls for C# files. Install it with `dotnet tool install --global roslyn-language-server --prerelease`; Sorite never downloads it.",
 };
+
+/// The version of `roslyn/src/Sorite.Roslyn.csproj`.
+pub const EXTENSION_VERSION: &str = "1.0.0";
+/// `Contract.Version` in `roslyn/src/Contract.cs`.
+pub const EXTENSION_CONTRACT: u32 = 1;
+/// The server versions the extension was tested with. Its interfaces are
+/// marked experimental by Roslyn, so no other version is assumed to work.
+pub const EXTENSION_SERVERS: &[&str] = &["5.13.0-1.26514.10"];
+
+fn extension() -> ServerExtension {
+    ServerExtension {
+        id: "sorite.roslyn".into(),
+        file: "Sorite.Roslyn.dll".into(),
+        path: None,
+        version: EXTENSION_VERSION.into(),
+        servers: EXTENSION_SERVERS.iter().map(|v| (*v).into()).collect(),
+        contract: EXTENSION_CONTRACT,
+        hello: "Sorite.Roslyn.SoriteHelloHandler".into(),
+        queries: "Sorite.Roslyn.SoriteQueryHandler".into(),
+    }
+}
 
 /// The most projects named one by one, for a folder without exactly one
 /// solution.
@@ -63,6 +86,10 @@ pub fn server() -> ServerConfig {
             "dotnet_navigate_to_source_link_and_embedded_sources": false,
         },
     }));
+    config.startup = Some(ServerStartup {
+        extension: Some(extension()),
+        ..Default::default()
+    });
     config
 }
 
@@ -97,10 +124,9 @@ pub fn open_project(project: &ProjectDescriptor, server: &mut ServerConfig) {
         }
         ("project/open".to_owned(), json!({ "projects": projects }))
     };
-    server.startup = Some(ServerStartup {
-        notify: vec![open],
-        ready: Some("workspace/projectInitializationComplete".into()),
-    });
+    let startup = server.startup.get_or_insert_default();
+    startup.notify = vec![open];
+    startup.ready = Some("workspace/projectInitializationComplete".into());
 }
 
 const NESTED: &str = "The Roslyn language server groups this behind a client-side menu command that Sorite does not run (experimental server)";
@@ -193,7 +219,10 @@ mod tests {
         };
         let mut config = server();
         open_project(&project, &mut config);
-        config.startup.map(|mut s| {
+        let startup = config.startup.unwrap();
+        assert_eq!(startup.extension, Some(extension()), "kept");
+        (!startup.notify.is_empty()).then(|| {
+            let mut s = startup;
             assert_eq!(
                 s.ready.as_deref(),
                 Some("workspace/projectInitializationComplete")
@@ -223,6 +252,21 @@ mod tests {
             settings["projects"]["dotnet_enable_file_based_programs"],
             false
         );
+    }
+
+    #[test]
+    fn the_extension_names_the_versions_its_sources_have() {
+        let project = include_str!("../roslyn/src/Sorite.Roslyn.csproj");
+        assert!(project.contains(&format!("<Version>{EXTENSION_VERSION}</Version>")));
+        let contract = include_str!("../roslyn/src/Contract.cs");
+        assert!(contract.contains(&format!("const int Version = {EXTENSION_CONTRACT};")));
+        // Compiled against the release the tested servers are built from.
+        let compiled = project
+            .split("Workspaces\" Version=\"")
+            .nth(1)
+            .and_then(|r| r.split('"').next())
+            .unwrap();
+        assert!(EXTENSION_SERVERS.iter().all(|s| s.starts_with(compiled)));
     }
 
     #[test]

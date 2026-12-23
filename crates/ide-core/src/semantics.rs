@@ -644,6 +644,8 @@ pub(crate) struct SemanticState {
     pub(crate) selection_steps: crate::session::structural_selection::SelectionSteps,
     /// Framework facts of one project (P4-020).
     pub(crate) frameworks: crate::session::frameworks::FrameworkState,
+    /// Query facts of one document (ADR 0108 stage 2).
+    pub(crate) queries: crate::session::queries::QueryState,
 }
 
 /// Results that depend on where the caret is.
@@ -869,6 +871,14 @@ impl Ide {
             },
         );
         Ok(())
+    }
+
+    pub(crate) fn semantic_pending(&self, op: SemanticOp) -> bool {
+        self.semantic.pending.contains_key(&op)
+    }
+
+    pub(crate) fn cancel_queries(&mut self) {
+        self.cancel_semantic(SemanticOp::QueryFacts);
     }
 
     fn cancel_semantic(&mut self, op: SemanticOp) {
@@ -2439,6 +2449,7 @@ impl Ide {
             crate::commands::ids::EXPAND_MACRO => SemanticOp::ExpandMacro,
             crate::commands::ids::SWITCH_SOURCE_HEADER => SemanticOp::SwitchSourceHeader,
             crate::commands::ids::SHOW_INCLUDES => SemanticOp::DocumentLinks,
+            crate::commands::ids::INSPECT_QUERIES => return self.reads_queries(id),
             _ => return true,
         };
         self.documents
@@ -3371,6 +3382,67 @@ impl Ide {
         }
     }
 
+    /// The diagnostics of `path` that `hazards` name (P4-027): an open
+    /// document's live ones (which follow edits), otherwise what the
+    /// server last published. Bounded; read only, nothing is asked for.
+    pub(crate) fn hazard_candidates(
+        &self,
+        path: &Path,
+        hazards: &[ide_languages::predict::PredictionHazard],
+    ) -> Vec<crate::session::prediction_insight::HazardCandidate> {
+        use crate::session::prediction_insight::{HazardCandidate, MAX_CANDIDATES};
+        use ide_languages::predict::hazard_of;
+        let mut out = Vec::new();
+        if hazards.is_empty() {
+            return out;
+        }
+        let rule = |source: Option<&str>, code: &str| match source {
+            Some(s) => format!("{s}/{code}"),
+            None => code.to_owned(),
+        };
+        if let Some(doc) = self.documents.values().find(|d| d.path == path) {
+            for d in &doc.diagnostics {
+                if out.len() == MAX_CANDIDATES {
+                    break;
+                }
+                let Some(kind) = hazard_of(hazards, d.source.as_deref(), d.code.as_deref()) else {
+                    continue;
+                };
+                let start = doc.text.char_to_utf16(d.range.start);
+                let end = doc.text.char_to_utf16(d.range.end);
+                out.push(HazardCandidate {
+                    line: start.line + 1,
+                    start: (start.line, start.character),
+                    end: (end.line, end.character),
+                    kind,
+                    rule: rule(d.source.as_deref(), d.code.as_deref().unwrap_or_default()),
+                    message: d.message.clone(),
+                });
+            }
+            return out;
+        }
+        if let Some(stored) = self.semantic.diagnostics.files.get(path) {
+            for d in &stored.diagnostics {
+                if out.len() == MAX_CANDIDATES {
+                    break;
+                }
+                let code = d.code.as_ref().map(super::code_text);
+                let Some(kind) = hazard_of(hazards, d.source.as_deref(), code.as_deref()) else {
+                    continue;
+                };
+                out.push(HazardCandidate {
+                    line: d.range.start.line + 1,
+                    start: (d.range.start.line, d.range.start.character),
+                    end: (d.range.end.line, d.range.end.character),
+                    kind,
+                    rule: rule(d.source.as_deref(), code.as_deref().unwrap_or_default()),
+                    message: d.message.clone(),
+                });
+            }
+        }
+        out
+    }
+
     // ---- problems ---------------------------------------------------------------
 
     /// Problems in the folder, grouped by file: most severe files first.
@@ -3552,6 +3624,18 @@ impl Ide {
             }
             _ => pending.ticket.stale_reason(&current),
         };
+        if op == SemanticOp::QueryFacts {
+            let ticket = pending.ticket;
+            self.finish_queries(
+                ticket.document,
+                ticket.revision.0,
+                generation,
+                stale,
+                result,
+            );
+            events.push(IdeEvent::Changed);
+            return;
+        }
         if let Purpose::Tool(call) = pending.purpose {
             let outcome = match (stale, result) {
                 (Some(reason), _) => Err(format!("stale: {reason}")),
@@ -3706,6 +3790,8 @@ impl Ide {
                     });
                 }
             }
+            // Handled above, before the document's own results.
+            SemanticResponse::ExtensionAnswer(_) => {}
             // A macro's expansion, shown like hover at the caret (read
             // only; nothing is written to the file).
             SemanticResponse::Expansion(expansion) => match expansion {

@@ -136,6 +136,12 @@ impl ConfigPaths {
         self.dir.join("schemas")
     }
 
+    /// Sorite's own extensions for language servers, for a person who
+    /// builds one ([`ide_languages::lsp::ServerExtension`]).
+    pub fn server_extensions(&self) -> PathBuf {
+        self.dir.join("server-extensions")
+    }
+
     /// Language servers' private state (JDT LS's workspace index), one
     /// folder per server and workspace folder.
     pub fn server_data(&self) -> PathBuf {

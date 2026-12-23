@@ -438,6 +438,84 @@ pub fn parse_decimal(text: &str) -> Option<i128> {
     text.parse().ok()
 }
 
+/// What a statically reported hazard would do if the code ran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HazardKind {
+    /// A value that may be null or `None` is dereferenced, called or
+    /// indexed.
+    Null,
+    /// The analyser reports that the code can throw or fail.
+    Exception,
+    /// A resource is not released, or is used in an invalid state.
+    Lifecycle,
+}
+
+impl HazardKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Null => "possible null dereference",
+            Self::Exception => "possible exception",
+            Self::Lifecycle => "resource lifecycle",
+        }
+    }
+}
+
+/// Diagnostics from this language's compilers and analysers that
+/// prediction reads as hazards (contract 3.28, P4-027). A diagnostic
+/// matches when its source is one of `sources` (compared without case;
+/// empty: any source) and its code is one of `codes` (exact) or starts
+/// with one of `code_prefixes`. Prediction only reads diagnostics the
+/// language's tools already published: nothing is run for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PredictionHazard {
+    pub kind: HazardKind,
+    pub sources: &'static [&'static str],
+    pub codes: &'static [&'static str],
+    pub code_prefixes: &'static [&'static str],
+}
+
+impl PredictionHazard {
+    /// Whether a diagnostic with this source and code is this hazard.
+    pub fn matches(&self, source: Option<&str>, code: Option<&str>) -> bool {
+        let source_ok = self.sources.is_empty()
+            || source.is_some_and(|s| self.sources.iter().any(|x| x.eq_ignore_ascii_case(s)));
+        let Some(code) = code else {
+            return false;
+        };
+        source_ok
+            && (self.codes.contains(&code)
+                || self.code_prefixes.iter().any(|p| code.starts_with(p)))
+    }
+}
+
+/// The hazard kind of a diagnostic, from the first matching entry.
+pub fn hazard_of(
+    hazards: &[PredictionHazard],
+    source: Option<&str>,
+    code: Option<&str>,
+) -> Option<HazardKind> {
+    hazards
+        .iter()
+        .find(|h| h.matches(source, code))
+        .map(|h| h.kind)
+}
+
+/// The evidence line for an observed local the prediction used:
+/// `name = value (observed, origin)`. Hosts read it back with
+/// [`parse_observed`] to explain which inputs were observed.
+pub fn observed_evidence(name: &str, value: &str, origin: &str) -> String {
+    format!("{name} = {value} (observed, {origin})")
+}
+
+/// Name, value and origin of an evidence line made by
+/// [`observed_evidence`].
+pub fn parse_observed(text: &str) -> Option<(&str, &str, &str)> {
+    let body = text.strip_suffix(')')?;
+    let (head, origin) = body.rsplit_once(" (observed, ")?;
+    let (name, value) = head.split_once(" = ")?;
+    Some((name, value, origin))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -560,6 +638,37 @@ pub mod testing {
 
     pub fn int(value: i128, ty: IntType) -> Value {
         Value::Int { value, ty }
+    }
+
+    #[test]
+    fn hazards_match_source_and_code_and_observed_evidence_round_trips() {
+        const H: &[PredictionHazard] = &[PredictionHazard {
+            kind: HazardKind::Null,
+            sources: &["Pyright"],
+            codes: &["reportOptionalMemberAccess"],
+            code_prefixes: &["CS86"],
+        }];
+        assert_eq!(
+            hazard_of(H, Some("pyright"), Some("reportOptionalMemberAccess")),
+            Some(HazardKind::Null)
+        );
+        assert_eq!(
+            hazard_of(H, Some("Ruff"), Some("reportOptionalMemberAccess")),
+            None
+        );
+        assert_eq!(hazard_of(H, Some("Pyright"), None), None);
+        assert_eq!(
+            hazard_of(H, Some("Pyright"), Some("CS8602")),
+            Some(HazardKind::Null)
+        );
+        assert_eq!(
+            hazard_of(H, None, Some("CS8602")),
+            None,
+            "a source is required"
+        );
+        let line = observed_evidence("user", "None", "Locals.user");
+        assert_eq!(parse_observed(&line), Some(("user", "None", "Locals.user")));
+        assert_eq!(parse_observed("the source matches what was running"), None);
     }
 }
 
