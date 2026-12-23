@@ -10,16 +10,27 @@
 //! setting; Sorite never asks for more (no `sudo`, no attaching to other
 //! processes). On macOS py-spy needs root, so a profile there fails with
 //! py-spy's own message.
-
-use std::path::PathBuf;
+//!
+//! Allocation profiles (P4-025) use memray (Apache-2.0), installed in the
+//! project's interpreter (`pip install memray`): the script runs under
+//! `python -m memray run`, and `memray transform speedscope` turns the
+//! capture into speedscope with byte weights, at the moment of peak heap
+//! use. memray runs on Linux and macOS only.
 
 use ide_language_api::prelude::*;
-use ide_language_api::profiling::{CaptureFormat, ProfilePlan, ProfileRequest};
+use ide_language_api::profiling::{
+    CAPTURE_PLACEHOLDER, CaptureFormat, ProfileConversion, ProfileKind, ProfilePlan, ProfileRequest,
+};
 
 /// The capture's file name inside the host's folder.
 const CAPTURE: &str = "profile.speedscope.json";
 /// Samples per second (py-spy's default is 100).
 const RATE: &str = "250";
+/// memray's capture, and its speedscope conversion.
+const MEMRAY_CAPTURE: &str = "memray.bin";
+const MEMRAY_SPEEDSCOPE: &str = "memray.speedscope.json";
+const MEMRAY_INSTALL: &str =
+    "memray in the project's interpreter (`pip install memray`, Linux or macOS)";
 
 pub(crate) fn plan(
     project: &ProjectDescriptor,
@@ -38,10 +49,12 @@ pub(crate) fn plan(
         .into_iter()
         .find(|p| p.is_file())
         .ok_or_else(|| ProviderError::Invalid(format!("`{target}` does not exist")))?;
-    let interpreter = project
-        .toolchain
-        .clone()
-        .unwrap_or_else(|| PathBuf::from(crate::providers::default_python()));
+    // The selected interpreter, else the project's `.venv`, as for its
+    // dependencies.
+    let interpreter = crate::dependencies::interpreter(project);
+    if request.kind == ProfileKind::Allocations {
+        return memray(project, request, &interpreter, &script);
+    }
     let capture = request.folder.join(CAPTURE);
     let mut args = vec![
         "record".to_owned(),
@@ -69,10 +82,62 @@ pub(crate) fn plan(
     })
 }
 
+fn memray(
+    project: &ProjectDescriptor,
+    request: &ProfileRequest,
+    interpreter: &std::path::Path,
+    script: &std::path::Path,
+) -> Result<ProfilePlan, ProviderError> {
+    if cfg!(windows) {
+        return Err(ProviderError::Invalid(
+            "allocation profiles of Python use memray, which does not run on Windows".into(),
+        ));
+    }
+    let capture = request.folder.join(MEMRAY_CAPTURE);
+    let output = request.folder.join(MEMRAY_SPEEDSCOPE);
+    let mut args = vec![
+        "-m".to_owned(),
+        "memray".into(),
+        "run".into(),
+        "--quiet".into(),
+        "--force".into(),
+        "--output".into(),
+        capture.display().to_string(),
+        script.display().to_string(),
+    ];
+    args.extend(request.args.iter().cloned());
+    let interpreter = interpreter.display().to_string();
+    Ok(ProfilePlan {
+        profiler: "memray".into(),
+        program: interpreter.clone(),
+        args,
+        env: crate::providers::python_env(project).into_iter().collect(),
+        capture,
+        format: CaptureFormat::Speedscope,
+        capture_on_stop: false,
+        requires: MEMRAY_INSTALL.into(),
+        convert: Some(ProfileConversion {
+            program: interpreter,
+            args: vec![
+                "-m".into(),
+                "memray".into(),
+                "transform".into(),
+                "speedscope".into(),
+                "--force".into(),
+                "--output".into(),
+                output.display().to_string(),
+                CAPTURE_PLACEHOLDER.into(),
+            ],
+            requires: MEMRAY_INSTALL.into(),
+            output: Some(output),
+        }),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     fn project(root: &Path) -> ProjectDescriptor {
         ProjectDescriptor {
@@ -95,6 +160,7 @@ mod tests {
             args: vec!["--fast".into()],
             cwd: dir.path().to_path_buf(),
             folder: dir.path().join("capture"),
+            kind: Default::default(),
         };
         let p = plan(&project(dir.path()), &request).unwrap();
         assert_eq!(p.program, "py-spy");
@@ -105,6 +171,23 @@ mod tests {
         assert!(p.args[dash + 2].ends_with("hot.py"));
         assert_eq!(p.args.last().unwrap(), "--fast");
         assert!(p.env.iter().any(|(k, _)| k == "PYTHONUNBUFFERED"));
+        let alloc = ProfileRequest {
+            kind: ProfileKind::Allocations,
+            ..request.clone()
+        };
+        match plan(&project(dir.path()), &alloc) {
+            Ok(p) => {
+                assert_eq!(p.program, "/venv/bin/python");
+                assert_eq!(&p.args[..3], ["-m", "memray", "run"]);
+                let c = p.convert.unwrap();
+                assert_eq!(
+                    c.output,
+                    Some(dir.path().join("capture").join(MEMRAY_SPEEDSCOPE))
+                );
+                assert_eq!(c.args.last().unwrap(), CAPTURE_PLACEHOLDER);
+            }
+            Err(e) => assert!(cfg!(windows) && e.to_string().contains("Windows")),
+        }
         for (bad, why) in [
             (None, "name the script"),
             (Some("hot.rb"), "not a Python script"),

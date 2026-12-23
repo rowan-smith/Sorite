@@ -10,13 +10,19 @@
 //! project (`shop.App`, from `target/classes` or
 //! `build/classes/java/main`). Nothing is built here: a class that has
 //! not been built is refused with the reason.
+//!
+//! The same recording gives allocation profiles (P4-025): its
+//! `jdk.ObjectAllocationSample` events, each weighted with the bytes it
+//! stands for. GC pauses and lock waits (`jdk.GarbageCollection`,
+//! `jdk.JavaMonitorEnter`) are printed with either kind as the profile's
+//! timeline.
 
 use std::path::{Path, PathBuf};
 
 use ide_language_api::prelude::*;
 use ide_language_api::profiling::{
-    CAPTURE_PLACEHOLDER, CaptureFormat, FrameQuery, FrameSource, ProfileConversion, ProfilePlan,
-    ProfileRequest,
+    CAPTURE_PLACEHOLDER, CaptureFormat, FrameQuery, FrameSource, ProfileConversion, ProfileKind,
+    ProfilePlan, ProfileRequest,
 };
 
 /// The recording's file name inside the host's folder.
@@ -76,7 +82,11 @@ pub(crate) fn plan(
     }
     args.extend(request.args.iter().cloned());
     Ok(ProfilePlan {
-        profiler: "Java Flight Recorder".into(),
+        profiler: match request.kind {
+            ProfileKind::Cpu => "Java Flight Recorder",
+            ProfileKind::Allocations => "Java Flight Recorder (allocations)",
+        }
+        .into(),
         program: "java".into(),
         args,
         env: Vec::new(),
@@ -92,10 +102,19 @@ pub(crate) fn plan(
                 "print".into(),
                 "--json".into(),
                 "--events".into(),
-                "jdk.ExecutionSample".into(),
+                match request.kind {
+                    ProfileKind::Cpu => {
+                        "jdk.ExecutionSample,jdk.GarbageCollection,jdk.JavaMonitorEnter"
+                    }
+                    ProfileKind::Allocations => {
+                        "jdk.ObjectAllocationSample,jdk.GarbageCollection,jdk.JavaMonitorEnter"
+                    }
+                }
+                .into(),
                 CAPTURE_PLACEHOLDER.into(),
             ],
             requires: "the JDK's jfr tool (JDK 11 or later) on the PATH".into(),
+            output: None,
         }),
     })
 }
@@ -198,6 +217,7 @@ mod tests {
             args: vec!["--fast".into()],
             cwd: root.to_path_buf(),
             folder: root.join("capture"),
+            kind: Default::default(),
         }
     }
 
@@ -221,6 +241,12 @@ mod tests {
         let convert = p.convert.unwrap();
         assert_eq!(convert.program, "jfr");
         assert_eq!(convert.args.last().unwrap(), CAPTURE_PLACEHOLDER);
+
+        let mut alloc = request(root, Some("Hot.java"));
+        alloc.kind = ProfileKind::Allocations;
+        let p = plan(&project(root), &alloc).unwrap();
+        let events = &p.convert.unwrap().args[3];
+        assert!(events.starts_with("jdk.ObjectAllocationSample"), "{events}");
 
         let p = plan(&project(root), &request(root, Some("app.jar"))).unwrap();
         assert_eq!(p.args[1], "-jar");

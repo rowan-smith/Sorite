@@ -67,7 +67,10 @@ use crate::task::{TaskAction, TaskPlan};
 /// their trust ([`LanguageProvider::unused_code`]) and the unused
 /// dependency query ([`crate::packages::PackageRequest::Unused`]), P4-017.
 /// 3.20 added framework modules ([`LanguageProvider::framework_modules`],
-/// [`crate::frameworks`]), P4-020.
+/// [`crate::frameworks`]), P4-020. 3.23 added allocation profiles
+/// ([`crate::profiling::ProfileRequest::kind`]), Massif captures and
+/// conversions that write a file ([`crate::profiling::ProfileConversion::output`]),
+/// P4-025.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -76,7 +79,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 21);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 23);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.

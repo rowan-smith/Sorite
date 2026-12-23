@@ -100,6 +100,9 @@ pub struct ProfileEntry {
     pub label: String,
     /// The profiler or format (`Node --cpu-prof`, `Folded stacks`).
     pub profiler: String,
+    /// What a profiled run was asked to measure (P4-025); imported
+    /// profiles say what they measure through their summary's unit.
+    pub kind: Option<ide_languages::profiling::ProfileKind>,
     pub source: ProfileSource,
     pub state: ProfileState,
     pub started: SystemTime,
@@ -180,6 +183,9 @@ struct ReadJob {
 struct Conversion {
     invocation: Invocation,
     requires: String,
+    /// The file the conversion writes, when it writes one rather than
+    /// standard output (inside the private folder).
+    output: Option<PathBuf>,
     /// The capture's private folder: the conversion runs there.
     folder: PathBuf,
     root: PathBuf,
@@ -361,6 +367,10 @@ fn convert(c: &Conversion, capture: &Path) -> Result<Vec<u8>, String> {
             report.status
         ));
     }
+    if let Some(output) = &c.output {
+        return read_capture_bytes(output)
+            .map_err(|why| format!("the converted capture could not be read: {why}"));
+    }
     if report.stdout_truncated {
         return Err(format!(
             "the converted capture is larger than the {} MiB that is read",
@@ -531,6 +541,7 @@ impl Ide {
             args: config.args.clone(),
             cwd: cwd.clone(),
             folder: folder.path().to_path_buf(),
+            kind: config.profile_kind.into(),
         };
         let plan = provider
             .profile(&project, &request)
@@ -544,7 +555,13 @@ impl Ide {
         {
             return Err("the profiler's command is larger than the contract allows".into());
         }
-        if !plan.capture.starts_with(folder.path()) {
+        if !plan.capture.starts_with(folder.path())
+            || plan
+                .convert
+                .as_ref()
+                .and_then(|c| c.output.as_ref())
+                .is_some_and(|o| !o.starts_with(folder.path()))
+        {
             return Err("the profiler would write its capture outside the private folder".into());
         }
         let mut env = self.resolved_env(&config)?;
@@ -587,6 +604,7 @@ impl Ide {
                 id: pid,
                 label: config.name.clone(),
                 profiler: plan.profiler.clone(),
+                kind: Some(request.kind),
                 source: ProfileSource::Run {
                     configuration: config.id.clone(),
                     run,
@@ -752,6 +770,7 @@ impl Ide {
                 id,
                 label,
                 profiler: "Imported".into(),
+                kind: None,
                 source: ProfileSource::Imported {
                     path: path.to_path_buf(),
                 },
@@ -991,6 +1010,7 @@ impl Ide {
                 env: Default::default(),
             },
             requires: convert.requires.clone(),
+            output: convert.output.clone(),
             folder: capture
                 .parent()
                 .map_or_else(|| origin.request.folder.clone(), Path::to_path_buf),

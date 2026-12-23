@@ -32,6 +32,7 @@ mod chrome;
 mod folded;
 mod heap;
 mod jfr;
+mod massif;
 mod perf;
 mod speedscope;
 
@@ -49,6 +50,12 @@ pub const MAX_STACKS: usize = 10_000_000;
 pub const MAX_NAME: usize = 1_024;
 /// Most rectangles one flame-graph layout returns.
 pub const MAX_FLAME_RECTS: usize = 100_000;
+/// Most threads a profile names; the weight of the rest is counted in
+/// [`Profile::threads_cut`] (P4-025).
+pub const MAX_THREADS: usize = 1_024;
+/// Most runtime events (GC pauses, lock waits) kept in a timeline; more
+/// are counted in [`Profile::timeline_dropped`] (P4-025).
+pub const MAX_EVENTS: usize = 10_000;
 
 /// The format a capture was written in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -63,6 +70,9 @@ pub enum Format {
     /// V8 sampling heap profile (`.heapprofile`, Phase 3 037): weights
     /// are bytes of sampled allocations.
     V8HeapProfile,
+    /// Valgrind Massif heap snapshots (`massif.out`, P4-025): the bytes
+    /// live at the peak snapshot, by allocation stack.
+    Massif,
 }
 
 impl Format {
@@ -74,6 +84,7 @@ impl Format {
             Format::JfrJson => "Java Flight Recorder",
             Format::PerfScript => "perf",
             Format::V8HeapProfile => "V8 sampling heap profile",
+            Format::Massif => "Valgrind Massif",
         }
     }
 }
@@ -183,6 +194,57 @@ pub struct Profile {
     pub dropped: u64,
     /// Wall time the capture covers, when it says.
     pub duration_ns: Option<u64>,
+    /// Weight per thread, heaviest first, when the capture says which
+    /// thread each stack ran on (P4-025); empty when it does not.
+    pub threads: Vec<ThreadShare>,
+    /// Weight of threads past [`MAX_THREADS`].
+    pub threads_cut: u64,
+    /// Runtime events the capture recorded beside its stacks (GC pauses,
+    /// lock waits), in time order (P4-025).
+    pub timeline: Vec<RuntimeEvent>,
+    /// Events past [`MAX_EVENTS`].
+    pub timeline_dropped: u64,
+}
+
+/// One thread's share of a profile's weight.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadShare {
+    pub name: String,
+    pub weight: u64,
+}
+
+/// What a runtime event is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EventKind {
+    /// A garbage collection (its pause time).
+    GcPause,
+    /// A thread waited to enter a monitor or lock another thread held.
+    LockWait,
+}
+
+impl EventKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            EventKind::GcPause => "GC pause",
+            EventKind::LockWait => "Lock wait",
+        }
+    }
+}
+
+/// A runtime event on the profile's timeline, as the runtime recorded it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeEvent {
+    pub kind: EventKind,
+    /// From the first event of the capture.
+    pub start_ns: u64,
+    pub duration_ns: u64,
+    /// The thread it happened on, when known.
+    pub thread: Option<String>,
+    /// The collector and cause, or the lock's class, as recorded.
+    pub detail: String,
+    /// Where the waiting thread was (frame ids, outermost first), when
+    /// recorded.
+    pub stack: Vec<u32>,
 }
 
 /// The root's frame index (a synthetic "all" frame).
@@ -214,6 +276,10 @@ pub(crate) struct Builder {
     edges: HashMap<(u32, u32), u32>,
     stacks: u64,
     dropped: u64,
+    threads: HashMap<String, u64>,
+    threads_cut: u64,
+    timeline: Vec<RuntimeEvent>,
+    timeline_dropped: u64,
 }
 
 impl Builder {
@@ -239,6 +305,35 @@ impl Builder {
             edges: HashMap::new(),
             stacks: 0,
             dropped: 0,
+            threads: HashMap::new(),
+            threads_cut: 0,
+            timeline: Vec::new(),
+            timeline_dropped: 0,
+        }
+    }
+
+    /// Weight added so far.
+    pub(crate) fn total(&self) -> u64 {
+        self.nodes[0].total_weight
+    }
+
+    /// Count `weight` for the thread `name`.
+    pub(crate) fn thread(&mut self, name: &str, weight: u64) {
+        if let Some(w) = self.threads.get_mut(name) {
+            *w = w.saturating_add(weight);
+        } else if self.threads.len() < MAX_THREADS {
+            self.threads.insert(clip(name), weight);
+        } else {
+            self.threads_cut = self.threads_cut.saturating_add(weight);
+        }
+    }
+
+    /// Keep a runtime event, while there is room.
+    pub(crate) fn event(&mut self, event: RuntimeEvent) {
+        if self.timeline.len() < MAX_EVENTS {
+            self.timeline.push(event);
+        } else {
+            self.timeline_dropped += 1;
         }
     }
 
@@ -312,7 +407,19 @@ impl Builder {
     }
 
     pub(crate) fn finish(self, name: Option<String>, duration_ns: Option<u64>) -> Profile {
+        let mut threads: Vec<ThreadShare> = self
+            .threads
+            .into_iter()
+            .map(|(name, weight)| ThreadShare { name, weight })
+            .collect();
+        threads.sort_by(|a, b| b.weight.cmp(&a.weight).then_with(|| a.name.cmp(&b.name)));
+        let mut timeline = self.timeline;
+        timeline.sort_by_key(|e| e.start_ns);
         Profile {
+            threads,
+            threads_cut: self.threads_cut,
+            timeline,
+            timeline_dropped: self.timeline_dropped,
             format: self.format,
             unit: self.unit,
             name: name.map(|n| clip(&n)),
@@ -354,6 +461,9 @@ pub fn read(bytes: &[u8], name: &str) -> Result<Profile, ReadError> {
     }
     if start.starts_with('[') {
         return err("a JSON array is not a CPU profile (a trace-event file is not supported)");
+    }
+    if massif::detect(start) {
+        return massif::read(text);
     }
     if perf::detect(text) {
         return perf::read(text);

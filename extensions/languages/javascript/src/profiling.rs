@@ -4,12 +4,20 @@
 //! TypeScript (Phase 3 033) runs through Node's own type stripping
 //! (Node 22.6 or later), which keeps every position, so frames open at
 //! the right line of the `.ts` file; nothing is compiled first.
+//!
+//! Allocation profiles (P4-025) use Node's sampling heap profiler
+//! (`--heap-prof`): a `.heapprofile` of the sampled allocations still
+//! live when the program exits, by allocation stack.
 
 use ide_language_api::prelude::*;
-use ide_language_api::profiling::{CaptureFormat, ProfilePlan, ProfileRequest};
+use ide_language_api::profiling::{CaptureFormat, ProfileKind, ProfilePlan, ProfileRequest};
 
 /// The capture's file name inside the host's folder.
 pub(crate) const CAPTURE: &str = "profile.cpuprofile";
+/// The allocation capture's file name.
+pub(crate) const HEAP_CAPTURE: &str = "profile.heapprofile";
+/// Average bytes between heap samples (V8's default is 512 KiB).
+const HEAP_INTERVAL: &str = "32768";
 /// Sampling interval in microseconds (V8's default is 1000).
 const INTERVAL_US: &str = "500";
 
@@ -44,27 +52,49 @@ pub(crate) fn plan(
     if !path.is_file() {
         return Err(ProviderError::Invalid(format!("`{target}` does not exist")));
     }
-    let mut args = vec![
-        "--cpu-prof".to_owned(),
-        "--cpu-prof-dir".to_owned(),
-        request.folder.display().to_string(),
-        "--cpu-prof-name".to_owned(),
-        CAPTURE.to_owned(),
-        "--cpu-prof-interval".to_owned(),
-        INTERVAL_US.to_owned(),
-    ];
+    let heap = request.kind == ProfileKind::Allocations;
+    let (capture, format, profiler) = if heap {
+        (
+            HEAP_CAPTURE,
+            CaptureFormat::V8HeapProfile,
+            "Node --heap-prof",
+        )
+    } else {
+        (CAPTURE, CaptureFormat::ChromeCpuProfile, "Node --cpu-prof")
+    };
+    let mut args = if heap {
+        vec![
+            "--heap-prof".to_owned(),
+            "--heap-prof-dir".to_owned(),
+            request.folder.display().to_string(),
+            "--heap-prof-name".to_owned(),
+            HEAP_CAPTURE.to_owned(),
+            "--heap-prof-interval".to_owned(),
+            HEAP_INTERVAL.to_owned(),
+        ]
+    } else {
+        vec![
+            "--cpu-prof".to_owned(),
+            "--cpu-prof-dir".to_owned(),
+            request.folder.display().to_string(),
+            "--cpu-prof-name".to_owned(),
+            CAPTURE.to_owned(),
+            "--cpu-prof-interval".to_owned(),
+            INTERVAL_US.to_owned(),
+        ]
+    };
     if typescript(target) {
         args.push("--experimental-strip-types".into());
     }
     args.push(path.display().to_string());
     args.extend(request.args.iter().cloned());
     Ok(ProfilePlan {
-        profiler: "Node --cpu-prof".into(),
+        profiler: profiler.into(),
         program: "node".into(),
         args,
         env: Vec::new(),
-        capture: request.folder.join(CAPTURE),
-        format: CaptureFormat::ChromeCpuProfile,
+        capture: request.folder.join(capture),
+        format,
         capture_on_stop: false,
         requires: if typescript(target) {
             "Node.js 22.6 or later on the PATH (TypeScript runs through its type stripping)".into()
@@ -102,6 +132,7 @@ mod tests {
             args: vec!["--fast".into()],
             cwd: dir.path().to_path_buf(),
             folder: folder.clone(),
+            kind: Default::default(),
         };
         let plan = plan(&project(dir.path()), &request).unwrap();
         assert_eq!(plan.program, "node");
@@ -124,6 +155,14 @@ mod tests {
             .unwrap();
         assert!(p.args[strip + 1].ends_with("main.ts"));
         assert!(p.requires.contains("22.6"));
+        let heap = ProfileRequest {
+            kind: ProfileKind::Allocations,
+            ..request.clone()
+        };
+        let p = super::plan(&project(dir.path()), &heap).unwrap();
+        assert_eq!(p.args[0], "--heap-prof");
+        assert_eq!(p.format, CaptureFormat::V8HeapProfile);
+        assert_eq!(p.capture, folder.join(HEAP_CAPTURE));
         for bad in [None, Some("main.py"), Some("missing.js")] {
             let r = ProfileRequest {
                 target: bad.map(Into::into),

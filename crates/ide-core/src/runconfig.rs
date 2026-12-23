@@ -257,6 +257,31 @@ impl Component {
     }
 }
 
+/// What a profile configuration measures (P4-025), as written:
+/// `profile_kind = "allocations"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProfileMeasure {
+    #[default]
+    Cpu,
+    Allocations,
+}
+
+impl ProfileMeasure {
+    fn is_cpu(&self) -> bool {
+        *self == ProfileMeasure::Cpu
+    }
+}
+
+impl From<ProfileMeasure> for ide_languages::profiling::ProfileKind {
+    fn from(m: ProfileMeasure) -> Self {
+        match m {
+            ProfileMeasure::Cpu => Self::Cpu,
+            ProfileMeasure::Allocations => Self::Allocations,
+        }
+    }
+}
+
 /// One configuration as written in a file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -309,6 +334,9 @@ pub struct RunConfiguration {
     /// `launchSettings.json` profile).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_profile: Option<String>,
+    /// Profile: what to measure (P4-025); CPU when not written.
+    #[serde(default, skip_serializing_if = "ProfileMeasure::is_cpu")]
+    pub profile_kind: ProfileMeasure,
     #[serde(default)]
     pub console: Console,
     /// A page to open once started (the person's browser; never fetched).
@@ -344,6 +372,7 @@ impl RunConfiguration {
             before: Vec::new(),
             adapter: None,
             launch_profile: None,
+            profile_kind: ProfileMeasure::Cpu,
             console: Console::default(),
             browser: None,
             process: None,

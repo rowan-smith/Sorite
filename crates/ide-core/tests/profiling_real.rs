@@ -6,6 +6,10 @@
 //! workspace, that a stopped run says why it has no capture, and that a
 //! cancelled one leaves nothing behind.
 //!
+//! P4-025 adds allocation profiles with known allocations: Node
+//! `--heap-prof`, Flight Recorder allocation samples (with GC pauses and
+//! lock waits), Valgrind Massif for C, and memray for Python.
+//!
 //! Opt-in (`#[ignore]`): `cargo test -p ide-core --test profiling_real --
 //! --ignored --test-threads=1`. Without Node (a JDK, or the .NET SDK with
 //! dotnet-trace) a slice says so and stops,
@@ -18,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
 use ide_core::profiling::{ProfileId, ProfileSource, ProfileState};
-use ide_core::runconfig::{RunConfiguration, RunKind, Scope};
+use ide_core::runconfig::{ProfileMeasure, RunConfiguration, RunKind, Scope};
 use ide_core::{Ide, IdeOptions, ProjectsState};
 
 const PACKAGE: &str = r#"{ "name": "busy", "version": "1.0.0", "private": true }"#;
@@ -924,4 +928,321 @@ fn a_cancelled_perf_recording_leaves_nothing() {
     wait(&mut ide, "the cancelled run", 30, |ide| {
         ide.task_run(run).is_none_or(|r| !r.state.is_active())
     });
+}
+
+// ---- allocation profiles (P4-025) ------------------------------------------
+
+/// Make `busy` record allocations instead of CPU time.
+fn measure_allocations(ide: &mut Ide) {
+    let mut config = ide.run_configuration("busy").unwrap().config.clone();
+    config.profile_kind = ProfileMeasure::Allocations;
+    ide.save_run_configuration(config, Scope::Private, Some("busy"))
+        .unwrap();
+}
+
+/// Profile `busy` to the end and return the ready profile.
+fn allocation_profile(ide: &mut Ide, seconds: u64) -> (ProfileId, PathBuf) {
+    let id = ide.profile_run_configuration("busy").unwrap();
+    let folder = capture_folder(ide, id);
+    wait(ide, "the allocation profile", seconds, |ide| {
+        state(ide, id).is_finished()
+    });
+    let entry = ide.performance_profiles().pop().unwrap();
+    let output = match entry.source {
+        ProfileSource::Run { run, .. } => {
+            ide.task_output(run, ide_languages::provider::OutputStream::Stderr)
+        }
+        ProfileSource::Imported { .. } => None,
+    };
+    assert_eq!(
+        state(ide, id),
+        ProfileState::Ready,
+        "{:?}\n{output:?}",
+        ide.performance_profiles()
+    );
+    let entry = ide.performance_profiles().pop().unwrap();
+    assert_eq!(
+        entry.kind,
+        Some(ide_languages::profiling::ProfileKind::Allocations)
+    );
+    assert_eq!(entry.summary.unwrap().unit, ide_profiling::Unit::Bytes);
+    (id, folder)
+}
+
+/// The bytes of frames named `name` (the most any one has in total).
+fn bytes_of(profile: &ide_profiling::Profile, name: &str) -> u64 {
+    profile
+        .hotspots(usize::MAX)
+        .iter()
+        .filter(|h| profile.frame(h.frame).name == name)
+        .map(|h| h.total_weight)
+        .max()
+        .unwrap_or_else(|| panic!("{name} allocated nothing: {:?}", profile.hotspots(20)))
+}
+
+/// `makeBuffers` keeps 200 arrays of 10,000 numbers (about 16 MB on the
+/// V8 heap); `small` keeps a little. Node's heap profile holds what is
+/// still live when the program exits, so they are kept globally.
+const ALLOC_JS: &str = "globalThis.keep = [];
+function makeBuffers() {
+  for (let i = 0; i < 200; i++) { keep.push(new Array(10000).fill(i)); }
+}
+function small() { for (let i = 0; i < 100; i++) { keep.push({ i }); } }
+makeBuffers();
+small();
+console.log(keep.length);
+";
+
+#[test]
+#[ignore = "needs Node.js; run with --ignored"]
+fn a_node_heap_profile_finds_the_known_allocations_at_their_line() {
+    if !have_node() {
+        return;
+    }
+    let (f, mut ide) = open_project(
+        &[("package.json", PACKAGE), ("alloc.js", ALLOC_JS)],
+        "javascript",
+        "alloc.js",
+        &[],
+    );
+    measure_allocations(&mut ide);
+    let (id, folder) = allocation_profile(&mut ide, 60);
+    let entry = ide.performance_profiles().pop().unwrap();
+    assert_eq!(entry.profiler, "Node --heap-prof");
+    let profile = ide.performance_profile(id).unwrap();
+    let make = bytes_of(&profile, "makeBuffers");
+    assert!(make >= 10_000_000, "{make}");
+    assert!(make * 2 > profile.total(), "{:?}", profile.hotspots(10));
+    let frame = profile
+        .hotspots(usize::MAX)
+        .into_iter()
+        .find(|h| profile.frame(h.frame).name == "makeBuffers")
+        .unwrap()
+        .frame;
+    let (path, line) = ide.profile_frame_location(id, frame).unwrap();
+    assert_eq!(path, f.root.join("alloc.js"));
+    assert_eq!(line, Some(2));
+    ide.delete_profile(id).unwrap();
+    assert!(!folder.exists());
+}
+
+/// `allocateBuffers` allocates about 1 GB in 1 KiB arrays; two threads
+/// take turns on one lock.
+const ALLOC_JAVA: &str = "import java.util.*;
+public class Alloc {
+    static final Object lock = new Object();
+    static List<byte[]> keep = new ArrayList<>();
+    static void allocateBuffers() {
+        for (int i = 0; i < 1_000_000; i++) { keep.add(new byte[1024]); if (keep.size() > 2000) keep.clear(); }
+    }
+    static void contend() throws Exception {
+        Thread t = new Thread(() -> { for (int i = 0; i < 100; i++) synchronized (lock) { try { Thread.sleep(2); } catch (Exception e) {} } }, \"worker\");
+        t.start();
+        for (int i = 0; i < 100; i++) synchronized (lock) { Thread.sleep(1); }
+        t.join();
+    }
+    public static void main(String[] a) throws Exception {
+        allocateBuffers();
+        contend();
+        System.out.println(keep.size());
+    }
+}
+";
+
+#[test]
+#[ignore = "needs a JDK; run with --ignored"]
+fn flight_recorder_allocations_name_the_allocating_method_and_keep_gc_pauses() {
+    if !have_jdk() {
+        return;
+    }
+    let (f, mut ide) = open_project(&[("Alloc.java", ALLOC_JAVA)], "java", "Alloc.java", &[]);
+    measure_allocations(&mut ide);
+    let (id, folder) = allocation_profile(&mut ide, 120);
+    let profile = ide.performance_profile(id).unwrap();
+    let buffers = bytes_of(&profile, "Alloc.allocateBuffers");
+    assert!(buffers * 2 > profile.total(), "{:?}", profile.hotspots(10));
+    // The allocated class is the innermost frame.
+    assert!(bytes_of(&profile, "new byte[]") * 2 > profile.total());
+    let frame = profile
+        .hotspots(usize::MAX)
+        .into_iter()
+        .find(|h| profile.frame(h.frame).name == "Alloc.allocateBuffers")
+        .unwrap()
+        .frame;
+    let (path, line) = ide.profile_frame_location(id, frame).unwrap();
+    assert_eq!(path, f.root.join("Alloc.java"));
+    assert_eq!(line, Some(6));
+    assert!(profile.threads.iter().any(|t| t.name == "main"));
+    // A gigabyte of short-lived arrays makes the collector run.
+    assert!(
+        profile
+            .timeline
+            .iter()
+            .any(|e| e.kind == ide_profiling::EventKind::GcPause),
+        "no GC pauses: {:?}",
+        profile.timeline
+    );
+    ide.delete_profile(id).unwrap();
+    assert!(!folder.exists());
+}
+
+fn have_valgrind() -> bool {
+    let ok = cfg!(target_os = "linux")
+        && ["valgrind", "cc"].iter().all(|tool| {
+            std::process::Command::new(tool)
+                .arg("--version")
+                .output()
+                .is_ok_and(|o| o.status.success())
+        });
+    if !ok {
+        assert!(
+            std::env::var_os("PROFILING_REAL_REQUIRED").is_none() || !cfg!(target_os = "linux"),
+            "`valgrind` and `cc` are needed here"
+        );
+        eprintln!("Valgrind or a C compiler is not available; skipped");
+    }
+    ok
+}
+
+/// `make_buffers` keeps 100 blocks of 100,000 bytes; `small` 10 of 1,000.
+const ALLOC_C: &str = "#include <stdlib.h>
+#include <string.h>
+static char *keep[110];
+static void make_buffers(void) {
+    for (int i = 0; i < 100; i++) { keep[i] = malloc(100000); memset(keep[i], 1, 100000); }
+}
+static void small(void) { for (int i = 0; i < 10; i++) { keep[100 + i] = malloc(1000); } }
+int main(void) { make_buffers(); small(); return keep[3][5] - 1; }
+";
+
+#[test]
+#[ignore = "needs Valgrind and a C compiler on Linux; run with --ignored"]
+fn massif_finds_the_known_native_allocations_at_their_line() {
+    if !have_valgrind() {
+        return;
+    }
+    let (f, mut ide) = open_project(
+        &[("CMakeLists.txt", HOT_CMAKE), ("alloc.c", ALLOC_C)],
+        "c",
+        "build/alloc",
+        &[],
+    );
+    fs::create_dir_all(f.root.join("build")).unwrap();
+    build(
+        &f.root,
+        "cc",
+        &["-g", "-O0", "alloc.c", "-o", "build/alloc"],
+    );
+    measure_allocations(&mut ide);
+    let (id, folder) = allocation_profile(&mut ide, 180);
+    let entry = ide.performance_profiles().pop().unwrap();
+    assert_eq!(entry.profiler, "Valgrind Massif");
+    let profile = ide.performance_profile(id).unwrap();
+    // Massif's peak or largest tree: all of make_buffers' blocks are
+    // live in it.
+    assert_eq!(bytes_of(&profile, "make_buffers"), 10_000_000);
+    let frame = profile
+        .hotspots(usize::MAX)
+        .into_iter()
+        .find(|h| profile.frame(h.frame).name == "make_buffers")
+        .unwrap()
+        .frame;
+    let (path, line) = ide.profile_frame_location(id, frame).unwrap();
+    assert_eq!(path, f.root.join("alloc.c"));
+    assert_eq!(line, Some(5));
+    ide.delete_profile(id).unwrap();
+    assert!(!folder.exists());
+}
+
+/// A Python with memray: `SORITE_MEMRAY_PYTHON`.
+fn memray_python() -> Option<PathBuf> {
+    let python = std::env::var_os("SORITE_MEMRAY_PYTHON").map(PathBuf::from);
+    let ok = python.as_ref().is_some_and(|p| {
+        std::process::Command::new(p)
+            .args(["-m", "memray", "--version"])
+            .output()
+            .is_ok_and(|o| o.status.success())
+    });
+    if !ok {
+        assert!(
+            std::env::var_os("PROFILING_REAL_REQUIRED").is_none() || cfg!(windows),
+            "SORITE_MEMRAY_PYTHON (a Python with memray) is needed here"
+        );
+        eprintln!("no Python with memray (SORITE_MEMRAY_PYTHON); skipped");
+        return None;
+    }
+    python
+}
+
+/// `make_buffers` keeps 100 buffers of 100,000 bytes.
+const ALLOC_PY: &str = "keep = []
+def make_buffers():
+    for _ in range(100):
+        keep.append(bytearray(100_000))
+def main():
+    make_buffers()
+    print(len(keep))
+main()
+";
+
+#[test]
+#[ignore = "needs a Python with memray (SORITE_MEMRAY_PYTHON); run with --ignored"]
+#[cfg(unix)]
+fn memray_finds_the_known_python_allocations_at_their_line() {
+    let Some(python) = memray_python() else {
+        return;
+    };
+    let site = std::process::Command::new(&python)
+        .args([
+            "-c",
+            "import memray, os; print(os.path.dirname(os.path.dirname(memray.__file__)))",
+        ])
+        .output()
+        .unwrap();
+    let site = String::from_utf8(site.stdout).unwrap().trim().to_owned();
+    let (f, mut ide) = open_project(
+        &[("pyproject.toml", PYPROJECT), ("alloc.py", ALLOC_PY)],
+        "python",
+        "alloc.py",
+        &[],
+    );
+    // The project's own environment, seeing memray's packages through a
+    // path file (a venv's interpreter is a link to the base one, so a
+    // linked venv would not be found as one).
+    build(
+        &f.root,
+        &python.display().to_string(),
+        &["-m", "venv", ".venv"],
+    );
+    let lib = f.root.join(".venv/lib");
+    let version = fs::read_dir(&lib).unwrap().next().unwrap().unwrap().path();
+    fs::write(
+        version.join("site-packages/memray-site.pth"),
+        format!("{site}\n"),
+    )
+    .unwrap();
+    ide.request_projects().unwrap();
+    wait(&mut ide, "project discovery", 60, |ide| {
+        matches!(ide.projects(), ProjectsState::Ready(_))
+    });
+    measure_allocations(&mut ide);
+    let (id, folder) = allocation_profile(&mut ide, 120);
+    let entry = ide.performance_profiles().pop().unwrap();
+    assert_eq!(entry.profiler, "memray");
+    let profile = ide.performance_profile(id).unwrap();
+    let make = bytes_of(&profile, "make_buffers");
+    assert!(make >= 10_000_000, "{make}");
+    assert!(make * 2 > profile.total(), "{:?}", profile.hotspots(10));
+    let frame = profile
+        .hotspots(usize::MAX)
+        .into_iter()
+        .filter(|h| profile.frame(h.frame).name == "make_buffers")
+        .max_by_key(|h| h.total_weight)
+        .unwrap()
+        .frame;
+    let (path, line) = ide.profile_frame_location(id, frame).unwrap();
+    assert_eq!(path, f.root.join("alloc.py"));
+    assert_eq!(line, Some(4));
+    ide.delete_profile(id).unwrap();
+    assert!(!folder.exists());
 }

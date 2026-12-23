@@ -4,7 +4,7 @@ title: Profiling and resources
 
 # Profiling and resources
 
-Find where your program spends CPU time with each language's own profiler, compare benchmark runs, and see what Sorite and the tools it started are using.
+Find where your program spends CPU time or allocates memory with each language's own profiler, compare benchmark runs, and see what Sorite and the tools it started are using.
 
 ## Profile a program
 
@@ -19,6 +19,26 @@ Find where your program spends CPU time with each language's own profiler, compa
 | Java | Java Flight Recorder (part of the JDK) |
 | C# and .NET | dotnet-trace |
 | Rust, C and C++ | Linux `perf` (Linux only) |
+
+### Allocation profiles
+
+Set **Measure** to **Allocations** in the configuration (`profile_kind = "allocations"` in the file). The profile then counts **bytes** by allocation stack, and the same hotspots, call tree and flame graph show where memory was allocated.
+
+| Language | Allocation profiler | What the bytes are |
+|---|---|---|
+| JavaScript and TypeScript | Node `--heap-prof` (built in) | Sampled allocations still live when the program exits |
+| Python | memray, installed in the project's interpreter (Linux and macOS) | Allocations live at the peak of heap use |
+| Java | Java Flight Recorder allocation samples (part of the JDK) | Sampled allocations, each weighted with the bytes it stands for; the allocated class is the innermost frame |
+| Rust, C and C++ | Valgrind Massif (Linux only) | Heap live at the largest snapshot Massif took; programs run many times slower |
+| C# and .NET | Not available yet | Refused with the reason |
+
+Java recordings of either kind also list **GC pauses** and **lock waits** on a timeline, and profiles that say which thread ran each stack (Java, `perf`, dotnet-trace) show each **thread's share**.
+
+:::warning[Bytes are not time]
+
+Allocation profiles are compared only with other allocation profiles. Node and Java sample, so small allocations can be missing; Massif shows only what is still allocated at its snapshot.
+
+:::
 
 **Stop Profiling** keeps what the profiler wrote; most profilers write only when the program ends, so a stopped run usually has no profile and says so.
 
@@ -46,7 +66,7 @@ The **Resources** window (**View → Resources**, right dock) lists Sorite and e
 
 ## Limits
 
-- CPU profiles only: memory, allocation and GC profiles are not read yet (V8 heap profiles can be imported).
+- Allocation profiles for .NET, heap snapshots (retained sizes) and live runtime counters are not available yet.
 - No attaching to a running process. Profiles are not kept between sessions.
 
 Detail: [Profiling](../architecture/profiling.md), [Resource monitor](../architecture/resource-monitor.md).

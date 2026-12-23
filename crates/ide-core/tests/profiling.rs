@@ -382,6 +382,7 @@ impl LanguageProvider for Prof {
                     vec!["script".into(), format!("cat:{CAPTURE_PLACEHOLDER}")]
                 },
                 requires: "the converter".into(),
+                output: None,
             }
         });
         let sleep = fs::read_to_string(project.root.join(".sleep")).unwrap_or_default();

@@ -19,8 +19,8 @@ use std::collections::BTreeMap;
 use ide_core::Ide;
 use ide_core::run_sessions::{RunMode, RunPreview};
 use ide_core::runconfig::{
-    self, Component, Console, Entry, EnvEntry, EnvEntryValue, Issue, PlatformOverride, Readiness,
-    RunConfiguration, RunKind, Scope, Severity,
+    self, Component, Console, Entry, EnvEntry, EnvEntryValue, Issue, PlatformOverride,
+    ProfileMeasure, Readiness, RunConfiguration, RunKind, Scope, Severity,
 };
 
 /// A form field; which appear depends on the type ([`fields`]).
@@ -35,6 +35,8 @@ pub enum Field {
     Toolchain,
     BuildConfiguration,
     LaunchProfile,
+    /// Profile configurations: CPU or allocations (P4-025).
+    Measure,
     Adapter,
     Console,
     Browser,
@@ -57,6 +59,7 @@ impl Field {
             Field::Toolchain => "Runtime or SDK",
             Field::BuildConfiguration => "Build configuration",
             Field::LaunchProfile => "Launch profile",
+            Field::Measure => "Measure",
             Field::Adapter => "Debug adapter",
             Field::Console => "Console",
             Field::Browser => "Open in browser",
@@ -118,11 +121,18 @@ pub fn fields(kind: &RunKind) -> &'static [Field] {
             Before,
         ],
         RunKind::Compound => &[Components],
-        RunKind::Build
-        | RunKind::Test
-        | RunKind::Benchmark
-        | RunKind::Profile
-        | RunKind::Provider(_) => &[
+        RunKind::Profile => &[
+            Project,
+            Target,
+            Measure,
+            Arguments,
+            Folder,
+            Environment,
+            Toolchain,
+            BuildConfiguration,
+            Before,
+        ],
+        RunKind::Build | RunKind::Test | RunKind::Benchmark | RunKind::Provider(_) => &[
             Project,
             Target,
             Arguments,
@@ -340,6 +350,7 @@ pub struct Draft {
     pub toolchain: String,
     pub build_configuration: String,
     pub launch_profile: String,
+    pub profile_kind: ProfileMeasure,
     pub adapter: String,
     pub console: Console,
     pub browser: String,
@@ -441,6 +452,7 @@ impl Draft {
             toolchain: text(&config.toolchain),
             build_configuration: text(&config.build_configuration),
             launch_profile: text(&config.launch_profile),
+            profile_kind: config.profile_kind,
             adapter: text(&config.adapter),
             console: config.console,
             browser: text(&config.browser),
@@ -537,6 +549,9 @@ impl Draft {
         }
         if has(Field::LaunchProfile) {
             c.launch_profile = optional(&self.launch_profile);
+        }
+        if has(Field::Measure) {
+            c.profile_kind = self.profile_kind;
         }
         if has(Field::Adapter) {
             c.adapter = optional(&self.adapter);

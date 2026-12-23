@@ -4,11 +4,16 @@
 //! samples with source lines. A debug build has the line tables this
 //! needs; a release build needs `debug = "line-tables-only"` or more.
 //! Nothing is built here.
+//!
+//! Allocation profiles (P4-025) run the same binary under Valgrind Massif
+//! through the shared [`massif_plan`] (Linux only).
 
 use std::path::{Path, PathBuf};
 
 use ide_language_api::prelude::*;
-use ide_language_api::profiling::{ProfilePlan, ProfileRequest, perf_plan};
+use ide_language_api::profiling::{
+    ProfileKind, ProfilePlan, ProfileRequest, massif_plan, perf_plan,
+};
 
 pub(crate) fn plan(
     project: &ProjectDescriptor,
@@ -22,7 +27,11 @@ pub(crate) fn plan(
             "`{target}` has not been built (not under target/debug or target/release); build it first"
         ))
     })?;
-    perf_plan(&binary, &request.args, &request.folder).map_err(ProviderError::Invalid)
+    match request.kind {
+        ProfileKind::Cpu => perf_plan(&binary, &request.args, &request.folder),
+        ProfileKind::Allocations => massif_plan(&binary, &request.args, &request.folder),
+    }
+    .map_err(ProviderError::Invalid)
 }
 
 /// A path to a file, else the newest `target/{debug,release}/<name>`.
@@ -76,6 +85,7 @@ mod tests {
             args: vec!["5".into()],
             cwd: root.to_path_buf(),
             folder: root.join("capture"),
+            kind: Default::default(),
         };
         let e = plan(&project(root), &request).unwrap_err().to_string();
         assert!(e.contains("has not been built"), "{e}");
