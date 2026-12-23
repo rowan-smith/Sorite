@@ -48,6 +48,9 @@ pub(crate) struct RunConfigState {
     pub(crate) next_session: u64,
     /// The most recent start, for Rerun.
     pub(crate) last: Option<(String, crate::run_sessions::RunMode)>,
+    /// Endpoints from shared files the person confirmed this session
+    /// (configuration id, endpoint as written); P4-026.
+    pub(crate) confirmed_endpoints: BTreeSet<(String, String)>,
     /// Bumped whenever the combined list is rebuilt (agent charters
     /// compare their configuration fingerprints then).
     pub(crate) revision: u64,
@@ -68,6 +71,7 @@ impl RunConfigState {
             sessions: Vec::new(),
             next_session: 1,
             last: None,
+            confirmed_endpoints: BTreeSet::new(),
             revision: 0,
         }
     }

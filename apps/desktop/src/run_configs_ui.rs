@@ -59,6 +59,8 @@ enum Act {
     AskDelete,
     Delete,
     Favourite(String, bool),
+    /// Confirm a shared configuration's debugger endpoint (P4-026).
+    ConfirmEndpoint(String),
     Discard,
     KeepEditing,
     Apply,
@@ -171,7 +173,7 @@ impl SoriteApp {
                                     );
                                     ui.add_space(spacing.m);
                                     problems(ui, &draft.issues(), &editor.errors);
-                                    previews(ui, &preview);
+                                    previews(ui, &preview, &mut acts.borrow_mut());
                                     if !secrets.is_empty() || credentials.1 {
                                         let c = style::colors(ui.ctx());
                                         let (text, warn) = &credentials;
@@ -226,6 +228,11 @@ impl SoriteApp {
                 Act::Discard => {
                     if editor.discard(&self.ide) {
                         open = false;
+                    }
+                }
+                Act::ConfirmEndpoint(id) => {
+                    if let Err(e) = self.ide.confirm_attach_endpoint(&id) {
+                        editor.errors = vec![e];
                     }
                 }
                 Act::KeepEditing => editor.confirm = None,
@@ -451,6 +458,7 @@ fn form(
             Field::Adapter => hinted(ui, label, &mut d.adapter, field.hint(&kind)),
             Field::Browser => hinted(ui, label, &mut d.browser, field.hint(&kind)),
             Field::Process => hinted(ui, label, &mut d.process, field.hint(&kind)),
+            Field::Endpoint => hinted(ui, label, &mut d.endpoint, field.hint(&kind)),
             Field::Arguments => {
                 labelled(ui, label, |ui| {
                     ui.add(
@@ -749,15 +757,18 @@ type Previews = (
 );
 
 /// What Run and Debug would start (a changed form after Apply).
-fn previews(ui: &mut egui::Ui, preview: &Previews) {
+fn previews(ui: &mut egui::Ui, preview: &Previews, acts: &mut Vec<Act>) {
     let (Some(run), Some(debug)) = preview else {
         ui.weak("Apply the changes to see what Run and Debug start.");
         return;
     };
     for (mode, p) in [("Run", run), ("Debug", debug)] {
+        let confirm = p
+            .as_ref()
+            .is_ok_and(|p| p.components.iter().any(|c| c.confirm_endpoint.is_some()));
         egui::CollapsingHeader::new(format!("What {mode} starts"))
             .id_salt(("preview", mode))
-            .default_open(mode == "Run")
+            .default_open(mode == "Run" || confirm)
             .show(ui, |ui| match p {
                 Err(e) => {
                     ui.weak(e);
@@ -801,6 +812,13 @@ fn previews(ui: &mut egui::Ui, preview: &Previews) {
                         }
                         for n in &c.notes {
                             ui.colored_label(style::colors(ui.ctx()).warning, n);
+                        }
+                        if let Some(endpoint) = &c.confirm_endpoint
+                            && ui
+                                .button(format!("Allow Attaching to {endpoint}"))
+                                .clicked()
+                        {
+                            acts.push(Act::ConfirmEndpoint(c.configuration.clone()));
                         }
                     }
                 }

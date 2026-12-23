@@ -610,6 +610,42 @@ fn linux_listeners(port: u16) -> Vec<IpAddr> {
     found
 }
 
+/// The user ids owning the TCP listeners on `port` (`/proc/net/tcp` and
+/// `tcp6`), for checking whose program a debugger endpoint is (P4-026).
+/// `None` where the kernel's tables cannot be read (every platform but
+/// Linux).
+pub fn listener_owners(port: u16) -> Option<Vec<u32>> {
+    #[cfg(target_os = "linux")]
+    {
+        let mut owners = Vec::new();
+        let mut read = false;
+        for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
+            let Ok(text) = std::fs::read_to_string(table) else {
+                continue;
+            };
+            read = true;
+            owners.extend(
+                text.lines()
+                    .skip(1)
+                    .filter_map(|line| listener_owner(line, port)),
+            );
+        }
+        read.then_some(owners)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = port;
+        None
+    }
+}
+
+/// One `/proc/net/tcp{,6}` row's owner, when it is a listener on `port`.
+#[cfg(any(target_os = "linux", test))]
+fn listener_owner(line: &str, port: u16) -> Option<u32> {
+    parse_listener(line, port)?;
+    line.split_whitespace().nth(7)?.parse().ok()
+}
+
 /// One `/proc/net/tcp{,6}` row: its local address when it is a listener
 /// (state `0A`) on `port`.
 #[cfg(any(target_os = "linux", test))]
@@ -652,7 +688,7 @@ fn parse_listener(line: &str, port: u16) -> Option<IpAddr> {
 
 #[cfg(test)]
 mod tests {
-    use super::{announced_port, exposure, parse_listener};
+    use super::{announced_port, exposure, listener_owner, parse_listener};
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener};
 
     #[test]
@@ -670,6 +706,10 @@ mod tests {
         );
         let established = "   3: 0100007F:1F90 0100007F:9C40 01 0";
         assert_eq!(parse_listener(established, 8080), None);
+        // The owner is the eighth field (P4-026 endpoint checks).
+        assert_eq!(listener_owner(v4, 8080), Some(1000));
+        assert_eq!(listener_owner(v4, 8081), None);
+        assert_eq!(listener_owner(established, 8080), None);
         let v6_loopback = "   0: 00000000000000000000000001000000:1F90 00000000000000000000000000000000:0000 0A 0";
         assert_eq!(
             parse_listener(v6_loopback, 8080),

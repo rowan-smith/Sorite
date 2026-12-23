@@ -576,6 +576,29 @@ fn debug_plans_need_a_python_file_and_debugpy() {
         );
     }
     assert!(debug.debug_plan(&module("shop", None)).is_err());
+
+    // An endpoint (contract 3.26): debugpy's own adapter listens there,
+    // so nothing is started and the host connects.
+    let connect = DebugConfig {
+        request: DebugRequest::Connect {
+            host: "127.0.0.1".into(),
+            port: 5678,
+        },
+        ..config(dir.path().join("app.py"))
+    };
+    let plan = debug.debug_plan(&connect).unwrap();
+    assert_eq!(
+        plan.transport,
+        ide_language_api::provider::AdapterTransport::Endpoint
+    );
+    assert_eq!(plan.arguments["request"], "attach");
+    assert!(plan.adapter.program.as_os_str().is_empty());
+    // An endpoint takes no variables or folder.
+    let with_cwd = DebugConfig {
+        cwd: Some(dir.path().to_path_buf()),
+        ..connect
+    };
+    assert!(debug.debug_plan(&with_cwd).is_err());
 }
 
 #[test]

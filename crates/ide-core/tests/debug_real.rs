@@ -313,6 +313,84 @@ fn debugpy_debugs_and_runs_a_module_by_name() {
     );
 }
 
+#[test]
+#[ignore = "requires python3 with debugpy"]
+fn debugpy_attaches_to_a_listening_program_and_detaching_leaves_it_running() {
+    // `python -m debugpy --listen 127.0.0.1:<port> --wait-for-client`
+    // (P4-026): the person's own program on this computer.
+    let mut f = fixture(&[
+        (
+            "pyproject.toml",
+            "[project]\nname = \"svc\"\nversion = \"1.0\"\n",
+        ),
+        (
+            "svc.py",
+            "import time\n\ndef tick(n):\n    result = n * 2\n    return result\n\nfor i in range(1, 400):\n    tick(i)\n    time.sleep(0.05)\nprint(\"svc done\")\n",
+        ),
+    ]);
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let script = f.root.join("svc.py");
+    let mut program = std::process::Command::new("python3")
+        .args(["-m", "debugpy", "--listen"])
+        .arg(format!("127.0.0.1:{port}"))
+        .arg("--wait-for-client")
+        .arg(&script)
+        .current_dir(&f.root)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // debugpy takes the first connection as its client, so wait for its
+    // listener in the kernel's tables rather than by connecting (other
+    // systems: give it time).
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match ide_debug::connection::listener_owners(port) {
+            Some(owners) if !owners.is_empty() => break,
+            Some(_) => {}
+            None => {
+                std::thread::sleep(Duration::from_secs(5));
+                break;
+            }
+        }
+        assert!(Instant::now() < deadline, "debugpy did not listen");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    f.ide.toggle_breakpoint(&script, 5).unwrap();
+    let id = f
+        .ide
+        .debug_attach_endpoint("sorite.python/project#.", &format!("localhost:{port}"))
+        .unwrap();
+    wait(
+        &mut f.ide,
+        "the breakpoint",
+        Duration::from_secs(60),
+        |ide| paused_at(ide, &script, 5),
+    );
+    let doubled: i64 = local(&mut f.ide, "result").parse().unwrap();
+    assert_eq!(doubled % 2, 0);
+    assert!(f.ide.debug_sessions()[0].attached);
+    // Detach: the program goes on to its end by itself.
+    for (file, lines) in f.ide.breakpoints().clone() {
+        for line in lines {
+            f.ide.toggle_breakpoint(&file, line).unwrap();
+        }
+    }
+    f.ide.debug_stop_session(id);
+    wait(&mut f.ide, "the detach", Duration::from_secs(30), |ide| {
+        ide.debug_session().is_some_and(|s| !s.state().is_live())
+    });
+    assert!(program.try_wait().unwrap().is_none(), "detaching ended it");
+    let status = program.wait().unwrap();
+    assert!(status.success());
+    let mut out = String::new();
+    std::io::Read::read_to_string(&mut program.stdout.take().unwrap(), &mut out).unwrap();
+    assert!(out.contains("svc done"), "{out}");
+}
+
 const RUST_MAIN: &str = "fn total(items: &[i32]) -> i32 {
     let mut result = 0;
     for item in items {

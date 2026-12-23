@@ -1227,11 +1227,38 @@ impl PythonDebug {
 
     /// debugpy attaching to a running process by id: the adapter injects
     /// its server into the process (which needs the operating system to
-    /// let this user debug it), then talks to it over loopback.
+    /// let this user debug it), then talks to it over loopback. Or, for an
+    /// endpoint (P4-026), to a program already listening with `python -m
+    /// debugpy --listen`: the host passes loopback endpoints only.
     fn attach_plan(&self, config: &DebugConfig) -> Result<LaunchPlan, ProviderError> {
         config.check_attach_options()?;
-        let DebugRequest::Attach { process_id } = &config.request else {
-            unreachable!("only attach comes here")
+        let target = match &config.request {
+            DebugRequest::Attach { process_id } => json!({ "processId": process_id }),
+            // `python -m debugpy --listen` runs debugpy's own adapter at
+            // the endpoint: the host connects to it, nothing is started.
+            DebugRequest::Connect { .. } => {
+                return Ok(LaunchPlan {
+                    adapter: Invocation {
+                        program: PathBuf::new(),
+                        args: Vec::new(),
+                        cwd: PathBuf::new(),
+                        env: BTreeMap::new(),
+                    },
+                    adapter_id: "debugpy".into(),
+                    adapter_version: None,
+                    request: config.request.clone(),
+                    arguments: json!({
+                        "name": config.name,
+                        "type": "debugpy",
+                        "request": "attach",
+                        "justMyCode": true,
+                    }),
+                    cwd: PathBuf::new(),
+                    locals_without_side_effects: false,
+                    transport: ide_language_api::provider::AdapterTransport::Endpoint,
+                });
+            }
+            _ => unreachable!("only attach comes here"),
         };
         let interpreter = config
             .toolchain
@@ -1261,13 +1288,18 @@ impl PythonDebug {
             adapter_id: "debugpy".into(),
             adapter_version: None,
             request: config.request.clone(),
-            arguments: json!({
-                "name": config.name,
-                "type": "debugpy",
-                "request": "attach",
-                "processId": process_id,
-                "justMyCode": true,
-            }),
+            arguments: {
+                let mut arguments = json!({
+                    "name": config.name,
+                    "type": "debugpy",
+                    "request": "attach",
+                    "justMyCode": true,
+                });
+                if let (Some(a), Some(t)) = (arguments.as_object_mut(), target.as_object()) {
+                    a.extend(t.clone());
+                }
+                arguments
+            },
             cwd,
             locals_without_side_effects: false,
             transport: ide_language_api::provider::AdapterTransport::Stdio,
@@ -1374,7 +1406,9 @@ impl LanguageProvider for PythonDebug {
         // What runs: a script file, or a module by name (`python -m`,
         // contract 3.24) from the project's folder.
         let (target, args, src) = match &config.request {
-            DebugRequest::Attach { .. } => return self.attach_plan(config),
+            DebugRequest::Attach { .. } | DebugRequest::Connect { .. } => {
+                return self.attach_plan(config);
+            }
             DebugRequest::Launch { program, args } => {
                 let script = program
                     .extension()

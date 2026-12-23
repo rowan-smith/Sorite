@@ -862,6 +862,13 @@ impl Ide {
             }
             // A module runs from source: nothing was built.
             DebugRequest::Module { .. } => None,
+            // Checked here too, whoever made the plan: a debugger reaches
+            // this computer only (P4-026; off-machine endpoints wait for
+            // the remote-development approval).
+            DebugRequest::Connect { host, port } => {
+                crate::attach::check_endpoint(host, *port)?;
+                None
+            }
         };
         let id = self.debug.next_id;
         self.debug.next_id += 1;
@@ -875,13 +882,22 @@ impl Ide {
             adapter_id: plan.adapter_id.clone(),
             request: match plan.request {
                 DebugRequest::Launch { .. } | DebugRequest::Module { .. } => RequestKind::Launch,
-                DebugRequest::Attach { .. } => RequestKind::Attach,
+                DebugRequest::Attach { .. } | DebugRequest::Connect { .. } => RequestKind::Attach,
             },
             arguments: plan.arguments.clone(),
             target: self.target_of(&plan.adapter.cwd),
             transport: match plan.transport {
                 AdapterTransport::Stdio => Transport::Stdio,
                 AdapterTransport::Server => Transport::Server,
+                AdapterTransport::Endpoint => match &plan.request {
+                    DebugRequest::Connect { port, .. } => Transport::Connect { port: *port },
+                    _ => {
+                        return Err(
+                            "the debugger asked to connect to an endpoint the person did not name"
+                                .into(),
+                        );
+                    }
+                },
                 AdapterTransport::LanguageServer { .. } => Transport::Deferred,
             },
             holder,
@@ -895,7 +911,9 @@ impl Ide {
             } => {
                 let folder = match &plan.request {
                     DebugRequest::Launch { program, .. } => program.clone(),
-                    DebugRequest::Attach { .. } | DebugRequest::Module { .. } => plan.cwd.clone(),
+                    DebugRequest::Attach { .. }
+                    | DebugRequest::Module { .. }
+                    | DebugRequest::Connect { .. } => plan.cwd.clone(),
                 };
                 let (key, config) = self.debug_language_server(&folder, language)?;
                 self.services
@@ -957,7 +975,7 @@ impl Ide {
             DebugRequest::Launch { program, .. } => program.clone(),
             // A module runs from its project's folder (checked above).
             DebugRequest::Module { .. } => plan.cwd.clone(),
-            DebugRequest::Attach { .. } => {
+            DebugRequest::Attach { .. } | DebugRequest::Connect { .. } => {
                 evidence.lock().unwrap_or_else(|p| p.into_inner()).done = true;
                 self.debug.sessions.push(Active {
                     id,
@@ -1269,6 +1287,21 @@ impl Ide {
             self.approve_declared_plan(&provider, &mut plan)?;
         }
         self.start_debugging(plan, &format!("process {process}"))
+    }
+
+    /// Attach to a program listening for a debugger at `endpoint`
+    /// (`host:port` on this computer only; P4-026). The person's action
+    /// only: agents never attach. Detaching leaves the program running.
+    pub fn debug_attach_endpoint(&mut self, project: &str, endpoint: &str) -> Result<u64, String> {
+        let mut plan = self.debug_endpoint_plan(project, endpoint)?;
+        if let Some(provider) = self.debug_provider_of(project) {
+            self.approve_declared_plan(&provider, &mut plan)?;
+        }
+        let label = match &plan.request {
+            DebugRequest::Connect { host, port } => format!("{host}:{port}"),
+            _ => endpoint.to_owned(),
+        };
+        self.start_debugging(plan, &label)
     }
 
     /// Debug a source program with arguments (run configurations).
