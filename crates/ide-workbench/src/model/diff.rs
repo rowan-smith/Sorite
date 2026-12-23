@@ -608,6 +608,9 @@ pub struct Page {
     /// against the current file): its one choice only names it, and it is
     /// never asked for again with other sides.
     pub fixed: bool,
+    /// Lines differing only in whitespace count as equal (P4-023); the
+    /// comparison then offers no actions.
+    pub ignore_whitespace: bool,
 }
 
 impl Page {
@@ -621,6 +624,7 @@ impl Page {
             notice: None,
             editing: false,
             fixed: false,
+            ignore_whitespace: false,
         }
     }
 
@@ -932,6 +936,7 @@ mod tests {
                 diff: Some(diff(hunks, 1, 1)),
                 actions: vec![],
                 unsaved: false,
+                ignore_whitespace: false,
             }))
         };
         assert_eq!(page.next_when_empty(&view(("t", "t"), vec![])), Some(1));

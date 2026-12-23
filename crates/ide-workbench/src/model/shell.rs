@@ -44,6 +44,12 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
             "File",
             &[Editor],
         ),
+        (
+            "file.compareWithClipboard",
+            "Compare with Clipboard",
+            "File",
+            &[Editor],
+        ),
         // Cut, Copy and Paste are the core's since Phase 3 035 (it lists
         // them in the editor's menu); the shell carries them out.
         ("editor.copyLineUp", "Copy Line Up", "Edit", &[Editor]),

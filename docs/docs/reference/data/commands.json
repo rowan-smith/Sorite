@@ -962,6 +962,16 @@
   },
   {
     "category": "File",
+    "id": "file.compareWithClipboard",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Compare with Clipboard",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "File",
     "id": "file.compareWithSaved",
     "shortcut": {},
     "source": "frontend native",

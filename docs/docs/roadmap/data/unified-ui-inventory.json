@@ -589,6 +589,13 @@
    "package": "UI-005",
    "note": ""
   },
+  "file.compareWithClipboard": {
+   "native": "working",
+   "native_entry": "palette, editor tab menu",
+   "place": "Editor tab menu",
+   "package": "P4-023",
+   "note": "Clipboard text (as copied) against the editor's text; comparison bar offers Ignore Whitespace"
+  },
   "file.compareWithSaved": {
    "native": "working",
    "native_entry": "palette, editor tab menu, external-change prompt (Compare)",

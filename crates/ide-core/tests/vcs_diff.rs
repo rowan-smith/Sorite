@@ -422,3 +422,48 @@ fn editor_against_disk_is_compared_outside_a_repository() {
         matches!(ide.vcs_comparison(revision), Some(ComparisonState::Failed(e)) if e.contains("no version control repository"))
     });
 }
+
+/// P4-023 comparison modes: whitespace-only changes can be ignored (and
+/// then no provider action is offered, since it would not apply them),
+/// and the clipboard's text compares with the editor's.
+#[test]
+fn whitespace_can_be_ignored_and_the_clipboard_compared() {
+    let mut f = fixture();
+    let a = f.root.join("src/a.txt");
+    let text = fs::read_to_string(&a)
+        .unwrap()
+        .replace("line 2\n", "line  2\t\n")
+        .replace("line 9\n", "line nine\n");
+    fs::write(&a, &text).unwrap();
+    let index = DiffSide::Revision(":index".into());
+    let id = f.ide.vcs_compare(&a, index, DiffSide::Disk).unwrap();
+    let exact = f.compared(id);
+    assert_eq!(exact.diff.as_ref().unwrap().hunks.len(), 2);
+    assert!(!exact.ignore_whitespace);
+    assert!(!exact.actions.is_empty(), "staging offered");
+
+    f.ide.vcs_set_comparison_whitespace(id, true);
+    let loose = f.compared(id);
+    assert!(loose.ignore_whitespace);
+    let hunks = &loose.diff.as_ref().unwrap().hunks;
+    assert_eq!(hunks.len(), 1, "only the changed word");
+    assert_eq!(hunks[0].old_start, 8);
+    assert!(
+        loose.actions.is_empty(),
+        "no staging while whitespace is ignored"
+    );
+    f.ide.vcs_set_comparison_whitespace(id, false);
+    assert_eq!(f.compared(id).diff.as_ref().unwrap().hunks.len(), 2);
+
+    let doc = f.ide.open_file(&a).unwrap();
+    let copied = text.replace("line 5\n", "");
+    let clip = f
+        .ide
+        .vcs_compare(&a, DiffSide::Clipboard(copied.into()), DiffSide::Buffer)
+        .unwrap();
+    let view = f.compared(clip);
+    assert_eq!(view.left.label, "Clipboard");
+    assert_eq!(view.diff.as_ref().unwrap().hunks.len(), 1);
+    assert!(view.actions.is_empty());
+    let _ = doc;
+}

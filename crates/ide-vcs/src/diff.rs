@@ -250,6 +250,22 @@ pub fn diff_texts(
     diff_lines(&a, &b, limits, cancel)
 }
 
+/// Diff two texts line by line, taking lines that differ only in
+/// whitespace (spaces, tabs, anywhere in the line) as equal (P4-023
+/// comparison mode). Line numbers and texts stay the originals'.
+pub fn diff_texts_ignoring_whitespace(
+    old: &str,
+    new: &str,
+    limits: DiffLimits,
+    cancel: &Cancel,
+) -> Result<LineDiff, VcsError> {
+    let a = split_lines(old);
+    let b = split_lines(new);
+    diff_lines_by(&a, &b, limits, cancel, |text| {
+        std::borrow::Cow::Owned(text.chars().filter(|c| !c.is_whitespace()).collect())
+    })
+}
+
 /// Diff two lists of lines (compared without terminators).
 pub fn diff_lines<'t>(
     a: &[Line<'t>],
@@ -257,17 +273,28 @@ pub fn diff_lines<'t>(
     limits: DiffLimits,
     cancel: &Cancel,
 ) -> Result<LineDiff, VcsError> {
+    diff_lines_by(a, b, limits, cancel, std::borrow::Cow::Borrowed)
+}
+
+/// [`diff_lines`] comparing lines by `key`.
+fn diff_lines_by<'t>(
+    a: &[Line<'t>],
+    b: &[Line<'t>],
+    limits: DiffLimits,
+    cancel: &Cancel,
+    key: impl Fn(&'t str) -> std::borrow::Cow<'t, str>,
+) -> Result<LineDiff, VcsError> {
     let crlf = |lines: &[Line<'_>]| lines.iter().any(|l| l.eol == "\r\n");
     let lf = |lines: &[Line<'_>]| lines.iter().any(|l| l.eol == "\n");
     let line_endings_differ = (crlf(a) && lf(b)) || (lf(a) && crlf(b));
     // Intern lines so the search compares integers.
-    let mut ids: HashMap<&'t str, u32> = HashMap::new();
+    let mut ids: HashMap<std::borrow::Cow<'t, str>, u32> = HashMap::new();
     let mut intern = |lines: &[Line<'t>]| -> Vec<u32> {
         lines
             .iter()
             .map(|l| {
                 let next = ids.len() as u32;
-                *ids.entry(l.text).or_insert(next)
+                *ids.entry(key(l.text)).or_insert(next)
             })
             .collect()
     };
@@ -569,6 +596,18 @@ pub fn apply_selection(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whitespace_only_changes_can_be_ignored() {
+        let old = "fn a() {\n    one();\n}\nfn b() {}\n";
+        let new = "fn a() {\n\tone( );\n}\nfn c() {}\n";
+        let exact = diff_texts(old, new, DiffLimits::default(), &Cancel::new()).unwrap();
+        let loose = diff_texts_ignoring_whitespace(old, new, DiffLimits::default(), &Cancel::new())
+            .unwrap();
+        assert_eq!(exact.hunks.len(), 2);
+        assert_eq!(loose.hunks.len(), 1, "only the renamed function differs");
+        assert_eq!((loose.hunks[0].old_start, loose.hunks[0].new_start), (3, 3));
+    }
 
     fn diff(a: &str, b: &str) -> LineDiff {
         diff_texts(a, b, DiffLimits::default(), &Cancel::new()).unwrap()

@@ -46,6 +46,10 @@ Operations never ask for passwords. HTTPS remotes need a credential helper and S
 
 **Compare with Revision…** (palette) asks for a revision, branch or tag and compares it with the file as it is now. These comparisons are read-only.
 
+**Ignore Whitespace** on the comparison bar counts lines that differ only in spaces and tabs as unchanged, so a reindented block stops hiding the real change. While it is on, the comparison offers no stage or other provider actions, because they would leave out the whitespace changes.
+
+**Compare with Saved** and **Compare with Clipboard** (palette and the editor tab's menu) work in any open folder, with or without version control. Compare with Clipboard compares the text you copied with the editor's text, as it was when you asked. A local history copy compares from the file's history (see the editor guide).
+
 <ThemedImage
   alt="Unstaged changes of lib.rs side by side: line 5 changed from “net * 12 / 10” to “net * 6 / 5”, with Stage Selection and Stage File."
   sources={{

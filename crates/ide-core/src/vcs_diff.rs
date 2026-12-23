@@ -49,6 +49,9 @@ pub enum DiffSide {
     /// The text a refactoring preview proposes for the file (P4-013),
     /// shown before anything is applied. Offers no actions.
     Proposed(std::sync::Arc<str>),
+    /// Text from the clipboard, as it was when the comparison was asked
+    /// for (P4-023). Offers no actions.
+    Clipboard(std::sync::Arc<str>),
 }
 
 impl DiffSide {
@@ -96,6 +99,10 @@ pub struct ComparisonView {
     pub actions: Vec<ChangeAction>,
     /// The editor holds unsaved changes to the file.
     pub unsaved: bool,
+    /// Lines that differ only in whitespace were taken as equal; no
+    /// provider actions are offered then (they would not apply the
+    /// whitespace changes).
+    pub ignore_whitespace: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,6 +145,7 @@ struct ComparisonEntry {
     right: DiffSide,
     state: ComparisonState,
     started: bool,
+    ignore_whitespace: bool,
     /// Bumped per read; late results of an earlier read are dropped.
     request: u64,
     cancel: Option<Cancel>,
@@ -371,6 +379,7 @@ impl Ide {
                 right,
                 state: ComparisonState::Loading,
                 started: false,
+                ignore_whitespace: false,
                 request: 0,
                 cancel: None,
             },
@@ -391,6 +400,18 @@ impl Ide {
             && let Some(c) = entry.cancel
         {
             c.cancel();
+        }
+    }
+
+    /// Compare with or without whitespace (P4-023): lines that differ only
+    /// in spaces and tabs count as equal while `ignore` is set, and the
+    /// comparison offers no actions. Reads it again.
+    pub fn vcs_set_comparison_whitespace(&mut self, id: u64, ignore: bool) {
+        if let Some(entry) = self.vcs.diffs.comparisons.get_mut(&id)
+            && entry.ignore_whitespace != ignore
+        {
+            entry.ignore_whitespace = ignore;
+            self.vcs_reread_comparison(id);
         }
     }
 
@@ -712,6 +733,7 @@ impl Ide {
         };
         let path = entry.path.clone();
         let (left, right) = (entry.left.clone(), entry.right.clone());
+        let ignore_whitespace = entry.ignore_whitespace;
         let owner = self.vcs.owner_with(&path, Capability::Content);
         let folder = self.owner_root(&path).map(|w| w.root().to_path_buf());
         let buffer = self
@@ -783,6 +805,25 @@ impl Ide {
                         (snapshot, label.to_owned())
                     }
                     DiffSide::Disk => (diff::read_working(&path)?, "On disk".to_owned()),
+                    DiffSide::Clipboard(text) => {
+                        let content = if text.len() > diff::MAX_CONTENT_BYTES {
+                            Content::TooLarge {
+                                size: text.len() as u64,
+                            }
+                        } else {
+                            Content::Text(text.to_string())
+                        };
+                        (
+                            Snapshot {
+                                content,
+                                token: format!(
+                                    "clipboard:{}",
+                                    crate::fsio::content_hash(text.as_bytes())
+                                ),
+                            },
+                            "Clipboard".to_owned(),
+                        )
+                    }
                     DiffSide::Proposed(text) => {
                         let content = if text.len() > diff::MAX_CONTENT_BYTES {
                             Content::TooLarge {
@@ -856,6 +897,9 @@ impl Ide {
                     }
                 }
                 let d = match (text(&l.content), text(&r.content)) {
+                    (Some(a), Some(b)) if ignore_whitespace => Some(
+                        diff::diff_texts_ignoring_whitespace(a, b, DiffLimits::default(), &cancel)?,
+                    ),
                     (Some(a), Some(b)) => {
                         Some(diff::diff_texts(a, b, DiffLimits::default(), &cancel)?)
                     }
@@ -863,6 +907,7 @@ impl Ide {
                 };
                 let actions = provided
                     .as_ref()
+                    .filter(|_| !ignore_whitespace)
                     .map_or_else(Vec::new, |(repo, provider, _)| {
                         provider
                             .change_actions(repo)
@@ -885,6 +930,7 @@ impl Ide {
                     diff: d,
                     actions,
                     unsaved: false,
+                    ignore_whitespace,
                 }))
             })();
             let _ = tx.send(Message::Compared {

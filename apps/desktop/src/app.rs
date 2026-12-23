@@ -1652,6 +1652,12 @@ impl SoriteApp {
                     self.open_compare(doc);
                 }
             }
+            "file.compareWithClipboard" => {
+                if let Some(doc) = self.active() {
+                    let text = crate::clipboard::system_text().ok();
+                    self.open_clipboard_comparison(doc, text);
+                }
+            }
             "view.selectTheme" => {
                 self.open_settings(Some(ide_workbench::model::settings::Category::Appearance))
             }

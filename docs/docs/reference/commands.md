@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-293 commands.
+294 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -111,6 +111,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Clear Recent Projects |  |  | always | `recent.clear` |
 | Clone Repository… |  |  | always | `project.clone` |
 | Close Editor | Ctrl+W | ⌘W | an editor has focus | `file.close` |
+| Compare with Clipboard |  |  | an editor has focus | `file.compareWithClipboard` |
 | Compare with Saved |  |  | an editor has focus | `file.compareWithSaved` |
 | Copy Path |  |  | always | `file.copyPath` |
 | Copy Path |  |  | always | `recent.copyPath` |

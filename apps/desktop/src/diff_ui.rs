@@ -85,6 +85,7 @@ enum Act {
     Refresh,
     OpenFile,
     Edit(bool),
+    Whitespace(bool),
 }
 
 fn tint(c: [u8; 4], alpha: u8) -> [u8; 4] {
@@ -193,6 +194,31 @@ impl SoriteApp {
         )
     }
 
+    /// Compare with Clipboard: the clipboard's text against the editor's
+    /// (P4-023). Says why when the clipboard holds no text.
+    pub(super) fn open_clipboard_comparison(&mut self, doc: DocumentId, clipboard: Option<String>) {
+        let Some(path) = self.ide.document(doc).map(|d| d.path.clone()) else {
+            return;
+        };
+        let Some(text) = clipboard.filter(|t| !t.is_empty()) else {
+            self.notify(Notice::Info(
+                "The clipboard holds no text to compare with".into(),
+            ));
+            return;
+        };
+        if !self.open_core_comparison(
+            path,
+            DiffSide::Clipboard(text.into()),
+            DiffSide::Buffer,
+            "clipboard",
+            "Clipboard ↔ editor",
+        ) {
+            self.notify(Notice::Info(
+                "Only files in an open folder can be compared with the clipboard".into(),
+            ));
+        }
+    }
+
     /// Open the core's comparison of two sides of `path` in a comparison
     /// tab; false when the core refuses it.
     pub(super) fn open_core_comparison(
@@ -278,7 +304,9 @@ impl SoriteApp {
                     tabs.docs.insert(new, d);
                 }
                 tabs.asked.insert(new, (left, right));
+                let ignore = page.ignore_whitespace;
                 tabs.pages.insert(new, page);
+                self.ide.vcs_set_comparison_whitespace(new, ignore);
                 self.shell
                     .groups
                     .replace(&TabKey::Comparison(id), TabKey::Comparison(new));
@@ -503,6 +531,17 @@ impl SoriteApp {
                         if ui.button(label).clicked() {
                             act = Some(Act::Layout(other));
                         }
+                        let mut ignore = page.ignore_whitespace;
+                        if ui
+                            .checkbox(&mut ignore, "Ignore Whitespace")
+                            .on_hover_text(
+                                "Count lines that differ only in spaces and tabs as unchanged \
+                                 (no stage or revert actions while on)",
+                            )
+                            .changed()
+                        {
+                            act = Some(Act::Whitespace(ignore));
+                        }
                     }
                     if ui
                         .button("Refresh")
@@ -631,6 +670,12 @@ impl SoriteApp {
                 if let Some(p) = self.diff_tabs.pages.get_mut(id) {
                     p.layout = layout;
                 }
+            }
+            Act::Whitespace(ignore) => {
+                if let Some(p) = self.diff_tabs.pages.get_mut(id) {
+                    p.ignore_whitespace = ignore;
+                }
+                self.ide.vcs_set_comparison_whitespace(id, ignore);
             }
             Act::Switch(to) => self.switch_comparison(id, to, false),
             Act::Next(forward) => {
