@@ -27,6 +27,7 @@ api = "^0.1"
 
 [[contributes.languages]]
 id = "typescript"
+comments = { line = "//", block = ["/*", "*/"] }
 name = "TypeScript"
 icon = { badge = "TS", tone = "blue" }
 extensions = ["ts", "mts", "cts"]
@@ -46,6 +47,7 @@ profiling = "sorite.javascript/tasks"
 
 [[contributes.languages]]
 id = "typescriptreact"
+comments = { line = "//", block = ["/*", "*/"] }
 name = "TypeScript JSX"
 icon = { badge = "TSX", tone = "teal" }
 extensions = ["tsx"]
@@ -65,6 +67,7 @@ profiling = "sorite.javascript/tasks"
 
 [[contributes.languages]]
 id = "javascript"
+comments = { line = "//", block = ["/*", "*/"] }
 name = "JavaScript"
 icon = { badge = "JS", tone = "yellow" }
 classify = [

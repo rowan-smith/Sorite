@@ -731,6 +731,32 @@
   },
   {
     "category": "Edit",
+    "id": "editor.toggleLineComment",
+    "shortcut": {
+      "macos": "⌘/",
+      "windowsLinux": "Ctrl+/"
+    },
+    "source": "frontend native",
+    "title": "Toggle Line Comment",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
+    "id": "editor.toggleBlockComment",
+    "shortcut": {
+      "macos": "⌥⇧A",
+      "windowsLinux": "Alt+Shift+A"
+    },
+    "source": "frontend native",
+    "title": "Toggle Block Comment",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
     "id": "editor.duplicateLine",
     "shortcut": {
       "macos": "⌥⇧↓",

@@ -26,6 +26,7 @@ api = "^0.1"
 
 [[contributes.languages]]
 id = "c"
+comments = { line = "//", block = ["/*", "*/"] }
 name = "C"
 icon = { badge = "C", tone = "blue" }
 extensions = ["c"]
@@ -48,6 +49,7 @@ dependencies = "sorite.cpp/dependencies"
 # superset for headers.
 [[contributes.languages]]
 id = "cpp"
+comments = { line = "//", block = ["/*", "*/"] }
 name = "C++"
 icon = { badge = "C++", tone = "blue" }
 classify = [

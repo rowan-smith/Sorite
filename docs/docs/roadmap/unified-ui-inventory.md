@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 356 working, 0 partial, 0 missing.
+Totals: 358 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -85,6 +85,8 @@ Totals: 356 working, 0 partial, 0 missing.
 | Move Line Down | `editor.moveLineDown` | palette, application menu, key | page command (palette) | working | Editor: keys | NF-013 |
 | Move Line Up | `editor.moveLineUp` | palette, application menu, key | page command (palette) | working | Editor: keys | NF-013 |
 | Surround With Template… | `editor.surroundWith` | palette, application menu, editor context menu | page command (palette) | working | Editor: context menu and keys | NF-013 |
+| Toggle Block Comment | `editor.toggleBlockComment` | palette, application menu, key | none (native shell only) | working | Editor: keys | P4-023 |
+| Toggle Line Comment | `editor.toggleLineComment` | palette, application menu, key | none (native shell only) | working | Editor: keys | P4-023 |
 
 ### Extensions
 

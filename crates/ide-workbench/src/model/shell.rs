@@ -50,6 +50,18 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
         ("editor.duplicateLine", "Duplicate Line", "Edit", &[Editor]),
         ("editor.deleteLine", "Delete Line", "Edit", &[Editor]),
         (
+            "editor.toggleLineComment",
+            "Toggle Line Comment",
+            "Edit",
+            &[Editor],
+        ),
+        (
+            "editor.toggleBlockComment",
+            "Toggle Block Comment",
+            "Edit",
+            &[Editor],
+        ),
+        (
             "editor.surroundWith",
             "Surround With Template…",
             "Edit",
@@ -294,6 +306,17 @@ pub fn line_command(id: &str) -> Option<ide_editor_view::LineOp> {
         "editor.copyLineUp" => LineOp::Copy(true),
         "editor.duplicateLine" => LineOp::Copy(false),
         "editor.deleteLine" => LineOp::Delete,
+        _ => return None,
+    })
+}
+
+/// The comment toggle for a command id (P4-023): the app hands it to the
+/// focused editor with the document language's tokens.
+pub fn comment_command(id: &str) -> Option<ide_editor_view::CommentKind> {
+    use ide_editor_view::CommentKind;
+    Some(match id {
+        "editor.toggleLineComment" => CommentKind::Line,
+        "editor.toggleBlockComment" => CommentKind::Block,
         _ => return None,
     })
 }

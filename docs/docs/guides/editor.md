@@ -45,6 +45,17 @@ The core applies its typing rules (auto-indent, closing brackets and quotes, del
 
 They act on every line that has a caret or a selection, as one undo step. Neighbouring lines move together as one block.
 
+## Comments
+
+| Command | Key |
+|---|---|
+| Toggle Line Comment | **Ctrl+/** (**⌘/**) |
+| Toggle Block Comment | **Shift+Alt+A** (**⌥⇧A**) |
+
+**Toggle Line Comment** comments every line that has a caret or a selection, with the token at the block's least indentation (`// ` in Rust, `# ` in Python, TOML and YAML, `-- ` in SQL). If every non-blank line is already commented it removes the comments instead. Blank lines are left alone. **Toggle Block Comment** wraps each selection in the language's block comment (`/* … */`), or unwraps one that is selected or that the selection sits right inside; with no selection it inserts an empty comment around the caret. A language with only block comments (Markdown's `<!-- -->`) uses them for the line toggle too. Both are one undo step.
+
+The tokens come from the language's contribution: a language that declares none says so, and nothing changes. An extension declares them as `comments = { line = "//", block = ["/*", "*/"] }` on its language.
+
 ## Folding
 
 The fold markers in the gutter show which blocks can fold: **v** for an open block, **>** for a folded one. Click a marker, or use the keys:
@@ -155,6 +166,8 @@ Exact results from a language server are listed apart from approximate or textua
 | rust-analyzer | The selected Cargo feature (`<crate>: feature <name>`), on top of the default features. |
 
 Other servers do not follow a selection yet. While one does not (or the compile database is missing), results say they follow the server's default, and refactorings that depend on them are refused.
+
+After you choose, a notification says how far the choice got: *not applied* (the server cannot follow it), *requested* (the server's launch would follow it, but the running server started before it, for example because the compile database was written afterwards: choose it again to restart the server), or *applied* (the running server was started with it). No server confirms which configuration it uses yet, so *applied* means Sorite launched it that way.
 
 ### Macros, headers and includes
 

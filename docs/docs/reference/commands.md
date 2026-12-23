@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-286 commands.
+288 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -90,6 +90,8 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Save Last Multi-File Change |  |  | always | `edit.saveLastChangeSet` |
 | Select All | Ctrl+A | ⌘A | an editor has focus | `edit.selectAll` |
 | Surround With Template… |  |  | an editor has focus | `editor.surroundWith` |
+| Toggle Block Comment | Alt+Shift+A | ⌥⇧A | an editor has focus | `editor.toggleBlockComment` |
+| Toggle Line Comment | Ctrl+/ | ⌘/ | an editor has focus | `editor.toggleLineComment` |
 | Undo | Ctrl+Z | ⌘Z | an editor has focus | `edit.undo` |
 | Undo Last Multi-File Change |  |  | always | `edit.undoLastChangeSet` |
 

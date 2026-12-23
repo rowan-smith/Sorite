@@ -25,6 +25,7 @@ api = "^0.1"
 
 [[contributes.languages]]
 id = "python"
+comments = { line = "#" }
 name = "Python"
 icon = { badge = "PY", tone = "blue" }
 classify = [

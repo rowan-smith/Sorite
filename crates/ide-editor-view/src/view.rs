@@ -100,6 +100,8 @@ pub enum Action {
     AcceptGhost,
     /// Move, copy or delete the lines of every selection.
     Lines(crate::LineOp),
+    /// Toggle line or block comments with the language's tokens.
+    Comment(crate::CommentKind, crate::CommentTokens),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -1780,6 +1782,10 @@ impl View {
             Action::Lines(op) => {
                 self.goal_x = None;
                 crate::line_op(src, &self.sels, op)
+            }
+            Action::Comment(kind, tokens) => {
+                self.goal_x = None;
+                crate::comment_op(src, &self.sels, &tokens, kind)
             }
             Action::Preedit(t) => {
                 self.preedit = (!t.is_empty()).then_some(t);

@@ -470,6 +470,20 @@
    "package": "NF-013",
    "note": "CodeMirror's fold key Ctrl+Alt+[ (kept by the editor: the key map has no bracket keys yet); server ranges, else indentation"
   },
+  "editor.toggleBlockComment": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor: keys",
+   "package": "P4-023",
+   "note": "Language-declared tokens (comments in the language contribution); every caret's lines or selection, one undo step"
+  },
+  "editor.toggleLineComment": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor: keys",
+   "package": "P4-023",
+   "note": "Language-declared tokens (comments in the language contribution); every caret's lines or selection, one undo step"
+  },
   "editor.unfold": {
    "native": "working",
    "native_entry": "palette, application menu, key, gutter",

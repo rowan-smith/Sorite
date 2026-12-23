@@ -9,6 +9,7 @@
 //! produces a [`Scene`] of rectangles and textured quads in physical pixels.
 
 mod atlas;
+mod comments;
 mod layout;
 mod lines;
 pub mod raster;
@@ -17,6 +18,7 @@ pub mod testing;
 mod view;
 
 pub use atlas::Atlas;
+pub use comments::{CommentKind, CommentTokens, comment_op};
 pub use layout::{Colors, LABEL_MAX_CHARS, Label, Shared, Style};
 pub use lines::{LineOp, line_op};
 pub use view::{

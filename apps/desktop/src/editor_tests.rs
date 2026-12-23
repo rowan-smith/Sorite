@@ -261,6 +261,32 @@ fn line_keys_move_copy_and_delete_lines_as_the_webview_editor() {
     assert_eq!(active_text(h.state()), "two\none\nthree\n");
 }
 
+/// Comment toggling (P4-023) uses the tokens the document's language
+/// declares: `#` for TOML, none at all for plain text.
+#[test]
+fn comment_keys_toggle_the_languages_own_comments() {
+    let (_dir, mut h) = editor_in("conf.toml", "a = 1\n  b = 2\n", "", None);
+    caret(&mut h, 2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Slash);
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "# a = 1\n  b = 2\n");
+    assert_eq!(core_selection(&h), (4, 4), "the caret follows its text");
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("editor.toggleLineComment", &ctx);
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "a = 1\n  b = 2\n");
+    // TOML has no block comment: said, nothing changes.
+    h.state_mut().run_command("editor.toggleBlockComment", &ctx);
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "a = 1\n  b = 2\n");
+    let said = super::kit::notices(h.state());
+    assert!(said.contains("declares no block comments"), "{said}");
+    // One undo step brings the comment back.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "# a = 1\n  b = 2\n");
+}
+
 #[test]
 fn split_panes_show_one_document_and_keep_their_own_carets() {
     let (_dir, mut h) = editor_with("one\ntwo\nthree\n", "");

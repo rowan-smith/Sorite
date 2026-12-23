@@ -485,6 +485,7 @@ mod tests {
                 source: ide_languages::DefinitionSource::Extension("test".into()),
                 icon: None,
                 classify: Vec::new(),
+                comments: None,
             })
             .unwrap();
         let a = DeclarationIndexer::new(&registry).unwrap();

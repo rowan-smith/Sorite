@@ -1149,7 +1149,49 @@ impl SoriteApp {
         self.dialog = Some(Dialog::Surround(doc, Picker::default()));
     }
 
+    /// Toggle comments in the focused editor with its language's tokens
+    /// (P4-023); a language that declares none says so.
+    fn toggle_comment(&mut self, kind: ide_editor_view::CommentKind, ctx: &egui::Context) {
+        let Some(doc) = self.active() else {
+            self.notify(Notice::Info("Open a file first".into()));
+            return;
+        };
+        let comments = self.ide.document(doc).and_then(|d| {
+            self.ide
+                .languages()
+                .get(&d.language)
+                .and_then(|l| l.comments.clone())
+        });
+        let tokens = comments.map(|c| ide_editor_view::CommentTokens {
+            line: c.line,
+            block: c.block,
+        });
+        let usable = tokens.as_ref().is_some_and(|t| match kind {
+            ide_editor_view::CommentKind::Line => t.line.is_some() || t.block.is_some(),
+            ide_editor_view::CommentKind::Block => t.block.is_some(),
+        });
+        let Some(tokens) = tokens.filter(|_| usable) else {
+            let what = match kind {
+                ide_editor_view::CommentKind::Line => "comments",
+                ide_editor_view::CommentKind::Block => "block comments",
+            };
+            self.notify(Notice::Info(format!(
+                "This file's language declares no {what}"
+            )));
+            return;
+        };
+        let view = self.views.entry(doc).or_default();
+        view.scripted
+            .push(ide_editor_view::Action::Comment(kind, tokens));
+        view.request_focus = true;
+        ctx.request_repaint();
+    }
+
     fn run_command(&mut self, id: &str, ctx: &egui::Context) {
+        if let Some(kind) = ide_workbench::model::shell::comment_command(id) {
+            self.toggle_comment(kind, ctx);
+            return;
+        }
         if let Some(op) = ide_workbench::model::shell::line_command(id) {
             // The focused editor computes the edit from its own text, on
             // the next frame, through the same path as its keys.

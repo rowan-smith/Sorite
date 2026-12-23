@@ -4562,6 +4562,9 @@ impl Ide {
                 source: DefinitionSource::Extension(contributed.extension_id.clone()),
                 icon: item.icon(),
                 classify: item.classify_rules(),
+                comments: item
+                    .comment_tokens()
+                    .map(|(line, block)| ide_languages::CommentSyntax { line, block }),
             };
             if let Err(err) = languages.register(definition) {
                 self.notices.push(Notice::Warning(format!(

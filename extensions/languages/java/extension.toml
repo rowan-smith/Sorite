@@ -26,6 +26,7 @@ api = "^0.1"
 
 [[contributes.languages]]
 id = "java"
+comments = { line = "//", block = ["/*", "*/"] }
 name = "Java"
 icon = { badge = "J", tone = "red" }
 classify = [

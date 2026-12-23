@@ -33,8 +33,8 @@ pub use ide_language_api::relations;
 pub use ide_language_api::testing;
 pub use ide_language_api::{Capability, CapabilitySet, DocumentCapabilities, ProviderKind};
 pub use language::{
-    DefinitionSource, IconTone, LanguageDefinition, LanguageIcon, LanguageId, LanguageRegistry,
-    PLAIN_TEXT, RegistrationError,
+    CommentSyntax, DefinitionSource, IconTone, LanguageDefinition, LanguageIcon, LanguageId,
+    LanguageRegistry, PLAIN_TEXT, RegistrationError,
 };
 pub use syntax::{GrammarId, HighlightClass, HighlightSpan, SyntaxEdit, SyntaxError, SyntaxTree};
 pub use syntax_service::{
