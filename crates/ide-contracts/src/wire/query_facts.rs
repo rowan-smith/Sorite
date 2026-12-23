@@ -134,8 +134,8 @@ pub struct QueryFact {
     /// A loop iterates the result where it is written.
     pub iterated: bool,
     /// Part of an expression given to a query provider: it does not run as
-    /// written.
-    pub quoted: bool,
+    /// written. `None` when that is not established.
+    pub quoted: Option<bool>,
     pub provenance: Provenance,
 }
 
@@ -167,13 +167,17 @@ impl QueryFact {
     }
 
     pub fn outcome(&self) -> QueryOutcome {
-        if self.quoted {
+        if self.quoted == Some(true) {
             return QueryOutcome::Translated;
         }
         // An operator that runs the query does so whatever follows it.
         let steps = self.steps.iter().map(|s| s.execution.runs_now());
         if self.iterated || steps.clone().any(|s| s == Some(true)) {
-            QueryOutcome::Runs
+            match self.quoted {
+                Some(_) => QueryOutcome::Runs,
+                // Here, or in what a provider makes of the expression.
+                None => QueryOutcome::Unresolved,
+            }
         } else if steps.into_iter().any(|s| s.is_none()) {
             QueryOutcome::Unresolved
         } else {
@@ -272,7 +276,7 @@ mod tests {
             },
             steps: executions.iter().map(|e| step(*e)).collect(),
             iterated: false,
-            quoted: false,
+            quoted: Some(false),
             provenance: Provenance {
                 source: FactSource::new("t", "1").unwrap(),
                 confidence: Confidence::Authoritative,
@@ -296,7 +300,9 @@ mod tests {
         let mut q = query(&[Streaming]);
         q.iterated = true;
         assert_eq!(q.outcome(), QueryOutcome::Runs);
-        q.quoted = true;
+        q.quoted = None;
+        assert_eq!(q.outcome(), QueryOutcome::Unresolved);
+        q.quoted = Some(true);
         assert_eq!(q.outcome(), QueryOutcome::Translated);
     }
 

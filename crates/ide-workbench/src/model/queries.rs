@@ -133,6 +133,10 @@ fn row(fact: &QueryFact, text: &dyn Fn(&FactLocation) -> Option<String>) -> Quer
     if fact.steps.iter().any(|s| s.flow == QueryFlow::Parallel) {
         notes.push("Runs on several threads.");
     }
+    if fact.quoted.is_none() {
+        notes
+            .push("Written inside another query: it runs here only if that one is not translated.");
+    }
     if fact.iterated {
         notes.push("A loop iterates the result here.");
     }
@@ -281,7 +285,7 @@ mod tests {
                 },
             }],
             iterated: false,
-            quoted: false,
+            quoted: Some(false),
             provenance: Provenance {
                 source: FactSource::new("sorite.roslyn", "1.0.0").unwrap(),
                 confidence,

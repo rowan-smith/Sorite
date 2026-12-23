@@ -366,3 +366,163 @@ fn csharp_server_measurements() {
         ms(back),
     );
 }
+
+/// What the LINQ Inspector costs (ADR 0108 stage 2): Sorite's own reading,
+/// then the extension inside the running server: loading it, first and
+/// warm answers, answers after an edit, an answer no longer wanted, and
+/// the server tree's memory and CPU before and after. Without
+/// `SORITE_ROSLYN_EXTENSION` (a folder with the built extension) the same
+/// steps run with no compiler facts: the control for memory and CPU.
+#[test]
+#[ignore = "requires the .NET SDK, roslyn-language-server and a restored solution (SORITE_DOTNET_BASELINE)"]
+fn csharp_query_measurements() {
+    use ide_core::queries::Answer;
+    const ASKS: usize = 100;
+    let (Some(folder), Some(file), Some(symbol)) = (
+        env("SORITE_DOTNET_BASELINE"),
+        env("SORITE_DOTNET_FILE"),
+        env("SORITE_DOTNET_SYMBOL"),
+    ) else {
+        eprintln!("SORITE_DOTNET_BASELINE, _FILE or _SYMBOL not set: skipped");
+        return;
+    };
+    let folder = ide_core::workspace::canonicalize(&PathBuf::from(folder)).unwrap();
+    let path = folder.join(&file);
+    let config = tempfile::tempdir().unwrap();
+    let mut options = IdeOptions::new(ConfigPaths::at(config.path()));
+    let extension = env("SORITE_ROSLYN_EXTENSION");
+    if let Some(folder) = &extension {
+        options.server_extensions = vec![folder.into()];
+    }
+    let mut ide = Ide::new(options);
+    ide.set_experimental_server("sorite.csharp/roslyn", true)
+        .unwrap();
+    ide.open_workspace(&folder).unwrap();
+    ide.request_projects().unwrap();
+    timed(&mut ide, Duration::from_secs(120), |ide| {
+        matches!(ide.projects(), ide_core::ProjectsState::Ready(_)) && ide.indexing_idle()
+    })
+    .expect("discovery");
+    let limit = Duration::from_secs(120);
+
+    // Restricted: no server runs, and syntax answers alone.
+    let doc = ide.open_file(&path).unwrap();
+    let mut native = Vec::new();
+    for _ in 0..ASKS {
+        ide.inspect_queries(doc).unwrap();
+        native.push(
+            timed(&mut ide, limit, |ide| {
+                ide.query_report()
+                    .is_some_and(|r| r.preliminary != Answer::Waiting)
+            })
+            .expect("a preliminary answer"),
+        );
+    }
+    let first_native = native[0];
+    let native_found = ide.query_report().unwrap().facts().len();
+    ide.close_document(doc, true).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+
+    let mut tree = Tree::default();
+    let (doc, at, _, loaded) = first_answer(&mut ide, &path, &symbol, &mut tree);
+    // The same warm state in both runs before the first sample.
+    for _ in 0..ASKS {
+        ide.clear_hover();
+        ide.request_hover(doc, at).unwrap();
+        timed(&mut ide, limit, |ide| ide.hover().is_some()).expect("a hover");
+    }
+    let settle = |ide: &mut Ide, tree: &mut Tree| {
+        let from = Instant::now();
+        while from.elapsed() < Duration::from_secs(10) {
+            ide.poll(Instant::now());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        tree.sample(ide);
+        (
+            tree.pss_kib.unwrap_or(0) / 1024,
+            tree.rss_kib / 1024,
+            tree.cpu_ns,
+        )
+    };
+    let before = settle(&mut ide, &mut tree);
+
+    let ask = |ide: &mut Ide| {
+        ide.inspect_queries(doc).unwrap();
+        timed(ide, limit, |ide| {
+            ide.query_report()
+                .is_some_and(|r| r.compiler != Answer::Waiting)
+        })
+        .expect("an answer")
+    };
+    let first = ask(&mut ide);
+    let (found, partial, context) = match &ide.query_report().unwrap().compiler {
+        Answer::Ready(c) => (c.facts.len(), c.partial.clone(), c.context.clone()),
+        other => {
+            assert!(extension.is_none(), "{other:?}");
+            (0, None, None)
+        }
+    };
+    let after_first = settle(&mut ide, &mut tree);
+    let mut warm: Vec<Duration> = (0..ASKS).map(|_| ask(&mut ide)).collect();
+    let after_warm = settle(&mut ide, &mut tree);
+    // Each edit makes the server compile the file again.
+    let mut edited = Vec::new();
+    for _ in 0..21 {
+        let end = ide.document(doc).unwrap().text.len_chars();
+        ide.set_selection(doc, Selection::caret(end));
+        ide.edit(doc, EditCommand::Insert("\n// edited".into()));
+        edited.push(ask(&mut ide));
+    }
+    let after_edits = settle(&mut ide, &mut tree);
+    // Asked and at once not wanted: how long Sorite still waits, and what
+    // the server spends on it.
+    let mut dropped = Vec::new();
+    for _ in 0..21 {
+        ide.inspect_queries(doc).unwrap();
+        let end = ide.document(doc).unwrap().text.len_chars();
+        ide.set_selection(doc, Selection::caret(end));
+        ide.edit(doc, EditCommand::Insert(" x".into()));
+        dropped.push(
+            timed(&mut ide, limit, |ide| {
+                ide.query_report()
+                    .is_some_and(|r| r.compiler != Answer::Waiting)
+            })
+            .expect("an end"),
+        );
+    }
+    let after_dropped = settle(&mut ide, &mut tree);
+    let cpu = |a: (u64, u64, u64), b: (u64, u64, u64)| (b.2 - a.2) as f64 / 1e6;
+    println!(
+        "extension={} folder={} file={file} first_hover_ms={} native_first_ms={} native_ms={}/{}/{} native_queries={native_found} first_ms={} warm_ms={}/{}/{} queries={found} context={context:?} partial={partial:?} edited_ms={}/{} dropped_ms={}/{} pss_mib={}/{}/{}/{}/{} rss_mib={}/{}/{}/{}/{} cpu_ms_first={:.0} cpu_ms_100_warm={:.0} cpu_ms_21_edited={:.0} cpu_ms_21_dropped={:.0}",
+        extension.is_some(),
+        folder.display(),
+        ms(loaded),
+        ms(first_native),
+        percentile(&mut native, 50),
+        percentile(&mut native, 95),
+        percentile(&mut native, 99),
+        ms(first),
+        percentile(&mut warm, 50),
+        percentile(&mut warm, 95),
+        percentile(&mut warm, 99),
+        percentile(&mut edited, 50),
+        percentile(&mut edited, 95),
+        percentile(&mut dropped, 50),
+        percentile(&mut dropped, 95),
+        before.0,
+        after_first.0,
+        after_warm.0,
+        after_edits.0,
+        after_dropped.0,
+        before.1,
+        after_first.1,
+        after_warm.1,
+        after_edits.1,
+        after_dropped.1,
+        cpu(before, after_first),
+        cpu(after_first, after_warm),
+        cpu(after_warm, after_edits),
+        cpu(after_edits, after_dropped),
+    );
+    ide.shutdown();
+}

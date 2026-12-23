@@ -4,8 +4,8 @@
 - Date: 2026-12-22
 - Builds on: [0099](./0099-semantic-fact-model-and-provider-tiers.md) (semantic facts), [0103](./0103-logical-project-model.md) and [0104](./0104-project-model-evaluation-host.md) (project model and evaluation), [0105](./0105-workspace-refactoring-transactions.md) (refactoring transactions), [0106](./0106-refactoring-operations-by-provider-capability.md) (refactoring operations), [0064](./0064-unsafe-rust-exception-policy.md) and [0102](./0102-agent-process-containment.md) (process rules)
 
-:::info Only stage 1 is built
-The unmodified Roslyn language server can be turned on as an experiment. No other new executable, process boundary or analysis host is implemented without separate owner approval. Change Signature and Safe Delete stay unavailable until then, rather than approximated with text.
+:::info Stages 1 and 2 are built
+The Roslyn language server can be turned on as an experiment, with one read-only Sorite extension for the LINQ Inspector. No other new executable, process boundary or analysis host is implemented without separate owner approval. Change Signature and Safe Delete stay unavailable until then, rather than approximated with text.
 :::
 
 ## Question
@@ -108,7 +108,7 @@ The same harness measures every candidate. The figures for C need the unmodified
 ## Stages (each needs owner approval)
 
 1. **Measure C unmodified** (done, [results](#stage-1-results)). Add a provider entry that can start `roslyn-language-server` instead of csharp-ls (setting, off by default), and run the baseline harness and the P4-011 to P4-014 real-server tests against it. No Sorite code runs inside it.
-2. **Prototype the extension** with one read-only capability (operation-tree facts for the LINQ Inspector), measured for added memory and latency.
+2. **Prototype the extension** with one read-only capability (operation-tree facts for the LINQ Inspector), measured for added memory and latency (done, [results](#stage-2-results)).
 3. **Edits:** Change Signature and Safe Delete as response-carried edits through ADR 0105, with the late-answer tests of requirement 10.
 4. **Decide the default** between csharp-ls and C on the measurements.
 
@@ -200,6 +200,115 @@ Can the server answer for the framework and configuration the person selected? T
 - The server is a prerelease package. Its version moves with Roslyn's development, and the project-loading notifications are not part of the LSP standard.
 - Razor files, projects of the old non-SDK format and solutions of more than 1,000 files were not tried.
 - The server watches files with its own in-process watcher, because Sorite does not offer client-side watching. Changes to project files while it runs were not tested.
+
+## Stage 2 results {#stage-2-results}
+
+Approved by the owner on 2026-12-23 as a bounded experiment. csharp-ls stays the default, the Roslyn server stays off by default, and nothing here changes code.
+
+### What was added {#stage-2-added}
+
+- **One extension assembly**, `Sorite.Roslyn.dll` (`extensions/languages/dotnet/roslyn`), loaded into the Roslyn server that already serves the solution. It has two handlers: one that states its versions, and one that reads the LINQ queries of a document from the compiler's operation trees. There is no second process, workspace or index.
+- **The [LINQ Inspector](../guides/linq-inspector.md)**, which shows approximate facts from syntax first and then the compiler's.
+- **Query facts** in the shared fact model, and the rules for loading, refusing and dropping answers ([Languages](../architecture/languages.md#server-extensions)).
+- **A differential harness** for any language (`crates/ide-core/tests/tests_support/differential.rs`), with C# as its first user.
+
+The server's extension requests (`server/_vs_activateExtension` and the `_vs_dispatchExtensionMessage` pair) and the handler interfaces are marked experimental by Roslyn. The extension therefore accepts exactly one server build. The server does not report its version, so the extension's first answer does.
+
+### How correctness was judged {#stage-2-correctness}
+
+Expected results were written by hand from the C# specification and the documentation of the standard operators, before any provider ran. They are comments in a fixture solution (`extensions/languages/dotnet/tests/fixtures/intelligence`): overloads, generics, extension methods, partial types, records, aliases, shadowing, conditional code for two target frameworks, Unicode, code that does not compile, `IQueryable`, `IAsyncEnumerable`, PLINQ, custom operators, and types that only look like LINQ.
+
+- Each provider ran alone on a fresh copy, first with the saved text and then with the same unsaved edits.
+- Places are compared as UTF-8 byte offsets. A value counts as equivalent only through a named rule with a reason.
+- A disagreement with no written expectation is recorded as unresolved. Providers never outvote each other: both C# servers use the same compiler, so their agreement proves little.
+- The .NET compiler confirms the expected errors, and `roslyn/behaviour` confirms the operator table by calling all 270 operators of `System.Linq` and checking what each one reads and when.
+
+| Capability (expected facts: saved, edited) | Sorite, from syntax | csharp-ls 0.28.0 | Roslyn 5.13 | Roslyn with the extension |
+|---|---|---|---|---|
+| LINQ facts (103, 106) | 84 right without types, 18 missing, 1 wrong, 8 false (saved text) | Unsupported | Unsupported | All right |
+| Definitions (14, 14) | Unsupported | All right | All right | All right |
+| References of 9 symbols (20, 20) | Unsupported | All right | All right | All right |
+| Compiler errors (4, 5) | Unsupported | All right | All right | All right |
+| Declarations (37, 38) | 32 right, 5 missing, 1 false (saved text) | 31 right, 1 defect, 7 accepted differences | 33 right, 1 defect, 4 accepted differences | As Roslyn |
+
+**Defects found:**
+
+| Where | Defect | State |
+|---|---|---|
+| Sorite | A query inside another query's lambda was said to run there, which is wrong when a provider translates it | Fixed: not established |
+| Sorite | `Take(3).ToList()` was not read as a query | Fixed |
+| Sorite | C# events were listed as properties | Fixed: fields |
+| Sorite's extension | For a file of several target frameworks it answered for the server's default, which follows load order: two of three runs on Newtonsoft.Json answered for a framework without `System.Linq` | Fixed: the newest framework, unless one is selected |
+| Sorite's operator table | `TryGetNonEnumeratedCount` was said to run the query | Fixed: not established |
+| csharp-ls | Events are missing from the outline | Recorded |
+| Roslyn | Constructors are listed as methods in the outline | Recorded |
+
+**Known limits of the syntax reading**, checked in every test run: it reads inactive `#if` branches, takes calls of the same names on other types for LINQ, and stops at operators it does not know. While a file has syntax errors, the editor's incremental syntax tree can also differ from a fresh one around the error. Once the error is gone the two are equal again (tested with a fixed sequence of edits).
+
+### Cost of the extension {#stage-2-cost}
+
+Measured like stage 1 (`csharp_query_measurements`, release build, same machine, solutions and server versions): three runs without and three with the extension, one at a time. Medians. Advisory. The files hold 14 queries (Newtonsoft.Json, `ReflectionUtils.cs`) and 56 (MediatR, `ServiceRegistrar.cs`).
+
+| Speed | Small (MediatR) | Medium (Newtonsoft.Json) |
+|---|---|---|
+| Approximate answer, no server needed: p50, p95, p99 | 16, 19 and 32 ms | 14, 18 and 25 ms |
+| First compiler answer, which loads the extension | 0.8 s (0.6 to 1.0) | 0.3 s (0.3 to 0.6) |
+| Later compiler answers: p50, p95, p99 | 16, 34 and 92 ms | 10, 16 and 51 ms |
+| Compiler answer after an edit: p50, p95 | 156 and 227 ms | 97 and 159 ms |
+| Sorite stops waiting for an answer that an edit made useless | Under 0.1 ms | Under 0.1 ms |
+
+| Cost compared with the same server without it | Small | Medium |
+|---|---|---|
+| Memory before the first question (PSS) | None: it is not loaded | None |
+| Memory after the first answer | +11 MiB | +7 MiB |
+| Memory after 100 answers | +36 MiB | +36 MiB |
+| Memory after 21 edits, each followed by a question | +105 MiB | +106 MiB |
+| CPU of the first answer | 3.1 s | 3.2 s |
+| CPU of an answer without and with an edit before it | 0.04 and 0.34 s | 0.03 and 0.23 s |
+
+- **Someone who never opens the LINQ Inspector pays nothing.** The extension is loaded by the first question.
+- **The memory is mostly the compiler's**, not the extension's: a question makes the server compile the file's project, which hover does not always do. Runs differ by about 50 MiB, so treat these as sizes, not exact figures.
+- **The real cost is the server itself**, as [stage 1](#stage-1-measurements) measured: 30 to 80 % more memory after loading than csharp-ls.
+- A dropped question was not seen to cost the server extra work: 21 of them used less CPU than the run without the extension, which only shows that the difference is below the noise.
+
+Closing and reopening the project was not measured again: the extension lives and ends with the server process.
+
+### Platforms {#stage-2-platforms}
+
+Linux x86_64: everything above. Windows and macOS: not run yet. The CI input `csharp_providers` runs the operator check, the four-way comparison, the real-server tests with the Roslyn server and advisory measurements on all three.
+
+### Native promotion candidates {#stage-2-promotion}
+
+Stages of the [promotion process](../architecture/adaptive-hybrid-intelligence.md#capability-promotion). None changes routing now.
+
+| Capability, C# | Stage reached | Evidence and what is missing |
+|---|---|---|
+| Declarations of active code (types, methods, constructors, properties, fields, enum members) | Comparative verification; the candidate for the next stage | All right in the fixture. Missing: record parameters, indexers, operators, aliases, `#if` evaluation, and a larger corpus |
+| Folding and enclosing ranges in code without syntax errors | Comparative verification | Incremental equals fresh. No server comparison yet |
+| LINQ from names | Supplementary, always labelled approximate | Must not be promoted: names cannot tell LINQ from other methods, and types are unknown |
+| Definitions, references, diagnostics | Not started | Need binding, which stays with the compiler |
+
+### Recommendation {#stage-2-recommendation}
+
+**Keep the Roslyn server optional, with the extension as an experiment, and keep csharp-ls the default.** The extension is worth its small added cost to someone who already runs the Roslyn server. LINQ facts alone do not justify the cost of the server for everyone.
+
+| Way of hosting | Finding |
+|---|---|
+| **Roslyn server with an extension (this stage)** | Works. One solution load, exact facts, small added cost. The interfaces are experimental, so each server update needs a check |
+| **Extension of csharp-ls** | Its [documentation](https://github.com/razzmatazz/csharp-language-server) and options describe no way to add requests. It can run the Roslyn analyzers a project refers to, but those only report diagnostics. So this needs a change accepted by its project, or a fork. Not started: it needs approval, and an upstream proposal would come first |
+| **Own Roslyn host** | Would load the solution a second time or replace the server's whole feature set. Not justified by these results |
+| **Lighter settings of the same server** | Workstation garbage collection gave no clear saving in stage 1. `DOTNET_GCConserveMemory=5` (two runs per solution) gave none either: every figure stayed inside the range of the ordinary runs or above it |
+| **Without the tool's launcher process** | It holds about 18 MiB (PSS) beside the server. Starting the server directly would save that but depends on the package's folder layout. Not adopted |
+
+Before stage 3 is decided, two things are worth settling: whether Roslyn's extension interfaces stay stable over a few releases, and whether csharp-ls would accept an extension point.
+
+### Limits of this evidence {#stage-2-limits}
+
+- The fixture is small and written for this purpose. It shows that the facts are right for the constructs it holds, not for all C#.
+- The extension answers for one server build. Each server update needs the extension rebuilt and the comparison run again.
+- The extension is not in Sorite's builds; it has to be built from source.
+- Razor files were not tried. Visual Basic queries are not read.
+- Solutions larger than Newtonsoft.Json (951 files, 8 frameworks) were not measured.
 
 ## Consequences
 

@@ -121,3 +121,24 @@ Include P4-035 recommendations in large/multi-root dependency churn workloads. M
 ## Amendment 2026-12-23: verified hybrid intelligence
 
 Correct the Stage 1 discovered 10 s whole-solution reference timeout in shared LSP scheduling: operation-specific budgets, cancellable progress, partial results when supported, safe equivalent-request coalescing, bounded queues/backpressure, revision/context/generation protection. Test slow queries, cancellation/retries and supersession; avoid repeating expensive work, never globally raise all deadlines. Compare native/provider paths on matched correctness coverage, latency, cancellation waste and activation; retain authoritative fallback. See /docs/docs/architecture/adaptive-hybrid-intelligence.md.
+
+### Reference search deadline: finding and design (ADR 0108 stages 1 and 2)
+
+**Finding.** `TimeoutPolicy::timeout_for` gives every request 10 s except starting, commands and extension queries (60 s). The first whole-solution reference search for a widely used type needs 28 to 36 s on Newtonsoft.Json with either C# server. Sorite cancels it at 10 s, the person asks again, and the server starts over: three to six searches and up to 59 s for one answer.
+
+**Design to implement and measure here.** Extend `TimeoutPolicy` and the LSP manager; add no second scheduler.
+
+| Request | Class | Deadline | When it passes |
+|---|---|---|---|
+| Hover, completion, signature help, inlay hints, selection ranges | Interactive | 10 s, as today | Cancel; the answer has lost its use |
+| Definition, outline, highlights, diagnostics | Navigation | 10 s once the project has loaded | Cancel and say so |
+| References, implementations, hierarchies, workspace symbols, rename preparation | Search | None by itself; the person cancels | After 10 s show that it is still running, with Cancel |
+| Background readers (exports, index facts) | Background | 60 s | Cancel; asked again only when the project's generation changes |
+
+- **No repeated work:** an equal request (same operation, document revision, position, context and server generation) joins the one in flight. A repeat never cancels and restarts it.
+- **Priority:** a search never blocks the interactive class. At most two searches and two background requests run in one server at a time; the rest wait in a bounded queue, and the oldest background request is dropped first.
+- **Progress:** ask for `partialResultToken` where the server declares it, and show partial results as incomplete until the last one arrives.
+- **Protection:** a late answer still passes the revision, generation, context and permission checks. An edit cancels only requests that depend on the edited text; a search that finishes for older text is shown as stale, not as current.
+- **Unresponsive server:** without a deadline, liveness comes from an interactive request that passes its own deadline while a search runs. Then the person is offered a restart; Sorite does not restart by itself.
+
+**Evidence to collect.** Time to the first and complete reference list, server CPU spent on cancelled searches (before and after), interactive p95 while a search runs, and queue bounds under repeated requests, on the medium corpus with both C# servers.

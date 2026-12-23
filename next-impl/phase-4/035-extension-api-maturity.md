@@ -153,3 +153,8 @@ Reuse provider capability and declarative settings contracts for per-feature own
 ## Amendment 2026-12-23: discovery-first optional tools and language-version fallback
 
 Extend existing capability metadata with effective language version/edition, feature flags, compiler/provider/grammar compatibility and verified construct coverage. New/unknown syntax or context invalidates eligibility; retain valid native subsets and safely re-enable/route unsupported features to the selected compatible provider. Label missing grammar-dependent operations and suppress false native syntax diagnostics in unsupported regions; no silent backend switch or duplicate host. Extension tool dependencies use existing toolchain roles/catalogue (optional feature, version/ABI/platform, acquisition/permission), no independent installers. See /docs/docs/architecture/adaptive-hybrid-intelligence.md and toolchains.md.
+
+## Amendment 2026-12-23: carried from ADR 0108 stages 1 and 2 (C# providers)
+
+- **Code-action menus.** The Roslyn server returns Introduce Local, Introduce Parameter and Fix All as one action whose inner actions sit in `data`, meant for a client-side menu. `codeAction/resolve` answers each inner action with an ordinary edit ([evidence](../../docs/docs/adr/0108-dotnet-intelligence-architecture.md#stage-1-capabilities)). Support them in the client for the tested server version: list the inner actions, resolve the chosen one, and pass its edit through the refactoring preview and transaction rules. Refuse an unknown shape.
+- **Server extensions.** `ServerExtension` (provider contract 3.27) covers one read-only extension per server, compiled into Sorite's own providers. Contributed extensions stay out of scope until P4-036 decides how third-party code may run.

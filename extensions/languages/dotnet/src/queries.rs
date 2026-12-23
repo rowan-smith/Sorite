@@ -235,6 +235,12 @@ fn read(root: Node<'_>, src: &str) -> Vec<ReadQuery> {
             steps.push(step(&name, at, src, execution));
             current = inner(receiver);
         }
+        // Collecting what another operator returned is what queries do, also
+        // when each name alone is an everyday one: `a.Take(3).ToList()`.
+        suggested |= steps.len() > 1
+            && steps
+                .iter()
+                .any(|s| s.execution == QueryExecution::Collects);
         steps.reverse();
         if current.kind() == "query_expression" {
             seen.insert(current.id());
@@ -266,7 +272,7 @@ fn read(root: Node<'_>, src: &str) -> Vec<ReadQuery> {
             iterated: node.parent().is_some_and(|p| {
                 p.kind() == "foreach_statement" && p.child_by_field_name("right") == Some(node)
             }),
-            quoted: false,
+            quoted: (!inside_a_query(node)).then_some(false),
         });
         if out.len() == MAX_QUERIES {
             break;
@@ -274,6 +280,14 @@ fn read(root: Node<'_>, src: &str) -> Vec<ReadQuery> {
     }
     out.sort_by_key(|q| (q.start.line, q.start.character));
     out
+}
+
+/// Whether `node` is written in a lambda or a query expression, which may
+/// be data for a query provider instead of code that runs: only the types
+/// tell.
+fn inside_a_query(node: Node<'_>) -> bool {
+    std::iter::successors(node.parent(), Node::parent)
+        .any(|n| matches!(n.kind(), "lambda_expression" | "query_expression"))
 }
 
 /// The operators a query expression stands for (C# specification, "Query
@@ -422,6 +436,7 @@ mod tests {
     fn everyday_names_are_no_query_by_themselves() {
         assert!(names("s.Contains(\"a\"); list.Count(); parts.Reverse(); x.ToList();").is_empty());
         assert_eq!(names("a.Any(x => x > 1);"), ["Any"]);
+        assert_eq!(names("a.Take(3).ToList();"), ["Take ToList"]);
         assert_eq!(names("a.Where(f).Count();"), ["Where Count"]);
         assert_eq!(names("Task.WhenAll(a.Select(f));"), ["Select"]);
         assert_eq!(names("a?.Where(f)?.ToList();"), ["Where ToList"]);
@@ -439,6 +454,15 @@ mod tests {
         // UTF-16: the emoji is two units.
         assert_eq!(q.source.start.character, 28);
         assert_eq!(q.steps[1].execution, QueryExecution::Collects);
+    }
+
+    #[test]
+    fn a_query_inside_another_may_never_run_as_written() {
+        let q = Linq
+            .preliminary("class C { object x = db.Where(o => o.Lines.Any(l => l.Big)); }")
+            .unwrap();
+        assert_eq!(q[0].quoted, Some(false));
+        assert_eq!(q[1].quoted, None);
     }
 
     #[test]

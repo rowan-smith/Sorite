@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../src/Operators.cs" />
+    <Compile Include="../src/Frameworks.cs" />
   </ItemGroup>
 </Project>

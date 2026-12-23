@@ -61,7 +61,8 @@ pub struct ReadQuery {
     #[serde(default)]
     pub iterated: bool,
     #[serde(default)]
-    pub quoted: bool,
+    /// See [`QueryFact::quoted`](ide_contracts::QueryFact::quoted).
+    pub quoted: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

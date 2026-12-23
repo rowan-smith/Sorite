@@ -20,6 +20,26 @@ Check(Operators.Queryable, typeof(Queryable), Cases.Queryable, r => First((IEnum
 Check(Operators.ParallelEnumerable, typeof(ParallelEnumerable), Cases.Parallel, r => First((IEnumerable)r));
 Check(Operators.AsyncEnumerable, typeof(AsyncEnumerable), Cases.Async, FirstAsync);
 
+// Newest first, in whatever order a project names them.
+string[] newest = ["net10.0-windows10.0.19041.0", "net10.0", "net8.0", "netcoreapp3.1", "netstandard2.1",
+    "netstandard2.0", "net481", "net48", "net472", "net45", "net20", "other"];
+for (var i = 1; i < newest.Length; i++)
+{
+    var rest = newest[i..];
+    foreach (var given in new[] { rest, [.. rest.Reverse()] })
+    {
+        if (Frameworks.Newest(given) is var chosen && chosen != newest[i])
+        {
+            failures.Add($"the newest of {string.Join(", ", given)} is {newest[i]}, not {chosen}");
+        }
+    }
+}
+// The same version with and without a platform.
+if (Frameworks.Newest(newest) != "net10.0")
+{
+    failures.Add("a framework with a platform was preferred to the plain one");
+}
+
 foreach (var failure in failures)
 {
     Console.Error.WriteLine(failure);
