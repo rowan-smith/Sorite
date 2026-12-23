@@ -1077,5 +1077,15 @@ fn annotated_literals_in_javascript_java_csharp_and_cpp_are_checked() {
             .text
             .byte_to_char(source.rfind("'x").unwrap());
         assert_eq!(embedded[0].range.start, quote, "{name}: mapped to the host");
+        // The region's outline symbol, in host chars over the statement.
+        let outline = ide.embedded_outline(id);
+        assert_eq!(outline.len(), 1, "{name}: {outline:?}");
+        assert_eq!(outline[0].language, "sql");
+        let select = ide
+            .document(id)
+            .unwrap()
+            .text
+            .byte_to_char(source.find("SELECT").unwrap());
+        assert_eq!(outline[0].entry.selection.start, select, "{name}");
     }
 }

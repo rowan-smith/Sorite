@@ -14,6 +14,7 @@
 //! inherits every restriction of its host (amendment 9).
 
 use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 use std::sync::Arc;
 
 use ide_languages::analysis::{AnalysisResult, CompletionItem, DiagnosticSeverity};
@@ -39,6 +40,21 @@ pub const MAX_ANALYSED_REGIONS_TOTAL: usize = 256;
 /// Completion items of one region answer that are checked against the
 /// literal and offered (each check decodes the literal once).
 pub const MAX_REGION_COMPLETIONS: usize = 200;
+
+/// Symbols kept from all regions of one document (P4-023).
+pub const MAX_EMBEDDED_SYMBOLS: usize = 1000;
+
+/// A symbol of an embedded region's outline, in host chars. How it nests
+/// under the host's own symbols is the frontend's choice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmbeddedSymbol {
+    /// The region's language (`sql`).
+    pub language: String,
+    /// The region's index in its set.
+    pub region: u32,
+    /// The symbol, with host char ranges and its depth inside the region.
+    pub entry: crate::semantics::OutlineEntry,
+}
 
 /// A finished analysis of one region.
 #[derive(Debug)]
@@ -376,6 +392,60 @@ impl Ide {
         for id in touched {
             self.embedded_publish(id);
         }
+    }
+
+    /// The outline symbols of `id`'s embedded regions for its current
+    /// text, in host order, each mapped through its region's source map;
+    /// a symbol whose range does not map is left out. At most
+    /// [`MAX_EMBEDDED_SYMBOLS`].
+    pub fn embedded_outline(&self, id: DocumentId) -> Vec<EmbeddedSymbol> {
+        let (Some(doc), Some(host)) = (
+            self.documents.get(&id),
+            self.analysis.embedded.hosts.get(&id),
+        ) else {
+            return Vec::new();
+        };
+        let revision = doc.revision().0;
+        let Some(set) = host.set.as_ref().filter(|s| s.revision == revision) else {
+            return Vec::new();
+        };
+        let chars = |r: Range<usize>| doc.text.byte_to_char(r.start)..doc.text.byte_to_char(r.end);
+        let mut out = Vec::new();
+        for (index, result) in &host.results {
+            if result.stamp.revision != revision {
+                continue;
+            }
+            let Some(region) = set.regions.get(*index as usize) else {
+                continue;
+            };
+            for item in &result.result.outline {
+                if out.len() >= MAX_EMBEDDED_SYMBOLS {
+                    return out;
+                }
+                let (Some(range), Some(selection)) = (
+                    region.map.range_to_host_display(item.range.clone()),
+                    region.map.range_to_host_display(item.selection.clone()),
+                ) else {
+                    continue;
+                };
+                if range.end > doc.text.len_bytes() || selection.end > doc.text.len_bytes() {
+                    continue;
+                }
+                out.push(EmbeddedSymbol {
+                    language: region.target.language.as_str().to_owned(),
+                    region: *index,
+                    entry: crate::semantics::OutlineEntry {
+                        name: item.name.clone(),
+                        detail: item.detail.clone(),
+                        kind: item.kind,
+                        range: chars(range),
+                        selection: chars(selection),
+                        depth: item.depth as usize,
+                    },
+                });
+            }
+        }
+        out
     }
 
     /// The embedded diagnostics of `id` for its current text: each mapped

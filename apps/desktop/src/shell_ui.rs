@@ -849,10 +849,15 @@ impl SoriteApp {
         let caret = doc
             .and_then(|d| self.ide.document(d))
             .map(|d| d.selection.head);
+        // With the symbols of embedded regions (SQL in a string) under the
+        // host symbol that holds them.
         let outline = doc.and_then(|d| {
             self.views
                 .get(&d)
                 .and_then(|v| v.semantic().outline(&self.ide, d))
+                .map(|o| {
+                    ide_workbench::model::semantics::with_embedded(o, &self.ide.embedded_outline(d))
+                })
         });
         let go = crate::structure_ui::show(
             ui,

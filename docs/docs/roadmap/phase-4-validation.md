@@ -2022,7 +2022,7 @@ Extended run [51255462932](https://github.com/rowan-smith/sorite/actions/runs/51
 | macOS real tools | Passed: java, langs, javascript, cpp, tests-debug; preview host (macOS) passed. |
 | ARM64 WebView dev build | Built for the first time: WebView dev build (aarch64-apple-darwin) passed. |
 | Native dev builds | x86_64-apple-darwin passed; aarch64-apple-darwin recorded below. |
-| WebView candidate (macOS) and WebView dev build (x86_64-apple-darwin) | **Not run.** GitHub cancelled both after about 40 minutes queued: "The job was not acquired by Runner of type hosted even after multiple attempts" (macOS capacity). Re-run on the same run (attempt 2): WebView dev build (x86_64-apple-darwin) **passed** (finished 06:57 Z); WebView candidate (macOS) started 06:41 Z and was still running when this was written, so it is **not yet verified**. It stays required before final Phase 4 acceptance. Under the owner's direction, runner unavailability alone does not hold up the native packages. |
+| WebView candidate (macOS) and WebView dev build (x86_64-apple-darwin) | **Not run.** GitHub cancelled both after about 40 minutes queued: "The job was not acquired by Runner of type hosted even after multiple attempts" (macOS capacity). Re-run on the same run (attempt 2): WebView dev build (x86_64-apple-darwin) **passed** (finished 06:57 Z); WebView candidate (macOS) **passed** (finished 07:02 Z). Every macOS item the acceptance listed has now passed on this run. |
 | Windows and Linux | Every job passed, including the Windows declared-adapters suite and the Windows and Linux WebView dev builds. |
 
 Two reliability findings from the ADR 0108 Stage 1 trial (its own thread, "Trial Microsoft's Roslyn language server") belong to this list:

@@ -260,11 +260,17 @@ impl SourceMap {
     }
 
     /// A virtual range in the host for display (highlighting, diagnostics):
-    /// ends inside escapes snap outwards; `None` if an end is inside a
+    /// ends inside escapes snap outwards; ends next to a hidden run (a
+    /// text block's indentation, the join between concatenated literals)
+    /// stay on the range's side of it; `None` if an end is inside a
     /// placeholder or outside the region.
     pub fn range_to_host_display(&self, virt: Range<usize>) -> Option<Range<usize>> {
-        let start = self.to_host(virt.start, Affinity::Start).any()?;
-        let end = self.to_host(virt.end, Affinity::End).any()?;
+        let inward = |at, inner, outer| match self.to_host(at, inner) {
+            Mapped::Exact(h) if !virt.is_empty() => Some(h),
+            _ => self.to_host(at, outer).any(),
+        };
+        let start = inward(virt.start, Affinity::End, Affinity::Start)?;
+        let end = inward(virt.end, Affinity::Start, Affinity::End)?;
         (start <= end).then_some(start..end)
     }
 
