@@ -58,7 +58,10 @@
 //!
 //! - `--pull-diagnostics` advertises pull diagnostics: the `UNUSED`
 //!   hints are then answered to `textDocument/diagnostic` instead of
-//!   pushed (as rust-analyzer reports its own), the rest still pushed.
+//!   pushed (as rust-analyzer reports its own), the rest still pushed;
+//! - a `solution/open` notification is answered, after its `--delay`,
+//!   with `workspace/projectInitializationComplete` (as the Roslyn
+//!   language server does when a solution is loaded).
 //!
 //! It is not a general-purpose server and is never shipped to users.
 
@@ -353,6 +356,16 @@ fn main() {
                     if let Some(action) = &after_init {
                         misbehave(action, &mut stdout, &mut reader);
                     }
+                }
+                "solution/open" => {
+                    if let Some(delay) = delays.get("solution/open") {
+                        std::thread::sleep(*delay);
+                    }
+                    let _ = Message::Notification(Notification::new(
+                        "workspace/projectInitializationComplete".into(),
+                        Value::Null,
+                    ))
+                    .write(&mut stdout);
                 }
                 "exit" if ignore_shutdown => {}
                 "exit" => return,

@@ -523,6 +523,7 @@ fn with_server(f: &Fixture) -> Ide {
             initialization_options: None,
             approved: None,
             client_commands: Vec::new(),
+            startup: None,
         }),
     )];
     let mut ide = Ide::new(options);

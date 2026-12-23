@@ -70,6 +70,7 @@ fn ide(fixture: &Fixture) -> Ide {
             initialization_options: None,
             approved: None,
             client_commands: Vec::new(),
+            startup: None,
         }),
     )];
     // TypeScript's own server is turned off: these tests use it as a
@@ -319,6 +320,7 @@ fn missing_language_server_degrades_gracefully() {
             initialization_options: None,
             approved: None,
             client_commands: Vec::new(),
+            startup: None,
         }),
     )];
     let mut ide = Ide::new(options);

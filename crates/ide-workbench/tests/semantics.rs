@@ -71,6 +71,7 @@ fn rig_with(extra: &[&str]) -> Rig {
             initialization_options: None,
             approved: None,
             client_commands: Vec::new(),
+            startup: None,
         }),
     )];
     let mut ide = Ide::new(options);

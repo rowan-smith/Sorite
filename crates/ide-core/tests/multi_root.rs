@@ -61,6 +61,7 @@ fn fake_server() -> ServerConfig {
         initialization_options: None,
         approved: None,
         client_commands: Vec::new(),
+        startup: None,
     }
 }
 

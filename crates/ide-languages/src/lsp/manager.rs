@@ -61,6 +61,9 @@ pub struct ResourcePolicy {
     pub max_restarts: u32,
     pub restart_backoff: Duration,
     pub init_timeout: Duration,
+    /// How long a server that announces when its project is loaded
+    /// ([`super::ServerStartup::ready`]) may take after `initialize`.
+    pub project_load_timeout: Duration,
     pub request_timeout: Duration,
     /// `workspace/executeCommand` requests, which can wait for a project
     /// import (JDT LS starting a debug session on a cold workspace).
@@ -111,6 +114,7 @@ impl Default for ResourcePolicy {
             max_restarts: 3,
             restart_backoff: Duration::from_secs(2),
             init_timeout: Duration::from_secs(60),
+            project_load_timeout: Duration::from_secs(600),
             request_timeout: Duration::from_secs(10),
             command_timeout: Duration::from_secs(60),
             shutdown_timeout: Duration::from_secs(2),
@@ -297,10 +301,11 @@ struct TrackedDocument {
 
 /// Servers that report their own diagnostics only when the client pulls
 /// them (`textDocument/diagnostic`), by server id: rust-analyzer since it
-/// moved its native diagnostics (type errors, inactive code) to pull.
+/// moved its native diagnostics (type errors, inactive code) to pull, and
+/// Microsoft's Roslyn language server, which never pushes any.
 /// Others keep pushing; offering pull to all would change how every server
 /// reports.
-pub const PULL_DIAGNOSTICS_SERVERS: &[&str] = &["rust-analyzer"];
+pub const PULL_DIAGNOSTICS_SERVERS: &[&str] = &["rust-analyzer", "roslyn-language-server"];
 /// A pull unanswered this long is given up, so a lost answer never stops
 /// later pulls.
 const PULL_STALE: Duration = Duration::from_secs(30);
@@ -325,6 +330,9 @@ struct Service {
     /// Stderr lines of this connection already reported as `Log`.
     stderr_seen: u64,
     started_at: Instant,
+    /// Initialised and loading its project since then: still `Starting`
+    /// until the server says it is loaded ([`super::ServerStartup::ready`]).
+    loading_since: Option<Instant>,
     stop_deadline: Option<Instant>,
     capabilities: Option<ServerCapabilities>,
     /// The `serverInfo` name and version from `initialize`, when sent.
@@ -386,6 +394,31 @@ fn retire(service: &mut Service, reason: &str, events: &mut Vec<ManagerEvent>) {
 }
 
 impl Service {
+    /// When a starting service has taken too long: to initialise, or to
+    /// load its project.
+    fn start_deadline(&self, policy: &ResourcePolicy) -> Instant {
+        match self.loading_since {
+            Some(since) => since + policy.project_load_timeout,
+            None => self.started_at + policy.init_timeout,
+        }
+    }
+
+    /// Initialised, and loaded where the server says so: usable now.
+    fn became_ready(&mut self, events: &mut Vec<ManagerEvent>) {
+        self.loading_since = None;
+        self.state = ServiceState::Running;
+        if self.documents.is_empty() {
+            self.idle_since = Some(Instant::now());
+        }
+        events.push(ManagerEvent::StateChanged {
+            key: self.key.clone(),
+            state: ServiceState::Running,
+        });
+        events.push(ManagerEvent::Ready {
+            key: self.key.clone(),
+        });
+    }
+
     fn sync_kind(&self) -> TextDocumentSyncKind {
         match self
             .capabilities
@@ -1303,7 +1336,7 @@ impl LanguageServiceManager {
             }
             ServiceState::Stopping => s.stop_deadline,
             ServiceState::Crashed { .. } => s.supervision.restart_at(),
-            ServiceState::Starting => Some(s.started_at + self.policy.init_timeout),
+            ServiceState::Starting => Some(s.start_deadline(&self.policy)),
             _ => None,
         });
         let requests = self.services.values().filter_map(|s| {
@@ -1451,6 +1484,7 @@ impl LanguageServiceManager {
                         supervision: Supervision::new(),
                         stderr_seen: 0,
                         started_at: Instant::now(),
+                        loading_since: None,
                         stop_deadline: None,
                         capabilities: None,
                         server_info: None,
@@ -1496,6 +1530,7 @@ impl LanguageServiceManager {
             },
             stderr_seen: 0,
             started_at: Instant::now(),
+            loading_since: None,
             stop_deadline: None,
             capabilities: None,
             server_info: None,
@@ -1617,16 +1652,17 @@ impl LanguageServiceManager {
                             service.server_info = init.server_info.map(|i| (i.name, i.version));
                             if let Some(client) = &service.client {
                                 let _ = client.notify("initialized", serde_json::json!({}));
+                                for (method, params) in
+                                    service.config.startup.iter().flat_map(|s| &s.notify)
+                                {
+                                    let _ = client.notify(method, params);
+                                }
                             }
-                            service.state = ServiceState::Running;
-                            if service.documents.is_empty() {
-                                service.idle_since = Some(Instant::now());
+                            if service.config.startup.iter().any(|s| s.ready.is_some()) {
+                                service.loading_since = Some(Instant::now());
+                            } else {
+                                service.became_ready(events);
                             }
-                            events.push(ManagerEvent::StateChanged {
-                                key: key.clone(),
-                                state: ServiceState::Running,
-                            });
-                            events.push(ManagerEvent::Ready { key: key.clone() });
                         }
                         Err(message) => {
                             retire(service, "the language server failed to initialise", events);
@@ -1706,7 +1742,17 @@ impl LanguageServiceManager {
                 });
             }
             TransportEvent::Notification(notification) => {
-                if notification.method == "window/showMessage"
+                if service.loading_since.is_some()
+                    && service.state == ServiceState::Starting
+                    && service
+                        .config
+                        .startup
+                        .as_ref()
+                        .and_then(|s| s.ready.as_ref())
+                        .is_some_and(|ready| *ready == notification.method)
+                {
+                    service.became_ready(events);
+                } else if notification.method == "window/showMessage"
                     && let Some(message) =
                         notification.params.get("message").and_then(Value::as_str)
                 {
@@ -1889,7 +1935,7 @@ impl LanguageServiceManager {
                     }
                 }
                 ServiceState::Starting => {
-                    if now.duration_since(service.started_at) > policy.init_timeout {
+                    if now > service.start_deadline(&policy) {
                         // What the server last wrote says why (a missing
                         // runtime, a locked index, a slow import).
                         let tail: Vec<String> = service
@@ -1899,8 +1945,11 @@ impl LanguageServiceManager {
                             .unwrap_or_default();
                         let tail = tail[tail.len().saturating_sub(STALL_TAIL_LINES)..].join("\n");
                         retire(service, "the language server did not start in time", events);
-                        let mut message =
-                            String::from("language server did not finish initialising in time");
+                        let mut message = String::from(if service.loading_since.is_some() {
+                            "language server did not finish loading the project in time"
+                        } else {
+                            "language server did not finish initialising in time"
+                        });
                         if !tail.trim().is_empty() {
                             message.push_str("; its last output: ");
                             message.push_str(tail.trim());

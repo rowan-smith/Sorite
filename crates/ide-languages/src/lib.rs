@@ -30,6 +30,7 @@ pub use ide_language_api::project_model;
 pub use ide_language_api::project_templates;
 pub use ide_language_api::refactoring;
 pub use ide_language_api::relations;
+pub use ide_language_api::support;
 pub use ide_language_api::testing;
 pub use ide_language_api::{Capability, CapabilitySet, DocumentCapabilities, ProviderKind};
 pub use language::{

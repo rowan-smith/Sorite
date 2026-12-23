@@ -228,6 +228,8 @@ pub struct Values {
     pub keymap: Option<String>,
     pub prediction: bool,
     pub continuous_tests: bool,
+    /// Experimental language servers, by provider id: on or off.
+    pub experimental_servers: std::collections::BTreeMap<&'static str, bool>,
 }
 
 impl Values {
@@ -238,6 +240,11 @@ impl Values {
             keymap: ide.selected_keymap().map(str::to_owned),
             prediction: s.prediction.enabled,
             continuous_tests: s.tests.continuous,
+            experimental_servers: ide
+                .experimental_servers()
+                .into_iter()
+                .map(|(server, on)| (server.id, on))
+                .collect(),
         }
     }
 }
@@ -703,6 +710,21 @@ impl Settings {
                 scoped: false,
             },
         ];
+        for (server, _) in ide.experimental_servers() {
+            let on = |v: &Values| v.experimental_servers.get(server.id).copied() == Some(true);
+            out.push(Field {
+                id: server.id,
+                category: Category::Experiments,
+                title: server.title,
+                description: server.description.into(),
+                value: Value::Toggle(on(d)),
+                origin: origin(!on(d)).into(),
+                changed: on(d) != on(o),
+                live: false,
+                restart: false,
+                scoped: false,
+            });
+        }
         // What this session has spent against the budget above it (the
         // core enforces the limit; this only shows it).
         if let Some(budget) = ide.ai().token_budget() {
@@ -881,6 +903,11 @@ impl Settings {
             (KEYMAP, Set::Choice(k)) => d.keymap = (!k.is_empty()).then_some(k),
             (PREDICTION, Set::Toggle(on)) => d.prediction = on,
             (CONTINUOUS, Set::Toggle(on)) => d.continuous_tests = on,
+            (server, Set::Toggle(on)) if d.experimental_servers.contains_key(server) => {
+                if let Some(value) = d.experimental_servers.get_mut(server) {
+                    *value = on;
+                }
+            }
             (key, value) => {
                 let Some(key) = self.values.keys().find(|k| **k == key).copied() else {
                     return;
@@ -921,7 +948,12 @@ impl Settings {
             }
             Category::Keymap => self.draft.keymap = None,
             Category::Debugger => self.draft.prediction = true,
-            Category::Experiments => self.draft.continuous_tests = false,
+            Category::Experiments => {
+                self.draft.continuous_tests = false;
+                for on in self.draft.experimental_servers.values_mut() {
+                    *on = false;
+                }
+            }
             _ => {}
         }
         // Catalogued settings of the page that are not at their default.
@@ -984,6 +1016,13 @@ impl Settings {
         }
         if d.continuous_tests != self.original.continuous_tests {
             ide.set_continuous_tests(d.continuous_tests);
+        }
+        for (server, on) in &d.experimental_servers {
+            if self.original.experimental_servers.get(server) != Some(on)
+                && let Err(e) = ide.set_experimental_server(server, *on)
+            {
+                self.errors.push(e);
+            }
         }
         let titles: std::collections::BTreeMap<&str, &str> = catalogued(ide)
             .map(|d| (d.key.as_str(), d.title.as_str()))
@@ -1213,6 +1252,18 @@ mod tests {
         s.restore_defaults(&mut ide);
         assert!(s.changed() && s.apply(&mut ide));
         assert!(!ide.settings().tests.continuous);
+        // An experimental language server: off by default, on after Apply,
+        // off again with the page's defaults.
+        let roslyn = "sorite.csharp/roslyn";
+        let on = |ide: &Ide| ide.settings().experiments.language_servers.contains(roslyn);
+        assert!(!on(&ide));
+        s.set(&mut ide, roslyn, Set::Toggle(true));
+        assert!(!on(&ide), "not before Apply");
+        assert!(s.apply(&mut ide));
+        assert!(on(&ide));
+        s.restore_defaults(&mut ide);
+        assert!(s.apply(&mut ide));
+        assert!(!on(&ide));
         s.select(Category::Debugger);
         s.set(&mut ide, PREDICTION, Set::Toggle(false));
         s.cancel(&mut ide);

@@ -341,7 +341,9 @@ A project's explicit selections (`project.configuration`, `project.variant`, cho
 
 Everything else is not honoured and labelled so. Inactive code reaches the editor two ways: diagnostics tagged `Unnecessary` (`DocumentDiagnostic.unnecessary`) and clangd's `textDocument/inactiveRegions` notification (the client capability is offered at `initialize`; `ManagerEvent::InactiveRegions`, kept as `OpenDocument.inactive`, version-checked and moved through edits). Both draw as `DecorationKind::Inactive` on decoration layer 5.
 
-**Pull diagnostics.** rust-analyzer reports its own diagnostics (type errors, inactive code) only on `textDocument/diagnostic`. For servers in `PULL_DIAGNOSTICS_SERVERS` (rust-analyzer) the client offers pull diagnostics, pulls after each open and change and on `workspace/diagnostic/refresh`, keeps at most one pull in flight per document (a change meanwhile asks again on the answer; a pull unanswered after 30 s is given up) and merges the pulled report with the server's pushed diagnostics (`cargo check`) into one event, so neither replaces the other. Other servers keep pushing; offering pull to them is a separate change.
+**Four states of a selection.** *Selected* is what the person chose; *requested* is what the provider put in the launch; *applied* is what the provider says the server follows (`apply_selection`); *verified* would be the server's own answer about the context it used. Sorite acts on *applied* today. No provider reports *verified*. The Roslyn language server could, for the target framework ([ADR 0108](../adr/0108-dotnet-intelligence-architecture.md#stage-1-results)).
+
+**Pull diagnostics.** rust-analyzer reports its own diagnostics (type errors, inactive code) only on `textDocument/diagnostic`, and the Roslyn language server reports all of its diagnostics that way. For servers in `PULL_DIAGNOSTICS_SERVERS` (these two) the client offers pull diagnostics, pulls after each open and change and on `workspace/diagnostic/refresh`, keeps at most one pull in flight per document (a change meanwhile asks again on the answer; a pull unanswered after 30 s is given up) and merges the pulled report with the server's pushed diagnostics (`cargo check`) into one event, so neither replaces the other. Other servers keep pushing; offering pull to them is a separate change.
 
 **Server extensions.** `rust-analyzer/expandMacro`, clangd's `textDocument/switchSourceHeader` and `textDocument/documentLink` are semantic operations (`ExpandMacro`, `SwitchSourceHeader`, `DocumentLinks`). The first two are not advertised, so the client marks them under `experimental` by the `serverInfo` name at `initialize`; menus list them only where `Ide::server_extension_available` says the server answers.
 
@@ -372,3 +374,13 @@ All crates are statically linked; there is no dynamic loading of language module
 - **Declaratively** (no code): an extension can map file extensions to a new language id and reuse a built-in grammar. See [extensions](./extensions.md).
 - **With a new grammar**: add the grammar crate to `ide-languages`, a `GrammarId` variant and a registry entry. Grammars are C code; review licence and maintenance first.
 - **With providers**: create an `ide-lang-*` crate against `ide-language-api` (its `prelude` has what a provider needs), give it a `probes.toml` for its tools, requirement readers for its version files and the named `ServerConfig` (with the runtimes and variable prefixes the server needs), add it as an optional dependency and feature of `ide-languages`, register it in `bundled_providers` and `PROBE_FILES`, and name the providers from a bundled manifest. Add the crate to `tools/ci/test-tiers.toml` and the test selection. A language server is a semantic provider. [Profiles](./profiles.md) can still limit which servers start.
+
+## Experimental language servers
+
+A semantic provider may declare itself an alternative to another one (`LanguageProvider::experimental`, provider contract 3.22): its id, the provider it replaces, and the title and description shown under **Experiments**. It is off until the person turns it on (`experiments.language_servers` in the user settings; a workspace cannot set it).
+
+- The registry gives a language one semantic provider at a time, so a project never has both servers.
+- When the choice changes, running servers of the old kind stop first. The new server starts only after the old process has ended, also when the old one ignores shutdown.
+- Everything else is unchanged: trust, supervision, limits, idle shutdown and the stale-answer rules apply to both.
+
+The only one today is Microsoft's Roslyn language server for C# (`extensions/languages/dotnet/src/roslyn.rs`). `open_project` turns the project model into the message it needs: `solution/open` for one solution, or `project/open` with every project (at most 500) when the folder has none or several.

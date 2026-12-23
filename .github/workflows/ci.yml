@@ -864,7 +864,7 @@ jobs:
           shared-key: real-toolchains
           save-if: false
       - name: .NET vertical slice against the pinned SDK and csharp-ls
-        run: cargo test --locked -p ide-core --test dotnet_real -- --ignored
+        run: cargo test --locked -p ide-core --test dotnet_real -- --ignored --skip roslyn_language_server
 
   corpus:
     # Manual only (input corpus), never part of CI result: the dogfooding
@@ -967,10 +967,10 @@ jobs:
           # symbol search test starts csharp-ls too and hit the same limit
           # once P4-008 added MSBuild evaluations to the parallel set.
           if [ "$RUNNER_OS" = Windows ]; then
-            cargo test --locked -p ide-core --test dotnet_real -- --ignored --skip csharp_ls
+            cargo test --locked -p ide-core --test dotnet_real -- --ignored --skip csharp_ls --skip roslyn_language_server
             cargo test --locked -p ide-core --test dotnet_real -- --ignored --test-threads=1 csharp_ls
           else
-            cargo test --locked -p ide-core --test dotnet_real -- --ignored
+            cargo test --locked -p ide-core --test dotnet_real -- --ignored --skip roslyn_language_server
           fi
       - name: Python against a real interpreter and Pyright
         if: ${{ !cancelled() && matrix.slice == 'langs' }}

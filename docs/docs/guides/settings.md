@@ -62,7 +62,7 @@ Lists the extensions that have settings. Choosing one opens its settings inside 
 
 ## Keymap and Experiments
 
-**Keymap** chooses the base keymap. **Experiments** has switches for features that work but are not finished (predictive debugging, continuous testing), and lists planned features as unavailable, each with the package that will deliver it.
+**Keymap** chooses the base keymap. **Experiments** has switches for features that work but are not finished (predictive debugging, continuous testing, the [Roslyn language server for C#](../languages/csharp.md#try-the-roslyn-language-server-experimental)), and lists planned features as unavailable, each with the package that will deliver it.
 
 ## Keyboard and screen readers
 

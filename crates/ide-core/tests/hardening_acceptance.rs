@@ -53,6 +53,7 @@ fn options(config: &Path) -> IdeOptions {
             initialization_options: None,
             approved: None,
             client_commands: Vec::new(),
+            startup: None,
         }),
     )];
     options

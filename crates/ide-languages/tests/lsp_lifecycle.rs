@@ -42,6 +42,7 @@ fn fake_server(args: &[&str]) -> ServerConfig {
         initialization_options: None,
         approved: None,
         client_commands: Vec::new(),
+        startup: None,
     }
 }
 
@@ -323,6 +324,7 @@ fn missing_server_is_reported_once_and_not_retried() {
         initialization_options: None,
         approved: None,
         client_commands: Vec::new(),
+        startup: None,
     };
     let mut manager = LanguageServiceManager::new(policy(100), || {});
     let u = uri(dir.path(), "a.rs");
@@ -1488,6 +1490,98 @@ fn a_server_that_does_not_finish_starting_says_what_it_last_wrote() {
     assert!(
         message.starts_with("language server did not finish initialising in time")
             && message.ends_with("its last output: Waiting for the workspace lock"),
+        "{message}"
+    );
+}
+
+/// A server told which solution to open, slow to load it.
+fn loading_server(delay_ms: u64, record: &Path) -> ServerConfig {
+    let delay = format!("solution/open={delay_ms}");
+    let mut config = fake_server(&["--delay", &delay, "--record", record.to_str().unwrap()]);
+    config.startup = Some(ide_languages::lsp::ServerStartup {
+        notify: vec![(
+            "solution/open".into(),
+            serde_json::json!({ "solution": "file:///w/App.sln" }),
+        )],
+        ready: Some("workspace/projectInitializationComplete".into()),
+    });
+    config
+}
+
+#[test]
+fn a_server_loading_its_project_is_starting_and_gets_no_document_until_loaded() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let record = root.join("received.jsonl");
+    let config = loading_server(400, &record);
+    let mut manager = LanguageServiceManager::new(policy(60_000), || {});
+    let a = Document::from_text("fn main() {}\nmain\n");
+    let ua = uri(root, "a.rs");
+    let docs = [(ua.clone(), &a)];
+    let key = key(root);
+    manager
+        .open_document(&key, &config, ua.clone(), "rust", 0, || a.text())
+        .unwrap();
+    // Asked while it loads: held, then answered from the loaded project.
+    let at = Utf16Position {
+        line: 1,
+        character: 1,
+    };
+    definition(&mut manager, &key, &ua, at, 7).unwrap();
+    let mut order = Vec::new();
+    let answer = wait_for(&mut manager, &docs, |event| match event {
+        ManagerEvent::StateChanged { state, .. } => {
+            order.push(state.label());
+            None
+        }
+        ManagerEvent::Semantic { tag: 7, result, .. } => Some(result.clone()),
+        _ => None,
+    });
+    assert!(answer.is_ok(), "{answer:?}");
+    assert_eq!(order, ["running"]);
+    let received = std::fs::read_to_string(&record).unwrap();
+    let methods: Vec<String> = received
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter_map(|m| m["method"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(
+        methods[..4],
+        [
+            "initialize",
+            "initialized",
+            "solution/open",
+            "textDocument/didOpen"
+        ]
+    );
+}
+
+#[test]
+fn a_project_that_never_loads_fails_with_its_own_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let config = loading_server(5_000, &root.join("received.jsonl"));
+    let mut manager = LanguageServiceManager::new(
+        ResourcePolicy {
+            project_load_timeout: Duration::from_millis(200),
+            ..policy(60_000)
+        },
+        || {},
+    );
+    let a = Document::from_text("fn main() {}\n");
+    let ua = uri(root, "a.rs");
+    manager
+        .open_document(&key(root), &config, ua.clone(), "rust", 0, || a.text())
+        .unwrap();
+    let message = wait_for(&mut manager, &[(ua, &a)], |event| match event {
+        ManagerEvent::StateChanged {
+            state: ServiceState::Failed { message },
+            ..
+        } => Some(message.clone()),
+        _ => None,
+    });
+    assert!(
+        message.starts_with("language server did not finish loading the project in time"),
         "{message}"
     );
 }

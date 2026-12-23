@@ -699,6 +699,7 @@ fn launch_with_server(f: &Fixture) -> Harness<'static, SoriteApp> {
                 initialization_options: None,
                 approved: None,
                 client_commands: Vec::new(),
+                startup: None,
             }),
         )],
         ..Args::default()
@@ -1287,6 +1288,7 @@ fn hierarchies_open_as_a_tree_and_library_files_say_they_are_read_only() {
                 initialization_options: None,
                 approved: None,
                 client_commands: Vec::new(),
+                startup: None,
             }),
         )],
         ..Args::default()
@@ -1392,6 +1394,7 @@ fn semantic_features_through_the_real_ui() {
                 initialization_options: None,
                 approved: None,
                 client_commands: Vec::new(),
+                startup: None,
             }),
         )],
         ..Args::default()
@@ -3296,6 +3299,7 @@ fn ghost_text_needs_the_opt_in_yields_to_completion_and_is_invalidated() {
                 initialization_options: None,
                 approved: None,
                 client_commands: Vec::new(),
+                startup: None,
             }),
         )],
         ..Args::default()
@@ -3873,6 +3877,7 @@ fn keyboard_hover_is_not_replaced_by_a_resting_pointer() {
                 initialization_options: None,
                 approved: None,
                 client_commands: Vec::new(),
+                startup: None,
             }),
         )],
         ..Args::default()
@@ -4262,6 +4267,7 @@ fn save_formats_first_when_format_on_save_is_on() {
                 initialization_options: None,
                 approved: None,
                 client_commands: Vec::new(),
+                startup: None,
             }),
         )],
         ..Args::default()

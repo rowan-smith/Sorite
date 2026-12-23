@@ -34,10 +34,11 @@ pub mod snapshot;
 pub mod support;
 pub mod task;
 pub mod testing;
+pub mod uri;
 
 pub use capability::{Capability, CapabilitySet, DocumentCapabilities, ProviderKind};
 pub use language::{DefinitionSource, LanguageId, PLAIN_TEXT};
-pub use server::ServerConfig;
+pub use server::{ServerConfig, ServerStartup};
 
 /// The contract types a provider implementation uses, in one import.
 pub mod prelude {
@@ -50,5 +51,5 @@ pub mod prelude {
     pub use crate::testing::{
         TestDebug, TestFile, TestItem, TestKind, TestRef, TestRequest, TestSelection, TestSource,
     };
-    pub use crate::{Capability, CapabilitySet, LanguageId, ServerConfig};
+    pub use crate::{Capability, CapabilitySet, LanguageId, ServerConfig, ServerStartup};
 }

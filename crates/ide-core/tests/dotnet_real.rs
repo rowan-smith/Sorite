@@ -598,6 +598,28 @@ fn caret(ide: &mut Ide, doc: DocumentId, line: usize, column: usize) -> usize {
 #[test]
 #[ignore = "requires the .NET SDK, csharp-ls on PATH and nuget.org"]
 fn csharp_ls_serves_the_solution() {
+    serves_the_solution("csharp-ls");
+}
+
+/// ADR 0108 stage 1: the experimental alternative, held to the same
+/// checks.
+#[test]
+#[ignore = "requires the .NET SDK, roslyn-language-server on PATH and nuget.org"]
+fn roslyn_language_server_serves_the_solution() {
+    serves_the_solution(ROSLYN);
+}
+
+const ROSLYN: &str = "roslyn-language-server";
+
+/// Use `server` for C#: the default, or the experiment turned on.
+fn choose_server(ide: &mut Ide, server: &str) {
+    if server == ROSLYN {
+        ide.set_experimental_server("sorite.csharp/roslyn", true)
+            .unwrap();
+    }
+}
+
+fn serves_the_solution(server: &str) {
     let f = fixture(true);
     f.write(
         "src/Shop.App/Program.cs",
@@ -608,6 +630,7 @@ fn csharp_ls_serves_the_solution() {
         "namespace Shop.Core;\n\npublic interface IDiscount { }\n\npublic class Seasonal : IDiscount { }\n",
     );
     let mut ide = ide(&f, true);
+    choose_server(&mut ide, server);
     discover(&mut ide);
     // The server loads restored projects.
     let (restore, state) = run(&mut ide, "restore");
@@ -625,7 +648,7 @@ fn csharp_ls_serves_the_solution() {
             ..
         } = ide.language_status(program).semantic
         {
-            panic!("csharp-ls failed to start: {message}");
+            panic!("{server} failed to start: {message}");
         }
         [program, pricing].iter().all(|d| {
             matches!(
@@ -639,6 +662,7 @@ fn csharp_ls_serves_the_solution() {
     });
     assert_eq!(ide.service_root_of(program), Some(f.root.as_path()));
     assert_eq!(ide.services_spawned(), 1, "one server for the solution");
+    assert_eq!(ide.service_statuses()[0].key.server_id, server);
 
     poll_for(&mut ide, "diagnostics", |ide| {
         let doc = ide.document(program).unwrap();
@@ -733,7 +757,7 @@ fn csharp_ls_serves_the_solution() {
     assert!(list.title.ends_with("in 3 projects"), "{}", list.title);
     timings.sort();
     eprintln!(
-        "P4-011 find references (csharp-ls, warm, 3 projects): p50 {:?} p95 {:?} over {} runs",
+        "P4-011 find references ({server}, warm, 3 projects): p50 {:?} p95 {:?} over {} runs",
         timings[timings.len() / 2],
         timings[timings.len() * 95 / 100],
         timings.len()
@@ -751,20 +775,26 @@ fn csharp_ls_serves_the_solution() {
     poll_for(&mut ide, "the call hierarchy", |ide| settled(ide));
     let tree = ide.hierarchy().unwrap().clone();
     assert_eq!(tree.status, TreeStatus::Ready, "{tree:?}");
-    assert!(tree.nodes[0].name.starts_with("WithVat"), "{tree:?}");
+    assert!(tree.nodes[0].name.contains("WithVat"), "{tree:?}");
     let callers: Vec<&str> = tree
         .children(0)
         .iter()
         .map(|&i| tree.nodes[i].name.as_str())
         .collect();
-    assert!(callers.contains(&"AddsVat()"), "{callers:?}");
+    assert!(
+        callers.iter().any(|c| c.contains("AddsVat()")),
+        "{callers:?}"
+    );
     assert_eq!(callers.len(), 2, "{callers:?}");
     // The test's callers: asked when expanded.
-    let adds = tree.children(0)[callers.iter().position(|c| *c == "AddsVat()").unwrap()];
+    let adds = tree.children(0)[callers
+        .iter()
+        .position(|c| c.contains("AddsVat()"))
+        .unwrap()];
     ide.expand_hierarchy_node(adds).unwrap();
     poll_for(&mut ide, "the test's callers", |ide| settled(ide));
     eprintln!(
-        "P4-012 csharp-ls: AddsVat callers {:?}",
+        "P4-012 {server}: AddsVat callers {:?}",
         ide.hierarchy().unwrap().nodes[adds].children
     );
 
@@ -791,7 +821,7 @@ fn csharp_ls_serves_the_solution() {
     ide.reverse_hierarchy().unwrap();
     poll_for(&mut ide, "supertypes", |ide| settled(ide));
     eprintln!(
-        "P4-012 csharp-ls supertypes: {:?}",
+        "P4-012 {server} supertypes: {:?}",
         ide.hierarchy()
             .map(|t| t.nodes.iter().map(|n| n.name.clone()).collect::<Vec<_>>())
     );
@@ -811,7 +841,7 @@ fn csharp_ls_serves_the_solution() {
                 .is_some_and(|l| l.items.iter().any(|i| i.path == tests))
     });
     eprintln!(
-        "P4-012 csharp-ls go to test: {:?}",
+        "P4-012 {server} go to test: {:?}",
         ide.locations()
             .map(|l| (&l.title, l.items.len(), &l.partial))
     );
@@ -1252,9 +1282,20 @@ fn ilspycmd_decompiles_an_inspected_assembly() {
 #[test]
 #[ignore = "requires dotnet and csharp-ls on PATH"]
 fn symbol_search_answers_from_syntax_then_csharp_ls_replaces_it() {
+    symbol_search_is_replaced_by("csharp-ls");
+}
+
+#[test]
+#[ignore = "requires dotnet and roslyn-language-server on PATH"]
+fn symbol_search_answers_from_syntax_then_roslyn_language_server_replaces_it() {
+    symbol_search_is_replaced_by(ROSLYN);
+}
+
+fn symbol_search_is_replaced_by(server: &str) {
     use ide_core::symbols::{Confidence, SymbolScope};
     let f = fixture(false);
     let mut ide = ide(&f, true);
+    choose_server(&mut ide, server);
     poll_for(&mut ide, "the symbol index", |ide| {
         ide.indexing_status().is_some() && ide.indexing_idle()
     });
@@ -1284,7 +1325,7 @@ fn symbol_search_answers_from_syntax_then_csharp_ls_replaces_it() {
             ..
         } = &status
         {
-            panic!("csharp-ls did not start: {message}");
+            panic!("{server} did not start: {message}");
         }
         matches!(
             status,

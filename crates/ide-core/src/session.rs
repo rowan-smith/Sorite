@@ -2834,6 +2834,13 @@ impl Ide {
         self.attach_unattached();
     }
 
+    /// Whether some language is served by `server_id` now.
+    fn languages_use(&self, server_id: &str) -> bool {
+        self.languages
+            .iter()
+            .any(|l| l.server.as_ref().is_some_and(|s| s.id == server_id))
+    }
+
     fn attach_unattached(&mut self) {
         let unattached: Vec<_> = self
             .documents
@@ -2953,6 +2960,11 @@ impl Ide {
             root: root.clone(),
             server_id: server.id.clone(),
         };
+        // An alternative server for this project is still ending: attached
+        // when it has.
+        if self.rival_is_alive(&key) {
+            return;
+        }
         let server = match self.launch_config(&server, &language, &root) {
             Ok(server) => server,
             Err(reason) => {
@@ -3122,6 +3134,10 @@ impl Ide {
                             doc.diagnostics_freshness = DiagnosticsFreshness::None;
                         }
                         self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
+                    }
+                    if state == ServiceState::Stopped && !self.languages_use(&key.server_id) {
+                        // Replaced by another server, which waited for it.
+                        self.attach_unattached();
                     }
                     events.push(IdeEvent::Changed);
                 }
@@ -4540,6 +4556,10 @@ impl Ide {
                     continue;
                 }
             };
+            let mut providers = providers;
+            if let Some(id) = self.experimental_choice(&providers) {
+                providers.by_role.insert(ProviderRole::Semantic, id);
+            }
             let server = match providers.get(ProviderRole::Semantic) {
                 Some(id) => match self.providers.get(id).map(|p| p.semantic()) {
                     Some(Ok(config)) => Some(config.server),
@@ -4889,6 +4909,86 @@ impl Ide {
         for id in ids {
             self.attach_service(id);
         }
+    }
+
+    /// The experimental server turned on instead of `providers`' own, when
+    /// there is one: at most one, the first by id.
+    fn experimental_choice(
+        &self,
+        providers: &ide_languages::provider::LanguageProviders,
+    ) -> Option<ide_languages::provider::ProviderId> {
+        let current = providers.get(ProviderRole::Semantic)?;
+        self.experimental_servers()
+            .into_iter()
+            .find(|(server, on)| *on && server.replaces == current.as_str())
+            .and_then(|(server, _)| ide_languages::provider::ProviderId::parse(server.id).ok())
+    }
+
+    /// The experimental language servers compiled in, by id, and whether
+    /// each is turned on.
+    pub fn experimental_servers(&self) -> Vec<(ide_languages::provider::ExperimentalServer, bool)> {
+        let mut servers: Vec<_> = self
+            .providers
+            .iter()
+            .filter_map(|p| p.experimental())
+            .map(|e| {
+                let on = self.settings.experiments.language_servers.contains(e.id);
+                (e, on)
+            })
+            .collect();
+        servers.sort_by_key(|(e, _)| e.id);
+        servers
+    }
+
+    /// Use the experimental server `id` instead of the one it replaces, or
+    /// go back. The other server is shut down before this one starts: both
+    /// never serve one project at once.
+    pub fn set_experimental_server(&mut self, id: &str, on: bool) -> Result<(), String> {
+        if !self.experimental_servers().iter().any(|(e, _)| e.id == id) {
+            return Err(format!("no experimental language server `{id}`"));
+        }
+        let mut next = self.settings.clone();
+        let changed = if on {
+            next.experiments.language_servers.insert(id.to_owned())
+        } else {
+            next.experiments.language_servers.remove(id)
+        };
+        if !changed {
+            return Ok(());
+        }
+        next.save(&self.paths.settings())
+            .map_err(|e| e.to_string())?;
+        self.settings = next;
+        self.rebuild_contributions();
+        self.mark(crate::invalidations::Invalidation::Settings {
+            keys: vec!["experiments.language_servers".into()],
+        });
+        Ok(())
+    }
+
+    /// Whether the server that `key`'s is an alternative to (either way
+    /// round) still has a process for the same project.
+    fn rival_is_alive(&self, key: &ServiceKey) -> bool {
+        let id_of = |provider: &str| {
+            ide_languages::provider::ProviderId::parse(provider)
+                .ok()
+                .and_then(|id| self.providers.get(&id))
+                .and_then(|p| p.semantic().ok())
+                .map(|c| c.server.id)
+        };
+        let live = self.services.live_commands();
+        self.experimental_servers().iter().any(|(e, _)| {
+            let (Some(a), Some(b)) = (id_of(e.id), id_of(e.replaces)) else {
+                return false;
+            };
+            let rival = match key.server_id.as_str() {
+                id if id == a => b,
+                id if id == b => a,
+                _ => return false,
+            };
+            live.iter()
+                .any(|(k, _)| k.root == key.root && k.target == key.target && k.server_id == rival)
+        })
     }
 
     /// Settings declared by active extensions.

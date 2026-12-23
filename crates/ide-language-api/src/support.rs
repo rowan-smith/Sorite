@@ -4,7 +4,9 @@
 use std::path::Path;
 
 use crate::capability::{Capability, CapabilitySet};
-use crate::provider::{LanguageProvider, ProviderError, ProviderId, ProviderRole, SemanticConfig};
+use crate::provider::{
+    ExperimentalServer, LanguageProvider, ProviderError, ProviderId, ProviderRole, SemanticConfig,
+};
 use crate::server::ServerConfig;
 
 /// A built-in provider id; panics on an invalid literal (a programming
@@ -35,7 +37,13 @@ pub struct ServerProvider {
     inspections: &'static [crate::inspections::InspectionFamily],
     unused_code: Option<&'static crate::inspections::UnusedCode>,
     selection: Option<SelectionFn>,
+    open: Option<OpenProjectFn>,
+    experimental: Option<ExperimentalServer>,
 }
+
+/// How a server provider names the project to open
+/// ([`LanguageProvider::open_project`]).
+pub type OpenProjectFn = fn(&crate::provider::ProjectDescriptor, &mut ServerConfig);
 
 /// How a server provider applies a project's selections
 /// ([`LanguageProvider::apply_selection`]).
@@ -53,6 +61,8 @@ impl ServerProvider {
             inspections: &[],
             unused_code: None,
             selection: None,
+            open: None,
+            experimental: None,
         }
     }
 
@@ -60,6 +70,19 @@ impl ServerProvider {
     /// ([`LanguageProvider::apply_selection`]).
     pub fn with_selection(mut self, apply: SelectionFn) -> Self {
         self.selection = Some(apply);
+        self
+    }
+
+    /// Which project the server is told to open
+    /// ([`LanguageProvider::open_project`]).
+    pub fn with_open_project(mut self, open: OpenProjectFn) -> Self {
+        self.open = Some(open);
+        self
+    }
+
+    /// An experimental alternative ([`LanguageProvider::experimental`]).
+    pub fn experimental(mut self, experimental: ExperimentalServer) -> Self {
+        self.experimental = Some(experimental);
         self
     }
 
@@ -138,6 +161,18 @@ impl LanguageProvider for ServerProvider {
         self.selection
             .map(|apply| apply(project, selected, server))
             .unwrap_or_default()
+    }
+    fn open_project(
+        &self,
+        project: &crate::provider::ProjectDescriptor,
+        server: &mut ServerConfig,
+    ) {
+        if let Some(open) = self.open {
+            open(project, server);
+        }
+    }
+    fn experimental(&self) -> Option<ExperimentalServer> {
+        self.experimental
     }
     fn semantic(&self) -> Result<SemanticConfig, ProviderError> {
         Ok(SemanticConfig {

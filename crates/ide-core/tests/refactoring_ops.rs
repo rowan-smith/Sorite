@@ -53,6 +53,7 @@ fn config(args: &[String]) -> ServerConfig {
         initialization_options: None,
         approved: None,
         client_commands: Vec::new(),
+        startup: None,
     }
 }
 

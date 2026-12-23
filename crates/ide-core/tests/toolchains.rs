@@ -102,6 +102,7 @@ impl Fixture {
             initialization_options: None,
             approved: None,
             client_commands: Vec::new(),
+            startup: None,
         };
         options.server_overrides = vec![
             (

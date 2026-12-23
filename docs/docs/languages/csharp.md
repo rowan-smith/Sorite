@@ -35,6 +35,22 @@ When the managed `dotnet` source is turned on in settings, Sorite can install .N
 - **Packages:** the dependency view reads the restore lock files and `dotnet list`; NuGet changes are made to a copy of the project file and previewed first; audits come from the restore.
 - **IL and decompiled C#:** open a compiled assembly's types ([Compiled artifacts](../guides/artifacts.md)).
 
+## Try the Roslyn language server (experimental)
+
+Sorite can use Microsoft's Roslyn language server instead of csharp-ls. It is off by default.
+
+1. Install it: `dotnet tool install -g roslyn-language-server --prerelease`. It needs the .NET 10 runtime or later.
+2. Open **Settings**, choose **Experiments** and turn on **Roslyn language server for C#**, then **Apply**.
+3. csharp-ls stops, and the Roslyn server starts for the open solution. Turn the switch off to go back.
+
+What differs from csharp-ls:
+
+- Nothing is answered until the whole solution has loaded.
+- It uses more memory and starts slower ([measurements](../adr/0108-dotnet-intelligence-architecture.md#stage-1-results)).
+- **Extract Variable** and **Extract Constant** are unavailable.
+- A folder with several solutions opens all of its projects, not one of the solutions.
+- Sorite turns the server's telemetry off.
+
 ## Limits
 
 - `LangVersion` is not tracked; the SDK default applies.

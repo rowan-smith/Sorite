@@ -47,6 +47,23 @@ pub struct ServerConfig {
     /// leave out lenses whose command the client does not list. Filled by
     /// the host from the provider; never a generic "run any command".
     pub client_commands: Vec<String>,
+    /// What the server is told once initialised, and what it says when its
+    /// project is loaded (contract 3.22). `None` for servers that find
+    /// their project themselves.
+    pub startup: Option<ServerStartup>,
+}
+
+/// Opening a project on a server that does not find one itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServerStartup {
+    /// Notifications sent right after `initialized`, in order: method and
+    /// parameters (for example `solution/open` with the solution's URI).
+    pub notify: Vec<(String, serde_json::Value)>,
+    /// The notification the server sends when its project is loaded. Until
+    /// it arrives the service counts as starting: no document is opened on
+    /// it, requests a person made wait, and nothing is answered from a
+    /// partly loaded project. `None`: ready once initialised.
+    pub ready: Option<String>,
 }
 
 impl ServerConfig {
@@ -65,6 +82,7 @@ impl ServerConfig {
             initialization_options: None,
             approved: None,
             client_commands: Vec::new(),
+            startup: None,
         }
     }
 

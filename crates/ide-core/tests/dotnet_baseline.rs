@@ -1,56 +1,202 @@
-//! The csharp-ls baseline for the .NET intelligence architecture proposal
-//! (ADR 0108): startup, first semantic result, warm queries, an
-//! incremental update, idle overhead, and the language server's whole
-//! process tree (memory and CPU), through the core as the product uses it.
+//! The C# language server measurements of the .NET intelligence
+//! architecture (ADR 0108): csharp-ls, the baseline, and Microsoft's
+//! unmodified Roslyn language server, through the core as the product
+//! uses each: startup, first semantic result, warm queries, incremental
+//! updates, idle overhead, reclamation when the last file closes, and the
+//! server's whole process tree (memory and CPU).
 //!
-//! Opt-in and advisory: needs the .NET SDK, csharp-ls on `PATH` and a
+//! Opt-in and advisory: needs the .NET SDK, the server on `PATH` and a
 //! restored solution named by `SORITE_DOTNET_BASELINE` (a folder),
 //! `SORITE_DOTNET_FILE` (a file in it) and `SORITE_DOTNET_SYMBOL` (a name
-//! in that file to hover). Prints one line of results; asserts only that
-//! each step answered.
+//! in that file to hover). `SORITE_DOTNET_SERVER=roslyn` measures the
+//! Roslyn server. Prints one line of results; asserts only that each step
+//! answered. Run one at a time on an otherwise idle machine.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
+use ide_core::documents::DocumentId;
 use ide_core::languages::lsp::ServiceState;
+use ide_core::languages::lsp::semantic::CompletionTrigger;
 use ide_core::text::{EditCommand, Selection};
 use ide_core::{Ide, IdeOptions, SemanticStatus};
+
+const IDLE: Duration = Duration::from_secs(30);
+const QUERIES: usize = 21;
+const SEARCHES: usize = 5;
+const EDITS: usize = 7;
 
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
-fn poll_until(ide: &mut Ide, what: &str, limit: Duration, mut done: impl FnMut(&mut Ide) -> bool) {
-    let deadline = Instant::now() + limit;
-    while !done(ide) {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        ide.poll(Instant::now());
-        std::thread::sleep(Duration::from_millis(5));
+/// What the server's process tree used: sampled while waiting, so the
+/// peak of a load that starts and ends helper processes is seen.
+#[derive(Debug, Default)]
+struct Tree {
+    pid: Option<u32>,
+    cpu_ns: u64,
+    rss_kib: u64,
+    pss_kib: Option<u64>,
+    processes: usize,
+    peak_rss_kib: u64,
+    peak_processes: usize,
+    /// CPU of each process seen, by id, so an ended helper still counts.
+    cpu_by_pid: std::collections::BTreeMap<u32, u64>,
+    sampled: Option<Instant>,
+}
+
+impl Tree {
+    fn sample(&mut self, ide: &Ide) {
+        self.pid = ide.service_statuses().into_iter().find_map(|s| s.pid);
+        let Some(pid) = self.pid else { return };
+        let (samples, _) = ide_core::metrics::sample_tree(pid, 256).unwrap_or_default();
+        for s in &samples {
+            if let Some(cpu) = s.cpu_ns {
+                self.cpu_by_pid.insert(s.pid, cpu);
+            }
+        }
+        self.cpu_ns = self.cpu_by_pid.values().sum();
+        self.rss_kib = samples.iter().filter_map(|s| s.rss_kib).sum();
+        self.pss_kib = samples.iter().map(|s| s.pss_kib).sum();
+        self.processes = samples.len();
+        self.peak_rss_kib = self.peak_rss_kib.max(self.rss_kib);
+        self.peak_processes = self.peak_processes.max(self.processes);
+        self.sampled = Some(Instant::now());
+    }
+
+    fn sample_every(&mut self, ide: &Ide, every: Duration) {
+        if self.sampled.is_none_or(|t| t.elapsed() >= every) {
+            self.sample(ide);
+        }
     }
 }
 
-/// The server's process tree: CPU nanoseconds, RSS and PSS (KiB), and how
-/// many processes.
-fn tree(pid: u32) -> (u64, u64, Option<u64>, usize) {
-    let (samples, _) = ide_core::metrics::sample_tree(pid, 256).unwrap_or_default();
-    let cpu = samples.iter().filter_map(|s| s.cpu_ns).sum();
-    let rss = samples.iter().filter_map(|s| s.rss_kib).sum();
-    let pss = samples.iter().map(|s| s.pss_kib).sum();
-    (cpu, rss, pss, samples.len())
+fn ms(d: Duration) -> String {
+    format!("{:.1}", d.as_secs_f64() * 1e3)
 }
 
-fn ms(d: Duration) -> u128 {
-    d.as_millis()
+fn percentile(times: &mut [Duration], p: usize) -> String {
+    times.sort();
+    ms(times[(times.len() * p / 100).min(times.len() - 1)])
 }
 
-fn percentile(sorted: &[Duration], p: usize) -> u128 {
-    ms(sorted[(sorted.len() * p / 100).min(sorted.len() - 1)])
+/// Poll in a tight loop until `done`; how long it took.
+fn timed(
+    ide: &mut Ide,
+    limit: Duration,
+    mut done: impl FnMut(&mut Ide) -> bool,
+) -> Option<Duration> {
+    let started = Instant::now();
+    while started.elapsed() < limit {
+        ide.poll(Instant::now());
+        if done(ide) {
+            return Some(started.elapsed());
+        }
+        ide.wait_for_background(Duration::from_micros(500));
+    }
+    None
+}
+
+fn state(ide: &Ide, doc: DocumentId) -> Option<ServiceState> {
+    match ide.language_status(doc).semantic {
+        SemanticStatus::Service { state, .. } => Some(state),
+        _ => None,
+    }
+}
+
+/// Open `path` and wait for a hover naming `symbol` at its first use:
+/// when the server was running, and when it answered.
+fn first_answer(
+    ide: &mut Ide,
+    path: &std::path::Path,
+    symbol: &str,
+    tree: &mut Tree,
+) -> (DocumentId, usize, Duration, Duration) {
+    let opened = Instant::now();
+    let doc = ide.open_file(path).unwrap();
+    let mut running = None;
+    while running.is_none() {
+        assert!(
+            opened.elapsed() < Duration::from_secs(900),
+            "the server never ran"
+        );
+        ide.poll(Instant::now());
+        match state(ide, doc) {
+            Some(ServiceState::Running) => running = Some(opened.elapsed()),
+            Some(ServiceState::Failed { message }) => panic!("the server failed: {message}"),
+            _ => {}
+        }
+        tree.sample_every(ide, Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let text = ide.document(doc).unwrap().text.text().to_string();
+    // The first use outside a comment line.
+    let byte = text
+        .match_indices(symbol)
+        .map(|(i, _)| i)
+        .find(|i| {
+            let line_start = text[..*i].rfind('\n').map_or(0, |n| n + 1);
+            !text[line_start..*i].trim_start().starts_with("//")
+        })
+        .expect("the symbol in the file, outside a comment");
+    let at = ide.document(doc).unwrap().text.byte_to_char(byte) + 1;
+    loop {
+        assert!(
+            opened.elapsed() < Duration::from_secs(900),
+            "no hover answered"
+        );
+        ide.clear_hover();
+        let asked = ide.request_hover(doc, at).is_ok();
+        let answered = timed(ide, Duration::from_millis(500), |ide| {
+            tree.sample_every(ide, Duration::from_millis(200));
+            ide.hover().is_some_and(|h| h.text.contains(symbol))
+        });
+        if asked && answered.is_some() {
+            return (doc, at, running.unwrap(), opened.elapsed());
+        }
+    }
+}
+
+/// Search for references until the answer comes: how long, and how many
+/// searches it took (more than one when a search timed out).
+fn search_references(ide: &mut Ide, doc: DocumentId) -> (Duration, usize) {
+    let started = Instant::now();
+    for searches in 1..=12 {
+        ide.close_locations();
+        ide.find_references(doc).unwrap();
+        // A little longer than the request timeout.
+        let answered = timed(ide, Duration::from_millis(10_500), |ide| {
+            ide.locations()
+                .is_some_and(|l| l.searching == 0 && !l.items.is_empty())
+        });
+        if answered.is_some() {
+            return (started.elapsed(), searches);
+        }
+    }
+    panic!("no references after {:?}", started.elapsed());
+}
+
+/// Just after the dot of the first `return name.`: where completion lists
+/// a type's members.
+fn member_access(text: &str) -> usize {
+    text.match_indices("return ")
+        .find_map(|(i, word)| {
+            let rest = &text[i + word.len()..];
+            let name = rest
+                .find(|c: char| !c.is_alphanumeric() && c != '_')
+                .filter(|n| *n > 0)?;
+            rest[name..]
+                .starts_with('.')
+                .then_some(i + word.len() + name + 1)
+        })
+        .expect("a member access in a return statement")
 }
 
 #[test]
-#[ignore = "requires the .NET SDK, csharp-ls and a restored solution (SORITE_DOTNET_BASELINE)"]
-fn csharp_ls_baseline() {
+#[ignore = "requires the .NET SDK, a C# server and a restored solution (SORITE_DOTNET_BASELINE)"]
+fn csharp_server_measurements() {
     let (Some(folder), Some(file), Some(symbol)) = (
         env("SORITE_DOTNET_BASELINE"),
         env("SORITE_DOTNET_FILE"),
@@ -62,130 +208,161 @@ fn csharp_ls_baseline() {
         return;
     };
     let folder = ide_core::workspace::canonicalize(&PathBuf::from(folder)).unwrap();
+    let path = folder.join(&file);
     let config = tempfile::tempdir().unwrap();
     let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(config.path())));
+    if env("SORITE_DOTNET_SERVER").as_deref() == Some("roslyn") {
+        ide.set_experimental_server("sorite.csharp/roslyn", true)
+            .unwrap();
+    }
     ide.open_workspace(&folder).unwrap();
     ide.set_workspace_trust(true).unwrap();
+    // Everything but the server is ready: discovery and the symbol index
+    // are Sorite's own work, the same for every server.
+    ide.request_projects().unwrap();
+    timed(&mut ide, Duration::from_secs(120), |ide| {
+        matches!(ide.projects(), ide_core::ProjectsState::Ready(_)) && ide.indexing_idle()
+    })
+    .expect("discovery");
 
-    let opened = Instant::now();
-    let doc = ide.open_file(&folder.join(&file)).unwrap();
-    poll_until(
-        &mut ide,
-        "the server",
-        Duration::from_secs(600),
-        |ide| match ide.language_status(doc).semantic {
-            SemanticStatus::Service {
-                state: ServiceState::Running,
-                ..
-            } => true,
-            SemanticStatus::Service {
-                state: ServiceState::Failed { message },
-                ..
-            } => panic!("csharp-ls failed: {message}"),
-            _ => false,
-        },
-    );
-    let running = opened.elapsed();
-    let pid = ide
-        .service_statuses()
-        .into_iter()
-        .find(|s| s.state == ServiceState::Running)
-        .and_then(|s| s.pid)
-        .expect("a server pid");
-
-    // First semantic result: a hover on the symbol that names it.
-    let text = ide.document(doc).unwrap().text.text().to_string();
-    // The first use outside a comment line.
-    let byte = text
-        .match_indices(&symbol)
-        .map(|(i, _)| i)
-        .find(|i| {
-            let line_start = text[..*i].rfind('\n').map_or(0, |n| n + 1);
-            !text[line_start..*i].trim_start().starts_with("//")
-        })
-        .expect("the symbol in the file, outside a comment");
-    let at = ide.document(doc).unwrap().text.byte_to_char(byte) + 1;
-    let hover = |ide: &mut Ide, limit: Duration| -> Option<Duration> {
-        ide.clear_hover();
-        let started = Instant::now();
-        ide.request_hover(doc, at).ok()?;
-        while started.elapsed() < limit {
-            ide.poll(Instant::now());
-            if let Some(h) = ide.hover() {
-                if h.text.contains(&symbol) {
-                    return Some(started.elapsed());
-                }
-                if std::env::var_os("SORITE_DOTNET_DEBUG").is_some() {
-                    eprintln!("hover without the symbol: {}", h.text);
-                }
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        None
-    };
-    let mut first = None;
-    while first.is_none() {
-        assert!(
-            opened.elapsed() < Duration::from_secs(900),
-            "no hover answered"
-        );
-        first = hover(&mut ide, Duration::from_secs(10)).map(|_| opened.elapsed());
-    }
-    let first = first.unwrap();
-    let (load_cpu, ..) = tree(pid);
+    let mut tree = Tree::default();
+    let (doc, at, running, first) = first_answer(&mut ide, &path, &symbol, &mut tree);
+    eprintln!("first answer after {first:?}");
+    tree.sample(&ide);
+    let server = ide.service_statuses()[0].key.server_id.clone();
+    let load_cpu = tree.cpu_ns;
+    let loaded = (tree.rss_kib, tree.pss_kib);
 
     // Warm queries.
-    let mut warm: Vec<Duration> = (0..21)
-        .filter_map(|_| hover(&mut ide, Duration::from_secs(30)))
-        .collect();
-    assert!(warm.len() >= 15, "warm hovers answered: {}", warm.len());
-    warm.sort();
-
-    // An incremental update: a type error added at the end of the file,
-    // until the server reports it.
+    let limit = Duration::from_secs(20);
+    let mut hover = Vec::new();
+    let mut completion = Vec::new();
+    let member = {
+        let text = &ide.document(doc).unwrap().text;
+        text.byte_to_char(member_access(&text.text().to_string()))
+    };
+    for _ in 0..QUERIES {
+        ide.clear_hover();
+        ide.request_hover(doc, at).unwrap();
+        hover.push(
+            timed(&mut ide, limit, |ide| {
+                ide.hover().is_some_and(|h| h.text.contains(&symbol))
+            })
+            .expect("a warm hover"),
+        );
+        ide.completion_close();
+        ide.set_selection(doc, Selection::caret(member));
+        ide.request_completion(doc, CompletionTrigger::Invoked)
+            .unwrap();
+        completion.push(
+            timed(&mut ide, limit, |ide| {
+                ide.completion().is_some_and(|c| !c.entries.is_empty())
+            })
+            .expect("a warm completion"),
+        );
+        ide.completion_close();
+    }
+    // Every reference in the solution to a widely used type. The first
+    // search compiles every project for every target framework and can
+    // outlast Sorite's request timeout, so a search is repeated until it
+    // is answered and the whole wait counts.
+    ide.set_selection(doc, Selection::caret(at));
+    let (first_references, searches) = search_references(&mut ide, doc);
+    let mut references = Vec::new();
+    for _ in 0..SEARCHES {
+        references.push(search_references(&mut ide, doc).0);
+    }
+    let found = ide.locations().map_or(0, |l| l.items.len());
+    ide.close_locations();
+    eprintln!("warm queries done");
+    // Incremental updates: a type error typed at the end of the file until
+    // it is reported, then taken back until it is gone.
     let lines = ide.document(doc).unwrap().text.text().lines().count();
     let end = ide.document(doc).unwrap().text.len_chars();
-    ide.set_selection(doc, Selection::new(end, end));
-    let edited = Instant::now();
-    ide.edit(
-        doc,
-        EditCommand::Insert("\nclass SoriteProbe { void M() { int x = \"text\"; } }\n".into()),
-    );
-    poll_until(
-        &mut ide,
-        "the new diagnostic",
-        Duration::from_secs(120),
-        |ide| {
-            let d = ide.document(doc).unwrap();
-            d.diagnostics
-                .iter()
-                .any(|x| d.text.char_to_position(x.range.start).line >= lines)
-        },
-    );
-    let incremental = edited.elapsed();
-
-    // Idle: 30 s with nothing asked, then memory.
-    let (cpu_before, ..) = tree(pid);
-    let idle_from = Instant::now();
-    while idle_from.elapsed() < Duration::from_secs(30) {
-        ide.poll(Instant::now());
-        std::thread::sleep(Duration::from_millis(100));
+    let reported = |ide: &Ide| {
+        let d = ide.document(doc).unwrap();
+        d.diagnostics.iter().any(|x| {
+            d.text.char_to_position(x.range.start).line >= lines && x.message.contains("string")
+        })
+    };
+    let mut appears = Vec::new();
+    for _ in 0..EDITS {
+        ide.set_selection(doc, Selection::new(end, end));
+        ide.edit(
+            doc,
+            EditCommand::Insert("\nclass SoriteProbe { void M() { int x = \"text\"; } }\n".into()),
+        );
+        appears.push(
+            timed(&mut ide, Duration::from_secs(120), |ide| reported(ide))
+                .expect("the new diagnostic"),
+        );
+        let now = ide.document(doc).unwrap().text.len_chars();
+        ide.set_selection(doc, Selection::new(end, now));
+        ide.edit(doc, EditCommand::Insert(String::new()));
+        timed(&mut ide, Duration::from_secs(120), |ide| !reported(ide))
+            .expect("the diagnostic gone");
     }
-    let (cpu_after, rss, pss, processes) = tree(pid);
-    let idle_cpu = (cpu_after - cpu_before) as f64 / idle_from.elapsed().as_nanos() as f64 * 100.0;
+
+    eprintln!("edits done");
+    // Idle: nothing asked. The first seconds may still finish background
+    // work; the second half is the steady state.
+    let rest = |ide: &mut Ide, tree: &mut Tree, time: Duration| -> f64 {
+        tree.sample(ide);
+        let (cpu, from) = (tree.cpu_ns, Instant::now());
+        while from.elapsed() < time {
+            ide.poll(Instant::now());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        tree.sample(ide);
+        (tree.cpu_ns - cpu) as f64 / from.elapsed().as_nanos() as f64 * 100.0
+    };
+    let settling = rest(&mut ide, &mut tree, IDLE / 2);
+    let idle = rest(&mut ide, &mut tree, IDLE / 2);
+    let (rss, pss, processes) = (tree.rss_kib, tree.pss_kib, tree.processes);
+
+    eprintln!("idle done");
+    // Reclamation: the last C# file closes, the idle grace passes, and the
+    // whole tree is gone. Then the cost of coming back.
+    let pids: Vec<u32> = {
+        let pid = tree.pid.expect("a server pid");
+        let (samples, _) = ide_core::metrics::sample_tree(pid, 256).unwrap_or_default();
+        samples.iter().map(|s| s.pid).collect()
+    };
+    ide.close_document(doc, true).unwrap();
+    let released = timed(&mut ide, Duration::from_secs(120), |_| {
+        pids.iter().all(|p| {
+            // Ended or a zombie waiting to be reaped: no memory either way.
+            ide_core::metrics::sample_tree(*p, 1)
+                .is_none_or(|(s, _)| s.iter().all(|s| s.rss_kib.unwrap_or(0) == 0))
+        })
+    })
+    .expect("the server's processes end");
+    let mut again = Tree::default();
+    let (.., back) = first_answer(&mut ide, &path, &symbol, &mut again);
+    ide.shutdown();
 
     println!(
-        "csharp-ls baseline: folder={} running_ms={} first_hover_ms={} load_cpu_s={:.1} warm_hover_p50_ms={} warm_hover_p95_ms={} incremental_diagnostic_ms={} idle_cpu_pct={:.2} tree_processes={} tree_rss_mib={} tree_pss_mib={}",
+        "server={server} folder={} running_ms={} first_hover_ms={} load_cpu_s={:.1} loaded_rss_mib={} loaded_pss_mib={} peak_rss_mib={} peak_processes={} hover_ms={}/{} completion_ms={}/{} first_references_ms={} first_references_searches={searches} references_ms={}/{} references={found} diagnostic_ms={}/{} settling_cpu_pct={settling:.2} idle_cpu_pct={idle:.2} tree_processes={processes} tree_rss_mib={} tree_pss_mib={} released_after_ms={} first_hover_again_ms={}",
         folder.display(),
         ms(running),
         ms(first),
         load_cpu as f64 / 1e9,
-        percentile(&warm, 50),
-        percentile(&warm, 95),
-        ms(incremental),
-        idle_cpu,
-        processes,
+        loaded.0 / 1024,
+        loaded.1.map_or("n/a".into(), |p| (p / 1024).to_string()),
+        tree.peak_rss_kib / 1024,
+        tree.peak_processes,
+        percentile(&mut hover, 50),
+        percentile(&mut hover, 95),
+        percentile(&mut completion, 50),
+        percentile(&mut completion, 95),
+        ms(first_references),
+        percentile(&mut references, 50),
+        percentile(&mut references, 95),
+        percentile(&mut appears, 50),
+        percentile(&mut appears, 95),
         rss / 1024,
         pss.map_or("n/a".into(), |p| (p / 1024).to_string()),
+        ms(released),
+        ms(back),
     );
 }

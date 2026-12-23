@@ -67,7 +67,10 @@ use crate::task::{TaskAction, TaskPlan};
 /// their trust ([`LanguageProvider::unused_code`]) and the unused
 /// dependency query ([`crate::packages::PackageRequest::Unused`]), P4-017.
 /// 3.20 added framework modules ([`LanguageProvider::framework_modules`],
-/// [`crate::frameworks`]), P4-020.
+/// [`crate::frameworks`]), P4-020. 3.22 added experimental alternatives to
+/// a language's server ([`LanguageProvider::experimental`]) and servers
+/// that are told which project to open ([`LanguageProvider::open_project`],
+/// [`crate::ServerStartup`]), ADR 0108 stage 1.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -76,7 +79,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 21);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 22);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
@@ -455,6 +458,19 @@ pub struct SemanticConfig {
     pub capabilities: CapabilitySet,
 }
 
+/// An experimental alternative language server
+/// ([`LanguageProvider::experimental`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExperimentalServer {
+    /// This provider's id, as `experiments.language_servers` names it.
+    pub id: &'static str,
+    /// The semantic provider it is used instead of.
+    pub replaces: &'static str,
+    /// As the Experiments page shows it.
+    pub title: &'static str,
+    pub description: &'static str,
+}
+
 /// A task a project offers, before it is resolved to a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskDescriptor {
@@ -778,6 +794,23 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
         _server: &mut crate::server::ServerConfig,
     ) -> Vec<String> {
         Vec::new()
+    }
+
+    /// Tell the language server which project to open, for servers that do
+    /// not find it themselves: fills [`crate::ServerConfig::startup`] from
+    /// `project`'s discovered targets. Runs nothing. Contract 3.22.
+    fn open_project(
+        &self,
+        _project: &ProjectDescriptor,
+        _server: &mut crate::server::ServerConfig,
+    ) {
+    }
+
+    /// This semantic provider is an experimental alternative to another:
+    /// never used unless the person turns it on, and then instead of the
+    /// other, never beside it. Contract 3.22.
+    fn experimental(&self) -> Option<ExperimentalServer> {
+        None
     }
 
     /// Answers to the language server's `workspace/configuration`

@@ -44,6 +44,7 @@ Requests the server sends to the client are answered by the reader thread so the
 | Locations | `Location`, `Location[]` and `LocationLink[]` are accepted; one result opens directly, several open a picker. |
 | Server-initiated edits | `workspace/applyEdit` is not advertised and is answered with `MethodNotFound`. |
 | Timeouts | Initialisation 60 s, requests 10 s; an expired request is completed once and `$/cancelRequest` is sent. |
+| Opening the project | A provider may name notifications to send after `initialized` and the notification that says the project has loaded (`ServerConfig.startup`). Until it arrives (at most 10 minutes) the service stays *starting*: no document is sent, and requests a person makes wait. |
 | Unknown responses | Responses with an unknown or already-expired ID are ignored. |
 | Crashes | Reported with the first stderr line; restarted with backoff while documents need the server, up to 3 times unless it had run stably for 2 minutes. |
 | Exit before initialisation finishes | With an exit code: failed at once, not restarted, because a server that cannot start (wrong runtime, missing framework) fails the same way every time. Killed by a signal (out of memory, `kill`): handled as a crash. The message carries up to 8 stderr lines (700 bytes), skipping links, so the framework or runtime it asked for is visible. |

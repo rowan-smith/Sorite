@@ -75,6 +75,7 @@ fn fixture_as(id: &str, languages: &[&str], args: &[&str], files: &[(&str, &str)
                     initialization_options: None,
                     approved: None,
                     client_commands: Vec::new(),
+                    startup: None,
                 }),
             )
         })

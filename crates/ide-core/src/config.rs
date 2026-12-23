@@ -923,6 +923,9 @@ pub struct Settings {
     pub native: NativeSettings,
     /// Tests (`[tests]`): opt-in continuous testing.
     pub tests: crate::test_explorer::TestSettings,
+    /// Experiments (`[experiments]`), off by default.
+    #[serde(skip_serializing_if = "ExperimentSettings::is_default")]
+    pub experiments: ExperimentSettings,
     /// The resource monitor (`[resources]`).
     pub resources: crate::resource_monitor::ResourceSettings,
     /// Find in Files (`[search]`): the opt-in text index.
@@ -939,6 +942,22 @@ pub struct Settings {
     /// extension id; see [`crate::extension_settings`].
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub extensions: BTreeMap<String, ide_extensions::ExtensionSettingValues>,
+}
+
+/// Experiments the user turned on (`[experiments]`), changed on the
+/// Experiments page of the settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ExperimentSettings {
+    /// Experimental language servers used instead of a language's own, by
+    /// provider id (`sorite.csharp/roslyn`). Unknown ids do nothing.
+    pub language_servers: BTreeSet<String>,
+}
+
+impl ExperimentSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// `[native]` settings, read by the native app before its first window.
@@ -1209,6 +1228,7 @@ impl Default for Settings {
             toolchains: ToolchainsSettings::default(),
             native: NativeSettings::default(),
             tests: crate::test_explorer::TestSettings::default(),
+            experiments: ExperimentSettings::default(),
             resources: crate::resource_monitor::ResourceSettings::default(),
             startup: crate::recent_projects::StartupSettings::default(),
             hosting: crate::hosting::HostingSettings::default(),

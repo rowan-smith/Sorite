@@ -520,6 +520,9 @@ impl Ide {
         let Some(project) = project else {
             return config;
         };
+        if let Some(provider) = &provider {
+            provider.open_project(project, &mut config);
+        }
         if let Some(provider) = &provider
             && let Some(settings) = provider.server_settings(project)
         {

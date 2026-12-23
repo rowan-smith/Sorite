@@ -22,6 +22,7 @@ mod providers;
 mod refactorings;
 pub mod relations;
 mod requirements;
+pub mod roslyn;
 pub mod templates;
 mod testing;
 
@@ -59,6 +60,14 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
                 .with_refactorings(refactorings::TABLE)
                 .with_inspections(inspections::FAMILIES)
                 .with_unused_code(&inspections::UNUSED),
+        ),
+        Arc::new(
+            ServerProvider::new(roslyn::EXPERIMENT.id, roslyn::server())
+                .with_refactorings(roslyn::TABLE)
+                .with_inspections(inspections::FAMILIES)
+                .with_unused_code(&inspections::UNUSED)
+                .with_open_project(roslyn::open_project)
+                .experimental(roslyn::EXPERIMENT),
         ),
     ]
 }

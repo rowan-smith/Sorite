@@ -88,6 +88,7 @@ fn session_with(files: &[(&str, &str)], setup: impl FnOnce(&Path)) -> Session {
                 initialization_options: None,
                 approved: None,
                 client_commands: Vec::new(),
+                startup: None,
             }),
         )],
         ..Default::default()

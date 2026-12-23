@@ -76,6 +76,7 @@ fn fixture_with_options(
             initialization_options: None,
             approved: None,
             client_commands: Vec::new(),
+            startup: None,
         }),
     )];
     tweak(&mut options);

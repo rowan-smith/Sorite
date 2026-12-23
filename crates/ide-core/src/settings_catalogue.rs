@@ -432,6 +432,10 @@ const LEFT_OUT: &[(&str, &str)] = &[
         "editor.rainbow_brackets",
         "deprecated: the Rainbow Brackets extension",
     ),
+    (
+        "experiments.language_servers",
+        "one switch per server on the Experiments page",
+    ),
 ];
 
 /// The settings that a language can override (`[language.<id>]`): the

@@ -1,11 +1,11 @@
 # 0108: .NET intelligence architecture
 
-- Status: Proposed (2026-12-22, for owner review; consolidates the analysis-host decision of [ADR 0106](./0106-refactoring-operations-by-provider-capability.md) with investigation D-5 of P4-020)
+- Status: Proposed. Stage 1 approved 2026-12-23 and completed, for owner review ([results](#stage-1-results)). Stages 2 to 4 need separate approval. Consolidates the analysis-host decision of [ADR 0106](./0106-refactoring-operations-by-provider-capability.md) with investigation D-5 of P4-020
 - Date: 2026-12-22
 - Builds on: [0099](./0099-semantic-fact-model-and-provider-tiers.md) (semantic facts), [0103](./0103-logical-project-model.md) and [0104](./0104-project-model-evaluation-host.md) (project model and evaluation), [0105](./0105-workspace-refactoring-transactions.md) (refactoring transactions), [0106](./0106-refactoring-operations-by-provider-capability.md) (refactoring operations), [0064](./0064-unsafe-rust-exception-policy.md) and [0102](./0102-agent-process-containment.md) (process rules)
 
-:::info Proposal only
-Nothing here is built. No new executable, process boundary or analysis host is implemented without separate owner approval. Change Signature and Safe Delete stay unavailable until then, rather than approximated with text.
+:::info Only stage 1 is built
+The unmodified Roslyn language server can be turned on as an experiment. No other new executable, process boundary or analysis host is implemented without separate owner approval. Change Signature and Safe Delete stay unavailable until then, rather than approximated with text.
 :::
 
 ## Question
@@ -90,7 +90,7 @@ The baseline was measured through the product: core, supervisor and LSP client, 
 | Processes in the server's tree | 1 (MSBuild runs in-process) | 1 |
 | Tree memory, RSS and PSS | 465 and 422 MiB | 463 and 420 MiB |
 
-The same harness measures every candidate. The figures for C need the unmodified Roslyn language server installed and a provider entry that starts it. That is stage 1 below, which needs owner approval because it adds a second C# server to the provider. No figures for B, C or C′ are claimed yet.
+The same harness measures every candidate. The figures for C need the unmodified Roslyn language server installed and a provider entry that starts it. That is stage 1, whose figures are [below](#stage-1-measurements). No figures for B or C′ are claimed.
 
 ## Assessment
 
@@ -107,14 +107,103 @@ The same harness measures every candidate. The figures for C need the unmodified
 
 ## Stages (each needs owner approval)
 
-1. **Measure C unmodified.** Add a provider entry that can start `roslyn-language-server` instead of csharp-ls (setting, off by default), and run the baseline harness and the P4-011 to P4-014 real-server tests against it. No Sorite code runs inside it.
+1. **Measure C unmodified** (done, [results](#stage-1-results)). Add a provider entry that can start `roslyn-language-server` instead of csharp-ls (setting, off by default), and run the baseline harness and the P4-011 to P4-014 real-server tests against it. No Sorite code runs inside it.
 2. **Prototype the extension** with one read-only capability (operation-tree facts for the LINQ Inspector), measured for added memory and latency.
 3. **Edits:** Change Signature and Safe Delete as response-carried edits through ADR 0105, with the late-answer tests of requirement 10.
 4. **Decide the default** between csharp-ls and C on the measurements.
 
+## Stage 1 results {#stage-1-results}
+
+Approved by the owner on 2026-12-23 and carried out on the same day: the unmodified server is available as an experiment, off by default, and was measured against csharp-ls. Nothing from stages 2 to 4 is built. No Sorite code runs in the server (`--extension` is never passed), and csharp-ls stays the default.
+
+### What was added
+
+- **Provider:** `sorite.csharp/roslyn` in `extensions/languages/dotnet/src/roslyn.rs`, behind a switch under **Experiments**. Installation is guided, never automatic. The mechanism is described in [Languages](../architecture/languages.md#experimental-language-servers).
+- **One server at a time:** turning the switch stops the old server, and the new one starts only after the old process has ended. Tested with a server that ignores shutdown (`crates/ide-core/tests/experimental_server.rs`).
+- **A project-loading step:** the server loads nothing until told what to open. A document opened before that gets a throwaway project in the temporary folder, with its own `dotnet restore`, and answers empty hovers. Sorite therefore names the solution and holds documents and requests until the server says it has loaded.
+- **Safer launch:** telemetry is off (the server's default is `all`), and so are automatic restore, single-file projects and source downloads.
+
+### Measurements {#stage-1-measurements}
+
+Measured through the product with `crates/ide-core/tests/dotnet_baseline.rs` (core, supervisor and LSP client, release build), three runs for each server and solution, one at a time with nothing else running. Linux x86_64 virtual machine, 4 vCPU, 16 GB, .NET SDK 10.0.405, csharp-ls 0.28.0, roslyn-language-server 5.13.0-1.26514.10. Medians, with the range of the runs where it matters. Advisory.
+
+- **Small:** MediatR, 160 C# files. Its `net11.0` targets and its benchmark project were removed in a private copy, because the installed SDK does not support them.
+- **Medium:** Newtonsoft.Json, 951 C# files, the library targeting 8 frameworks.
+
+| Measure | Small: csharp-ls | Small: Roslyn | Medium: csharp-ls | Medium: Roslyn |
+|---|---|---|---|---|
+| Server reported running | 0.9 s | 5.6 s (solution loaded) | 0.9 s | 6.1 s (solution loaded) |
+| First hover answered | 8.0 s (7.7 to 10.2) | 7.5 s (7.3 to 7.9) | 11.3 s (10.7 to 11.6) | 12.4 s (11.7 to 12.4) |
+| CPU until then | 9.2 s | 13.0 s | 15.4 s | 25.4 s |
+| Memory after loading, RSS | 275 MiB | 353 MiB | 408 MiB | 731 MiB (704 to 827) |
+| Memory after loading, PSS | 268 MiB | 311 MiB | 401 MiB | 688 MiB |
+| Memory after searches and edits, RSS | 425 MiB | 539 MiB | 1,630 MiB | 1,945 MiB |
+| Peak memory, RSS | 456 MiB | 676 MiB | 1,632 MiB | 1,945 MiB |
+| Processes: steady, peak | 1, 2 to 5 | 2, 4 | 1, 2 | 2, 4 |
+| Warm hover, p50 | 2.4 ms | 4.2 ms | 1.8 ms | 4.9 ms |
+| Warm completion, p50 and p95 | 34 and 70 ms | 13 and 114 ms | 26 and 32 ms | 19 and 55 ms |
+| First search for references | 1.5 s | 1.3 s | 28.9 s (27 to 35) | 51.5 s (50 to 59) |
+| Warm references, p50 | 17 ms (72 results) | 509 ms (72) | 2.5 s (2,290 results) | 4.0 s (2,290) |
+| Edit to new diagnostic, p50 | 0.24 s | 0.54 s | 0.24 s | 0.56 s |
+| CPU, first 15 s after editing | 29 % of one core | 74 % | 27 % | 72 % |
+| CPU, idle after that | 0.4 % | 0.7 % | 0.3 % | 0.5 % |
+| All processes gone after the last C# file closes | 30.0 s | 31.2 s | 30.2 s | 30.9 s |
+| First hover after reopening | 8.9 s | 7.1 s | 10.9 s | 11.5 s |
+
+What the figures say:
+
+- **Memory:** the Roslyn server needs about 30 % more on the small solution and 80 % more on the medium one after loading. After a whole-solution search the difference on the medium one is about 20 %, because both servers then keep every project compiled.
+- **Start:** the first hover takes about as long with either server. The Roslyn server spends 40 to 65 % more CPU to get there.
+- **Queries:** hover and completion are fast enough on both. A reference search is never under half a second with the Roslyn server.
+- **Reclamation:** both servers release everything. 30 s of the figure is Sorite's own idle period.
+- **Workstation garbage collection** (`DOTNET_gcServer=0`, two runs per solution; a separate check confirmed that the server honours it) did not lower memory clearly: 351 to 354 MiB and 790 to 805 MiB after loading. It is not used.
+- **The csharp-ls figures are higher than the 2026-12-22 baseline above** (first hover 11.3 s against 6.0 s). The machine is a different one and the hovered symbol may differ, so compare the two servers within this table only.
+
+**A limit that affects both servers.** The first search for a widely used type on the medium solution takes longer than Sorite's 10 s request timeout, so it fails and has to be repeated. The table gives the whole wait, with 3 or 4 searches for csharp-ls and 5 or 6 for the Roslyn server. Asked directly and left to finish, one search took 36 s with csharp-ls and 28 s with the Roslyn server, so the Roslyn server loses more work when a search is cancelled. This was already so before stage 1 and is not changed here.
+
+### Capabilities {#stage-1-capabilities}
+
+The same real-server tests run against both servers (`dotnet_real`, `refactoring_real`; opt-in). They cover diagnostics, hover, completion, definitions, references across three projects, call and type hierarchies, go to test, workspace symbols, rename across three projects, extract method and inline variable. Both servers pass.
+
+| | csharp-ls 0.28.0 | Roslyn server 5.13 |
+|---|---|---|
+| Diagnostics | Pushed; compiler rules | Pulled; compiler and IDE rules |
+| Extract Variable, Extract Constant, Introduce Parameter | Extract Variable works | Offered only behind a client-side menu command that Sorite does not run |
+| Fix all occurrences | Not offered | Offered only behind a client-side command |
+| Organize Imports | Not offered | Not offered |
+| Change Signature, Safe Delete | Not usable (dialog; not offered) | Not offered |
+| Update references when a file moves | Not offered | Advertised by the protocol but answered with nothing |
+| Folder with several solutions | Left to the server | Sorite opens every project instead of guessing a solution |
+| References, warm | Milliseconds on a small solution | Never under about 500 ms, because the server collects results in half-second batches |
+
+The client-side menu commands carry the inner actions as data, and `codeAction/resolve` answers each with an ordinary edit (checked for introduce local and introduce parameter with its call sites). Supporting them is client work in Sorite and needs no extension in the server.
+
+### Project context {#stage-1-context}
+
+Can the server answer for the framework and configuration the person selected? Tried on a project that targets `net10.0` and `netstandard2.0`, with code under `#if` for each.
+
+| State | Target framework | Configuration |
+|---|---|---|
+| Selected | Known to Sorite | Known to Sorite |
+| Requested | Per request: `_vs_projectContext` in the document identifier | At launch: the `Configuration` environment variable, so a change needs a restart |
+| Applied | Yes: each context returned the symbols of its own `#if` branch | Yes: symbols of the `Release` branch appeared |
+| Verified | Yes: `textDocument/_vs_getProjectContexts` lists the loaded contexts of a file and its default | Not directly; the server has no request that reports it |
+
+- csharp-ls has no equivalent, so its selections stay labelled as not followed.
+- The two requests are Visual Studio extensions of the protocol. They answered without the client claiming to be Visual Studio, but they are not a documented public contract, so their use must be pinned to tested versions.
+- Setting `TargetFramework` in the environment also narrows the server to one framework, but it applies to every project of the solution and can break those that do not target it.
+- None of this is wired into Sorite. With either server, a selected .NET configuration or framework is still labelled as not followed, and the operations that depend on it are still refused.
+
+### Limits of this evidence {#stage-1-limits}
+
+- Measured on one Linux x86_64 virtual machine. Windows and macOS were not measured, and the tests with the Roslyn server were not run there.
+- The server is a prerelease package. Its version moves with Roslyn's development, and the project-loading notifications are not part of the LSP standard.
+- Razor files, projects of the old non-SDK format and solutions of more than 1,000 files were not tried.
+- The server watches files with its own in-process watcher, because Sorite does not offer client-side watching. Changes to project files while it runs were not tested.
+
 ## Consequences
 
-- One .NET process per solution keeps the memory budget near today's figure. Stage 1 states the actual difference.
+- One .NET process per solution keeps the memory budget near today's figure. [Stage 1](#stage-1-measurements) states the actual difference.
 - csharp-ls stays supported. Users who prefer it keep everything delivered in P4-011 to P4-015, and the new capabilities are unavailable there, with the reason given.
 - Version pinning of the Roslyn server becomes part of the provider (as for refactor commands in P4-014). A server update that breaks the extension disables its capabilities; it does not corrupt anything.
 

@@ -118,6 +118,14 @@
         "continuous": {"type": "boolean", "description": "Run the affected tests after files change (experimental). Off by default."}
       }
     },
+    "experiments": {
+      "type": "object",
+      "description": "Experiments (`[experiments]`), all off by default.",
+      "additionalProperties": false,
+      "properties": {
+        "language_servers": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "Experimental language servers used instead of a language's own, by provider id (`sorite.csharp/roslyn`)."}
+      }
+    },
     "resources": {
       "type": "object",
       "description": "The resource monitor (`[resources]`).",

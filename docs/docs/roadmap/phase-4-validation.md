@@ -1998,3 +1998,24 @@ Owner review of P4-016 to P4-022 ([queue](./phase-4.md)). Decisions asked: accep
 - **Windows native preview `first_open`:** the tracked intermittent timeout recurred twice ("the preview host stopped responding"); still to be resolved or decided before P4-043.
 - **macOS aarch64 WebView dev build:** not built in any run of this checkpoint (no runner); not passed.
 - **macOS runner capacity:** most macOS jobs were cancelled before any step in at least one run; each macOS job here passed in at least one run except the aarch64 WebView dev build, the macOS WebView candidate and the macOS Rust job (one run reached it and failed on the settings dialog wait above).
+
+## ADR 0108 stage 1: Roslyn language server trial {#adr-0108-stage-1}
+
+Approved by the owner on 2026-12-23, separately from P4-016 to P4-022: integrate the unmodified Microsoft Roslyn language server as an experimental provider, off by default, and measure it against csharp-ls. The results, capability comparison, project-context findings and limits are in [ADR 0108](../adr/0108-dotnet-intelligence-architecture.md#stage-1-results). Not part of this work: the Sorite extension for Roslyn, a change of the default server, and stages 2 to 4.
+
+| Requirement | Evidence |
+|---|---|
+| Unmodified, optional, off by default | `extensions/languages/dotnet/src/roslyn.rs` (unit tests); switch under **Experiments** (`other_pages_wait_for_apply_and_restore_defaults_per_page`) |
+| Never both servers for one project | `crates/ide-core/tests/experimental_server.rs`: switches both ways with a server that ignores shutdown |
+| Nothing answered before the solution is loaded | `crates/ide-languages/tests/lsp_lifecycle.rs`: `a_server_loading_its_project_is_starting_and_gets_no_document_until_loaded`, `a_project_that_never_loads_fails_with_its_own_reason` |
+| Existing capabilities | `dotnet_real` and `refactoring_real`, the same checks for both servers (opt-in, development VM) |
+| Measurements | `dotnet_baseline` (`SORITE_DOTNET_SERVER=roslyn`), three runs for each server and solution |
+| Unsafe operations without the required context | Unchanged: .NET selections are not honoured by either server, so they are labelled and dependent refactorings are refused (P4-013) |
+
+**Fixed on the way.** `initialize` used the 10 s limit of ordinary requests, so a later answer was thrown away and the server was reported as failed at the 60 s start limit. It now has the whole start limit (`an_initialize_answer_slower_than_ordinary_requests_still_starts_the_server`). It may explain some csharp-ls start failures on Windows runners; that is not shown yet.
+
+**Carried.**
+
+- The first reference search for a widely used type in a large multi-target solution outlasts the 10 s request limit with either server.
+- The Roslyn server was not run on Windows or macOS.
+- The real tests with the Roslyn server are opt-in and not in CI.

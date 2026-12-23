@@ -398,6 +398,17 @@ fn dotnet(root: &Path, args: &[&str]) {
 #[test]
 #[ignore = "requires the .NET SDK and csharp-ls"]
 fn csharp_ls_refactorings_across_three_projects() {
+    csharp_refactorings(false);
+}
+
+/// ADR 0108 stage 1: the experimental server, unmodified.
+#[test]
+#[ignore = "requires the .NET SDK and roslyn-language-server"]
+fn roslyn_language_server_refactorings_across_three_projects() {
+    csharp_refactorings(true);
+}
+
+fn csharp_refactorings(roslyn: bool) {
     let f = Fixture::new();
     let project = |refs: &[&str]| {
         let items: String = refs
@@ -437,6 +448,10 @@ fn csharp_ls_refactorings_across_three_projects() {
     );
     dotnet(&f.root, &["restore", "Shop.sln"]);
     let mut ide = f.ide();
+    if roslyn {
+        ide.set_experimental_server("sorite.csharp/roslyn", true)
+            .unwrap();
+    }
     let calc = open(&mut ide, &f.root.join("Core/Calc.cs"));
 
     let p = rename(&mut ide, calc, "Total", "GrandTotal");
@@ -450,8 +465,14 @@ fn csharp_ls_refactorings_across_three_projects() {
         buffer(&mut ide, &f.root.join("App/Program.cs")).contains("Core.Calc.GrandTotal(3, 4)")
     );
 
-    let p = propose(&mut ide, calc, "price * 2", O::ExtractVariable);
-    assert!(new_texts(&p).contains("price * 2"), "{}", new_texts(&p));
+    if roslyn {
+        // Behind a nested menu command only its own clients run.
+        let variable = ide.refactor_availability(calc, O::ExtractVariable);
+        assert!(variable.disabled.unwrap().contains("menu command"));
+    } else {
+        let p = propose(&mut ide, calc, "price * 2", O::ExtractVariable);
+        assert!(new_texts(&p).contains("price * 2"), "{}", new_texts(&p));
+    }
     let p = propose(&mut ide, calc, "sub + price * 2", O::ExtractFunction);
     assert!(new_texts(&p).contains("int"), "{}", new_texts(&p));
     let p = propose(&mut ide, calc, "sub", O::Inline);
@@ -464,7 +485,8 @@ fn csharp_ls_refactorings_across_three_projects() {
             .contains("No running language server updates references")
     );
     let change = ide.refactor_availability(calc, O::ChangeSignature);
-    assert!(change.disabled.unwrap().contains("dialog"));
+    let why = change.disabled.unwrap();
+    assert!(why.contains(if roslyn { "does not offer" } else { "dialog" }));
 }
 
 // ---- Python --------------------------------------------------------------

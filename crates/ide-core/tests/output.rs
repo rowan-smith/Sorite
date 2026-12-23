@@ -103,6 +103,7 @@ fn language_server_logs_and_stderr_are_kept() {
             initialization_options: None,
             approved: None,
             client_commands: Vec::new(),
+            startup: None,
         }),
     )];
     let mut ide = Ide::new(options);

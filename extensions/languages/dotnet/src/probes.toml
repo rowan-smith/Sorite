@@ -129,6 +129,19 @@ origin = { package-manager = "dotnet tool" }
 roots = ["~/.dotnet/tools"]
 bin = "."
 
+# Microsoft's Roslyn language server (MIT), an experimental alternative to
+# csharp-ls (ADR 0108), installed by the user with `dotnet tool install
+# --global roslyn-language-server --prerelease`.
+[[tool]]
+id = "roslyn-language-server"
+kind = "language-server"
+executables = ["roslyn-language-server"]
+
+[[tool.location]]
+origin = { package-manager = "dotnet tool" }
+roots = ["~/.dotnet/tools"]
+bin = "."
+
 # ILSpy's command-line decompiler (MIT), installed by the user with
 # `dotnet tool install --global ilspycmd`. Used for decompiled C# of
 # inspected assemblies (Phase 3 022).
