@@ -717,7 +717,13 @@ pub struct BreakpointRow {
     pub enabled: bool,
     /// What the debugger said, while a session is live.
     pub status: Option<String>,
+    /// A logpoint's latest messages in the focused session (a
+    /// tracepoint), oldest first, at most [`TRACE_ROWS`].
+    pub trace: Vec<String>,
 }
+
+/// Messages a logpoint row shows under it.
+pub const TRACE_ROWS: usize = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadRow {
@@ -1517,22 +1523,34 @@ fn breakpoint_rows(ide: &Ide) -> Vec<BreakpointRow> {
                     text.push_str(&format!(" logs \"{m}\""));
                 }
             }
-            let status = (live && enabled)
+            let found = (live && enabled)
                 .then(|| ide.breakpoint_status(path, line))
-                .flatten()
-                .map(|b| {
-                    if b.verified {
-                        match b.actual_line {
-                            Some(l) if l != line => format!("set at line {l}"),
-                            _ => "set".to_owned(),
-                        }
-                    } else {
-                        match &b.message {
-                            Some(m) => format!("not set: {m}"),
-                            None => "not set".to_owned(),
-                        }
+                .flatten();
+            let status = found.map(|b| {
+                let mut status = if b.verified {
+                    match b.actual_line {
+                        Some(l) if l != line => format!("set at line {l}"),
+                        _ => "set".to_owned(),
                     }
-                });
+                } else {
+                    match &b.message {
+                        Some(m) => format!("not set: {m}"),
+                        None => "not set".to_owned(),
+                    }
+                };
+                match b.hits {
+                    0 => {}
+                    1 => status.push_str(", logged once"),
+                    n => status.push_str(&format!(", logged {n} times")),
+                }
+                status
+            });
+            let trace = found
+                .map(|b| {
+                    let skip = b.trace.len().saturating_sub(TRACE_ROWS);
+                    b.trace.iter().skip(skip).cloned().collect()
+                })
+                .unwrap_or_default();
             rows.push(BreakpointRow {
                 place: Some((path.clone(), line)),
                 function: None,
@@ -1540,6 +1558,7 @@ fn breakpoint_rows(ide: &Ide) -> Vec<BreakpointRow> {
                 kind,
                 enabled,
                 status,
+                trace,
             });
         }
     }
@@ -1551,6 +1570,7 @@ fn breakpoint_rows(ide: &Ide) -> Vec<BreakpointRow> {
             text: format!("function {}", f.name),
             kind: BreakpointKind::Line,
             enabled: true,
+            trace: Vec::new(),
             status: live
                 .then(|| {
                     ide.debug_function_breakpoints()

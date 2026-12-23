@@ -358,7 +358,16 @@ pub struct Breakpoint {
     /// Where the adapter actually put it, if elsewhere.
     pub actual_line: Option<u32>,
     pub message: Option<String>,
+    /// A logpoint's hits this session, counted from the adapter's output
+    /// events that name its source and line (a tracepoint). Adapters that
+    /// write logpoint output without a location leave this at 0.
+    pub hits: u64,
+    /// Its latest messages, oldest first, at most [`TRACE_KEPT`].
+    pub trace: VecDeque<String>,
 }
+
+/// Messages kept per logpoint: the count goes on past it.
+pub const TRACE_KEPT: usize = 50;
 
 impl Breakpoint {
     pub(crate) fn new(spec: &SourceBreakpoint) -> Self {
@@ -369,6 +378,8 @@ impl Breakpoint {
             verified: false,
             actual_line: None,
             message: None,
+            hits: 0,
+            trace: VecDeque::new(),
         }
     }
 }
@@ -2874,9 +2885,21 @@ impl Session {
                     return;
                 }
                 if let Some(output) = s(body, "output") {
+                    let mut count = 0;
                     for line in output.lines() {
                         self.push_console(&category, line.to_owned());
+                        count += 1;
                     }
+                    // Masked as the console shows it.
+                    let mut masked: Vec<String> = self
+                        .console
+                        .iter()
+                        .rev()
+                        .take(count)
+                        .map(|l| l.text.clone())
+                        .collect();
+                    masked.reverse();
+                    self.attribute_trace(body, masked);
                 }
             }
             "breakpoint" => {
@@ -2962,6 +2985,54 @@ impl Session {
         values.sort_by_key(|v| std::cmp::Reverse(v.len()));
         values.dedup();
         self.masked = values;
+    }
+
+    /// Count an output event that names a source and line against the
+    /// logpoint there (where the adapter put it, else where it was asked
+    /// for). Output without a location, or at a line with no logpoint,
+    /// is console output only.
+    fn attribute_trace(&mut self, body: &Value, lines: Vec<String>) {
+        let Some(path) = body
+            .get("source")
+            .and_then(|src| src.get("path"))
+            .and_then(Value::as_str)
+        else {
+            return;
+        };
+        let Some(line) = u(body, "line") else {
+            return;
+        };
+        let path = PathBuf::from(path);
+        let key = if self.breakpoints.contains_key(&path) {
+            Some(path)
+        } else {
+            // The adapter may spell the path differently (a symlink or
+            // case): compare the files themselves.
+            let real = std::fs::canonicalize(&path).ok();
+            real.and_then(|real| {
+                self.breakpoints
+                    .keys()
+                    .find(|k| std::fs::canonicalize(k).ok().as_ref() == Some(&real))
+                    .cloned()
+            })
+        };
+        let Some(entries) = key.and_then(|k| self.breakpoints.get_mut(&k)) else {
+            return;
+        };
+        let at = |e: &Breakpoint| e.actual_line.unwrap_or(e.line) == line;
+        let Some(entry) = entries
+            .iter_mut()
+            .find(|e| e.options.log_message.is_some() && at(e))
+        else {
+            return;
+        };
+        entry.hits = entry.hits.saturating_add(1);
+        for text in lines {
+            if entry.trace.len() >= TRACE_KEPT {
+                entry.trace.pop_front();
+            }
+            entry.trace.push_back(text);
+        }
     }
 
     fn push_console(&mut self, category: &str, text: String) {
