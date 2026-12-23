@@ -84,6 +84,9 @@ impl ResourcePolicy {
     /// How long a request of `kind` may wait for its answer.
     pub fn timeout_for(&self, kind: &PendingKind) -> Duration {
         match kind {
+            // The starting service's own deadline ends it, with the
+            // server's last output; an answer before that still counts.
+            PendingKind::Initialize => self.init_timeout.max(self.request_timeout),
             PendingKind::Command { .. } => self.command_timeout.max(self.request_timeout),
             _ => self.request_timeout,
         }
