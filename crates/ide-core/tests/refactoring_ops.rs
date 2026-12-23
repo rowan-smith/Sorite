@@ -54,6 +54,19 @@ fn config(args: &[String]) -> ServerConfig {
         approved: None,
         client_commands: Vec::new(),
         startup: None,
+        // `--loading status` simulates a server that reports indexing the
+        // way rust-analyzer does; otherwise the fake answers completely.
+        readiness: if args.iter().any(|a| a == "--loading") {
+            ide_core::languages::lsp::ServerReadiness::Status {
+                method: "experimental/serverStatus".into(),
+                pointer: "/quiescent".into(),
+                ready: vec![serde_json::Value::Bool(true)],
+                busy: vec![serde_json::Value::Bool(false)],
+                capability: None,
+            }
+        } else {
+            ide_core::languages::lsp::ServerReadiness::Running
+        },
     }
 }
 
@@ -460,4 +473,35 @@ fn unicode_identifiers_and_stale_answers() {
         assert!(review(&events).is_none(), "stale answer proposed");
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[test]
+fn while_the_server_indexes_project_wide_operations_are_disabled_and_local_ones_are_not() {
+    let mut f = fixture(
+        &["--loading", "status"],
+        ALLOWED,
+        &[("src/main.rs", MAIN), ("src/util.rs", "pub fn x() {}\n")],
+    );
+    let doc = open(&mut f, "src/main.rs");
+    for op in [O::RenameSymbol, O::Inline, O::MoveFile] {
+        let a = f.ide.refactor_availability(doc, op);
+        assert!(
+            a.disabled
+                .as_deref()
+                .is_some_and(|d| d.contains("loading the project")),
+            "{op:?}: {a:?}"
+        );
+    }
+    // Extracting inside the open document does not depend on the index.
+    for op in [O::ExtractVariable, O::ExtractFunction] {
+        let a = f.ide.refactor_availability(doc, op);
+        assert!(a.available(), "{op:?}: {a:?}");
+    }
+    let from = f.root.join("src/util.rs");
+    let refused = f
+        .ide
+        .move_with_references(&from, &f.root.join("src/helpers.rs"))
+        .unwrap_err();
+    assert!(refused.contains("loading the project"), "{refused}");
+    assert!(from.exists(), "nothing moved");
 }

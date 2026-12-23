@@ -254,6 +254,30 @@ fn rust_hover(theme: &str) {
     shoot(&mut h, "guides/editor/hover", theme);
 }
 
+/// Rust: Rename asked for while rust-analyzer is still indexing: refused
+/// with the reason, and the status bar says the server is indexing
+/// (contract 3.29).
+fn rust_rename_while_indexing(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    wait_for_server(&mut h);
+    caret_on(&mut h, 3, "basket_total");
+    let doc = h.state().active().unwrap();
+    assert!(
+        h.state()
+            .ide
+            .document_readiness(doc)
+            .is_some_and(|r| !r.state.is_ready()),
+        "rust-analyzer finished indexing before the shot"
+    );
+    command(&mut h, ids::RENAME_SYMBOL);
+    for _ in 0..10 {
+        h.step();
+    }
+    shoot(&mut h, "guides/editor/rename-while-indexing", theme);
+}
+
 /// Rust: the test run in the Run window, one test failing.
 fn rust_tests(theme: &str) {
     let ws = example(theme, "rust");
@@ -2148,6 +2172,11 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         DARK,
     ),
     ("guides/editor/hover", rust_hover, BOTH),
+    (
+        "guides/editor/rename-while-indexing",
+        rust_rename_while_indexing,
+        BOTH,
+    ),
     ("guides/testing/test-results", rust_tests, DARK),
     ("guides/debugging/stopped-debugger", rust_debug, DARK),
     ("guides/version-control/changes", vcs_changes, DARK),

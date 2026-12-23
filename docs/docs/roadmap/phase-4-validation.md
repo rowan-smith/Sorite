@@ -2456,6 +2456,37 @@ The screenshots thread (11 new guide scenes, merged 0d210b7) fixed two display d
 - **Off-machine debug endpoints** (P4-026): still waiting for the owner's decision card; loopback only until then.
 - **The 6 MiB idle memory rise** before P4-023: proposed for P4H-001.
 
+
+## Semantic readiness correction {#p4-027-readiness}
+
+**Result:** done (first item of the owner's 023–027 acceptance). Process readiness and semantic readiness are now separate for every language server. Rename and the other project-wide refactorings are refused while a server reports loading or indexing, or when its readiness cannot be established. An answer is dropped if the server became busy between the request and the answer. Nothing waits, and no timeout was changed. Proposed [ADR 0111](../adr/0111-semantic-readiness.md); provider contract 3.29; guide: [refactoring while indexing](../guides/editor.md#refactoring-preview).
+
+**Delivered**
+
+- `ide-language-api`: `ServerReadiness` (`Unknown`, `Running`, `Status`, `Progress`) in `ServerConfig::readiness`; `RefactorOp::project_wide`. Declared by rust-analyzer, csharp-ls, clangd, JDT LS, Pyright, typescript-language-server and the Roslyn server.
+- `ide-languages`: `lsp/readiness.rs` (tracker per process, epochs); the client announces `window.workDoneProgress` and the declared status capability; `semantic_readiness`, `ManagerEvent::Readiness`. Fake server: `--loading status|progress|silent`, `--loading-on-rename`.
+- `ide-core`: `semantic_readiness.rs` (refusal at request, epoch check at answer for rename, structural replace, code-action plans, moves and allowlisted commands; light-bulb actions only while busy); availability says why; `Ide::document_readiness`.
+- Workbench: the language badge reads "indexing" with the reason. Screenshot `guides/editor/rename-while-indexing`.
+
+**Evidence**
+
+| Check | Result |
+| --- | --- |
+| Probes (VM, real servers) | rust-analyzer 1.97: `serverStatus` `quiescent: false` at 1.5 s, `true` at 4.4 s on a small crate; csharp-ls 0.28: "Loading workspace folder" progress from 1.7 s; clangd 22: "indexing" progress; Pyright 1.1.414: none |
+| Indexing (fake, status) | `a_rename_while_the_server_indexes_is_refused_then_complete_once_it_says_it_is_ready` |
+| Project loading (fake, progress) | `a_server_that_reports_loading_as_progress_is_not_ready_before_its_load_ends`, including loading again later |
+| Busy during the request | `an_answer_computed_while_the_server_started_indexing_again_is_not_proposed` |
+| No signal | `a_server_without_a_readiness_signal_gets_no_project_wide_refactoring` (references still answer) |
+| Restart | `a_restarted_server_must_report_readiness_again` |
+| Context change | `process_readiness_and_semantic_readiness_are_separate_and_reset_by_restarts_and_context_changes` (manager; also checks the announced capabilities) |
+| Availability | `while_the_server_indexes_project_wide_operations_are_disabled_and_local_ones_are_not` |
+| Real rust-analyzer | `rust_analyzer_rename_while_indexing_is_refused_never_partial`: refused right after start, then 3 edits in 2 files; the existing three-crate test passes |
+| Real csharp-ls, Pyright, TypeScript | the three-project rename tests pass |
+
+The real-server tests' retry helper did not read the server while waiting after a refusal, so the server's ready signal was never seen; it now keeps polling (test-only fix).
+
+**Limits:** see [limitations](./limitations.md#languages). Navigation results are not labelled while indexing (P4H-004). Manifest-declared servers get no project-wide refactoring. JDT LS's signal is not yet checked against a real server (CI java job).
+
 ## ADR 0108 stage 1: Roslyn language server trial {#adr-0108-stage-1}
 
 Approved by the owner on 2026-12-23, separately from P4-016 to P4-022: integrate the unmodified Microsoft Roslyn language server as an experimental provider, off by default, and measure it against csharp-ls. The results, capability comparison, project-context findings and limits are in [ADR 0108](../adr/0108-dotnet-intelligence-architecture.md#stage-1-results). Not part of this work: the Sorite extension for Roslyn, a change of the default server, and stages 2 to 4.

@@ -77,6 +77,7 @@ fn fixture_with_options(
             approved: None,
             client_commands: Vec::new(),
             startup: None,
+            readiness: ide_core::languages::lsp::ServerReadiness::Running,
         }),
     )];
     tweak(&mut options);

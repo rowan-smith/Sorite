@@ -1,0 +1,284 @@
+//! Refactoring plans only from complete answers (contract 3.29, the
+//! P4-027 checkpoint correction): a language server that runs but is still
+//! loading or indexing its project answers a rename from the files it has
+//! read so far. Uses the fake server's `--loading` modes, which find a
+//! renamed word only in the document asked about until loading ends.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use ide_core::config::ConfigPaths;
+use ide_core::documents::DocumentId;
+use ide_core::languages::LanguageId;
+use ide_core::languages::lsp::{Readiness, ServerConfig, ServerReadiness, ServiceState};
+use ide_core::text::{EditCommand, Selection};
+use ide_core::{Ide, IdeEvent, IdeOptions, SemanticStatus};
+
+const MAIN: &str = "fn helper() {}\nfn main() {\n    helper();\n}\n";
+const LIB: &str = "pub fn other() { helper(); }\n";
+
+fn status() -> ServerReadiness {
+    ServerReadiness::Status {
+        method: "experimental/serverStatus".into(),
+        pointer: "/quiescent".into(),
+        ready: vec![serde_json::Value::Bool(true)],
+        busy: vec![serde_json::Value::Bool(false)],
+        capability: Some("serverStatusNotification".into()),
+    }
+}
+
+fn fake_server() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap().parent().unwrap();
+    let path = dir.join(format!("ide-fake-lsp{}", std::env::consts::EXE_SUFFIX));
+    if !path.exists() {
+        let status = Command::new(env!("CARGO"))
+            .args(["build", "-p", "ide-languages", "--bin", "ide-fake-lsp"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    path
+}
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    ide: Ide,
+}
+
+fn fixture(args: &[&str], readiness: ServerReadiness) -> Fixture {
+    let files = [("src/main.rs", MAIN), ("src/lib.rs", LIB)];
+    let settings = "";
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("config")).unwrap();
+    fs::write(dir.path().join("config").join("settings.toml"), settings).unwrap();
+    let root = dir.path().join("project");
+    fs::create_dir_all(root.join("src")).unwrap();
+    for (name, text) in files {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let mut options = IdeOptions::new(ConfigPaths::at(dir.path().join("config")));
+    options.server_overrides = vec![(
+        LanguageId::new("rust"),
+        Some(ServerConfig {
+            id: "fake".into(),
+            command: fake_server(),
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
+            settings: None,
+            inherit_env: Vec::new(),
+            runtimes: Vec::new(),
+            env: Vec::new(),
+            initialization_options: None,
+            approved: None,
+            client_commands: Vec::new(),
+            startup: None,
+            readiness,
+        }),
+    )];
+    let mut ide = Ide::new(options);
+    ide.open_workspace(&root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    Fixture {
+        _dir: dir,
+        root,
+        ide,
+    }
+}
+
+fn poll_until(
+    ide: &mut Ide,
+    what: &str,
+    mut done: impl FnMut(&mut Ide, &[IdeEvent]) -> bool,
+) -> Vec<IdeEvent> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut all = Vec::new();
+    while Instant::now() < deadline {
+        let events = ide.poll(Instant::now());
+        all.extend(events.iter().cloned());
+        if done(ide, &events) {
+            return all;
+        }
+        std::thread::sleep(Duration::from_millis(3));
+    }
+    panic!("timed out waiting for {what}; events: {all:?}");
+}
+
+/// Open `name` and wait until its server is running.
+fn open(f: &mut Fixture, name: &str) -> DocumentId {
+    let id = f.ide.open_file(&f.root.join(name)).unwrap();
+    poll_until(&mut f.ide, "the server", |ide, _| {
+        matches!(
+            ide.language_status(id).semantic,
+            SemanticStatus::Service {
+                state: ServiceState::Running,
+                ..
+            }
+        )
+    });
+    id
+}
+
+fn caret_after(ide: &mut Ide, id: DocumentId, needle: &str) {
+    let doc = ide.document(id).unwrap();
+    let byte = doc.text.text().find(needle).expect("needle") + needle.len();
+    let offset = doc.text.byte_to_char(byte);
+    ide.set_selection(id, Selection::caret(offset));
+}
+
+fn type_text(ide: &mut Ide, id: DocumentId, text: &str) {
+    for ch in text.chars() {
+        ide.edit(id, EditCommand::Type(ch.to_string()));
+    }
+}
+
+/// The readiness of the server of `id`.
+fn readiness(ide: &Ide, id: DocumentId) -> Option<Readiness> {
+    ide.document_readiness(id).map(|r| r.state)
+}
+
+/// Make the fake server finish (or start) loading by adding its marker to
+/// `id`, and wait until Sorite has the server's signal.
+fn mark(f: &mut Fixture, id: DocumentId, marker: &str, ready: bool) {
+    let end = f.ide.document(id).unwrap().text.len_chars();
+    f.ide.set_selection(id, Selection::caret(end));
+    type_text(&mut f.ide, id, &format!("// {marker}\n"));
+    poll_until(&mut f.ide, marker, |ide, _| {
+        readiness(ide, id).is_some_and(|r| r.is_ready() == ready)
+    });
+}
+
+/// Prepare and run a rename of `helper` in main.rs; the proposal or the
+/// notices it produced.
+fn rename(f: &mut Fixture, main: DocumentId) -> Result<usize, Vec<String>> {
+    caret_after(&mut f.ide, main, "    help");
+    f.ide.prepare_rename(main).map_err(|e| vec![e])?;
+    poll_until(&mut f.ide, "prepare rename", |ide, _| {
+        ide.rename_target().is_some()
+    });
+    f.ide.rename("assist").map_err(|e| vec![e])?;
+    let events = poll_until(&mut f.ide, "rename answer", |_, events| {
+        events
+            .iter()
+            .any(|e| matches!(e, IdeEvent::Review(_) | IdeEvent::Notice(_)))
+    });
+    let mut notices = Vec::new();
+    for event in events {
+        match event {
+            IdeEvent::Review(p) => return Ok(p.changes.len()),
+            IdeEvent::Notice(n) => notices.push(n.text().to_owned()),
+            _ => {}
+        }
+    }
+    Err(notices)
+}
+
+#[test]
+fn a_rename_while_the_server_indexes_is_refused_then_complete_once_it_says_it_is_ready() {
+    let mut f = fixture(&["--semantic", "--loading", "status"], status());
+    let main = open(&mut f, "src/main.rs");
+    let lib = open(&mut f, "src/lib.rs");
+    // The process runs: not the same as an index that covers the project.
+    assert!(matches!(
+        readiness(&f.ide, main),
+        Some(Readiness::Loading(_))
+    ));
+    poll_until(
+        &mut f.ide,
+        "the server's status",
+        |ide, _| matches!(readiness(ide, main), Some(Readiness::Loading(w)) if w.contains("Indexing")),
+    );
+    let refused = rename(&mut f, main).unwrap_err();
+    assert!(refused[0].contains("Cannot rename yet"), "{refused:?}");
+    mark(&mut f, lib, "FINISH_LOADING", true);
+    assert_eq!(rename(&mut f, main), Ok(2), "both files once indexed");
+}
+
+#[test]
+fn a_server_that_reports_loading_as_progress_is_not_ready_before_its_load_ends() {
+    let progress = ServerReadiness::Progress {
+        titles: vec!["Loading workspace".into()],
+        first: true,
+    };
+    let mut f = fixture(&["--semantic", "--loading", "progress"], progress);
+    let main = open(&mut f, "src/main.rs");
+    let lib = open(&mut f, "src/lib.rs");
+    poll_until(
+        &mut f.ide,
+        "the load progress",
+        |ide, _| matches!(readiness(ide, main), Some(Readiness::Loading(w)) if w.contains("Loading workspace")),
+    );
+    assert!(rename(&mut f, main).unwrap_err()[0].contains("Loading workspace"));
+    mark(&mut f, lib, "FINISH_LOADING", true);
+    assert_eq!(rename(&mut f, main), Ok(2));
+    // Loading again (the project changed): refused again. (The marker goes
+    // in the other file: lib.rs still says FINISH_LOADING.)
+    mark(&mut f, main, "START_LOADING", false);
+    assert!(rename(&mut f, main).is_err());
+}
+
+#[test]
+fn an_answer_computed_while_the_server_started_indexing_again_is_not_proposed() {
+    let mut f = fixture(
+        &["--semantic", "--loading", "status", "--loading-on-rename"],
+        status(),
+    );
+    let main = open(&mut f, "src/main.rs");
+    let lib = open(&mut f, "src/lib.rs");
+    mark(&mut f, lib, "FINISH_LOADING", true);
+    // The server says it is busy again just before it answers, from main.rs
+    // only: the partial answer is dropped with the reason, never reviewed.
+    let notices = rename(&mut f, main).unwrap_err();
+    assert!(
+        notices
+            .iter()
+            .any(|n| n.contains("rename was not used") && n.contains("incomplete")),
+        "{notices:?}"
+    );
+}
+
+#[test]
+fn a_server_without_a_readiness_signal_gets_no_project_wide_refactoring() {
+    let mut f = fixture(
+        &["--semantic", "--loading", "silent"],
+        ServerReadiness::Unknown,
+    );
+    let main = open(&mut f, "src/main.rs");
+    assert!(matches!(
+        readiness(&f.ide, main),
+        Some(Readiness::Unverified(_))
+    ));
+    let refused = rename(&mut f, main).unwrap_err();
+    assert!(refused[0].contains("cannot tell"), "{refused:?}");
+    // Other requests are unaffected: references still answer.
+    caret_after(&mut f.ide, main, "    help");
+    f.ide.find_references(main).unwrap();
+    poll_until(&mut f.ide, "references", |ide, _| ide.locations().is_some());
+}
+
+#[test]
+fn a_restarted_server_must_report_readiness_again() {
+    let mut f = fixture(&["--semantic", "--loading", "status"], status());
+    let main = open(&mut f, "src/main.rs");
+    let lib = open(&mut f, "src/lib.rs");
+    mark(&mut f, lib, "FINISH_LOADING", true);
+    assert_eq!(rename(&mut f, main), Ok(2));
+    f.ide.restart_language_services();
+    // The new process starts loading again; its predecessor's readiness
+    // does not carry over.
+    poll_until(&mut f.ide, "the restarted server", |ide, _| {
+        matches!(readiness(ide, main), Some(Readiness::Loading(_)))
+            && matches!(
+                ide.language_status(main).semantic,
+                SemanticStatus::Service {
+                    state: ServiceState::Running,
+                    ..
+                }
+            )
+    });
+    assert!(rename(&mut f, main).is_err());
+}

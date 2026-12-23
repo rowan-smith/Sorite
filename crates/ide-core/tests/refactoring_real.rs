@@ -182,7 +182,16 @@ fn propose(ide: &mut Ide, doc: DocumentId, needle: &str, op: O) -> EditProposal 
             assert_eq!(p.kind, ChangeKind::Semantic, "{p:?}");
             return p;
         }
-        std::thread::sleep(Duration::from_millis(1000));
+        idle(ide, 1000);
+    }
+}
+
+/// Wait `ms`, reading the server meanwhile (it says when it is ready).
+fn idle(ide: &mut Ide, ms: u64) {
+    let until = Instant::now() + Duration::from_millis(ms);
+    while Instant::now() < until {
+        ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(30));
     }
 }
 
@@ -200,7 +209,7 @@ fn rename(ide: &mut Ide, doc: DocumentId, needle: &str, new_name: &str) -> EditP
         select(ide, doc, needle, 0);
         if let Err(e) = ide.refactor(doc, O::RenameSymbol) {
             last = vec![e];
-            std::thread::sleep(Duration::from_millis(500));
+            idle(ide, 500);
             continue;
         }
         let ready = Instant::now() + Duration::from_secs(10);
@@ -212,12 +221,12 @@ fn rename(ide: &mut Ide, doc: DocumentId, needle: &str, new_name: &str) -> EditP
             std::thread::sleep(Duration::from_millis(30));
         }
         if ide.rename_target().is_none() {
-            std::thread::sleep(Duration::from_millis(1000));
+            idle(ide, 1000);
             continue;
         }
         if let Err(e) = ide.rename(new_name) {
             last = vec![e];
-            std::thread::sleep(Duration::from_millis(1000));
+            idle(ide, 1000);
             continue;
         }
         let until = Instant::now() + Duration::from_secs(30);
@@ -287,6 +296,56 @@ fn buffer(ide: &mut Ide, path: &Path) -> String {
 }
 
 // ---- Rust ----------------------------------------------------------------
+
+/// The P4-027 checkpoint case: a rename asked for as soon as rust-analyzer
+/// runs, with only the defining file open. Before contract 3.29 it proposed
+/// the definition alone; now it is refused while the server indexes, and
+/// the first rename proposed covers every crate.
+#[test]
+#[ignore = "requires cargo and rust-analyzer on PATH"]
+fn rust_analyzer_rename_while_indexing_is_refused_never_partial() {
+    let f = Fixture::new();
+    f.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"core\", \"app\"]\nresolver = \"2\"\n",
+    );
+    let package = |name: &str, deps: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n{deps}"
+        )
+    };
+    f.write("core/Cargo.toml", &package("core", ""));
+    f.write(
+        "core/src/lib.rs",
+        "pub fn total(price: i32) -> i32 {\n    price * 2\n}\n\npub fn twice() -> i32 {\n    total(1) * 2\n}\n",
+    );
+    f.write(
+        "app/Cargo.toml",
+        &package("app", "core = { path = \"../core\" }\n"),
+    );
+    f.write(
+        "app/src/main.rs",
+        "fn main() {\n    println!(\"{}\", core::total(3));\n}\n",
+    );
+    let mut ide = f.ide();
+    let lib = open(&mut ide, &f.root.join("core/src/lib.rs"));
+    // Running is not ready: rust-analyzer has not said it is quiescent.
+    let first = ide.document_readiness(lib).expect("running");
+    assert!(
+        matches!(first.state, ide_core::languages::lsp::Readiness::Loading(_)),
+        "{first:?}"
+    );
+    select(&mut ide, lib, "total", 0);
+    let refused = ide.refactor(lib, O::RenameSymbol).unwrap_err();
+    assert!(refused.contains("Cannot rename yet"), "{refused}");
+    // Retried until it is ready; the first proposal is complete.
+    let p = rename(&mut ide, lib, "total", "grand_total");
+    assert_eq!(
+        files(&ide, &p, &f.root),
+        ["app/src/main.rs", "core/src/lib.rs"]
+    );
+    assert_eq!(p.changes.iter().map(|c| c.edits.len()).sum::<usize>(), 3);
+}
 
 #[test]
 #[ignore = "requires cargo and rust-analyzer on PATH"]

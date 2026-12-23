@@ -8,6 +8,7 @@ mod client;
 pub mod extension;
 pub mod inbox;
 mod manager;
+pub mod readiness;
 pub mod semantic;
 mod uri;
 
@@ -25,4 +26,5 @@ pub use ide_process::ExecutionTarget;
 pub use lsp_types;
 
 /// How to launch a language server; defined in `ide-language-api`.
-pub use ide_language_api::{ServerConfig, ServerExtension, ServerStartup};
+pub use ide_language_api::{ServerConfig, ServerExtension, ServerReadiness, ServerStartup};
+pub use readiness::{Readiness, SemanticReadiness};

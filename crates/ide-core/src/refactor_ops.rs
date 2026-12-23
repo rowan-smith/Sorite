@@ -76,8 +76,9 @@ struct FileMove {
     from: PathBuf,
     to: PathBuf,
     epoch: u64,
-    /// Request tag to the service asked and its generation.
-    outstanding: Vec<(u64, ServiceKey, u64)>,
+    /// Request tag to the service asked, its generation and its ready
+    /// epoch when asked.
+    outstanding: Vec<(u64, ServiceKey, u64, u64)>,
     edits: Vec<(String, lsp_types::WorkspaceEdit)>,
     errors: Vec<String>,
     /// The build references into the moved path, being found on a worker.
@@ -100,6 +101,8 @@ struct RunningCommand {
     tag: u64,
     key: ServiceKey,
     generation: u64,
+    /// The server's ready epoch when the command was run.
+    readiness: u64,
     title: String,
     started: Instant,
     /// When the server answered the command (edits still accepted for
@@ -176,6 +179,12 @@ impl Ide {
             return out;
         }
         if let Err(why) = self.mechanism_ready(&key, &entry, Some(&d.path)) {
+            out.disabled = Some(why);
+            return out;
+        }
+        if op.project_wide()
+            && let Err(why) = self.refactoring_ready(&key, op.label())
+        {
             out.disabled = Some(why);
             return out;
         }
@@ -356,6 +365,7 @@ impl Ide {
                 "“{title}” runs a server command, which Sorite does not do"
             ));
         }
+        let readiness = self.refactoring_ready(key, title)?;
         self.next_tag += 1;
         let tag = self.next_tag;
         let generation = self
@@ -371,6 +381,7 @@ impl Ide {
             tag,
             key: key.clone(),
             generation,
+            readiness,
             title: title.to_owned(),
             started: Instant::now(),
             answered: None,
@@ -434,6 +445,13 @@ impl Ide {
         let running = self.semantic.refactor.command.as_mut().expect("checked");
         running.proposed = true;
         let title = running.title.clone();
+        let ready = running.readiness;
+        if let Some(why) = self.readiness_lost(key, ready) {
+            events.push(IdeEvent::Notice(Notice::Warning(format!(
+                "“{title}” was not used: {why}"
+            ))));
+            return;
+        }
         match self.proposal_from_lsp(&key.server_id, &title, &edit) {
             Ok(mut proposal) => {
                 proposal.explanation = format!(
@@ -565,10 +583,17 @@ impl Ide {
             let Some(root) = path_to_uri(&key.root) else {
                 continue;
             };
+            let ready = match self.refactoring_ready(&key, "move with references") {
+                Ok(epoch) => epoch,
+                Err(why) => {
+                    errors.push(why);
+                    continue;
+                }
+            };
             self.next_tag += 1;
             let tag = self.next_tag;
             match self.services.request(&key, &root, &request, tag) {
-                Ok(generation) => outstanding.push((tag, key, generation)),
+                Ok(generation) => outstanding.push((tag, key, generation, ready)),
                 Err(e) => errors.push(format!("{}: {e}", key.server_id)),
             }
         }
@@ -644,14 +669,17 @@ impl Ide {
         let Some(job) = self.semantic.refactor.file_move.as_mut() else {
             return false;
         };
-        let Some(at) = job.outstanding.iter().position(|(t, _, _)| *t == tag) else {
+        let Some(at) = job.outstanding.iter().position(|(t, _, _, _)| *t == tag) else {
             return false;
         };
-        let (_, key, asked) = job.outstanding.remove(at);
+        let (_, key, asked, ready) = job.outstanding.remove(at);
+        let lost = self.readiness_lost(&key, ready);
+        let job = self.semantic.refactor.file_move.as_mut().expect("checked");
         match result {
             Ok(_) if asked != generation => job
                 .errors
                 .push(format!("{} restarted before answering", key.server_id)),
+            Ok(_) if lost.is_some() => job.errors.push(lost.expect("checked")),
             Ok(SemanticResponse::WorkspaceEdit(Some(edit))) => {
                 job.edits.push((key.server_id.clone(), edit));
             }

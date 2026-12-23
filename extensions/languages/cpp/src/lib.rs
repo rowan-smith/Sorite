@@ -55,6 +55,13 @@ pub fn clangd() -> ServerConfig {
         "clangd",
         &["--background-index", "--clang-tidy", "--log=error"],
     )
+    // While the background index runs, clangd answers cross-file
+    // requests from the part indexed so far; it reports the run as the
+    // work-done progress "indexing" (contract 3.29).
+    .ready_when(ide_language_api::ServerReadiness::Progress {
+        titles: vec!["indexing".into()],
+        first: false,
+    })
 }
 
 /// The C and C++ providers.

@@ -70,6 +70,16 @@
 //!   `EXT_THROWS`, `EXT_UNLOADS`, `EXT_OTHER_TEXT`, `EXT_CONTRACT` and
 //!   `EXT_OUTSIDE` spoil the answer in the way they say.
 //!
+//! - `--loading <status|progress|silent>` starts like a server still
+//!   loading its project (contract 3.29): a rename then finds the word only
+//!   in the document asked about. `status` reports it as rust-analyzer does
+//!   (`experimental/serverStatus` `quiescent`), `progress` as a work-done
+//!   progress titled `Loading workspace`, `silent` not at all. A document
+//!   opened or changed to contain `FINISH_LOADING` ends loading, one with
+//!   `START_LOADING` starts it again; `--loading-on-rename` starts it again
+//!   just before answering a rename (a project change the server noticed
+//!   while computing it).
+//!
 //! It is not a general-purpose server and is never shipped to users.
 
 #[path = "fake_lsp/semantic.rs"]
@@ -151,6 +161,9 @@ fn main() {
             ))
         })
         .collect();
+    let loading_mode = value_of("--loading");
+    let mut loading = loading_mode.is_some();
+    let loading_on_rename = args.iter().any(|a| a == "--loading-on-rename");
     let _ = UNVERSIONED.set(args.iter().any(|a| a == "--unversioned"));
     // `--stderr TEXT`: write a line to the error output first (as a server
     // reporting why it is slow to start).
@@ -352,6 +365,32 @@ fn main() {
                         }
                         continue;
                     }
+                    "textDocument/rename" if semantic_enabled && (loading || loading_on_rename) => {
+                        if loading_on_rename && !loading {
+                            loading = true;
+                            loading_signal(&mut stdout, loading_mode.as_deref(), true);
+                        }
+                        // Only the document asked about is read yet.
+                        let uri = request.params["textDocument"]["uri"]
+                            .as_str()
+                            .unwrap_or_default();
+                        let read: HashMap<String, Open> = documents
+                            .iter()
+                            .filter(|(u, _)| u.as_str() == uri)
+                            .map(|(u, o)| {
+                                let doc = Document::from_text(&o.doc.text());
+                                (
+                                    u.clone(),
+                                    Open {
+                                        doc,
+                                        version: o.version,
+                                    },
+                                )
+                            })
+                            .collect();
+                        semantic::handle("textDocument/rename", &request.params, &read)
+                            .unwrap_or(Value::Null)
+                    }
                     method
                         if semantic_enabled
                             && let Some(result) =
@@ -381,6 +420,9 @@ fn main() {
             }
             Message::Notification(notification) => match notification.method.as_str() {
                 "initialized" => {
+                    if loading {
+                        loading_signal(&mut stdout, loading_mode.as_deref(), true);
+                    }
                     if let Some(action) = &after_init {
                         misbehave(action, &mut stdout, &mut reader);
                     }
@@ -410,6 +452,10 @@ fn main() {
                         },
                     );
                     publish(&mut stdout, &documents, &uri, version);
+                    if let Some(next) = loading_marker(&documents[&uri].doc, loading) {
+                        loading = next;
+                        loading_signal(&mut stdout, loading_mode.as_deref(), next);
+                    }
                 }
                 "textDocument/didChange" => {
                     let id = &notification.params["textDocument"];
@@ -427,6 +473,12 @@ fn main() {
                         }
                     }
                     publish(&mut stdout, &documents, &uri, version);
+                    if let Some(open) = documents.get(&uri)
+                        && let Some(next) = loading_marker(&open.doc, loading)
+                    {
+                        loading = next;
+                        loading_signal(&mut stdout, loading_mode.as_deref(), next);
+                    }
                 }
                 "textDocument/didClose" => {
                     let uri = notification.params["textDocument"]["uri"]
@@ -446,6 +498,50 @@ fn main() {
             Message::Response(_) => {}
         }
     }
+}
+
+/// The loading state a document's markers ask for, when it changes.
+fn loading_marker(doc: &Document, loading: bool) -> Option<bool> {
+    let text = doc.text();
+    if loading && text.contains("FINISH_LOADING") {
+        Some(false)
+    } else if !loading && text.contains("START_LOADING") {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// Report starting (`busy`) or finishing loading the project, the way
+/// `mode` says.
+fn loading_signal(out: &mut impl io::Write, mode: Option<&str>, busy: bool) {
+    let message = match mode {
+        Some("status") => Message::Notification(Notification::new(
+            "experimental/serverStatus".into(),
+            json!({ "health": "ok", "quiescent": !busy, "message": busy.then_some("Indexing") }),
+        )),
+        Some("progress") => {
+            if busy {
+                let _ = Message::Request(lsp_server::Request::new(
+                    "load".to_owned().into(),
+                    "window/workDoneProgress/create".into(),
+                    json!({ "token": "load" }),
+                ))
+                .write(out);
+            }
+            let value = if busy {
+                json!({ "kind": "begin", "title": "Loading workspace" })
+            } else {
+                json!({ "kind": "end" })
+            };
+            Message::Notification(Notification::new(
+                "$/progress".into(),
+                json!({ "token": "load", "value": value }),
+            ))
+        }
+        _ => return,
+    };
+    let _ = message.write(out);
 }
 
 /// Deliberate protocol violations for transport tests.

@@ -241,6 +241,12 @@ pub enum ManagerEvent {
         key: ServiceKey,
         kind: super::client::RefreshKind,
     },
+    /// The server's semantic readiness changed (contract 3.29): it started
+    /// or finished loading or indexing its project.
+    Readiness {
+        key: ServiceKey,
+        readiness: super::readiness::SemanticReadiness,
+    },
     /// A line for the server's output log: `window/logMessage`, or a
     /// (redacted) line the server wrote to stderr.
     Log {
@@ -342,6 +348,8 @@ struct Service {
     loading_since: Option<Instant>,
     /// How far Sorite's extension is loaded in this process.
     extension: super::extension::State,
+    /// Whether the server's answers cover its project (contract 3.29).
+    readiness: super::readiness::Tracker,
     stop_deadline: Option<Instant>,
     capabilities: Option<ServerCapabilities>,
     /// The `serverInfo` name and version from `initialize`, when sent.
@@ -427,6 +435,12 @@ impl Service {
         events.push(ManagerEvent::Ready {
             key: self.key.clone(),
         });
+        if self.readiness.running() {
+            events.push(ManagerEvent::Readiness {
+                key: self.key.clone(),
+                readiness: self.readiness.readiness(),
+            });
+        }
     }
 
     fn extension_config(&self) -> Option<&super::ServerExtension> {
@@ -1233,6 +1247,20 @@ impl LanguageServiceManager {
         self.services.get(key).map(|s| &s.state)
     }
 
+    /// Whether the answers of the server at `key` cover its project now
+    /// (contract 3.29), with the epoch they belong to. `None` when no
+    /// process of it runs or starts.
+    pub fn semantic_readiness(
+        &self,
+        key: &ServiceKey,
+    ) -> Option<super::readiness::SemanticReadiness> {
+        let service = self.services.get(key)?;
+        match service.state {
+            ServiceState::Starting | ServiceState::Running => Some(service.readiness.readiness()),
+            _ => None,
+        }
+    }
+
     /// The launch configuration of the server at `key`: the one its
     /// current process was started from while it is starting or running
     /// (a changed configuration restarts it, [`Self::reconfigure`]).
@@ -1627,6 +1655,7 @@ impl LanguageServiceManager {
                         started_at: Instant::now(),
                         loading_since: None,
                         extension: Default::default(),
+                        readiness: super::readiness::Tracker::new(&config.readiness, &config.id),
                         stop_deadline: None,
                         capabilities: None,
                         server_info: None,
@@ -1651,6 +1680,7 @@ impl LanguageServiceManager {
                     &key.root,
                     config.initialization_options.clone(),
                     &config.client_commands,
+                    super::readiness::Tracker::capability(&config.readiness),
                 ),
                 PULL_DIAGNOSTICS_SERVERS.contains(&config.id.as_str()),
             ),
@@ -1674,6 +1704,7 @@ impl LanguageServiceManager {
             started_at: Instant::now(),
             loading_since: None,
             extension: Default::default(),
+            readiness: super::readiness::Tracker::new(&config.readiness, &config.id),
             stop_deadline: None,
             capabilities: None,
             server_info: None,
@@ -1902,7 +1933,17 @@ impl LanguageServiceManager {
                 });
             }
             TransportEvent::Notification(notification) => {
-                if service.loading_since.is_some()
+                if let Some(changed) = service
+                    .readiness
+                    .notification(&notification.method, &notification.params)
+                {
+                    if changed {
+                        events.push(ManagerEvent::Readiness {
+                            key: key.clone(),
+                            readiness: service.readiness.readiness(),
+                        });
+                    }
+                } else if service.loading_since.is_some()
                     && service.state == ServiceState::Starting
                     && service
                         .config
@@ -2337,11 +2378,29 @@ impl Service {
     }
 }
 
+/// The client's `experimental` capabilities: the server-specific commands
+/// the editor carries out, and the status notification a server sends only
+/// when asked (rust-analyzer's `serverStatusNotification`).
+fn experimental_capabilities(commands: &[String], status: Option<&str>) -> Option<Value> {
+    let mut out = serde_json::Map::new();
+    if !commands.is_empty() {
+        out.insert(
+            "commands".into(),
+            serde_json::json!({ "commands": commands }),
+        );
+    }
+    if let Some(status) = status {
+        out.insert(status.into(), Value::Bool(true));
+    }
+    (!out.is_empty()).then_some(Value::Object(out))
+}
+
 #[allow(deprecated)] // root_uri is deprecated but still read by many servers.
 fn initialize_params(
     root: &std::path::Path,
     options: Option<Value>,
     commands: &[String],
+    status: Option<&str>,
 ) -> InitializeParams {
     let root_uri = path_to_uri(root);
     InitializeParams {
@@ -2405,8 +2464,14 @@ fn initialize_params(
             }),
             // The server-specific commands the editor carries out (code
             // lens commands); servers may leave out lenses otherwise.
-            experimental: (!commands.is_empty())
-                .then(|| serde_json::json!({ "commands": { "commands": commands } })),
+            experimental: experimental_capabilities(commands, status),
+            // Servers report loading and indexing as work-done progress
+            // only to clients that say they show it; Sorite reads it as a
+            // readiness signal (contract 3.29).
+            window: Some(lsp_types::WindowClientCapabilities {
+                work_done_progress: Some(true),
+                ..Default::default()
+            }),
             ..Default::default()
         },
         client_info: Some(lsp_types::ClientInfo {

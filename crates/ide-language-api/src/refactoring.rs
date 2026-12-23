@@ -74,6 +74,21 @@ impl RefactorOp {
         }
     }
 
+    /// Whether the operation's edit depends on uses anywhere in the
+    /// project (a rename, a safe delete, an inline of a function), so a
+    /// server that has not indexed the whole project could leave some out.
+    /// Such plans are made only while the server is ready (contract 3.29).
+    pub fn project_wide(self) -> bool {
+        !matches!(
+            self,
+            RefactorOp::ExtractVariable
+                | RefactorOp::ExtractConstant
+                | RefactorOp::ExtractFunction
+                | RefactorOp::OrganizeImports
+                | RefactorOp::Convert
+        )
+    }
+
     /// Stable key, as the compatibility matrices write it.
     pub fn key(self) -> &'static str {
         match self {

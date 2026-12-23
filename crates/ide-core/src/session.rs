@@ -3266,6 +3266,9 @@ impl Ide {
                         key.server_id
                     ))));
                 }
+                // Shown with the server's status; plans check it when
+                // asked and answered (`semantic_readiness`).
+                ManagerEvent::Readiness { .. } => events.push(IdeEvent::Changed),
                 ManagerEvent::Refresh { key, kind } => {
                     self.semantic_refresh(&key, kind);
                     events.push(IdeEvent::Changed);

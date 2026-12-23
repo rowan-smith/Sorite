@@ -43,6 +43,8 @@ mod cross_language;
 mod hierarchy;
 #[path = "refactor_ops.rs"]
 mod refactor_ops;
+#[path = "semantic_readiness.rs"]
+mod semantic_readiness;
 pub use hierarchy::{
     Children, HierarchyNode, HierarchyTree, MAX_CHILDREN, MAX_IN_FLIGHT, MAX_NODES, TreeStatus,
 };
@@ -239,6 +241,9 @@ struct Pending {
     ticket: RequestTicket,
     key: ServiceKey,
     purpose: Purpose,
+    /// The ready epoch of the server when a refactoring plan was asked
+    /// for ([`crate::semantic_readiness`]); `None` when not checked.
+    readiness: Option<u64>,
 }
 
 /// Where the completion list was asked for, to keep using it while the
@@ -844,6 +849,7 @@ impl Ide {
         self.semantic.touched = true;
         let op = request.op();
         let (key, uri) = self.semantic_target(id, op)?;
+        let readiness = self.plan_readiness(&key, op, purpose)?;
         self.cancel_semantic(op);
         let doc = &self.documents[&id];
         let (revision, caret) = (doc.revision(), doc.selection.head);
@@ -868,6 +874,7 @@ impl Ide {
                 ticket,
                 key,
                 purpose,
+                readiness,
             },
         );
         Ok(())
@@ -2794,6 +2801,7 @@ impl Ide {
     pub fn prepare_rename(&mut self, id: DocumentId) -> Result<(), String> {
         let (key, _) = self.semantic_target(id, SemanticOp::Rename)?;
         self.refuse_unapplied_context(id, "rename")?;
+        self.refactoring_ready(&key, "rename")?;
         let doc = &self.documents[&id];
         // With a selected name, its start: the caret after it is outside
         // the identifier for some servers (csharp-ls).
@@ -3595,6 +3603,20 @@ impl Ide {
             return;
         }
         let pending = self.semantic.pending.remove(&op).expect("checked");
+        if let Some(epoch) = pending.readiness
+            && result.is_ok()
+            && let Some(why) = self.readiness_lost(&pending.key, epoch)
+        {
+            if let Purpose::Tool(call) = pending.purpose {
+                self.semantic.tool_locations.insert(call, Err(why.clone()));
+            }
+            events.push(IdeEvent::Notice(Notice::Warning(format!(
+                "The {} was not used: {why}",
+                op.label()
+            ))));
+            events.push(IdeEvent::Changed);
+            return;
+        }
         // A hierarchy level asked for a list arrives as items.
         let result = result.map(|r| ide_languages::lsp::semantic::hierarchy_locations(op, r));
         let doc = self.documents.get(&pending.ticket.document);

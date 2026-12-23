@@ -53,7 +53,16 @@ pub const PROBES: &str = include_str!("probes.toml");
 pub fn jdtls() -> ServerConfig {
     let mut config = ServerConfig::new("jdtls", "jdtls", &["-data", "{data}"])
         .inheriting(&["MAVEN_", "GRADLE_", "JAVA_TOOL_OPTIONS"])
-        .needing(&["java>=25"]);
+        .needing(&["java>=25"])
+        // JDT LS imports projects after `initialize` and reports
+        // `language/status` `ServiceReady` when done (contract 3.29).
+        .ready_when(ide_language_api::ServerReadiness::Status {
+            method: "language/status".into(),
+            pointer: "/type".into(),
+            ready: vec![serde_json::Value::from("ServiceReady")],
+            busy: vec![serde_json::Value::from("Starting")],
+            capability: None,
+        });
     if let Some(plugin) = debug::find_plugin() {
         config.initialization_options = Some(serde_json::json!({ "bundles": [plugin] }));
     }

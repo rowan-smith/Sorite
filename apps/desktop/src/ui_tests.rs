@@ -700,6 +700,7 @@ fn launch_with_server(f: &Fixture) -> Harness<'static, SoriteApp> {
                 approved: None,
                 client_commands: Vec::new(),
                 startup: None,
+                readiness: ide_core::languages::lsp::ServerReadiness::Running,
             }),
         )],
         ..Args::default()
@@ -1336,6 +1337,7 @@ fn hierarchies_open_as_a_tree_and_library_files_say_they_are_read_only() {
                 approved: None,
                 client_commands: Vec::new(),
                 startup: None,
+                readiness: ide_core::languages::lsp::ServerReadiness::Running,
             }),
         )],
         ..Args::default()
@@ -1442,6 +1444,7 @@ fn semantic_features_through_the_real_ui() {
                 approved: None,
                 client_commands: Vec::new(),
                 startup: None,
+                readiness: ide_core::languages::lsp::ServerReadiness::Running,
             }),
         )],
         ..Args::default()
@@ -3347,6 +3350,7 @@ fn ghost_text_needs_the_opt_in_yields_to_completion_and_is_invalidated() {
                 approved: None,
                 client_commands: Vec::new(),
                 startup: None,
+                readiness: ide_core::languages::lsp::ServerReadiness::Running,
             }),
         )],
         ..Args::default()
@@ -3925,6 +3929,7 @@ fn keyboard_hover_is_not_replaced_by_a_resting_pointer() {
                 approved: None,
                 client_commands: Vec::new(),
                 startup: None,
+                readiness: ide_core::languages::lsp::ServerReadiness::Running,
             }),
         )],
         ..Args::default()
@@ -4315,6 +4320,7 @@ fn save_formats_first_when_format_on_save_is_on() {
                 approved: None,
                 client_commands: Vec::new(),
                 startup: None,
+                readiness: ide_core::languages::lsp::ServerReadiness::Running,
             }),
         )],
         ..Args::default()

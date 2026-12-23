@@ -45,6 +45,10 @@ pub fn pyright() -> ServerConfig {
     ServerConfig::new("pyright", "pyright-langserver", &["--stdio"])
         .needing(&["node"])
         .inheriting(&["VIRTUAL_ENV", "CONDA_PREFIX"])
+        // Pyright waits for its workspace to be enumerated before it
+        // answers, and finds references and renames by checking every
+        // source file on demand, not from a background index.
+        .ready_when(ide_language_api::ServerReadiness::Running)
 }
 
 /// The Python providers.

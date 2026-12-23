@@ -43,6 +43,7 @@ fn fake_server(args: &[&str]) -> ServerConfig {
         approved: None,
         client_commands: Vec::new(),
         startup: None,
+        readiness: ide_languages::lsp::ServerReadiness::Running,
     }
 }
 
@@ -325,6 +326,7 @@ fn missing_server_is_reported_once_and_not_retried() {
         approved: None,
         client_commands: Vec::new(),
         startup: None,
+        readiness: ide_languages::lsp::ServerReadiness::Running,
     };
     let mut manager = LanguageServiceManager::new(policy(100), || {});
     let u = uri(dir.path(), "a.rs");
@@ -1612,4 +1614,100 @@ fn an_initialize_answer_slower_than_ordinary_requests_still_starts_the_server() 
         _ => None,
     });
     assert_eq!(state, ServiceState::Running);
+}
+
+fn status_readiness() -> ide_languages::lsp::ServerReadiness {
+    ide_languages::lsp::ServerReadiness::Status {
+        method: "experimental/serverStatus".into(),
+        pointer: "/quiescent".into(),
+        ready: vec![serde_json::Value::Bool(true)],
+        busy: vec![serde_json::Value::Bool(false)],
+        capability: Some("serverStatusNotification".into()),
+    }
+}
+
+/// Wait for the next readiness event of the service.
+fn next_readiness(
+    manager: &mut LanguageServiceManager,
+    docs: &[(Uri, &Document)],
+) -> ide_languages::lsp::SemanticReadiness {
+    wait_for(manager, docs, |event| match event {
+        ManagerEvent::Readiness { readiness, .. } => Some(readiness.clone()),
+        _ => None,
+    })
+}
+
+#[test]
+fn process_readiness_and_semantic_readiness_are_separate_and_reset_by_restarts_and_context_changes()
+{
+    use ide_languages::lsp::Readiness;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let record = root.join("received.jsonl");
+    let record_arg = record.to_string_lossy().into_owned();
+    let mut config = fake_server(&["--loading", "status", "--record", &record_arg]);
+    config.readiness = status_readiness();
+    let mut manager = LanguageServiceManager::new(policy(60_000), || {});
+    let mut a = Document::from_text("fn main() {}\n");
+    let ua = uri(root, "a.rs");
+    let key = key(root);
+    manager
+        .open_document(&key, &config, ua.clone(), "rust", 0, || a.text())
+        .unwrap();
+    // Running (process ready) yet still loading (not semantically ready).
+    let docs = [(ua.clone(), &a)];
+    wait_for(&mut manager, &docs, |event| {
+        matches!(event, ManagerEvent::Ready { .. }).then_some(())
+    });
+    assert_eq!(manager.state(&key), Some(&ServiceState::Running));
+    let first = manager.semantic_readiness(&key).unwrap();
+    assert!(matches!(first.state, Readiness::Loading(_)), "{first:?}");
+    // The client asked for the status notification and announced that it
+    // reads work-done progress.
+    let received = std::fs::read_to_string(&record).unwrap();
+    let init: serde_json::Value = serde_json::from_str(received.lines().next().unwrap()).unwrap();
+    let caps = &init["params"]["capabilities"];
+    assert_eq!(caps["experimental"]["serverStatusNotification"], true);
+    assert_eq!(caps["window"]["workDoneProgress"], true);
+
+    // The server finishes indexing.
+    let mut selection = Selection::caret(a.len_chars());
+    let changes = a
+        .execute(
+            &mut selection,
+            EditCommand::Insert("// FINISH_LOADING\n".into()),
+        )
+        .unwrap();
+    let version = a.revision().0 as i32;
+    manager
+        .change_document(&key, &ua, version, &changes, || a.text())
+        .unwrap();
+    let docs = [(ua.clone(), &a)];
+    let ready = loop {
+        let r = next_readiness(&mut manager, &docs);
+        if r.state.is_ready() {
+            break r;
+        }
+    };
+
+    // A context change relaunches the server: its readiness starts again,
+    // with nothing carried over from the previous process.
+    let mut changed = config.clone();
+    changed.args.push("--server-name".into());
+    changed.args.push("context-b".into());
+    manager.reconfigure(&key, &changed).unwrap();
+    wait_for(&mut manager, &docs, |event| {
+        matches!(event, ManagerEvent::Ready { .. }).then_some(())
+    });
+    let after = manager.semantic_readiness(&key).unwrap();
+    assert!(!after.state.is_ready(), "{after:?}");
+
+    // So does an explicit restart.
+    manager.restart(&key).unwrap();
+    wait_for(&mut manager, &docs, |event| {
+        matches!(event, ManagerEvent::Ready { .. }).then_some(())
+    });
+    assert!(!manager.semantic_readiness(&key).unwrap().state.is_ready());
+    let _ = ready;
+    manager.stop_all();
 }

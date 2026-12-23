@@ -71,6 +71,7 @@ fn ide(fixture: &Fixture) -> Ide {
             approved: None,
             client_commands: Vec::new(),
             startup: None,
+            readiness: ide_core::languages::lsp::ServerReadiness::Running,
         }),
     )];
     // TypeScript's own server is turned off: these tests use it as a
@@ -321,6 +322,7 @@ fn missing_language_server_degrades_gracefully() {
             approved: None,
             client_commands: Vec::new(),
             startup: None,
+            readiness: ide_core::languages::lsp::ServerReadiness::Running,
         }),
     )];
     let mut ide = Ide::new(options);
@@ -1183,6 +1185,7 @@ fn expand_selection_takes_the_servers_smaller_step_when_it_offers_one() {
             approved: None,
             client_commands: Vec::new(),
             startup: None,
+            readiness: ide_core::languages::lsp::ServerReadiness::Running,
         }),
     )];
     let mut ide = Ide::new(options);

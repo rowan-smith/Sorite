@@ -485,7 +485,13 @@ fn built_in(ide: &Ide, active: Option<DocumentId>, id: &str) -> Option<Entry> {
         }
         "sorite.status.language_service" => {
             doc?;
-            let (text, tooltip, problem) = language_badge(&ide.language_status(active?).semantic)?;
+            let semantic = ide.language_status(active?).semantic;
+            let (text, tooltip, problem) = match ide.document_readiness(active?) {
+                Some(r) => {
+                    readiness_badge(&semantic, &r.state).or_else(|| language_badge(&semantic))?
+                }
+                None => language_badge(&semantic)?,
+            };
             let mut e = entry(id, text, tooltip);
             e.problem = problem;
             Some(e)
@@ -748,6 +754,40 @@ pub fn language_badge(status: &SemanticStatus) -> Option<(String, String, bool)>
             }
         },
     })
+}
+
+/// The badge of a running server that is still loading or indexing its
+/// project, or whose readiness cannot be established (contract 3.29):
+/// rename and other project-wide refactorings are refused meanwhile, so the
+/// badge says why. `None` when it is ready or not running.
+pub fn readiness_badge(
+    status: &SemanticStatus,
+    readiness: &ide_core::languages::lsp::Readiness,
+) -> Option<(String, String, bool)> {
+    use ide_core::languages::lsp::Readiness;
+    let SemanticStatus::Service {
+        server,
+        state: ServiceState::Running,
+        ..
+    } = status
+    else {
+        return None;
+    };
+    match readiness {
+        Readiness::Ready => None,
+        Readiness::Loading(doing) => Some((
+            format!("{server}: indexing"),
+            format!(
+                "{doing}. Rename, move and other project-wide refactorings wait until it has finished, so they cannot miss uses it has not read."
+            ),
+            false,
+        )),
+        Readiness::Unverified(why) => Some((
+            format!("{server}: running"),
+            format!("{why}: rename, move and other project-wide refactorings are off for it."),
+            false,
+        )),
+    }
 }
 
 /// Indentation, with what EditorConfig applies on save (`editingBadge`).
@@ -1023,5 +1063,17 @@ mod tests {
             capabilities: Default::default(),
         };
         assert_eq!(language_badge(&idle).unwrap().0, "pyright: idle");
+        let running = SemanticStatus::Service {
+            server: "rust-analyzer".into(),
+            state: ServiceState::Running,
+            capabilities: Default::default(),
+        };
+        use ide_core::languages::lsp::Readiness;
+        let loading = Readiness::Loading("rust-analyzer is loading the project (Indexing)".into());
+        let (text, tip, _) = readiness_badge(&running, &loading).unwrap();
+        assert_eq!(text, "rust-analyzer: indexing");
+        assert!(tip.contains("Indexing") && tip.contains("Rename"), "{tip}");
+        assert_eq!(readiness_badge(&running, &Readiness::Ready), None);
+        assert_eq!(readiness_badge(&idle, &loading), None);
     }
 }

@@ -72,6 +72,7 @@ fn rig_with(extra: &[&str]) -> Rig {
             approved: None,
             client_commands: Vec::new(),
             startup: None,
+            readiness: ide_core::languages::lsp::ServerReadiness::Running,
         }),
     )];
     let mut ide = Ide::new(options);

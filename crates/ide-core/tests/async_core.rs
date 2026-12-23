@@ -67,6 +67,7 @@ fn ide_with(f: &Fixture, args: &[&str], background: BackgroundLimits) -> Ide {
             approved: None,
             client_commands: Vec::new(),
             startup: None,
+            readiness: ide_core::languages::lsp::ServerReadiness::Running,
         }),
     )];
     options.background = background;

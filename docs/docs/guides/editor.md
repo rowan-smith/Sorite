@@ -285,6 +285,16 @@ If Sorite stops while saving, the next start says so. **Edit > Review Interrupte
 When a project has a selected configuration, target or interpreter (in its project settings) that its language server does not apply yet, Rename and code actions are not available in it: a change computed for the server's default could break your selection. Clear the selection to use them.
 :::
 
+**While a language server is still loading or indexing**, Rename, Move With References and the other refactorings that depend on every use in the project are not available: the server would answer from the files it has read so far and leave the rest out. The status bar's language badge reads, for example, *rust-analyzer: indexing*, and its tooltip says what the server is doing. Try again when it has finished; nothing waits on its own. A rename whose server starts indexing again before it answers is dropped with the reason, never shown for review. Extracting a variable or function inside the open file is not affected. Servers that give no sign of when they have finished (servers you declare yourself) get no project-wide refactoring at all.
+
+<ThemedImage
+  alt="Rename asked for right after opening a Rust file: a notice says Cannot rename yet, rust-analyzer is loading the project, and the status bar reads rust-analyzer: indexing."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/editor/rename-while-indexing-light.png'),
+    dark: useBaseUrl('/img/docs/guides/editor/rename-while-indexing-dark.png'),
+  }}
+/>
+
 Limits: up to 1000 files and 50 000 changes in one refactoring; a save copies at most 256 MiB into its journal (save larger changes file by file).
 
 <ThemedImage

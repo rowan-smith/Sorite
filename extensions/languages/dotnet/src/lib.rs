@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use ide_language_api::prelude::{LanguageProvider, ServerConfig};
+use ide_language_api::prelude::{LanguageProvider, ServerConfig, ServerReadiness};
 use ide_language_api::support::ServerProvider;
 
 pub mod assembly;
@@ -40,6 +40,13 @@ pub fn csharp_ls() -> ServerConfig {
     ServerConfig::new("csharp-ls", "csharp-ls", &[])
         .inheriting(&["DOTNET_", "NUGET_"])
         .needing(&["dotnet-runtime"])
+        .ready_when(ServerReadiness::Progress {
+            // csharp-ls 0.28 reports loading each workspace folder as one
+            // work-done progress after `initialized`, and answers from an
+            // empty workspace before it begins (contract 3.29).
+            titles: vec!["Loading workspace folder".into()],
+            first: true,
+        })
 }
 
 /// The .NET artifact inspectors (Phase 3 022), registered by the core

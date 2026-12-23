@@ -51,6 +51,46 @@ pub struct ServerConfig {
     /// project is loaded (contract 3.25). `None` for servers that find
     /// their project themselves.
     pub startup: Option<ServerStartup>,
+    /// How Sorite tells that the server's answers cover the whole project
+    /// (semantic readiness), as distinct from its process running
+    /// (contract 3.29). Refactoring plans are only made from answers given
+    /// while the server was ready; [`ServerReadiness::Unknown`] refuses
+    /// them.
+    pub readiness: ServerReadiness,
+}
+
+/// How a server says that its project is loaded and indexed, so that its
+/// answers are complete (contract 3.29). A process that answers requests is
+/// not a server whose index is complete: rust-analyzer answers a rename
+/// while it is still indexing, from the files it has read so far.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ServerReadiness {
+    /// Nothing says so: answers may be incomplete at any time, and
+    /// refactoring plans are refused.
+    #[default]
+    Unknown,
+    /// Complete once the server runs (after [`ServerStartup::ready`] where
+    /// declared): the server loads what a request needs before answering
+    /// it. Declared per server with the evidence in its provider.
+    Running,
+    /// A notification says whether it is busy: the value at `pointer` (a
+    /// JSON pointer into the parameters) is one of `ready` or one of
+    /// `busy`; other values change nothing. Busy until the first ready
+    /// value. `capability` is announced in the client's `experimental`
+    /// capabilities when the server only sends the notification to
+    /// clients that ask (rust-analyzer's `serverStatusNotification`).
+    Status {
+        method: String,
+        pointer: String,
+        ready: Vec<serde_json::Value>,
+        busy: Vec<serde_json::Value>,
+        capability: Option<String>,
+    },
+    /// Busy while a work-done progress (`$/progress`) whose title starts
+    /// with one of `titles` is running. With `first`, also busy until one
+    /// such progress has ended (a server that always reports loading its
+    /// project, which a request could otherwise overtake).
+    Progress { titles: Vec<String>, first: bool },
 }
 
 /// Code of Sorite's that runs inside a language server and answers what
@@ -112,12 +152,19 @@ impl ServerConfig {
             approved: None,
             client_commands: Vec::new(),
             startup: None,
+            readiness: ServerReadiness::Unknown,
         }
     }
 
     /// The same server, needing these runtimes ([`Self::runtimes`]).
     pub fn needing(mut self, runtimes: &[&str]) -> Self {
         self.runtimes = runtimes.iter().map(|r| (*r).to_owned()).collect();
+        self
+    }
+
+    /// The same server, with this readiness ([`Self::readiness`]).
+    pub fn ready_when(mut self, readiness: ServerReadiness) -> Self {
+        self.readiness = readiness;
         self
     }
 

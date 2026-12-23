@@ -54,6 +54,7 @@ fn options(config: &Path) -> IdeOptions {
             approved: None,
             client_commands: Vec::new(),
             startup: None,
+            readiness: ide_core::languages::lsp::ServerReadiness::Running,
         }),
     )];
     options

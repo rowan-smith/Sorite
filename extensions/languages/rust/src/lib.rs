@@ -35,6 +35,22 @@ pub const PROBES: &str = include_str!("probes.toml");
 pub fn rust_analyzer() -> ServerConfig {
     ServerConfig::new("rust-analyzer", "rust-analyzer", &[])
         .inheriting(&["CARGO_", "RUSTUP_", "RUST"])
+        .ready_when(readiness())
+}
+
+/// rust-analyzer answers while it is still loading and indexing, from the
+/// files read so far (a rename found 1 of 3 uses at the P4-027
+/// checkpoint). It says when it is quiescent, to clients that ask, with
+/// `experimental/serverStatus` (`quiescent: true` once loading, indexing
+/// and cache priming are done; flycheck is not counted). Contract 3.29.
+pub fn readiness() -> ide_language_api::ServerReadiness {
+    ide_language_api::ServerReadiness::Status {
+        method: "experimental/serverStatus".into(),
+        pointer: "/quiescent".into(),
+        ready: vec![serde_json::Value::Bool(true)],
+        busy: vec![serde_json::Value::Bool(false)],
+        capability: Some("serverStatusNotification".into()),
+    }
 }
 
 /// The Rust providers.

@@ -39,7 +39,7 @@ pub mod uri;
 
 pub use capability::{Capability, CapabilitySet, DocumentCapabilities, ProviderKind};
 pub use language::{DefinitionSource, LanguageId, PLAIN_TEXT};
-pub use server::{ServerConfig, ServerExtension, ServerStartup};
+pub use server::{ServerConfig, ServerExtension, ServerReadiness, ServerStartup};
 
 /// The contract types a provider implementation uses, in one import.
 pub mod prelude {
@@ -53,6 +53,7 @@ pub mod prelude {
         TestDebug, TestFile, TestItem, TestKind, TestRef, TestRequest, TestSelection, TestSource,
     };
     pub use crate::{
-        Capability, CapabilitySet, LanguageId, ServerConfig, ServerExtension, ServerStartup,
+        Capability, CapabilitySet, LanguageId, ServerConfig, ServerExtension, ServerReadiness,
+        ServerStartup,
     };
 }

@@ -76,7 +76,10 @@ pub fn server() -> ServerConfig {
         ],
     )
     .inheriting(&["DOTNET_", "NUGET_"])
-    .needing(&["dotnet-runtime"]);
+    .needing(&["dotnet-runtime"])
+    // The service stays starting until the server reports its projects
+    // loaded (`ServerStartup::ready`, filled by `open_project`).
+    .ready_when(ide_language_api::ServerReadiness::Running);
     config.settings = Some(json!({
         "projects": {
             "dotnet_enable_automatic_restore": false,
