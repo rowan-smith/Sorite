@@ -1261,6 +1261,53 @@ fn show_frameworks_lists_routes_and_goes_to_the_handler() {
     assert!(!h.state().shell_view_shown("frameworks"));
 }
 
+/// ADR 0108 stage 2: Inspect LINQ Queries lists the queries of the file.
+/// Without the experimental server they are headed as approximate and say
+/// why; an operator opens its place, an edit marks them old, and Close
+/// removes the window.
+#[test]
+fn the_linq_inspector_labels_what_it_shows() {
+    let f = fixture();
+    fs::write(
+        f.root.join("Q.cs"),
+        "class Q\n{\n    int M(int[] numbers) => numbers.Where(n => n > 1).Count();\n}\n",
+    )
+    .unwrap();
+    let mut h = launch(&f);
+    open_from_explorer(&mut h, &f, "Q.cs");
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .run_command(ide_core::commands::ids::INSPECT_QUERIES, &ctx);
+    wait_until(&mut h, "the queries", |app| {
+        app.ide.query_report().is_some_and(|r| {
+            !r.facts().is_empty() && r.compiler != ide_core::queries::Answer::Waiting
+        })
+    });
+    frames(&mut h, 2);
+    assert!(h.state().shell_view_shown("queries"));
+    h.get_by_label("Approximate: read from names in the source, without types");
+    h.get_by_label_contains("No compiler facts:");
+    h.get_by_label("Line 3: numbers");
+    h.get_by_label("Runs here");
+    h.get_by_label("deferred");
+    h.get_by_label("Count").click();
+    frames(&mut h, 2);
+    assert_eq!(caret(h.state()), (2, 54));
+    let doc = h.state().active().unwrap();
+    h.state_mut()
+        .ide
+        .edit(doc, ide_core::text::EditCommand::Type(" ".into()));
+    frames(&mut h, 2);
+    h.get_by_label_contains("changed since");
+    h.get_by_label("Refresh Queries").click();
+    frames(&mut h, 2);
+    assert!(h.query_by_label_contains("changed since").is_none());
+    h.get_by_label("Close LINQ Inspector").click();
+    frames(&mut h, 2);
+    assert!(h.state().ide.query_report().is_none());
+    assert!(!h.state().shell_view_shown("queries"));
+}
+
 /// P4-012: a hierarchy opens as a tree in the Hierarchy tool window, its
 /// rows expand level by level from the server and open their place; a
 /// library file outside the folder says it is read-only.

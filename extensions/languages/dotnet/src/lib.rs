@@ -20,6 +20,7 @@ mod predict;
 mod profiling;
 mod project_facts;
 mod providers;
+pub mod queries;
 mod refactorings;
 pub mod relations;
 mod requirements;

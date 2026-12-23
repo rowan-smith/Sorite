@@ -414,6 +414,9 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
     (ids::EXPAND_MACRO, "semantics", |ide, c| {
         ide.expand_macro(need(c)?)
     }),
+    (ids::INSPECT_QUERIES, "semantics", |ide, c| {
+        ide.inspect_queries(need(c)?)
+    }),
     (ids::SWITCH_SOURCE_HEADER, "semantics", |ide, c| {
         ide.switch_source_header(need(c)?)
     }),

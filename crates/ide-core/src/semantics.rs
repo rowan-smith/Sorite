@@ -644,6 +644,8 @@ pub(crate) struct SemanticState {
     pub(crate) selection_steps: crate::session::structural_selection::SelectionSteps,
     /// Framework facts of one project (P4-020).
     pub(crate) frameworks: crate::session::frameworks::FrameworkState,
+    /// Query facts of one document (ADR 0108 stage 2).
+    pub(crate) queries: crate::session::queries::QueryState,
 }
 
 /// Results that depend on where the caret is.
@@ -869,6 +871,14 @@ impl Ide {
             },
         );
         Ok(())
+    }
+
+    pub(crate) fn semantic_pending(&self, op: SemanticOp) -> bool {
+        self.semantic.pending.contains_key(&op)
+    }
+
+    pub(crate) fn cancel_queries(&mut self) {
+        self.cancel_semantic(SemanticOp::QueryFacts);
     }
 
     fn cancel_semantic(&mut self, op: SemanticOp) {
@@ -2439,6 +2449,7 @@ impl Ide {
             crate::commands::ids::EXPAND_MACRO => SemanticOp::ExpandMacro,
             crate::commands::ids::SWITCH_SOURCE_HEADER => SemanticOp::SwitchSourceHeader,
             crate::commands::ids::SHOW_INCLUDES => SemanticOp::DocumentLinks,
+            crate::commands::ids::INSPECT_QUERIES => return self.reads_queries(id),
             _ => return true,
         };
         self.documents
@@ -3552,6 +3563,18 @@ impl Ide {
             }
             _ => pending.ticket.stale_reason(&current),
         };
+        if op == SemanticOp::QueryFacts {
+            let ticket = pending.ticket;
+            self.finish_queries(
+                ticket.document,
+                ticket.revision.0,
+                generation,
+                stale,
+                result,
+            );
+            events.push(IdeEvent::Changed);
+            return;
+        }
         if let Purpose::Tool(call) = pending.purpose {
             let outcome = match (stale, result) {
                 (Some(reason), _) => Err(format!("stale: {reason}")),
@@ -3706,6 +3729,8 @@ impl Ide {
                     });
                 }
             }
+            // Handled above, before the document's own results.
+            SemanticResponse::ExtensionAnswer(_) => {}
             // A macro's expansion, shown like hover at the caret (read
             // only; nothing is written to the file).
             SemanticResponse::Expansion(expansion) => match expansion {

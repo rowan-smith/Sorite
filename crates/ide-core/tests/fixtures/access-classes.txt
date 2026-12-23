@@ -113,6 +113,7 @@ command language.goToImplementations Command
 command language.goToTestOrSource Command
 command language.gotoDefinition Command
 command language.inline Command
+command language.inspectQueries Command
 command language.introduceParameter Command
 command language.move Command
 command language.moveWithReferences Command

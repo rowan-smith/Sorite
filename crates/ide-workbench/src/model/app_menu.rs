@@ -296,6 +296,7 @@ pub fn editor_context_for(
         matches!(
             id,
             ide_core::commands::ids::EXPAND_MACRO
+                | ide_core::commands::ids::INSPECT_QUERIES
                 | ide_core::commands::ids::SWITCH_SOURCE_HEADER
                 | ide_core::commands::ids::SHOW_INCLUDES
         )

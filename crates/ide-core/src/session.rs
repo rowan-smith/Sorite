@@ -99,6 +99,8 @@ pub mod workspace_analysis;
 
 #[path = "frameworks.rs"]
 pub mod frameworks;
+#[path = "queries.rs"]
+pub mod queries;
 #[path = "structural_search.rs"]
 pub mod structural_search;
 #[path = "structural_selection.rs"]
@@ -396,6 +398,10 @@ pub struct IdeOptions {
     /// Where secrets are kept: the operating system's store, or a given
     /// one (tests).
     pub credentials: credentials::CredentialChoice,
+    /// Folders searched in order for Sorite's own extensions of language
+    /// servers. Code from here runs inside the server, so a folder inside
+    /// an open workspace is never used.
+    pub server_extensions: Vec<PathBuf>,
 }
 
 impl std::fmt::Debug for IdeOptions {
@@ -410,6 +416,7 @@ impl std::fmt::Debug for IdeOptions {
 impl IdeOptions {
     pub fn new(config: ConfigPaths) -> Self {
         Self {
+            server_extensions: vec![config.server_extensions()],
             config,
             profile: None,
             server_overrides: Vec::new(),
@@ -559,6 +566,7 @@ pub struct Ide {
     languages: LanguageRegistry,
     /// Trusted provider implementations; manifests refer to them by id.
     providers: ProviderRegistry,
+    pub(crate) server_extensions: Vec<PathBuf>,
     server_overrides: Vec<(LanguageId, Option<ServerConfig>)>,
     projects: ProjectsState,
     /// The last report while a manifest change re-runs discovery: still
@@ -978,6 +986,7 @@ impl Ide {
             base_languages,
             providers,
             server_overrides: options.server_overrides,
+            server_extensions: options.server_extensions,
             projects: ProjectsState::NotRequested,
             stale_projects: None,
             discovery: None,
@@ -3110,6 +3119,7 @@ impl Ide {
         self.unused_declaration_tick();
         self.structural_tick();
         self.framework_tick();
+        self.query_tick();
         self.debug_tick(now, &mut events);
         self.agent_cleanup_tick(now);
         self.flush_structured();

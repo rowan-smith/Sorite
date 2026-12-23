@@ -74,7 +74,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// `python -m`), P4-026. 3.25 added experimental alternatives to
 /// a language's server ([`LanguageProvider::experimental`]) and servers
 /// that are told which project to open ([`LanguageProvider::open_project`],
-/// [`crate::ServerStartup`]), ADR 0108 stage 1.
+/// [`crate::ServerStartup`]), ADR 0108 stage 1. 3.27 added query facts
+/// ([`LanguageProvider::queries`]) and Sorite's own extensions of a server
+/// ([`crate::ServerExtension`]), ADR 0108 stage 2.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -83,7 +85,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 25);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 27);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
@@ -852,6 +854,12 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
     /// never used unless the person turns it on, and then instead of the
     /// other, never beside it. Contract 3.25.
     fn experimental(&self) -> Option<ExperimentalServer> {
+        None
+    }
+
+    /// How this language's query pipelines are read (LINQ), if it has
+    /// any. Contract 3.27.
+    fn queries(&self) -> Option<&dyn crate::queries::QuerySupport> {
         None
     }
 

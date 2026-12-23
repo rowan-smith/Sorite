@@ -28,6 +28,7 @@ pub use ide_language_api::predict;
 pub use ide_language_api::profiling;
 pub use ide_language_api::project_model;
 pub use ide_language_api::project_templates;
+pub use ide_language_api::queries;
 pub use ide_language_api::refactoring;
 pub use ide_language_api::relations;
 pub use ide_language_api::support;

@@ -1431,6 +1431,16 @@
   },
   {
     "category": "Language",
+    "id": "language.inspectQueries",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Inspect LINQ Queries",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
     "id": "language.introduceParameter",
     "shortcut": {},
     "source": "built-in",

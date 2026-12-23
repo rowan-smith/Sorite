@@ -442,6 +442,13 @@ impl SoriteApp {
         startup.begin(ide_core::startup::StartupStage::Session, None);
         let mut options = IdeOptions::new(config);
         options.profile = args.profile.clone();
+        // Extensions shipped with the application (ADR 0108 stage 2).
+        if let Some(folder) = std::env::current_exe()
+            .ok()
+            .and_then(|exe| Some(exe.parent()?.join("server-extensions")))
+        {
+            options.server_extensions.push(folder);
+        }
         options.waker = Box::new(move || ctx.request_repaint());
         #[cfg(test)]
         {
@@ -1225,6 +1232,16 @@ impl SoriteApp {
                     Ok(()) => self.show_view(ide_workbench::model::frameworks::FRAMEWORKS_VIEW),
                     Err(err) => self.notify(Notice::Info(err)),
                 },
+            }
+            ctx.request_repaint();
+            return;
+        }
+        if id == ide_core::commands::ids::INSPECT_QUERIES {
+            // The native window lists the facts (ADR 0108 stage 2).
+            match self.active().map(|doc| self.ide.inspect_queries(doc)) {
+                None => self.notify(Notice::Info("Open a file first".into())),
+                Some(Ok(())) => self.show_view(ide_workbench::model::queries::QUERIES_VIEW),
+                Some(Err(err)) => self.notify(Notice::Info(err)),
             }
             ctx.request_repaint();
             return;
@@ -2785,6 +2802,43 @@ impl SoriteApp {
                     let events = self.ide.open_framework_place(&place);
                     self.handle_ide_events(events);
                 }
+            }
+        }
+    }
+
+    /// The LINQ Inspector (ADR 0108 stage 2).
+    pub(crate) fn queries_view(&mut self, ui: &mut egui::Ui) {
+        use ide_workbench::model::queries::{Go, model};
+        let Some(report) = self.ide.query_report() else {
+            ui.weak("Run Inspect LINQ Queries in a C# file to list its queries.");
+            return;
+        };
+        let doc = report.document;
+        let text = |at: &ide_core::contracts::FactLocation| {
+            let text = &self.ide.document(doc)?.text;
+            let char_at = |p: ide_core::contracts::Position| {
+                text.utf16_to_char(ide_core::text::Utf16Position {
+                    line: p.line,
+                    character: p.character,
+                })
+            };
+            Some(text.slice_to_string(char_at(at.start)..char_at(at.end)))
+        };
+        let rows = model(report, &self.ide.query_intelligence(), &text);
+        match crate::queries_ui::show(ui, &rows) {
+            None => {}
+            Some(Go::Refresh) => {
+                if let Err(err) = self.ide.inspect_queries(doc) {
+                    self.notify(Notice::Info(err));
+                }
+            }
+            Some(Go::Close) => {
+                self.ide.close_queries();
+                self.hide_view(ide_workbench::model::queries::QUERIES_VIEW);
+            }
+            Some(Go::Open(at)) => {
+                let events = self.ide.open_query_place(&at);
+                self.handle_ide_events(events);
             }
         }
     }

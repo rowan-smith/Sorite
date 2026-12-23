@@ -64,6 +64,8 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
     ide_workbench::model::hierarchy::HIERARCHY_VIEW,
     // Offered while a framework report exists (P4-020).
     ide_workbench::model::frameworks::FRAMEWORKS_VIEW,
+    // Offered while queries are inspected (ADR 0108).
+    ide_workbench::model::queries::QUERIES_VIEW,
     // Offered while a refactoring is previewed (P4-013).
     ide_workbench::model::shell::REFACTORING_VIEW,
 ];
@@ -647,6 +649,7 @@ impl SoriteApp {
             "outline" => self.structure_view(ui),
             ide_workbench::model::hierarchy::HIERARCHY_VIEW => self.hierarchy_view(ui),
             ide_workbench::model::frameworks::FRAMEWORKS_VIEW => self.frameworks_view(ui),
+            ide_workbench::model::queries::QUERIES_VIEW => self.queries_view(ui),
             ide_workbench::model::shell::REFACTORING_VIEW => self.refactoring_view(ui),
             "extensions" => self.extensions_view(ui),
             "vcs" => self.vcs_view(ui),

@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 368 working, 0 partial, 0 missing.
+Totals: 369 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -177,6 +177,7 @@ Totals: 368 working, 0 partial, 0 missing.
 | Go to Test or Source | `language.goToTestOrSource` | palette, application menu, editor context menu, key | palette, main menu, editor menu, key | working | Go menu; Ctrl+Shift+T | P4-012 |
 | Go to Definition | `language.gotoDefinition` | palette, application menu, key, editor context menu | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
 | Inline | `language.inline` | palette, editor context menu (Refactor group) | palette, main menu, editor menu | working | Editor: context menu and keys | P4-014 |
+| Inspect LINQ Queries | `language.inspectQueries` | palette, main menu, editor menu | palette, main menu, editor menu | working | LINQ Inspector (right dock): queries, operators, types and when they run, with the source of each fact | ADR 0108 stage 2 |
 | Introduce Parameter | `language.introduceParameter` | palette, editor context menu (Refactor group) | palette, main menu, editor menu | working | Editor: context menu and keys | P4-014 |
 | Move… | `language.move` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Move or Rename with Reference Updates… | `language.moveWithReferences` | palette, editor context menu (Refactor group), Explorer context menu | palette, main menu, editor menu, Explorer menu | working | Editor: context menu and keys | P4-014 |

@@ -61,7 +61,14 @@
 //!   pushed (as rust-analyzer reports its own), the rest still pushed;
 //! - a `solution/open` notification is answered, after its `--delay`,
 //!   with `workspace/projectInitializationComplete` (as the Roslyn
-//!   language server does when a solution is loaded).
+//!   language server does when a solution is loaded);
+//! - it loads extensions as the Roslyn language server does
+//!   (`_vs_activateExtension`, `_vs_dispatchExtensionMessage`):
+//!   `--extension-compiler <version>` is the version its extension says it
+//!   runs on, and `--extension-broken` finds no handlers in it. Each
+//!   `.Where(` in a document is one compiler-backed query. In a document,
+//!   `EXT_THROWS`, `EXT_UNLOADS`, `EXT_OTHER_TEXT`, `EXT_CONTRACT` and
+//!   `EXT_OUTSIDE` spoil the answer in the way they say.
 //!
 //! It is not a general-purpose server and is never shipped to users.
 
@@ -279,6 +286,27 @@ fn main() {
                     }
                     "textDocument/documentLink" if document_links => {
                         document_link_answer(&documents, &request.params)
+                    }
+                    "server/_vs_activateExtension" => {
+                        let broken = args.iter().any(|a| a == "--extension-broken");
+                        json!({
+                            "workspaceMessageHandlers": ["Fake.Hello"],
+                            "documentMessageHandlers":
+                                if broken { json!([]) } else { json!(["Fake.Queries"]) },
+                        })
+                    }
+                    "workspace/_vs_dispatchExtensionMessage" => {
+                        let compiler =
+                            value_of("--extension-compiler").unwrap_or_else(|| "9.9.9".into());
+                        let hello =
+                            json!({ "contract": 1, "extension": "1.0.0", "compiler": compiler });
+                        json!({ "response": hello.to_string() })
+                    }
+                    "textDocument/_vs_dispatchExtensionMessage" => {
+                        if let Some(delay) = delays.get(request.method.as_str()) {
+                            std::thread::sleep(*delay);
+                        }
+                        query_answer(&documents, &request.params)
                     }
                     "shutdown" if ignore_shutdown => continue,
                     "shutdown" => Value::Null,
@@ -698,6 +726,66 @@ fn unused_hints(doc: &Document) -> Vec<Value> {
 }
 
 /// rust-analyzer's macro expansion, faked: the word at the position.
+/// What Sorite's extension would answer about a document's queries.
+fn query_answer(documents: &HashMap<String, Open>, params: &Value) -> Value {
+    let uri = params["textDocument"]["uri"].as_str().unwrap_or_default();
+    let Some(Open { doc, .. }) = documents.get(uri) else {
+        return json!({ "response": "" });
+    };
+    let text = doc.text();
+    let failure = json!({ "ClassName": "System.Exception", "Message": "it broke" });
+    if text.contains("EXT_THROWS") {
+        return json!({ "response": "", "extensionException": failure });
+    }
+    if text.contains("EXT_UNLOADS") {
+        return json!({
+            "response": "", "extensionWasUnloaded": true, "extensionException": failure,
+        });
+    }
+    let asked: Value = params["message"]
+        .as_str()
+        .and_then(|m| serde_json::from_str(m).ok())
+        .unwrap_or_default();
+    let mut chains = Vec::new();
+    for (line, content) in text.lines().enumerate() {
+        let Some(byte) = content.find(".Where(") else {
+            continue;
+        };
+        let column = content[..byte].encode_utf16().count();
+        let line = if text.contains("EXT_OUTSIDE") {
+            9_999
+        } else {
+            line
+        };
+        let at = |character: usize| json!({ "line": line, "character": character });
+        chains.push(json!({
+            "start": at(0), "end": at(column + 7), "form": "method",
+            "source": {
+                "start": at(0), "end": at(column),
+                "type": "List<int>", "element": "int", "flow": "sequence",
+            },
+            "steps": [{
+                "name": "Where", "start": at(column + 1), "end": at(column + 6),
+                "symbol": "M:System.Linq.Enumerable.Where``1",
+                "container": "System.Linq.Enumerable", "assembly": "System.Linq",
+                "type": "IEnumerable<int>", "element": "int", "flow": "sequence",
+                "execution": "streaming", "evidence": "operator",
+            }],
+        }));
+    }
+    let checksum = if text.contains("EXT_OTHER_TEXT") {
+        "0".to_owned()
+    } else {
+        ide_language_api::queries::checksum(&text)
+    };
+    let reply = json!({
+        "contract": if text.contains("EXT_CONTRACT") { 9 } else { 1 },
+        "project": "Fake", "framework": asked["framework"], "frameworks": ["net9.0", "net10.0"],
+        "checksum": checksum, "chains": chains,
+    });
+    json!({ "response": reply.to_string() })
+}
+
 fn expand_macro(documents: &HashMap<String, Open>, params: &Value) -> Value {
     let uri = params["textDocument"]["uri"].as_str().unwrap_or_default();
     let Some(Open { doc, .. }) = documents.get(uri) else {

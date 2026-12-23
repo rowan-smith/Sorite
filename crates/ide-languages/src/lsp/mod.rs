@@ -5,6 +5,7 @@
 //! server, released after an idle grace period, restarted after crashes.
 
 mod client;
+pub mod extension;
 pub mod inbox;
 mod manager;
 pub mod semantic;
@@ -24,4 +25,4 @@ pub use ide_process::ExecutionTarget;
 pub use lsp_types;
 
 /// How to launch a language server; defined in `ide-language-api`.
-pub use ide_language_api::{ServerConfig, ServerStartup};
+pub use ide_language_api::{ServerConfig, ServerExtension, ServerStartup};

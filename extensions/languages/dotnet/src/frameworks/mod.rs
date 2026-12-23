@@ -7,7 +7,7 @@
 pub mod aspnetcore;
 pub mod efcore;
 pub mod razor;
-mod syntax;
+pub(crate) mod syntax;
 
 #[cfg(test)]
 mod tests;

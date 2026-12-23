@@ -22,6 +22,7 @@ mod panel_hosts;
 mod present;
 mod preview_host;
 mod problems_ui;
+mod queries_ui;
 mod references_ui;
 mod renderer;
 mod search_ui;

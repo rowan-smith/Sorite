@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>Sorite.Roslyn</AssemblyName>
+    <RootNamespace>Sorite.Roslyn</RootNamespace>
+    <!-- The version the provider pins (extensions/languages/dotnet/src/roslyn.rs). -->
+    <Version>1.0.0</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <!-- The message handler interfaces are public and marked experimental. -->
+    <NoWarn>$(NoWarn);RSEXPERIMENTAL008</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Compiled against only: the server supplies Roslyn at run time, so
+         the extension reads the server's own compilation. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="5.13.0" ExcludeAssets="runtime" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

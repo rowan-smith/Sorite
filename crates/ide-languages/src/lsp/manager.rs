@@ -91,6 +91,13 @@ impl ResourcePolicy {
             // server's last output; an answer before that still counts.
             PendingKind::Initialize => self.init_timeout.max(self.request_timeout),
             PendingKind::Command { .. } => self.command_timeout.max(self.request_timeout),
+            // Asked for by the person, cancellable, and the first answer
+            // compiles the project.
+            PendingKind::Extension(_)
+            | PendingKind::Semantic {
+                op: SemanticOp::QueryFacts,
+                ..
+            } => self.command_timeout.max(self.request_timeout),
             _ => self.request_timeout,
         }
     }
@@ -333,6 +340,8 @@ struct Service {
     /// Initialised and loading its project since then: still `Starting`
     /// until the server says it is loaded ([`super::ServerStartup::ready`]).
     loading_since: Option<Instant>,
+    /// How far Sorite's extension is loaded in this process.
+    extension: super::extension::State,
     stop_deadline: Option<Instant>,
     capabilities: Option<ServerCapabilities>,
     /// The `serverInfo` name and version from `initialize`, when sent.
@@ -375,9 +384,10 @@ fn unanswered(
             generation,
             result: Err(reason.to_owned()),
         }),
-        PendingKind::Initialize | PendingKind::Shutdown | PendingKind::PullDiagnostics { .. } => {
-            None
-        }
+        PendingKind::Initialize
+        | PendingKind::Shutdown
+        | PendingKind::PullDiagnostics { .. }
+        | PendingKind::Extension(_) => None,
     }
 }
 
@@ -417,6 +427,92 @@ impl Service {
         events.push(ManagerEvent::Ready {
             key: self.key.clone(),
         });
+    }
+
+    fn extension_config(&self) -> Option<&super::ServerExtension> {
+        self.config.startup.as_ref()?.extension.as_ref()
+    }
+
+    /// Whether Sorite's extension can be asked now. The first use loads
+    /// it (`false`: loading); an extension that failed stays unused until
+    /// the server restarts.
+    fn extension_ready(&mut self) -> Result<bool, String> {
+        use super::extension::{ACTIVATE, State, Step};
+        match &self.extension {
+            State::Ready => Ok(true),
+            State::Loading => Ok(false),
+            State::Failed(why) => Err(why.clone()),
+            State::Unused => {
+                let path = self
+                    .extension_config()
+                    .and_then(|e| e.path.as_ref())
+                    .and_then(|p| p.to_str())
+                    .ok_or("Sorite's extension for this server is not installed")?
+                    .to_owned();
+                self.extension_request(
+                    ACTIVATE,
+                    serde_json::json!({ "assemblyFilePath": path }),
+                    Step::Activate,
+                );
+                match &self.extension {
+                    State::Failed(why) => Err(why.clone()),
+                    _ => Ok(false),
+                }
+            }
+        }
+    }
+
+    fn extension_request(&mut self, method: &str, params: Value, step: super::extension::Step) {
+        use super::extension::State;
+        let sent = match &mut self.client {
+            Some(client) => client
+                .request(method, params, PendingKind::Extension(step))
+                .map_err(|e| e.to_string()),
+            None => Err("the language server is not running".into()),
+        };
+        self.extension = match sent {
+            Ok(_) => State::Loading,
+            Err(why) => State::Failed(why),
+        };
+    }
+
+    /// An answer while loading the extension: loaded, then the right
+    /// versions, then usable. Anything else ends its use, and the server
+    /// goes on without it.
+    fn extension_answered(&mut self, step: super::extension::Step, result: Result<Value, String>) {
+        use super::extension::{self, State, Step};
+        let Some(config) = self.extension_config().cloned() else {
+            return;
+        };
+        let checked = result.and_then(|value| match step {
+            Step::Activate => extension::loaded(&config, &value),
+            Step::Hello => extension::versions(&config, &value),
+        });
+        match (step, checked) {
+            (Step::Activate, Ok(())) => self.extension_request(
+                extension::DISPATCH_WORKSPACE,
+                serde_json::json!({
+                    "messageName": config.hello,
+                    "message": serde_json::json!({ "contract": config.contract }).to_string(),
+                }),
+                Step::Hello,
+            ),
+            (Step::Hello, Ok(())) => self.extension = State::Ready,
+            (_, Err(why)) => {
+                if let Some(client) = &self.client
+                    && let Some(path) = config.path.as_ref().and_then(|p| p.to_str())
+                {
+                    let _ = client.notify(
+                        extension::DEACTIVATE,
+                        serde_json::json!({ "assemblyFilePath": path }),
+                    );
+                }
+                self.extension = State::Failed(format!(
+                    "Sorite's extension {} is not used: {why}",
+                    config.id
+                ));
+            }
+        }
     }
 
     fn sync_kind(&self) -> TextDocumentSyncKind {
@@ -734,6 +830,25 @@ impl LanguageServiceManager {
             match service.state {
                 ServiceState::Starting => self.queued.push(q),
                 ServiceState::Running => {
+                    // Kept while the extension it is for is loading.
+                    if q.op == SemanticOp::QueryFacts {
+                        match service.extension_ready() {
+                            Ok(true) => {}
+                            Ok(false) => {
+                                self.queued.push(q);
+                                continue;
+                            }
+                            Err(why) => {
+                                self.outbox.push(ManagerEvent::Semantic {
+                                    tag: q.tag,
+                                    op: q.op,
+                                    generation: q.generation,
+                                    result: Err(why),
+                                });
+                                continue;
+                            }
+                        }
+                    }
                     let open = service
                         .documents
                         .get(&q.uri)
@@ -1055,6 +1170,25 @@ impl LanguageServiceManager {
             .is_some_and(|caps| op.supported_by(caps))
         {
             return Err(ServiceError::Unsupported(op.label()));
+        }
+        if op == SemanticOp::QueryFacts
+            && !service
+                .extension_ready()
+                .map_err(ServiceError::Unavailable)?
+        {
+            // Held until the extension is loaded and its versions checked.
+            if self.queued.len() >= MAX_QUEUED_REQUESTS {
+                return Err(ServiceError::NotReady);
+            }
+            self.queued.push(QueuedRequest {
+                key: key.clone(),
+                generation: service.generation,
+                uri: uri.as_str().to_owned(),
+                op,
+                params: request.params(uri),
+                tag,
+            });
+            return Ok(service.generation);
         }
         let client = service.client.as_mut().ok_or(ServiceError::NotReady)?;
         client.request(
@@ -1492,6 +1626,7 @@ impl LanguageServiceManager {
                         stderr_seen: 0,
                         started_at: Instant::now(),
                         loading_since: None,
+                        extension: Default::default(),
                         stop_deadline: None,
                         capabilities: None,
                         server_info: None,
@@ -1538,6 +1673,7 @@ impl LanguageServiceManager {
             stderr_seen: 0,
             started_at: Instant::now(),
             loading_since: None,
+            extension: Default::default(),
             stop_deadline: None,
             capabilities: None,
             server_info: None,
@@ -1655,7 +1791,14 @@ impl LanguageServiceManager {
                             });
                         }
                         Ok(init) => {
-                            service.capabilities = Some(init.capabilities);
+                            let mut capabilities = init.capabilities;
+                            if service.extension_config().is_some_and(|e| e.path.is_some()) {
+                                mark_experimental(
+                                    &mut capabilities,
+                                    super::extension::QUERY_FACTS_KEY,
+                                );
+                            }
+                            service.capabilities = Some(capabilities);
                             service.server_info = init.server_info.map(|i| (i.name, i.version));
                             if let Some(client) = &service.client {
                                 let _ = client.notify("initialized", serde_json::json!({}));
@@ -1699,9 +1842,19 @@ impl LanguageServiceManager {
                     PendingKind::PullDiagnostics { tag } => {
                         service.pulled(tag, result.map_err(|e| e.message), events);
                     }
+                    PendingKind::Extension(step) => {
+                        service.extension_answered(step, result.map_err(|e| e.message));
+                        self.dispatch_queued();
+                    }
                 }
             }
             TransportEvent::Semantic { tag, op, result } => {
+                if op == SemanticOp::QueryFacts
+                    && let Err(why) = &result
+                    && why.starts_with(super::extension::UNLOADED)
+                {
+                    service.extension = super::extension::State::Failed(why.clone());
+                }
                 events.push(ManagerEvent::Semantic {
                     tag,
                     op,
@@ -2296,17 +2449,7 @@ fn inactive_regions(key: &ServiceKey, params: &Value) -> Option<ManagerEvent> {
 /// Note `typeHierarchyProvider` (missing from the typed capabilities)
 /// under [`super::semantic::TYPE_HIERARCHY_KEY`] in `experimental`.
 fn record_type_hierarchy(caps: &mut lsp_types::ServerCapabilities) {
-    let key = super::semantic::TYPE_HIERARCHY_KEY.to_owned();
-    match &mut caps.experimental {
-        Some(Value::Object(map)) => {
-            map.insert(key, Value::Bool(true));
-        }
-        other => {
-            let mut map = serde_json::Map::new();
-            map.insert(key, Value::Bool(true));
-            *other = Some(Value::Object(map));
-        }
-    }
+    mark_experimental(caps, super::semantic::TYPE_HIERARCHY_KEY);
 }
 
 /// Mark the protocol extensions a server answers without advertising
@@ -2318,7 +2461,11 @@ fn record_extensions(init: &mut InitializeResult) {
         Some("clangd") => super::semantic::SWITCH_SOURCE_HEADER_KEY,
         _ => return,
     };
-    let caps = &mut init.capabilities;
+    mark_experimental(&mut init.capabilities, key);
+}
+
+/// Record a request the server answers without advertising it.
+fn mark_experimental(caps: &mut lsp_types::ServerCapabilities, key: &str) {
     match &mut caps.experimental {
         Some(Value::Object(map)) => {
             map.insert(key.to_owned(), Value::Bool(true));

@@ -806,6 +806,13 @@
    "package": "P4-014",
    "note": "Offered only where the document's language provider can perform it; otherwise the palette says why"
   },
+  "language.inspectQueries": {
+   "native": "working",
+   "native_entry": "palette, main menu, editor menu",
+   "place": "LINQ Inspector (right dock): queries, operators, types and when they run, with the source of each fact",
+   "package": "ADR 0108 stage 2",
+   "note": "Approximate without the experimental Roslyn server and Sorite's extension"
+  },
   "language.introduceParameter": {
    "native": "working",
    "native_entry": "palette, editor context menu (Refactor group)",
