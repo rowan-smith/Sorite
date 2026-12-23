@@ -105,3 +105,5 @@ Measure first frame, first edit and recommendation readiness separately on cold/
 ## Amendment (P4-027 checkpoint, 2026-12-23)
 
 - A rename run as soon as rust-analyzer reported "running" proposed 1 change in 1 file; after indexing the same rename proposed 3 changes in 2 files, and nothing warned that the first answer was incomplete (screenshots review). Semantic operations during server indexing must be marked incomplete or wait for readiness, per server; add a regression test with a fake server that answers partially while indexing.
+
+Owner, 2026-12-23: the immediate correctness protection (process versus semantic readiness, refusal or verified scope, regression tests) is done in Phase 4 before further feature packages (ledger #p4-027-checkpoint-acceptance); this package keeps the broader readiness optimisation.

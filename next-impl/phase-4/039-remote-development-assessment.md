@@ -92,3 +92,7 @@ Approved by the owner on 2026-12-11 (/docs/docs/roadmap/docker-services.md; ADRs
 ## Amendment 2026-12-19: remote Kubernetes API connections are out of this gate
 
 The owner approved remote Kubernetes cluster connections through explicitly selected and authorised kubeconfig configurations as part of Phase 4E package P4E-018 (/next-impl/phase-4e/018-kubernetes.md, /docs/docs/roadmap/phase-4e.md#owner-decisions). Connecting to a Kubernetes API is remote service connectivity, not remote development, so it does not wait for this package. This package still gates general-purpose remote development, remote workspace hosting, remote language services, SSH infrastructure, a general remote transport and the previously gated remote Docker connections. If this package defines contracts that Kubernetes connections could later reuse, it says so; it does not retroactively gate P4E-018.
+
+## Amendment (owner, 2026-12-23): off-machine debugger attach
+
+Debugger attach to endpoints on other computers was deferred here (P4-026 decision card). Until this package's architecture and security review, only loopback endpoints are accepted (`attach.rs` `parse_endpoint`/`check_endpoint`). The review decides transport, authentication, exposure checks and the security notice for remote endpoints.

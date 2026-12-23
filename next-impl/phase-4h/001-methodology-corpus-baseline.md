@@ -104,3 +104,5 @@ The owner deferred the outstanding advisory measurements of Phase 3 039 to the P
 ## Amendment (P4-027 checkpoint, 2026-12-23)
 
 - Idle PSS rose about 6 MiB between AG-001 (aa3c4b6, 151.6 to 152.6 MiB) and P4-022 (ab353cf, 157.5 to 162.2 MiB), measured on one development VM image (ledger #p4-027-checkpoint-measurements). Bisect it on one machine image, attribute it by budget scope, and fix or record it in the baseline. Re-measure every earlier figure on the baseline machine: the same code measured 129 MiB on an earlier VM image.
+
+Owner, 2026-12-23: bisect the ~6 MiB with identical machine images, builds, workloads and measurement conditions, and attribute it before attempting optimisation. Do not remove useful functionality to recover a small amount of memory; distinguish legitimate feature costs from unnecessary retention, duplication and regressions.

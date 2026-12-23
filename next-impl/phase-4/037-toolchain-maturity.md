@@ -108,3 +108,14 @@ Implement the discovery-first optional dependency policy in /docs/docs/architect
 ## Amendment 2026-12-23: carried from ADR 0108 stages 1 and 2 (.NET build context)
 
 The Roslyn server can follow a selected target framework for each request (`_vs_projectContext`, checked with `textDocument/_vs_getProjectContexts`), and a configuration at launch through the `Configuration` environment variable ([evidence](../../docs/docs/adr/0108-dotnet-intelligence-architecture.md#stage-1-context)). Only the LINQ Inspector uses a selected framework so far, and it verifies the one that answered. For everything else a selection is still labelled as not followed. Wire it with this package's selected, requested, applied and verified states, pinned to tested server versions. csharp-ls has no equivalent, so there the label stays.
+
+## Amendment (owner, 2026-12-23): data visualisers and runtime inspectors
+
+Placed here by the owner at the 023–027 checkpoint, beside debugger provisioning and capability verification, integrated with P4-037A (Application Monitor) and the existing debugger and profiler contracts.
+
+- Progressive support where the runtime and debugger permit: collections and structured objects; JSON, XML and tabular data; tasks, futures and asynchronous operations; threads and thread states; locks, contention and synchronisation; async call chains; runtime-supported deadlock and blocked-task evidence.
+- Language-specific providers behind shared presentation and inspection contracts.
+- Distinguish observed runtime state, compiler-derived information and speculative findings.
+- Automatic visualisation uses only verified non-side-effecting inspection: never automatically invoke property getters, user formatting methods, lazy enumerators, expressions or anything that may run application code.
+- Unsupported capabilities stay explicitly unavailable.
+- No new process sampler, debugger, profiler or runtime-inspection backend where existing infrastructure can be extended.
