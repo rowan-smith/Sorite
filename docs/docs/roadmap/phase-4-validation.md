@@ -2038,3 +2038,76 @@ Two reliability findings from the ADR 0108 Stage 1 trial (its own thread, "Trial
 | Stale-generation protection, cancellation, refusal of unsafe semantic operations without the required context | Unchanged and still tested (`semantics` `semantic_refactorings_refuse_an_unapplied_selection` and the P4-013 suites). The refusal now also covers the window in which the server still runs its earlier launch. |
 | Lazy, bounded framework analysis on the language-independent contract; future compiler-backed facts without duplicate indexes or repeated syntax scans | The contract and core are unchanged (lazy, one cancellable scan, bounded). The binding rules for the first compiler-backed source are in the [ADR 0109 addendum](../adr/0109-framework-module-contract.md#addendum-consuming-compiler-backed-facts-owner-acceptance-2026-12-23): one report, a pair a compiler source covers is not read by convention, no syntax pass for compiler facts, links resolved once, the same bounds and generations. Recorded honestly: today's convention scan reads declarations for its own links (bounded) instead of using the symbol index; moving it is the next step named there. |
 | Convention labels and framework limits | Unchanged: every fact and finding still carries its basis, and the P4-020 to P4-022 limits stand. |
+## P4-023: Advanced editor capabilities {#p4-023}
+
+The native editor now toggles comments with each language's own tokens, grows and shrinks the selection by syntax, folds comments, imports and regions and keeps folds per file, compares ignoring whitespace or against the clipboard, detects indentation from the file, keeps large files editable with stated reductions, offers template sets, provider postfix completion and templates in the completion list at once, decodes string literals for embedded SQL and regular expressions in JavaScript, TypeScript, Java, C# and C++, shows embedded symbols in the outline, and has an optional minimap and a toolbar the person chooses. Commits: a656217, 9d4decf, 3c88068, 9f13da0, aade72a, 41a71e4, e7290ae, 0dd8a7f, 1f6c5cd, 0e8d27a, 2314dcc, e835422, 5bf5682, f286570 and this close-out.
+
+### Changed files {#p4-023-files}
+
+- Text model: `crates/ide-text/src/editing.rs` (`detect_indent`), `document.rs` (`LARGE_DOCUMENT_BYTES`, `LARGE_DOCUMENT_LINES`, `is_large_document`).
+- Core: `documents.rs` (`detected_indent`, `is_large`), `session.rs`, `semantics.rs` (indentation order, large-file refusal, progressive template completion), `structural_selection.rs` (new), `templates.rs` (template sets), `analysis/embedded.rs` (`EmbeddedSymbol`, `embedded_outline`, inward display ranges), `vcs_diff.rs` (ignore whitespace, clipboard), `workspace_session.rs` (folds per tab), `config.rs` (`editor.detect_indentation`, `editor.minimap`, fold settings, `WorkbenchLayout.toolbar`), `settings_catalogue.rs`, `commands.rs`, `command_handlers.rs`, `keybindings.rs`, `toolchains.rs` (`SemanticStatus::LargeDocument`).
+- Language layer: `crates/ide-language-api/src/embedded.rs` (`quoted` decoding and encoding rules), `crates/ide-languages/src/syntax.rs` and `syntax_service.rs` (fold kinds, enclosing nodes), `language.rs` (declared comment tokens), `lsp/semantic.rs` and `manager.rs` (selection ranges), `bin/fake_lsp/semantic.rs`.
+- Language extensions: new `literals.rs` in `extensions/languages/{javascript,java,dotnet,cpp}/src/`, their `lib.rs` and `extension.toml` (`literals` providers, comment tokens).
+- VCS: `crates/ide-vcs/src/merge.rs` (`unresolved_lines` counts base and separator lines), `diff.rs` (whitespace-insensitive comparison).
+- Editor view: `crates/ide-editor-view/src/comments.rs` (new), `view.rs`.
+- Workbench model: `folding.rs` (kinds, large files), `semantics.rs` (`with_embedded`), `toolbar.rs` (`custom`), `shell.rs`, `app_menu.rs`, `keymap.rs`, `diff.rs`, `navigation.rs`, `session.rs`, `status.rs`.
+- Native app: `minimap.rs` (new), `editor_host.rs`, `toolbar_ui.rs`, `app.rs`, `diff_ui.rs`, `shell_ui.rs`, `session_ui.rs`, `navigation_ui.rs`, tests and scene snapshots (`vcs-*-merge`, `vcs-*-diff`).
+- WebView session host: `vcs_diff.rs`, `workbench.rs` (keeps native toolbar items), status mapping.
+- Docs and data: `guides/editor.md` (comments, structural selection, folding, indentation, large files, templates in completion, template sets, postfix, minimap), `guides/toolbar.md`, `guides/version-control.md`, `guides/keyboard.md`, `architecture/language-analysers.md`, reference commands and settings, unified UI inventory, the syntax cells of five language matrices, `limitations.md`, schema `sorite-settings.json` and `sorite-extension.json`.
+
+### Decisions {#p4-023-decisions}
+
+- **Indentation order:** EditorConfig, then `[language.*]`, then what the file shows, then `[editor]`. A file's own indentation beats a global preference; `editor.detect_indentation = false` turns detection off. Detection reads at most 10,000 lines.
+- **Large files keep editing.** Over 8 MiB or 200,000 lines the server is not given the file and indented blocks do not fold; the status item says why. The thresholds are chosen, not measured; the existing 1 MiB syntax and 64 MiB open limits stay.
+- **Postfix completion is the provider's.** rust-analyzer offers it; Sorite adds no postfix rules of its own.
+- **Progressive completion (adaptive hybrid intelligence, fast path).** Live templates are in the list as soon as it opens while the server works, labelled *Template*; server items are added above them when they arrive, the selected item stays selected, and a template expands through the same path as **Tab**. No new analysis, nothing runs while completion is closed.
+- **Literal codecs refuse what they cannot round-trip.** C# UTF-8 and interpolated raw literals and C++ adjacent literals are not decoded, so no region is offered there; Java text blocks strip and restore their indentation.
+- **Embedded symbols nest under the innermost host symbol** in the structure view, with the embedded language as detail; at most 1,000 per document.
+- **Minimap off by default**, drawn from the editor's existing marks; one settings check per frame while off.
+- **Toolbar items are command ids**, at most 12, saved with the layout; a command that is gone is removed with a notice, and Reset Layout restores the default.
+
+### Requirement trace {#p4-023-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Structural selection, provider ranges where offered | `session` `expand_selection_follows_the_syntax_tree_and_shrink_retraces_it`, `expand_selection_takes_the_servers_smaller_step_when_it_offers_one`, `expand_selection_without_any_structure_says_why`; desktop `expand_selection_keys_grow_and_shrink_by_syntax` |
+| Comment toggling with declared tokens (amendment) | editor view `comments` tests (3); desktop `comment_keys_toggle_the_languages_own_comments` |
+| Live templates with user-defined sets; postfix where offered | `semantics` `template_sets_from_the_configuration_folder`, `templates_show_at_once_and_the_selection_survives_the_servers_answer`; `rust_real` `rust_analyzer_postfix_completion_rewrites_the_receiver` (ignored; passed locally with rust-analyzer 1.97) |
+| Signature assistance and inline documentation | Unchanged from Phase 3 012: `semantics` `hover_and_signature_help_follow_the_text` |
+| Folding of regions, imports, comments, provider ranges, persisted per document | syntax `folds_find_comment_runs_imports_and_regions`; desktop `comments_imports_and_regions_fold_by_kind`, `folds_are_saved_with_the_tab_and_put_back_where_they_still_fold` |
+| Comparison: side-by-side and inline, ignore whitespace, clipboard, local history, any revision | `vcs_diff` `whitespace_can_be_ignored_and_the_clipboard_compared`; desktop `compare_with_clipboard_and_ignore_whitespace`, `local_history_compares_and_restores_through_review`; `vcs.compareWithRevision` (Phase 3 009) |
+| Split editor: one document, several views, own selections and scroll, shared undo | workbench `split_views_share_one_history_and_keep_their_own_selections_and_scroll` (property test over random edits, undo and redo in either view) |
+| Large-document mode with stated reductions | `session` `large_documents_edit_but_are_not_given_to_the_language_server`; workbench `large_documents_fold_no_indented_blocks`; guide table "Large files" |
+| Unicode: graphemes, bidi, combining sequences, width | Existing suites: editor view `combining_marks_and_emoji_sequences_are_one_step`, `long_grapheme_clusters_move_and_delete_as_one`, `a_grapheme_cluster_is_never_cut`, `cjk_and_emoji_fall_back_to_other_fonts`, and the bidi seeds fixed at NF checkpoint C |
+| IME composition in every editor input | desktop `ime_preedit_is_inline_and_only_a_commit_reaches_the_document`, `a_cancelled_composition_leaves_no_trace`, `a_composition_replaces_the_selection_when_committed`, `a_composition_with_several_carets_is_drawn_and_committed_at_each` (synthetic events). Physical IME: **not available** |
+| Embedded languages: codecs for JavaScript, Java, C#, C++; embedded outlines | `analysis` `annotated_literals_in_javascript_java_csharp_and_cpp_are_checked`; workbench `embedded_symbols_nest_under_the_host_symbol_that_holds_them` |
+| Carried defects: "Spaces: 4" on two-space TypeScript; merge marker count | `supporting_files` `indentation_is_detected_from_the_file_below_editorconfig_and_settings`; merge `blocks_are_found_taken_and_checked`; scene snapshots `vcs-*-merge` |
+| Minimap (P2): off by default, click and drag scroll, markers from decorations | desktop `the_minimap_is_off_by_default_and_scrolls_when_on`; minimap unit test |
+| Customisable toolbar (P2): add, remove, reorder, reset, removed commands dropped with a notice, keyboard and screen-reader access | desktop `the_toolbar_takes_the_persons_commands_and_reset_restores_it`; workbench `toolbar::custom` test |
+| One command path | New commands in the core registry or `SHELL_COMMANDS`; `commands`, `ui_inventory` and reference checks |
+
+### Unified UI {#p4-023-unified-ui}
+
+Place: editor workspace (U8). Structural selection, comment and fold commands are in the Edit and View menus and the keymap; folds and the minimap use the editor's existing gutter and decoration colours; templates use the completion popup; the toolbar editor is a modal dialog built from the shared list, button and text-field components with accessible names; embedded symbols reuse the structure view. Native only; the WebView session host keeps the native toolbar items when it saves the layout.
+
+### Validation {#p4-023-validation}
+
+Development VM (Linux x86_64, 4 cores), Rust 1.97.0, 2026-12-23. Build environment `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_PROFILE_TEST_DEBUG=line-tables-only`.
+
+- `cargo test -p ide-core --features testing` in five batches: all 125 test binaries pass (after the template-set change; the later literal codec, outline and completion changes re-ran `analysis`, `semantics`, `session`, `supporting_files`, `settings_catalogue`, `commands`, `access`, `vcs_merge`: all pass).
+- `cargo test -p ide-workbench`, `-p ide-text`, `-p ide-vcs`, `-p ide-language-api`, `-p ide-languages`, `-p ide-editor-view`, the six language extension crates: pass.
+- `cargo test -p sorite-desktop --bin sorite`: the full run passed except the known-flaky `change_requests` merge test and `show_frameworks`, which passed on re-run; the minimap, toolbar, fold, comment, comparison and token tests pass.
+- `cargo test` in `apps/desktop-web/session-host`: pass.
+- `cargo clippy -D warnings` and `cargo fmt --check` for the changed crates: clean.
+- `python3 tools/docs/reference.py --check`, `python3 tools/docs/language_matrix.py --check` (6 languages, 120 cells): ok.
+- Not run here: the WebView workbench (not touched beyond the session host), Windows and macOS (CI on the next shared run), the docs site build.
+
+### Limits and carried items {#p4-023-limits}
+
+- **Physical IME: not available.** Composition is tested with synthetic events; per-platform evidence with a real input method stays with FINAL-000.
+- **Typing budget not re-measured in this package.** No change touches the per-keystroke path except a settings check for the minimap; the 2.5H and P4-001 typing figures are re-measured with the native kit at the 023–027 checkpoint, as its README asks.
+- **Minimap cost while off** is one settings check per frame, not measured separately (same checkpoint run).
+- **Embedded languages:** recognition only through annotations (semantic API recognition and `+` concatenation need P4-002 facts); C++ adjacent literals and C# UTF-8 and interpolated raw strings not decoded; dialect regex engines and authoritative matching (D-6 phase 2); aggregate workspace resource and lifecycle verification (P4H-010).
+- **Progressive completion** covers templates; ranking from indexes and learned history stays with P4H-004 and P4H-009.
+- **Template sets** are read once per session; editing a set needs a restart.
+- **Large-file thresholds** are chosen, not measured on reference hardware.

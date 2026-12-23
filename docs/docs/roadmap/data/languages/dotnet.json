@@ -10,13 +10,15 @@
       "status": "verified",
       "summary": "Tree-sitter C# highlighting from the bundled grammar.",
       "evidence": [
-        "test:crates/ide-languages/src/syntax.rs::highlights_csharp"
+        "test:crates/ide-languages/src/syntax.rs::highlights_csharp",
+        "test:crates/ide-core/tests/analysis.rs::annotated_literals_in_javascript_java_csharp_and_cpp_are_checked"
       ],
       "platforms": [
         "Linux x86_64 (CI runner)",
         "macOS arm64 (CI runner)",
         "Windows x64 (CI runner)"
-      ]
+      ],
+      "detail": "Annotated regular, verbatim, raw and interpolated string literals host embedded SQL and regular expressions (ADR 0096); UTF-8 and interpolated raw literals are not decoded."
     },
     "language-versions": {
       "status": "partial",

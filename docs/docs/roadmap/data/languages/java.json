@@ -10,13 +10,15 @@
       "status": "verified",
       "summary": "Tree-sitter Java highlighting from the bundled grammar (tree-sitter-java 0.23.5, in the shared syntax service).",
       "evidence": [
-        "test:crates/ide-languages/src/syntax.rs::highlights_java"
+        "test:crates/ide-languages/src/syntax.rs::highlights_java",
+        "test:crates/ide-core/tests/analysis.rs::annotated_literals_in_javascript_java_csharp_and_cpp_are_checked"
       ],
       "platforms": [
         "Linux x86_64 (CI runner)",
         "macOS arm64 (CI runner)",
         "Windows x64 (CI runner)"
-      ]
+      ],
+      "detail": "Annotated string literals and text blocks host embedded SQL and regular expressions (ADR 0096); outlines show their symbols."
     },
     "language-versions": {
       "status": "partial",

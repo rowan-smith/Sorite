@@ -11,13 +11,15 @@
       "summary": "Tree-sitter JavaScript, JSX, TypeScript and TSX highlighting in the shared syntax service.",
       "evidence": [
         "test:crates/ide-languages/src/syntax.rs::highlights_javascript_jsx_and_tsx",
-        "test:crates/ide-languages/src/syntax.rs::highlights_typescript"
+        "test:crates/ide-languages/src/syntax.rs::highlights_typescript",
+        "test:crates/ide-core/tests/analysis.rs::annotated_literals_in_javascript_java_csharp_and_cpp_are_checked"
       ],
       "platforms": [
         "Linux x86_64 (CI runner)",
         "macOS arm64 (CI runner)",
         "Windows x64 (CI runner)"
-      ]
+      ],
+      "detail": "Annotated string and template literals (`${}` holes kept apart) host embedded SQL and regular expressions (ADR 0096); outlines show their symbols."
     },
     "language-versions": {
       "status": "partial",

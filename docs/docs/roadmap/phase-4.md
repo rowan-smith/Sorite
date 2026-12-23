@@ -98,7 +98,7 @@ The status column is the [P4-001 trace](./phase-4-validation.md#p4-001-trace) of
 | P4-020 | Framework intelligence contract and .NET frameworks | P1 | Define how framework-aware intelligence plugs in, and deliver it for representative .NET frameworks. | Done |
 | P4-021 | Framework intelligence: Java and JavaScript or TypeScript | P1 | Deliver framework modules for Spring and JPA, and for React, Angular, Vue and Node. | Done |
 | P4-022 | Framework and build intelligence: Python, Rust, C and C++ **(checkpoint)** | P1 | Deliver framework modules for Django, Flask and FastAPI, and build-aware intelligence for Rust and C or C++. | Done |
-| P4-023 | Advanced editor capabilities | P1 | Complete the functional editor: structural selection, templates and postfix completion, advanced folding and comparison, large documents and international text, on the authoritative Rust document model. | Partial |
+| P4-023 | Advanced editor capabilities | P1 | Complete the functional editor: structural selection, templates and postfix completion, advanced folding and comparison, large documents and international text, on the authoritative Rust document model. | Done |
 | P4-024 | Testing maturity: persistent discovery, history and impacted tests | P1 | Make test discovery persistent and incremental, keep evidence-based history, and identify tests likely affected by a change. | Partial |
 | P4-025 | Profiling maturity | P2 | Extend profiling with memory and allocation views where runtimes support them, comparison, and persistent sessions. | Partial |
 | P4-026 | Debugging maturity | P1 | Complete advanced debugging: tracepoints, multi-process and remote attach, visualisers, and debugging through generated and decompiled sources. | Partial |

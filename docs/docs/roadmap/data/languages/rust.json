@@ -10,13 +10,15 @@
       "status": "verified",
       "summary": "Tree-sitter highlighting, folding and indentation from the bundled grammar.",
       "evidence": [
-        "test:crates/ide-languages/src/syntax.rs::highlights_rust"
+        "test:crates/ide-languages/src/syntax.rs::highlights_rust",
+        "test:crates/ide-core/tests/analysis.rs::an_annotated_rust_string_is_checked_by_the_sql_analyser"
       ],
       "platforms": [
         "Linux x86_64 (CI runner)",
         "macOS arm64 (CI runner)",
         "Windows x64 (CI runner)"
-      ]
+      ],
+      "detail": "Annotated string literals host embedded SQL and regular expressions (ADR 0096); outlines show their symbols."
     },
     "language-versions": {
       "status": "partial",

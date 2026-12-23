@@ -10,13 +10,15 @@
       "status": "verified",
       "summary": "Tree-sitter C and C++ highlighting in the shared syntax service (needed before any provider is active, and for Markdown fences).",
       "evidence": [
-        "test:crates/ide-languages/src/syntax.rs::highlights_c_and_cpp"
+        "test:crates/ide-languages/src/syntax.rs::highlights_c_and_cpp",
+        "test:crates/ide-core/tests/analysis.rs::annotated_literals_in_javascript_java_csharp_and_cpp_are_checked"
       ],
       "platforms": [
         "Linux x86_64 (CI runner)",
         "macOS arm64 (CI runner)",
         "Windows x64 (CI runner)"
-      ]
+      ],
+      "detail": "Annotated string literals with any prefix and raw strings host embedded SQL and regular expressions (ADR 0096); adjacent literals are not joined."
     },
     "language-versions": {
       "status": "partial",
