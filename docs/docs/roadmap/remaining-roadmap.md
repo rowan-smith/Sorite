@@ -211,3 +211,7 @@ Listed with reasons in the [backlog](./backlog.md#after-phase-5): embedding-base
 | Language compatibility | [language compatibility](./language-compatibility.md) |
 | Known limitations | [limitations](./limitations.md) |
 | Risks and backlog | this page; [backlog](./backlog.md) |
+
+## Amendment 2026-12-23: adaptive hybrid intelligence
+
+[Adaptive hybrid intelligence](../architecture/adaptive-hybrid-intelligence.md) is integrated into existing Phase 4, 4H and 5 packages; no new phase or upstream fork.

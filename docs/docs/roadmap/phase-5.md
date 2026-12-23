@@ -99,3 +99,7 @@ Phase 5 acceptance (P5-020) includes [phase-end product documentation](../develo
 | FINAL-001 | Final integrated acceptance and daily-driver readiness review **(checkpoint)** | P0 | Judge, across Phases 3 to 5 together, whether Sorite is a dependable daily-driver IDE, and hand over to ticket-driven development. |
 
 No framework migration, broad backend expansion, production signing, public release or paid infrastructure is authorised. After the final acceptance, development moves to tickets and release readiness.
+
+## Amendment 2026-12-23: adaptive hybrid intelligence
+
+[Adaptive hybrid intelligence](../architecture/adaptive-hybrid-intelligence.md) adds settings and readiness/status polish to 009/010/013, UI performance and dogfooding to 018/019, with physical qualification at FINAL-000.

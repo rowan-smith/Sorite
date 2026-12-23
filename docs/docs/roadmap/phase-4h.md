@@ -74,3 +74,7 @@ Phase 4H ends with the performance assessment and acceptance (P4H-017), includin
 ## Amendment 2026-12-23: contextual extension profiles and recommendations
 
 P4H-004/009/010 and P4H-017 include P4-035 [contextual recommendation profiles](../architecture/platform/extension-management.md#amendment-2026-12-23-contextual-extension-profiles-and-recommendations): startup/first edit versus recommendation readiness, large/polyglot dependency churn, cache and queue bounds, cancellation, idle CPU, process-tree memory, activation/reclamation, and workspace switches. Record comparable advisory measurements; no numerical CI gate. Phase 4E repeats the workload with its expanded catalogue.
+
+## Amendment 2026-12-23: adaptive hybrid intelligence
+
+[Adaptive hybrid intelligence](../architecture/adaptive-hybrid-intelligence.md) adds matched baseline and regression instrumentation (001/002), startup and query routing (004/009), Rust-first configuration and retention experiments and existing cache audit (010/011), and independent owner-reviewed adoption decision (017). Performance remains advisory; no semantic degradation or unapproved default change.

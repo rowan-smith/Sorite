@@ -126,3 +126,7 @@ P4-010 unloads language services only after the idle grace, and through the reso
 ## Amendment 2026-12-23: contextual extension profiles and recommendations
 
 Measure profile catalogue overhead, activation on actual demand, workspace switches and reclamation. Detection alone must not start language servers or extension processes. Preserve shared owners, explicit grants and disable-is-dead; report actual process-tree memory/CPU and reclamation.
+
+## Amendment 2026-12-23: adaptive hybrid intelligence
+
+Implement Rust-first reversible experiments per /docs/docs/architecture/adaptive-hybrid-intelligence.md. Attribute whole-tree memory, test version-supported priming/concurrency/LRU/check scheduling; preserve semantic scope, explicit full checks, build context, trust and correctness. Evaluate sharing, hysteresis, leases, restart cost and Economy/Adaptive/Full modes; no arbitrary kills, workspace splitting or upstream fork. Baseline default pending owner review.

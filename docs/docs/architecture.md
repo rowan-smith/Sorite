@@ -62,3 +62,7 @@ Arrows are compile-time dependencies (and, for the two external boxes, runtime c
 - [Profiles](./architecture/profiles.md), [extensions](./architecture/extensions.md), [themes and decorations](./architecture/theming.md)
 - [AI boundary](./architecture/ai.md) and [security and trust](./architecture/security.md)
 - [Decision records](./adr/index.md)
+
+## Amendment 2026-12-23: adaptive hybrid intelligence
+
+See the owner-authorised [adaptive hybrid intelligence specification](./architecture/adaptive-hybrid-intelligence.md) for planned native/indexed/deep routing and resource governance.

@@ -59,3 +59,7 @@ Requested by the owner on 2026-12-19. Phase 4E (first-party extensions, `../phas
 ## Amendment 2026-12-23: contextual extension profiles and recommendations
 
 Include contextual recommendation profiles (P4-035) in P4H-004/009/010 and the P4H-017 assessment, without changing phase order. Measure the shared mechanism before Phase 4E adds catalogue entries. Record outcomes and carried work; numbers remain advisory.
+
+## Amendment 2026-12-23: adaptive hybrid intelligence
+
+Standing owner-authorised requirements: /docs/docs/architecture/adaptive-hybrid-intelligence.md. P4H-001/002 matched baseline/regression workloads; 004/009 activation/routing/cancellation; 010/011 upstream settings, process tree, retention/cache audit; 017 independent comparison and owner decision on defaults. Apply the specification to each named package. No numeric CI gate.

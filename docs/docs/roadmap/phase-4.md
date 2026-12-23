@@ -135,3 +135,7 @@ The owner approved the [Docker services plan](./docker-services.md) with Phase 4
 ## Amendment 2026-12-23: contextual extension profiles and recommendations
 
 P4-035 additionally delivers composable extension profiles, declarative catalogue, project/dependency recommendations, shared Extensions UI, explicit profile application and generated language docs. Reuse P4-002/004/007–010/020–022 facts and EM-007/012/016 lifecycle/scopes; completed packages are not reopened. See [canonical requirements](../architecture/platform/extension-management.md#amendment-2026-12-23-contextual-extension-profiles-and-recommendations). P4-041 reviews security and P4-043 verifies the trace; Phase 4H measures it and Phase 4E supplies catalogue entries.
+
+## Amendment 2026-12-23: adaptive hybrid intelligence
+
+[Adaptive hybrid intelligence](../architecture/adaptive-hybrid-intelligence.md) is owner-authorised for P4-023/030/033–035/037/040–043. Reuse existing facts, indexes and lifecycle; no reopening completed packages. Phase 4H owns tuning; Phase 5 exposes validated settings.
