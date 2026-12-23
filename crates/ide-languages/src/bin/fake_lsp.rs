@@ -70,11 +70,12 @@
 //!   `EXT_THROWS`, `EXT_UNLOADS`, `EXT_OTHER_TEXT`, `EXT_CONTRACT` and
 //!   `EXT_OUTSIDE` spoil the answer in the way they say.
 //!
-//! - `--loading <status|progress|silent>` starts like a server still
+//! - `--loading <status|progress|log|silent>` starts like a server still
 //!   loading its project (contract 3.29): a rename then finds the word only
 //!   in the document asked about. `status` reports it as rust-analyzer does
 //!   (`experimental/serverStatus` `quiescent`), `progress` as a work-done
-//!   progress titled `Loading workspace`, `silent` not at all. A document
+//!   progress titled `Loading workspace`, `log` only as the log line
+//!   "Found 2 source files" when it ends (as Pyright), `silent` not at all. A document
 //!   opened or changed to contain `FINISH_LOADING` ends loading, one with
 //!   `START_LOADING` starts it again; `--loading-on-rename` starts it again
 //!   just before answering a rename (a project change the server noticed
@@ -539,6 +540,15 @@ fn loading_signal(out: &mut impl io::Write, mode: Option<&str>, busy: bool) {
                 json!({ "token": "load", "value": value }),
             ))
         }
+        // As Pyright does: only a log line once it has listed the project
+        // (contract 3.30).
+        Some("log") => Message::Notification(Notification::new(
+            "window/logMessage".into(),
+            json!({
+                "type": 3,
+                "message": if busy { "Assuming Python version 3.13" } else { "Found 2 source files" },
+            }),
+        )),
         _ => return,
     };
     let _ = message.write(out);

@@ -2956,4 +2956,56 @@ Unchanged gates: database (P4-028, P4-029), remote development (P4-039), extensi
 
 ### Owner decision {#p4-034-owner}
 
-Pending.
+**Accepted with the recommended feature settings** (Rowan, 2026-12-23 22:34 UTC).
+
+- **Change impact** stays experimental and off by default; the measurements do not justify enabling it. Its maturity work is carried to P4H-009, and it needs separate owner approval before it is enabled by default.
+- **Other defaults** stay as recommended. AI itself stays off by default.
+- **ADR 0111** is accepted in direction, on condition that its correctness gaps are closed first. The clangd window before background indexing must not allow an incomplete workspace-wide plan. Where completeness cannot be established, the operation is refused or limited to a verified scope. Equivalent assumptions in other providers, including on-demand analysers, are reviewed. Epoch and generation checks stay; no arbitrary delays, raised timeouts or assumptions from missing progress notifications.
+- **AI evidence** is accepted within its documented limits:
+  - AI stays opt-in, and sharing needs the preview and permissions.
+  - Citation resolution is never presented as proof that a claim is true.
+  - Observed, derived, approximate and speculative information stay distinct, and provider confidence and provenance are kept when exported.
+  - Adversarial testing continues.
+  - Content and responses never grant permissions or authorise execution.
+  - No autonomous commits, pushes, installations or external mutations.
+- **No owner-thread blocking work** in citation checks or architecture graphs; the remaining performance work goes to P4H-009 with explicit bounds and tests.
+- **Hosted reviews** keep account- and revision-bound previews. Unsupported operations stay unavailable, and OAuth keeps its separate approval.
+- **Platforms:** Windows and macOS verification is required for the new packages. Runner availability alone does not block independent work, platform verification is never waived, and real failures are investigated before dependent work.
+- **Continuation:** AG Stage C, Agentic Workbench integration, EM Stages B and C, and P4-035 onwards at their dependency points. Database, remote development, executable extension runtimes and wider agent authority keep their own gates. Stop at the next owner checkpoint.
+
+## P4-034 checkpoint condition: semantic readiness correction {#p4-034-readiness}
+
+The owner accepted ADR 0111 on condition that its gaps were closed before further feature work. Probing the real servers found the gap was wider than clangd's window: Pyright and typescript-language-server, declared "complete once running", also answered incompletely right after start.
+
+| Server (on the development VM) | First references request after opening | Fix |
+|---|---|---|
+| clangd 22.1.1 | progress "indexing" begins only once a file opens; none at all without a compile database | `Progress` with `first`: not ready until one indexing run has ended (a cached index still reports a short run) |
+| typescript-language-server 6.1, TypeScript 5 | 0 references, then 1,200 (600-file probe); progress "Initializing JS/TS language features" while loading; nothing outside a tsconfig project | `Progress` with `first` on that title |
+| Pyright 1.1.414 | 0 references, then 1,200; only the log line "Found 602 source files" marks the end | New `ServerReadiness::Message` (provider contract 3.30), matching "Found * source file*" or "No source files found*"; the line still reaches the output log |
+
+### Changes {#p4-034-readiness-files}
+
+- `ide-language-api`: `ServerReadiness::Message`, contract 3.30.
+- `ide-languages`:
+  - `lsp/readiness.rs`: the `Message` state and a small `*` pattern matcher.
+  - `lsp/manager.rs`: a readiness message is applied and still logged.
+  - Fake server: `--loading log`.
+- Providers: cpp (clangd `first`), javascript (progress title, `first`), python (`Message`).
+- Core:
+  - `ai_citations.rs`: closed files are read on a worker.
+  - `architecture.rs`: graph groups come from the rules the check read on its worker, so `architecture_graph` reads no file.
+- ADR 0111, architecture/languages.md, architecture/ai.md and limitations.md updated. Residuals are carried to P4H-004 (readiness) and P4H-009 (change impact, owner-thread work).
+
+### Evidence {#p4-034-readiness-evidence}
+
+| Check | Result |
+|---|---|
+| `refactoring_real` (ignored, real servers): `pyright_first_rename_after_opening_is_complete`, `typescript_first_rename_after_opening_is_complete`, `typescript_without_a_project_is_refused`, `clangd_first_rename_after_opening_is_complete`, `clangd_without_a_compile_database_is_refused` | All pass with the fix |
+| The same five with the old declarations | 3 fail: TypeScript proposed a 1-file rename for 121 files, and the two no-project cases were not refused. The Pyright and clangd-with-database cases pass either way, because Sorite's own start sequence does not hit their window on this VM; the fake-server test covers the `Message` logic |
+| `semantic_readiness::a_server_that_only_logs_when_it_has_listed_the_project_is_not_ready_before` | Refused before the log line, complete after it; the line is in the output |
+| Tracker unit tests (`a_message_server_…`, `glob_matches_stars_anywhere`) | Pass |
+| Citations: `quick.pending()` right after `check_citations` with a closed file | The verdict is `Checking` until the worker answers |
+| Architecture: the rules file is removed after the check and the graph is rebuilt | Groups unchanged, so no file was read |
+| Language suites (language API, languages, Python, JavaScript and C++ providers; core semantic, semantics, languages, refactoring_ops) | Pass (Linux) |
+
+Not yet run: Windows and macOS (CI dispatched with this push), and JDT LS against a real server.

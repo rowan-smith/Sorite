@@ -360,6 +360,7 @@ After a words answer (P4-034), the core checks what it cites. Nothing is sent an
 
 - A bare file name counts only when a language claims its extension (or `.txt`), so "e.g." is not a file.
 - Index lookups reuse the answer-link lookup: one worker, cancelled when dropped, refused once the index or folders change.
+- Threads: the session thread decides what it can from memory (outside the folders, not shareable, open documents). Closed files are checked on a worker thread, and the result is taken in `poll_citations`.
 - Bounds: 32 files, 32 names, 20,000 context words. A closed file is read only when a line is cited: at most 256 KiB per file and 1 MiB per answer. Past either limit the citation is flagged as "lines not checked" rather than read. Open documents are counted from memory.
 - A path that leaves its folder (`..`) is not treated as a citation and is never opened.
 - The chat shows the evidence list (each item's source and class) above the result. **Found** means it exists, not that the claim is right.

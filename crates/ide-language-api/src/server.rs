@@ -91,6 +91,17 @@ pub enum ServerReadiness {
     /// such progress has ended (a server that always reports loading its
     /// project, which a request could otherwise overtake).
     Progress { titles: Vec<String>, first: bool },
+    /// Busy until a notification `method` whose string at `pointer`
+    /// matches one of `patterns` (`*` stands for any text), for a server
+    /// that only says so in a message: Pyright logs "Found N source files"
+    /// once it has listed the project, and answers from an empty program
+    /// before that. The message still reaches the output log. Contract
+    /// 3.30.
+    Message {
+        method: String,
+        pointer: String,
+        patterns: Vec<String>,
+    },
 }
 
 /// Code of Sorite's that runs inside a language server and answers what

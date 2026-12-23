@@ -45,10 +45,20 @@ pub fn pyright() -> ServerConfig {
     ServerConfig::new("pyright", "pyright-langserver", &["--stdio"])
         .needing(&["node"])
         .inheriting(&["VIRTUAL_ENV", "CONDA_PREFIX"])
-        // Pyright waits for its workspace to be enumerated before it
-        // answers, and finds references and renames by checking every
-        // source file on demand, not from a background index.
-        .ready_when(ide_language_api::ServerReadiness::Running)
+        // Pyright 1.1.414 finds references and renames by checking every
+        // source file on demand, but a request that arrives before it has
+        // listed the workspace (after `workspace/configuration`) is
+        // answered from an empty program. It says it has listed it only in
+        // the log line "Found N source files" (P4-034 checkpoint; contract
+        // 3.30).
+        .ready_when(ide_language_api::ServerReadiness::Message {
+            method: "window/logMessage".into(),
+            pointer: "/message".into(),
+            patterns: vec![
+                "Found * source file*".into(),
+                "No source files found*".into(),
+            ],
+        })
 }
 
 /// The Python providers.

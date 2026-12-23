@@ -682,3 +682,173 @@ fn typescript_refactorings_across_three_packages() {
     let p = review(&events).unwrap_or_else(|| panic!("{:?}", notices(&events)));
     assert!(new_texts(&p).contains("core/src/constants"), "{p:?}");
 }
+
+// ---- Readiness of Pyright, TypeScript and clangd (P4-034 checkpoint) -----
+//
+// Each server answered a references request sent just after the defining
+// file opened with nothing, and the full list a moment later (probes on
+// the development VM: Pyright 1.1.414, typescript-language-server 6.1 with
+// TypeScript 5, clangd 22.1). The first rename Sorite proposes must cover
+// every user, never only the files read so far; where the server can never
+// see the project (no tsconfig, no compile database), it is refused.
+
+const USERS: usize = 120;
+/// clangd renames at most 50 files.
+const CPP_USERS: usize = 45;
+
+/// The first rename proposed right after opening covers every user, and
+/// the refusals before it say why.
+fn first_rename_is_complete(
+    ide: &mut Ide,
+    doc: DocumentId,
+    needle: &str,
+    new_name: &str,
+    users: usize,
+) {
+    select(ide, doc, needle, 0);
+    if let Err(refused) = ide.refactor(doc, O::RenameSymbol) {
+        assert!(refused.contains("Cannot rename yet"), "{refused}");
+    }
+    ide.cancel_rename();
+    let p = rename(ide, doc, needle, new_name);
+    let changed = p.changes.iter().filter(|c| !c.edits.is_empty()).count();
+    assert_eq!(changed, users + 1, "a partial plan: {changed} files");
+}
+
+/// Never ready: refused for as long as the test looks (a test-only bound;
+/// Sorite itself never waits for readiness).
+fn stays_refused(ide: &mut Ide, doc: DocumentId, needle: &str) {
+    let until = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < until {
+        ide.cancel_rename();
+        select(ide, doc, needle, 0);
+        let refused = ide.refactor(doc, O::RenameSymbol).unwrap_err();
+        assert!(refused.contains("Cannot rename yet"), "{refused}");
+        idle(ide, 500);
+    }
+}
+
+#[test]
+#[ignore = "requires pyright-langserver on PATH"]
+fn pyright_first_rename_after_opening_is_complete() {
+    let f = Fixture::new();
+    f.write(
+        "pyproject.toml",
+        "[project]\nname = \"shop\"\nversion = \"0.1\"\n",
+    );
+    f.write("shop/__init__.py", "");
+    f.write("shop/core.py", "def helper(x):\n    return x\n");
+    for i in 0..USERS {
+        f.write(
+            &format!("shop/m{i}.py"),
+            &format!("from shop.core import helper\n\n\ndef use{i}():\n    return helper({i})\n"),
+        );
+    }
+    let mut ide = f.ide();
+    let core = open(&mut ide, &f.root.join("shop/core.py"));
+    first_rename_is_complete(&mut ide, core, "helper", "assist", USERS);
+}
+
+fn typescript_fixture(f: &Fixture, tsconfig: bool) {
+    let ts5 = PathBuf::from(std::env::var("SORITE_TS5").expect("SORITE_TS5"));
+    f.write(
+        "package.json",
+        "{\"name\":\"shop\",\"version\":\"1.0.0\",\"private\":true}\n",
+    );
+    if tsconfig {
+        f.write(
+            "tsconfig.json",
+            "{\"compilerOptions\":{\"strict\":true,\"module\":\"esnext\",\"target\":\"es2022\",\"moduleResolution\":\"bundler\"},\"include\":[\"src\"]}\n",
+        );
+    }
+    f.write(
+        "src/core.ts",
+        "export function helper(x: number): number {\n    return x;\n}\n",
+    );
+    for i in 0..USERS {
+        f.write(
+            &format!("src/m{i}.ts"),
+            &format!("import {{ helper }} from \"./core\";\nexport const use{i} = (): number => helper({i});\n"),
+        );
+    }
+    fs::create_dir_all(f.root.join("node_modules")).unwrap();
+    let typescript = ts5.join("node_modules/typescript");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&typescript, f.root.join("node_modules/typescript")).unwrap();
+    #[cfg(not(unix))]
+    let _ = typescript;
+}
+
+#[test]
+#[ignore = "requires typescript-language-server and SORITE_TS5"]
+fn typescript_first_rename_after_opening_is_complete() {
+    let f = Fixture::new();
+    typescript_fixture(&f, true);
+    let mut ide = f.ide();
+    let core = open(&mut ide, &f.root.join("src/core.ts"));
+    first_rename_is_complete(&mut ide, core, "helper", "assist", USERS);
+}
+
+#[test]
+#[ignore = "requires typescript-language-server and SORITE_TS5"]
+fn typescript_without_a_project_is_refused() {
+    let f = Fixture::new();
+    typescript_fixture(&f, false);
+    let mut ide = f.ide();
+    let core = open(&mut ide, &f.root.join("src/core.ts"));
+    stays_refused(&mut ide, core, "helper");
+}
+
+fn clangd_fixture(f: &Fixture, database: bool) {
+    f.write(
+        "CMakeLists.txt",
+        "cmake_minimum_required(VERSION 3.20)\nproject(shop CXX)\n",
+    );
+    f.write("src/core.cpp", "int helper(int x) { return x; }\n");
+    let mut entries = vec![("src/core.cpp".to_string())];
+    for i in 0..CPP_USERS {
+        let rel = format!("src/m{i}.cpp");
+        f.write(
+            &rel,
+            &format!("int helper(int x);\nint use{i}() {{ return helper({i}); }}\n"),
+        );
+        entries.push(rel);
+    }
+    if database {
+        let root = f.root.display().to_string();
+        let commands: Vec<serde_json::Value> = entries
+            .iter()
+            .map(|rel| {
+                serde_json::json!({
+                    "directory": root,
+                    "file": f.root.join(rel).display().to_string(),
+                    "arguments": ["clang++", "-c", rel],
+                })
+            })
+            .collect();
+        f.write(
+            "compile_commands.json",
+            &serde_json::to_string(&commands).unwrap(),
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires clangd on PATH"]
+fn clangd_first_rename_after_opening_is_complete() {
+    let f = Fixture::new();
+    clangd_fixture(&f, true);
+    let mut ide = f.ide();
+    let core = open(&mut ide, &f.root.join("src/core.cpp"));
+    first_rename_is_complete(&mut ide, core, "helper", "assist", CPP_USERS);
+}
+
+#[test]
+#[ignore = "requires clangd on PATH"]
+fn clangd_without_a_compile_database_is_refused() {
+    let f = Fixture::new();
+    clangd_fixture(&f, false);
+    let mut ide = f.ide();
+    let core = open(&mut ide, &f.root.join("src/core.cpp"));
+    stays_refused(&mut ide, core, "helper");
+}

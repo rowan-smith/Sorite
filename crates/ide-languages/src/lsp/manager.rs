@@ -1933,16 +1933,22 @@ impl LanguageServiceManager {
                 });
             }
             TransportEvent::Notification(notification) => {
-                if let Some(changed) = service
+                let signal = service
                     .readiness
-                    .notification(&notification.method, &notification.params)
-                {
-                    if changed {
-                        events.push(ManagerEvent::Readiness {
-                            key: key.clone(),
-                            readiness: service.readiness.readiness(),
-                        });
-                    }
+                    .notification(&notification.method, &notification.params);
+                if signal == Some(true) {
+                    events.push(ManagerEvent::Readiness {
+                        key: key.clone(),
+                        readiness: service.readiness.readiness(),
+                    });
+                }
+                // A readiness signal is consumed, except a message, which
+                // still reaches the person (contract 3.30).
+                let message = matches!(
+                    notification.method.as_str(),
+                    "window/logMessage" | "window/showMessage"
+                );
+                if signal.is_some() && !message {
                 } else if service.loading_since.is_some()
                     && service.state == ServiceState::Starting
                     && service

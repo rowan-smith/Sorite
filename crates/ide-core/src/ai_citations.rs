@@ -25,6 +25,7 @@ use crate::ai_host::MAX_FILE_BYTES;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 use crate::Ide;
 use crate::ai_links::{AnswerLink, SymbolLinkLookup, SymbolLinks, backticked, symbol_name};
@@ -89,12 +90,15 @@ pub struct Citation {
 pub struct CitationCheck {
     pub citations: Vec<Citation>,
     lookup: Option<SymbolLinkLookup>,
+    /// Closed files are checked on a worker: the citation's index and its
+    /// verdict.
+    files: Option<Receiver<Vec<(usize, Verdict)>>>,
 }
 
 impl CitationCheck {
-    /// Still looking up names.
+    /// Still looking up names or reading files.
     pub fn pending(&self) -> bool {
-        self.lookup.is_some()
+        self.lookup.is_some() || self.files.is_some()
     }
 
     pub fn flagged(&self) -> usize {
@@ -179,7 +183,7 @@ impl Ide {
         shared: &[(PathBuf, u64)],
     ) -> CitationCheck {
         let mut citations = Vec::new();
-        let mut budget = MAX_READ_BYTES;
+        let mut jobs = Vec::new();
         for (token, path, lines) in file_tokens(answer) {
             // A bare name is a file only with an extension a language
             // claims (`lib.rs`, `README.md`), so "e.g" stays a word.
@@ -190,8 +194,14 @@ impl Ide {
             {
                 continue;
             }
-            let Some(verdict) = self.file_verdict(&path, lines, shared, &mut budget) else {
-                continue;
+            let verdict = match self.file_verdict(&path, lines, shared) {
+                Some(Ok(verdict)) => verdict,
+                Some(Err(mut job)) => {
+                    job.index = citations.len();
+                    jobs.push(job);
+                    Verdict::Checking
+                }
+                None => continue,
             };
             citations.push(Citation {
                 text: token,
@@ -234,11 +244,33 @@ impl Ide {
             let quoted: String = unknown.iter().map(|n| format!("`{n}` ")).collect();
             self.request_answer_symbol_links(&quoted)
         };
-        let mut check = CitationCheck { citations, lookup };
+        let files = (!jobs.is_empty()).then(|| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let waker = self.waker_handle();
+            let spawned = std::thread::Builder::new()
+                .name("citations".into())
+                .spawn(move || {
+                    let _ = tx.send(read_files(jobs));
+                    waker();
+                });
+            spawned.is_ok().then_some(rx)
+        });
+        let mut check = CitationCheck {
+            citations,
+            lookup,
+            files: files.flatten(),
+        };
+        if check.files.is_none() {
+            for c in &mut check.citations {
+                if c.kind == CitationKind::File && c.verdict == Verdict::Checking {
+                    c.verdict = Verdict::Flagged("the check could not start".into());
+                }
+            }
+        }
         if check.lookup.is_none() {
             // The symbol index is off: say so rather than guess.
             for c in &mut check.citations {
-                if c.verdict == Verdict::Checking {
+                if c.kind == CitationKind::Name && c.verdict == Verdict::Checking {
                     c.verdict = Verdict::Flagged(
                         "not in the shared context; the symbol index is off, so it was not looked up"
                             .into(),
@@ -252,17 +284,41 @@ impl Ide {
     /// Take the symbol lookup's answer once it has one. Returns whether
     /// anything changed.
     pub fn poll_citations(&self, check: &mut CitationCheck) -> bool {
+        let mut changed = false;
+        if let Some(rx) = &check.files {
+            match rx.try_recv() {
+                Ok(verdicts) => {
+                    for (i, verdict) in verdicts {
+                        if let Some(c) = check.citations.get_mut(i) {
+                            c.verdict = verdict;
+                        }
+                    }
+                    check.files = None;
+                    changed = true;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    check.files = None;
+                    for c in &mut check.citations {
+                        if c.kind == CitationKind::File && c.verdict == Verdict::Checking {
+                            c.verdict = Verdict::Flagged("the check stopped".into());
+                        }
+                    }
+                    changed = true;
+                }
+            }
+        }
         let Some(lookup) = &check.lookup else {
-            return false;
+            return changed;
         };
         let links = match self.answer_symbol_links(lookup) {
-            SymbolLinks::Pending => return false,
+            SymbolLinks::Pending => return changed,
             SymbolLinks::Ready(links) => Some(links),
             SymbolLinks::Stale | SymbolLinks::Failed(_) => None,
         };
         check.lookup = None;
         for c in &mut check.citations {
-            if c.verdict != Verdict::Checking {
+            if c.kind != CitationKind::Name || c.verdict != Verdict::Checking {
                 continue;
             }
             let found = links.as_ref().and_then(|links| {
@@ -294,13 +350,15 @@ impl Ide {
             .unwrap_or_else(|| path.display().to_string())
     }
 
+    /// A file citation decided here from memory (outside the folders, not
+    /// shareable, an open document), or the job for the worker that reads
+    /// a closed file. Nothing here touches the file.
     fn file_verdict(
         &self,
         path: &str,
         lines: Option<(u32, u32)>,
         shared: &[(PathBuf, u64)],
-        budget: &mut u64,
-    ) -> Option<Verdict> {
+    ) -> Option<Result<Verdict, FileJob>> {
         let roots = self.roots();
         let (root, inner) = match path.split_once('/') {
             Some((label, rest)) if roots.len() > 1 => match self.root_by_label(label) {
@@ -309,85 +367,121 @@ impl Ide {
             },
             _ => (roots.first()?.root().to_path_buf(), path),
         };
-        let files = crate::workspace_fs::WorkspaceFs::open(&root).ok()?;
-        let Ok(rel) = files.relative(Path::new(inner)) else {
-            return Some(Verdict::Flagged(
-                "not a path inside the open folders".into(),
-            ));
-        };
-        if !matches!(files.check_file(&rel), Ok(true)) {
-            return Some(Verdict::Flagged("no such file in the open folders".into()));
-        }
-        let full = files.join(&rel);
+        let full = root.join(inner);
         if self.share_path(&full).is_err() {
-            return Some(Verdict::Flagged(
+            return Some(Ok(Verdict::Flagged(
                 "a file Sorite does not share (excluded, ignored or secret)".into(),
-            ));
-        }
-        // Line count and revision from the open document; a closed file is
-        // read only when a line is cited, within the check's budget.
-        let (count, revision) = match self.documents().find(|d| d.path == full) {
-            Some(doc) => {
-                // Lines as a file reader counts them: a final newline ends
-                // the last line rather than starting another.
-                let n = doc.text.len_chars();
-                let trailing = n > 0 && doc.text.char_at(n - 1) == Some('\n');
-                let lines = doc.text.len_lines() - usize::from(trailing);
-                (lines as u32, Some(doc.revision().0))
-            }
-            None if lines.is_none() => {
-                return Some(Verdict::Verified(format!("{} exists", self.shown(&full))));
-            }
-            None => {
-                let Ok(meta) = std::fs::metadata(&full) else {
-                    return Some(Verdict::Flagged("the file could not be read".into()));
-                };
-                if meta.len() > MAX_FILE_BYTES {
-                    return Some(Verdict::Flagged(format!(
-                        "the file exists; its lines were not checked (over {} KiB)",
-                        MAX_FILE_BYTES / 1024
-                    )));
-                }
-                if meta.len() > *budget {
-                    return Some(Verdict::Flagged(
-                        "the file exists; its lines were not checked (read limit for one answer)"
-                            .into(),
-                    ));
-                }
-                *budget -= meta.len();
-                let Ok(bytes) = files.read(&rel, MAX_FILE_BYTES as usize, &|| false) else {
-                    return Some(Verdict::Flagged("the file could not be read".into()));
-                };
-                let text = String::from_utf8_lossy(&bytes);
-                (text.lines().count() as u32, None)
-            }
-        };
-        let size = if count == 1 {
-            "1 line".to_string()
-        } else {
-            format!("{count} lines")
-        };
-        if let Some((start, end)) = lines
-            && (start == 0 || end < start || end > count)
-        {
-            return Some(Verdict::Flagged(format!(
-                "line {} is outside the file ({size})",
-                if start == 0 || end < start {
-                    start
-                } else {
-                    end
-                }
             )));
         }
-        if let (Some(now), Some((_, then))) = (revision, shared.iter().find(|(p, _)| *p == full))
-            && now != *then
-        {
-            return Some(Verdict::Flagged(
-                "the file changed since it was shared; the answer may describe the old text".into(),
-            ));
+        let shown = self.shown(&full);
+        let Some(doc) = self.documents().find(|d| d.path == full) else {
+            return Some(Err(FileJob {
+                index: 0,
+                root,
+                inner: inner.to_owned(),
+                lines,
+                shown,
+            }));
+        };
+        // Lines as a file reader counts them: a final newline ends the
+        // last line rather than starting another.
+        let n = doc.text.len_chars();
+        let trailing = n > 0 && doc.text.char_at(n - 1) == Some('\n');
+        let count = (doc.text.len_lines() - usize::from(trailing)) as u32;
+        let revision = doc.revision().0;
+        if let Some(flag) = outside_lines(lines, count) {
+            return Some(Ok(flag));
         }
-        Some(Verdict::Verified(format!("{}, {size}", self.shown(&full))))
+        if shared
+            .iter()
+            .find(|(p, _)| *p == full)
+            .is_some_and(|(_, then)| *then != revision)
+        {
+            return Some(Ok(Verdict::Flagged(
+                "the file changed since it was shared; the answer may describe the old text".into(),
+            )));
+        }
+        Some(Ok(Verdict::Verified(format!("{shown}, {}", size(count)))))
     }
+}
+
+/// A closed file to check on the worker.
+#[derive(Debug)]
+struct FileJob {
+    index: usize,
+    root: PathBuf,
+    inner: String,
+    lines: Option<(u32, u32)>,
+    shown: String,
+}
+
+fn size(count: u32) -> String {
+    if count == 1 {
+        "1 line".to_string()
+    } else {
+        format!("{count} lines")
+    }
+}
+
+fn outside_lines(lines: Option<(u32, u32)>, count: u32) -> Option<Verdict> {
+    let (start, end) = lines?;
+    (start == 0 || end < start || end > count).then(|| {
+        Verdict::Flagged(format!(
+            "line {} is outside the file ({})",
+            if start == 0 || end < start {
+                start
+            } else {
+                end
+            },
+            size(count)
+        ))
+    })
+}
+
+/// On the worker: whether each closed file exists inside its folder, and
+/// its lines where cited, reading at most [`MAX_FILE_BYTES`] per file and
+/// [`MAX_READ_BYTES`] in all.
+fn read_files(jobs: Vec<FileJob>) -> Vec<(usize, Verdict)> {
+    let mut budget = MAX_READ_BYTES;
+    jobs.into_iter()
+        .map(|job| (job.index, read_file(&job, &mut budget)))
+        .collect()
+}
+
+fn read_file(job: &FileJob, budget: &mut u64) -> Verdict {
+    let Ok(files) = crate::workspace_fs::WorkspaceFs::open(&job.root) else {
+        return Verdict::Flagged("the folder could not be read".into());
+    };
+    let Ok(rel) = files.relative(Path::new(&job.inner)) else {
+        return Verdict::Flagged("not a path inside the open folders".into());
+    };
+    if !matches!(files.check_file(&rel), Ok(true)) {
+        return Verdict::Flagged("no such file in the open folders".into());
+    }
+    if job.lines.is_none() {
+        return Verdict::Verified(format!("{} exists", job.shown));
+    }
+    let Ok(meta) = std::fs::metadata(files.join(&rel)) else {
+        return Verdict::Flagged("the file could not be read".into());
+    };
+    if meta.len() > MAX_FILE_BYTES {
+        return Verdict::Flagged(format!(
+            "the file exists; its lines were not checked (over {} KiB)",
+            MAX_FILE_BYTES / 1024
+        ));
+    }
+    if meta.len() > *budget {
+        return Verdict::Flagged(
+            "the file exists; its lines were not checked (read limit for one answer)".into(),
+        );
+    }
+    *budget -= meta.len();
+    let Ok(bytes) = files.read(&rel, MAX_FILE_BYTES as usize, &|| false) else {
+        return Verdict::Flagged("the file could not be read".into());
+    };
+    let count = String::from_utf8_lossy(&bytes).lines().count() as u32;
+    outside_lines(job.lines, count)
+        .unwrap_or_else(|| Verdict::Verified(format!("{}, {}", job.shown, size(count))))
 }
 
 #[cfg(test)]

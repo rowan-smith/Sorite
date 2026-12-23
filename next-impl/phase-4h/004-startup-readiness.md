@@ -107,3 +107,11 @@ Measure first frame, first edit and recommendation readiness separately on cold/
 - A rename run as soon as rust-analyzer reported "running" proposed 1 change in 1 file; after indexing the same rename proposed 3 changes in 2 files, and nothing warned that the first answer was incomplete (screenshots review). Semantic operations during server indexing must be marked incomplete or wait for readiness, per server; add a regression test with a fake server that answers partially while indexing.
 
 Owner, 2026-12-23: the immediate correctness protection (process versus semantic readiness, refusal or verified scope, regression tests) is done in Phase 4 before further feature packages (ledger #p4-027-checkpoint-acceptance); this package keeps the broader readiness optimisation.
+
+## Amendment 2026-12-23: semantic readiness residuals (owner decision at the P4-034 checkpoint)
+
+ADR 0111 is accepted in direction; the P4-034 readiness correction closed the first-load gaps for clangd, typescript-language-server and Pyright (/docs/docs/roadmap/phase-4-validation.md#p4-034-readiness). Remaining:
+
+- A second compile database (clangd) or tsconfig project (TypeScript) opened later in a running server: between opening its first file and the server reporting that load, the server counts as ready. Find a per-project signal or refuse plans that touch a project whose load was not observed; test with two compile databases and two tsconfig projects.
+- Readiness for manifest-declared servers (they stay refused) and for navigation results, which are not yet labelled while a server loads.
+- Keep epoch and generation checks. No arbitrary delays, globally raised timeouts or assumptions from the absence of progress notifications.

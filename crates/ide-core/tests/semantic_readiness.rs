@@ -221,6 +221,35 @@ fn a_server_that_reports_loading_as_progress_is_not_ready_before_its_load_ends()
     assert!(rename(&mut f, main).is_err());
 }
 
+/// Pyright's case (contract 3.30): no structured signal, only a log line
+/// once it has listed the project. Refused before it; the log line still
+/// reaches the output.
+#[test]
+fn a_server_that_only_logs_when_it_has_listed_the_project_is_not_ready_before() {
+    let message = ServerReadiness::Message {
+        method: "window/logMessage".into(),
+        pointer: "/message".into(),
+        patterns: vec!["Found * source file*".into()],
+    };
+    let mut f = fixture(&["--semantic", "--loading", "log"], message);
+    let main = open(&mut f, "src/main.rs");
+    let lib = open(&mut f, "src/lib.rs");
+    assert!(
+        matches!(readiness(&f.ide, main), Some(Readiness::Loading(w)) if w.contains("found the project's files"))
+    );
+    assert!(rename(&mut f, main).unwrap_err()[0].contains("Cannot rename yet"));
+    mark(&mut f, lib, "FINISH_LOADING", true);
+    assert_eq!(rename(&mut f, main), Ok(2), "both files once listed");
+    let logged = f.ide.output_channels().into_iter().any(|c| {
+        f.ide.output_since(&c.id, 0, 1000).is_some_and(|page| {
+            page.lines
+                .iter()
+                .any(|l| l.text.contains("Found 2 source files"))
+        })
+    });
+    assert!(logged, "the readiness message still reaches the output");
+}
+
 #[test]
 fn an_answer_computed_while_the_server_started_indexing_again_is_not_proposed() {
     let mut f = fixture(

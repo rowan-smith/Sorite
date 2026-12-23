@@ -82,7 +82,8 @@ use crate::task::{TaskAction, TaskPlan};
 /// hazards ([`LanguageProvider::prediction_hazards`],
 /// [`crate::predict::PredictionHazard`]), P4-027. 3.29 added semantic
 /// readiness ([`crate::ServerReadiness`] in [`crate::ServerConfig`]), the
-/// P4-027 checkpoint correction.
+/// P4-027 checkpoint correction. 3.30 added readiness from a message
+/// ([`crate::ServerReadiness::Message`]), the P4-034 checkpoint condition.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -91,7 +92,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 29);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 30);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.

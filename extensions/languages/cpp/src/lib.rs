@@ -57,10 +57,14 @@ pub fn clangd() -> ServerConfig {
     )
     // While the background index runs, clangd answers cross-file
     // requests from the part indexed so far; it reports the run as the
-    // work-done progress "indexing" (contract 3.29).
+    // work-done progress "indexing" (contract 3.29). clangd 22 finds the
+    // compile database only when a file opens, and begins that progress
+    // only then, so it is not ready until one run has ended: a cached
+    // index still reports a short run, and without a compile database
+    // there is no project index and no run (P4-034 checkpoint).
     .ready_when(ide_language_api::ServerReadiness::Progress {
         titles: vec!["indexing".into()],
-        first: false,
+        first: true,
     })
 }
 

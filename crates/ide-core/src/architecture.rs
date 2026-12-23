@@ -279,12 +279,16 @@ pub struct BoundaryReport {
     pub truncated: bool,
 }
 
-type Answer = (u64, BoundaryReport);
+/// A finished check: the generation, the report, and the rules it read
+/// (kept for the graph's groups, so no view reads the files again).
+type Answer = (u64, BoundaryReport, Vec<BoundaryRules>);
 
 /// The subsystem's state.
 #[derive(Debug, Default)]
 pub(crate) struct ArchitectureState {
     report: Arc<BoundaryReport>,
+    /// The rules the last check read, on its worker.
+    rules: Arc<Vec<BoundaryRules>>,
     /// The model generation the report describes; `None` never evaluated.
     evaluated: Option<u64>,
     /// The rules changed since the last evaluation.
@@ -301,13 +305,10 @@ impl ArchitectureState {
 impl Ide {
     /// The graph of the project model, built now from memory (bounded):
     /// with external packages from resolved dependency graphs when
-    /// `packages`.
+    /// `packages`. Groups come from the rules the last check read on its
+    /// worker; nothing here reads a file (P4-034 checkpoint).
     pub fn architecture_graph(&self, packages: bool) -> ArchGraph {
-        let rules: Vec<BoundaryRules> = self
-            .roots()
-            .iter()
-            .filter_map(|r| BoundaryRules::load(r.root()).ok().flatten())
-            .collect();
+        let rules = Arc::clone(&self.semantic.architecture.rules);
         let mut graph = self.unit_graph(packages);
         for unit in &mut graph.units {
             unit.group = rules
@@ -509,8 +510,9 @@ impl Ide {
     pub(crate) fn architecture_tick(&mut self) {
         if let Some(rx) = &self.semantic.architecture.job {
             match rx.try_recv() {
-                Ok((generation, report)) => {
+                Ok((generation, report, rules)) => {
                     self.semantic.architecture.job = None;
+                    self.semantic.architecture.rules = Arc::new(rules);
                     self.semantic.architecture.evaluated = Some(generation);
                     let changed = *self.semantic.architecture.report != report;
                     self.semantic.architecture.report = Arc::new(report);
@@ -538,6 +540,7 @@ impl Ide {
         if !any {
             self.semantic.architecture.dirty = false;
             self.semantic.architecture.evaluated = Some(generation);
+            self.semantic.architecture.rules = Arc::new(Vec::new());
             if !self.semantic.architecture.report.violations.is_empty()
                 || !self.semantic.architecture.report.invalid.is_empty()
             {
@@ -562,7 +565,8 @@ impl Ide {
         let spawned = std::thread::Builder::new()
             .name("architecture".into())
             .spawn(move || {
-                let _ = tx.send((generation, evaluate(&graph, &roots)));
+                let (report, rules) = evaluate(&graph, &roots);
+                let _ = tx.send((generation, report, rules));
                 waker();
             });
         self.semantic.architecture.dirty = false;
@@ -613,12 +617,13 @@ impl Ide {
 }
 
 /// Check every root's rules over the graph's edges.
-fn evaluate(graph: &ArchGraph, roots: &[PathBuf]) -> BoundaryReport {
+fn evaluate(graph: &ArchGraph, roots: &[PathBuf]) -> (BoundaryReport, Vec<BoundaryRules>) {
     let mut report = BoundaryReport {
         edges: graph.edges.len(),
         ..BoundaryReport::default()
     };
     let mut lines: HashMap<(PathBuf, String), Option<u32>> = HashMap::new();
+    let mut read = Vec::new();
     for root in roots {
         let rules = match BoundaryRules::load(root) {
             Ok(Some(r)) => r,
@@ -685,8 +690,9 @@ fn evaluate(graph: &ArchGraph, roots: &[PathBuf]) -> BoundaryReport {
                 break;
             }
         }
+        read.push(rules);
     }
-    report
+    (report, read)
 }
 
 /// The zero-based line of `manifest` naming `name` as a whole word (the

@@ -123,6 +123,16 @@ fn members_form_the_graph_and_a_forbidden_reference_is_reported_until_allowed() 
     assert!(graph.cycles.is_empty());
     let web = &graph.units[graph.index_of("web").unwrap()];
     assert_eq!(web.group.as_deref(), Some("ui"));
+    // Building the graph reads no file: the groups come from the rules
+    // the check read on its worker (P4-034 checkpoint).
+    let rules = fs::read_to_string(f.root.join(".sorite/architecture.toml")).unwrap();
+    fs::remove_file(f.root.join(".sorite/architecture.toml")).unwrap();
+    let again = f.ide.architecture_graph(false);
+    assert_eq!(
+        again.units[again.index_of("web").unwrap()].group.as_deref(),
+        Some("ui")
+    );
+    fs::write(f.root.join(".sorite/architecture.toml"), rules).unwrap();
     assert_eq!(
         web.manifest.as_deref(),
         Some(f.root.join("web/Cargo.toml").as_path())

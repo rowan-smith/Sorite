@@ -57,9 +57,15 @@ pub fn typescript_language_server() -> ServerConfig {
     )
     .inheriting(&["NODE_OPTIONS", "TSS_"])
     .needing(&["node"])
-    // tsserver loads the project a request needs before answering it; it
-    // keeps no partial background index.
-    .ready_when(ide_language_api::ServerReadiness::Running)
+    // typescript-language-server 6.1 answers references from the open
+    // file alone until tsserver has loaded the project, which it reports
+    // as the work-done progress "Initializing JS/TS language features".
+    // A file outside any tsconfig project gets no such run and no
+    // project-wide answers (P4-034 checkpoint; contract 3.29).
+    .ready_when(ide_language_api::ServerReadiness::Progress {
+        titles: vec!["Initializing JS/TS language features".into()],
+        first: true,
+    })
 }
 
 /// Artifact inspectors: generated JavaScript with its source map (Phase 3

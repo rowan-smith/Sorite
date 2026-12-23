@@ -1,4 +1,4 @@
-//! Semantic readiness of a language server (contract 3.29), as distinct
+//! Semantic readiness of a language server (contracts 3.29, 3.30), as distinct
 //! from its process readiness ([`super::ServiceState::Running`]).
 //!
 //! A server that answers requests has not necessarily loaded and indexed
@@ -109,6 +109,10 @@ impl Tracker {
                 ))
             }
             ServerReadiness::Status { .. } => Readiness::Ready,
+            ServerReadiness::Message { .. } if !self.signalled => Readiness::Loading(format!(
+                "{server} has not yet reported that it found the project's files"
+            )),
+            ServerReadiness::Message { .. } => Readiness::Ready,
             ServerReadiness::Progress { first, .. } => {
                 if let Some(title) = self.active.values().next() {
                     Readiness::Loading(format!("{server} is busy: {title}"))
@@ -175,6 +179,17 @@ impl Tracker {
                     t.doing = if is_ready { None } else { doing };
                 }))
             }
+            ServerReadiness::Message {
+                method: wanted,
+                pointer,
+                patterns,
+            } if wanted == method => {
+                let text = params.pointer(pointer).and_then(Value::as_str)?;
+                if self.signalled || !patterns.iter().any(|p| glob(p, text)) {
+                    return Some(false);
+                }
+                Some(self.update(|t| t.signalled = true))
+            }
             ServerReadiness::Progress { titles, .. } if method == "$/progress" => {
                 let token = match params.get("token")? {
                     Value::String(s) => s.clone(),
@@ -205,6 +220,26 @@ impl Tracker {
             _ => None,
         }
     }
+}
+
+/// Whether `text` matches `pattern`, where `*` stands for any text.
+fn glob(pattern: &str, text: &str) -> bool {
+    let mut parts = pattern.split('*');
+    let first = parts.next().unwrap_or("");
+    let Some(mut rest) = text.strip_prefix(first) else {
+        return false;
+    };
+    let parts: Vec<&str> = parts.collect();
+    for (i, part) in parts.iter().enumerate() {
+        if i + 1 == parts.len() {
+            return rest.ends_with(part);
+        }
+        match rest.find(part) {
+            Some(at) => rest = &rest[at + part.len()..],
+            None => return false,
+        }
+    }
+    rest.is_empty()
 }
 
 #[cfg(test)]
@@ -306,5 +341,57 @@ mod tests {
         assert!(!r.readiness().state.is_ready(), "not before it runs");
         r.running();
         assert!(r.readiness().state.is_ready());
+    }
+
+    #[test]
+    fn a_message_server_is_ready_once_its_message_matches_and_stays_so() {
+        let declared = ServerReadiness::Message {
+            method: "window/logMessage".into(),
+            pointer: "/message".into(),
+            patterns: vec![
+                "Found * source file*".into(),
+                "No source files found*".into(),
+            ],
+        };
+        let mut t = Tracker::new(&declared, "pyright");
+        t.running();
+        let Readiness::Loading(why) = t.readiness().state else {
+            panic!("loading until the message")
+        };
+        assert!(why.contains("found the project's files"), "{why}");
+        let log = |m: &str| json!({ "type": 3, "message": m });
+        assert_eq!(
+            t.notification("window/logMessage", &log("Assuming Python version 3.13")),
+            Some(false)
+        );
+        assert_eq!(
+            t.notification("window/showMessage", &log("Found 2 source files")),
+            None
+        );
+        assert!(!t.readiness().state.is_ready());
+        assert_eq!(
+            t.notification("window/logMessage", &log("Found 1 source file")),
+            Some(true)
+        );
+        assert!(t.readiness().state.is_ready());
+        assert_eq!(
+            t.notification("window/logMessage", &log("Found 602 source files")),
+            Some(false)
+        );
+        let mut empty = Tracker::new(&declared, "pyright");
+        empty.running();
+        empty.notification("window/logMessage", &log("No source files found."));
+        assert!(empty.readiness().state.is_ready());
+    }
+
+    #[test]
+    fn glob_matches_stars_anywhere() {
+        assert!(glob("Found * source file*", "Found 602 source files"));
+        assert!(glob("Found * source file*", "Found 1 source file"));
+        assert!(!glob("Found * source file*", "Found nothing"));
+        assert!(!glob("Found * source file*", "We Found 2 source files"));
+        assert!(glob("exact", "exact"));
+        assert!(!glob("exact", "exactly"));
+        assert!(glob("a*", "a"));
     }
 }

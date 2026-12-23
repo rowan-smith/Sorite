@@ -137,6 +137,21 @@ fn fixture(settings: &str) -> Fixture {
     }
 }
 
+/// Check `answer` and wait for the worker and the name lookup.
+fn checked(
+    ide: &mut Ide,
+    answer: &str,
+    context: &std::collections::BTreeSet<String>,
+    shared: &[(std::path::PathBuf, u64)],
+) -> ide_core::ai_citations::CitationCheck {
+    let mut check = ide.check_citations(answer, context, shared);
+    until(ide, "the citation check", |i| {
+        i.poll_citations(&mut check);
+        !check.pending()
+    });
+    check
+}
+
 const SETTINGS: &str =
     "[ai]\nbase_url = \"http://127.0.0.1:9/v1\"\nmodel = \"m\"\nexclude = [\"src/private/**\"]\n";
 
@@ -147,11 +162,11 @@ fn citations_resolve_or_are_flagged_against_the_folders() {
                   mutates them. See also src/cart.rs:999, src/ghost.rs, src/private/keys.rs, \
                   `invented_helper` and `None`, e.g. here.";
     let context = context_words("pub fn total(&self) -> u32 { self.items.iter().sum() }");
-    let mut check = f.ide.check_citations(answer, &context, &[]);
-    until(&mut f.ide, "the name lookup", |i| {
-        i.poll_citations(&mut check);
-        !check.pending()
-    });
+    // A closed file is read on a worker, never while checking.
+    let quick = f.ide.check_citations("src/cart.rs:6", &context, &[]);
+    assert_eq!(quick.citations[0].verdict, Verdict::Checking);
+    assert!(quick.pending());
+    let check = checked(&mut f.ide, answer, &context, &[]);
     let found: Vec<(&str, CitationKind, &Verdict)> = check
         .citations
         .iter()
@@ -197,15 +212,11 @@ fn citations_resolve_or_are_flagged_against_the_folders() {
     let doc = f.ide.open_file(&f.root.join("src/cart.rs")).unwrap();
     let revision = f.ide.document(doc).unwrap().revision().0;
     let shared = vec![(f.root.join("src/cart.rs"), revision)];
-    let check = f
-        .ide
-        .check_citations("see src/cart.rs:6", &context, &shared);
+    let check = checked(&mut f.ide, "see src/cart.rs:6", &context, &shared);
     assert!(matches!(check.citations[0].verdict, Verdict::Verified(_)));
     f.ide
         .edit(doc, ide_core::text::EditCommand::Insert("// x\n".into()));
-    let check = f
-        .ide
-        .check_citations("see src/cart.rs:6", &context, &shared);
+    let check = checked(&mut f.ide, "see src/cart.rs:6", &context, &shared);
     assert!(
         matches!(&check.citations[0].verdict, Verdict::Flagged(why) if why.contains("changed since it was shared")),
         "{:?}",
@@ -216,7 +227,8 @@ fn citations_resolve_or_are_flagged_against_the_folders() {
     // leaving its folder is not a citation and is never read; closed files
     // are read for their lines within one budget per answer.
     fs::write(f.root.join("src/other.rs"), "fn other() {}\n").unwrap();
-    let check = f.ide.check_citations(
+    let check = checked(
+        &mut f.ide,
         "see src/private/../../outside.rs and src/other.rs",
         &context,
         &[],
@@ -238,7 +250,7 @@ fn citations_resolve_or_are_flagged_against_the_folders() {
         fs::write(f.root.join(format!("src/big{i}.txt")), &big).unwrap();
         cited.push_str(&format!("src/big{i}.txt:2 "));
     }
-    let check = f.ide.check_citations(&cited, &context, &[]);
+    let check = checked(&mut f.ide, &cited, &context, &[]);
     let read = check
         .citations
         .iter()
@@ -251,7 +263,7 @@ fn citations_resolve_or_are_flagged_against_the_folders() {
         .count();
     assert_eq!((read, limited), (5, 3), "{:?}", check.citations);
     fs::write(f.root.join("src/huge.txt"), "x\n".repeat(200 * 1024)).unwrap();
-    let check = f.ide.check_citations("src/huge.txt:3", &context, &[]);
+    let check = checked(&mut f.ide, "src/huge.txt:3", &context, &[]);
     assert!(
         matches!(&check.citations[0].verdict, Verdict::Flagged(why) if why.contains("over 256 KiB")),
         "{:?}",
@@ -262,7 +274,7 @@ fn citations_resolve_or_are_flagged_against_the_folders() {
     let many: String = (0..100)
         .map(|i| format!("`name_{i}` src/f{i}.rs "))
         .collect();
-    let check = f.ide.check_citations(&many, &context, &[]);
+    let check = checked(&mut f.ide, &many, &context, &[]);
     assert!(check.citations.len() <= 64, "{}", check.citations.len());
 }
 

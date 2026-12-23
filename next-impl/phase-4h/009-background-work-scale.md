@@ -142,3 +142,10 @@ Correct the Stage 1 discovered 10 s whole-solution reference timeout in shared L
 - **Unresponsive server:** without a deadline, liveness comes from an interactive request that passes its own deadline while a search runs. Then the person is offered a restart; Sorite does not restart by itself.
 
 **Evidence to collect.** Time to the first and complete reference list, server CPU spent on cancelled searches (before and after), interactive p95 while a search runs, and queue bounds under repeated requests, on the medium corpus with both C# servers.
+
+## Amendment 2026-12-23: change impact maturity and differentiation work off the owner thread (owner decision at the P4-034 checkpoint)
+
+Source: owner decision 2026-12-23 (/docs/docs/roadmap/phase-4-validation.md#p4-034-owner). Change impact analysis stays experimental and off by default; separate owner approval is needed before it is enabled by default.
+
+- **Change impact:** reuse the shared symbol index, project graph and the verified hybrid intelligence architecture. Progressively replace name-based matching with verified symbol relationships and compiler-backed evidence. Distinguish confirmed dependencies, approximate relationships and potential behavioural impact. Investigate alias resolution, re-exports, overloads, dynamic dependencies and framework relationships. Establish independently reviewed impact fixtures beside the historical co-change proxy (P4-030 measured precision 8.9% on Flask and 7.4% on axum). Measure precision, recall, latency and resource use for every supported language. Carry the text-index postings prefilter (P4-030).
+- **Owner and UI threads:** citation checks read closed files on a worker and architecture graphs take their groups from the worker's rules since the P4-034 checkpoint. Remaining owner-thread work: building the unit graph for a boundary check (in memory, bounded by the unit and edge limits), one existence check of the rules file per root per model generation, and citation policy checks (in memory, one directory check per cited path). Measure these at scale, set explicit bounds where missing, and add regression tests that fail on owner-thread file reads.
