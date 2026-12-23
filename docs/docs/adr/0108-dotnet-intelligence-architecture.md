@@ -1,6 +1,6 @@
 # 0108: .NET intelligence architecture
 
-- Status: Proposed. Stage 1 accepted by the owner on 2026-12-23 ([results](#stage-1-results)); csharp-ls stays the default. Stage 2 approved the same day as a bounded experiment and carried out ([results](#stage-2-results)); it waits for the owner's review. Stages 3 and 4 need separate approval. Consolidates the analysis-host decision of [ADR 0106](./0106-refactoring-operations-by-provider-capability.md) with investigation D-5 of P4-020
+- Status: Proposed. Stage 1 accepted by the owner on 2026-12-23 ([results](#stage-1-results)); csharp-ls stays the default. Stage 2 approved the same day as a bounded experiment and carried out ([results](#stage-2-results)). Accepted by the owner on 2026-12-23 as a successful bounded experiment: csharp-ls stays the default, and the Roslyn server with its extension stays experimental and opt-in. Stages 3 and 4 need separate approval. Consolidates the analysis-host decision of [ADR 0106](./0106-refactoring-operations-by-provider-capability.md) with investigation D-5 of P4-020
 - Date: 2026-12-22
 - Builds on: [0099](./0099-semantic-fact-model-and-provider-tiers.md) (semantic facts), [0103](./0103-logical-project-model.md) and [0104](./0104-project-model-evaluation-host.md) (project model and evaluation), [0105](./0105-workspace-refactoring-transactions.md) (refactoring transactions), [0106](./0106-refactoring-operations-by-provider-capability.md) (refactoring operations), [0064](./0064-unsafe-rust-exception-policy.md) and [0102](./0102-agent-process-containment.md) (process rules)
 
@@ -327,9 +327,13 @@ Before stage 3 is decided, two things are worth settling: whether Roslyn's exten
 
 ### Limits of this evidence {#stage-2-limits}
 
+The owner accepted stage 2 with these limits on record.
+
+- csharp-ls returned 182 references on Windows where every other run returned 191. The cause is unknown ([platforms](#stage-2-platforms)).
+- The corrected rename and refactoring test has not run on macOS. It has to pass there before the final Phase 4 acceptance.
 - The fixture is small and written for this purpose. It shows that the facts are right for the constructs it holds, not for all C#.
-- The extension answers for one server build. Each server update needs the extension rebuilt and the comparison run again.
-- The extension is not in Sorite's builds; it has to be built from source.
+- **Version compatibility:** the extension answers for one server build only. Each server update needs the extension rebuilt and the comparison run again.
+- **Provisioning:** the extension is not in Sorite's builds. It has to be built from source and copied by hand, and Sorite installs neither it nor the server.
 - Razor files were not tried. Visual Basic queries are not read.
 - Solutions larger than Newtonsoft.Json (951 files, 8 frameworks) were not measured.
 

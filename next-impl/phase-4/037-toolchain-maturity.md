@@ -108,3 +108,7 @@ Implement the discovery-first optional dependency policy in /docs/docs/architect
 ## Amendment 2026-12-23: carried from ADR 0108 stages 1 and 2 (.NET build context)
 
 The Roslyn server can follow a selected target framework for each request (`_vs_projectContext`, checked with `textDocument/_vs_getProjectContexts`), and a configuration at launch through the `Configuration` environment variable ([evidence](../../docs/docs/adr/0108-dotnet-intelligence-architecture.md#stage-1-context)). Only the LINQ Inspector uses a selected framework so far, and it verifies the one that answered. For everything else a selection is still labelled as not followed. Wire it with this package's selected, requested, applied and verified states, pinned to tested server versions. csharp-ls has no equivalent, so there the label stays.
+
+## Amendment 2026-12-23: carried from ADR 0108 stage 2 (extension provisioning)
+
+`Sorite.Roslyn.dll` is built from source and copied by hand, and it accepts exactly one Roslyn server version. Under the discovery-first dependency policy, plan how it could be built, checked and offered, and how a server version it was not tested with is reported. It stays experimental and opt-in, with csharp-ls as the default. ADR 0108 stage 3 needs separate approval.

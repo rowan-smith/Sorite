@@ -2479,7 +2479,7 @@ Approved by the owner on 2026-12-23 with the acceptance of stage 1 and the Verif
 | Four-way comparison | `crates/ide-core/tests/intelligence_real.rs` (opt-in): one provider at a time, saved text and unsaved edits |
 | Measurements | `csharp_query_measurements` in `tests/dotnet_baseline.rs` (opt-in, advisory) |
 | Other platforms | CI input `csharp_providers`, run 51322690450: operator check, four-way comparison and solution workflow pass on Linux, macOS and Windows; the refactoring test passes on Linux and Windows (run 51330803451) and is not confirmed on macOS, for which GitHub had no runner |
-| Owner acceptance | Pending |
+| Owner acceptance | **Accepted 2026-12-23 17:01 UTC** as a successful bounded experiment. csharp-ls stays the default; the Roslyn server and its extension stay experimental and opt-in. Stage 3 needs separate approval. Recorded limits: the Windows reference count, the corrected refactoring test on macOS, provisioning of the extension, and its tie to one server version |
 
 **Faults found and fixed on the way.** Nested queries were said to run where they are written; `Take(3).ToList()` was missed; C# events were listed as properties; `TryGetNonEnumeratedCount` was said to run its query. The measurements found one more: for a file of several target frameworks the extension used the server's default, which follows load order and changed between starts. Two of three runs on Newtonsoft.Json answered for a framework where the file does not use `System.Linq`. It now uses the newest framework unless one is selected.
 
@@ -2491,4 +2491,5 @@ Approved by the owner on 2026-12-23 with the acceptance of stage 1 and the Verif
 - The .NET build context findings of stage 1: P4-037.
 - Razor with the Roslyn server: not tried.
 - csharp-ls found 182 references on Windows (two runs) where every other run found 191: not examined.
-- A run of the corrected refactoring test on macOS.
+- A run of the corrected refactoring test on macOS, required before the final Phase 4 acceptance. GitHub had no macOS runner in two attempts.
+- Provisioning of the extension and its compatibility with newer server versions: P4-037. The two open checks above are carried to P4-042.
