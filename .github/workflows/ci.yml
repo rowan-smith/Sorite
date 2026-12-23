@@ -486,6 +486,9 @@ jobs:
         # memray in its own virtual environment, named to the test by
         # SORITE_MEMRAY_PYTHON (profiling_real's allocation slices).
         run: |
+          # The runner image's package index can be older than its mirror
+          # (libc6-dbg 404 in run 51322690450): refresh it first.
+          sudo apt-get update
           sudo apt-get install --yes valgrind
           python3 -m venv "$RUNNER_TEMP/memray-venv"
           "$RUNNER_TEMP/memray-venv/bin/pip" install memray==1.21.0
