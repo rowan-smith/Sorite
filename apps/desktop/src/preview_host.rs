@@ -7,9 +7,12 @@
 //! beside the workbench (the accepted fallback).
 //!
 //! Life: started when a preview is first shown; ended when it closes or
-//! has been hidden for [`Timing::HIDDEN`]; never kept warm. While shown,
-//! the host is pinged every [`Timing::PING_EVERY`] and is ended as hung if
-//! it does not answer within [`Timing::PONG`]. A host that exits unasked,
+//! has been hidden for [`Timing::HIDDEN`]; never kept warm. A host must
+//! start, greet and show its first page within [`Timing::HELLO`] plus
+//! [`Timing::READY`]; until then it cannot answer pings (its engine is
+//! still being created on the thread that would answer). Once it has
+//! shown a page, while shown, it is pinged every [`Timing::PING_EVERY`]
+//! and is ended as hung if it does not answer within [`Timing::PONG`]. A host that exits unasked,
 //! or breaks the channel's rules, is ended and reported; the view offers a
 //! reload. Nothing runs while the preview is hidden except one timer
 //! waiting for the hidden limit; nothing runs at all without a preview.
@@ -57,6 +60,8 @@ pub(crate) enum HostEvent {
 /// The host's timers ([`Timing`]); tests shorten them.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct HostTiming {
+    /// From start to the first page shown ([`FromHost::Ready`]).
+    pub(crate) start: Duration,
     pub(crate) ping_every: Duration,
     pub(crate) pong: Duration,
     pub(crate) hidden: Duration,
@@ -65,6 +70,7 @@ pub(crate) struct HostTiming {
 impl Default for HostTiming {
     fn default() -> Self {
         Self {
+            start: Timing::HELLO.saturating_add(Timing::READY),
             ping_every: Timing::PING_EVERY,
             pong: Timing::PONG,
             hidden: Timing::HIDDEN,
@@ -73,8 +79,12 @@ impl Default for HostTiming {
 }
 
 /// What the supervising thread shares with the workbench.
-#[derive(Default)]
 struct Shared {
+    /// When the host was started.
+    started: Instant,
+    /// Whether it has shown a page: its engine exists and its event loop
+    /// runs, so it can answer pings.
+    serving: bool,
     outbox: Outbox,
     /// The workbench asked the host to end.
     ending: bool,
@@ -90,6 +100,20 @@ pub(crate) struct PreviewHost {
     shared: Arc<(Mutex<Shared>, Condvar)>,
     events: Receiver<HostEvent>,
     handle: Arc<ProcessHandle>,
+}
+
+impl Shared {
+    fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            serving: false,
+            outbox: Outbox::default(),
+            ending: false,
+            ping: None,
+            shown: false,
+            hidden_since: None,
+        }
+    }
 }
 
 fn lock(m: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -142,7 +166,7 @@ impl PreviewHost {
             .take_stdout()
             .ok_or("the preview host has no output")?;
         let handle = Arc::new(handle);
-        let shared = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
+        let shared = Arc::new((Mutex::new(Shared::new()), Condvar::new()));
         let (tx, events) = channel();
         {
             let (shared, handle, tx, wake) =
@@ -240,6 +264,18 @@ fn read_host(
                 }
             }
             Ok(event) => {
+                if matches!(event, HostEvent::Message(FromHost::Ready { .. })) {
+                    let (m, cv) = shared;
+                    let mut s = lock(m);
+                    if !s.serving {
+                        s.serving = true;
+                        log::info!(
+                            "preview host showed its first page after {} ms",
+                            s.started.elapsed().as_millis()
+                        );
+                        cv.notify_all();
+                    }
+                }
                 if tx.send(event).is_err() {
                     return;
                 }
@@ -301,13 +337,21 @@ fn supervise(
         let hung = s
             .ping
             .is_some_and(|(_, at)| now.duration_since(at) > timing.pong);
+        let start_by = s.started + timing.start;
+        let never_started = !s.serving && s.shown && now > start_by;
         let hidden_too_long = s
             .hidden_since
             .is_some_and(|at| now.duration_since(at) > timing.hidden);
-        if hung || hidden_too_long {
+        if hung || hidden_too_long || never_started {
             s.ending = true;
             drop(s);
-            if hung {
+            if never_started {
+                handle.kill();
+                let _ = tx.send(HostEvent::Ended(format!(
+                    "the preview host did not show a page within {} s",
+                    timing.start.as_secs_f32()
+                )));
+            } else if hung {
                 handle.kill();
                 let _ = tx.send(HostEvent::Ended(
                     "the preview host stopped responding".into(),
@@ -319,7 +363,7 @@ fn supervise(
             wake();
             return;
         }
-        if s.shown && s.ping.is_none() && now >= next_ping {
+        if s.shown && s.serving && s.ping.is_none() && now >= next_ping {
             pings += 1;
             s.ping = Some((pings, now));
             s.outbox.push(ToHost::Ping { n: pings });
@@ -328,7 +372,8 @@ fn supervise(
         let Some(message) = s.outbox.pop() else {
             // Sleep until the next timer, or until woken.
             let until = [
-                s.shown.then_some(if s.ping.is_some() {
+                (s.shown && !s.serving).then_some(start_by),
+                (s.shown && s.serving).then_some(if s.ping.is_some() {
                     now + timing.pong
                 } else {
                     next_ping

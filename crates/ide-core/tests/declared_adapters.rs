@@ -323,22 +323,47 @@ fn any_change_to_the_approved_program_or_launch_asks_again() {
     );
     install_extension(&f, &manifest("", ""));
 
-    let start = |f: &Fixture, approve_first: bool| -> (Ide, Vec<String>) {
+    // Two different checks. They used to share one 400 ms poll, which on
+    // Windows was too short for a real spawn of a just-written program:
+    // an authorised start now waits for the server with the usual
+    // deadline; a prohibited start waits until the refusal is reported,
+    // then keeps polling to show that nothing is spawned afterwards.
+    let start_approved = |f: &Fixture| -> Ide {
         let mut ide = new_ide(f);
         ide.set_workspace_trust(true).unwrap();
-        if approve_first {
-            approve(&mut ide);
-        }
+        approve(&mut ide);
         let _ = ide.open_file(&f.work.join("main.fk")).unwrap();
+        poll_until(&mut ide, "the approved server", running);
+        ide
+    };
+    let start_refused = |f: &Fixture, reason: &str| -> Ide {
+        let mut ide = new_ide(f);
+        ide.set_workspace_trust(true).unwrap();
+        let _ = ide.open_file(&f.work.join("main.fk")).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
         let mut events = Vec::new();
-        for _ in 0..40 {
+        while !warnings(&events).iter().any(|w| w.contains(reason)) {
+            assert!(
+                Instant::now() < deadline,
+                "no refusal mentioning {reason:?}: {:?}",
+                warnings(&events)
+            );
             events.extend(ide.poll(Instant::now()));
-            if running(&ide) {
-                break;
-            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // After the refusal: no spawn, now or during the next polls.
+        for _ in 0..40 {
+            assert_eq!(ide.services_spawned(), 0, "a refused server was spawned");
+            assert!(!running(&ide));
+            ide.poll(Instant::now());
             std::thread::sleep(Duration::from_millis(10));
         }
-        (ide, warnings(&events))
+        assert_eq!(ide.services_spawned(), 0, "a refused server was spawned");
+        assert!(matches!(
+            ide.extensions().get(ID).unwrap().state,
+            ExtensionState::NeedsConsent(_)
+        ));
+        ide
     };
 
     // Approved and running.
@@ -346,25 +371,12 @@ fn any_change_to_the_approved_program_or_launch_asks_again() {
         let mut ide = new_ide(&f);
         ide.set_tool_override("fake-ls", Some(&program)).unwrap();
     }
-    let (ide, _) = start(&f, true);
-    assert!(running(&ide));
-    drop(ide);
+    drop(start_approved(&f));
 
     // 1. The program is replaced: refused, consent withdrawn, then
     //    approved again it runs.
     replace_tool(&program);
-    let (mut ide, warned) = start(&f, false);
-    assert!(!running(&ide));
-    assert!(
-        warned
-            .iter()
-            .any(|w| w.contains("changed since it was approved")),
-        "{warned:?}"
-    );
-    assert!(matches!(
-        ide.extensions().get(ID).unwrap().state,
-        ExtensionState::NeedsConsent(_)
-    ));
+    let mut ide = start_refused(&f, "changed since it was approved");
     approve(&mut ide);
     let _ = ide.open_file(&f.work.join("main.fk")).unwrap();
     poll_until(&mut ide, "the re-approved server", running);
@@ -375,31 +387,13 @@ fn any_change_to_the_approved_program_or_launch_asks_again() {
         let mut ide = new_ide(&f);
         ide.set_tool_override("fake-ls", Some(&other)).unwrap();
     }
-    let (ide, warned) = start(&f, false);
-    assert!(!running(&ide));
-    assert!(
-        warned.iter().any(|w| w.contains("now resolves to")),
-        "{warned:?}"
-    );
-    drop(ide);
-    let (ide, _) = start(&f, true);
-    assert!(running(&ide));
-    drop(ide);
+    drop(start_refused(&f, "now resolves to"));
+    drop(start_approved(&f));
 
     // 3. The arguments change (an update of the extension).
     install_extension(&f, &manifest(r#""--full-sync""#, ""));
-    let (ide, warned) = start(&f, false);
-    assert!(!running(&ide));
-    assert!(
-        warned
-            .iter()
-            .any(|w| w.contains("arguments or options changed")),
-        "{warned:?}"
-    );
-    drop(ide);
-    let (ide, _) = start(&f, true);
-    assert!(running(&ide));
-    drop(ide);
+    drop(start_refused(&f, "arguments or options changed"));
+    drop(start_approved(&f));
 
     // 4. A permission is added: consent is asked before anything starts.
     install_extension(

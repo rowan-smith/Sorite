@@ -2,7 +2,10 @@
 //! it speaks the preview channel and misbehaves on request.
 //!
 //! `ide-fake-preview-host MODE LOG` where MODE is one of
-//! `ok`, `refuse`, `wrong-version`, `crash-on-show`, `hang`, `oversize`,
+//! `ok`, `refuse`, `wrong-version`, `crash-on-show`, `hang` (never shows
+//! a page), `hang-after-ready` (shows the first page, then answers
+//! nothing), `slow-start:<ms>` (busy for that long before its first page,
+//! answering nothing meanwhile, as a host creating its engine), `oversize`,
 //! `flood`, `click:<src>`, `link:<dest>`, `escape`; every message received
 //! is appended to LOG as its `t` tag, one per line. Further arguments
 //! (`--panel <extension>`) are ignored; a panel's page echoes each
@@ -50,6 +53,8 @@ fn main() {
         }
         _ => {}
     }
+    let mut shown_once = false;
+    let mut first_page = true;
     let mut stdin = std::io::stdin().lock();
     while let Ok(Some(line)) = read_line(&mut stdin, Limits::MAX_TO_HOST_LINE) {
         let Ok(message) = ToHost::decode(&line) else {
@@ -76,13 +81,21 @@ fn main() {
                 let _ = writeln!(f, "{tag}{detail}");
             }
         }
-        if mode == "hang" {
+        if mode == "hang" || (mode == "hang-after-ready" && shown_once) {
             continue;
+        }
+        if matches!(message, ToHost::Show { .. }) {
+            shown_once = true;
         }
         match message {
             ToHost::Show { generation, .. } => {
                 if mode == "crash-on-show" {
                     std::process::exit(3);
+                }
+                if let Some(ms) = mode.strip_prefix("slow-start:")
+                    && generation_is_first(&mut first_page)
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(ms.parse().unwrap_or(0)));
                 }
                 say(&FromHost::Ready { generation });
                 if let Some(src) = mode.strip_prefix("click:") {
@@ -104,4 +117,9 @@ fn main() {
             _ => {}
         }
     }
+}
+
+/// True once: for the first page.
+fn generation_is_first(first: &mut bool) -> bool {
+    std::mem::replace(first, false)
 }
