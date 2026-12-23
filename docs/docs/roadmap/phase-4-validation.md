@@ -2437,6 +2437,18 @@ The screenshots thread (11 new guide scenes, merged 0d210b7) fixed two display d
 - **The Refactoring Preview tab runs under the dock's buttons** when the dock is narrow. Carried to P4-040 with the previous item.
 - **lldb-dap 20 logpoints are not counted** (its logpoint output names no line, like debugpy's). Recorded in the debugging limits.
 
+### Owner acceptance {#p4-027-checkpoint-acceptance}
+
+**Accepted 2026-12-23 17:01 UTC** ("Accept and carry the items"). P4-023 to P4-027 are accepted with the carried items of each ledger section. Decisions:
+
+- **Semantic readiness first.** The incomplete rename during server initialisation is fixed before further feature packages: process readiness is distinct from semantic readiness; incomplete or unverified semantic results are never treated as complete refactoring plans; where readiness cannot be established the operation is refused or restricted to a verified scope; no arbitrary delays or raised timeouts; regression coverage for operations during indexing, project loading, context changes and provider restarts; one shared solution across providers, not a rust-analyzer workaround. Broader readiness optimisation stays in P4H-004.
+- **Idle memory.** The ~6 MiB rise goes to P4H-001: bisect with identical images, builds, workloads and conditions, attribute before optimising, and do not remove useful features for small savings; separate legitimate feature cost from retention, duplication and regressions.
+- **Visualisers and Async and Concurrency Inspectors** are placed in P4-037, with P4-037A (Application Monitor) and the existing debugger and profiler contracts (amendment in the P4-037 file).
+- **Off-machine debugger attach** stays deferred to P4-039's remote-development review; loopback attach continues.
+- **macOS verification** stays mandatory before final Phase 4 acceptance; cancelled or unexecuted jobs are never recorded as passed.
+- ADR 0108 stage 2 accepted as a bounded experiment (recorded by the Roslyn trial: csharp-ls stays default, Roslyn opt-in, no stage 3 without approval).
+- Security, database, remote-development, extension-runtime and agentic gates unchanged. Continue with the next authorised packages to the next owner checkpoint.
+
 ### Carried to owner {#p4-027-checkpoint-owner}
 
 - Accept P4-023 to P4-027 with the carried items of each ledger section (#p4-023 … #p4-027).

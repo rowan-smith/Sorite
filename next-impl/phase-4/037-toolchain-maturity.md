@@ -112,3 +112,14 @@ The Roslyn server can follow a selected target framework for each request (`_vs_
 ## Amendment 2026-12-23: carried from ADR 0108 stage 2 (extension provisioning)
 
 `Sorite.Roslyn.dll` is built from source and copied by hand, and it accepts exactly one Roslyn server version. Under the discovery-first dependency policy, plan how it could be built, checked and offered, and how a server version it was not tested with is reported. It stays experimental and opt-in, with csharp-ls as the default. ADR 0108 stage 3 needs separate approval.
+
+## Amendment (owner, 2026-12-23): data visualisers and runtime inspectors
+
+Placed here by the owner at the 023–027 checkpoint, beside debugger provisioning and capability verification, integrated with P4-037A (Application Monitor) and the existing debugger and profiler contracts.
+
+- Progressive support where the runtime and debugger permit: collections and structured objects; JSON, XML and tabular data; tasks, futures and asynchronous operations; threads and thread states; locks, contention and synchronisation; async call chains; runtime-supported deadlock and blocked-task evidence.
+- Language-specific providers behind shared presentation and inspection contracts.
+- Distinguish observed runtime state, compiler-derived information and speculative findings.
+- Automatic visualisation uses only verified non-side-effecting inspection: never automatically invoke property getters, user formatting methods, lazy enumerators, expressions or anything that may run application code.
+- Unsupported capabilities stay explicitly unavailable.
+- No new process sampler, debugger, profiler or runtime-inspection backend where existing infrastructure can be extended.
