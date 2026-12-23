@@ -222,6 +222,38 @@ impl Ide {
         self.with_evidence(session, |e| e.push(kind, Some((debug, stop))))
     }
 
+    /// Record a finished agent test run's results as observed evidence
+    /// (subsystem `tests`, AG-013). A finished run's results do not move,
+    /// so the record stays current.
+    pub(crate) fn record_test_observation(
+        &mut self,
+        session: AgentSessionId,
+        run: u64,
+        summary: &str,
+        value: &Value,
+    ) -> Option<EvidenceId> {
+        let kind = EvidenceKind::Observed(Observed {
+            subsystem: "tests".into(),
+            resource: format!("test run {run}"),
+            generation: run,
+            at_ms: self.since_start(session),
+            value_hash: hash_value(value),
+            summary: clip(summary),
+        });
+        self.with_evidence(session, |e| e.push(kind, None))
+    }
+
+    /// The proposals session `session`'s diagnoses went into, with the
+    /// diagnosis each carries.
+    pub(crate) fn agent_proposals(&self, session: AgentSessionId) -> Vec<(u64, u64)> {
+        self.evidence_of(session).map_or_else(Vec::new, |e| {
+            e.diagnoses
+                .iter()
+                .filter_map(|d| d.proposal.map(|p| (d.id, p)))
+                .collect()
+        })
+    }
+
     /// Session `session`'s evidence, oldest first, and how many records
     /// were dropped at the bound.
     pub fn agent_evidence(&self, session: AgentSessionId) -> (Vec<EvidenceRecord>, u64) {

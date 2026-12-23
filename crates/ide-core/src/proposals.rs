@@ -164,7 +164,14 @@ pub(crate) struct ProposalStore {
     pub(crate) journals: usize,
     interrupted: Vec<InterruptedChange>,
     pub(crate) hook: Option<FaultHook>,
+    /// Proposals the person applied this session, newest last, at most
+    /// [`MAX_APPLIED`]: an agent's test run after one is its verification
+    /// (AG-013).
+    applied: std::collections::VecDeque<ProposalId>,
 }
+
+/// Applied proposal ids kept for verification links.
+pub const MAX_APPLIED: usize = 64;
 
 impl std::fmt::Debug for ProposalStore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -177,6 +184,19 @@ impl std::fmt::Debug for ProposalStore {
 }
 
 impl ProposalStore {
+    /// Whether the person applied proposal `id` this session (among the
+    /// last [`MAX_APPLIED`]).
+    pub(crate) fn was_applied(&self, id: ProposalId) -> bool {
+        self.applied.contains(&id)
+    }
+
+    fn record_applied(&mut self, id: ProposalId) {
+        if self.applied.len() >= MAX_APPLIED {
+            self.applied.pop_front();
+        }
+        self.applied.push_back(id);
+    }
+
     /// Drop proposals whose review time ran out; true if any did.
     fn expire(&mut self, now: Instant, access: &crate::access::Access<'_>) -> bool {
         let before = self.pending.len();
@@ -896,6 +916,7 @@ impl Ide {
         match result {
             Ok(done) => {
                 self.proposals.pending.retain(|p| p.id != id);
+                self.proposals.record_applied(id);
                 self.audit_proposal(
                     approver,
                     &pending,

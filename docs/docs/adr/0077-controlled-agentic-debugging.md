@@ -85,7 +85,7 @@ The owner authorised agentic debugging in normal sessions on verified Linux and 
 | Platform | Linux and Windows. macOS product builds refuse every agent session ("not available on this platform") |
 | Adapter, version, OS | Only rows of the verified table: lldb-dap 18.x on Linux, lldb-dap 22.x on Windows. Any other adapter, version, OS or unknown version is refused before anything starts |
 | Protocol request | Only `threads`, `stackTrace`, `scopes` and `variables` for lldb-dap. Other reads, such as disassembly and loaded sources, are refused, not emulated |
-| Operation class | Only the classes of landed packages (AG-007 to AG-009). `tests.run` waits for AG-013; later classes wait for their packages |
+| Operation class | Only the classes of landed packages (AG-007 to AG-009, and `tests.run` since AG-013); later classes wait for their packages |
 | Never | Expression or function evaluation, conditional breakpoints from the agent, attach, sensitive memory reads, runtime modification, `runInTerminal`, unrestricted shell or `run_task` |
 | Session | Explicit charter approval, ownership, generation checks, takeover, cancellation, revocation, audit and cleanup, as accepted |
 | Resources | The D9 budgets and machine-aware aggregate limits, reported as kernel-enforced, monitored or unavailable. Containment is not a security sandbox |

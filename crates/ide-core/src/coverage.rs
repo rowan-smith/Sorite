@@ -215,6 +215,8 @@ struct Pending {
     setup: CoverageSetup,
     started: SystemTime,
     root: PathBuf,
+    /// Who answers for the run's tasks (AG-013).
+    holder: crate::debug::Holder,
 }
 
 /// A report read and resolved on a worker.
@@ -701,6 +703,18 @@ impl crate::Ide {
         project: &str,
         selection: TestSelection,
     ) -> Result<CoverageRunId, String> {
+        self.run_tests_with_coverage_held(project, selection, crate::debug::Holder::Person)
+    }
+
+    /// [`Ide::run_tests_with_coverage`] for `holder` (an agent session's
+    /// run, AG-013): the test run, the report step and their process trees
+    /// answer to it.
+    pub(crate) fn run_tests_with_coverage_held(
+        &mut self,
+        project: &str,
+        selection: TestSelection,
+        holder: crate::debug::Holder,
+    ) -> Result<CoverageRunId, String> {
         if let TestSelection::Items(ids) = &selection
             && ids.is_empty()
         {
@@ -742,6 +756,7 @@ impl crate::Ide {
                 selection: selection.clone(),
                 folder: folder.path().to_path_buf(),
             },
+            holder,
         )?;
         let now = std::time::Instant::now();
         let crate::session::Parts {
@@ -756,6 +771,7 @@ impl crate::Ide {
             TestRunKind::Coverage(selection),
             Some(task),
         );
+        test_explorer.set_holder(test_run, holder);
         let id = coverage.begin(
             &mut cx,
             CoverageSource::Run {
@@ -772,6 +788,7 @@ impl crate::Ide {
             setup,
             started,
             root: descriptor.root.clone(),
+            holder,
         });
         Ok(id)
     }
@@ -825,8 +842,35 @@ impl crate::Ide {
             setup: CoverageSetup::default(),
             started: SystemTime::UNIX_EPOCH,
             root: PathBuf::new(),
+            holder: crate::debug::Holder::Person,
         });
         Ok(id)
+    }
+
+    /// The coverage run of test run `test_run`, and the report step's task
+    /// while it runs (AG-013: an agent's cancel and cleanup stop it too).
+    pub(crate) fn coverage_of_test_run(
+        &self,
+        test_run: crate::test_explorer::TestRunId,
+    ) -> Option<(CoverageRunId, Option<RunId>)> {
+        let run = &self
+            .coverage
+            .entries
+            .iter()
+            .find(|e| {
+                matches!(&e.run.source, CoverageSource::Run { test_run: t, .. } if *t == test_run)
+            })?
+            .run;
+        let report = self
+            .coverage
+            .pending
+            .iter()
+            .find(|p| p.run == run.id)
+            .and_then(|p| match p.stage {
+                Stage::Report(task) => Some(task),
+                _ => None,
+            });
+        Some((run.id, report))
     }
 
     /// Coverage results, oldest first.
@@ -1019,7 +1063,13 @@ impl crate::Ide {
                     "Coverage report: {}",
                     crate::roots::local_project_id(&project)
                 );
-                match self.run_tests_task(&project, label, TestRequest::CoverageReport { folder }) {
+                let holder = pending.holder;
+                match self.run_tests_task(
+                    &project,
+                    label,
+                    TestRequest::CoverageReport { folder },
+                    holder,
+                ) {
                     Ok(task) => self.coverage.pending[index].stage = Stage::Report(task),
                     Err(reason) => {
                         self.coverage.pending.remove(index);

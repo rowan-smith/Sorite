@@ -1049,3 +1049,42 @@ Local run (this VM, Linux): `python3 tools/ci/agent_product.py --real` gave 7 pa
 
 An earlier run, 51004227298, is not counted. Its macOS Rust job got no runner. On Windows, an unrelated Phase 3 test (`declared_adapters`) failed and skipped the product step, so the product steps now report even when the suite fails. The kernel recovery test also raced with the exiting supervisor; it now repeats recovery the way Sorite does.
 
+
+## AG-013: Testing and coverage orchestration {#ag-013}
+
+Agents run the tests their charter names, with or without coverage, read the results as observed evidence and cancel their own runs. Linux and Windows, like the rest of agentic operation; macOS refuses every agent class.
+
+### What changed
+
+- **Access policy.** `tests.run` is allowed where agent debugging is available. The process privilege is admitted in an agent session only for the `tests.run` class; every other task, `run_task` included, is still refused ("tasks run only through the charter, and only its test runs").
+- **Charter.** Test entries are a project id (all its tests) or a test or suite id that discovery found. Anything else is listed as unknown in the dialog and never granted.
+- **Core** (`ide_core::agent_tests`): `agent_tests_run`, `agent_test_results`, `agent_tests_cancel`. A run is refused unless every id is a discovered test of the project and the charter names the project, the test or a suite above it. At most 64 ids, one agent test run at a time over all sessions, and each run counts against the session's launch budget.
+- **Ownership and containment.** The task's process tree carries the session's `Holder` (`ProcessSpec::held_by`), so it starts under the session's own supervisor (ADR 0102); the coverage report step too. The test run is tagged with the holder and recorded in the session's ledger.
+- **Evidence and verification.** A finished run's results (counts, at most 32 failing ids, coverage totals; no output) are recorded once as `Observed` evidence, subsystem `tests`. Proposals the person applied are kept (the last 64); a run started after one of the session's proposals was applied lists it in `verifies` and in the evidence summary.
+- **Cleanup and take-over.** Cleanup stops a running agent test run and its coverage report step; take-over does the same (a contained tree ends with the session), and finished results stay in the Tests window.
+- **Tools.** `sorite.tests_run` (`project`, `tests`, `coverage`; no other field), `sorite.tests_results` and `sorite.tests_cancel`, registered only with the other agent tools.
+- **Guide.** [Verification test runs](../guides/ai.md#verification-test-runs), with a native screenshot of the request (`guides/ai/agent-tests`, Python example workspace, real Pyright and pytest discovery).
+
+### Required tests
+
+| Requirement | Test (`crates/ide-core/tests/agent_tests.rs`) |
+|---|---|
+| Selector cannot add arguments | `the_selector_cannot_add_arguments`: option-like, multi-id, newline and path strings refused before anything runs; more than 64 ids refused; the tool schema has only `coverage`, `project`, `tests` |
+| Person's runs untouched | `the_persons_runs_are_never_touched`: results and cancel of the person's run refused ("does not own"); it keeps running through the agent's own run, cancel and the session's cleanup |
+| Cleanup ends own runs | `cleanup_ends_the_sessions_own_runs`: a 10 s run ends cancelled well before its end; the report says `test run N: stopped`. Checked to fail when cleanup does not stop the run |
+| Results as evidence | `chartered_tests_run_and_their_results_become_observed_evidence`: one record, subsystem `tests`, not duplicated on a second read; unchartered tests and projects refused |
+| Coverage and verification | `coverage_runs_and_verifies_an_applied_proposal`: before the person applies the proposal nothing is verified; after, the coverage run lists it, with line totals |
+| Class and session | `test_runs_need_the_class_and_a_session` |
+
+### Checks
+
+- `cargo test -p ide-core --features testing` for `agent_tests` (6), `agent_access` (12), `agent_cleanup` (15), `agent_debug` (13), `agent_evidence` (8), `agent_observe` (12), `agent_runs` (11), `agent_scans` (4), `agent_sessions` (17), `test_explorer` (13), `coverage` (9), `tasks` (13), `capabilities` (11), `ai_tools` (6), `proposals` (10), `test_history` (5), `access` (11) and the library tests (286): all pass.
+- `cargo test -p ide-agent-product --test product`: 6 checks passed on Linux (`tests.run` now among the landed classes; a task outside a test run is still refused while `tests.run` is chartered).
+- Updated expectations: `agent_access` (class list, tool arguments), `agent_evidence` and `product` (a plain task stays refused instead of `tests.run`).
+
+### Limits
+
+- Exercised with the synthetic tests providers and the test supervisor on Linux; no agent ran a real test tool here. Windows and macOS were not run for this package locally.
+- Failing ids come from each test's latest result, which a later run of the same tests can change.
+- The verification link is ordering (started after the proposal was applied), not proof the run exercised the change.
+- No test configuration editing: changes to test setup stay proposals, as before.

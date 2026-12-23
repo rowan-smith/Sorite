@@ -1171,6 +1171,9 @@ fn the_agent_tools_exist_only_while_a_session_is_active_and_answer_through_the_c
         ];
         let expected = if reads.contains(id) {
             ide_ai::tools::ToolAccess::Debugger
+        } else if *id == "sorite.tests_results" {
+            // Test results are runtime data: read under the sharing grant.
+            ide_ai::tools::ToolAccess::Read
         } else {
             ide_ai::tools::ToolAccess::Charter
         };

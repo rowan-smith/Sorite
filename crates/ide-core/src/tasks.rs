@@ -412,6 +412,9 @@ struct RunShared {
     /// A test listing or run (Phase 3 026): resolved with the provider's
     /// `resolve_tests` instead of `resolve_task`.
     tests: Option<ide_languages::testing::TestRequest>,
+    /// Who answers for the run's process tree: an agent session's test
+    /// runs (AG-013) start contained under its own supervisor (ADR 0102).
+    holder: ide_process::Holder,
     waker: Arc<dyn Fn() + Send + Sync>,
     /// [`TaskState::changed`].
     changed: Arc<AtomicBool>,
@@ -798,7 +801,7 @@ impl Ide {
         config: TaskConfig,
         folder: Option<&Path>,
     ) -> Result<RunId, String> {
-        self.queue_task(config, folder, None)
+        self.queue_task(config, folder, None, ide_process::Holder::Person)
     }
 
     /// Queue a test listing or run of `project` (Phase 3 026) as a task,
@@ -808,6 +811,7 @@ impl Ide {
         project: &str,
         label: String,
         request: ide_languages::testing::TestRequest,
+        holder: ide_process::Holder,
     ) -> Result<RunId, String> {
         let provider = self
             .tests_provider_of(project)
@@ -827,7 +831,7 @@ impl Ide {
             cwd: None,
             env: Vec::new(),
         };
-        self.queue_task(config, None, Some(request))
+        self.queue_task(config, None, Some(request), holder)
     }
 
     /// The tasks provider id of `project`'s language.
@@ -855,6 +859,7 @@ impl Ide {
         config: TaskConfig,
         folder: Option<&Path>,
         tests: Option<ide_languages::testing::TestRequest>,
+        holder: ide_process::Holder,
     ) -> Result<RunId, String> {
         // A project's task runs in (and is authorised by) the root that owns
         // the project; a custom task is relative to the folder it was given,
@@ -927,6 +932,7 @@ impl Ide {
             parser: Mutex::new(Box::new(RawOutput)),
             limits,
             tests,
+            holder,
             waker: Arc::clone(&self.waker),
             changed: Arc::clone(&self.tasks.changed),
         });
@@ -1935,7 +1941,9 @@ fn prepare(
         provider: format!("task:{}", config.id),
         operation: run.id.0,
     };
-    let mut spec = ProcessSpec::new(&resolved, &cwd, owner).args(&args);
+    let mut spec = ProcessSpec::new(&resolved, &cwd, owner)
+        .args(&args)
+        .held_by(run.holder);
     spec.env = env
         .into_iter()
         .map(|(k, v)| (OsString::from(k), OsString::from(v)))

@@ -683,7 +683,7 @@ fn a_proposal_carries_the_diagnosis_and_the_agent_cannot_apply_it() {
 }
 
 #[test]
-fn prediction_is_refused_outside_the_charter_and_test_runs_stay_out() {
+fn prediction_is_refused_outside_the_charter_and_tasks_stay_out() {
     let mut f = fixture();
     // A charter without prediction.compare.
     let request = CharterRequest {
@@ -710,18 +710,15 @@ fn prediction_is_refused_outside_the_charter_and_test_runs_stay_out() {
     let stop = stop_of(&f.ide, id);
     let why = reason(f.ide.agent_predict(&cx, id, stop));
     assert!(why.contains("does not allow prediction.compare"), "{why}");
-    // tests.run: denied by the access policy in every build until AG-013.
-    let why = reason(
-        f.ide.agent_call(
-            &cx,
-            ide_core::access::Request::new(ide_core::access::AccessClass::Privileged(
-                ide_core::access::Privilege::DebuggerControl,
-            ))
-            .agent_operation(ide_contracts::wire::OperationClass::TestsRun),
-            "tests.run",
-        ),
-    );
-    assert!(why.contains("tests.run"), "{why}");
+    // tests.run is a test run (AG-013); any other task stays out.
+    let why = reason(f.ide.agent_call(
+        &cx,
+        ide_core::access::Request::new(ide_core::access::AccessClass::Privileged(
+            ide_core::access::Privilege::Process,
+        )),
+        "run_task",
+    ));
+    assert!(why.contains("tasks run only through the charter"), "{why}");
 }
 
 #[test]

@@ -42,6 +42,7 @@ pub use impact::{
 };
 pub use store::{CoverageRecord, Flaky, MAX_COVERAGE_RECORDS, MAX_RECORDS, TestRecord, flaky_of};
 
+use crate::debug::Holder;
 use crate::invalidations::Invalidation;
 use crate::subsystem::{Cx, Subsystem};
 use crate::tasks::{FinishedTests, RunId, RunState};
@@ -1277,6 +1278,34 @@ impl TestExplorer {
             .unwrap_or_default()
     }
 
+    /// Tests of `selection` whose latest result failed or errored, at most
+    /// `limit`, and how many there were.
+    pub(crate) fn failing_in(
+        &self,
+        project: &str,
+        selection: &TestSelection,
+        limit: usize,
+    ) -> (Vec<String>, usize) {
+        let Some(tests) = self.projects.get(project) else {
+            return (Vec::new(), 0);
+        };
+        let failing: Vec<String> = tests
+            .covered(selection)
+            .into_iter()
+            .filter(|id| tests.nodes.get(id).is_some_and(|n| n.status.failing()))
+            .collect();
+        let count = failing.len();
+        (failing.into_iter().take(limit).collect(), count)
+    }
+
+    /// Who answers for run `id` (the person unless an agent session
+    /// started it, AG-013; the person again once handed over).
+    pub(crate) fn set_holder(&mut self, id: TestRunId, holder: Holder) {
+        if let Some(run) = self.runs.iter_mut().find(|r| r.id == id) {
+            run.holder = holder;
+        }
+    }
+
     pub(crate) fn runs(&self) -> &VecDeque<TestRun> {
         &self.runs
     }
@@ -1676,7 +1705,7 @@ impl crate::Ide {
     /// Ask the test tool for `project`'s tests. Runs workspace code, so it
     /// needs workspace execution trust.
     pub fn list_tests(&mut self, project: &str) -> Result<TestRunId, String> {
-        self.start_test_task(project, TestRunKind::List)
+        self.start_test_task(project, TestRunKind::List, Holder::Person)
     }
 
     /// Run `selection` of `project`'s tests.
@@ -1690,7 +1719,23 @@ impl crate::Ide {
         {
             return Err("no tests are selected".into());
         }
-        self.start_test_task(project, TestRunKind::Run(selection))
+        self.start_test_task(project, TestRunKind::Run(selection), Holder::Person)
+    }
+
+    /// Run `selection` of `project`'s tests for `holder` (an agent
+    /// session's run, AG-013): its process tree and the run answer to it.
+    pub(crate) fn run_tests_held(
+        &mut self,
+        project: &str,
+        selection: TestSelection,
+        holder: Holder,
+    ) -> Result<TestRunId, String> {
+        if let TestSelection::Items(ids) = &selection
+            && ids.is_empty()
+        {
+            return Err("no tests are selected".into());
+        }
+        self.start_test_task(project, TestRunKind::Run(selection), holder)
     }
 
     /// Run the tests of `project` whose latest result failed or errored.
@@ -1710,7 +1755,12 @@ impl crate::Ide {
         )
     }
 
-    fn start_test_task(&mut self, project: &str, kind: TestRunKind) -> Result<TestRunId, String> {
+    fn start_test_task(
+        &mut self,
+        project: &str,
+        kind: TestRunKind,
+        holder: Holder,
+    ) -> Result<TestRunId, String> {
         let request = request_of(&kind).ok_or("not a test task")?;
         let label = match &kind {
             TestRunKind::List => format!("List tests: {}", crate::roots::local_project_id(project)),
@@ -1725,14 +1775,16 @@ impl crate::Ide {
                 unreachable!("request_of refused it")
             }
         };
-        let task = self.run_tests_task(project, label, request)?;
+        let task = self.run_tests_task(project, label, request, holder)?;
         let now = Instant::now();
         let crate::session::Parts {
             mut cx,
             test_explorer,
             ..
         } = self.parts(now);
-        Ok(test_explorer.started(&mut cx, project, kind, Some(task)))
+        let id = test_explorer.started(&mut cx, project, kind, Some(task));
+        test_explorer.set_holder(id, holder);
+        Ok(id)
     }
 
     /// Cancel a test run: its task (or, for a debug, its build) stops.

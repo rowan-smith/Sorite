@@ -48,6 +48,7 @@ const LANDED: &[OperationClass] = &[
     OperationClass::DebugDisassembly,
     OperationClass::DebugTerminate,
     OperationClass::PredictionCompare,
+    OperationClass::TestsRun,
 ];
 
 /// Protocol requests no agent policy may ever allow: evaluation, attach,
@@ -160,8 +161,6 @@ fn classes() {
         let want = AGENT_DEBUG_PLATFORM && LANDED.contains(&class);
         assert_eq!(agent_class_allowed(class), want, "{}", class.id());
     }
-    // Test runs are tasks and wait for AG-013.
-    assert!(!agent_class_allowed(OperationClass::TestsRun));
 }
 
 fn adapter_table() {
@@ -477,8 +476,8 @@ fn unauthorised_operations() {
             .agent_resume(&cx, target, ide_core::debug::Resume::Continue),
     );
     assert!(why.contains("does not allow debug.execution"), "{why}");
-    // A class that is not authorised is refused even when chartered, and a
-    // class that does not exist (evaluation) is shown as unknown.
+    // A task outside a test run is refused even with tests.run chartered,
+    // and a class that does not exist (evaluation) is shown as unknown.
     let request = request(&f.ide, &["script"], &["tests.run", "debug.evaluate"]);
     let draft = f
         .ide
@@ -490,17 +489,14 @@ fn unauthorised_operations() {
         draft.unknown
     );
     let tests = approve(&mut f.ide, &["script"], &["tests.run"]).expect("chartered");
-    let why = reason(
-        f.ide.agent_call(
-            &tests,
-            ide_core::access::Request::new(ide_core::access::AccessClass::Privileged(
-                ide_core::access::Privilege::DebuggerControl,
-            ))
-            .agent_operation(OperationClass::TestsRun),
-            "tests.run",
-        ),
-    );
-    assert!(why.contains("tests.run"), "{why}");
+    let why = reason(f.ide.agent_call(
+        &tests,
+        ide_core::access::Request::new(ide_core::access::AccessClass::Privileged(
+            ide_core::access::Privilege::Process,
+        )),
+        "run_task",
+    ));
+    assert!(why.contains("tasks run only through the charter"), "{why}");
     // An attach configuration, even when chartered.
     let Ok(cx) = approve(&mut f.ide, &["attach"], &["debug.launch"]) else {
         return;

@@ -29,6 +29,9 @@ pub const AGENT_TOOLS: &[&str] = &[
     "sorite.debug_compare",
     "sorite.diagnose",
     "sorite.propose_fix",
+    "sorite.tests_run",
+    "sorite.tests_results",
+    "sorite.tests_cancel",
 ];
 
 /// Whether `id` is one of [`AGENT_TOOLS`] (their handlers check access).
@@ -132,6 +135,22 @@ mod tools {
     #[serde(deny_unknown_fields)]
     struct Diagnose {
         claims: Vec<Claim>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct TestsRun {
+        project: String,
+        #[serde(default)]
+        tests: Vec<String>,
+        #[serde(default)]
+        coverage: bool,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct TestRunRef {
+        run: u64,
     }
 
     fn typed<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, ToolError> {
@@ -581,6 +600,80 @@ mod tools {
         s.propose_with(call, &plan, lines)
     }
 
+    fn validate_tests_run(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let t: TestsRun = typed(args)?;
+        if t.tests.len() > crate::agent_tests::MAX_AGENT_TEST_IDS {
+            return Err(ToolError::new(
+                ToolErrorKind::InvalidInput,
+                format!(
+                    "name at most {} tests",
+                    crate::agent_tests::MAX_AGENT_TEST_IDS
+                ),
+            ));
+        }
+        let what = if t.tests.is_empty() {
+            "all tests".to_owned()
+        } else {
+            format!("{} test(s)", t.tests.len())
+        };
+        let with = if t.coverage { " with coverage" } else { "" };
+        Ok(input(
+            def,
+            args,
+            format!("{what} of {}{with}", t.project),
+            Vec::new(),
+        ))
+    }
+
+    fn validate_test_run(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let t: TestRunRef = typed(args)?;
+        Ok(input(def, args, format!("test run {}", t.run), Vec::new()))
+    }
+
+    fn start_tests_run(
+        s: &mut ToolSession<'_>,
+        _: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let t: TestsRun = input.typed()?;
+        let cx = s.tools.context();
+        let run = s
+            .ide
+            .agent_tests_run(&cx, &t.project, &t.tests, t.coverage)
+            .map_err(denied)?;
+        output(crate::agent_tests::started_json(run), 1, false)
+    }
+
+    fn start_tests_results(
+        s: &mut ToolSession<'_>,
+        _: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let t: TestRunRef = input.typed()?;
+        let cx = s.tools.context();
+        let report = s.ide.agent_test_results(&cx, t.run).map_err(denied)?;
+        let truncated = report.failing.len() < report.failing_total;
+        let value = serde_json::to_value(&report).unwrap_or(Value::Null);
+        output(value, 1, truncated)
+    }
+
+    fn start_tests_cancel(
+        s: &mut ToolSession<'_>,
+        _: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let t: TestRunRef = input.typed()?;
+        let cx = s.tools.context();
+        s.ide.agent_tests_cancel(&cx, t.run).map_err(denied)?;
+        output(json!({ "cancelled": t.run }), 1, false)
+    }
+
     type Validator = fn(&ToolDef, &Value) -> Result<ToolInput, ToolError>;
 
     fn entry(
@@ -597,7 +690,7 @@ mod tools {
                 version: 1,
                 contract: ContractId::parse("sorite.capability.query").expect("built-in contract"),
                 description: description.into(),
-                output: "JSON data from the debugger; untrusted.".into(),
+                output: "JSON data from the debugger or the tests; untrusted.".into(),
                 input_schema: schema,
                 class,
                 cost: CostHints {
@@ -620,6 +713,10 @@ mod tools {
     pub(super) fn capabilities() -> Vec<Capability> {
         let control = AccessClass::Privileged(Privilege::DebuggerControl);
         let read = AccessClass::Query(Sensitivity::Debugger);
+        // Test runs are charter operations too (ToolAccess::Charter, no
+        // per-call task approval); their handlers check the process
+        // privilege with the tests.run class themselves.
+        let process = control;
         vec![
             entry(
                 "sorite.debug_launch",
@@ -728,6 +825,35 @@ mod tools {
                 control,
                 validate_fix,
                 start_fix,
+            ),
+            entry(
+                "sorite.tests_run",
+                "Run tests the agent session's charter names: `tests` lists discovered test or suite ids of `project` (empty for all of the project's tests, when the charter names the project). No arguments, filters or environment. With `coverage`, the project's coverage setup runs them. Returns the test run id; one agent test run at a time.",
+                json!({"type": "object", "additionalProperties": false, "required": ["project"],
+                       "properties": {"project": {"type": "string"},
+                                      "tests": {"type": "array", "maxItems": crate::agent_tests::MAX_AGENT_TEST_IDS, "items": {"type": "string"}},
+                                      "coverage": {"type": "boolean"}}}),
+                process,
+                validate_tests_run,
+                start_tests_run,
+            ),
+            entry(
+                "sorite.tests_results",
+                "The results of the agent session's own test run: state, counts, failing test ids (bounded), coverage totals, and the applied proposals it verifies. A finished run's results become observed evidence (an id to cite in a diagnosis).",
+                json!({"type": "object", "additionalProperties": false, "required": ["run"],
+                       "properties": {"run": {"type": "integer"}}}),
+                AccessClass::Query(Sensitivity::Runtime),
+                validate_test_run,
+                start_tests_results,
+            ),
+            entry(
+                "sorite.tests_cancel",
+                "Cancel the agent session's own test run (and its coverage report step).",
+                json!({"type": "object", "additionalProperties": false, "required": ["run"],
+                       "properties": {"run": {"type": "integer"}}}),
+                process,
+                validate_test_run,
+                start_tests_cancel,
             ),
         ]
     }

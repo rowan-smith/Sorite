@@ -204,6 +204,17 @@ On Linux and Windows an agent can debug a program to gather evidence: it launche
 
 **Turning it off.** With AI off, no agent session can start, and running ones end.
 
+### Verification test runs
+
+On Linux and Windows an agent can also run tests to check a fix you applied. It asks for **Run the tests listed below** (`tests.run`) and names a project or test files; the dialog lists them and you can uncheck any.
+
+![The session request for a verification run: Run the tests listed below, with one test file checked](/img/docs/guides/ai/agent-tests-dark.png)
+
+- It names only tests Sorite discovered, never command-line arguments, filters or environment. Sorite builds the command exactly as for your own runs.
+- It runs one test run at a time, with or without coverage, and can cancel only its own runs. Your runs in the Tests window are never touched.
+- It reads the counts, the failing test names (up to 32) and coverage totals, not the output. A finished run becomes evidence it can cite; a run started after you applied its proposed fix says which proposal it verifies.
+- **End** or **Take Over** stops a run that is still going; finished results stay in the Tests window.
+
 ## Permissions and turning it off
 
 - Sharing a folder's content is a [workspace permission](../architecture/ai.md#permissions-and-grants); sharing the debugger's state is a separate one.

@@ -242,8 +242,8 @@ pub const fn agent_class_allowed_in(class: OperationClass, available: bool) -> b
         | OperationClass::DebugDisassembly
         | OperationClass::DebugTerminate
         | OperationClass::PredictionCompare => available,
-        // Test runs are tasks: out of agent sessions until AG-013.
-        OperationClass::TestsRun => false,
+        // AG-013: the charter's test runs and coverage runs.
+        OperationClass::TestsRun => available,
         // A class added later is denied until it is decided.
         _ => false,
     }
@@ -608,9 +608,13 @@ impl Access<'_> {
         {
             return Err(agent_refusal_error(&AgentRefusal::Policy(class)));
         }
-        if request.class == AccessClass::Privileged(Privilege::Process) {
+        // Processes only as the charter's test runs (AG-013): every other
+        // task (run_task included) stays out of agent sessions.
+        if request.class == AccessClass::Privileged(Privilege::Process)
+            && class != Some(OperationClass::TestsRun)
+        {
             return Err(denied(
-                "in an agent session, tasks run only through the charter, and no charter class grants tasks yet",
+                "in an agent session, tasks run only through the charter, and only its test runs (tests.run)",
                 Some("the owner's decision at checkpoint AG-006"),
             ));
         }
@@ -634,9 +638,15 @@ impl Access<'_> {
         // An agent operation the session axis admitted (charter, ownership,
         // generation, budgets and the class policy) is the debugger
         // control it names, for the agent caller only.
+        // A test run (AG-013) is the process privilege it names, likewise.
         let admitted = matches!(gate, AgentGate::InSession(_))
-            && request.operation.is_some()
-            && request.class == AccessClass::Privileged(Privilege::DebuggerControl);
+            && match request.class {
+                AccessClass::Privileged(Privilege::DebuggerControl) => request.operation.is_some(),
+                AccessClass::Privileged(Privilege::Process) => {
+                    request.operation == Some(OperationClass::TestsRun)
+                }
+                _ => false,
+            };
         for caller in cx.chain() {
             if admitted && matches!(caller, Caller::Agent { .. }) {
                 continue;

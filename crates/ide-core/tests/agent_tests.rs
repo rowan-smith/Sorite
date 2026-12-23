@@ -1,0 +1,443 @@
+//! AG-013: an agent session runs the tests its charter names, with or
+//! without coverage, reads results as observed evidence and cancels its
+//! own runs. The selector names only discovered tests (no arguments), the
+//! person's runs are never touched, and cleanup ends the session's runs.
+//! Against the synthetic tests providers of Phase 3 026 (`tests_support`).
+
+mod tests_support;
+
+use tests_support::*;
+
+use std::fs;
+use std::time::{Duration, Instant};
+
+use ide_contracts::wire::{AgentSessionId, CharterRequest, ContractError, EvidenceKind};
+use ide_contracts::{AgentBinding, CallContext, Caller, CancelToken, Deadline};
+use ide_core::agent_evidence::ClaimRequest;
+use ide_core::agent_sessions::{OwnedResource, RouteBinding};
+use ide_core::debug::Holder;
+use ide_core::languages::testing::TestSelection;
+use ide_core::test_explorer::{TestRunId, TestRunState};
+
+const RUN: u64 = 7;
+
+fn route() -> RouteBinding {
+    RouteBinding {
+        provider: "p".into(),
+        model: "m".into(),
+        endpoint: "http://127.0.0.1:9/v1".into(),
+    }
+}
+
+/// The shared fixture, trusted, with AI on.
+fn agent_fixture() -> Fixture {
+    ide_core::containment::use_test_supervisor();
+    let dir = tempfile::tempdir().unwrap();
+    let root = ide_core::workspace::canonicalize(dir.path())
+        .unwrap()
+        .join("work");
+    for (path, text) in [
+        ("app/shop/spec.proj", ""),
+        ("app/shop/cart.spect", CART),
+        ("app/shop/nested/more.spect", "test deep\n"),
+        ("tools/spek.proj", ""),
+        ("tools/lint.spekt", "test lints\n"),
+    ] {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let config = dir.path().join("config");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
+        config.join("settings.toml"),
+        "[ai]\nenabled = true\nbase_url = \"http://127.0.0.1:9/v1\"\nmodel = \"m\"\n",
+    )
+    .unwrap();
+    let ide = open_ide(dir.path(), &root, true);
+    Fixture {
+        _dir: dir,
+        root,
+        ide,
+    }
+}
+
+fn approve(f: &mut Fixture, tests: &[&str]) -> CallContext {
+    let request = CharterRequest {
+        roots: f
+            .ide
+            .roots()
+            .iter()
+            .map(|w| ide_contracts::wire::RootId(w.id().0))
+            .collect(),
+        configurations: Vec::new(),
+        tests: tests.iter().map(|t| (*t).to_owned()).collect(),
+        classes: vec!["tests.run".into()],
+        budgets: None,
+        purpose: "verify the fix".into(),
+    };
+    let draft = f.ide.agent_charter_draft(RUN, route(), &request).unwrap();
+    let session = f.ide.approve_agent_charter(draft).unwrap();
+    CallContext::new(
+        Caller::Agent {
+            run: RUN,
+            provider: "p".into(),
+            model: "m".into(),
+        },
+        CancelToken::new(),
+        Deadline::NONE,
+    )
+    .in_agent_session(AgentBinding {
+        session,
+        generation: f.ide.agent_session(session).unwrap().generation,
+    })
+    .with_route_endpoint("http://127.0.0.1:9/v1")
+}
+
+fn session_of(cx: &CallContext) -> AgentSessionId {
+    cx.agent_session().unwrap().session
+}
+
+fn reason<T: std::fmt::Debug>(result: Result<T, ContractError>) -> String {
+    match result {
+        Ok(ok) => panic!("allowed: {ok:?}"),
+        Err(ContractError::Denied { reason, .. }) => reason,
+        Err(other) => format!("{other:?}"),
+    }
+}
+
+fn running(f: &Fixture, run: u64) -> bool {
+    f.ide
+        .test_run(TestRunId(run))
+        .is_some_and(|r| r.state == TestRunState::Running)
+}
+
+#[test]
+fn chartered_tests_run_and_their_results_become_observed_evidence() {
+    let mut f = agent_fixture();
+    results(
+        &f,
+        &[
+            "PASS cart.spect::adds",
+            "FAIL cart.spect::wrong two and two",
+        ],
+    );
+    // The suite `cart.spect` is chartered; the project and `more` are not.
+    let cx = approve(&mut f, &["cart.spect", "no-such-test"]);
+    let session = session_of(&cx);
+    let charter = f.ide.agent_session(session).unwrap().charter;
+    assert_eq!(charter.tests(), ["cart.spect"], "unknown entries dropped");
+
+    let run = f
+        .ide
+        .agent_tests_run(&cx, SHOP, &[id("adds"), id("wrong")], false)
+        .unwrap();
+    let held = f.ide.test_run(TestRunId(run)).unwrap();
+    assert_eq!(held.holder, Holder::AgentSession(session.0));
+    assert!(
+        f.ide
+            .agent_session(session)
+            .unwrap()
+            .ledger
+            .contains(&OwnedResource::TestRun(run))
+    );
+    finish(&mut f.ide, TestRunId(run));
+    let report = f.ide.agent_test_results(&cx, run).unwrap();
+    assert_eq!(report.state, "finished");
+    assert_eq!((report.passed, report.failed), (1, 1), "{report:?}");
+    assert_eq!(report.failing, [id("wrong")]);
+    assert_eq!(report.failing_total, 1);
+    let evidence = report.evidence.expect("recorded once finished");
+    let (records, _) = f.ide.agent_evidence(session);
+    let record = records.iter().find(|r| r.id == evidence).unwrap();
+    match &record.kind {
+        EvidenceKind::Observed(o) => {
+            assert_eq!(o.subsystem, "tests");
+            assert_eq!(o.resource, format!("test run {run}"));
+            assert!(o.summary.contains("1 passed, 1 failed"), "{}", o.summary);
+        }
+        other => panic!("{other:?}"),
+    }
+    // Read again: the same record, not a second one.
+    let again = f.ide.agent_test_results(&cx, run).unwrap();
+    assert_eq!(again.evidence, Some(evidence));
+    assert_eq!(f.ide.agent_evidence(session).0.len(), records.len());
+
+    // Outside the charter: a test of another suite, the whole project.
+    let why = reason(
+        f.ide
+            .agent_tests_run(&cx, SHOP, &["nested/more.spect::deep".into()], false),
+    );
+    assert!(why.contains("not in the charter"), "{why}");
+    let why = reason(f.ide.agent_tests_run(&cx, SHOP, &[], false));
+    assert!(why.contains("does not name all tests"), "{why}");
+}
+
+#[test]
+fn the_selector_cannot_add_arguments() {
+    let mut f = agent_fixture();
+    results(&f, &["PASS cart.spect::adds"]);
+    let cx = approve(&mut f, &[SHOP]);
+    // Only ids discovery found: anything shaped like an option, a filter
+    // or a second id in one string is refused before anything runs.
+    for bad in [
+        "--collect-only",
+        "-k adds",
+        "cart.spect::adds --pdb",
+        "cart.spect::adds cart.spect::wrong",
+        "cart.spect::adds\n--x",
+        "../outside",
+    ] {
+        let why = reason(f.ide.agent_tests_run(&cx, SHOP, &[bad.to_owned()], false));
+        assert!(why.contains("not a test discovered"), "{bad}: {why}");
+    }
+    assert!(f.ide.test_runs().is_empty(), "nothing started");
+    let too_many: Vec<String> = (0..65).map(|_| id("adds")).collect();
+    let why = reason(f.ide.agent_tests_run(&cx, SHOP, &too_many, false));
+    assert!(why.contains("at most 64"), "{why}");
+    // A project the charter does not name, and one that does not exist.
+    let why = reason(f.ide.agent_tests_run(&cx, "test.spek/p#tools", &[], false));
+    assert!(why.contains("does not name all tests"), "{why}");
+    let why = reason(f.ide.agent_tests_run(&cx, "nowhere", &[], false));
+    assert!(why.contains("no project"), "{why}");
+    // The tool's schema and input type take nothing but these fields.
+    let entry = f.ide.capability_registry().get("sorite.tests_run").unwrap();
+    let schema = &entry.descriptor.input_schema;
+    assert_eq!(schema["additionalProperties"], false);
+    let fields: Vec<&String> = schema["properties"].as_object().unwrap().keys().collect();
+    assert_eq!(fields, ["coverage", "project", "tests"]);
+}
+
+#[test]
+fn the_persons_runs_are_never_touched() {
+    let mut f = agent_fixture();
+    results(&f, &["SLEEP 5000", "PASS cart.spect::adds"]);
+    let person = f.ide.run_tests(SHOP, TestSelection::All).unwrap();
+    let cx = approve(&mut f, &[SHOP]);
+    // Not the session's: no results, no cancel.
+    let why = reason(f.ide.agent_test_results(&cx, person.0));
+    assert!(why.contains("does not own"), "{why}");
+    let why = reason(f.ide.agent_tests_cancel(&cx, person.0));
+    assert!(why.contains("does not own"), "{why}");
+    assert!(running(&f, person.0));
+    assert_eq!(
+        f.ide.test_run(person).unwrap().holder,
+        Holder::Person,
+        "the person's run stays theirs"
+    );
+    // The session's own run, cancelled, leaves the person's running.
+    let own = f
+        .ide
+        .agent_tests_run(&cx, SHOP, &[id("adds")], false)
+        .unwrap();
+    f.ide.agent_tests_cancel(&cx, own).unwrap();
+    let done = finish(&mut f.ide, TestRunId(own));
+    assert_eq!(done.state, TestRunState::Cancelled);
+    assert!(running(&f, person.0));
+    // One agent test run at a time; the person's runs do not count.
+    let a = f
+        .ide
+        .agent_tests_run(&cx, SHOP, &[id("adds")], false)
+        .unwrap();
+    let why = reason(f.ide.agent_tests_run(&cx, SHOP, &[id("adds")], false));
+    assert!(why.contains("already running"), "{why}");
+    f.ide.agent_tests_cancel(&cx, a).unwrap();
+    finish(&mut f.ide, TestRunId(a));
+    // The session ends: cleanup leaves the person's run alone.
+    f.ide.end_agent_session(session_of(&cx));
+    f.ide
+        .agent_cleanup_at(Instant::now() + Duration::from_secs(600));
+    f.ide.poll(Instant::now());
+    assert!(running(&f, person.0));
+    f.ide.cancel_test_run(person);
+    finish(&mut f.ide, person);
+}
+
+#[test]
+fn cleanup_ends_the_sessions_own_runs() {
+    let mut f = agent_fixture();
+    results(&f, &["SLEEP 10000", "PASS cart.spect::adds"]);
+    let cx = approve(&mut f, &[SHOP]);
+    let session = session_of(&cx);
+    let run = f
+        .ide
+        .agent_tests_run(&cx, SHOP, &[id("adds")], false)
+        .unwrap();
+    assert!(running(&f, run));
+    f.ide.end_agent_session(session);
+    f.ide.agent_cleanup_at(Instant::now());
+    let started = Instant::now();
+    let done = finish(&mut f.ide, TestRunId(run));
+    assert_eq!(done.state, TestRunState::Cancelled);
+    assert!(
+        started.elapsed() < Duration::from_secs(8),
+        "stopped, not run to its end"
+    );
+    assert_eq!(done.holder, Holder::Person, "no agent holds it any more");
+    wait(&mut f.ide, "the cleanup report", |ide| {
+        ide.agent_session(session)
+            .is_some_and(|s| s.state.is_closed())
+    });
+    let report = f.ide.agent_session(session).unwrap().cleanup_report;
+    assert!(
+        report
+            .iter()
+            .any(|l| l == &format!("test run {run}: stopped")),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn coverage_runs_and_verifies_an_applied_proposal() {
+    let mut f = agent_fixture();
+    results(&f, &["PASS cart.spect::adds"]);
+    f.write(
+        "app/shop/.coverage.src",
+        &format!(
+            "SF:{}\nDA:1,3\nDA:2,0\nend_of_record\n",
+            f.root.join("app/shop/cart.spect").display()
+        ),
+    );
+    let cx = approve(&mut f, &[SHOP]);
+    let session = session_of(&cx);
+    // A diagnosis, proposed as a fix the person applies.
+    let diagnosis = f
+        .ide
+        .agent_diagnose(
+            &cx,
+            vec![ClaimRequest {
+                claim: "adds needs a folder".into(),
+                cites: Vec::new(),
+            }],
+        )
+        .unwrap();
+    let root = ide_contracts::wire::RootId(f.ide.roots()[0].id().0);
+    let proposal = ide_contracts::wire::Proposal {
+        title: "Add a folder".into(),
+        source: ide_contracts::wire::CallerRecord::User,
+        explanation: "a fix".into(),
+        evidence: Vec::new(),
+        changes: vec![ide_contracts::wire::Change::CreateFolder {
+            path: ide_contracts::wire::WorkspacePath {
+                root,
+                path: ide_contracts::wire::RelPath::parse("fix").unwrap(),
+            },
+        }],
+    };
+    let pid = f
+        .ide
+        .agent_propose(&cx, proposal, diagnosis.id, Instant::now())
+        .unwrap();
+    // Before the person applies it, a run verifies nothing.
+    let before = f
+        .ide
+        .agent_tests_run(&cx, SHOP, &[id("adds")], false)
+        .unwrap();
+    finish(&mut f.ide, TestRunId(before));
+    assert!(
+        f.ide
+            .agent_test_results(&cx, before)
+            .unwrap()
+            .verifies
+            .is_empty()
+    );
+    let (files, ops) = f.ide.review_proposal(pid).unwrap();
+    f.ide
+        .approve_proposal(
+            &ide_core::access::user(),
+            pid,
+            &|_, _| true,
+            &files,
+            &ops,
+            Instant::now(),
+        )
+        .unwrap();
+
+    let run = f
+        .ide
+        .agent_tests_run(&cx, SHOP, &[id("adds")], true)
+        .unwrap();
+    assert_eq!(
+        f.ide.test_run(TestRunId(run)).unwrap().holder,
+        Holder::AgentSession(session.0)
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let report = loop {
+        f.ide.poll(Instant::now());
+        f.ide.wait_for_background(Duration::from_millis(20));
+        let report = f.ide.agent_test_results(&cx, run).unwrap();
+        if report.evidence.is_some() {
+            break report;
+        }
+        assert!(Instant::now() < deadline, "{report:?}");
+    };
+    assert_eq!(report.passed, 1);
+    assert_eq!(report.verifies, [pid.0]);
+    let coverage = report.coverage.expect("coverage totals");
+    assert_eq!(coverage.state, "ready");
+    assert_eq!(coverage.lines, (1, 2));
+    let (records, _) = f.ide.agent_evidence(session);
+    let record = records
+        .iter()
+        .find(|r| Some(r.id) == report.evidence)
+        .unwrap();
+    let EvidenceKind::Observed(o) = &record.kind else {
+        panic!("{record:?}");
+    };
+    assert!(
+        o.summary
+            .contains(&format!("verifies applied proposal {}", pid.0)),
+        "{}",
+        o.summary
+    );
+}
+
+#[test]
+fn test_runs_need_the_class_and_a_session() {
+    let mut f = agent_fixture();
+    // A charter without tests.run.
+    let request = CharterRequest {
+        roots: f
+            .ide
+            .roots()
+            .iter()
+            .map(|w| ide_contracts::wire::RootId(w.id().0))
+            .collect(),
+        configurations: Vec::new(),
+        tests: vec![SHOP.into()],
+        classes: vec!["debug.launch".into()],
+        budgets: None,
+        purpose: "p".into(),
+    };
+    let draft = f.ide.agent_charter_draft(RUN, route(), &request).unwrap();
+    let session = f.ide.approve_agent_charter(draft).unwrap();
+    let cx = CallContext::new(
+        Caller::Agent {
+            run: RUN,
+            provider: "p".into(),
+            model: "m".into(),
+        },
+        CancelToken::new(),
+        Deadline::NONE,
+    )
+    .in_agent_session(AgentBinding {
+        session,
+        generation: f.ide.agent_session(session).unwrap().generation,
+    })
+    .with_route_endpoint("http://127.0.0.1:9/v1");
+    let why = reason(f.ide.agent_tests_run(&cx, SHOP, &[], false));
+    assert!(why.contains("tests.run"), "{why}");
+    // No session at all.
+    let bare = CallContext::new(
+        Caller::Agent {
+            run: 99,
+            provider: "p".into(),
+            model: "m".into(),
+        },
+        CancelToken::new(),
+        Deadline::NONE,
+    );
+    let why = reason(f.ide.agent_tests_run(&bare, SHOP, &[], false));
+    assert!(why.contains("only in an agent session"), "{why}");
+    assert!(f.ide.test_runs().is_empty());
+}

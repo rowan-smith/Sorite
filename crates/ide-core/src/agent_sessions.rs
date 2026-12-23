@@ -1701,10 +1701,17 @@ impl Ide {
                 None => unknown.push(format!("operation class {class}")),
             }
         }
+        // A project with a tests provider, or a test or suite discovery
+        // found (AG-013); anything else is shown, never granted.
         let mut tests: Vec<String> = Vec::new();
         for test in &request.tests {
-            if !tests.contains(test) {
+            if tests.contains(test) {
+                continue;
+            }
+            if self.charter_test_known(test) {
                 tests.push(test.clone());
+            } else {
+                unknown.push(format!("tests {test}"));
             }
         }
         Ok(CharterDraft {
@@ -2035,7 +2042,9 @@ impl Ide {
                     breakpoints.push(*b);
                     continue;
                 }
-                OwnedResource::TestRun(t) => format!("test run {t}: handed to you"),
+                // A running agent test run is contained under the session's
+                // supervisor, which ends with it: stopped, not handed over.
+                OwnedResource::TestRun(t) => self.agent_end_test_run(id, *t),
                 OwnedResource::Capture(c) => format!("capture {c}: handed to you"),
                 OwnedResource::LanguageServerHold(k) => {
                     format!("language server hold {k}: stays with its debug session")
@@ -2275,7 +2284,7 @@ impl Ide {
         // 4.-5. Test runs, captures and language-server holds.
         for r in &ledger {
             let line = match r {
-                OwnedResource::TestRun(t) => format!("test run {t}: stopped"),
+                OwnedResource::TestRun(t) => self.agent_end_test_run(id, *t),
                 OwnedResource::Capture(c) => format!("capture {c}: stopped"),
                 OwnedResource::LanguageServerHold(k) => {
                     format!("language server hold {k}: released with its debug session")

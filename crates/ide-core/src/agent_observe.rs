@@ -237,6 +237,8 @@ pub(crate) struct ObserveState {
     sources_asked: BTreeSet<(u64, u64)>,
     /// Evidence records (AG-009).
     pub(crate) evidence: crate::agent_evidence::EvidenceState,
+    /// The session's test runs (AG-013), bounded by its launch budget.
+    pub(crate) test_runs: Vec<crate::agent_tests::AgentTestRun>,
 }
 
 /// What an execution operation led to, as the agent is told.

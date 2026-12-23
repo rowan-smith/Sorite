@@ -1047,6 +1047,66 @@ fn ai_agents(theme: &str) {
     shoot(&mut h, "guides/ai/agents", theme);
 }
 
+/// The charter dialog for an agent's verification run (AG-013): the
+/// agent asks to run one discovered test file with `tests.run`; the
+/// dialog lists the tests, which the person can narrow.
+fn ai_agent_tests(theme: &str) {
+    use ide_core::contracts::wire::{CharterRequest, RootId};
+    let url = stub_model("1. Run tests/test_prices.py\n2. Report which tests fail");
+    let ws = example(theme, "python").settings(&ai_settings_for(theme, &url));
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("shop/prices.py"));
+    h.state_mut().ide.set_workspace_sharing(true).unwrap();
+    wait_long(&mut h, "the discovered tests", |app| {
+        app.ide
+            .test_projects()
+            .iter()
+            .any(|p| p.scanned && p.tests > 0)
+    });
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("sorite.ai.showAgents", &ctx);
+    frames(&mut h, 2);
+    let (_, run) = h
+        .state_mut()
+        .ide
+        .conversation_new_run("Check the price tests after my fix", false, true)
+        .unwrap();
+    wait_until(&mut h, "the plan", |app| {
+        app.ide.ai().agent_runs().any(|(_, s)| {
+            s.agent
+                .run
+                .as_ref()
+                .is_some_and(|r| r.state().label() == "waiting for plan approval")
+        })
+    });
+    let project = h.state().ide.test_projects()[0].id.clone();
+    let suite = h
+        .state()
+        .ide
+        .test_nodes(&project)
+        .into_iter()
+        .find(|n| n.item.kind == ide_core::languages::testing::TestKind::Suite)
+        .map(|n| n.item.id)
+        .expect("a test file");
+    let root = RootId(h.state().ide.roots()[0].id().0);
+    let request = CharterRequest {
+        roots: vec![root],
+        configurations: Vec::new(),
+        tests: vec![suite],
+        classes: vec!["tests.run".into()],
+        budgets: None,
+        purpose: "Run the price tests to verify the fix you applied".into(),
+    };
+    h.state_mut()
+        .ide
+        .agent_request_charter(run, &request)
+        .unwrap();
+    h.state_mut().review_charter(run);
+    settle(&mut h);
+    h.state_mut().toasts.clear();
+    shoot(&mut h, "guides/ai/agent-tests", theme);
+}
+
 /// Find Context in Index (P4-033): the question's names looked up in the
 /// symbol index, one suggestion added, and the preview listing every
 /// shared item with its source and class.
@@ -2473,6 +2533,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/toolbar/symbol-index", symbol_index, BOTH),
     ("guides/ai/no-provider", ai_no_provider, DARK),
     ("guides/ai/agents", ai_agents, BOTH),
+    ("guides/ai/agent-tests", ai_agent_tests, BOTH),
     ("guides/ai/chat", ai_chat, BOTH),
     ("guides/ai/context", ai_context, BOTH),
     ("guides/ai/citations", ai_citations, BOTH),

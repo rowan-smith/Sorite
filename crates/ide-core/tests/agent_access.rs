@@ -163,8 +163,8 @@ const ALL: &[&str] = &[
 /// The access decisions (AG-006, 2026-12-18; normal sessions, 2026-12-22):
 /// where agent debugging is unavailable (macOS product builds) agents get
 /// no operation class; where it is available (Linux, Windows, test builds)
-/// only the classes of the packages that have landed (AG-007 to AG-009);
-/// `tests.run` waits for AG-013.
+/// only the classes of the packages that have landed (AG-007 to AG-009,
+/// and `tests.run` with AG-013).
 #[test]
 fn agents_get_only_landed_classes_and_none_where_unavailable() {
     for class in OperationClass::ALL {
@@ -185,7 +185,8 @@ fn agents_get_only_landed_classes_and_none_where_unavailable() {
             "debug.execution",
             "debug.disassembly",
             "debug.terminate",
-            "prediction.compare"
+            "prediction.compare",
+            "tests.run"
         ]
     );
     const {
@@ -278,7 +279,7 @@ fn the_charter_rule_decides_layer_by_layer() {
             "propose",
         )
         .unwrap();
-    // Tasks are not reachable through any charter class yet.
+    // Tasks other than the charter's test runs are not reachable.
     let r = reason(f.ide.agent_call(
         &cx,
         Request::new(AccessClass::Privileged(Privilege::Process)),
@@ -610,6 +611,8 @@ fn every_agent_tool_in_a_session_goes_through_the_charter() {
             }
             "sorite.diagnose" => serde_json::json!({ "claims": [{ "claim": "x" }] }),
             "sorite.propose_fix" => serde_json::json!({ "diagnosis": 999, "explanation": "x" }),
+            "sorite.tests_run" => serde_json::json!({ "project": "none" }),
+            "sorite.tests_results" | "sorite.tests_cancel" => serde_json::json!({ "run": 999 }),
             _ => serde_json::json!({}),
         };
         let input = ide_ai::tools::ToolInput::new(&def.id, args, String::new(), Vec::new());

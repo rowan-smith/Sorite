@@ -274,7 +274,7 @@ Evidence is a typed record in the core, not prose:
 - A proposed fix is an ordinary reviewed proposal (Existing transaction engine) with the diagnosis attached. The agent cannot apply it.
 - **Verification:** after the person applies a proposal (there is no scratch copy or shadow workspace in this proposal), the agent may run approved verification tests (`tests.run`) and re-run the approved debug configuration; results are observed evidence linked to the proposal.
 
-Evidence records, diagnosis and fix proposals are implemented in AG-009, in normal sessions on Linux and Windows since 2026-12-22 ([ledger](../../roadmap/agentic-operation-validation.md#ag-009)); verification runs (`tests.run`) come with AG-013.
+Evidence records, diagnosis and fix proposals are implemented in AG-009, in normal sessions on Linux and Windows since 2026-12-22 ([ledger](../../roadmap/agentic-operation-validation.md#ag-009)); verification runs (`tests.run`) since AG-013: a test run started after the person applied a session's proposal lists that proposal in its results and evidence ([ledger](../../roadmap/agentic-operation-validation.md#ag-013)).
 
 ## 7. Ownership and cleanup
 
