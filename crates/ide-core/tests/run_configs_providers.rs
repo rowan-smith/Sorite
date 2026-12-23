@@ -147,6 +147,7 @@ impl LanguageProvider for FakeLang {
                 std::env::temp_dir(),
                 serde_json::json!({ "processId": process_id }),
             ),
+            DebugRequest::Module { .. } => return Err(DebugRequest::module_refused("Fake")),
         };
         let _ = program;
         Ok(LaunchPlan {
@@ -654,6 +655,55 @@ fn a_debugger_written_before_contract_3_1_refuses_variables_and_says_so() {
         .unwrap();
     debug_id(&f.ide, &session, 0);
     f.ide.stop_run_session(&session).unwrap();
+}
+
+/// Why a run configuration's debug start failed: refused at once, or
+/// its component failed.
+fn debug_refusal(ide: &mut Ide, id: &str) -> String {
+    match ide.start_run_configuration(id, RunMode::Debug) {
+        Err(e) => e,
+        Ok(session) => {
+            wait(ide, "the refusal", |ide| {
+                ide.run_session(&session).is_some_and(|s| s.is_finished())
+            });
+            match &ide.run_session(&session).unwrap().components[0].state {
+                ide_core::run_sessions::ComponentState::Failed(why) => why.clone(),
+                other => panic!("not refused: {other:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn a_module_launch_is_refused_by_debuggers_without_one_and_starts_nothing_else() {
+    let mut f = fixture_with(&["apia", "olda"]);
+    for (lang, expected) in [("olda", "contract 3.0"), ("apia", "not started as modules")] {
+        let mut config = RunConfiguration::new(lang, lang, RunKind::Launch);
+        config.project = Some(project_of(&f.ide, lang));
+        config.module = Some("app.main".into());
+        f.ide
+            .save_run_configuration(config, Scope::Private, None)
+            .unwrap();
+        let why = debug_refusal(&mut f.ide, lang);
+        assert!(why.contains(expected), "{lang}: {why}");
+        assert!(f.ide.debug_sessions().is_empty(), "{lang}: nothing started");
+    }
+    // A module name is checked before anything is saved.
+    let mut bad = RunConfiguration::new("bad", "bad", RunKind::Launch);
+    bad.project = Some(project_of(&f.ide, "apia"));
+    bad.module = Some("-c".into());
+    assert!(
+        f.ide
+            .save_run_configuration(bad.clone(), Scope::Private, None)
+            .is_err()
+    );
+    bad.module = Some("app".into());
+    bad.program = Some("old/app.txt".into());
+    assert!(
+        f.ide
+            .save_run_configuration(bad, Scope::Private, None)
+            .is_err()
+    );
 }
 
 #[test]

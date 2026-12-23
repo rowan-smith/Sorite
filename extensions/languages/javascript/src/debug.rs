@@ -295,6 +295,9 @@ impl NodeDebug {
         config: &DebugConfig,
         server: &Path,
     ) -> Result<LaunchPlan, ProviderError> {
+        if matches!(config.request, DebugRequest::Module { .. }) {
+            return Err(DebugRequest::module_refused("JavaScript"));
+        }
         let DebugRequest::Launch { program, args } = &config.request else {
             return Err(ProviderError::Failed(
                 "Attaching to a running Node.js process is not supported yet; start it from Sorite instead."

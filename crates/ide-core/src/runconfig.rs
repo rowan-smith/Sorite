@@ -316,6 +316,10 @@ pub struct RunConfiguration {
     /// (custom).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
+    /// Launch: a module of the project run by name (`python -m
+    /// <module>`, P4-026) instead of a program or target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,
     /// Relative to the folder.
@@ -366,6 +370,7 @@ impl RunConfiguration {
             toolchain: None,
             build_configuration: None,
             program: None,
+            module: None,
             args: Vec::new(),
             cwd: None,
             env: Vec::new(),
@@ -1086,10 +1091,29 @@ pub fn check(config: &RunConfiguration, scope: Scope) -> Vec<Issue> {
     }
     match &config.kind {
         RunKind::Launch => {
-            if config.target.is_none() && config.program.is_none() {
+            let starts = [
+                config.target.is_some(),
+                config.program.is_some(),
+                config.module.is_some(),
+            ];
+            match starts.iter().filter(|s| **s).count() {
+                0 => issues.push(Issue::error(
+                    Some(id),
+                    "a launch needs a target, a program or a module",
+                )),
+                1 => {}
+                _ if config.module.is_some() => issues.push(Issue::error(
+                    Some(id),
+                    "a launch of a module names no target or program",
+                )),
+                _ => {}
+            }
+            if let Some(module) = &config.module
+                && !ide_languages::provider::DebugRequest::valid_module(module)
+            {
                 issues.push(Issue::error(
                     Some(id),
-                    "a launch needs a target or a program",
+                    format!("`{module}` is not a module name (dotted names only, as `pkg.cli`)"),
                 ));
             }
             if let Some(program) = &config.program

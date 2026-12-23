@@ -78,6 +78,7 @@ impl LanguageProvider for NativeDebug {
             }
         };
         let cwd = match &config.request {
+            DebugRequest::Module { .. } => return Err(DebugRequest::module_refused("C and C++")),
             DebugRequest::Launch { program, .. } => {
                 if !program.is_absolute() || !program.is_file() {
                     return Err(ProviderError::Invalid(format!(
@@ -112,6 +113,9 @@ impl LanguageProvider for NativeDebug {
                         "stopOnEntry": false,
                     }),
                     DebugRequest::Attach { process_id } => serde_json::json!({ "pid": process_id }),
+                    DebugRequest::Module { .. } => {
+                        unreachable!("module launches are refused above")
+                    }
                 },
             ),
             // GDB's documented DAP launch and attach arguments.
@@ -129,6 +133,9 @@ impl LanguageProvider for NativeDebug {
                         "stopAtBeginningOfMainSubprogram": false,
                     }),
                     DebugRequest::Attach { process_id } => serde_json::json!({ "pid": process_id }),
+                    DebugRequest::Module { .. } => {
+                        unreachable!("module launches are refused above")
+                    }
                 },
             ),
         };

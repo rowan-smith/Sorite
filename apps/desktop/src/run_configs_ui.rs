@@ -441,6 +441,7 @@ fn form(
             Field::Project => hinted(ui, label, &mut d.project, field.hint(&kind)),
             Field::Target => hinted(ui, label, &mut d.target, field.hint(&kind)),
             Field::Program => hinted(ui, label, &mut d.program, field.hint(&kind)),
+            Field::Module => hinted(ui, label, &mut d.module, field.hint(&kind)),
             Field::Folder => hinted(ui, label, &mut d.cwd, field.hint(&kind)),
             Field::Toolchain => hinted(ui, label, &mut d.toolchain, field.hint(&kind)),
             Field::BuildConfiguration => {

@@ -29,6 +29,8 @@ pub enum Field {
     Project,
     Target,
     Program,
+    /// Launch: a module run by name (`python -m`, P4-026).
+    Module,
     Arguments,
     Folder,
     Environment,
@@ -53,6 +55,7 @@ impl Field {
             Field::Target => "Target",
             Field::Program if *kind == RunKind::Custom => "Command",
             Field::Program => "Program",
+            Field::Module => "Module",
             Field::Arguments => "Arguments",
             Field::Folder => "Working folder",
             Field::Environment => "Environment",
@@ -76,6 +79,7 @@ impl Field {
             Field::Target => "a binary, startup project, main class or script",
             Field::Program if *kind == RunKind::Custom => "a name on PATH, or a path",
             Field::Program => "a file inside the folder (relative)",
+            Field::Module => "a module run by name, as python -m pkg.cli",
             Field::Arguments => "one per line, passed exactly as written",
             Field::Folder => "relative to the folder (empty: the folder)",
             Field::Toolchain => "a requirement such as dotnet>=8 or node",
@@ -99,6 +103,7 @@ pub fn fields(kind: &RunKind) -> &'static [Field] {
             Project,
             Target,
             Program,
+            Module,
             Arguments,
             Folder,
             Environment,
@@ -344,6 +349,7 @@ pub struct Draft {
     pub project: String,
     pub target: String,
     pub program: String,
+    pub module: String,
     pub args: String,
     pub cwd: String,
     pub env: Vec<EnvRow>,
@@ -429,6 +435,7 @@ impl Draft {
             project: text(&config.project),
             target: text(&config.target),
             program: text(&config.program),
+            module: text(&config.module),
             args: config.args.join("\n"),
             cwd: text(&config.cwd),
             env: config
@@ -518,6 +525,9 @@ impl Draft {
         }
         if has(Field::Program) {
             c.program = optional(&self.program);
+        }
+        if has(Field::Module) {
+            c.module = optional(&self.module);
         }
         if has(Field::Arguments) {
             c.args = crate::model::tasks::args_from_text(&self.args);

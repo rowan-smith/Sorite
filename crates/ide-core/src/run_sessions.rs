@@ -344,6 +344,9 @@ impl Ide {
                 config.process,
             ) {
                 (RunKind::Attach, _, _, Some(pid)) => format!("attach to process {pid}"),
+                _ if config.module.is_some() => {
+                    format!("module `{}`", config.module.as_deref().unwrap_or_default())
+                }
                 (_, Some(program), _, _) => program_path(&folder, program).display().to_string(),
                 (_, None, Some(target), _) => format!("build, then debug `{target}`"),
                 _ => String::new(),
@@ -840,6 +843,30 @@ impl Ide {
             .project
             .clone()
             .ok_or_else(|| format!("{} names no project", config.name))?;
+        // A module by name: the project's tasks provider runs it
+        // (`python -m`), whether or not discovery listed it.
+        if let Some(module) = &config.module
+            && matches!(config.kind, RunKind::Launch)
+        {
+            let provider = self
+                .tasks_provider_id_of(&project)
+                .ok_or_else(|| format!("{project} has no tasks provider to run a module"))?;
+            return Ok(TaskConfig {
+                id,
+                label,
+                action: TaskAction::Run,
+                project: Some(project.clone()),
+                target: Some(module.clone()),
+                command: TaskCommand::Provider {
+                    provider,
+                    project,
+                    task: format!("module:{module}"),
+                },
+                extra_args: config.args.clone(),
+                cwd,
+                env,
+            });
+        }
         let report = self
             .current_or_stale_projects()
             .ok_or("projects have not been discovered yet; open the project first")?;
@@ -979,6 +1006,13 @@ impl Ide {
                     let project = project.ok_or("an attach needs a project (its debugger)")?;
                     attach_takes_nothing(&c.config)?;
                     c.debug = Some(self.debug_attach(&project, pid)?);
+                }
+                (RunKind::Launch, _, _) if c.config.module.is_some() => {
+                    let project = project.ok_or("debugging a module needs its project")?;
+                    let module = c.config.module.clone().unwrap_or_default();
+                    let options = self.debug_options(&c.config, &folder)?;
+                    c.debug =
+                        Some(self.debug_module_options(&project, &module, options, c.holder)?);
                 }
                 (_, Some(program), _) => {
                     let project = project.ok_or("debugging a program needs its project")?;

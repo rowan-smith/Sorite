@@ -70,7 +70,8 @@ use crate::task::{TaskAction, TaskPlan};
 /// [`crate::frameworks`]), P4-020. 3.23 added allocation profiles
 /// ([`crate::profiling::ProfileRequest::kind`]), Massif captures and
 /// conversions that write a file ([`crate::profiling::ProfileConversion::output`]),
-/// P4-025.
+/// P4-025. 3.24 added module launches ([`DebugRequest::Module`], Python's
+/// `python -m`), P4-026.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -79,7 +80,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 23);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 24);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
@@ -520,8 +521,43 @@ impl DebugConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DebugRequest {
-    Launch { program: PathBuf, args: Vec<String> },
-    Attach { process_id: u32 },
+    Launch {
+        program: PathBuf,
+        args: Vec<String>,
+    },
+    Attach {
+        process_id: u32,
+    },
+    /// Run a module of the project by name (contract 3.24), as Python's
+    /// `python -m <module>` does. A provider whose language has no such
+    /// launch refuses it with [`DebugRequest::module_refused`]; it never
+    /// treats it as another request.
+    Module {
+        module: String,
+        args: Vec<String>,
+    },
+}
+
+impl DebugRequest {
+    /// The refusal of a module launch by a provider that has none.
+    pub fn module_refused(language: &str) -> ProviderError {
+        ProviderError::Invalid(format!(
+            "{language} programs are not started as modules; choose a program instead"
+        ))
+    }
+
+    /// Whether `name` is a dotted module name (`pkg.sub.mod`): letters,
+    /// digits and underscores, not starting with a digit, at most 256
+    /// bytes. Nothing else may reach an interpreter's `-m`.
+    pub fn valid_module(name: &str) -> bool {
+        name.len() <= 256
+            && !name.is_empty()
+            && name.split('.').all(|part| {
+                let mut chars = part.chars();
+                chars.next().is_some_and(|c| c == '_' || c.is_alphabetic())
+                    && chars.all(|c| c == '_' || c.is_alphanumeric())
+            })
+    }
 }
 
 /// What the debugger host will start: an adapter and its typed launch.
