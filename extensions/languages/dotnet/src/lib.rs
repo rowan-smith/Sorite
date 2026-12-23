@@ -14,6 +14,7 @@ pub mod assembly;
 mod dependencies;
 pub mod frameworks;
 mod inspections;
+pub mod literals;
 mod packages;
 mod predict;
 mod profiling;
@@ -54,6 +55,10 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(providers::DotnetDebug::new()),
         Arc::new(predict::CSharpPrediction::new()),
         Arc::new(dependencies::NuGetDependencies::new()),
+        Arc::new(ide_language_api::embedded::LiteralsProvider::new(
+            "sorite.csharp/literals",
+            Arc::new(literals::CSharpLiterals),
+        )),
         Arc::new(
             ServerProvider::new("sorite.csharp/csharp-ls", csharp_ls())
                 .with_refactorings(refactorings::TABLE)

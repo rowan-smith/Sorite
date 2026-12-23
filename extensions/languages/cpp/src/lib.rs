@@ -22,6 +22,7 @@ use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 mod debug;
 mod dependencies;
 mod inspections;
+pub mod literals;
 mod model;
 mod msvc;
 mod packages;
@@ -66,6 +67,10 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(debug::NativeDebug::new()),
         Arc::new(predict::CppPrediction::new()),
         Arc::new(dependencies::NativeDependencies::new()),
+        Arc::new(ide_language_api::embedded::LiteralsProvider::new(
+            "sorite.cpp/literals",
+            Arc::new(literals::CppLiterals),
+        )),
     ]
 }
 

@@ -21,6 +21,7 @@ mod dependencies;
 pub mod frameworks;
 pub mod generated;
 mod inspections;
+pub mod literals;
 mod model;
 mod packages;
 mod predict;
@@ -74,6 +75,10 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(debug::NodeDebug::new()),
         Arc::new(predict::JsPrediction::new()),
         Arc::new(dependencies::NodeDependencies::new()),
+        Arc::new(ide_language_api::embedded::LiteralsProvider::new(
+            "sorite.javascript/literals",
+            Arc::new(literals::JsLiterals),
+        )),
     ]
 }
 

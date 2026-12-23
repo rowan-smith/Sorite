@@ -36,7 +36,17 @@ An analyser also checks code inside string literals of another language, such as
 let q = "SELECT id FROM users WHERE name = $1";
 ```
 
-The host language's `literals` provider decodes the literal (escapes, and f-string fields as opaque placeholders). The analyser then sees the decoded text as a virtual document, and its diagnostics come back to the right characters of the host, with source `sql (embedded)`. Content alone never makes a region, and `language=none` turns a literal off.
+The host language's `literals` provider decodes the literal (escapes, and interpolation holes as opaque placeholders). These host languages have one:
+
+| Host | Literals decoded | Not decoded yet |
+| --- | --- | --- |
+| Rust | `"…"`, raw `r#"…"#` | byte and C strings |
+| Python | all string forms, f-string fields, implicit concatenation | `+` concatenation |
+| JavaScript, TypeScript | `'…'`, `"…"`, template strings (`${…}` as placeholders) | legacy octal escapes |
+| Java | `"…"`, text blocks (incidental indentation removed) | |
+| C# | `"…"`, `@"…"`, raw `"""…"""`, interpolated `$"…"` and `$@"…"` | interpolated raw strings, `u8` literals |
+| C, C++ | `"…"` with an encoding prefix, raw `R"d(…)d"` | adjacent literals joined by the compiler |
+ The analyser then sees the decoded text as a virtual document, and its diagnostics come back to the right characters of the host, with source `sql (embedded)`. Content alone never makes a region, and `language=none` turns a literal off.
 
 A region whose language has a built-in grammar (for example `// language=json`) is also highlighted in that language, through the same source map. Host code inside an f-string keeps the literal's colour. SQL and regex have no grammar, so their literals are not highlighted yet (lexical highlighting is P4-035).
 

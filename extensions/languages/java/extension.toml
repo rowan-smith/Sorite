@@ -47,6 +47,7 @@ provider_contract = 3
 project = "sorite.java/project"
 toolchain = "sorite.java/toolchain"
 semantic = "sorite.java/jdtls"
+literals = "sorite.java/literals"
 tasks = "sorite.java/tasks"
 tests = "sorite.java/tasks"
 profiling = "sorite.java/tasks"
