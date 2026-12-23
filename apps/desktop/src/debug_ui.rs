@@ -654,7 +654,13 @@ fn breakpoints_tab(
                     );
                     let name = format!("{} logged {text}", b.text);
                     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &name));
-                    paint_texts(ui, labels, rect, style::sizes(ui.ctx()).indent * 2.0, &[(text, c.muted)]);
+                    paint_texts(
+                        ui,
+                        labels,
+                        rect,
+                        style::sizes(ui.ctx()).indent * 2.0,
+                        &[(text, c.muted)],
+                    );
                 }
             }
             for (index, d) in view.data_breakpoints.iter().enumerate() {
