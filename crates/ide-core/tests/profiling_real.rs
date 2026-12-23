@@ -1155,6 +1155,7 @@ fn massif_finds_the_known_native_allocations_at_their_line() {
 }
 
 /// A Python with memray: `SORITE_MEMRAY_PYTHON`.
+#[cfg(unix)]
 fn memray_python() -> Option<PathBuf> {
     let python = std::env::var_os("SORITE_MEMRAY_PYTHON").map(PathBuf::from);
     let ok = python.as_ref().is_some_and(|p| {
@@ -1175,6 +1176,7 @@ fn memray_python() -> Option<PathBuf> {
 }
 
 /// `make_buffers` keeps 100 buffers of 100,000 bytes.
+#[cfg(unix)]
 const ALLOC_PY: &str = "keep = []
 def make_buffers():
     for _ in range(100):

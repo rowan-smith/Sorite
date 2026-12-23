@@ -391,7 +391,10 @@ mod tests {
             assert!(why.contains("other computers"), "{why}");
         }
         drop(private);
-        if cfg!(target_os = "linux") {
+        // Tests run in parallel: another one may have bound the freed port
+        // meanwhile. The refusal is checked only while nothing listens.
+        let free = ide_debug::connection::listener_owners(port).is_some_and(|o| o.is_empty());
+        if cfg!(target_os = "linux") && free {
             let why = check_endpoint("127.0.0.1", port).unwrap_err();
             assert!(why.contains("nothing is listening"), "{why}");
         }
