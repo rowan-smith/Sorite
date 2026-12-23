@@ -1491,3 +1491,30 @@ fn a_server_that_does_not_finish_starting_says_what_it_last_wrote() {
         "{message}"
     );
 }
+
+/// `initialize` may take as long as the start limit: the shorter limit of
+/// ordinary requests must not discard its answer.
+#[test]
+fn an_initialize_answer_slower_than_ordinary_requests_still_starts_the_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let config = fake_server(&["--delay", "initialize=600"]);
+    let mut manager = LanguageServiceManager::new(
+        ResourcePolicy {
+            request_timeout: Duration::from_millis(100),
+            init_timeout: Duration::from_secs(5),
+            ..policy(60_000)
+        },
+        || {},
+    );
+    let a = Document::from_text("fn main() {}\n");
+    let ua = uri(root, "a.rs");
+    manager
+        .open_document(&key(root), &config, ua.clone(), "rust", 0, || a.text())
+        .unwrap();
+    let state = wait_for(&mut manager, &[(ua, &a)], |event| match event {
+        ManagerEvent::StateChanged { state, .. } => Some(state.clone()),
+        _ => None,
+    });
+    assert_eq!(state, ServiceState::Running);
+}
