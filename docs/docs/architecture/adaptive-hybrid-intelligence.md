@@ -77,3 +77,53 @@ Automated acceptance: no-start sufficient fast path, demand escalation, compatib
 | P5-009/010/013/018/019, FINAL-000 | Unified settings/status, budget recheck, dogfooding and physical qualification |
 
 Phase 4 adds safe seams and small slices; Phase 4H owns policy experiments. Do not reopen completed packages or change checkpoint order. Phase 5 polishes existing UI, not a new workbench.
+
+## Verified hybrid intelligence: differential verification and capability promotion
+
+Owner-directed amendment, 2026-12-23. This is the correctness discipline for the existing adaptive hybrid architecture, not a second semantic subsystem. Apply to all languages incrementally. Retain Economy/Adaptive/Full names and approval rules. Resource policy never lowers required semantic authority.
+
+### Comparative verification
+
+Extend existing test suites, corpus, compatibility matrices, semantic facts and CI tiers with a small reusable test-only runner for fixture/snapshot, explicit build context, operation and capability-specific oracle. Start with C# native Rust syntax/index paths, csharp-ls, stock Microsoft Roslyn and Roslyn with the Stage 2 extension where applicable. Later adapters: rust-analyzer/rustc, JDT LS/javac, Python analysers, TypeScript/tsc, clangd/compiler fixtures, SQL dialect tools. No duplicate production engine, index, runtime or shadow querying. Run providers sequentially for resource comparisons, pinned versions, isolated fixture copies, matched source snapshots including unsaved changes, restored dependencies, target/configuration/features, trust and cache conditions. Only reviewed trusted fixtures may run code under existing supervised permissions; no customer source/secrets in CI artifacts.
+
+Record supported capability, scope, authority, completeness, freshness, provider/grammar version, project context, revision/generation and canonical locations. Normalise UTF-8 byte offsets, root-relative paths, symbol kind/container/identity, type representation, ordering and duplicates only by capability-specific equivalence rules. Provider-local IDs are not cross-provider identities; never merge distinct overloads, locations or bindings. Ambiguous identity stays unresolved. Compare overlapping scope, not approximate candidates as if complete.
+
+| Capability | Comparison |
+|---|---|
+| Declarations, outline, symbols | Expected locations/kinds/containers; precision and recall over declared scope |
+| Definitions, references, implementations | Bound symbol and location sets, role, coverage and completeness |
+| Completion | Required/forbidden candidates and applicable edits; ranking may differ |
+| Hover, diagnostics, classifications | Bound type/signature, rule meaning/severity/range; wording/provider-only rules may differ |
+| Folding, selection, embedded languages | Valid enclosing ranges, source maps, revision/provenance; alternatives allowed |
+| Framework and LINQ facts | Bound identities/types/relationships and evidence; convention candidates separate |
+| Refactorings/code actions | Target binding, reviewed resulting edits, compilation and behavioural/invariant checks; text need not match |
+
+Agreement is not proof: both C# servers use Roslyn. Require independently reviewed golden expectations, compiler assertions on pinned fixtures, property/metamorphic tests (incremental versus fresh), behavioural and regression tests where applicable. Compiler fixture tooling is test-only, not a new production host. Never execute LINQ queries to establish static facts. No majority vote, automatic golden refresh or unsupported-as-pass. Classify verified equivalent, legitimate difference, native defect, reference-provider defect, unsupported, approximate/incomplete, stale/context mismatch, unresolved and verification failure. Record reproducer and expected/actual evidence, comparable-case denominator and coverage per capability/context. Unresolved correctness blocks promotion in affected scope. Deterministic required correctness/security failures gate CI; numeric performance remains advisory. Fast deterministic tests in normal CI, real tools and broad comparisons in extended tier. Required missing tools fail under existing policy; experimental unavailable platforms are unverified, not passed.
+
+### Capability promotion
+
+Use existing capability/compatibility metadata (no duplicate registry). Experimental → comparative → supplementary/approximate → verified within declared scope → native-preferred for that scope after owner-reviewed evidence. Record supported constructs, exclusions, authority floor, oracle/version, accuracy/coverage, regressions, fallback and meaningful matched latency/resource benefit. Never elevate ADR 0099 confidence because providers agree: native syntax can be exact for syntax, approximate for semantics. Retain compiler fallback where needed; absent authority means partial/unavailable and refusal of unsafe mutations. Version/context/grammar changes or regression invalidate/restrict eligibility pending revalidation. No automatic default-provider replacement.
+
+Corpus: overloads, generics, extension/custom methods, partial/generated declarations, conditional compilation, multi-target/configuration, aliases/shadowing, nullable/conversions, cross-project, malformed/incomplete syntax, Unicode/encoding, unsaved edits, cancellation/restarts/stale replies and incremental consistency. Preserve discrepancies as focused regressions. Measure complete product and provider process trees, incremental native cost, cold/warm/edit latency, first useful/authoritative results, peak/retained/reclaimed memory, CPU, activation avoided, cancellation waste and correctness coverage. PSS/RSS not interchangeable.
+
+### ADR 0108 Stage 2 bounded initial slice
+
+After reconciliation of Stage 1 experiment into the Phase 4 working branch, retain csharp-ls default, Roslyn experimental/off by default. Stage 2 is one read-only extension assembly in selected Roslyn, same loaded workspace and compilation, existing snapshots/project contexts, pinned compatibility, revision/generation/cancellation and bounded fact replies. Test representative native declaration/structural capabilities and new LINQ operator chains, element types, IEnumerable/IQueryable, deferred execution and materialisation. Native candidates from existing syntax only remain approximate. Unknown/custom operators, runtime behaviour and provider translation stay unresolved where not proven. Stock servers do not expose all LINQ operation-tree facts: mark unsupported, use independent compiler/operation-tree fixtures and compare overlapping capabilities. No extra production process/index, query execution, Change Signature, Safe Delete or mutations. Measure incremental extension cost against stock servers and native path, larger/multi-target solutions and cross-platform evidence. Stage 3, default change and csharp-ls fork/new host remain separate approvals.
+
+Record Stage 1's 10 s reference-search deadline in shared scheduling: operation-specific interactive/long-running deadlines, cancellable progress, partial results when supported, equivalent-request coalescing, bounded queues/backpressure, stale/generation protection; no global timeout increase or retry loops that restart expensive work. Cancellation does not guarantee server CPU stops. Record client code-action menus, version-pinned .NET context selection; Razor unverified. Investigate lower-cost csharp-ls hosting if evidence warrants, no fork/new production host without approval.
+
+### Verification delivery trace
+
+| Placement | Required work |
+|---|---|
+| ADR 0108 Stage 2 | Small C# differential slice, independent LINQ oracle, comparative cost report and owner review |
+| P4-035/037 | Existing capability/context/version metadata, scope eligibility, no new runtime |
+| P4-040 | Integrated deterministic discrepancies, incremental consistency and stale/failure regressions |
+| P4-041 | Permission, provenance, no false authority, bounded comparison input/privacy; no product shadow providers |
+| P4-042 | Cross-platform real-tool comparative evidence and compatibility matrix |
+| P4-043 | Independent trace, unresolved discrepancies and promotion review |
+| P4H-001/002/004/009/010/011/017 | Matched comparisons, deadlines/scheduling, adaptive activation/retention/cache tuning and owner-reviewed adoption |
+| P4E-001/900 | Shared verified capabilities, stale/partial/unavailable and disabled-provider tests, no duplicate backends |
+| P5-009/010/013/018/019, FINAL-000 | Existing validated Economy/Adaptive/Full modes, honest readiness, budget/physical recheck |
+
+Do not reopen completed packages, renumber queue or expand current critical path. Use next existing applicable package for carried work. This owner-authorised planning amendment does not claim that the experimental branch is merged or Stage 2 delivered; preserve existing stage approvals.

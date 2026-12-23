@@ -130,3 +130,7 @@ Measure profile catalogue overhead, activation on actual demand, workspace switc
 ## Amendment 2026-12-23: adaptive hybrid intelligence
 
 Implement Rust-first reversible experiments per /docs/docs/architecture/adaptive-hybrid-intelligence.md. Attribute whole-tree memory, test version-supported priming/concurrency/LRU/check scheduling; preserve semantic scope, explicit full checks, build context, trust and correctness. Evaluate sharing, hysteresis, leases, restart cost and Economy/Adaptive/Full modes; no arbitrary kills, workspace splitting or upstream fork. Baseline default pending owner review.
+
+## Amendment 2026-12-23: verified hybrid intelligence
+
+Measure native, csharp-ls, stock Roslyn and extended Roslyn (when authorised) sequentially on equivalent workloads, other providers incrementally: whole-tree PSS/RSS as available, incremental native overhead, peak/retained/reclaimed memory, CPU, first useful/authoritative result, warm/edit latency and avoided activation. Pair with differential correctness coverage and independent oracles. Evaluate scope-specific native promotion and validated policy modes through existing owner checkpoint. No default change or multiple resident C# servers without separate approval.

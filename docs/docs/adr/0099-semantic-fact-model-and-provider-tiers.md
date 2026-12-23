@@ -35,3 +35,7 @@ Today every semantic answer comes live from a language server or from Tree-sitte
 ## Validation
 
 `ide-contracts` property tests (identity, ordering, staleness) and wire shape tests; `ide-language-api` fake host tests (every relation at every tier, cancellation, stale generations, bounds, random interleavings); `ide-core` mapping tests. See the [Phase 4 ledger](../roadmap/phase-4-validation.md#p4-002).
+
+## Amendment 2026-12-23: verified hybrid intelligence
+
+Extend this contract with [verified hybrid intelligence](../architecture/adaptive-hybrid-intelligence.md#verified-hybrid-intelligence-differential-verification-and-capability-promotion). Existing confidence, identity and freshness rules remain. Prefer native results only when their capability/context meets required authority, completeness and freshness and is independently verified. Compare equivalent native/provider workloads against reviewed golden/compiler evidence, not provider majority agreement. Promotion never raises confidence just because providers agree; approximate, unsupported and stale results stay explicit; unsafe operations fail closed. Reuse existing metadata and test infrastructure. No parallel production semantic engines or new host approved.
