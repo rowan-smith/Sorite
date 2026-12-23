@@ -193,7 +193,7 @@ Status of every Phase 4 package against what Phase 3 delivered, read from the [P
 | P4-020 to P4-022 Framework intelligence | Missing | Only what language servers provide | Framework contract and modules |
 | P4-023 Advanced editor | Partial | Phase 3 011 and 012, the native editor (NF-001 to NF-029): carets, folding, templates, sticky scroll | Structural selection, postfix, large documents; two carried defects |
 | P4-024 Testing maturity | Done | Test explorer, coverage, opt-in continuous testing (026, 027) | Persistent index, history, flaky evidence, impacted tests |
-| P4-025 Profiling maturity | Partial | Profilers in six ecosystems (031 to 033) | Memory, GC and threads (approved deferral from 032), comparison, persistence |
+| P4-025 Profiling maturity | Done | Profilers in six ecosystems (031 to 033) | Memory, GC and threads (approved deferral from 032), comparison, persistence |
 | P4-026 Debugging maturity | Partial | Logpoints, conditional, function and data breakpoints, attach, concurrent sessions (019) | Tracepoints, multi-process, remote attach, visualisers; real Java debugging (carried) |
 | P4-027 Predictive debugging | Partial | Prediction in six ecosystems (020) | Exception and nullability forecasts, explanations, suggestions |
 | P4-028, P4-029 Database | Gated | `sorite.sql` language, embedded SQL, plan inspector (no connections) | Owner approval needed |
@@ -2183,3 +2183,70 @@ Place: the Tests tool window (U14). **Find Affected Tests** and **Run Affected T
 - **Code stamps** cover files with known source and build extensions only. A change in another file the tests read (data, templates) leaves the stamp equal and could make a real regression look flaky. A listing cut by the snapshot bounds gives no stamp, so there is no flaky mark.
 - **The writers review fixture** (`tests/fixtures/writers.txt`) scans top-level core modules only. The new `test_explorer/store.rs` writes only its cache files, and it is described here and in the module documentation.
 - **Restored results** are shown stale until a run; their details (other than the failure message) and durations of results beyond the newest are kept only as numbers.
+
+## P4-025: Profiling maturity: allocations, runtime timeline, kept profiles {#p4-025}
+
+Profile configurations can now measure allocations as well as CPU time, each with its runtime's own tool. Flight Recorder GC pauses and lock waits form a timeline, captures that name threads show each thread's share, and hotspots link to their source, their file's tests and its history. Comparisons refuse profiles that count different things and note the remaining differences. A profile can be kept by name between sessions.
+
+### Changed files {#p4-025-files}
+
+- Capture readers (`crates/ide-profiling`): `lib.rs` (threads, timeline and their bounds in the shared model, Massif detection), `jfr.rs` (allocation samples as bytes with the allocated class as innermost frame, GC pauses, lock waits, thread names), new `massif.rs`, `speedscope.rs` (byte profiles; profiles in another unit left out, as memray's counts are), `perf.rs` (threads from `comm tid`), `tests/captures.rs`.
+- Contract 3.23 (`crates/ide-language-api/src/profiling.rs`, `provider.rs`): `ProfileKind` on `ProfileRequest`, `CaptureFormat::{V8HeapProfile, Massif}`, `ProfileConversion::output`, shared `massif_plan`.
+- Providers: JavaScript `--heap-prof`; Java allocation events and the timeline events for both kinds; Python memray, plus the project's `.venv` now used as for its dependencies (it was ignored unless an interpreter was selected); Rust and C++ through `massif_plan`; .NET refuses allocations with the reason.
+- Core (`crates/ide-core/src/profiling.rs`, new `profiling/kept.rs`, `runconfig.rs`, `config.rs`, `settings_catalogue.rs`): `profile_kind` in profile configurations, conversions to a file, converted captures kept readable, `keep_profile`, `rename_kept_profile`, `restore_kept_profiles`, `open_kept_profile`, `profile_comparison_notes`, allocation-format refusal in `compare_profiles`, `ProfileState::Stored`, `ProfileSource::Kept`, `[profiling] kept_days`.
+- Workbench and native app: `model/profiler.rs` and `apps/desktop/src/profiler_ui.rs` (Threads and Timeline tab, Keep and Rename, hotspot menu, comparison notes, byte figures), `model/run_configs.rs` and `run_configs_ui.rs` (the **Measure** field).
+- Tests: `ide-core/tests/profiling.rs` (two new tests and a kept converted profile), `profiling_real.rs` (four real allocation captures), `apps/desktop/src/profiler_tests.rs`, unit tests in `jfr.rs`, `massif.rs`, `kept.rs`, provider tests.
+- Docs: `guides/profiling-and-resources.md`, `architecture/profiling.md`, reference settings, the six language matrices (profiling cells), `limitations.md`.
+
+### Decisions {#p4-025-decisions}
+
+- **One profile model.** Allocation profiles reuse the shared tree with byte weights (Phase 3 037), so hotspots, flame graph, comparison and source links need nothing new. Threads and the timeline are optional parts of the same model, bounded at 1,024 threads and 10,000 events with the rest counted.
+- **What the bytes mean differs per tool** (Node: sampled allocations live at exit; Java: sampled allocations; Massif: the heap at its largest snapshot; memray: peak heap). Allocation profiles of different formats are therefore refused for comparison, not only CPU against bytes. Other differences (profiler, configuration, an incomplete profile) are shown as notes, not refusals.
+- **Massif with every snapshot detailed** (`--detailed-freq=1`): by default only every tenth snapshot keeps its tree, which made the known 10,000,000 bytes read as 9,900,000 in the real test. Massif's runtime cost is disclosed in the guide.
+- **memray writes its conversion to a file**, so the contract gained `ProfileConversion::output` rather than piping through a shell.
+- **Kept only when asked.** Unkept profiles keep the Phase 3 rule (deleted with the session). A kept profile copies its readable capture and the provider's frame locations, so it opens in a later session without the provider or its tools. It is listed when the Profiler is first shown and read only when selected. Retention: `profiling.kept_days` (30) and at most 32.
+- **Links** reuse existing services: tests through affected tests for the frame's file (P4-024, with bases), history through the version-control history view. No new index.
+- **Not added:** heap snapshots with retained sizes, .NET allocation and GC events, `dotnet-counters`, `heaptrack`, live counters. Each needs its own reader or runtime attachment. They are carried (below), not claimed.
+
+### Requirement trace {#p4-025-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Allocation profiling where the tools support it, from a run configuration | `profiling_real`: `a_node_heap_profile_finds_the_known_allocations_at_their_line`, `flight_recorder_allocations_name_the_allocating_method_and_keep_gc_pauses`, `massif_finds_the_known_native_allocations_at_their_line` (exactly 10,000,000 bytes), `memray_finds_the_known_python_allocations_at_their_line`; provider unit tests; .NET refusal in `dotnet` plan |
+| JVM GC and allocations from Flight Recorder | Same Java test (GC pauses on the timeline); `captures` `flight_recorder_allocations_read_as_bytes_with_classes_threads_and_a_timeline` |
+| Thread and contention views | JFR lock waits with stacks (same capture test); per-thread shares from JFR, perf (`perf_samples_name_their_threads`) and speedscope profiles |
+| Comparison with compatible-metadata checks | `allocation_profiles_compare_only_within_one_format_and_differences_are_noted`; CPU against bytes refused (Phase 3 test kept) |
+| Persistent, named sessions with retention and deletion | `a_kept_profile_survives_a_restart_and_deleting_it_deletes_its_copy`; kept converted profile with provider locations in `a_capture_is_converted_by_its_providers_tool_and_frames_are_located_only_in_the_project`; `kept.rs` unit test (owner-only modes, expiry, bound of 32, foreign folders skipped) |
+| Links from hotspots to source, tests and history | Hotspot menu in `profiler_ui.rs` (Open Source, Find Tests for This File, Show File History); source links tested since Phase 3 031 |
+| Malformed and huge captures | `massif.rs` `broken_and_empty_files_are_refused`; `a_huge_timeline_is_bounded_and_counted`; capture size bound unchanged (128 MiB) |
+| No profiler without an explicit action; nothing while hidden | Unchanged run path; kept profiles are listed only when the Profiler is shown (`follow_profiler`) and read only when selected |
+| Captures local, never sent | Kept copies in owner-only folders under the cache; no new export path |
+| Matrices list each runtime's profile kinds with evidence | Profiling cells of the six language matrices |
+
+### Measurements {#p4-025-measurement}
+
+No performance measurement was taken beyond the tests. The four real allocation tests ran in 2.3 s together on the development VM (Linux x86_64, 4 cores; Node 22.23.5, OpenJDK 21.0.13 `jfr`, Valgrind 3.22 with gcc, memray 1.21.0 on Python 3.13), debug build. Massif slows the program it runs; its overhead on a real workload is not measured.
+
+### Unified UI {#p4-025-unified-ui}
+
+Place: the Profiler (bottom dock, U14). New: the **Threads and Timeline** tab next to Flame Graph, **Keep…** and **Rename…** with an inline name field in the profile list, a hotspot context menu, comparison notes in the warning colour, and byte figures in the summary. The configuration form gains **Measure** (CPU time or Allocations) for profile configurations. Shared buttons, labels, links and selects only, and every control is named (`assert_every_control_named` in `the_profiler_window_shows_threads_the_timeline_and_keeps_a_profile`). No new commands. Native only.
+
+### Validation {#p4-025-validation}
+
+- `cargo test -p ide-profiling`: pass (lib 4, captures 20).
+- `cargo test -p ide-core --features testing --lib --test profiling --test settings_catalogue --test run_configs --test subsystems --test foundations --test commands`: pass.
+- `cargo test -p ide-core --features testing --test profiling_real -- --ignored --test-threads=1` for the Node, TypeScript, Java and allocation tests (with `SORITE_MEMRAY_PYTHON=<venv with memray>`): pass. Not run here: the .NET (no dotnet-trace on the VM), py-spy (not installed) and perf (VM kernel refuses) slices.
+- Provider unit tests (`profiling` filter) in the six language crates and `ide-language-api`: pass.
+- `cargo test -p ide-workbench`; `cargo test -p sorite-desktop --bin sorite profiler`: pass. `cargo check` of the session host: clean.
+- `cargo clippy … -D warnings`, `cargo fmt --all --check`, `tools/docs/reference.py --check`, `tools/docs/language_matrix.py --check`: clean.
+- Not run: Windows and macOS (next shared CI run), the docs site build.
+
+### Limits and carried items {#p4-025-limits}
+
+- **.NET:** allocation profiles, GC events (`dotnet-trace` GC providers), `dotnet-counters` and `dotnet-gcdump` are not available; an allocation configuration for .NET is refused with the reason. Carried from the Phase 3 037 deferral list (items 3 and 4).
+- **Heap retention** (V8 `.heapsnapshot`, Java `hprof`, `.gcdump`: dominators and paths to roots) is not read. Carried (item 4).
+- **Native:** only Massif, on Linux; `heaptrack` is not read, and macOS and Windows report allocation profiles as unavailable. Carried (item 5, partly delivered).
+- **Live runtime counters** (item 7) are not sampled; the Resources window still shows per-process CPU, memory and threads.
+- **Thread timeline:** threads are shares, not a per-thread time axis; only Flight Recorder records GC pauses and lock waits. Formats without threads say so.
+- **Node heap profiles** hold only allocations still live at exit, so a program that frees what it allocated shows little.
+- **Kept profiles** on Windows rely on the cache folder being in the person's own profile (no ACL is set).

@@ -686,6 +686,21 @@
     "type": "string"
   },
   {
+    "default": 30,
+    "description": "Days a profile kept by name stays; older kept profiles are deleted when the Profiler next lists them.",
+    "group": "Build, Execution and Deployment",
+    "key": "profiling.kept_days",
+    "max": 3650,
+    "min": 0,
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Keep kept profiles (days)",
+    "type": "integer"
+  },
+  {
     "description": "Keep sampling processes while the Resources view is hidden. Off by default: a hidden monitor takes no samples.",
     "group": "Performance",
     "key": "resources.sample_when_hidden",

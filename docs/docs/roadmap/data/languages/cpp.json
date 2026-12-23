@@ -181,13 +181,15 @@
     },
     "profiling-coverage": {
       "status": "verified",
-      "summary": "Coverage through gcovr for builds configured with --coverage; CPU profiles sampled by Linux perf, hot functions opened at their lines.",
-      "detail": "Hosted CI runners refuse perf events, so perf recording is verified on the development VM (kernel 6.18, perf 6.8, software cpu-clock event); hardware counters on physical machines are not verified.",
+      "summary": "Coverage through gcovr; CPU profiles from Linux perf and allocation profiles from Valgrind Massif, opened at their lines.",
+      "detail": "Hosted CI runners refuse perf events, so perf recording is verified on the development VM (kernel 6.18, perf 6.8, software cpu-clock event); hardware counters on physical machines are not verified. Allocation profiles: Valgrind Massif, the heap at its largest snapshot, Linux only.",
       "evidence": [
         "test:crates/ide-core/tests/coverage_real.rs::cpp_coverage_through_gcovr",
         "test:crates/ide-core/tests/profiling_real.rs::a_c_program_is_sampled_by_perf_and_its_hot_function_opens_at_its_line",
         "doc:docs/docs/roadmap/phase-3-validation.md#027--coverage-and-opt-in-continuous-testing",
-        "doc:docs/docs/roadmap/phase-3-validation.md#033--rust-cc-python-and-jsts-profiling"
+        "doc:docs/docs/roadmap/phase-3-validation.md#033--rust-cc-python-and-jsts-profiling",
+        "test:crates/ide-core/tests/profiling_real.rs::massif_finds_the_known_native_allocations_at_their_line",
+        "doc:docs/docs/roadmap/phase-4-validation.md#p4-025"
       ],
       "platforms": [
         "Linux x86_64 (CI runner) coverage",

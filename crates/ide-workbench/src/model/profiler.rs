@@ -7,6 +7,10 @@
 //! `Arc`, never copied), and lays out the flame graph in the window's
 //! coordinates. A frame the profiler could not name reads `[unknown]`; a
 //! profile cut by a bound says it is incomplete.
+//!
+//! P4-025: allocation profiles (bytes), threads and the runtime timeline,
+//! profiles kept by name between sessions (listed when the window is
+//! first shown, read when opened), and comparison notes.
 
 use std::sync::Arc;
 
@@ -15,7 +19,7 @@ use ide_core::profiling::{
     BenchmarkEntry, BenchmarkId, ProfileEntry, ProfileId, ProfileSource, ProfileState,
 };
 use ide_profiling::bench::BenchDelta;
-use ide_profiling::{FlameRect, FrameDelta, Hotspot, Profile};
+use ide_profiling::{FlameRect, FrameDelta, Hotspot, Profile, RuntimeEvent};
 
 /// Hotspots listed for a profile.
 pub const MAX_HOTSPOTS: usize = 200;
@@ -29,17 +33,26 @@ pub enum Tab {
     #[default]
     Hotspots,
     Flame,
+    /// Threads and the runtime timeline (P4-025).
+    Runtime,
     Compare,
     Benchmarks,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::Hotspots, Tab::Flame, Tab::Compare, Tab::Benchmarks];
+    pub const ALL: [Tab; 5] = [
+        Tab::Hotspots,
+        Tab::Flame,
+        Tab::Runtime,
+        Tab::Compare,
+        Tab::Benchmarks,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
             Tab::Hotspots => "Hotspots",
             Tab::Flame => "Flame Graph",
+            Tab::Runtime => "Threads and Timeline",
             Tab::Compare => "Compare",
             Tab::Benchmarks => "Benchmarks",
         }
@@ -68,6 +81,12 @@ pub struct ProfilerView {
     /// The profile compared with the selected one (as "before").
     pub compare_with: Option<ProfileId>,
     pub comparison: Option<Result<Vec<FrameDelta>, String>>,
+    /// What makes the compared profiles hard to compare (P4-025).
+    pub comparison_notes: Vec<String>,
+    /// The profile being named to keep or rename, and the name typed.
+    pub naming: Option<(ProfileId, String)>,
+    /// A kept profile opened and still being read: selected once read.
+    pub opening: Option<ProfileId>,
     /// Two benchmark runs, before and after, and their comparison.
     pub bench_pair: (Option<BenchmarkId>, Option<BenchmarkId>),
     pub bench_comparison: Option<Result<Vec<BenchDelta>, Vec<String>>>,
@@ -98,6 +117,18 @@ impl ProfilerView {
         profiles.sort_by_key(|p| std::cmp::Reverse(p.id));
         self.profiles = profiles;
         self.benchmarks = ide.benchmarks();
+        if let Some(why) = ide.kept_profiles_error() {
+            self.error = Some(why.to_owned());
+        }
+        if let Some(id) = self.opening
+            && let Some(p) = self.profiles.iter().find(|p| p.id == id)
+            && p.state.is_finished()
+        {
+            self.opening = None;
+            if p.state == ProfileState::Ready {
+                self.select(ide, id);
+            }
+        }
         // Select the newest read profile when none is (or it went away).
         let keep = self
             .selected
@@ -144,10 +175,55 @@ impl ProfilerView {
 
     /// Compare the selected profile with `compare_with`.
     pub fn compare(&mut self, ide: &Ide) {
-        self.comparison = match (self.compare_with, self.selected.as_ref()) {
-            (Some(before), Some(s)) if before != s.id => Some(ide.compare_profiles(before, s.id)),
-            _ => None,
+        (self.comparison, self.comparison_notes) = match (self.compare_with, self.selected.as_ref())
+        {
+            (Some(before), Some(s)) if before != s.id => (
+                Some(ide.compare_profiles(before, s.id)),
+                ide.profile_comparison_notes(before, s.id),
+            ),
+            _ => (None, Vec::new()),
         };
+    }
+
+    /// Open a profile: select it when read, else read a kept one first.
+    pub fn open(&mut self, ide: &mut Ide, id: ProfileId) {
+        let state = self.profiles.iter().find(|p| p.id == id).map(|p| &p.state);
+        match state {
+            Some(ProfileState::Ready) => self.select(ide, id),
+            Some(ProfileState::Stored) => {
+                self.opening = Some(id);
+                self.done(ide.open_kept_profile(id));
+            }
+            _ => {}
+        }
+    }
+
+    /// Start naming `id` to keep it (or rename it when it is kept).
+    pub fn start_naming(&mut self, id: ProfileId) {
+        let name = self
+            .profiles
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| p.kept.as_ref().map_or(&p.label, |k| &k.name).clone())
+            .unwrap_or_default();
+        self.naming = Some((id, name));
+    }
+
+    /// Keep or rename the profile being named.
+    pub fn finish_naming(&mut self, ide: &mut Ide) {
+        let Some((id, name)) = self.naming.take() else {
+            return;
+        };
+        let kept = self.profiles.iter().any(|p| p.id == id && p.kept.is_some());
+        let result = if kept {
+            ide.rename_kept_profile(id, &name)
+        } else {
+            ide.keep_profile(id, &name)
+        };
+        if result.is_err() {
+            self.naming = Some((id, name));
+        }
+        self.done(result);
     }
 
     pub fn compare_benchmarks(&mut self, ide: &Ide) {
@@ -228,14 +304,14 @@ pub fn entry_text(e: &ProfileEntry) -> String {
         ProfileState::Reading => "reading the capture".to_owned(),
         ProfileState::Failed(why) => format!("failed: {why}"),
         ProfileState::Cancelled => "cancelled".to_owned(),
+        ProfileState::Stored => "kept; opens when selected".to_owned(),
         ProfileState::Ready => match &e.summary {
             Some(s) => {
                 let mut t = format!(
-                    "{} stacks, {} frames, {} {}",
+                    "{} stacks, {} frames, {}",
                     s.stacks,
                     s.frames,
-                    s.total,
-                    s.unit.label()
+                    weight_text(s.total, s.unit)
                 );
                 if s.dropped > 0 {
                     t.push_str(&format!(" · incomplete: {} cut by a bound", s.dropped));
@@ -245,15 +321,17 @@ pub fn entry_text(e: &ProfileEntry) -> String {
             None => "read".to_owned(),
         },
     };
-    let from = match &e.source {
-        ProfileSource::Run { configuration, .. } => format!("run {configuration}"),
-        ProfileSource::Imported { path } => format!(
-            "imported {}",
-            path.file_name()
-                .map_or_else(|| path.display().to_string(), |n| n.display().to_string())
-        ),
+    let from = ide_core::profiling::source_text(&e.source);
+    let kind = match e.kind {
+        Some(ide_core::languages::profiling::ProfileKind::Allocations) => ", allocations",
+        _ => "",
     };
-    format!("{} ({}, {from}): {state}", e.label, e.profiler)
+    let kept = match &e.kept {
+        Some(k) if !k.saved => ", keeping…",
+        Some(_) if !matches!(e.source, ProfileSource::Kept { .. }) => ", kept",
+        _ => "",
+    };
+    format!("{} ({}{kind}, {from}{kept}): {state}", e.label, e.profiler)
 }
 
 pub fn benchmark_text(b: &BenchmarkEntry) -> String {
@@ -263,6 +341,7 @@ pub fn benchmark_text(b: &BenchmarkEntry) -> String {
         ProfileState::Reading => "reading the results".into(),
         ProfileState::Failed(why) => format!("failed: {why}"),
         ProfileState::Cancelled => "cancelled".into(),
+        ProfileState::Stored => "kept".into(),
     };
     let framework = b.framework.map_or("", |f| f.label());
     format!("{} {framework}: {state}", b.label)
@@ -296,6 +375,101 @@ pub fn ns_text(ns: f64) -> String {
     } else {
         format!("{:.2} s", ns / 1e9)
     }
+}
+
+/// A weight in its unit: bytes as KiB, MiB or GiB, samples and time as
+/// written.
+pub fn weight_text(weight: u64, unit: ide_profiling::Unit) -> String {
+    match unit {
+        ide_profiling::Unit::Bytes => bytes_text(weight),
+        ide_profiling::Unit::Nanoseconds => ns_text(weight as f64),
+        ide_profiling::Unit::Samples => format!("{weight} samples"),
+    }
+}
+
+pub fn bytes_text(bytes: u64) -> String {
+    const KIB: f64 = 1024.0;
+    let b = bytes as f64;
+    if b < KIB {
+        format!("{bytes} B")
+    } else if b < KIB * KIB {
+        format!("{:.1} KiB", b / KIB)
+    } else if b < KIB * KIB * KIB {
+        format!("{:.1} MiB", b / (KIB * KIB))
+    } else {
+        format!("{:.2} GiB", b / (KIB * KIB * KIB))
+    }
+}
+
+/// Each thread's share, heaviest first, and a closing line for threads
+/// past the bound.
+pub fn thread_lines(p: &Profile) -> Vec<String> {
+    let total = p.total();
+    let mut lines: Vec<String> = p
+        .threads
+        .iter()
+        .map(|t| {
+            format!(
+                "{}: {} ({})",
+                t.name,
+                share(t.weight, total),
+                weight_text(t.weight, p.unit)
+            )
+        })
+        .collect();
+    if p.threads_cut > 0 {
+        lines.push(format!(
+            "Other threads past the bound: {}",
+            share(p.threads_cut, total)
+        ));
+    }
+    lines
+}
+
+/// A runtime event in one line: when, how long, what and where.
+pub fn event_text(e: &RuntimeEvent) -> String {
+    let mut text = format!(
+        "{} at {}: {} for {}",
+        e.kind.label(),
+        ns_text(e.start_ns as f64),
+        e.detail,
+        ns_text(e.duration_ns as f64)
+    );
+    if let Some(t) = &e.thread {
+        text.push_str(&format!(" ({t})"));
+    }
+    text
+}
+
+/// The total pause time of each kind of event, for the timeline's header.
+pub fn timeline_summary(p: &Profile) -> String {
+    use ide_profiling::EventKind;
+    let sum = |k: EventKind| -> (usize, u64) {
+        p.timeline
+            .iter()
+            .filter(|e| e.kind == k)
+            .fold((0, 0), |(n, d), e| (n + 1, d + e.duration_ns))
+    };
+    let (gcs, gc_ns) = sum(EventKind::GcPause);
+    let (waits, wait_ns) = sum(EventKind::LockWait);
+    let mut text = format!(
+        "{gcs} GC pauses ({}), {waits} lock waits ({})",
+        ns_text(gc_ns as f64),
+        ns_text(wait_ns as f64)
+    );
+    if p.timeline_dropped > 0 {
+        text.push_str(&format!(
+            "; {} more events past the bound are not listed",
+            p.timeline_dropped
+        ));
+    }
+    text
+}
+
+/// The innermost frame of an event's stack that has a name: where the
+/// waiting thread was.
+pub fn event_frame(p: &Profile, e: &RuntimeEvent) -> Option<u32> {
+    e.stack.iter().rev().copied().find(|f| p.frame(*f).known)
 }
 
 /// A flame rectangle in the window: left, top, width, in points, for a
@@ -378,5 +552,8 @@ mod tests {
             "parse: 2.00 µs → 1.50 µs (25.0% faster), within noise"
         );
         assert_eq!(ns_text(3.2e9), "3.20 s");
+        assert_eq!(bytes_text(512), "512 B");
+        assert_eq!(bytes_text(10_000_000), "9.5 MiB");
+        assert_eq!(weight_text(3, ide_profiling::Unit::Samples), "3 samples");
     }
 }

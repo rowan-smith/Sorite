@@ -627,6 +627,45 @@ fn a_capture_is_converted_by_its_providers_tool_and_frames_are_located_only_in_t
         assert!(why.contains("gave no file"), "{name}: {why}");
     }
 
+    // Kept (P4-025): the converted capture and the provider's locations
+    // are kept, so another session opens it with no tool and no provider.
+    ide.keep_profile(id, "Converted").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !ide
+        .performance_profiles()
+        .iter()
+        .any(|p| p.id == id && p.kept.as_ref().is_some_and(|k| k.saved))
+    {
+        ide.poll(Instant::now());
+        assert!(Instant::now() < deadline, "the copy was not written");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut later = open(&f);
+    later.restore_kept_profiles();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let kept = loop {
+        later.poll(Instant::now());
+        if let Some(p) = later.performance_profiles().into_iter().next() {
+            break p.id;
+        }
+        assert!(Instant::now() < deadline, "not listed");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    later.open_kept_profile(kept).unwrap();
+    assert_eq!(read(&mut later, kept), ProfileState::Ready);
+    let k = later.performance_profile(kept).unwrap();
+    assert_eq!(k.total(), 10);
+    let hot = k
+        .hotspots(10)
+        .into_iter()
+        .find(|h| k.frame(h.frame).name == "hot")
+        .unwrap()
+        .frame;
+    let (path, line) = later.profile_frame_location(kept, hot).unwrap();
+    assert_eq!((path, line), (f.root.join("c/hot.src"), Some(2)));
+    later.delete_profile(kept).unwrap();
+    drop(later);
+
     // A conversion that fails says why, and the capture is not kept.
     fs::write(f.root.join("c/.fail"), "").unwrap();
     let id = ide.profile_run_configuration("profc").unwrap();
@@ -660,4 +699,138 @@ fn a_capture_is_converted_by_its_providers_tool_and_frames_are_located_only_in_t
             assert!(why.contains("needs nothing"), "{why}");
         }
     }
+}
+
+/// P4-025: a profile kept by name survives a restart, is listed without
+/// being read, opens (with its source places) when asked, can be renamed,
+/// and deleting it deletes its copy. Nothing is kept unless asked.
+#[test]
+fn a_kept_profile_survives_a_restart_and_deleting_it_deletes_its_copy() {
+    let f = fixture();
+    let mut ide = open(&f);
+    fs::write(
+        f.root.join("app.js"),
+        "function main() {}\n\nfunction hot() {}\n",
+    )
+    .unwrap();
+    let capture = f.outside.join("CPU.cpuprofile");
+    fs::write(&capture, chrome(&url(&f.root.join("app.js")), 2)).unwrap();
+    let id = ide.import_profile(&capture).unwrap();
+    assert_eq!(read(&mut ide, id), ProfileState::Ready);
+    let store = f.config.join("cache").join("profiles");
+    let kept_folders =
+        |store: &std::path::Path| fs::read_dir(store).map_or(0, |d| d.flatten().count());
+    // An unkept profile leaves nothing behind.
+    let other = ide.import_profile(&capture).unwrap();
+    assert_eq!(read(&mut ide, other), ProfileState::Ready);
+    assert!(ide.keep_profile(id, "  ").is_err(), "a name is needed");
+    ide.keep_profile(id, "Baseline").unwrap();
+    assert!(ide.keep_profile(id, "Again").is_err(), "kept once");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !ide
+        .performance_profiles()
+        .iter()
+        .any(|p| p.id == id && p.kept.as_ref().is_some_and(|k| k.saved))
+    {
+        ide.poll(Instant::now());
+        assert!(Instant::now() < deadline, "the copy was not written");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let base = ide.config_paths().cache_base().join("profiles");
+    assert_eq!(kept_folders(&base), 1, "{store:?}");
+    drop(ide);
+
+    // A new session lists it, unread, and reads it when opened.
+    let mut ide = open(&f);
+    ide.restore_kept_profiles();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let kept = loop {
+        ide.poll(Instant::now());
+        if let Some(p) = ide.performance_profiles().into_iter().next() {
+            break p;
+        }
+        assert!(Instant::now() < deadline, "the kept profile was not listed");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(ide.performance_profiles().len(), 1, "only the kept one");
+    assert_eq!(kept.state, ProfileState::Stored);
+    assert_eq!(kept.label, "Baseline");
+    assert_eq!(kept.profiler, "Chrome CPU profile");
+    assert!(ide.performance_profile(kept.id).is_none(), "not read yet");
+    ide.open_kept_profile(kept.id).unwrap();
+    assert_eq!(read(&mut ide, kept.id), ProfileState::Ready);
+    let profile = ide.performance_profile(kept.id).unwrap();
+    let hot = profile
+        .hotspots(5)
+        .into_iter()
+        .find(|h| profile.frame(h.frame).name == "hot")
+        .unwrap();
+    let (path, line) = ide.profile_frame_location(kept.id, hot.frame).unwrap();
+    assert_eq!((path, line), (f.root.join("app.js"), Some(3)));
+    // Renamed in place; listed under the new name next time.
+    ide.rename_kept_profile(kept.id, "Before the fix").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while ide.performance_profiles()[0].label != "Before the fix" {
+        ide.poll(Instant::now());
+        assert!(Instant::now() < deadline, "not renamed");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Restoring again in the session adds nothing twice.
+    ide.restore_kept_profiles();
+    ide.poll(Instant::now());
+    assert_eq!(ide.performance_profiles().len(), 1);
+    ide.delete_profile(kept.id).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while kept_folders(&base) != 0 {
+        ide.poll(Instant::now());
+        assert!(Instant::now() < deadline, "the kept copy was not deleted");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(capture.is_file(), "the person's own file stays");
+}
+
+/// P4-025: bytes of different allocation profilers are not compared, and
+/// profiles that can be compared say what differs between them.
+#[test]
+fn allocation_profiles_compare_only_within_one_format_and_differences_are_noted() {
+    let f = fixture();
+    let mut ide = open(&f);
+    let heap = |name: &str, bytes: u64| {
+        let path = f.outside.join(name);
+        fs::write(
+            &path,
+            format!(
+                r#"{{"head": {{"callFrame": {{"functionName": "(root)", "url": "", "lineNumber": -1}}, "selfSize": 0, "children": [
+                  {{"callFrame": {{"functionName": "make", "url": "", "lineNumber": 1}}, "selfSize": {bytes}, "children": []}}]}}}}"#
+            ),
+        )
+        .unwrap();
+        path
+    };
+    let a = ide.import_profile(&heap("a.heapprofile", 1000)).unwrap();
+    let b = ide.import_profile(&heap("b.heapprofile", 3000)).unwrap();
+    let massif = f.outside.join("massif.out");
+    fs::write(
+        &massif,
+        "desc: x\ncmd: ./a\nsnapshot=0\nmem_heap_B=10\nheap_tree=detailed\nn1: 10 (heap allocation functions)\n n0: 10 0x1: make (a.c:3)\n",
+    )
+    .unwrap();
+    let c = ide.import_profile(&massif).unwrap();
+    let folded = f.outside.join("cpu.folded");
+    fs::write(&folded, "main;make 5\n").unwrap();
+    let d = ide.import_profile(&folded).unwrap();
+    for id in [a, b, c, d] {
+        assert_eq!(read(&mut ide, id), ProfileState::Ready);
+    }
+    assert!(ide.compare_profiles(a, b).is_ok());
+    assert!(ide.profile_comparison_notes(a, b).is_empty());
+    let why = ide.compare_profiles(a, c).unwrap_err();
+    assert!(why.contains("count different bytes"), "{why}");
+    let why = ide.compare_profiles(a, d).unwrap_err();
+    assert!(why.contains("bytes") || why.contains("samples"), "{why}");
+    let notes = ide.profile_comparison_notes(a, d);
+    assert!(
+        notes.iter().any(|n| n.contains("different profilers")),
+        "{notes:?}"
+    );
 }

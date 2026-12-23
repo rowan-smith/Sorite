@@ -41,7 +41,6 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - **Checkpoint after 010 (010 done): stop for owner review.** Project model and lifecycle (007–010): evaluated-model security, cross-platform project discovery and updated compatibility matrices. Evidence: /docs/docs/roadmap/phase-4-validation.md#p4-010-checkpoint.
 - **Checkpoint after 015 (015 done): stop for owner review.** Navigation and refactoring (011–015): data-safety of workspace transactions, provider coverage and honest capability reporting. Evidence: /docs/docs/roadmap/phase-4-validation.md#p4-015-checkpoint.
 - **Checkpoint after 022 (022 done): stop for owner review.** Inspections, search and framework intelligence (016–022): compatibility matrices fully refreshed and capability claims audited against evidence. Evidence: /docs/docs/roadmap/phase-4-validation.md#p4-022-checkpoint.
-- 025: Profiling maturity (`025-profiling-maturity.md`; depends: Phase 3 031–033; P4-001)
 - 026: Debugging maturity (`026-debugging-maturity.md`; depends: Phase 3 019, 021–025; P4-001)
 - 027: Predictive debugging extensions (`027-predictive-debugging-extensions.md`; depends: Phase 3 020; P4-016, P4-026)
   - **Checkpoint: stop for owner review.** Editor, testing, profiling and debugging maturity (023–027): regression review against Phase 3 behaviour and updated measurements.

@@ -943,6 +943,8 @@ pub struct Settings {
     pub tests: crate::test_explorer::TestSettings,
     /// The resource monitor (`[resources]`).
     pub resources: crate::resource_monitor::ResourceSettings,
+    /// Profiles (`[profiling]`): how long kept profiles stay.
+    pub profiling: crate::profiling::ProfilingSettings,
     /// Find in Files (`[search]`): the opt-in text index.
     pub search: crate::search::SearchSettings,
     /// What opens when Sorite starts without a folder named (`[startup]`).
@@ -1235,6 +1237,7 @@ impl Default for Settings {
             native: NativeSettings::default(),
             tests: crate::test_explorer::TestSettings::default(),
             resources: crate::resource_monitor::ResourceSettings::default(),
+            profiling: crate::profiling::ProfilingSettings::default(),
             startup: crate::recent_projects::StartupSettings::default(),
             hosting: crate::hosting::HostingSettings::default(),
             appearance: Default::default(),

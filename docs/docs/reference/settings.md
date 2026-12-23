@@ -260,6 +260,16 @@ Workbench icon pack id.
 
 ## Build, Execution and Deployment
 
+### Keep kept profiles (days)
+
+`profiling.kept_days`
+
+Days a profile kept by name stays; older kept profiles are deleted when the Profiler next lists them.
+
+- **Type:** integer (0 to 3650)
+- **Default:** `30`
+- **Scopes:** application
+
 ### Continuous testing
 
 `tests.continuous`

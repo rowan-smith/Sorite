@@ -32,7 +32,10 @@ Set **Measure** to **Allocations** in the configuration (`profile_kind = "alloca
 | Rust, C and C++ | Valgrind Massif (Linux only) | Heap live at the largest snapshot Massif took; programs run many times slower |
 | C# and .NET | Not available yet | Refused with the reason |
 
-Java recordings of either kind also list **GC pauses** and **lock waits** on a timeline, and profiles that say which thread ran each stack (Java, `perf`, dotnet-trace) show each **thread's share**.
+### Threads, timeline and links
+
+- **Threads and Timeline** shows each thread's share when the capture says which thread ran each stack (Java, `perf`, dotnet-trace). Java recordings of either kind also list **GC pauses** and **lock waits** with their duration and thread; select a lock wait to open where the thread waited.
+- Right-click a hotspot for **Open Source**, **Find Tests for This File** (the [affected tests](./testing.md#affected-tests) of the function's file, each with why it was found) and **Show File History**.
 
 :::warning[Bytes are not time]
 
@@ -42,7 +45,13 @@ Allocation profiles are compared only with other allocation profiles. Node and J
 
 **Stop Profiling** keeps what the profiler wrote; most profilers write only when the program ends, so a stopped run usually has no profile and says so.
 
-**Import Profile…** opens a capture made elsewhere: folded stacks, Chrome `.cpuprofile`, speedscope JSON, `jfr print --json`, `perf script` output and V8 heap profiles. **Compare Profiles…** shows each function's share in two profiles of the same kind. **Export Profile…** saves one.
+**Import Profile…** opens a capture made elsewhere: folded stacks, Chrome `.cpuprofile`, speedscope JSON (including memray's), `jfr print --json`, `perf script` output, V8 heap profiles and Massif files. **Export Profile…** saves one.
+
+### Compare and keep profiles
+
+- **Compare** shows each function's share in two profiles that count the same thing. CPU and allocation profiles are never compared, nor allocation profiles of different profilers. Differences that remain are listed above the result: other profilers, other run configurations, or an incomplete profile.
+- Profiles last for the session unless you keep them. **Keep…** saves one under a name; **Rename…** changes it; **Delete** removes the kept copy too. Kept profiles are listed the next time the Profiler opens and are read when you select one, with their source places.
+- Kept profiles are deleted after **`profiling.kept_days`** days (30 by default). They stay on this machine, in an owner-only folder in Sorite's cache.
 
 :::note[Nothing is raised]
 
@@ -67,6 +76,6 @@ The **Resources** window (**View → Resources**, right dock) lists Sorite and e
 ## Limits
 
 - Allocation profiles for .NET, heap snapshots (retained sizes) and live runtime counters are not available yet.
-- No attaching to a running process. Profiles are not kept between sessions.
+- No attaching to a running process. Only profiles you keep last beyond the session.
 
 Detail: [Profiling](../architecture/profiling.md), [Resource monitor](../architecture/resource-monitor.md).

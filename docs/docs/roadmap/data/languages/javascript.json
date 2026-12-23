@@ -175,15 +175,17 @@
     },
     "profiling-coverage": {
       "status": "verified",
-      "summary": "Coverage through Jest; CPU profiles from the V8 sampler, TypeScript profiled without compiling, hot functions opened at their lines.",
-      "detail": "Vitest coverage is not wired; heap profiles are imported (.heapprofile) but not taken. Memory profiling: P4-025.",
+      "summary": "Coverage through Jest; CPU profiles from the V8 sampler and allocation profiles from --heap-prof, opened at their lines.",
+      "detail": "Vitest coverage is not wired; allocation profiles from `node --heap-prof` hold sampled allocations still live at exit; heap snapshots (retained sizes) are not read.",
       "evidence": [
         "test:crates/ide-core/tests/coverage_real.rs::javascript_coverage_through_jest",
         "test:crates/ide-core/tests/profiling_real.rs::a_node_script_is_profiled_and_its_hot_function_opens_in_the_workspace",
         "test:crates/ide-core/tests/profiling_real.rs::a_typescript_file_is_profiled_without_compiling_and_opens_at_its_line",
         "test:crates/ide-core/tests/profiling_real.rs::a_stopped_node_profile_says_why_it_has_no_capture_and_a_cancelled_one_leaves_nothing",
         "doc:docs/docs/roadmap/phase-3-validation.md#027--coverage-and-opt-in-continuous-testing",
-        "doc:docs/docs/roadmap/phase-3-validation.md#031--shared-profiling-flame-graphs-and-benchmark-infrastructure"
+        "doc:docs/docs/roadmap/phase-3-validation.md#031--shared-profiling-flame-graphs-and-benchmark-infrastructure",
+        "test:crates/ide-core/tests/profiling_real.rs::a_node_heap_profile_finds_the_known_allocations_at_their_line",
+        "doc:docs/docs/roadmap/phase-4-validation.md#p4-025"
       ],
       "platforms": [
         "Linux x86_64 (CI runner)"

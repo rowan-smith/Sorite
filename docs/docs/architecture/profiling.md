@@ -50,7 +50,9 @@ sequenceDiagram
 
 A capture file can also be imported: folded stacks (`perf script | stackcollapse`, py-spy `--format raw`), Chrome `.cpuprofile`, speedscope JSON (every thread, each under a frame named after it), `jfr print --json` output, or `perf script` output with the fields `comm,tid,ip,sym,srcline` (Rust names are demangled).
 
-V8 sampling heap profiles (`.heapprofile` from Node `--heap-prof` or DevTools allocation sampling) import the same way (Phase 3 037): the weights are bytes of sampled allocations still live when the profile was taken, the flame graph and hotspots show bytes, and a heap profile is never compared with a CPU profile. Starting an allocation profile from a run configuration, and the other memory tools, are proposed for P4-025 ([P2 audit](../roadmap/phase-3-validation.md#037-p2)).
+V8 sampling heap profiles (`.heapprofile` from Node `--heap-prof` or DevTools allocation sampling) import the same way (Phase 3 037): the weights are bytes of sampled allocations still live when the profile was taken, the flame graph and hotspots show bytes, and a heap profile is never compared with a CPU profile. Since P4-025 a profile configuration can ask for allocations (`profile_kind = "allocations"`, contract 3.23 `ProfileRequest::kind`): Node `--heap-prof`, Flight Recorder `jdk.ObjectAllocationSample`, Valgrind Massif (the shared `massif_plan`, Linux) and memray (its speedscope conversion, written to a file named by `ProfileConversion::output`). Each format's bytes mean something different (live at exit, sampled allocations, the largest heap snapshot, peak heap), so allocation profiles of different formats are not compared. Flight Recorder GC pauses and lock waits are read into the profile's timeline, and captures that name threads give per-thread weights ([ledger](../roadmap/phase-4-validation.md#p4-025)).
+
+Profiles kept by name (P4-025) are copied, with the frame locations their provider found, into owner-only folders under the cache (`profiles/<id>/`), listed when the Profiler is first shown and read only when opened; `profiling.kept_days` and a bound of 32 limit them.
 
 :::note dotnet-trace's own frames
 dotnet-trace puts the time itself under pseudo-frames: `CPU_TIME`, `UNMANAGED_CODE_TIME` and `BLOCKED_TIME` below each method, and the process and thread above. Sorite shows them as written, so in a .NET profile a hot method's time is its **total**, and `CPU_TIME` heads the self-time list.
@@ -109,6 +111,6 @@ A capture holds function names, file paths and sometimes arguments of the person
 ## Not built yet
 
 - Attaching to a running process.
-- Memory, allocation, heap, GC, thread-contention and counter profiles (P2). Each ecosystem has one (Flight Recorder allocation and GC events, `dotnet-counters`, Node `--heap-prof`, `memray` for Python, `heaptrack` or `perf mem` for native code), but Sorite reads only CPU samples today; no view claims more.
+- Heap snapshots with retained sizes (V8 `.heapsnapshot`, `hprof`, `.gcdump`), .NET allocation and GC events, `dotnet-counters` and live runtime counters are not read (P4-025 limits); no view claims them.
 - Native profiling on macOS and Windows (perf is Linux-only; samply, Instruments and ETW were not adopted yet).
 - Keeping profiles across sessions.

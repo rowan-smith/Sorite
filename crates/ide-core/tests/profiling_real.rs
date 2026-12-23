@@ -952,7 +952,7 @@ fn allocation_profile(ide: &mut Ide, seconds: u64) -> (ProfileId, PathBuf) {
         ProfileSource::Run { run, .. } => {
             ide.task_output(run, ide_languages::provider::OutputStream::Stderr)
         }
-        ProfileSource::Imported { .. } => None,
+        ProfileSource::Imported { .. } | ProfileSource::Kept { .. } => None,
     };
     assert_eq!(
         state(ide, id),

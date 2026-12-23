@@ -314,6 +314,12 @@ const META: &[Meta] = &[
         C::Build,
         Live,
     ),
+    meta(
+        "profiling.kept_days",
+        "Keep kept profiles (days)",
+        C::Build,
+        Live,
+    ),
     meta("startup.mode", "On startup", C::General, Live),
     meta("startup.splash", "Splash screen", C::General, NeedsRestart),
     meta(
