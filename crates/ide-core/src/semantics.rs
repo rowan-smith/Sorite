@@ -2569,6 +2569,27 @@ impl Ide {
         let mut formatting = self.settings.formatting_for(doc.language.as_str());
         // EditorConfig wins over settings for the files it covers.
         let config = self.editorconfig_of(id);
+        // The text's own indentation wins over the editor's defaults, but
+        // not over a language setting or EditorConfig (P4-023).
+        let explicit = self
+            .settings
+            .language
+            .get(doc.language.as_str())
+            .is_some_and(|l| l.tab_size.is_some() || l.insert_spaces.is_some())
+            || config.indent_style.is_some()
+            || config.indent_size.is_some();
+        if self.settings.editor.detect_indentation
+            && !explicit
+            && let Some(unit) = doc.detected_indent
+        {
+            match unit {
+                ide_text::IndentUnit::Spaces(n) => {
+                    formatting.insert_spaces = true;
+                    formatting.tab_size = u32::from(n).clamp(1, 16);
+                }
+                ide_text::IndentUnit::Tab => formatting.insert_spaces = false,
+            }
+        }
         if let Some(style) = config.indent_style {
             formatting.insert_spaces = style == crate::editorconfig::IndentStyle::Space;
         }

@@ -189,6 +189,21 @@ pub struct OpenDocument {
     pub untitled: bool,
     /// Recent changes for editor replicas that are behind.
     pub(crate) feed: crate::session::replica::ChangeFeed,
+    /// The indentation the text used when it was opened or reloaded
+    /// (P4-023), used when neither EditorConfig nor a language setting
+    /// says ([`crate::Ide::formatting_of`]).
+    pub(crate) detected_indent: Option<ide_text::IndentUnit>,
+}
+
+/// The indentation `text` uses, from its first lines.
+pub(crate) fn detect_indent_of(text: &ide_text::Document) -> Option<ide_text::IndentUnit> {
+    let lines: Vec<String> = text
+        .rope()
+        .lines()
+        .take(ide_text::DETECT_INDENT_LINES)
+        .map(|l| l.to_string())
+        .collect();
+    ide_text::detect_indent(lines.iter().map(String::as_str))
 }
 
 impl OpenDocument {

@@ -134,6 +134,8 @@ languages = ["rust", "typescript"]   # leave out for every language
 
 ## Formatting
 
+**Indentation** (what Tab, Enter and the formatter insert, shown in the status bar as "Spaces: 2" or "Tab") comes first from the file's `.editorconfig` (`indent_style`, `indent_size`), then from a language's own `tab_size` or `insert_spaces` in `settings.toml`, then from the file itself, and last from `[editor]`. To read the file, the editor looks at its first 10,000 lines when it opens and again when it reloads: tabs if more lines start with a tab than with spaces, otherwise the most common step between neighbouring indented lines, from 2 to 8 spaces. A file with fewer than two indented lines keeps the editor's setting. Set `detect_indentation = false` under `[editor]` to always use the setting.
+
 **Format Document** and **Format Selection** ask the language server to format. With `format_on_save = true` under `[editor]` (or under a language's own section, such as `[language.rust]`), **Ctrl+S** formats first and then saves. The file is saved even if the server does not answer.
 
 **Format Embedded Code** formats the embedded code at the caret, such as SQL in a string under a `// language=sql` comment, with that language's own formatter. The result is written back through the string's escaping, checked, and applied as one undo step. A notification says how it went, including any part that was left unchanged.

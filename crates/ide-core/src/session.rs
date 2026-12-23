@@ -1530,7 +1530,7 @@ impl Ide {
         self.next_document += 1;
         let id = DocumentId(self.next_document);
         let text_revision = text.revision();
-        let document = OpenDocument {
+        let mut document = OpenDocument {
             id,
             uri: path_to_uri(&canonical),
             path: canonical,
@@ -1553,7 +1553,9 @@ impl Ide {
             acknowledged: None,
             untitled: false,
             feed: replica::ChangeFeed::new(text_revision),
+            detected_indent: None,
         };
+        document.detected_indent = crate::documents::detect_indent_of(&document.text);
         if document.text.had_mixed_line_endings() {
             self.notices.push(Notice::Warning(format!(
                 "{} has mixed line endings; saving will normalise them to {}",
@@ -2340,6 +2342,7 @@ impl Ide {
             return;
         };
         let change = doc.text.reload_from(fresh);
+        doc.detected_indent = crate::documents::detect_indent_of(&doc.text);
         doc.fingerprint = Some(fingerprint);
         doc.disk_state = DiskState::InSync;
         doc.external = None;

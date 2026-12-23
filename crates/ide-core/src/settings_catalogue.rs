@@ -287,6 +287,12 @@ const META: &[Meta] = &[
         C::Editor,
         Live,
     ),
+    meta(
+        "editor.detect_indentation",
+        "Detect indentation from the file",
+        C::Editor,
+        Live,
+    ),
     meta("inspections.profile", "Inspection profile", C::Editor, Live),
     meta(
         "schemas.enabled",

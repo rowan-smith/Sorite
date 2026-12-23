@@ -334,6 +334,19 @@
     "type": "integer"
   },
   {
+    "default": true,
+    "description": "Indent as the file already does (spaces and their width, or tabs) unless EditorConfig or a per-language setting says otherwise.",
+    "group": "Editor",
+    "key": "editor.detect_indentation",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Detect indentation from the file",
+    "type": "boolean"
+  },
+  {
     "default": false,
     "description": "Format with the language server before saving.",
     "group": "Editor",

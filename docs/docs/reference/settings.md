@@ -323,6 +323,16 @@ Typing pause before automatic completion.
 - **Default:** none
 - **Scopes:** application
 
+### Detect indentation from the file
+
+`editor.detect_indentation`
+
+Indent as the file already does (spaces and their width, or tabs) unless EditorConfig or a per-language setting says otherwise.
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** application
+
 ### Format on save
 
 `editor.format_on_save`

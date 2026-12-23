@@ -88,7 +88,7 @@ A file with conflicts shows as a conflict in the Version Control tool window and
 
 - The pane shows **Ours** (your branch), **Base** (the common ancestor, where there is one) and **Theirs** (the branch being merged), as the provider names them. The file below is the result, and you edit it as usual.
 - **Previous Conflict** and **Next Conflict** move between conflicts, and the counter says which one you are on. **Accept Ours**, **Accept Theirs**, **Accept Both** and **Accept Base** replace the current conflict. **Merge Automatically** merges every conflict that can be merged line by line.
-- **Mark Resolved** is enabled once no conflict marker lines are left; until then its tooltip says how many remain. It saves nothing for you: save the file first. **Close Merge** closes the pane and leaves the file as it is.
+- **Mark Resolved** is enabled once no conflict marker lines are left; until then its tooltip says how many remain (every marker line of a conflict block, plus any stray `<<<<<<<` or `>>>>>>>` line). It saves nothing for you: save the file first. **Close Merge** closes the pane and leaves the file as it is.
 
 ![The merge editor for a conflict in lib.rs: Ours, Base and Theirs side by side with Accept Ours, Accept Theirs, Accept Both and Merge Automatically, and the result below.](/img/docs/guides/version-control/merge-dark.png)
 
