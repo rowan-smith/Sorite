@@ -24,6 +24,7 @@ module.exports = {
         'guides/search-and-problems',
         'guides/inspections',
         'guides/frameworks',
+        'guides/linq-inspector',
         'guides/welcome-and-projects',
         'guides/tasks',
         'guides/debugging',

@@ -50,6 +50,7 @@ What differs from csharp-ls:
 - **Extract Variable** and **Extract Constant** are unavailable.
 - A folder with several solutions opens all of its projects, not one of the solutions.
 - Sorite turns the server's telemetry off.
+- With Sorite's extension the [LINQ Inspector](../guides/linq-inspector.md) shows compiler facts. This is the only code Sorite adds to the server, and it only reads.
 
 ## Limits
 

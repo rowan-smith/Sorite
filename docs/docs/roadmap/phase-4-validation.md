@@ -2336,3 +2336,28 @@ Approved by the owner on 2026-12-23, separately from P4-016 to P4-022: integrate
 - The first reference search for a widely used type in a large multi-target solution outlasts the 10 s request limit with either server.
 - The Roslyn server was not run on Windows or macOS.
 - The real tests with the Roslyn server are opt-in and not in CI.
+
+## ADR 0108 stage 2: LINQ Inspector and differential verification {#adr-0108-stage-2}
+
+Approved by the owner on 2026-12-23 with the acceptance of stage 1 and the Verified Hybrid Intelligence principle. Results, costs, limits, promotion candidates and the recommendation are in [ADR 0108](../adr/0108-dotnet-intelligence-architecture.md#stage-2-results). csharp-ls is still the default and the Roslyn server is still off by default. Not part of this work: stage 3, any operation that changes code, a csharp-ls fork, and another analysis process.
+
+| Requirement | Evidence |
+|---|---|
+| One read-only extension in the server that already runs | `extensions/languages/dotnet/roslyn/src`; `crates/ide-languages/src/lsp/extension.rs` (loaded on first use) |
+| Refuses other versions, exceptions, other text, places outside the text and late answers | `crates/ide-core/tests/queries.rs`, with a fake server that does each of these |
+| The approximate answer is never shown as the compiler's | `QueryFact::claims_fit_confidence` (`ide-contracts`); view tests in `ide-workbench` and `apps/desktop/src/queries_ui.rs` |
+| When operators run | `extensions/languages/dotnet/roslyn/behaviour`: 270 operators called on .NET 10 and compared with the table |
+| Language-independent harness | `crates/ide-core/tests/tests_support/differential.rs`; its own tests and the reading from syntax run in normal CI (`tests/differential.rs`) |
+| Four-way comparison | `crates/ide-core/tests/intelligence_real.rs` (opt-in): one provider at a time, saved text and unsaved edits |
+| Measurements | `csharp_query_measurements` in `tests/dotnet_baseline.rs` (opt-in, advisory) |
+| Other platforms | CI input `csharp_providers`: Linux, macOS and Windows |
+
+**Faults found and fixed on the way.** Nested queries were said to run where they are written; `Take(3).ToList()` was missed; C# events were listed as properties; `TryGetNonEnumeratedCount` was said to run its query. The measurements found one more: for a file of several target frameworks the extension used the server's default, which follows load order and changed between starts. Two of three runs on Newtonsoft.Json answered for a framework where the file does not use `System.Linq`. It now uses the newest framework unless one is selected.
+
+**Request deadlines.** The 10 s limit that ends large reference searches is analysed, with a design of a deadline for each operation, in [P4H-009](https://github.com/rowan-smith/Sorite/blob/main/next-impl/phase-4h/009-background-work-scale.md). It is not implemented, and no limit was raised.
+
+**Carried.**
+
+- Code-action menus of the Roslyn server and shared rules for server extensions: P4-035.
+- The .NET build context findings of stage 1: P4-037.
+- Razor with the Roslyn server: not tried.

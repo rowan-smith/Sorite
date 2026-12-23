@@ -26,6 +26,10 @@ on:
         description: Also build experimental, unsigned WebView and native archives for Linux, Windows and macOS
         type: boolean
         default: false
+      csharp_providers:
+        description: Also compare and measure the C# providers on Linux, macOS and Windows (ADR 0108, advisory)
+        type: boolean
+        default: false
       corpus:
         description: Also run the dogfooding corpus (restricted) on Linux, macOS and Windows (advisory)
         type: boolean
@@ -865,6 +869,81 @@ jobs:
           save-if: false
       - name: .NET vertical slice against the pinned SDK and csharp-ls
         run: cargo test --locked -p ide-core --test dotnet_real -- --ignored --skip roslyn_language_server
+
+  csharp-providers:
+    # Manual only (input csharp_providers), never part of CI result: the
+    # evidence of ADR 0108 stage 2 on each platform. csharp-ls, the
+    # unmodified Roslyn language server, and that server with Sorite's
+    # extension, against the reviewed fixture; then advisory figures.
+    name: C# providers (${{ matrix.os }}, manual)
+    if: github.event_name == 'workflow_dispatch' && inputs.csharp_providers
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/real-tools
+        with:
+          tools: ' dotnet '
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: The Roslyn language server at the version the extension names
+        run: dotnet tool install --global roslyn-language-server --version 5.13.0-1.26514.10
+      - name: Build Sorite's extension
+        run: |
+          dotnet build extensions/languages/dotnet/roslyn/src -c Release -o "$RUNNER_TEMP/extension"
+          folder="$RUNNER_TEMP/extension"
+          [ "$RUNNER_OS" = Windows ] && folder=$(cygpath -m "$folder")
+          echo "SORITE_ROSLYN_EXTENSION=$folder" >> "$GITHUB_ENV"
+      - name: The operator table against the library it describes
+        run: dotnet run --project extensions/languages/dotnet/roslyn/behaviour
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: real-other-os
+          save-if: false
+      - name: Differential verification of the C# providers
+        if: ${{ !cancelled() }}
+        env:
+          SORITE_DIFFERENTIAL_REPORT: csharp-providers.md
+        run: cargo test --locked -p ide-core --features testing --test intelligence_real -- --ignored --nocapture
+      - name: The product's workflows on the Roslyn language server
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked -p ide-core --features testing --test dotnet_real -- --ignored --test-threads=1 roslyn_language_server
+          cargo test --locked -p ide-core --features testing --test refactoring_real -- --ignored roslyn_language_server
+      - name: Measurements (advisory)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          python tools/perf/corpus.py fetch --allow-network --tier all --only dotnet-medium --cache "$RUNNER_TEMP/corpus"
+          src="$RUNNER_TEMP/corpus/dotnet-medium/Src"
+          [ "$RUNNER_OS" = Windows ] && src=$(cygpath -m "$src")
+          (cd "$src" && dotnet restore Newtonsoft.Json.slnx)
+          export SORITE_DOTNET_BASELINE="$src"
+          measure() { cargo test --locked --release -p ide-core --features testing --test dotnet_baseline "$@" -- --ignored --nocapture | tee -a measurements.txt; }
+          export SORITE_DOTNET_FILE=Newtonsoft.Json/Utilities/ReflectionUtils.cs SORITE_DOTNET_SYMBOL=ReflectionUtils
+          measure csharp_query_measurements
+          SORITE_ROSLYN_EXTENSION= measure csharp_query_measurements
+          measure csharp_server_measurements
+          SORITE_DOTNET_SERVER=roslyn measure csharp_server_measurements
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: csharp-providers-${{ matrix.os }}
+          path: |
+            crates/ide-core/csharp-providers.md
+            measurements.txt
+          retention-days: 30
 
   corpus:
     # Manual only (input corpus), never part of CI result: the dogfooding

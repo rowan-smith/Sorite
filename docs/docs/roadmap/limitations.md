@@ -113,6 +113,7 @@ The native workbench ([ADR 0044](../adr/0044-native-workbench-and-editor.md)) is
 - SQL files have no syntax colouring yet: the bundled SQL analyser gives diagnostics, keyword completion and plan views, but no highlighting grammar is registered for SQL, so the editor shows SQL as plain text.
 - Parsing runs on the syntax worker (opening a 900 KB file takes about 2 ms on the UI thread; [measured](../performance.md#hardening-spot-check-2026-12-06)) and predictions on their own worker. One parse remains on the UI thread: the AI's symbol context parses documents up to 256 KiB afresh (larger ones share the lines around the caret instead). Its time is not measured separately.
 - The first Find References on a widely used C# type in a large library (Newtonsoft.Json) takes about 30 s with both csharp-ls and Microsoft's Roslyn server. That is longer than the 10 s request timeout, so the first search fails and a repeat succeeds ([ledger](./phase-4-validation.md#p4-022-macos)).
+- The [LINQ Inspector](../guides/linq-inspector.md) is approximate unless the experimental Roslyn server and Sorite's extension for it are installed. The approximate list can miss queries, include other methods with LINQ names, and read `#if` code that is not compiled. The extension works with one server version and has to be built from source.
 
 ## Found while documenting (2026-12-17)
 

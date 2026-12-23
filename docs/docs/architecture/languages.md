@@ -384,3 +384,32 @@ A semantic provider may declare itself an alternative to another one (`LanguageP
 - Everything else is unchanged: trust, supervision, limits, idle shutdown and the stale-answer rules apply to both.
 
 The only one today is Microsoft's Roslyn language server for C# (`extensions/languages/dotnet/src/roslyn.rs`). `open_project` turns the project model into the message it needs: `solution/open` for one solution, or `project/open` with every project (at most 500) when the folder has none or several.
+
+### Server extensions and query facts {#server-extensions}
+
+Provider contract 3.27 lets a provider name one read-only extension of its server (`ServerExtension` in `ServerStartup`). The only one is `Sorite.Roslyn.dll` (`extensions/languages/dotnet/roslyn`), which gives the [LINQ Inspector](../guides/linq-inspector.md) its compiler facts ([ADR 0108 stage 2](../adr/0108-dotnet-intelligence-architecture.md#stage-2-results)).
+
+```mermaid
+sequenceDiagram
+    participant P as Person
+    participant C as Core
+    participant S as Syntax worker
+    participant L as Language server
+    P->>C: Inspect LINQ Queries
+    C->>S: read the text
+    S-->>C: names (approximate)
+    C->>L: load the extension (first use only)
+    C->>L: hello
+    L-->>C: extension, contract and compiler versions
+    Note over C: refuse unless all are the tested ones
+    C->>L: queries of this document
+    L-->>C: facts, target framework, checksum of the text
+    Note over C: drop unless revision, generation and checksum match
+    C-->>P: facts replace the approximate list
+```
+
+- **Where the file comes from:** `server-extensions` in the configuration folder or beside the application. A path inside an open folder is refused, also through a link.
+- **Failure:** a version that was not tested, a missing handler, an exception, an answer over 4 MiB or a place outside the text gives no compiler facts and a reason. The server and its other answers go on.
+- **Bounds:** 500 queries a file, 100 operators a query, one request at a time, and 60 s because the first one loads the extension.
+- **Facts:** `QueryFact` belongs to the semantic fact model (ADR 0099). A bound operator is a `References` fact with its documentation id as the symbol. Facts read from names carry no symbol and no type, which `QueryFact::claims_fit_confidence` enforces.
+- **When an operator runs** is not compiler knowledge. It comes from the documented contract of the standard operators, kept in one table (`Operators.cs`) that `roslyn/behaviour` checks by calling every operator of the installed .NET. A method of your own is "not established" unless its source is an iterator.

@@ -455,11 +455,11 @@ fn csharp_query_measurements() {
         .expect("an answer")
     };
     let first = ask(&mut ide);
-    let (found, partial) = match &ide.query_report().unwrap().compiler {
-        Answer::Ready(c) => (c.facts.len(), c.partial.clone()),
+    let (found, partial, context) = match &ide.query_report().unwrap().compiler {
+        Answer::Ready(c) => (c.facts.len(), c.partial.clone(), c.context.clone()),
         other => {
             assert!(extension.is_none(), "{other:?}");
-            (0, None)
+            (0, None, None)
         }
     };
     let after_first = settle(&mut ide, &mut tree);
@@ -493,7 +493,7 @@ fn csharp_query_measurements() {
     let after_dropped = settle(&mut ide, &mut tree);
     let cpu = |a: (u64, u64, u64), b: (u64, u64, u64)| (b.2 - a.2) as f64 / 1e6;
     println!(
-        "extension={} folder={} file={file} first_hover_ms={} native_first_ms={} native_ms={}/{}/{} native_queries={native_found} first_ms={} warm_ms={}/{}/{} queries={found} partial={partial:?} edited_ms={}/{} dropped_ms={}/{} pss_mib={}/{}/{}/{}/{} rss_mib={}/{}/{}/{}/{} cpu_ms_first={:.0} cpu_ms_100_warm={:.0} cpu_ms_21_edited={:.0} cpu_ms_21_dropped={:.0}",
+        "extension={} folder={} file={file} first_hover_ms={} native_first_ms={} native_ms={}/{}/{} native_queries={native_found} first_ms={} warm_ms={}/{}/{} queries={found} context={context:?} partial={partial:?} edited_ms={}/{} dropped_ms={}/{} pss_mib={}/{}/{}/{}/{} rss_mib={}/{}/{}/{}/{} cpu_ms_first={:.0} cpu_ms_100_warm={:.0} cpu_ms_21_edited={:.0} cpu_ms_21_dropped={:.0}",
         extension.is_some(),
         folder.display(),
         ms(loaded),

@@ -27,7 +27,7 @@ internal static class QueryAnalysis
             .ToList();
         var frameworks = contexts.Select(c => c.Framework).OfType<string>()
             .Distinct().Order(StringComparer.Ordinal).ToList();
-        if (request.Framework is { } wanted && frameworks.Count > 0)
+        if ((request.Framework ?? Frameworks.Newest(frameworks)) is { } wanted && frameworks.Count > 0)
         {
             var match = contexts.FirstOrDefault(c => c.Framework == wanted).Document;
             if (match is null)
