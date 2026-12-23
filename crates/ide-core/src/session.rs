@@ -2578,6 +2578,42 @@ impl Ide {
     }
 
     /// Duration of the worker's latest parse of a document (instrumentation).
+    /// Ask the syntax worker for the folds its tree knows (runs of
+    /// comments and imports, region markers) at the current revision;
+    /// [`Self::syntax_folds`] has them after a later poll. Does nothing
+    /// when they are current or already asked for, or the file has no
+    /// grammar.
+    pub fn request_syntax_folds(&mut self, id: DocumentId) {
+        let Some(d) = self.documents.get_mut(&id) else {
+            return;
+        };
+        let revision = d.revision().0;
+        let Some(syntax) = d.syntax.as_mut().filter(|s| s.failed.is_none()) else {
+            return;
+        };
+        if syntax
+            .folds
+            .as_ref()
+            .is_some_and(|f| f.revision == revision)
+            || syntax.folds_asked == Some(revision)
+        {
+            return;
+        }
+        syntax.folds_asked = Some(revision);
+        self.syntax.request_folds(id.0, revision);
+    }
+
+    /// The syntax folds of the current revision, once answered.
+    pub fn syntax_folds(&self, id: DocumentId) -> Option<&ide_languages::SyntaxFolds> {
+        let d = self.documents.get(&id)?;
+        d.syntax
+            .as_ref()?
+            .folds
+            .as_ref()
+            .filter(|f| f.revision == d.revision().0)
+            .map(|f| &f.folds)
+    }
+
     pub fn syntax_parse_time(&self, id: DocumentId) -> Option<Duration> {
         self.documents.get(&id)?.syntax.as_ref()?.parse_time
     }
@@ -3205,6 +3241,16 @@ impl Ide {
         for (key, answer) in self.syntax.take_enclosing() {
             self.selection_syntax_answer(DocumentId(key), answer);
             changed = true;
+        }
+        for (key, answer) in self.syntax.take_folds() {
+            if let Some(syntax) = self
+                .documents
+                .get_mut(&DocumentId(key))
+                .and_then(|d| d.syntax.as_mut())
+            {
+                syntax.folds = Some(answer);
+                changed = true;
+            }
         }
         for (key, update) in self.syntax.take_updates() {
             let Some(doc) = self.documents.get_mut(&DocumentId(key)) else {

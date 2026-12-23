@@ -271,6 +271,10 @@ pub struct ViewState {
     /// Surround template to wrap the focused pane's selection with, on the
     /// next frame (Surround With).
     pub surround: Option<usize>,
+    /// Folds of the last session to put back (header line, last folded
+    /// line) once the syntax tree's folds are known, or at the deadline
+    /// (P4-023). Only headers that still fold are folded again.
+    pub restore_folds: Option<(Instant, Vec<(u32, u32)>)>,
 }
 
 #[derive(Debug, Default)]
@@ -1318,6 +1322,27 @@ pub fn show(
                 tab,
             }
         };
+    }
+
+    // Folds kept from the last session, once the blocks are known.
+    if main
+        && let Some((deadline, _)) = &state.restore_folds
+        && (state.folding.syntax_current() || Instant::now() >= *deadline)
+        && let Some((_, saved)) = state.restore_folds.take()
+    {
+        let source = src!();
+        let mut all = view.folds().to_vec();
+        for (header, _) in saved {
+            let header = header as usize;
+            if let Some(end) = state.folding.end(&source, header, tab)
+                && !all
+                    .iter()
+                    .any(|r| r.contains(&header) || r.start == header + 1)
+            {
+                all.push(header + 1..end + 1);
+            }
+        }
+        view.set_folds(all);
     }
 
     // Something other than this view moved the selections of record (find,

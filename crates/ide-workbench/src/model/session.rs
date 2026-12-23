@@ -28,6 +28,9 @@ pub struct RestoredFile {
     /// Zero-based line and column (characters).
     pub cursor: Option<(u32, u32)>,
     pub top_line: u32,
+    /// Folded blocks (header line, last folded line), restored where the
+    /// header still folds (P4-023).
+    pub folds: Vec<(u32, u32)>,
 }
 
 /// The restored file tabs of a window, by key, and the saved tabs that
@@ -79,6 +82,11 @@ pub trait EditorPositions {
     /// The first visible line of `doc` in the active group's view, if the
     /// frontend tracks it.
     fn top_line(&self, doc: DocumentId) -> u32;
+    /// The folded blocks of `doc` in the active group's view (header
+    /// line, last folded line), if the frontend folds.
+    fn folds(&self, _doc: DocumentId) -> Vec<(u32, u32)> {
+        Vec::new()
+    }
 }
 
 impl EditorPositions for () {
@@ -108,12 +116,18 @@ pub fn capture(
                         path: d.path.clone(),
                         cursor: Some((at.line as u32, at.column as u32)),
                         top_line: positions.top_line(doc),
+                        folds: {
+                            let mut folds = positions.folds(doc);
+                            folds.truncate(ide_core::workspace_session::MAX_SESSION_FOLDS);
+                            folds
+                        },
                     }
                 }),
                 TabKey::Restored(n) => shell.restored.get(n).map(|f| TabSession::File {
                     path: f.path.clone(),
                     cursor: f.cursor,
                     top_line: f.top_line,
+                    folds: f.folds.clone(),
                 }),
                 TabKey::Contributed(tab) => {
                     match (contributed.type_of(tab), contributed.token_of(tab)) {
@@ -200,11 +214,19 @@ pub fn restore(
                     path,
                     cursor,
                     top_line,
-                } => TabKey::Restored(shell.restored.insert(RestoredFile {
-                    path: path.clone(),
-                    cursor: *cursor,
-                    top_line: *top_line,
-                })),
+                    folds,
+                } => TabKey::Restored(
+                    shell.restored.insert(RestoredFile {
+                        path: path.clone(),
+                        cursor: *cursor,
+                        top_line: *top_line,
+                        folds: folds
+                            .iter()
+                            .take(ide_core::workspace_session::MAX_SESSION_FOLDS)
+                            .copied()
+                            .collect(),
+                    }),
+                ),
                 TabSession::Contributed { tab_type, token } => {
                     match contributed.open_restored(tab_type, token) {
                         Some(tab) => {
@@ -313,6 +335,7 @@ mod tests {
             path: PathBuf::from(path),
             cursor: Some((line, 0)),
             top_line: line,
+            folds: Vec::new(),
         }
     }
 

@@ -96,6 +96,10 @@ pub(crate) struct SyntaxState {
     pub has_tree: bool,
     pub failed: Option<String>,
     pub parse_time: Option<std::time::Duration>,
+    /// The folds the tree knows (comments, imports, regions) for a
+    /// revision, once asked for (P4-023), and the revision last asked.
+    pub folds: Option<ide_languages::FoldsAnswer>,
+    pub folds_asked: Option<u64>,
 }
 
 /// Edits kept for mapping stale highlights.
@@ -112,6 +116,8 @@ impl SyntaxState {
             has_tree: false,
             failed: None,
             parse_time: None,
+            folds: None,
+            folds_asked: None,
         }
     }
 

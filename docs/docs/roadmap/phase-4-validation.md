@@ -2011,6 +2011,20 @@ Done before P4-023, as the acceptance asked. No timeout or poll window was raise
 | macOS `the_languages_page_lists_file_associations` | egui numbers unnamed widgets in drawing order. On the Languages page the installations list is drawn above Open Settings File, so when discovery finishes (or an override or error appears) the button is renumbered. The test presses the button through its accessibility action, which egui delivers to the widget id it had in the previous frame; if the list changed in between, the press reached no widget and the dialog never closed. The macOS runner discovers many toolchains slowly, and the failing run's wait reported no notice, which is consistent with a lost press rather than a slow open. A screen reader user would lose a press the same way. | Every list on the page whose length can change while it shows (error line, installations, overrides, associations) is drawn in its own id scope, so the buttons after it keep their identity. New test `page_buttons_keep_their_identity_while_lists_above_change` renders the page, changes the installations and overrides, and checks that Open Settings File and Choose Executable keep their accessibility ids; without the scopes it fails (both ids change). Full desktop suite: 267 passed. |
 
 
+#### macOS and WebView verification after the corrections {#p4-022-macos}
+
+Extended run [51255462932](https://github.com/rowan-smith/sorite/actions/runs/51255462932) on f2d00bf, with real tools on every system and dev builds.
+
+| Item | Result |
+|---|---|
+| macOS Rust | Passed (Rust (macos-latest), 28 min). |
+| macOS settings dialog | Passed in Native workflows (macos-latest), the job that failed before the correction. |
+| macOS real tools | Passed: java, langs, javascript, cpp, tests-debug; preview host (macOS) passed. |
+| ARM64 WebView dev build | Built for the first time: WebView dev build (aarch64-apple-darwin) passed. |
+| Native dev builds | x86_64-apple-darwin passed; aarch64-apple-darwin recorded below. |
+| WebView candidate (macOS) and WebView dev build (x86_64-apple-darwin) | **Not run.** GitHub cancelled both after about 40 minutes queued: "The job was not acquired by Runner of type hosted even after multiple attempts" (macOS capacity). They have not passed; they are re-run on this run once it finishes, and stay required before final Phase 4 acceptance if no runner takes them. Under the owner's direction, runner unavailability alone does not hold up the native packages. |
+| Windows and Linux | Every job passed, including the Windows declared-adapters suite and the Windows and Linux WebView dev builds. |
+
 ### Architectural requirements from the acceptance {#p4-022-architecture}
 
 | Requirement | Where it stands |

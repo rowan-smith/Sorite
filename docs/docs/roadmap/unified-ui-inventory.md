@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 360 working, 0 partial, 0 missing.
+Totals: 363 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -300,6 +300,9 @@ Totals: 360 working, 0 partial, 0 missing.
 | Documentation: Show for Symbol | `documentation.showSymbol` | Show for Symbol in Documentation; palette at the caret | palette, main menu | working | Right dock: Documentation tool window; page tabs | Phase 3 034 / NF-027 |
 | Fold | `editor.fold` | palette, application menu, key, gutter | none (native shell only) | working | Editor: gutter and keys; View > Folding | NF-013 |
 | Fold All | `editor.foldAll` | palette, application menu, key, gutter | none (native shell only) | working | Editor: gutter and keys; View > Folding | NF-013 |
+| Fold All Comments | `editor.foldComments` | palette, application menu | none (native shell only) | working | View > Folding | P4-023 |
+| Fold Imports | `editor.foldImports` | palette, application menu | none (native shell only) | working | View > Folding | P4-023 |
+| Fold All Regions | `editor.foldRegions` | palette, application menu | none (native shell only) | working | View > Folding | P4-023 |
 | Unfold | `editor.unfold` | palette, application menu, key, gutter | none (native shell only) | working | Editor: gutter and keys; View > Folding | NF-013 |
 | Unfold All | `editor.unfoldAll` | palette, application menu, key, gutter | none (native shell only) | working | Editor: gutter and keys; View > Folding | NF-013 |
 | Open Markdown Preview | `markdown.preview` | palette, application menu | page command (palette) | working | Editor workspace: Markdown preview tab | NF-021 |

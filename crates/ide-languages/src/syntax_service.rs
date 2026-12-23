@@ -97,6 +97,13 @@ pub struct Enclosing {
     pub chains: Vec<Vec<Range<usize>>>,
 }
 
+/// The syntax folds of one revision ([`SyntaxService::request_folds`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoldsAnswer {
+    pub revision: u64,
+    pub folds: crate::syntax::SyntaxFolds,
+}
+
 /// Latest state the worker reports for a document.
 #[derive(Debug, Clone)]
 pub enum SyntaxUpdate {
@@ -129,6 +136,8 @@ struct Mailbox {
     literals: Option<LiteralsSpec>,
     /// Ranges asked about at a revision, until answered.
     enclosing: Option<(u64, Vec<Range<usize>>)>,
+    /// Revision whose folds were asked for, until answered.
+    folds: Option<u64>,
 }
 
 #[derive(Default)]
@@ -136,6 +145,7 @@ struct State {
     docs: HashMap<SyntaxDoc, Mailbox>,
     results: HashMap<SyntaxDoc, SyntaxUpdate>,
     enclosing: HashMap<SyntaxDoc, Enclosing>,
+    folds: HashMap<SyntaxDoc, FoldsAnswer>,
     shutdown: bool,
     busy: bool,
 }
@@ -217,6 +227,7 @@ impl SyntaxService {
                 latest: Arc::new(AtomicU64::new(revision)),
                 literals: None,
                 enclosing: None,
+                folds: None,
             },
         );
         drop(state);
@@ -306,6 +317,25 @@ impl SyntaxService {
         self.shared.work.notify_one();
     }
 
+    /// Ask for the folds of `revision` ([`crate::SyntaxTree::folds`]),
+    /// answered after the next parse of that revision through
+    /// [`Self::take_folds`]; a newer revision drops the question.
+    pub fn request_folds(&self, doc: SyntaxDoc, revision: u64) {
+        let mut state = lock(&self.shared);
+        let Some(mailbox) = state.docs.get_mut(&doc) else {
+            return;
+        };
+        mailbox.folds = Some(revision);
+        mailbox.dirty = true;
+        drop(state);
+        self.shared.work.notify_one();
+    }
+
+    /// Take the answers to [`Self::request_folds`].
+    pub fn take_folds(&self) -> Vec<(SyntaxDoc, FoldsAnswer)> {
+        lock(&self.shared).folds.drain().collect()
+    }
+
     /// Take the answers to [`Self::request_enclosing`].
     pub fn take_enclosing(&self) -> Vec<(SyntaxDoc, Enclosing)> {
         lock(&self.shared).enclosing.drain().collect()
@@ -316,6 +346,7 @@ impl SyntaxService {
         let mut state = lock(&self.shared);
         state.results.remove(&doc);
         state.enclosing.remove(&doc);
+        state.folds.remove(&doc);
         if let Some(mailbox) = state.docs.get_mut(&doc) {
             mailbox.closed = true;
             mailbox.dirty = true;
@@ -386,6 +417,7 @@ struct Job {
     latest: Arc<AtomicU64>,
     literals: Option<LiteralsSpec>,
     enclosing: Option<(u64, Vec<Range<usize>>)>,
+    folds: Option<u64>,
 }
 
 struct WorkerDoc {
@@ -421,6 +453,7 @@ fn take_job(state: &mut State) -> Option<Job> {
         latest: Arc::clone(&mailbox.latest),
         literals: mailbox.literals.clone(),
         enclosing: mailbox.enclosing.take(),
+        folds: mailbox.folds.take(),
     };
     mailbox.edits_from = mailbox.revision;
     if job.closed {
@@ -460,6 +493,13 @@ fn worker_loop(shared: &Shared) {
                     .collect(),
             })
         });
+        let folds = job.folds.and_then(|revision| {
+            let entry = trees.get(&job.doc)?;
+            (revision == entry.revision && !entry.tree.is_stale()).then(|| FoldsAnswer {
+                revision,
+                folds: entry.tree.folds(&job.snapshot),
+            })
+        });
         let mut state = lock(shared);
         // A document closed (or reopened) while this job ran must not
         // receive its result.
@@ -482,7 +522,19 @@ fn worker_loop(shared: &Shared) {
             // one is dropped there).
             mailbox.enclosing = Some(asked);
         }
-        let answered = state.enclosing.contains_key(&job.doc);
+        if let Some(answer) = folds
+            && current
+        {
+            state.folds.insert(job.doc, answer);
+        } else if let Some(asked) = job.folds
+            && current
+            && update.is_none()
+            && let Some(mailbox) = state.docs.get_mut(&job.doc)
+            && mailbox.folds.is_none()
+        {
+            mailbox.folds = Some(asked);
+        }
+        let answered = state.enclosing.contains_key(&job.doc) || state.folds.contains_key(&job.doc);
         if let Some(update) = update
             && current
         {

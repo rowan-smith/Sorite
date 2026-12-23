@@ -36,8 +36,11 @@ pub use language::{
     CommentSyntax, DefinitionSource, IconTone, LanguageDefinition, LanguageIcon, LanguageId,
     LanguageRegistry, PLAIN_TEXT, RegistrationError,
 };
-pub use syntax::{GrammarId, HighlightClass, HighlightSpan, SyntaxEdit, SyntaxError, SyntaxTree};
+pub use syntax::{
+    FoldKind, GrammarId, HighlightClass, HighlightSpan, SyntaxEdit, SyntaxError, SyntaxFold,
+    SyntaxFolds, SyntaxTree,
+};
 pub use syntax_service::{
-    Enclosing, Highlights, LiteralsSpec, MAX_ENCLOSING, RegionSet, SyntaxDoc, SyntaxLimits,
-    SyntaxService, SyntaxUpdate,
+    Enclosing, FoldsAnswer, Highlights, LiteralsSpec, MAX_ENCLOSING, RegionSet, SyntaxDoc,
+    SyntaxLimits, SyntaxService, SyntaxUpdate,
 };

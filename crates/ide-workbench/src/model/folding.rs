@@ -1,6 +1,8 @@
-//! Folding for the native editor (NF-013), as the WebView editor folds:
-//! the language server's folding ranges when it has given them, otherwise
-//! indentation. Presentation only: the text stays whole in the core; a
+//! Folding for the native editor (NF-013, P4-023): the language server's
+//! folding ranges when it has given them, the syntax tree's runs of
+//! comments and imports and its region markers, and otherwise
+//! indentation. Each fold may have a kind (comment, imports, region) for
+//! the commands that fold every block of a kind. Presentation only: the text stays whole in the core; a
 //! fold is a range of hidden lines in a view.
 //!
 //! [`Folding`] holds what a frame asks about: which lines can fold and how
@@ -16,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use ide_core::Ide;
 use ide_core::documents::DocumentId;
+pub use ide_core::languages::FoldKind;
 use ide_core::replica::{ReplicaLimits, SyncOutcome};
 use ide_core::text::Revision;
 use ide_editor_view::Source;
@@ -47,10 +50,15 @@ pub struct Folding {
     /// lines every frame. Cleared with `ends`, bounded the same way.
     indents: RefCell<HashMap<usize, Option<usize>>>,
     indent_tab: std::cell::Cell<usize>,
-    /// The server's ranges by first line (the latest answer, possibly for
-    /// an older revision until it answers again).
-    server: Option<BTreeMap<usize, usize>>,
+    /// The server's ranges by first line, with their kinds (the latest
+    /// answer, possibly for an older revision until it answers again).
+    server: Option<BTreeMap<usize, (usize, Option<FoldKind>)>>,
     server_rev: u64,
+    /// The syntax tree's folds by first line (comments, imports,
+    /// regions), the latest answer, and the revision last asked about.
+    syntax: Option<BTreeMap<usize, (usize, FoldKind)>>,
+    syntax_rev: u64,
+    syntax_asked: Option<u64>,
     /// When the text last changed, and the revision last asked about.
     changed_at: Option<Instant>,
     asked: Option<u64>,
@@ -67,6 +75,8 @@ pub enum FoldCommand {
     Unfold,
     FoldAll,
     UnfoldAll,
+    /// Fold every block of one kind.
+    FoldKind(FoldKind),
 }
 
 /// The command for a command id.
@@ -76,6 +86,9 @@ pub fn fold_command(id: &str) -> Option<FoldCommand> {
         "editor.unfold" => FoldCommand::Unfold,
         "editor.foldAll" => FoldCommand::FoldAll,
         "editor.unfoldAll" => FoldCommand::UnfoldAll,
+        "editor.foldComments" => FoldCommand::FoldKind(FoldKind::Comment),
+        "editor.foldImports" => FoldCommand::FoldKind(FoldKind::Imports),
+        "editor.foldRegions" => FoldCommand::FoldKind(FoldKind::Region),
         _ => return None,
     })
 }
@@ -103,14 +116,32 @@ impl Folding {
             for f in &folds.folds {
                 let (start, end) = (f.start_line as usize, f.end_line as usize);
                 if end > start {
-                    let e = map.entry(start).or_insert(end);
-                    *e = (*e).max(end);
+                    let kind = f.kind.as_deref().and_then(FoldKind::from_lsp);
+                    let e = map.entry(start).or_insert((end, kind));
+                    if end > e.0 {
+                        *e = (end, kind.or(e.1));
+                    }
                 }
             }
             self.server = Some(map);
             self.ends.borrow_mut().clear();
             self.foldable.borrow_mut().clear();
             self.indents.borrow_mut().clear();
+        }
+        if let Some(folds) = ide.syntax_folds(id)
+            && (self.syntax.is_none() || self.syntax_rev != rev)
+        {
+            self.syntax_rev = rev;
+            let mut map = BTreeMap::new();
+            for f in &folds.folds {
+                let e = map.entry(f.start_line).or_insert((f.end_line, f.kind));
+                if f.end_line > e.0 {
+                    *e = (f.end_line, f.kind);
+                }
+            }
+            self.syntax = Some(map);
+            self.ends.borrow_mut().clear();
+            self.foldable.borrow_mut().clear();
         }
         let paused = self
             .changed_at
@@ -121,6 +152,29 @@ impl Folding {
             // stays. Errors are the same as no answer.
             let _ = ide.request_folds(id);
         }
+        if paused
+            && self.syntax_asked != Some(rev)
+            && (self.syntax.is_none() || self.syntax_rev != rev)
+        {
+            self.syntax_asked = Some(rev);
+            ide.request_syntax_folds(id);
+        }
+    }
+
+    /// Whether the syntax tree's folds for the current revision have
+    /// arrived.
+    pub fn syntax_current(&self) -> bool {
+        self.syntax.is_some() && self.syntax_rev == self.rev
+    }
+
+    /// The kind of the block starting at `line`, if it has one.
+    pub fn kind(&self, line: usize) -> Option<FoldKind> {
+        if let Some(&(_, kind)) = self.server.as_ref().and_then(|m| m.get(&line))
+            && kind.is_some()
+        {
+            return kind;
+        }
+        self.syntax.as_ref()?.get(&line).map(|&(_, k)| k)
     }
 
     /// Tell the gutter which lines `view` shows folded.
@@ -177,6 +231,33 @@ impl Folding {
                 view.set_folds(all);
             }
             FoldCommand::UnfoldAll => view.unfold_all(),
+            FoldCommand::FoldKind(kind) => {
+                let last = src.len_lines().saturating_sub(1);
+                let mut starts: Vec<usize> = Vec::new();
+                if let Some(map) = &self.server {
+                    starts.extend(
+                        map.iter()
+                            .filter(|(_, (_, k))| *k == Some(kind))
+                            .map(|(l, _)| *l),
+                    );
+                }
+                if let Some(map) = &self.syntax {
+                    starts.extend(map.iter().filter(|(_, (_, k))| *k == kind).map(|(l, _)| *l));
+                }
+                starts.sort_unstable();
+                starts.dedup();
+                let mut all = view.folds().to_vec();
+                for line in starts {
+                    if let Some(end) = self.end(src, line, tab).map(|e| e.min(last))
+                        && self.kind(line) == Some(kind)
+                        && view.fold_under(line).is_none()
+                        && !all.iter().any(|r| r.contains(&line))
+                    {
+                        all.push(line + 1..end + 1);
+                    }
+                }
+                view.set_folds(all);
+            }
         }
     }
 
@@ -198,10 +279,10 @@ impl Folding {
     /// When [`Folding::update`] wants to run again (the end of a typing
     /// pause), for the host's next wake-up.
     pub fn next_update(&self) -> Option<Instant> {
-        match (self.changed_at, self.asked) {
-            (Some(t), asked) if asked != Some(self.rev) && self.server_rev != self.rev => {
-                Some(t + ASK_AFTER)
-            }
+        let server = self.asked != Some(self.rev) && self.server_rev != self.rev;
+        let syntax = self.syntax_asked != Some(self.rev) && self.syntax_rev != self.rev;
+        match self.changed_at {
+            Some(t) if server || syntax => Some(t + ASK_AFTER),
             _ => None,
         }
     }
@@ -213,16 +294,32 @@ impl Folding {
             return end;
         }
         let last = src.len_lines().saturating_sub(1);
-        let end = match &self.server {
-            Some(map) => map.get(&line).map(|&e| e.min(last)).filter(|&e| e > line),
-            None => indent_fold_end(src, line, tab),
-        };
+        let end = self.known_end(line).map_or_else(
+            || {
+                if self.server.is_some() {
+                    None
+                } else {
+                    indent_fold_end(src, line, tab)
+                }
+            },
+            |e| Some(e.min(last)).filter(|&e| e > line),
+        );
         let mut ends = self.ends.borrow_mut();
         if ends.len() >= CACHE_LINES {
             ends.clear();
         }
         ends.insert(line, end);
         end
+    }
+
+    /// The last line of the block the server or the syntax tree starts at
+    /// `line` (the server's when both have one).
+    fn known_end(&self, line: usize) -> Option<usize> {
+        self.server
+            .as_ref()
+            .and_then(|m| m.get(&line))
+            .map(|&(e, _)| e)
+            .or_else(|| self.syntax.as_ref()?.get(&line).map(|&(e, _)| e))
     }
 
     /// Whether `line` can fold: [`Folding::end`] is `Some`, without
@@ -236,8 +333,9 @@ impl Folding {
             return can;
         }
         let last = src.len_lines().saturating_sub(1);
-        let can = match &self.server {
-            Some(map) => map.get(&line).is_some_and(|&e| e.min(last) > line),
+        let can = match self.known_end(line) {
+            Some(e) => e.min(last) > line,
+            None if self.server.is_some() => false,
             None => self.indent_folds(src, line, tab),
         };
         let mut foldable = self.foldable.borrow_mut();

@@ -76,7 +76,17 @@ The fold markers in the gutter show which blocks can fold: **v** for an open blo
 | Fold, Unfold | **Ctrl+Shift+[** / **Ctrl+Shift+]** |
 | Fold All, Unfold All | **Ctrl+Alt+[** / **Ctrl+Alt+]** |
 
-Blocks come from the language server's folding ranges when it provides them, and from indentation otherwise. A fold stays on its block while you edit above or inside it. Folding hides lines only; the text is unchanged.
+Blocks come from the language server's folding ranges when it provides them, from the syntax tree, and from indentation otherwise. The syntax tree adds runs of comments (two or more lines), runs of imports (`use`, `import`, `using`, `#include`), and regions between marker comments such as `// region` and `// endregion`, `#region` and `#endregion`, or `#pragma region` and `#pragma endregion`. A fold stays on its block while you edit above or inside it. Folding hides lines only; the text is unchanged.
+
+| Command | What it folds |
+|---|---|
+| Fold All Comments | every comment block |
+| Fold Imports | every run of imports |
+| Fold All Regions | every region, down to its end marker |
+
+These are in **View > Folding** and the command palette. The server's ranges count too when it labels them as comments, imports or regions.
+
+Folds are saved with the folder's session and come back when the tab reopens, but only where the folded line still starts a block (if the file changed while Sorite was closed, a fold that no longer fits is dropped).
 
 <ThemedImage
   alt="Completion in a Rust file after “shop::w”: with_vat, a function fn(i64) -> i64, with its documentation “Adds 20% VAT to a net price in cents.”"

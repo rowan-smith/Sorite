@@ -1743,3 +1743,51 @@ fn expand_selection_keys_grow_and_shrink_by_syntax() {
     assert_eq!(core_selection(&h), (10, 10), "back to the caret");
     assert_eq!(active_text(h.state()), "[table]\nkey = \"value\"\n");
 }
+
+#[test]
+fn comments_imports_and_regions_fold_by_kind() {
+    let text = "\
+use std::fmt;
+use std::io;
+// region: helpers
+/// One.
+/// Two.
+fn a() {
+    one();
+}
+// endregion
+fn b() {}
+";
+    let (_dir, mut h) = editor_in("kinds.rs", text, "", None);
+    let folds = |h: &Harness<'static, SoriteApp>| {
+        let id = doc_id(h);
+        h.state().views[&id].view(0).unwrap().folds().to_vec()
+    };
+    // The syntax tree's folds arrive after the typing pause.
+    let id = doc_id(&h);
+    for _ in 0..300 {
+        frames(&mut h, 1);
+        if h.state().ide.syntax_folds(id).is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(
+        h.state().ide.syntax_folds(id).is_some(),
+        "syntax folds arrived"
+    );
+    frames(&mut h, 2);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("editor.foldComments", &ctx);
+    frames(&mut h, 2);
+    assert_eq!(folds(&h), vec![4..5], "the doc comment");
+    h.state_mut().run_command("editor.foldImports", &ctx);
+    frames(&mut h, 2);
+    let mut both = folds(&h);
+    both.sort_by_key(|r| r.start);
+    assert_eq!(both, vec![1..2, 4..5], "and the imports");
+    h.state_mut().run_command("editor.unfoldAll", &ctx);
+    h.state_mut().run_command("editor.foldRegions", &ctx);
+    frames(&mut h, 2);
+    assert_eq!(folds(&h), vec![3..9], "the region, through its end marker");
+}

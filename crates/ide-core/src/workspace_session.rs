@@ -42,6 +42,8 @@ pub const MAX_SESSION_GROUPS: usize = 8;
 pub const MAX_RESTORE_TOKEN: usize = 512;
 /// Manifests stamped per session.
 pub const MAX_MANIFEST_STAMPS: usize = 512;
+/// Folds kept per file tab (P4-023); more are dropped.
+pub const MAX_SESSION_FOLDS: usize = 256;
 /// Places kept in the navigation history (P4-011); older ones are dropped.
 pub const MAX_HISTORY: usize = 100;
 /// Project context choices and per-project choices kept.
@@ -95,6 +97,10 @@ pub enum TabSession {
         cursor: Option<(u32, u32)>,
         #[serde(default)]
         top_line: u32,
+        /// Folded blocks: header line and last folded line, zero-based
+        /// (P4-023). Restored only where the header still folds.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        folds: Vec<(u32, u32)>,
     },
     /// A contributed tab (ADR 0080): restored as an inert placeholder.
     Contributed { tab_type: String, token: String },
@@ -925,6 +931,7 @@ mod tests {
                             path: PathBuf::from("relative.rs"),
                             cursor: None,
                             top_line: 0,
+                            folds: Vec::new(),
                         },
                         TabSession::Contributed {
                             tab_type: "sorite.ai.conversation".into(),

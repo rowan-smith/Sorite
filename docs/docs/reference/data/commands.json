@@ -815,6 +815,36 @@
     ]
   },
   {
+    "category": "View",
+    "id": "editor.foldComments",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Fold All Comments",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "editor.foldImports",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Fold Imports",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "editor.foldRegions",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Fold All Regions",
+    "when": [
+      "editor"
+    ]
+  },
+  {
     "category": "Edit",
     "id": "editor.moveLineDown",
     "shortcut": {

@@ -84,6 +84,14 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
         ("editor.foldAll", "Fold All", "View", &[Editor]),
         ("editor.unfoldAll", "Unfold All", "View", &[Editor]),
         (
+            "editor.foldComments",
+            "Fold All Comments",
+            "View",
+            &[Editor],
+        ),
+        ("editor.foldImports", "Fold Imports", "View", &[Editor]),
+        ("editor.foldRegions", "Fold All Regions", "View", &[Editor]),
+        (
             "workspace.addFolder",
             "Add Folder to Workspace…",
             "Workspace",

@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-290 commands.
+293 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -307,6 +307,9 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Focus Editor | Ctrl+1 | ⌘1 | always | `view.focusEditor` |
 | Fold |  |  | an editor has focus | `editor.fold` |
 | Fold All |  |  | an editor has focus | `editor.foldAll` |
+| Fold All Comments |  |  | an editor has focus | `editor.foldComments` |
+| Fold All Regions |  |  | an editor has focus | `editor.foldRegions` |
+| Fold Imports |  |  | an editor has focus | `editor.foldImports` |
 | Inspect Artifact |  |  | a folder is open | `artifact.inspect` |
 | New Window |  |  | always | `app.newWindow` |
 | Next Editor | Ctrl+Tab | ⌘⇥ | always | `app.nextTab` |

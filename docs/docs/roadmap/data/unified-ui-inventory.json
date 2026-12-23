@@ -484,6 +484,27 @@
    "package": "NF-013",
    "note": "CodeMirror's fold key Ctrl+Alt+[ (kept by the editor: the key map has no bracket keys yet); server ranges, else indentation"
   },
+  "editor.foldComments": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "View > Folding",
+   "package": "P4-023",
+   "note": "Runs of comments from the syntax tree, and the server's comment ranges"
+  },
+  "editor.foldImports": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "View > Folding",
+   "package": "P4-023",
+   "note": "Runs of imports from the syntax tree, and the server's imports ranges"
+  },
+  "editor.foldRegions": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "View > Folding",
+   "package": "P4-023",
+   "note": "region / endregion marker pairs from the syntax tree, and the server's region ranges"
+  },
   "editor.toggleBlockComment": {
    "native": "working",
    "native_entry": "palette, application menu, key",

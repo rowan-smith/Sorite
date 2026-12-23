@@ -60,6 +60,7 @@ fn file(root: &Path, rel: &str, line: u32) -> TabSession {
         path: root.join(rel),
         cursor: Some((line, 2)),
         top_line: line.saturating_sub(1),
+        folds: Vec::new(),
     }
 }
 
