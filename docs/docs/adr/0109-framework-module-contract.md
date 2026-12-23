@@ -1,6 +1,6 @@
 # 0109: Framework module contract
 
-- Status: Proposed (P4-020, 2026-12-22)
+- Status: Accepted (owner, 2026-12-23, at the P4-022 checkpoint, subject to the recorded capability limitations); proposed in P4-020
 - Date: 2026-12-22
 - Builds on: [0099](./0099-semantic-fact-model-and-provider-tiers.md) (semantic fact model), [0107](./0107-cross-language-relations-from-provider-anchors.md) (cross-language relations), [0108](./0108-dotnet-intelligence-architecture.md) (.NET intelligence, proposed)
 

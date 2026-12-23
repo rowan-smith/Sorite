@@ -1,6 +1,6 @@
 # 0110: Build selection reaches language servers
 
-- Status: Proposed (P4-022, 2026-12-22)
+- Status: Accepted (owner, 2026-12-23, at the P4-022 checkpoint, subject to the recorded capability limitations); proposed in P4-022
 - Date: 2026-12-22
 - Builds on: [0103](./0103-logical-project-model.md) (project model), [0105](./0105-workspace-refactoring-transactions.md) (refactoring transactions)
 
