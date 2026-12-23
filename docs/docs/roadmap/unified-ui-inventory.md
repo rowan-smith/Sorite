@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 372 working, 0 partial, 0 missing.
+Totals: 374 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -125,6 +125,7 @@ Totals: 372 working, 0 partial, 0 missing.
 | New Project… | `project.new` | palette, Welcome page, Project toolbar | palette, main menu | working | Welcome page; Project toolbar; New Project dialog | Phase 3 035 / NF-027 |
 | Open Recent… | `project.openRecent` | palette, Welcome page, Project toolbar | palette, main menu | working | Welcome page recent list; Project toolbar | Phase 3 035 / NF-027 |
 | Select Build Configuration… | `project.selectBuildConfiguration` | palette | palette, main menu | working | Picker over the editor | P4-022 |
+| Show Architecture | `project.showArchitecture` | palette, Architecture window | palette, main menu | working | Editor area: Architecture diagram tab; right dock: Architecture tool window (U11) | P4-031 |
 | Show Frameworks of the Current Project | `project.showFrameworks` | palette, main menu | palette, main menu | working | Frameworks view (right dock): detected frameworks, facts by kind, links and findings | P4-020 |
 | Clear Recent Projects | `recent.clear` | palette, recent project menu | palette, main menu, recent project menu | working | Welcome page; run by the core | Phase 3 035 / NF-027 |
 | Copy Path | `recent.copyPath` | recent project menu | recent project menu | working | Welcome page: a recent project's context menu | Phase 3 035 / NF-027 |
@@ -378,6 +379,7 @@ Totals: 372 working, 0 partial, 0 missing.
 | Analyze Workspace | `workspace.analyze` | palette, Problems panel Inspections tab | palette, main menu | working | Problems dock: Inspections tab (U14) | P4-016 |
 | Analyze Changed Projects | `workspace.analyzeChanged` | palette, Problems panel Inspections tab | palette, main menu | working | Problems dock: Inspections tab (U14) | P4-016 |
 | Stop Workspace Analysis | `workspace.cancelAnalysis` | palette, Problems panel Inspections tab | palette, main menu | working | Problems dock: Inspections tab (U14) | P4-016 |
+| Check Architecture Boundaries | `workspace.checkBoundaries` | palette, Check Boundaries button | palette, main menu | working | Right dock: Architecture tool window; violations in the Problems dock (U11) | P4-031 |
 | Turn Off Sharing This Folder with AI | `workspace.denySharing` | palette, application menu | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
 | Find Unused Declarations | `workspace.findUnusedDeclarations` | palette, Problems panel Inspections tab | palette, main menu | working | Problems dock: Inspections tab (U14) | P4-017 |
 | Open Workspace… | `workspace.openFile` | palette | page command (palette) | working | Application menu; project selector | UI-005 |

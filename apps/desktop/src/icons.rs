@@ -206,6 +206,7 @@ pub fn of_view(id: &str) -> Icon {
         "hierarchy" => Icon::Outline,
         "frameworks" => Icon::Layers,
         "queries" => Icon::Filter,
+        "architecture" => Icon::Outline,
         "refactoring" => Icon::Code,
         _ => Icon::Layers,
     }

@@ -1,0 +1,37 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://sorite.dev/schemas/architecture.json",
+  "title": "Sorite boundary rules",
+  "description": "A workspace folder's `.sorite/architecture.toml`: named groups of projects and packages, and which groups each group may not use (`forbid`) or may only use (`allow`). Data only.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "groups": {
+      "type": "object",
+      "description": "Group name = the units in it: project names (the project file's name without extension, or its folder), workspace member names, or package ids. `*` and `?` match any characters. A unit belongs to the first group that matches it.",
+      "maxProperties": 200,
+      "additionalProperties": {
+        "type": "array",
+        "items": {"type": "string", "minLength": 1},
+        "minItems": 1
+      }
+    },
+    "rules": {
+      "type": "array",
+      "description": "What each group may depend on. A dependency inside one group is always allowed.",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["from"],
+        "properties": {
+          "from": {"type": "string", "description": "The group the rule is about."},
+          "forbid": {"type": "array", "items": {"type": "string"}, "description": "Groups `from` must not depend on."},
+          "allow": {"type": "array", "items": {"type": "string"}, "description": "The only groups `from` may depend on; every other group is forbidden."},
+          "reason": {"type": "string", "description": "Shown with each violation."},
+          "severity": {"type": "string", "enum": ["error", "warning", "info"], "description": "Severity of violations (default warning)."}
+        }
+      }
+    }
+  }
+}

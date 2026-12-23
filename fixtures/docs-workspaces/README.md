@@ -21,6 +21,10 @@ total and a percentage discount), so pages can compare languages directly:
 | `cpp` | CMake, CTest | `-Wunused-variable` on `rounding` | `a_discount_rounds_down` |
 | `sql` | (analyser only) | unterminated string in `recent_orders.sql` | — |
 
+`architecture` is a Cargo workspace of seven layers of the same shop with
+boundary rules in `.sorite/architecture.toml`; `web` uses `storage`, which
+the rules forbid (the Architecture guide).
+
 The breakpoint line is the call to the VAT function inside the basket total.
 The mixed workspace is not stored separately: the generator puts `rust`,
 `python` and `sql` side by side in one folder.

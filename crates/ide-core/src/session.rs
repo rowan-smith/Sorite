@@ -97,6 +97,8 @@ pub mod inspection_registry;
 #[path = "workspace_analysis.rs"]
 pub mod workspace_analysis;
 
+#[path = "architecture.rs"]
+pub mod architecture;
 #[path = "change_impact.rs"]
 pub mod change_impact;
 #[path = "frameworks.rs"]
@@ -3122,6 +3124,7 @@ impl Ide {
         self.workspace_analysis_tick();
         self.unused_declaration_tick();
         self.change_impact_tick();
+        self.architecture_tick();
         self.structural_tick();
         self.framework_tick();
         self.query_tick();

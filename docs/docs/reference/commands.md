@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-302 commands.
+304 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -144,6 +144,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Save As… | Ctrl+Shift+S | ⌘⇧S | an editor has focus | `file.saveAs` |
 | Select Build Configuration… |  |  | an editor has focus | `project.selectBuildConfiguration` |
 | Set Label… |  |  | always | `recent.setLabel` |
+| Show Architecture |  |  | a folder is open | `project.showArchitecture` |
 | Show Frameworks of the Current Project |  |  | a folder is open | `project.showFrameworks` |
 
 ## Go
@@ -367,6 +368,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Audit Packages for Vulnerabilities |  |  | a folder is open | `packages.audit` |
 | Cancel Dependency Resolution |  |  | a folder is open | `dependencies.cancel` |
 | Cancel Package Operations |  |  | a folder is open | `packages.cancel` |
+| Check Architecture Boundaries |  |  | a folder is open | `workspace.checkBoundaries` |
 | Check for Outdated Packages |  |  | a folder is open | `packages.outdated` |
 | Find Unused Declarations |  |  | a folder is open | `workspace.findUnusedDeclarations` |
 | Find Unused Dependencies |  |  | a folder is open | `packages.findUnused` |

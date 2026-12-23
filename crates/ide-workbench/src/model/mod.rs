@@ -12,6 +12,7 @@
 pub mod agents;
 pub mod ai;
 pub mod app_menu;
+pub mod architecture;
 pub mod artifacts;
 pub mod badges;
 pub mod brackets;

@@ -380,6 +380,11 @@ pub fn offered(ide: &Ide, id: &str, capability: &dyn Fn(&str) -> bool) -> bool {
     if id == super::hierarchy::HIERARCHY_VIEW {
         return ide.hierarchy().is_some();
     }
+    // Contextual: offered while the model has a reference between units
+    // or a boundary check found something (P4-031).
+    if id == super::architecture::ARCHITECTURE_VIEW {
+        return ide.workspace().is_some() && ide.architecture_offered();
+    }
     // Contextual: offered while a framework report exists (P4-020).
     if id == super::frameworks::FRAMEWORKS_VIEW {
         return ide.framework_report().is_some();
@@ -441,6 +446,8 @@ pub enum TabKey {
     /// the key into [`Shell::restored`]. It becomes a document when it is
     /// first shown.
     Restored(u64),
+    /// The architecture diagram (P4-031): one per window.
+    Architecture,
 }
 
 impl TabKey {
@@ -453,7 +460,8 @@ impl TabKey {
             | Self::Preview(_)
             | Self::Documentation(_)
             | Self::Contributed(_)
-            | Self::Restored(_) => None,
+            | Self::Restored(_)
+            | Self::Architecture => None,
         }
     }
 
@@ -466,7 +474,8 @@ impl TabKey {
             | Self::Preview(_)
             | Self::Documentation(_)
             | Self::Contributed(_)
-            | Self::Restored(_) => None,
+            | Self::Restored(_)
+            | Self::Architecture => None,
         }
     }
 
@@ -479,7 +488,8 @@ impl TabKey {
             | Self::Preview(_)
             | Self::Documentation(_)
             | Self::Contributed(_)
-            | Self::Restored(_) => None,
+            | Self::Restored(_)
+            | Self::Architecture => None,
         }
     }
 }

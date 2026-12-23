@@ -172,6 +172,7 @@ pub const VIEWS: &[ViewDef] = &[
     view("hierarchy", "Hierarchy", Dock::Right, false),
     view("frameworks", "Frameworks", Dock::Right, false),
     view("queries", "LINQ Inspector", Dock::Right, false),
+    view("architecture", "Architecture", Dock::Right, false),
     view("problems", "Problems", Dock::Bottom, true),
     view("debug", "Debug", Dock::Bottom, true),
     view("tasks", "Run", Dock::Bottom, true),
@@ -641,7 +642,8 @@ mod tests {
                 "documentation",
                 "hierarchy",
                 "frameworks",
-                "queries"
+                "queries",
+                "architecture"
             ]
         );
         assert_eq!(

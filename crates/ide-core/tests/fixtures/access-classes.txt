@@ -155,6 +155,7 @@ command project.evaluateModel Command
 command project.new Command
 command project.openRecent Command
 command project.selectBuildConfiguration Command
+command project.showArchitecture Command
 command project.showFrameworks Command
 command recent.clear Command
 command recent.copyPath Command
@@ -225,6 +226,7 @@ command workspace.allowSharing Command
 command workspace.analyze Command
 command workspace.analyzeChanged Command
 command workspace.cancelAnalysis Command
+command workspace.checkBoundaries Command
 command workspace.denySharing Command
 command workspace.findUnusedDeclarations Command
 command workspace.pauseIndexing Command

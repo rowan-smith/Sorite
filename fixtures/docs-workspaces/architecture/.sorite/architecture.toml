@@ -1,0 +1,16 @@
+# Which layers of the shop may use which.
+[groups]
+presentation = ["app", "web", "api"]
+domain = ["domain", "billing"]
+infrastructure = ["storage"]
+shared = ["shared"]
+
+[[rules]]
+from = "presentation"
+forbid = ["infrastructure"]
+reason = "pages and endpoints reach storage through the domain"
+severity = "error"
+
+[[rules]]
+from = "domain"
+allow = ["shared"]

@@ -561,7 +561,7 @@ impl Ide {
                 code: "schema-unavailable",
             });
         }
-        let converted: Vec<DocumentDiagnostic> = problems
+        let mut converted: Vec<DocumentDiagnostic> = problems
             .iter()
             .filter_map(|p| {
                 let severity = match p.severity {
@@ -582,7 +582,25 @@ impl Ide {
                 })
             })
             .collect();
+        // Boundary rule violations this manifest declares (P4-031).
+        let violations = self.boundary_violations_in(&self.documents[&id].path.clone());
         let doc = self.documents.get_mut(&id).expect("checked above");
+        for v in violations {
+            let line = (v.line as usize).min(doc.text.len_lines().saturating_sub(1));
+            let start = doc.text.line_to_char(line);
+            let end = doc
+                .text
+                .line_to_char((line + 1).min(doc.text.len_lines()))
+                .max(start);
+            converted.push(DocumentDiagnostic {
+                range: start..end.saturating_sub(1).max(start),
+                severity: v.severity,
+                message: v.message,
+                source: Some(crate::architecture::SOURCE.to_owned()),
+                code: Some(format!("{}->{}", v.from_group, v.to_group)),
+                unnecessary: false,
+            });
+        }
         let unchanged = doc.diagnostics == converted;
         doc.diagnostics = converted;
         doc.diagnostics_freshness = DiagnosticsFreshness::Versioned {

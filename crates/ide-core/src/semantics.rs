@@ -642,6 +642,8 @@ pub(crate) struct SemanticState {
     pub(crate) unused: crate::session::unused_code::UnusedState,
     /// The latest change-impact analysis (P4-030).
     pub(crate) impact: crate::session::change_impact::ImpactStore,
+    /// Boundary rules and their latest check (P4-031).
+    pub(crate) architecture: crate::session::architecture::ArchitectureState,
     /// Structural search and its server requests (P4-019).
     pub(crate) structural: crate::session::structural_search::StructuralSearchState,
     /// Template sets from the configuration folder, read the first time a
@@ -3542,6 +3544,34 @@ impl Ide {
                     })
                     .collect(),
             });
+        }
+        // Boundary rule violations (P4-031), at the declaring manifest.
+        for v in &self.semantic.architecture.report().violations {
+            let problem = Problem {
+                severity: v.severity,
+                message: v.message.clone(),
+                source: Some(crate::architecture::SOURCE.to_owned()),
+                code: Some(format!("{}->{}", v.from_group, v.to_group)),
+                position: Utf16Position {
+                    line: v.line,
+                    character: 0,
+                },
+                certainty: None,
+                caveat: None,
+            };
+            match files.iter_mut().find(|f| f.path == v.path) {
+                Some(file) => {
+                    // An open manifest may already show it in the editor.
+                    if !file.problems.contains(&problem) {
+                        file.problems.push(problem);
+                    }
+                }
+                None => files.push(ProblemFile {
+                    path: v.path.clone(),
+                    open: None,
+                    problems: vec![problem],
+                }),
+            }
         }
         for file in &mut files {
             file.problems.sort_by(|a, b| {

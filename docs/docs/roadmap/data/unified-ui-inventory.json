@@ -2114,6 +2114,20 @@
    "place": "Picker over the editor",
    "package": "P4-022",
    "note": "Chooses the configuration or variant the project's language server follows (project.configuration, project.variant)"
+  },
+  "project.showArchitecture": {
+   "native": "working",
+   "native_entry": "palette, Architecture window",
+   "place": "Editor area: Architecture diagram tab; right dock: Architecture tool window (U11)",
+   "package": "P4-031",
+   "note": "architecture_ui.rs on model::architecture; the window is the keyboard list alternative"
+  },
+  "workspace.checkBoundaries": {
+   "native": "working",
+   "native_entry": "palette, Check Boundaries button",
+   "place": "Right dock: Architecture tool window; violations in the Problems dock (U11)",
+   "package": "P4-031",
+   "note": "Rules in .sorite/architecture.toml (schema sorite-architecture)"
   }
  },
  "views": {

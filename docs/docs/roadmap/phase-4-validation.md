@@ -198,7 +198,7 @@ Status of every Phase 4 package against what Phase 3 delivered, read from the [P
 | P4-027 Predictive debugging | Done | Prediction in six ecosystems (020) | Hazards from the languages' analysers joined with observed values, inputs classed observed/static/speculative, predicted state, suggested breakpoints ([P4-027](#p4-027)) |
 | P4-028, P4-029 Database | Gated | `sorite.sql` language, embedded SQL, plan inspector (no connections) | Owner approval needed |
 | P4-030 Change impact | Done (experimental) | Inputs exist: VCS diffs (007), dependency graph (028), tests (026) | Changed declarations, public API changes, dependent projects and files, affected tests and upgrade previews, each with its basis; corpus precision and recall published ([P4-030](#p4-030)) |
-| P4-031 Architecture views | Missing | Dependency graph view (028) as input | All |
+| P4-031 Architecture views | Done | Dependency graph view (028) as input | Project and package graph with cycles, boundary rules with schema, violations in Problems and the editor; no module view (no provider supplies imports) ([P4-031](#p4-031)) |
 | P4-032 Code evolution | Partial | History, annotations, graph (009) | Symbol-level history, change frequency, co-change |
 | P4-033 Repository-aware AI | Partial | Context sources and typed tools (036) | Index-backed retrieval, new Phase 4 sources |
 | P4-034 AI workflows | Missing | — | All (needs P4-033, P4-030) |
@@ -2595,3 +2595,60 @@ Built on the shared shell: one Impact section component with three placements (V
 - The upgrade preview needs earlier **Check for Outdated Packages** and **Audit Packages** runs for versions and advisories. It shows no API differences between versions.
 - Dependents inside a project are linked only where the provider names target references: Rust (this package), .NET and Java (existing). Python and JavaScript projects link per project.
 - Verified on Linux only (unit, integration, native UI scene). Windows: cross-clippy clean. macOS: not run.
+
+## P4-031: Architecture views and boundary rules {#p4-031}
+
+**Show Architecture** draws the projects and workspace members of the workspace (and, on request, the external packages of resolved dependency graphs) as a layered diagram in an editor tab, with a keyboard-accessible list in a right-dock tool window. Reference cycles are marked. Boundary rules in `.sorite/architecture.toml` name groups and say which may use which; violations appear in Problems and on the manifest line that declares the forbidden reference ([guide](../guides/architecture.md)).
+
+![The Architecture diagram tab and window over the seven-layer shop example: web's reference to storage is forbidden and drawn in amber.](/img/docs/guides/architecture/architecture-dark.png)
+
+### Changed files {#p4-031-files}
+
+- Core: `architecture.rs` (new; state in `SemanticState.architecture`): the unit graph from the project model (projects, package targets with source sets inside the project, model reference edges, member references, optional direct packages from dependency graphs), iterative Tarjan cycles, `BoundaryRules` (TOML, validated), `evaluate` on a worker thread, `architecture_tick` from `poll` (on model generation change, a rules-file change from the watcher, or the command), `architecture_offered`, `architecture_edge_place`. `semantics.rs` adds violations to `problems()`; `supporting.rs` adds them to an open manifest's structured diagnostics; `watch.rs` reports rules-file changes.
+- Commands: `project.showArchitecture`, `workspace.checkBoundaries` (both run nothing), with titles, handlers, fixtures and reference data.
+- Schemas: `ide-schemas/schemas/sorite-architecture.json`, registered as `sorite-architecture` for `.sorite/architecture.toml`.
+- Workbench: `model/architecture.rs` (`Facts`, `list`, `Layout` with layers, wrapping at 40 per row, `visible` culling, `hit`, arrow-key `step`); `TabKey::Architecture`; view `architecture` on the right dock (contextual).
+- Native app: `architecture_ui.rs` (window, diagram tab, graph cache keyed by model generation, report identity and the packages choice).
+- Tests: `ide-core/tests/architecture.rs` (2), core unit tests (3), workbench unit tests (4).
+- Docs: `guides/architecture.md`, example workspace `fixtures/docs-workspaces/architecture`, screenshots (both themes), `limitations.md`.
+
+### Decisions {#p4-031-decisions}
+
+- **Units are projects and package targets.** A Cargo workspace is one model project, so its members come from the provider's package targets and their `references` (added in P4-030). Projects link through the model's reference edges.
+- **No module view.** No provider supplies import relations yet. Building one would mean another syntax scan of every file, which the P4-022 architecture rules forbid without a shared fact source. The guide and the limitations say so.
+- **Rules are data, evaluated over indexed edges.** The check reads the graph already in memory and each rules file (bounded to 64 KiB). It reads a manifest only to find the line naming a forbidden unit. It runs on a worker thread, never on the owner thread beyond taking the answer.
+- **Placement (U11).** Right-dock tool window with contextual visibility, holding the list. The diagram is an editor-area tab. Violations go to the Problems dock.
+- **Hidden views do no work.** The graph is built from memory only while the window or the tab is drawn, and cached until the model generation, the report or the packages choice changes. The layout is computed once per graph and filter. Each frame paints only nodes in the viewport and at most 4,000 visible edges.
+
+### Requirement trace {#p4-031-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Interactive graph of projects and packages with grouping, filtering, cycle highlighting, navigation to the manifest or reference | `architecture_ui.rs`; `members_form_the_graph_and_a_forbidden_reference_is_reported_until_allowed` (graph, groups, manifest, edge place); workbench `a_cycle_shares_a_layer_and_is_marked`, `violations_lead_the_list_and_groups_are_sections` |
+| Module view where the provider supplies imports | None supplies them; shown as a limitation |
+| Rules file with schema and completion | `sorite-architecture` schema bound to `.sorite/architecture.toml`; `ide-schemas` tests pass; `rules_are_checked_when_read` |
+| Violations as inspections in the editor and workspace runs | Same integration test: Problems entry, diagnostic on line 8 of `web/Cargo.toml` with code `ui->data`, severity from the rule; disappears when the rule allows it |
+| Large synthetic graph bounds | `a_large_graph_stays_bounded` (2,000 units, 5,961 edges) |
+| Accessibility: keyboard and list alternative | Diagram: focusable, arrow keys and Enter (`step` tested), accessible label naming the selection; window: every unit and reference is a link |
+| Broken rules never silently ignored | `a_broken_rules_file_is_reported` |
+| No workspace code, no network | Reads the model, manifests and the rules file only |
+
+### Measurements {#p4-031-measurements}
+
+Advisory, from `cargo test -p ide-workbench --lib architecture -- --nocapture` (debug build, development VM, Linux x86_64, 4 vCPU): a 2,000-unit graph with 5,961 references takes **5.2 ms** for facts and layout, and **0.12 ms** to find what a 1,600 × 1,000 viewport paints (12 nodes, 33 edges). Recorded advisory budget: opening the diagram of 2,000 units within one 16 ms frame. Release builds were not measured. Building the core graph from a real 2,000-project model was not measured (no such workspace on the VM).
+
+### Checks run {#p4-031-checks}
+
+Development VM, Linux x86_64: full ide-core suite in batches (`cargo test -p ide-core --features testing`): 1,341 passed, 1 failed, 172 ignored. The failure, `agent_debug::an_unconfirmed_tree_from_an_earlier_session_blocks_agent_debugging_until_confirmed`, passed when its file was run again on its own (13 of 13). It does not touch this package's code, so it is recorded as a load-dependent flake. ide-workbench, sorite-desktop, ide-lang-rust and ide-schemas: 751 passed, 0 failed. Workspace clippy with `-D warnings` and the Windows cross clippy (`x86_64-pc-windows-gnu`, ide-core, ide-workbench, ide-lang-rust) are clean. `language_matrix.py --check` and `reference.py --check` pass. The docs build succeeds. macOS was not run.
+
+### Unified UI {#p4-031-ui}
+
+Built on the shared shell: registered right-dock view (contextual, `views.rs`, events table), editor-area tab through `TabKey`, shared colour tokens (error for cycles, warning for violations, focus for the selection), commands through the shared command path, violations through the shared Problems model.
+
+### Limitations and unverified behaviour {#p4-031-limits}
+
+- Project and package level only; no module view.
+- Members inside one project are shown only where the provider lists package targets with references (Cargo today).
+- A 2,000-unit diagram is usable through the filter and the list; the layout does not reduce crossings beyond ordering each layer by group and name.
+- The graph is built on the UI thread when the view first draws after a model change (bounded by 5,000 units and 50,000 edges; it reads the rules files and checks manifest names on disk).
+- Verified on Linux only (unit, integration, native UI scene). Not used with a real screen reader. macOS and Windows: not run locally.

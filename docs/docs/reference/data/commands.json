@@ -1863,6 +1863,16 @@
   },
   {
     "category": "File",
+    "id": "project.showArchitecture",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Show Architecture",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "File",
     "id": "project.showFrameworks",
     "shortcut": {},
     "source": "built-in",
@@ -2932,6 +2942,16 @@
     "shortcut": {},
     "source": "built-in",
     "title": "Stop Workspace Analysis",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "workspace.checkBoundaries",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Check Architecture Boundaries",
     "when": [
       "workspace"
     ]

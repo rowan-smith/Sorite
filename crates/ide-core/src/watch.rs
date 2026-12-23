@@ -647,6 +647,7 @@ impl Ide {
         self.requirements_paths_changed(&changed);
         self.run_configs_paths_changed(&changed, rescan);
         self.inspection_paths_changed(&changed, rescan);
+        self.architecture_paths_changed(&changed, rescan);
         self.workspace_analysis_paths_changed(&changed);
         self.project_model_paths_changed(&changed);
         self.search_paths_changed(&changed, rescan);

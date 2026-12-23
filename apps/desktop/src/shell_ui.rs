@@ -64,6 +64,8 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
     ide_workbench::model::hierarchy::HIERARCHY_VIEW,
     // Offered while a framework report exists (P4-020).
     ide_workbench::model::frameworks::FRAMEWORKS_VIEW,
+    // Offered while the model has more than one unit (P4-031).
+    ide_workbench::model::architecture::ARCHITECTURE_VIEW,
     // Offered while queries are inspected (ADR 0108).
     ide_workbench::model::queries::QUERIES_VIEW,
     // Offered while a refactoring is previewed (P4-013).
@@ -649,6 +651,7 @@ impl SoriteApp {
             "outline" => self.structure_view(ui),
             ide_workbench::model::hierarchy::HIERARCHY_VIEW => self.hierarchy_view(ui),
             ide_workbench::model::frameworks::FRAMEWORKS_VIEW => self.frameworks_view(ui),
+            ide_workbench::model::architecture::ARCHITECTURE_VIEW => self.architecture_view(ui),
             ide_workbench::model::queries::QUERIES_VIEW => self.queries_view(ui),
             ide_workbench::model::shell::REFACTORING_VIEW => self.refactoring_view(ui),
             "extensions" => self.extensions_view(ui),
@@ -1524,6 +1527,12 @@ impl SoriteApp {
                 ))
             }
             TabKey::Contributed(tab) => self.contributed_tab_info(tab),
+            TabKey::Architecture => Some((
+                "Architecture".into(),
+                FileIcon::file(),
+                false,
+                "Architecture diagram of the projects".into(),
+            )),
             TabKey::Restored(key) => self.restored_tab_info(key),
         }
     }
@@ -1564,6 +1573,7 @@ impl SoriteApp {
                 self.close_contributed_tab(group, tab, false);
             }
             TabAction::Close(group, TabKey::Restored(key)) => self.close_restored_tab(group, key),
+            TabAction::Close(group, TabKey::Architecture) => self.close_architecture_tab(group),
             TabAction::Pin(group, doc, pinned) => self.shell.groups.pin(group, &doc, pinned),
             TabAction::CompareWithSaved(doc) => self.open_compare(doc),
             TabAction::CompareWithClipboard(doc) => {

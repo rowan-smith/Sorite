@@ -174,6 +174,19 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
         ide.clear_coverage();
         Ok(())
     }),
+    (ids::SHOW_ARCHITECTURE, "architecture", |ide, _| {
+        if ide.roots().is_empty() {
+            return Err("Open a folder first".into());
+        }
+        if !matches!(ide.projects(), crate::ProjectsState::Ready(_)) {
+            ide.request_projects()
+                .map_err(|_| "Project discovery is busy".to_owned())?;
+        }
+        Ok(())
+    }),
+    (ids::CHECK_BOUNDARIES, "architecture", |ide, _| {
+        ide.check_boundaries()
+    }),
     (ids::CHANGE_IMPACT, "change_impact", |ide, _| {
         ide.request_change_impact(crate::change_impact::ImpactSource::WorkingChanges)
     }),

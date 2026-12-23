@@ -231,6 +231,10 @@ pub mod ids {
     pub const REFACTORING_IMPACT: &str = "language.analyzeRefactoringImpact";
     /// Stop a change impact analysis.
     pub const CANCEL_CHANGE_IMPACT: &str = "vcs.cancelChangeImpact";
+    /// The architecture graph of the projects (P4-031).
+    pub const SHOW_ARCHITECTURE: &str = "project.showArchitecture";
+    /// Check the boundary rules of `.sorite/architecture.toml` now.
+    pub const CHECK_BOUNDARIES: &str = "workspace.checkBoundaries";
     /// Read every project's dependency graph from its manifests and
     /// lockfiles (Phase 3 028; runs nothing).
     pub const DEPENDENCIES_REFRESH: &str = "dependencies.refresh";
@@ -962,6 +966,9 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::CHANGE_IMPACT,
         ids::REFACTORING_IMPACT,
         ids::CANCEL_CHANGE_IMPACT,
+        // The architecture graph and rules read the model and manifests.
+        ids::SHOW_ARCHITECTURE,
+        ids::CHECK_BOUNDARIES,
         // Framework modules read files; they run nothing.
         ids::PROJECT_SHOW_FRAMEWORKS,
         // Reading manifests and lockfiles runs nothing.
@@ -1473,6 +1480,8 @@ impl CommandRegistry {
                 "Version Control: Analyze Impact of Changes",
             ),
             (ids::REFACTORING_IMPACT, "Refactoring: Analyze Impact"),
+            (ids::SHOW_ARCHITECTURE, "Show Architecture"),
+            (ids::CHECK_BOUNDARIES, "Check Architecture Boundaries"),
             (
                 ids::CANCEL_CHANGE_IMPACT,
                 "Version Control: Cancel Impact Analysis",

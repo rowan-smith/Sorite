@@ -30,6 +30,10 @@ pub const WITHOUT_EVENTS: &[(&str, &str)] = &[
         "shows the scan the person asked for; the finished scan marks Search and repaints",
     ),
     (
+        "architecture",
+        "draws the graph from memory while shown; a finished boundary check marks Diagnostics and repaints",
+    ),
+    (
         "queries",
         "shows the facts the person asked for; each answer marks Search and repaints",
     ),

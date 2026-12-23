@@ -492,6 +492,27 @@ fn vcs_change_impact(theme: &str) {
     shoot(&mut h, "guides/version-control/change-impact", theme);
 }
 
+/// The Architecture window and diagram over a layered workspace whose
+/// `web` uses `storage` against its boundary rules (P4-031).
+fn architecture(theme: &str) {
+    let ws = example(theme, "architecture");
+    let mut h = launch_trusted_sized(&ws, TALL);
+    open_file(&mut h, &ws.path("web/Cargo.toml"));
+    command(&mut h, ids::SHOW_ARCHITECTURE);
+    wait_until(&mut h, "the boundary check", |app| {
+        !app.ide.boundary_report().violations.is_empty()
+    });
+    // Select the offending member in the diagram.
+    {
+        let app = h.state_mut();
+        let graph = app.ide.architecture_graph(false);
+        app.architecture.view.selected = graph.index_of("web");
+    }
+    h.state_mut().toasts.clear();
+    frames(&mut h, 4);
+    shoot(&mut h, "guides/architecture/architecture", theme);
+}
+
 /// Find in Files over a project.
 fn find_in_files(theme: &str) {
     let ws = example(theme, "rust");
@@ -2237,6 +2258,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         vcs_change_impact,
         BOTH,
     ),
+    ("guides/architecture/architecture", architecture, BOTH),
     ("guides/testing/test-results", rust_tests, DARK),
     ("guides/debugging/stopped-debugger", rust_debug, DARK),
     ("guides/version-control/changes", vcs_changes, DARK),

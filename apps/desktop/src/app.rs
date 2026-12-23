@@ -332,6 +332,8 @@ pub struct SoriteApp {
     pub(crate) structure: ide_workbench::model::structure::Structure,
     pub(crate) hierarchy: ide_workbench::model::hierarchy::HierarchyView,
     pub(crate) frameworks: ide_workbench::model::frameworks::FrameworksView,
+    /// The Architecture window and diagram (P4-031).
+    pub(crate) architecture: architecture_ui::ArchitectureUi,
     /// The input of the last generated file shown, read once per file.
     generator_input: Option<(DocumentId, Option<PathBuf>)>,
     /// Transient notifications on screen: (notification, since).
@@ -509,6 +511,7 @@ impl SoriteApp {
             structure: ide_workbench::model::structure::Structure::new(),
             hierarchy: Default::default(),
             frameworks: Default::default(),
+            architecture: Default::default(),
             generator_input: None,
             toasts: Vec::new(),
             notifications_focus: false,
@@ -1210,6 +1213,18 @@ impl SoriteApp {
                 let view = self.views.entry(doc).or_default();
                 view.scripted.push(ide_editor_view::Action::Lines(op));
                 view.request_focus = true;
+            }
+            ctx.request_repaint();
+            return;
+        }
+        if id == ide_core::commands::ids::SHOW_ARCHITECTURE {
+            // The core asks for the model; the window lists it (P4-031).
+            match self.ide.execute_command(id, self.active()) {
+                Err(err) => self.notify(Notice::Info(err)),
+                Ok(_) => {
+                    self.architecture.show_window = true;
+                    self.shell.open(TabKey::Architecture);
+                }
             }
             ctx.request_repaint();
             return;
@@ -3084,6 +3099,10 @@ impl SoriteApp {
                     self.history_pane(&mut pane_ui, id, pane);
                     continue;
                 }
+                TabKey::Architecture => {
+                    self.architecture_pane(&mut pane_ui, pane);
+                    continue;
+                }
                 key @ (TabKey::Preview(_) | TabKey::Documentation(_)) => {
                     self.preview_pane(&mut pane_ui, key, pane);
                     continue;
@@ -4904,6 +4923,8 @@ mod notifications_ui;
 #[path = "history_ui.rs"]
 mod history_ui;
 
+#[path = "architecture_ui.rs"]
+mod architecture_ui;
 #[path = "change_impact_ui.rs"]
 mod change_impact_ui;
 #[path = "refactoring_ui.rs"]
