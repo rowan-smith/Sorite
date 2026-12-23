@@ -477,6 +477,15 @@ jobs:
           sudo apt-get install --yes "linux-tools-$(uname -r)" linux-tools-common
           sudo sysctl -w kernel.perf_event_paranoid=2
           perf --version
+      - name: Install Valgrind (Massif) and memray for allocation profiles (P4-025)
+        if: ${{ contains(matrix.tools, ' perf ') }}
+        # memray in its own virtual environment, named to the test by
+        # SORITE_MEMRAY_PYTHON (profiling_real's allocation slices).
+        run: |
+          sudo apt-get install --yes valgrind
+          python3 -m venv "$RUNNER_TEMP/memray-venv"
+          "$RUNNER_TEMP/memray-venv/bin/pip" install memray==1.21.0
+          echo "SORITE_MEMRAY_PYTHON=$RUNNER_TEMP/memray-venv/bin/python" >> "$GITHUB_ENV"
       - name: Install debug adapters (lldb-dap, netcoredbg)
         if: ${{ contains(matrix.tools, ' debug ') }}
         run: |
