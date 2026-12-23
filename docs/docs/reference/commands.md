@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-304 commands.
+305 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -293,6 +293,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Open in Merge Editor |  |  | an editor has focus | `vcs.merge` |
 | Refresh Version Control |  |  | a folder is open | `vcs.refresh` |
 | Show File History |  |  | an editor has focus | `vcs.fileHistory` |
+| Show History of Symbol at Caret |  |  | an editor has focus | `vcs.symbolHistory` |
 | Show Repository History |  |  | a folder is open | `vcs.history` |
 | Toggle Line Annotations (Blame) |  |  | an editor has focus | `vcs.annotate` |
 | Version Control Operations… |  |  | a folder is open | `vcs.operations` |

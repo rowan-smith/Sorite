@@ -271,6 +271,13 @@ pub fn title(view: &HistoryView) -> String {
             );
             format!("History of {name} ({repo})")
         }
+        HistoryScope::Lines { path, name, .. } => {
+            let file = path.file_name().map_or_else(
+                || path.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            format!("History of {name} in {file}")
+        }
     }
 }
 

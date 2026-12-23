@@ -1003,6 +1003,31 @@ impl Ide {
     }
 }
 
+impl Ide {
+    /// What turns revision messages of `repo_root` into review links
+    /// (P4-032): the provider and hosted repository of its first detected
+    /// remote (`origin` preferred). `None` until hosted repositories were
+    /// detected (the person's action) or when none matches.
+    pub(crate) fn hosting_review_linker(
+        &self,
+        repo_root: &Path,
+    ) -> Option<(Arc<dyn ide_hosting::HostingProvider>, HostedRepo)> {
+        let mut found: Vec<&HostedRepositoryView> = self
+            .hosting
+            .repositories
+            .iter()
+            .filter(|r| r.repository == repo_root)
+            .collect();
+        found.sort_by_key(|r| r.remote != "origin");
+        let r = found.first()?;
+        let provider = self
+            .hosting
+            .registry
+            .provider(&r.hosted.instance.provider)?;
+        Some((Arc::clone(provider), r.hosted.clone()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

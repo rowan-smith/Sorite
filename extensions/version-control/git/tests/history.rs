@@ -365,3 +365,60 @@ fn a_large_history_is_read_a_page_at_a_time() {
     ids.dedup();
     assert_eq!(ids.len(), 2_001);
 }
+
+/// Contract 1.1: the history of a range of lines follows the lines as
+/// lines above them are added, lists only the revisions that changed
+/// them, pages, and refuses an invalid range.
+#[test]
+fn a_line_range_history_follows_the_lines() {
+    let (_t, ws, p) = setup();
+    assert!(p.offer().has(Capability::LineHistory));
+    commit(
+        &ws,
+        "s.rs",
+        "fn a() {\n    1\n}\nfn b() {\n    1\n}\n",
+        "add a and b",
+    );
+    commit(
+        &ws,
+        "s.rs",
+        "fn a() {\n    2\n}\nfn b() {\n    1\n}\n",
+        "change a",
+    );
+    commit(
+        &ws,
+        "s.rs",
+        "fn a() {\n    2\n}\nfn b() {\n    2\n}\n",
+        "change b",
+    );
+    commit(
+        &ws,
+        "s.rs",
+        "// top\n\nfn a() {\n    3\n}\nfn b() {\n    2\n}\n",
+        "change a again, with a header",
+    );
+    let repo = probe(&ws);
+    let lines = |start, end| HistoryScope::Lines {
+        path: ws.join("s.rs"),
+        start,
+        end,
+        name: "a".into(),
+    };
+    let (page, pages) = all_pages(&p, &repo, query(lines(3, 5), 1));
+    let subjects: Vec<&str> = page.revisions.iter().map(|r| r.subject.as_str()).collect();
+    assert_eq!(
+        subjects,
+        ["change a again, with a header", "change a", "add a and b"]
+    );
+    assert_eq!(pages, 3);
+    assert!(page.graph.is_none());
+    let (page, _) = all_pages(&p, &repo, query(lines(6, 8), 50));
+    let subjects: Vec<&str> = page.revisions.iter().map(|r| r.subject.as_str()).collect();
+    assert_eq!(subjects, ["change b", "add a and b"]);
+    for (start, end) in [(0, 2), (5, 4), (1, 1 + ide_vcs::history::MAX_HISTORY_LINES)] {
+        let err = p
+            .history(&repo, &query(lines(start, end), 10), &ctx(&ws))
+            .unwrap_err();
+        assert!(matches!(err, VcsError::Refused(_)), "{err:?}");
+    }
+}

@@ -4050,6 +4050,9 @@ mod http;
 #[path = "change_requests_tests.rs"]
 mod change_requests;
 
+#[path = "history_context_tests.rs"]
+mod history_context;
+
 #[path = "menus_tests.rs"]
 mod menus;
 #[path = "welcome_tests.rs"]
@@ -4092,6 +4095,7 @@ fn views_reach_files_only_through_the_core() {
         "profiler_tests.rs",
         "http_tests.rs",
         "change_requests_tests.rs",
+        "history_context_tests.rs",
         "welcome_tests.rs",
         "menus_tests.rs",
         "dialogs_tests.rs",

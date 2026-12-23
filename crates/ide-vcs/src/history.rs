@@ -45,7 +45,22 @@ pub enum HistoryScope {
     /// Revisions that changed a file (following renames) or anything
     /// below a folder. Absolute path in the working tree.
     Path { path: PathBuf, is_dir: bool },
+    /// Revisions that changed lines `start..=end` (one-based) of a file
+    /// as it is in the newest revision listed, following the lines as
+    /// they move within the file (capability [`LineHistory`], contract
+    /// 1.1). `name` says what the lines are, for people ("fn total").
+    ///
+    /// [`LineHistory`]: crate::Capability::LineHistory
+    Lines {
+        path: PathBuf,
+        start: u32,
+        end: u32,
+        name: String,
+    },
 }
+
+/// Lines a line-range history may cover.
+pub const MAX_HISTORY_LINES: u32 = 5_000;
 
 /// Narrows a history listing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

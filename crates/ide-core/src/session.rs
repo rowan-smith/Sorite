@@ -103,6 +103,8 @@ pub mod architecture;
 pub mod change_impact;
 #[path = "frameworks.rs"]
 pub mod frameworks;
+#[path = "history_context.rs"]
+pub mod history_context;
 #[path = "queries.rs"]
 pub mod queries;
 #[path = "structural_search.rs"]
@@ -3125,6 +3127,7 @@ impl Ide {
         self.unused_declaration_tick();
         self.change_impact_tick();
         self.architecture_tick();
+        self.history_context_tick();
         self.structural_tick();
         self.framework_tick();
         self.query_tick();

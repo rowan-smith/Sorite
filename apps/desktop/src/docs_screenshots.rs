@@ -513,6 +513,65 @@ fn architecture(theme: &str) {
     shoot(&mut h, "guides/architecture/architecture", theme);
 }
 
+/// Version Control: the History section for the file and the symbol at
+/// the caret (P4-032), over a few revisions of the shop.
+fn vcs_history_context(theme: &str) {
+    let ws = example(theme, "rust").file(".gitignore", "/target\n");
+    git(&ws.root, &["init", "-q"]);
+    git(&ws.root, &["add", "."]);
+    git(&ws.root, &["commit", "-q", "-m", "Prices with VAT"]);
+    let edit = |from: &str, to: &str, message: &str, also: Option<(&str, &str)>| {
+        let path = ws.path("src/lib.rs");
+        let text = std::fs::read_to_string(&path).unwrap().replace(from, to);
+        std::fs::write(&path, text).unwrap();
+        if let Some((file, text)) = also {
+            std::fs::write(ws.path(file), text).unwrap();
+        }
+        git(&ws.root, &["commit", "-q", "-am", message]);
+    };
+    std::fs::write(ws.path("CHANGELOG.md"), "# Changes\n").unwrap();
+    git(&ws.root, &["add", "."]);
+    git(&ws.root, &["commit", "-q", "-m", "Start a changelog"]);
+    edit(
+        "let net: i64 = prices.iter().sum();",
+        "let net: i64 = prices.iter().copied().sum();",
+        "Sum copied prices (#14)",
+        Some(("CHANGELOG.md", "# Changes\n\n- Totals sum copied prices.\n")),
+    );
+    edit("net * 12 / 10", "net * 6 / 5", "Simplify VAT", None);
+    edit(
+        "let net: i64 = prices.iter().copied().sum();",
+        "let net: i64 = prices.iter().sum();",
+        "Sum borrowed prices",
+        Some((
+            "CHANGELOG.md",
+            "# Changes\n\n- Totals sum borrowed prices.\n",
+        )),
+    );
+    let mut h = launch_trusted_sized(&ws, TALL);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    // The caret in basket_total.
+    {
+        let app = h.state_mut();
+        let doc = app.active().unwrap();
+        let at = app.ide.document(doc).unwrap().text.line_to_char(9);
+        app.ide
+            .set_selection(doc, ide_core::text::Selection::caret(at));
+    }
+    h.state_mut().show_view("vcs");
+    frames(&mut h, 2);
+    h.get_by_label("History of the current file").click();
+    wait_until(&mut h, "the history context", |app| {
+        matches!(
+            app.ide.history_context().map(|v| &v.state),
+            Some(ide_core::history_context::HistoryContextState::Ready(_))
+        )
+    });
+    h.state_mut().toasts.clear();
+    frames(&mut h, 4);
+    shoot(&mut h, "guides/version-control/history-context", theme);
+}
+
 /// Find in Files over a project.
 fn find_in_files(theme: &str) {
     let ws = example(theme, "rust");
@@ -2259,6 +2318,11 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         BOTH,
     ),
     ("guides/architecture/architecture", architecture, BOTH),
+    (
+        "guides/version-control/history-context",
+        vcs_history_context,
+        BOTH,
+    ),
     ("guides/testing/test-results", rust_tests, DARK),
     ("guides/debugging/stopped-debugger", rust_debug, DARK),
     ("guides/version-control/changes", vcs_changes, DARK),

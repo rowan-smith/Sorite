@@ -23,6 +23,7 @@ Label "Version Control"
 Button "Close side bar"
 Button "Version Control view actions"
 DisclosureTriangle "Pull and Merge Requests"
+DisclosureTriangle "History of the current file"
 Button "Refresh version control status"
 Button "History"
 Status "Git repository <root>: 1 changed. Click to refresh."
@@ -66,8 +67,8 @@ MultilineTextInput "Comparison right: notes.txt, On disk"
 4 124 tab 36 #0a0a0a0a
 1232 44 48 736 #1b1f26ff
 40 44 260 736 #1c2027ff
-48 232 244 48 #161920ff
-60 364 232 24 #273953ff
+48 260 244 48 #161920ff
+60 388 232 24 #273953ff
 300 44 944 736 #171a20ff
 308 52 928 36 #1c2027ff
 308 60 tab 36 #171a20ff

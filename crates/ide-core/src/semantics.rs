@@ -644,6 +644,8 @@ pub(crate) struct SemanticState {
     pub(crate) impact: crate::session::change_impact::ImpactStore,
     /// Boundary rules and their latest check (P4-031).
     pub(crate) architecture: crate::session::architecture::ArchitectureState,
+    /// History at the point of use (P4-032).
+    pub(crate) history_context: crate::session::history_context::HistoryContextStore,
     /// Structural search and its server requests (P4-019).
     pub(crate) structural: crate::session::structural_search::StructuralSearchState,
     /// Template sets from the configuration folder, read the first time a

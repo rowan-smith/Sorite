@@ -2652,3 +2652,62 @@ Built on the shared shell: registered right-dock view (contextual, `views.rs`, e
 - A 2,000-unit diagram is usable through the filter and the list; the layout does not reduce crossings beyond ordering each layer by group and name.
 - The graph is built on the UI thread when the view first draws after a model change (bounded by 5,000 units and 50,000 edges; it reads the rules files and checks manifest names on disk).
 - Verified on Linux only (unit, integration, native UI scene). Not used with a real screen reader. macOS and Windows: not run locally.
+
+## P4-032: Code evolution and historical context {#p4-032}
+
+History at the point of use. The **History of the current file** section in the Version Control tool window shows, for the file in the editor and the symbol at the caret: how often and how recently each changed, the revisions that changed the symbol's lines, the files that tend to change with the file, and links to the pull or merge requests revision messages name. **Show History of Symbol at Caret** opens the symbol's lines as a history tab ([guide](../guides/version-control.md#history-of-the-current-file-and-symbol)). The ADR 0094 hosted follow-up carried by this package is recorded in its own subsection below when it lands.
+
+![The History section: lib.rs changed in 4 revisions; basket_total changed in 3, listed; CHANGELOG.md changed with it in 2 of 4.](/img/docs/guides/version-control/history-context-dark.png)
+
+### Changed files {#p4-032-files}
+
+- VCS contract 1.1 (`ide-vcs`): `HistoryScope::Lines { path, start, end, name }`, `Capability::LineHistory` (`line-history`), `MAX_HISTORY_LINES` 5,000. Git provider: `-L<start>,<end>:<path> --no-patch`, no graph. WebView session host and AI context sources name the new scope.
+- Hosting contract 1.1 (`ide-hosting`): `numbered_references` and the defaulted `HostingProvider::review_references`. GitHub (`#N`, `/pull/N`) and GitLab (`!N`, also `group/project!N`, `/-/merge_requests/N`) implement it.
+- Core: `history_context.rs` (new; state in `SemanticState.history_context`): `request_history_context` (deduplicated per document revision and symbol range), `refresh_history_context`, `cancel_history_context`, `clear_history_context`, `history_context_tick`. Also `vcs_open_line_history`, `vcs_history_reader` and `RevisionReader::history`, `offers` and `provider_id` (`vcs_diff.rs`), and `hosting_review_linker` (`hosting.rs`).
+- Workbench: `model/history_context.rs` (rows that say how many revisions every count was taken from); history tab title for line ranges; frontend command `vcs.symbolHistory` in the editor context menu.
+- Native app: `history_context_ui.rs` (section, caret settle time 400 ms, Show History of Symbol at Caret); `vcs_ui.rs`.
+- Tests: `ide-core/tests/history_context.rs` (3), core unit test (1), workbench unit test (1), Git `a_line_range_history_follows_the_lines`, GitHub and GitLab `messages_name_*`, `ide-hosting` reference unit test, desktop `the_history_section_reads_only_while_open_and_opens_a_symbols_history`.
+- Docs: version-control guide and architecture page, screenshots in both themes, reference data, UI inventory.
+
+### Decisions {#p4-032-decisions}
+
+- **Line history is a contract capability, not a Git call in the core.** The symbol part asks for `HistoryScope::Lines`. A provider without it gets file counts and co-change from ordinary history pages and revision details, and the view says why the symbol part is missing.
+- **Symbol lines from declarations of the newest revision.** The caret's declaration is found in the buffer, then the same name, container and kind in the file as it is in its newest revision, so unsaved or uncommitted edits do not shift the range given to the provider. A declaration runs to the line before the next declaration outside it, without trailing blank, comment or attribute lines. This is approximate and is labelled so. Syntax folds were not used because they are computed per open buffer, not for a revision.
+- **No background mining; computed for what is shown.** Requests come only from the open section, after the caret rests, or from the command. One worker thread runs at a time, and a newer request cancels the older one.
+- **Review links from messages only.** The section links `#N` and `!N` only after the person ran Find Hosted Repositories. Nothing is fetched (no network), and a reference to another repository is not linked.
+- **No coverage or profiler overlay.** The requirement is optional. Coverage and profiling results are per run and not per revision, so combining them with change counts would suggest a relation the data cannot support. Not built; recorded as a limitation.
+- **No people ranking.** Authors appear only next to their revisions.
+
+### Requirement trace {#p4-032-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Symbol-level history tracked across moves within a file | `a_symbols_revisions_match_the_known_history_and_co_change_is_counted`: `total` lists exactly 3 of the file's 5 revisions; a header added above it is not a change. Git `a_line_range_history_follows_the_lines` |
+| Frequency and recency per file and symbol, on demand, bounded | Counts with "of N read" and capped flags; `a_long_history_is_read_to_its_bound_and_cancelling_leaves_nothing` (600 revisions read to 500, symbol to 200, 20 listed) |
+| Co-change with counts | Same fixture: `main.rs` together in 3, `notes.md` (once) not listed; synthetic provider: `g.txt` in 3 of 3 |
+| Links to hosted review items | `review_references` tests for both providers; links only with a detected hosted repository (fixture asserts none invented without one) |
+| Optional overlay with profiler hotspots or coverage | Not built (decision above) |
+| Provider-neutral; synthetic non-Git provider | `a_provider_without_line_history_still_gives_counts_and_co_change`: it is never asked for line history |
+| Hand-verified fixture | The five-commit fixture's expected revision lists were worked out by hand from the commits |
+| No Git process while the views are closed | Desktop test: the section closed, no context requested; the core starts work only on request |
+| Author data stays local | Nothing is sent anywhere; review links are opened by the person |
+
+### Measurements {#p4-032-measurements}
+
+Advisory. Development VM (Linux x86_64, 4 vCPU), debug build, Git 2.43.0: on a file with 600 revisions, from the request to the answer (including repository discovery on first activation), **6.5 s**. That covers 500 file revisions in 3 pages, 200 line-range revisions, and 100 revision details read one Git process each. The co-change part dominates, because it starts one process per revision. A batched provider call is a P4H candidate. The five-commit fixture answers in well under a second.
+
+### Checks run {#p4-032-checks}
+
+Development VM, Linux x86_64. The full ide-core suite in batches first showed 3 failures. All three came from this package's contract bumps: the hosting test used a hard-coded "newer" version, and the contracts table reported VCS 1.0. Both were fixed (`MINOR_VERSIONS` in `ide-extensions` contracts), and the two test files were run again: 15 of 15 pass. The ide-core suite then stood at 1,346 passed, 172 ignored. ide-workbench, sorite-desktop, ide-lang-rust, ide-schemas and ide-extensions: 833 passed. The version-control scene snapshots were regenerated: the only change is the new History header, with the rows below it shifted. Then 43 of 43 shell tests pass. ide-vcs, ide-vcs-git, ide-hosting, GitHub and GitLab: 92 passed, plus the 2 VM-only Git failures named below. Workspace clippy and the Windows cross clippy are clean. The reference and matrix checks pass, and the docs build succeeds.
+
+### Unified UI {#p4-032-ui}
+
+Built on the shared shell. The History section is in the Version Control tool window (U10) and uses shared colours and links. The symbol's history is a history tab of the shared history view, and the command is in the editor context menu (U8). Every action goes through the shared command path.
+
+### Limitations and unverified behaviour {#p4-032-limits}
+
+- Symbol lines are approximate (declaration to the next declaration outside it). A symbol that is new, or renamed since the newest revision, has no symbol history.
+- Line history needs Git 2.43 or later for `--no-patch` with `-L`; older Git was not tested. Renames of the file are not followed by the line-range history.
+- Co-change counts only files changed in the same revision; revisions changing more than 50 files are left out.
+- No coverage or profiler overlay.
+- Verified on Linux only. Two `ide-vcs-git` tests (`reading_status_runs_nothing_the_repository_configures`, `ignore_explanations_match_git_check_ignore`) fail on this VM only (its Git is wrapped by a session guard), as recorded before. macOS and Windows not run locally.

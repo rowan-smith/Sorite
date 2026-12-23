@@ -76,6 +76,27 @@ The editor's gutter marks lines added, changed or deleted since the version cont
 
 ![The History of the project: five commits with a merge of the readme branch, and the details of the selected commit and changed file.](/img/docs/guides/version-control/history-dark.png)
 
+### History of the current file and symbol
+
+The **History of the current file** section in the Version Control tool window answers "how often does this change, who changed it last, and what changes with it?" for the file in the editor and the symbol at the caret:
+
+- **The file**: how many revisions changed it, how many in the last 90 days, and the newest one.
+- **The symbol at the caret** (a function, method or type): its lines, how often they changed, and the revisions that changed them, newest first. **Symbol History** opens those revisions in a history tab. Lines added above the symbol do not count as changes to it.
+- **Often changed with it**: the files that changed in the same revisions at least twice, with the count ("together in 5 of 14 revisions"). Revisions that change more than 50 files are left out.
+- **Review links**: a revision message that names a pull or merge request (`#12`, `!7`) gets a link after you run **Find Hosted Repositories**. Nothing is fetched; the link may lead to an issue of the same number.
+
+**Show History of Symbol at Caret** (editor context menu or palette) opens the symbol's history tab directly.
+
+<ThemedImage
+  alt="The Version Control tool window with History of the current file open: lib.rs changed in 4 revisions; basket_total, lines 9 to 12, changed in 3 of them, listed with authors; CHANGELOG.md changed together with it in 2 of 4 revisions."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/version-control/history-context-light.png'),
+    dark: useBaseUrl('/img/docs/guides/version-control/history-context-dark.png'),
+  }}
+/>
+
+The section reads history only while it is open, after the caret rests for 400 ms, and only for the file in the editor. It reads at most 500 revisions of the file, 200 of the symbol, and the changed files of the newest 100. The symbol's lines come from its declarations in the file's newest revision. They are approximate: a declaration runs to the line before the next declaration outside it. Symbol history needs a provider with line history; Git has it (`git log -L`). Author names stay on your machine. Nothing ranks people.
+
 ## Line annotations
 
 **Toggle Line Annotations (Blame)** (editor context menu) adds a column beside the editor. The first line of each run of lines from one revision shows who changed it and when. Hover for the revision's message. Click to open the repository's history at that revision. Lines you have edited and not committed say *Unsaved* or *Uncommitted*. Toggle the command again to hide the column.

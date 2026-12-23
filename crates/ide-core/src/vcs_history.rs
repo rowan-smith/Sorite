@@ -314,6 +314,43 @@ impl Ide {
                 is_dir,
             }
         };
+        Ok(self.open_history_view(repo, scope))
+    }
+
+    /// Open a history view of lines `start..=end` (one-based) of a file,
+    /// named `name` (P4-032: a symbol's history), if its provider offers
+    /// line-range history.
+    pub fn vcs_open_line_history(
+        &mut self,
+        path: &Path,
+        start: u32,
+        end: u32,
+        name: &str,
+    ) -> Result<u64, String> {
+        self.vcs_activate();
+        if self.owner_root(path).is_none() {
+            return Err(format!("{} is not in an open folder", path.display()));
+        }
+        if start == 0 || end < start || end - start >= ide_vcs::history::MAX_HISTORY_LINES {
+            return Err("the line range is not valid".into());
+        }
+        let (repo, provider) = self.history_owner(path)?;
+        if !provider.offer().has(Capability::LineHistory) {
+            return Err(format!(
+                "{} offers no history of lines; Show History lists the whole file",
+                repo.provider
+            ));
+        }
+        let scope = HistoryScope::Lines {
+            path: path.to_path_buf(),
+            start,
+            end,
+            name: ide_hosting::cut(name, 200),
+        };
+        Ok(self.open_history_view(repo, scope))
+    }
+
+    fn open_history_view(&mut self, repo: ide_vcs::Repository, scope: HistoryScope) -> u64 {
         let h = &mut self.vcs.history;
         while h.views.len() >= MAX_HISTORY_VIEWS {
             let oldest = *h.views.keys().next().expect("not empty");
@@ -349,7 +386,7 @@ impl Ide {
             },
         );
         self.vcs_history_more(id);
-        Ok(id)
+        id
     }
 
     pub fn vcs_history(&self, id: u64) -> Option<&HistoryView> {

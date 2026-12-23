@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 374 working, 0 partial, 0 missing.
+Totals: 375 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -288,6 +288,7 @@ Totals: 374 working, 0 partial, 0 missing.
 | Go to Previous Change | `vcs.previousChange` | none | page command (palette) | working | Editor: keys; gutter | NF-019 |
 | Go to Previous Conflict | `vcs.previousConflict` | palette, merge pane buttons | page command (palette) | working | Merge editor: keys | NF-019 |
 | Refresh Version Control | `vcs.refresh` | none | page command (palette) | working | Git tool window toolbar | NF-019 |
+| Show History of Symbol at Caret | `vcs.symbolHistory` | palette, editor context menu, History section button | none (native shell only) | working | Editor: context menu; Version Control tool window: History section (U8, U10) | P4-032 |
 
 ### View
 

@@ -1133,11 +1133,42 @@ impl RevisionReader {
     pub(crate) fn root(&self) -> &Path {
         &self.repo.root
     }
+
+    /// One page of history (P4-032).
+    pub(crate) fn history(
+        &self,
+        query: &ide_vcs::HistoryQuery,
+    ) -> Result<ide_vcs::HistoryPage, String> {
+        self.provider
+            .history(&self.repo, query, &self.ctx)
+            .map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn provider_id(&self) -> &str {
+        &self.repo.provider
+    }
+
+    /// Whether the provider offers `capability`.
+    pub(crate) fn offers(&self, capability: Capability) -> bool {
+        self.provider.offer().has(capability)
+    }
 }
 
 impl Ide {
     /// A reader of revisions of the repository owning `path`, if its
     /// provider offers content (and history, when `history`).
+    /// A reader of the history of the repository owning `path`, if its
+    /// provider offers history (content is not needed).
+    pub(crate) fn vcs_history_reader(&self, path: &Path, cancel: Cancel) -> Option<RevisionReader> {
+        let (repo, provider) = self.vcs.owner_with(path, Capability::History)?;
+        let ctx = self.vcs.context(self.vcs_workspace_of(&repo.root), cancel);
+        Some(RevisionReader {
+            repo,
+            provider,
+            ctx,
+        })
+    }
+
     pub(crate) fn vcs_revision_reader(
         &self,
         path: &Path,

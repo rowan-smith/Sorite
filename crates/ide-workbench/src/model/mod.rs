@@ -43,6 +43,7 @@ pub mod frontend_commands;
 pub mod geometry;
 pub mod hierarchy;
 pub mod history;
+pub mod history_context;
 pub mod http_requests;
 pub mod icons;
 pub mod keymap;

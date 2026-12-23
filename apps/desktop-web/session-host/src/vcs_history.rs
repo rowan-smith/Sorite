@@ -313,6 +313,7 @@ impl Owner {
             HistoryScope::Path { path, is_dir } => {
                 (if *is_dir { "folder" } else { "file" }, rel(root, path))
             }
+            HistoryScope::Lines { path, .. } => ("lines", rel(root, path)),
         };
         WireVcsHistory {
             id: v.id.to_string(),

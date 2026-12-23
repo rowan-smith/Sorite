@@ -334,6 +334,8 @@ pub struct SoriteApp {
     pub(crate) frameworks: ide_workbench::model::frameworks::FrameworksView,
     /// The Architecture window and diagram (P4-031).
     pub(crate) architecture: architecture_ui::ArchitectureUi,
+    /// History at the point of use (P4-032).
+    pub(crate) history_context: history_context_ui::HistoryContextUi,
     /// The input of the last generated file shown, read once per file.
     generator_input: Option<(DocumentId, Option<PathBuf>)>,
     /// Transient notifications on screen: (notification, since).
@@ -512,6 +514,7 @@ impl SoriteApp {
             hierarchy: Default::default(),
             frameworks: Default::default(),
             architecture: Default::default(),
+            history_context: Default::default(),
             generator_input: None,
             toasts: Vec::new(),
             notifications_focus: false,
@@ -1653,6 +1656,7 @@ impl SoriteApp {
                 }
             }
             "vcs.annotate" => self.toggle_annotations(),
+            "vcs.symbolHistory" => self.show_symbol_history(),
             "vcs.merge" => {
                 if let Some(path) = self
                     .active()
@@ -2000,6 +2004,7 @@ impl SoriteApp {
 
     fn process_events(&mut self, ctx: &egui::Context) {
         let events = self.ide.poll(Instant::now());
+        self.history_context_frame();
         // A saved workspace opened in place of the folders: its own layout.
         if self.ide.workspace_epoch() != self.workspace_epoch {
             self.workspace_epoch = self.ide.workspace_epoch();
@@ -4927,6 +4932,8 @@ mod history_ui;
 mod architecture_ui;
 #[path = "change_impact_ui.rs"]
 mod change_impact_ui;
+#[path = "history_context_ui.rs"]
+mod history_context_ui;
 #[path = "refactoring_ui.rs"]
 mod refactoring_ui;
 

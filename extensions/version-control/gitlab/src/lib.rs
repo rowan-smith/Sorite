@@ -183,6 +183,18 @@ impl HostingProvider for GitLab {
         "merge request"
     }
 
+    fn review_references(&self, repo: &HostedRepo, message: &str) -> Vec<(String, String)> {
+        ide_hosting::numbered_references(message, '!', &repo.path)
+            .into_iter()
+            .map(|n| {
+                (
+                    format!("!{n}"),
+                    format!("{}/-/merge_requests/{n}", repo.web_url()),
+                )
+            })
+            .collect()
+    }
+
     fn default_instances(&self) -> Vec<Instance> {
         vec![Instance::new(
             ID,

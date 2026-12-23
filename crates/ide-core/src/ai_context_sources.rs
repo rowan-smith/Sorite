@@ -247,6 +247,18 @@ impl Ide {
                 self.share_path(path)?;
                 self.relative_display(path).unwrap_or_default()
             }
+            ide_vcs::history::HistoryScope::Lines {
+                path,
+                start,
+                end,
+                name,
+            } => {
+                self.share_path(path)?;
+                format!(
+                    "{name} (lines {start}-{end} of {})",
+                    self.relative_display(path).unwrap_or_default()
+                )
+            }
         };
         let provider = self
             .vcs_owner(&view.repo_root)

@@ -216,3 +216,20 @@ fn line_comments_need_the_merge_requests_commits() {
         Some("https://gitlab.com/group/sub/proj/-/merge_requests/7#note_1126")
     );
 }
+
+/// Contract 1.1: merge requests a commit message names become links.
+#[test]
+fn messages_name_merge_requests() {
+    let p = GitLab;
+    let refs = p.review_references(
+        &repo(),
+        "Merge branch 'x'\n\nSee merge request group/sub/proj!7",
+    );
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0].0, "!7");
+    assert!(
+        refs[0].1.ends_with("/group/sub/proj/-/merge_requests/7"),
+        "{:?}",
+        refs
+    );
+}

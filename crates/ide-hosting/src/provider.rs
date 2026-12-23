@@ -236,6 +236,12 @@ pub trait HostingProvider: Send + Sync + fmt::Debug {
         action: &Action,
         response: &ApiResponse,
     ) -> Result<ActionOutcome, HostingError>;
+    /// The change requests a revision message names, as (label, web
+    /// address), read from the text alone (contract 1.1, P4-032). Nothing
+    /// is fetched; the address may lead to an issue of the same number.
+    fn review_references(&self, _repo: &HostedRepo, _message: &str) -> Vec<(String, String)> {
+        Vec::new()
+    }
 }
 
 #[cfg(test)]

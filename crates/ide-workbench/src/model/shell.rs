@@ -220,6 +220,13 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
             "Version Control",
             &[Editor],
         ),
+        // P4-032: the revisions that changed the symbol at the caret.
+        (
+            "vcs.symbolHistory",
+            "Show History of Symbol at Caret",
+            "Version Control",
+            &[Editor],
+        ),
         (
             "vcs.merge",
             "Open in Merge Editor",
@@ -343,6 +350,7 @@ pub const EDITOR_CONTEXT: &[&str] = &[
     "editor.surroundWith",
     "vcs.annotate",
     "vcs.fileHistory",
+    "vcs.symbolHistory",
     "vcs.revertChange",
 ];
 

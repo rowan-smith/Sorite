@@ -163,6 +163,7 @@ impl VcsProvider for GitProvider {
                 Capability::History,
                 Capability::Annotation,
                 Capability::Conflicts,
+                Capability::LineHistory,
             ]),
             provider_capabilities: vec![
                 Label::new("git.index", "Staging area"),

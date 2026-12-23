@@ -9,7 +9,7 @@ use ide_contracts::ContractVersion;
 /// Version of the VCS provider contract implemented by this build
 /// ([`CONTRACT_ID`]). A provider written for a newer version is refused;
 /// older ones are accepted.
-pub const CONTRACT_VERSION: ContractVersion = ContractVersion::new(1, 0);
+pub const CONTRACT_VERSION: ContractVersion = ContractVersion::new(1, 1);
 
 /// The provider contract's id.
 pub const CONTRACT_ID: &str = "sorite.vcs.provider";
@@ -40,6 +40,9 @@ pub enum Capability {
     /// The sides of conflicted files and marking them resolved
     /// (`sorite.vcs.conflicts`).
     Conflicts,
+    /// History of a range of lines ([`crate::HistoryScope::Lines`];
+    /// contract 1.1, `sorite.vcs.history`).
+    LineHistory,
 }
 
 impl Capability {
@@ -53,6 +56,7 @@ impl Capability {
             Capability::History => "history",
             Capability::Annotation => "annotation",
             Capability::Conflicts => "conflicts",
+            Capability::LineHistory => "line-history",
         }
     }
 
@@ -62,7 +66,9 @@ impl Capability {
             Capability::Status | Capability::IgnoreRules => "sorite.vcs.provider",
             Capability::Content => "sorite.vcs.diff",
             Capability::Operations => "sorite.vcs.operations",
-            Capability::History | Capability::Annotation => "sorite.vcs.history",
+            Capability::History | Capability::Annotation | Capability::LineHistory => {
+                "sorite.vcs.history"
+            }
             Capability::Conflicts => "sorite.vcs.conflicts",
         }
     }

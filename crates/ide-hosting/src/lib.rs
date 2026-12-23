@@ -39,7 +39,7 @@ use ide_contracts::{AccessClass, ContractVersion, Privilege, Sensitivity};
 /// The hosting contract.
 pub const CONTRACT_ID: &str = "sorite.vcs.hosting";
 /// Version of [`HostingProvider`] this build implements.
-pub const CONTRACT_VERSION: ContractVersion = ContractVersion::new(1, 0);
+pub const CONTRACT_VERSION: ContractVersion = ContractVersion::new(1, 1);
 /// The owner part of first-party provider ids (`sorite.hosting/github`).
 pub const BUILT_IN_EXTENSION: &str = "sorite.hosting";
 
@@ -63,6 +63,53 @@ pub const MAX_SENT_COMMENT: usize = 64 * 1024;
 pub const MAX_PATCH_LINES: usize = 20_000;
 /// Labels kept on one change request.
 pub const MAX_LABELS: usize = 32;
+
+/// Review references a revision message names at most.
+pub const MAX_REVIEW_REFERENCES: usize = 4;
+
+/// The numbers written as `sigil` and digits (`#12`, `!7`) in `text`,
+/// where the sigil starts a word, follows `(`, or follows `repo_path`
+/// (`group/project!7`). A reference to another repository
+/// (`owner/other#12`) is not taken. At most [`MAX_REVIEW_REFERENCES`],
+/// in order, without repeats.
+pub fn numbered_references(text: &str, sigil: char, repo_path: &str) -> Vec<u64> {
+    let mut out = Vec::new();
+    for (i, _) in text.match_indices(sigil) {
+        let before = &text[..i];
+        let starts_word = before
+            .chars()
+            .last()
+            .is_none_or(|c| c.is_whitespace() || c == '(' || c == '[');
+        let after_repo = !repo_path.is_empty()
+            && before.ends_with(repo_path)
+            && before[..before.len() - repo_path.len()]
+                .chars()
+                .last()
+                .is_none_or(|c| c.is_whitespace() || c == '(');
+        if !(starts_word || after_repo) {
+            continue;
+        }
+        let digits: String = text[i + sigil.len_utf8()..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .take(12)
+            .collect();
+        let next = text[i + sigil.len_utf8() + digits.len()..].chars().next();
+        if digits.is_empty() || next.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+            continue;
+        }
+        if let Ok(n) = digits.parse::<u64>()
+            && n > 0
+            && !out.contains(&n)
+        {
+            out.push(n);
+            if out.len() == MAX_REVIEW_REFERENCES {
+                break;
+            }
+        }
+    }
+    out
+}
 
 /// `text` cut to at most `max` bytes on a character boundary.
 pub fn cut(text: &str, max: usize) -> String {
@@ -118,5 +165,29 @@ pub mod json {
     /// A commit id at `path` when it looks like one.
     pub fn commit(v: &Value, path: &[&str]) -> Option<String> {
         opt_text(v, path, 64).filter(|c| crate::model::is_commit_id(c))
+    }
+}
+
+#[cfg(test)]
+mod reference_tests {
+    use super::numbered_references;
+
+    #[test]
+    fn references_are_read_only_where_they_start_a_word() {
+        assert_eq!(numbered_references("Fix totals (#12)", '#', "o/r"), [12]);
+        assert_eq!(
+            numbered_references("Merge pull request #7 from x/y", '#', "o/r"),
+            [7]
+        );
+        assert!(numbered_references("see other/repo#9 and #9x and a#3", '#', "o/r").is_empty());
+        assert_eq!(
+            numbered_references("See merge request group/shop!42", '!', "group/shop"),
+            [42]
+        );
+        assert_eq!(
+            numbered_references("!1 !2 !3 !4 !5 !1", '!', ""),
+            [1, 2, 3, 4]
+        );
+        assert!(numbered_references("#0 #", '#', "").is_empty());
     }
 }

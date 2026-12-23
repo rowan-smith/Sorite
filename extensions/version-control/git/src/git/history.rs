@@ -14,8 +14,8 @@ use super::changes::{Git, HEAD, relative, valid_revision};
 use crate::diff;
 use crate::history::{
     AnnotateTarget, AnnotatedRevision, Annotation, EMPTY_REVISION, GraphRow, HistoryPage,
-    HistoryQuery, HistoryScope, Lanes, MAX_ANNOTATED_LINES, MAX_CHANGED_FILES, MAX_MESSAGE_BYTES,
-    MAX_PAGE, RevisionChange, RevisionDetail, RevisionInfo, RevisionRef,
+    HistoryQuery, HistoryScope, Lanes, MAX_ANNOTATED_LINES, MAX_CHANGED_FILES, MAX_HISTORY_LINES,
+    MAX_MESSAGE_BYTES, MAX_PAGE, RevisionChange, RevisionDetail, RevisionInfo, RevisionRef,
 };
 use crate::model::{Change, Label, VcsError};
 
@@ -174,8 +174,21 @@ pub(super) fn history(git: &Git<'_>, query: &HistoryQuery) -> Result<HistoryPage
     query.filter.check()?;
     let limit = query.limit.clamp(1, MAX_PAGE);
     let root = &git.repo.root;
+    let mut lines = None;
     let (rel, follow) = match &query.scope {
         HistoryScope::Repository => (None, false),
+        HistoryScope::Lines {
+            path, start, end, ..
+        } => {
+            if *start == 0 || end < start || end - start >= MAX_HISTORY_LINES {
+                return Err(VcsError::Refused("the line range is not valid".into()));
+            }
+            let rel = relative(git.repo, path)?;
+            // `-L` follows the lines through the file's changes; it does
+            // not combine with a path list or `--follow`.
+            lines = Some(format!("-L{start},{end}:{rel}"));
+            (None, false)
+        }
         HistoryScope::Path { path, is_dir } => {
             if path == root {
                 (None, false)
@@ -184,7 +197,7 @@ pub(super) fn history(git: &Git<'_>, query: &HistoryQuery) -> Result<HistoryPage
             }
         }
     };
-    let graph = !follow && !query.filter.narrows();
+    let graph = !follow && lines.is_none() && !query.filter.narrows();
     let mut cursor = match &query.cursor {
         Some(text) => Cursor::decode(text)
             .ok_or_else(|| VcsError::Refused("the history cursor is not valid".into()))?,
@@ -218,6 +231,11 @@ pub(super) fn history(git: &Git<'_>, query: &HistoryQuery) -> Result<HistoryPage
     }
     if follow {
         args.extend(["--follow", "--name-status", "-M"].map(String::from));
+    }
+    if let Some(range) = &lines {
+        // The revisions only, not the changed lines (Git 2.43+).
+        args.push(range.clone());
+        args.push("--no-patch".into());
     }
     let text = query.filter.text.trim();
     let author = query.filter.author.trim();

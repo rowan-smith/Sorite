@@ -36,6 +36,11 @@ pub struct ContractSpec {
     pub status: ContractStatus,
 }
 
+/// Contracts past their first minor version: additions an older binding
+/// does not need (P4-032: line-range history in the VCS provider contract,
+/// version 1.1, answered through `sorite.vcs.history`).
+pub const MINOR_VERSIONS: &[(&str, u16)] = &[("sorite.vcs.provider", 1), ("sorite.vcs.history", 1)];
+
 /// The language roles of manifest formats 1 and 2 (`languages.providers`)
 /// map one to one onto these contracts. Their version is the language
 /// provider contract version (`ide_language_api::provider::PROVIDER_CONTRACT_VERSION`).
@@ -395,9 +400,13 @@ impl ContractSpec {
 
     /// The implemented version as the shared type (`major.0`).
     pub fn contract_version(&self) -> ide_contracts::ContractVersion {
+        let minor = MINOR_VERSIONS
+            .iter()
+            .find(|(id, _)| *id == self.id)
+            .map_or(0, |(_, m)| *m);
         ide_contracts::ContractVersion::new(
             u16::try_from(self.version).expect("contract versions fit in 16 bits"),
-            0,
+            minor,
         )
     }
 }

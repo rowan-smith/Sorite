@@ -2618,6 +2618,16 @@
     ]
   },
   {
+    "category": "Version Control",
+    "id": "vcs.symbolHistory",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Show History of Symbol at Caret",
+    "when": [
+      "editor"
+    ]
+  },
+  {
     "category": "View",
     "id": "view.commandPalette",
     "shortcut": {

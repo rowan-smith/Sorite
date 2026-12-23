@@ -735,7 +735,10 @@ fn a_second_provider_registers_through_the_contract() {
             "https://synthetic.example/team/app.git",
         ],
     );
-    let newer = ide_contracts::ContractVersion::new(1, 1);
+    let newer = ide_contracts::ContractVersion::new(
+        ide_hosting::CONTRACT_VERSION.major,
+        ide_hosting::CONTRACT_VERSION.minor + 1,
+    );
     assert!(
         !f.ide
             .register_hosting_provider(Registration::built_in(Arc::new(Synthetic(newer))))

@@ -2128,6 +2128,13 @@
    "place": "Right dock: Architecture tool window; violations in the Problems dock (U11)",
    "package": "P4-031",
    "note": "Rules in .sorite/architecture.toml (schema sorite-architecture)"
+  },
+  "vcs.symbolHistory": {
+   "native": "working",
+   "native_entry": "palette, editor context menu, History section button",
+   "place": "Editor: context menu; Version Control tool window: History section (U8, U10)",
+   "package": "P4-032",
+   "note": "A history tab of the symbol's lines (contract 1.1 line-range history); history_context_ui.rs on model::history_context"
   }
  },
  "views": {

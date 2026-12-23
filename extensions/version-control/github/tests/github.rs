@@ -316,3 +316,18 @@ fn comments_are_the_only_changes_and_are_checked_first() {
         .unwrap();
     assert_eq!(outcome.id.as_deref(), Some("77"));
 }
+
+/// Contract 1.1: pull requests a commit message names become links; a
+/// reference to another repository does not.
+#[test]
+fn messages_name_pull_requests() {
+    let p = GitHub;
+    let refs = p.review_references(&repo(), "Fix totals (#12), see octo-org/other#3");
+    assert_eq!(
+        refs,
+        [(
+            "#12".to_owned(),
+            "https://github.com/octo-org/hello/pull/12".to_owned()
+        )]
+    );
+}

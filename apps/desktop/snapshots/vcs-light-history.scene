@@ -23,6 +23,7 @@ Label "Version Control"
 Button "Close side bar"
 Button "Version Control view actions"
 DisclosureTriangle "Pull and Merge Requests"
+DisclosureTriangle "History of the current file"
 Button "Refresh version control status"
 Button "History"
 Status "Git repository <root>: 0 changed. Click to refresh."
@@ -66,7 +67,7 @@ Button "Annotate"
 4 124 tab 36 #0000000a
 1232 44 48 736 #e8edf3ff
 40 44 260 736 #eef1f5ff
-48 232 244 48 #ffffffff
+48 260 244 48 #ffffffff
 300 44 944 736 #f8f9fbff
 308 52 928 36 #eef1f5ff
 308 60 tab 36 #f8f9fbff

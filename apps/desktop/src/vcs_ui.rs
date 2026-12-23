@@ -40,6 +40,8 @@ impl SoriteApp {
             .show(ui, |ui| self.change_requests_section(ui));
         // What the changes may affect, before committing (P4-030).
         self.change_impact_section(ui, super::change_impact_ui::Place::VersionControl);
+        // History at the point of use (P4-032): read only while open.
+        self.history_context_section(ui);
         draw(
             ui,
             &mut self.vcs.message,

@@ -161,6 +161,7 @@ flowchart LR
 - **Details** show the whole message, committer, parents and changed files; a file opens in the diff view against the parent (renames keep their old name), or against the editor (*Compare with current*), or is annotated as it was in that revision.
 - **Annotations** (*Toggle Line Annotations*) label each line with the revision that last changed it. Lines changed in the editor say *Unsaved*; saved lines in no revision say *Not committed*. Clicking a label shows that revision. They are computed 400 ms after typing stops and when the repository changes, for at most 8 documents.
 - **The graph** (Git) draws branches and merges with lanes that continue across pages; filtered lists have no graph.
+- **Line-range history** (contract 1.1, P4-032): `HistoryScope::Lines { path, start, end, name }` lists the revisions that changed a range of lines, following the lines through the file's changes. A provider declares it with the `line-history` capability; Git answers with `git log -L` (`--no-patch`, Git 2.43+). The core uses it for a symbol's history and for the **History of the current file** section, which also counts file revisions and co-changed files from ordinary history pages and revision details, so a provider without line history still gets those. Every read is bounded (500 file revisions, 200 line revisions, 100 revision details) and happens on one worker thread only while the section is open.
 
 :::tip Keyboard
 In the history list, arrows, Page Up/Down, Home and End move between revisions and the details follow; Escape closes the view.
@@ -241,4 +242,4 @@ A small **synthetic provider** used only in tests proves the contract is not Git
 
 ## Hosted services
 
-Hosted services (GitHub, GitLab in task 037) are a separate layer over a provider, not part of the provider contract.
+Hosted services (GitHub, GitLab in task 037) are a separate layer over a provider, not part of the provider contract. Hosting contract 1.1 (P4-032) adds `review_references`: the change requests a revision message names (`#12` on GitHub, `!7` on GitLab), read from the text alone, with nothing fetched.
