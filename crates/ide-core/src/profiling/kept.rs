@@ -174,7 +174,11 @@ fn read_meta(dir: &Path) -> Result<Meta, String> {
 
 fn write_meta(dir: &Path, meta: &Meta) -> Result<(), String> {
     let text = serde_json::to_vec_pretty(meta).map_err(|e| e.to_string())?;
-    crate::fsio::replace_private_file(&dir.join(META), &text).map_err(|e| e.to_string())
+    #[cfg(unix)]
+    let written = crate::fsio::replace_private_file(&dir.join(META), &text);
+    #[cfg(not(unix))]
+    let written = crate::fsio::replace_owned_file(&dir.join(META), &text);
+    written.map_err(|e| e.to_string())
 }
 
 pub(crate) fn new_meta(name: String, profiler: String, kind: Option<&str>, from: String) -> Meta {
