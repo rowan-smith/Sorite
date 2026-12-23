@@ -117,3 +117,7 @@ Measure and bound project model rebuild costs at scale (P4-007 measured 11.9 ms 
 ## Amendment 2026-12-23: contextual extension profiles and recommendations
 
 Include P4-035 recommendations in large/multi-root dependency churn workloads. Measure event coalescing, affected-project recomputation, cancellation, cache/output/queue bounds and idle CPU; assert no per-extension recursive scans, polling or stale result publication. Reuse project/index invalidations.
+
+## Amendment 2026-12-23: verified hybrid intelligence
+
+Correct the Stage 1 discovered 10 s whole-solution reference timeout in shared LSP scheduling: operation-specific budgets, cancellable progress, partial results when supported, safe equivalent-request coalescing, bounded queues/backpressure, revision/context/generation protection. Test slow queries, cancellation/retries and supersession; avoid repeating expensive work, never globally raise all deadlines. Compare native/provider paths on matched correctness coverage, latency, cancellation waste and activation; retain authoritative fallback. See /docs/docs/architecture/adaptive-hybrid-intelligence.md.

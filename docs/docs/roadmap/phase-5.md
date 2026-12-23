@@ -103,3 +103,7 @@ No framework migration, broad backend expansion, production signing, public rele
 ## Amendment 2026-12-23: adaptive hybrid intelligence
 
 [Adaptive hybrid intelligence](../architecture/adaptive-hybrid-intelligence.md) adds settings and readiness/status polish to 009/010/013, UI performance and dogfooding to 018/019, with physical qualification at FINAL-000.
+
+## Amendment 2026-12-23: verified hybrid intelligence
+
+Expose only validated existing Economy/Adaptive/Full modes (P5-009/010/013) with explicit readiness, scope, provenance and trade-offs; never present unverified promotion as full semantic coverage. Recheck correctness and interaction budgets in 018/019 and physical qualification FINAL-000. See /docs/docs/architecture/adaptive-hybrid-intelligence.md.

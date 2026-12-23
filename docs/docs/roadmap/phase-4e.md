@@ -148,3 +148,7 @@ The owner may add checkpoints as the queue grows; P4E-001 proposes them once the
 ## Amendment 2026-12-23: contextual extension profiles and recommendations
 
 Each first-party extension package adds or updates entries in the shared P4-035 [recommendation catalogue](../architecture/platform/extension-management.md#amendment-2026-12-23-contextual-extension-profiles-and-recommendations). P4E-001 establishes conventions; P4E-900 verifies generated matrices, coverage, UX, trust and catalogue-scale performance. Preserve canonical IDs and defaults; Minecraft project/run configuration and EF Core model/migration tools remain consolidated in P4E-030 and P4E-015 respectively. Recommendations are contextual, not mandatory installs. No phase order change.
+
+## Amendment 2026-12-23: verified hybrid intelligence
+
+P4E-001/900 apply [verified hybrid intelligence](../architecture/adaptive-hybrid-intelligence.md#verified-hybrid-intelligence-differential-verification-and-capability-promotion) to intelligence-consuming extensions: shared eligible capability routing, authority/provenance/freshness, honest partial/unsupported state, no independent indexes or provider startup for cheap sufficient queries. Exercise disabled/unavailable and stale cases. Recommendation profiles are separate from resource modes.

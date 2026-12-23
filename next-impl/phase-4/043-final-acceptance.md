@@ -98,3 +98,7 @@ The intermittent Windows native dev-build Markdown preview timeout (preview recl
 ## Amendment 2026-12-23: contextual extension profiles and recommendations
 
 Trace P4-035 recommendations to implementation, tests and user documentation, including all supported language matrices, Minecraft/EF Core detection fixtures, polyglot behaviour, explicit review/application and trust. Mark Phase 4E entries unavailable until delivered; carry workload to Phase 4H.
+
+## Amendment 2026-12-23: verified hybrid intelligence
+
+Trace /docs/docs/architecture/adaptive-hybrid-intelligence.md to delivered comparative evidence and independent oracles. P4-040 must cover deterministic discrepancy, incremental/failure/stale regressions; P4-041 reviews permissions/provenance/privacy and no false authority; P4-042 records real-tool cross-platform results and supported/unsupported/unverified scopes. Review unresolved discrepancies, exclusions, fallback and proposed native promotions; unresolved correctness blocks affected promotion and required evidence cannot be silently waived. Verify csharp-ls default and Roslyn opt-in unless separately changed. No new feature work or bypassed gates.

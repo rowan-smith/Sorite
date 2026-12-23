@@ -139,3 +139,7 @@ P4-035 additionally delivers composable extension profiles, declarative catalogu
 ## Amendment 2026-12-23: adaptive hybrid intelligence
 
 [Adaptive hybrid intelligence](../architecture/adaptive-hybrid-intelligence.md) is owner-authorised for P4-023/030/033–035/037/040–043. Reuse existing facts, indexes and lifecycle; no reopening completed packages. Phase 4H owns tuning; Phase 5 exposes validated settings.
+
+## Amendment 2026-12-23: verified hybrid intelligence
+
+[Verified hybrid intelligence](../architecture/adaptive-hybrid-intelligence.md#verified-hybrid-intelligence-differential-verification-and-capability-promotion) extends ADRs 0099/0108 and the adaptive hybrid plan with capability-specific differential tests, independent oracles and evidence-based native preference. Stage 2 bounded C# slice; P4-035/037 metadata, P4-040–043 integrated correctness/security/cross-platform/acceptance. No new package or reopened work; existing stage gates remain.

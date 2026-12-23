@@ -78,3 +78,7 @@ P4H-004/009/010 and P4H-017 include P4-035 [contextual recommendation profiles](
 ## Amendment 2026-12-23: adaptive hybrid intelligence
 
 [Adaptive hybrid intelligence](../architecture/adaptive-hybrid-intelligence.md) adds matched baseline and regression instrumentation (001/002), startup and query routing (004/009), Rust-first configuration and retention experiments and existing cache audit (010/011), and independent owner-reviewed adoption decision (017). Performance remains advisory; no semantic degradation or unapproved default change.
+
+## Amendment 2026-12-23: verified hybrid intelligence
+
+Apply [verified hybrid intelligence](../architecture/adaptive-hybrid-intelligence.md#verified-hybrid-intelligence-differential-verification-and-capability-promotion) to existing matched benchmarks and resource policy. P4H-009 owns operation-specific LSP deadlines and duplicate-work prevention; 010 owns lifecycle/cost comparisons; 017 reviews scope-specific native promotion and policy/default changes against independent correctness and matched measurements. No extra permanent runtime or numeric CI gate.

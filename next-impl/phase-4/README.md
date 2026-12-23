@@ -120,3 +120,7 @@ P4-035 owns contextual recommendation profiles after EM-016; EM-007/012 supply l
 ## Amendment 2026-12-23: adaptive hybrid intelligence
 
 Standing owner-authorised requirements: /docs/docs/architecture/adaptive-hybrid-intelligence.md. Each worker reads the delivery trace and applies its relevant acceptance criteria: 023 fast paths/progressive completion; 030/033/034 index-first evidence; 035/037 provider capabilities and versioned configuration; 040/041/042/043 lifecycle, trust, parity and final trace. If 023 is closed carry to P4H-004/009; do not reopen accepted packages.
+
+## Amendment 2026-12-23: verified hybrid intelligence
+
+Read /docs/docs/architecture/adaptive-hybrid-intelligence.md and ADRs 0099/0108. Stage 2 supplies initial C# differential tests and LINQ oracle; P4-035/037 reuse capability/version/context metadata; P4-040–043 enforce deterministic regressions, authority/privacy, cross-platform evidence and independent acceptance trace. No product shadow queries, duplicate semantic engines, confidence elevation from agreement or default C# provider change. Existing gates and completed packages preserved.

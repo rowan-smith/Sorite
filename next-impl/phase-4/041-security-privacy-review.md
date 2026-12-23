@@ -114,3 +114,7 @@ Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#own
 ## Amendment 2026-12-23: contextual extension profiles and recommendations
 
 Review P4-035 profiles: untrusted repository/imported/third-party metadata is bounded and advisory, with no implicit install, enablement, execution, grants, credentials, network or privileged action. Validate provenance, compatibility, dependencies, suppression and preference precedence; include hostile metadata and activation-cycle regressions.
+
+## Amendment 2026-12-23: verified hybrid intelligence
+
+Audit routing/comparison boundaries against ADR 0099 and /docs/docs/architecture/adaptive-hybrid-intelligence.md: confidence not raised by agreement, no mutations from approximate/stale/inadequate context, no cross-root/generation leakage, reviewed trusted fixtures only, no customer source/secrets exported, bounded input/results, no extra production provider or implicit execution. Add negative regressions for confirmed flaws.

@@ -85,3 +85,7 @@ Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundati
 ## Amendment 2026-12-17: physical-hardware parts deferred (ADR 0098)
 
 Standing owner decision ([ADR 0098](/docs/docs/adr/0098-verification-policy-and-frontend-roles.md)). The physical-machine and owner-run parts of this package's acceptance move to the final Phase 5 production qualification checkpoint (FINAL-000). This package closes on its automated and CI evidence (CI runners and virtual machines, labelled as such). The deferred parts are deferred, not waived.
+
+## Amendment 2026-12-23: verified hybrid intelligence
+
+Run applicable extended differential fixtures on supported OS/provider versions; compare equivalent contexts and record independent expected-result evidence, scope and coverage, legitimate differences, unsupported, unresolved and verification failures separately. No raw JSON equality requirement or false pass for missing tool/runner. Update existing compatibility matrix and preserve physical deferrals under ADR 0098.
