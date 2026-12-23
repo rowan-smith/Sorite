@@ -272,8 +272,19 @@ pub fn fixture(trusted: bool) -> Fixture {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
+    let ide = open_ide(dir.path(), &root, trusted);
+    Fixture {
+        _dir: dir,
+        root,
+        ide,
+    }
+}
+
+/// An Ide on the fixture's configuration folder and workspace, once its
+/// projects and static test discovery are ready.
+pub fn open_ide(dir: &Path, root: &Path, trusted: bool) -> Ide {
     let proc = built("ide-process", "ide-fake-proc");
-    let mut options = IdeOptions::new(ConfigPaths::at(dir.path().join("config")));
+    let mut options = IdeOptions::new(ConfigPaths::at(dir.join("config")));
     options.extra_extensions = ["spec", "spek"].iter().map(|l| manifest(l)).collect();
     options.providers = ["spec", "spek"]
         .into_iter()
@@ -286,7 +297,7 @@ pub fn fixture(trusted: bool) -> Fixture {
         })
         .collect();
     let mut ide = Ide::new(options);
-    ide.open_workspace(&root).unwrap();
+    ide.open_workspace(root).unwrap();
     if trusted {
         ide.set_workspace_trust(true).unwrap();
     }
@@ -298,10 +309,15 @@ pub fn fixture(trusted: bool) -> Fixture {
         let projects = ide.test_projects();
         projects.len() == 2 && projects.iter().all(|p| p.scanned)
     });
-    Fixture {
-        _dir: dir,
-        root,
-        ide,
+    ide
+}
+
+impl Fixture {
+    /// Close the Ide (its history is written) and open a new one on the
+    /// same folders, as a restart does.
+    pub fn restart(&mut self, trusted: bool) {
+        self.ide.shutdown();
+        self.ide = open_ide(self._dir.path(), &self.root, trusted);
     }
 }
 

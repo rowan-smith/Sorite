@@ -199,6 +199,13 @@ pub mod ids {
     pub const TEST_COVER_SUBJECT: &str = "test.runOneWithCoverage";
     /// Forget the coverage results.
     pub const TEST_CLEAR_COVERAGE: &str = "test.clearCoverage";
+    /// Find the tests likely affected by the files version control lists
+    /// as changed (P4-024).
+    pub const TEST_FIND_AFFECTED: &str = "test.findAffected";
+    /// Run the affected tests last found.
+    pub const TEST_RUN_AFFECTED: &str = "test.runAffected";
+    /// Forget recorded test results and coverage totals (P4-024).
+    pub const TEST_CLEAR_HISTORY: &str = "test.clearHistory";
     /// Turn continuous testing on or off (P2, saved in the settings).
     pub const TEST_TOGGLE_CONTINUOUS: &str = "test.toggleContinuous";
     /// Pause or resume continuous testing for this session.
@@ -930,6 +937,9 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::TEST_IMPORT_COVERAGE,
         ids::TEST_COMPARE_COVERAGE,
         ids::TEST_CLEAR_COVERAGE,
+        // Finding affected tests reads test files; it runs nothing.
+        ids::TEST_FIND_AFFECTED,
+        ids::TEST_CLEAR_HISTORY,
         ids::TEST_TOGGLE_CONTINUOUS,
         ids::TEST_PAUSE_CONTINUOUS,
         ids::PAUSE_INDEXING,
@@ -982,6 +992,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         // Run the workspace's test tools.
         ids::TEST_RUN_ALL,
         ids::TEST_RERUN_FAILED,
+        ids::TEST_RUN_AFFECTED,
         ids::TEST_DISCOVER,
         ids::TEST_RUN_AT_CURSOR,
         ids::TEST_DEBUG_AT_CURSOR,
@@ -1198,6 +1209,8 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::DEBUG_START | ids::DEBUG_SELECTED => vec!["sorite.language.debug"],
         ids::TEST_RUN_ALL
         | ids::TEST_RERUN_FAILED
+        | ids::TEST_FIND_AFFECTED
+        | ids::TEST_RUN_AFFECTED
         | ids::TEST_DISCOVER
         | ids::TEST_RUN_AT_CURSOR
         | ids::TEST_DEBUG_AT_CURSOR
@@ -1417,6 +1430,9 @@ impl CommandRegistry {
             (ids::TEST_IMPORT_COVERAGE, "Import Coverage Report…"),
             (ids::TEST_COMPARE_COVERAGE, "Compare Coverage…"),
             (ids::TEST_CLEAR_COVERAGE, "Clear Coverage"),
+            (ids::TEST_FIND_AFFECTED, "Find Affected Tests"),
+            (ids::TEST_RUN_AFFECTED, "Run Affected Tests"),
+            (ids::TEST_CLEAR_HISTORY, "Clear Test History"),
             (ids::TEST_RUN_SUBJECT, "Run"),
             (ids::TEST_DEBUG_SUBJECT, "Debug"),
             (ids::TEST_COVER_SUBJECT, "Run with Coverage"),

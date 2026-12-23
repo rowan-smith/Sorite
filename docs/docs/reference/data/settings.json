@@ -780,6 +780,38 @@
     "type": "boolean"
   },
   {
+    "default": "affected",
+    "description": "What continuous testing runs after a source file (not a test file) changes: the affected tests (`affected`, never a complete list) or all of the project's tests (`all`).",
+    "group": "Build, Execution and Deployment",
+    "key": "tests.continuous_selection",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Continuous testing runs",
+    "type": "enum",
+    "values": [
+      "affected",
+      "all"
+    ]
+  },
+  {
+    "default": 30,
+    "description": "Days test results and coverage totals are kept in the test history; `0` keeps none.",
+    "group": "Build, Execution and Deployment",
+    "key": "tests.history_days",
+    "max": 3650,
+    "min": 0,
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Keep test history (days)",
+    "type": "integer"
+  },
+  {
     "default": false,
     "description": "Read PATH from your login shell once per session, to find tools that only shell profiles put on PATH. Off by default.",
     "group": "Build, Execution and Deployment",

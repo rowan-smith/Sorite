@@ -119,3 +119,39 @@ fn the_gutter_marks_tests_and_runs_one_from_its_menu() {
         "the command ran or was refused for trust:{notices}"
     );
 }
+
+/// P4-024: Find Affected Tests and the answer, each test with the basis
+/// it was found on and a summary that says the list is not complete.
+#[test]
+fn the_tests_window_shows_affected_tests_with_their_basis() {
+    use ide_core::test_explorer::AffectedState;
+    let ws = Workspace::new()
+        .file(
+            "Cargo.toml",
+            "[package]\nname = \"sums\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .file("src/lib.rs", LIB);
+    let mut h = ws.open();
+    wait_until(&mut h, "the discovered tests", |app| {
+        app.ide
+            .test_projects()
+            .iter()
+            .any(|p| p.scanned && p.tests > 0)
+    });
+    h.state_mut().show_view("tests");
+    frames(&mut h, 3);
+    assert!(h.query_by_label("Find Affected Tests").is_some());
+    let lib = ws.root.join("src/lib.rs");
+    h.state_mut().ide.request_affected_tests(vec![lib]).unwrap();
+    wait_until(&mut h, "the affected tests in the window", |app| {
+        matches!(app.tests.affected, Some(AffectedState::Ready(_)))
+    });
+    frames(&mut h, 3);
+    assert!(
+        h.query_by_label_contains("likely affected by 1 changed file")
+            .is_some()
+    );
+    assert!(h.query_by_label_contains("Not a complete list").is_some());
+    assert!(h.query_by_label("Run Affected Tests").is_some());
+    assert_every_control_named(h.root().accesskit_node());
+}

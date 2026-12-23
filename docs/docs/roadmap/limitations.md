@@ -151,6 +151,7 @@ Seen in the native app while taking the documentation's screenshots; not yet fix
 
 ## Engineering
 
+- Testing history and affected tests ([testing guide](../guides/testing.md#affected-tests), [ledger](./phase-4-validation.md#p4-024-limits)): affected tests are found by names and naming conventions, never by per-test coverage (no tests provider records it yet), so the list is never complete; on a tightly coupled project such as Flask it picks almost every test. Flaky marks need code stamps, which a listing cut short by the snapshot bounds does not give. Restored results are marked stale until the tests run again.
 - WebView workbench behaviour is covered by Vitest, the in-page self-test and compatibility checks, real-window input checks under Xvfb and IPC fuzzing; the native workbench by headless `egui_kittest` tests and scene snapshots (`apps/desktop/snapshots`). Pixel rendering is not compared with screenshots.
 - Performance numbers come from one cloud VM without a GPU.
 - Freed memory is not returned to the OS by glibc after closing large documents (the host keeps about 60 MiB of freed arena memory after large files; an allocator change is deferred).

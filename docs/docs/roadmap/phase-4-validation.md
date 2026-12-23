@@ -192,7 +192,7 @@ Status of every Phase 4 package against what Phase 3 delivered, read from the [P
 | P4-019 Structural and semantic search | Missing | — | All |
 | P4-020 to P4-022 Framework intelligence | Missing | Only what language servers provide | Framework contract and modules |
 | P4-023 Advanced editor | Partial | Phase 3 011 and 012, the native editor (NF-001 to NF-029): carets, folding, templates, sticky scroll | Structural selection, postfix, large documents; two carried defects |
-| P4-024 Testing maturity | Partial | Test explorer, coverage, opt-in continuous testing (026, 027) | Persistent index, history, flaky evidence, impacted tests |
+| P4-024 Testing maturity | Done | Test explorer, coverage, opt-in continuous testing (026, 027) | Persistent index, history, flaky evidence, impacted tests |
 | P4-025 Profiling maturity | Partial | Profilers in six ecosystems (031 to 033) | Memory, GC and threads (approved deferral from 032), comparison, persistence |
 | P4-026 Debugging maturity | Partial | Logpoints, conditional, function and data breakpoints, attach, concurrent sessions (019) | Tracepoints, multi-process, remote attach, visualisers; real Java debugging (carried) |
 | P4-027 Predictive debugging | Partial | Prediction in six ecosystems (020) | Exception and nullability forecasts, explanations, suggestions |
@@ -2111,3 +2111,75 @@ Development VM (Linux x86_64, 4 cores), Rust 1.97.0, 2026-12-23. Build environme
 - **Progressive completion** covers templates; ranking from indexes and learned history stays with P4H-004 and P4H-009.
 - **Template sets** are read once per session; editing a set needs a restart.
 - **Large-file thresholds** are chosen, not measured on reference hardware.
+
+## P4-024: Testing maturity: persistent discovery, history and affected tests {#p4-024}
+
+Tests and results now survive a restart, and the next scan reads only test files that changed. Results keep their duration and a stamp of the code they ran on. A test is marked flaky only when it passed and failed on the same stamp. Coverage totals form a history. **Find Affected Tests** suggests tests for changed files, each with its basis, and continuous testing runs that suggestion by default. Everything is in the one shared test explorer: providers still contribute only discovery and runs.
+
+### Changed files {#p4-024-files}
+
+- Core: `crates/ide-core/src/test_explorer.rs` (restore, incremental scan reuse, records with durations and run ids, code-stamp jobs, persistence, `record_coverage`, `clear_history`, affected-tests requests and runs, continuous testing on affected tests, `tests.continuous_selection` and `tests.history_days`), new `test_explorer/store.rs` (store format, retention, writer thread, code stamps, `flaky_of`) and `test_explorer/impact.rs` (affected tests on a worker), `coverage.rs` (coverage runs recorded in the history), `commands.rs` and `command_handlers.rs` (`test.findAffected`, `test.runAffected`, `test.clearHistory`), `settings_catalogue.rs`.
+- Workbench model: `crates/ide-workbench/src/model/tests_view.rs` (flaky, history, affected and coverage-history texts; the answer and the history in the view).
+- Native app: `apps/desktop/src/tests_ui.rs` (Find Affected Tests and Run Affected Tests, the answer with bases, a test's History and flaky evidence, Coverage History).
+- Tests: `crates/ide-core/tests/test_history.rs` (new), `affected_tests_corpus.rs` (new, ignored measurement), `tests_support/mod.rs` (`open_ide`, `Fixture::restart`), `test_explorer.rs` (continuous test now chooses `all` explicitly for its source-file case), fixtures (`commands.txt`, `access-classes.txt`), `subsystems.rs` (the new files are checked), `apps/desktop/src/test_explorer_tests.rs`, `tools/ci/test-tiers.toml`.
+- Schema and docs: `sorite-settings.json`, `guides/testing.md` (history and flaky tests, affected tests, continuous testing), reference commands and settings, unified UI inventory, `limitations.md`.
+
+### Decisions {#p4-024-decisions}
+
+- **One file per project in the cache folder**, owner-only on Unix, written on a writer thread that keeps only the newest content per file. It holds the index (items, test-file size and time, contexts), up to 50 results per test, the last failure message and up to 20 coverage totals. Nothing in it grants anything, and a foreign, oversized or older-format file is ignored. Retention is `tests.history_days` (30, `0` keeps none). Results restored from it are marked *from an earlier session* and stale.
+- **Incremental scan.** A test file whose size, modification time and provider context match the saved ones keeps its items unread. A file rescanned from unsaved text loses its saved time, so the next scan reads it.
+- **Code stamps, not guesses.** Each run stamps the project's source and build files (names, sizes, times; known extensions and manifest names; outputs, caches and hidden folders excluded) on a worker when it starts and when it ends. Its results keep a stamp only if the two match and the listing was not cut short. `flaky_of` counts pass/fail switches among results on one stamp. Skipped and unknown results are no evidence.
+- **Affected tests by trust:** test changed, build file changed (project graph, dependents included), names the change (declared names and module name, matched as whole words, plus one step through source files that mention them), named after the change. Per-test coverage would come first, but no provider records it. A mention picks the nearest test above it, and a mention above all tests picks the file. Bounds: 500 changes, 5,000 tests, 200 names per file, 4,000 per change, 64 MiB read, 20,000 source files per project.
+- **One graph step** (`MAX_HOPS = 1`). The Flask measurement below showed the trade-off: names alone miss many failing tests, and one step misses none.
+- **Continuous testing on affected tests** by default (`tests.continuous_selection = "affected"`; `"all"` keeps the earlier behaviour). Nothing runs when nothing is found, and the status says so. Continuous testing itself stays off by default.
+
+### Requirement trace {#p4-024-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Persisted discovery, incremental rediscovery, nothing run in restricted folders | `test_history` `the_index_and_results_survive_a_restart_and_unchanged_files_are_not_read` (3 reused unread, 1 read after a change); static discovery needs no trust (existing `test_explorer` test `static_discovery_marks_and_filters_need_no_trust_and_runs_do`) |
+| Bounded history with durations | store unit test `retention_drops_old_results_and_keeps_the_bounds`; `no_results_are_kept_with_a_history_of_zero_days` |
+| Flaky indicator only from pass/fail flips on unchanged code, shown with its evidence | `flaky_marks_need_a_pass_and_a_fail_on_the_same_code` (regression on changed code not flaky); unit tests `flaky_needs_a_flip_on_the_same_code`, `stamps_follow_source_files_not_outputs`; workbench `flaky_text`, `history_lines` |
+| Coverage history and comparison; overlays | `coverage_totals_are_kept_across_sessions`; comparison and overlays unchanged from Phase 3 027 (`coverage` tests) |
+| Test and source navigation both ways | Unchanged from P4-012: `language.goToTestOrSource` (`related` tests), gutter marks and Go to Test |
+| Affected tests with basis, never presented as complete | impact unit test `bases_follow_the_change`; `affected_tests_name_their_basis_and_continuous_testing_runs_them`; desktop `the_tests_window_shows_affected_tests_with_their_basis` (summary says "Not a complete list") |
+| Configurable continuous testing on the affected set | same core test (2 affected tests run); `continuous_testing_runs_the_changed_test_file_or_everything` with `all` |
+| History and coverage private, with retention controls | owner-only writes on Unix (`store.rs` `write_private`), `tests.history_days`, `test.clearHistory` |
+| One shared implementation; providers contribute discovery | No provider contract change; `subsystems` checks the new files |
+| Miss rate measured on the corpus | Below |
+
+### Measurement {#p4-024-measurement}
+
+`SORITE_AFFECTED_CORPUS=~/.cache/sorite-corpus/python-medium SORITE_AFFECTED_PYTHON=<venv> SORITE_AFFECTED_SOURCES=src/flask cargo test -p ide-core --features testing --test affected_tests_corpus -- --ignored --nocapture`. Development VM (Linux x86_64, 4 cores), 2026-12-23. Flask at `49943b5`, pytest 9.2.0, 391 tests found statically, 2 failing before any change.
+
+Fault injection: in each of the 18 modules of `src/flask`, up to 3 functions (evenly spread) start with `raise RuntimeError`. That gives 40 mutants; 36 make at least one test fail. A failing test is missed when no suggested test or suite covers it.
+
+| Reference graph steps | Mutants with a failing test suggested | Failing tests missed | Tests suggested per mutant |
+|---|---|---|---|
+| 0 (names in the changed file only) | 33 of 36 | 981 of 1,589 (61.7%) | 103 of 391 (26%) |
+| **1 (shipped)** | **36 of 36** | **0 of 1,589 (0%)** | **382 of 391 (98%)** |
+| 2 | 36 of 36 | 0 of 1,589 (0%) | 391 of 391 (100%) |
+
+Flask's modules all use one another (`app.py` names nearly every module), so one step reaches almost the whole suite, which is what the failures show too. A less coupled project would get a smaller selection; that is not measured here. Misses with names alone come from functions every request passes through (`get_debug_flag`, `request`, `blueprints`), which tests never name. The measurement takes about 95 s; it is advisory and has no gate. Only Python was measured. The other ecosystems share the implementation (no language code), but their miss rates are unmeasured.
+
+### Unified UI {#p4-024-unified-ui}
+
+Place: the Tests tool window (U14). **Find Affected Tests** and **Run Affected Tests** sit under the continuous-testing switch, and the answer is a collapsible list with each test's basis and reason. A selected test shows its flaky evidence in the warning colour and a collapsible **History**. **Coverage History** sits in the coverage section. All of it uses the shared buttons, labels and collapsing headers, and every control has an accessible name (`assert_every_control_named`). The three commands are in the palette through the one command path. Native only.
+
+### Validation {#p4-024-validation}
+
+- `cargo test -p ide-core --features testing --lib --test test_explorer --test test_history --test coverage --test commands --test access --test subsystems --test settings_catalogue --test proposals --test foundations`: all pass (lib 264).
+- `cargo test -p ide-workbench`: pass. `cargo test -p sorite-desktop --bin sorite`: 276 passed, 8 ignored.
+- `cargo check` of `apps/desktop-web/session-host`: clean.
+- `cargo clippy -p ide-core -p ide-workbench -p sorite-desktop --features ide-core/testing --tests -D warnings`, `cargo fmt --all --check`: clean.
+- `tools/docs/reference.py --check`; `UPDATE_UI_INVENTORY=1 cargo test -p ide-workbench --test ui_inventory`: ok.
+- Not run here: the real-toolchain test suites (`tests_real`; the providers did not change), Windows and macOS (next shared CI run), the docs site build. The full ide-core suite was not rerun after this package; the affected binaries above were.
+
+### Limits and carried items {#p4-024-limits}
+
+- **No per-test coverage.** No tests provider records which test covered which line, so the most trusted basis is not available. The contract has no such capability yet; adding it is a provider change for a later package.
+- **Names, not resolution.** Affected tests come from matched words, not symbols resolved by a language server. A test reached through configuration, reflection, fixtures in data files or a re-exported alias can be missed.
+- **Miss rate measured on one Python project.** Miss rates for the other five ecosystems are not measured.
+- **Code stamps** cover files with known source and build extensions only. A change in another file the tests read (data, templates) leaves the stamp equal and could make a real regression look flaky. A listing cut by the snapshot bounds gives no stamp, so there is no flaky mark.
+- **The writers review fixture** (`tests/fixtures/writers.txt`) scans top-level core modules only. The new `test_explorer/store.rs` writes only its cache files, and it is described here and in the module documentation.
+- **Restored results** are shown stale until a run; their details (other than the failure message) and durations of results beyond the newest are kept only as numbers.

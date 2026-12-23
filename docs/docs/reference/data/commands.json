@@ -2950,5 +2950,36 @@
     "when": [
       "workspace"
     ]
+  },
+  {
+    "category": "Run",
+    "id": "test.findAffected",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Find Affected Tests",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "test.runAffected",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Run Affected Tests",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "test.clearHistory",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Clear Test History",
+    "when": [
+      "workspace"
+    ]
   }
 ]

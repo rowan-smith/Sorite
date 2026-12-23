@@ -18,6 +18,8 @@ enum Act {
     Discover,
     Cancel,
     Continuous(bool),
+    FindAffected,
+    RunAffected,
     Filter(String),
     Select((String, String)),
     Toggle((String, String)),
@@ -100,6 +102,8 @@ impl SoriteApp {
                 Act::Discover => t.discover(&mut self.ide),
                 Act::Cancel => t.cancel(&mut self.ide),
                 Act::Continuous(on) => t.set_continuous(&mut self.ide, on),
+                Act::FindAffected => t.find_affected(&mut self.ide),
+                Act::RunAffected => t.run_affected(&mut self.ide),
                 Act::Filter(f) => t.filter = f,
                 Act::Select(k) => t.selected = Some(k),
                 Act::Toggle(k) => t.toggle(k),
@@ -184,6 +188,7 @@ fn show(
             ui.weak(text);
         }
     });
+    affected_section(ui, m, acts);
     if let Some(e) = &m.error {
         ui.colored_label(c.error, e);
     }
@@ -237,6 +242,21 @@ fn show(
                 ui.weak(model::duration_text(d));
             }
         });
+        if let Some(text) = model::flaky_text(n) {
+            ui.colored_label(c.warning, text);
+        }
+        if !n.records.is_empty() {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            egui::CollapsingHeader::new(format!("History ({})", n.records.len()))
+                .id_salt("tests-history")
+                .show(ui, |ui| {
+                    for line in model::history_lines(n, now) {
+                        ui.weak(line);
+                    }
+                });
+        }
         ui.horizontal_wrapped(|ui| {
             if ui.button("Run").clicked() {
                 acts.push(Act::Run(key.clone()));
@@ -303,11 +323,63 @@ fn coverage_section(ui: &mut egui::Ui, m: &TestsView, acts: &mut Vec<Act>) {
                 }
             });
     }
+    if !m.coverage_history.is_empty() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        egui::CollapsingHeader::new("Coverage History")
+            .id_salt("tests-coverage-history")
+            .show(ui, |ui| {
+                for (project, records) in &m.coverage_history {
+                    ui.label(project);
+                    for r in records.iter().rev() {
+                        ui.weak(model::coverage_record_text(r, now));
+                    }
+                }
+            });
+    }
     if let Some(c) = &m.comparison {
         ui.label(egui::RichText::new("Coverage Comparison").strong());
         for line in model::comparison_lines(c) {
             ui.weak(line);
         }
+    }
+}
+
+/// Find Affected Tests, and the latest answer with each test's basis.
+fn affected_section(ui: &mut egui::Ui, m: &TestsView, acts: &mut Vec<Act>) {
+    use ide_core::test_explorer::AffectedState;
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .button("Find Affected Tests")
+            .on_hover_text("Tests likely affected by the files version control lists as changed")
+            .clicked()
+        {
+            acts.push(Act::FindAffected);
+        }
+        match &m.affected {
+            Some(AffectedState::Computing) => {
+                ui.weak("Finding affected tests…");
+            }
+            Some(AffectedState::Failed(why)) => {
+                ui.weak(why);
+            }
+            Some(AffectedState::Ready(a))
+                if !a.tests.is_empty() && ui.button("Run Affected Tests").clicked() =>
+            {
+                acts.push(Act::RunAffected);
+            }
+            _ => {}
+        }
+    });
+    if let Some(AffectedState::Ready(a)) = &m.affected {
+        egui::CollapsingHeader::new(model::affected_summary(a))
+            .id_salt("tests-affected")
+            .show(ui, |ui| {
+                for t in &a.tests {
+                    ui.weak(model::affected_text(t));
+                }
+            });
     }
 }
 

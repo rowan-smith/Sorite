@@ -117,7 +117,9 @@
       "description": "Tests (`[tests]`).",
       "additionalProperties": false,
       "properties": {
-        "continuous": {"type": "boolean", "description": "Run the affected tests after files change (experimental). Off by default."}
+        "continuous": {"type": "boolean", "description": "Run the affected tests after files change (experimental). Off by default."},
+        "continuous_selection": {"enum": ["affected", "all"], "default": "affected", "description": "What continuous testing runs after a source file (not a test file) changes: the affected tests (`affected`, never a complete list) or all of the project's tests (`all`)."},
+        "history_days": {"type": "integer", "minimum": 0, "maximum": 3650, "default": 30, "description": "Days test results and coverage totals are kept in the test history; `0` keeps none."}
       }
     },
     "resources": {

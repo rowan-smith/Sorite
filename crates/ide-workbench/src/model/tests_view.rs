@@ -87,6 +87,11 @@ pub struct TestsView {
     /// coverage is cleared.
     pub comparison: Option<ide_core::coverage::CoverageComparison>,
     pub continuous: Option<ContinuousStatus>,
+    /// The latest affected-tests answer (P4-024).
+    pub affected: Option<ide_core::test_explorer::AffectedState>,
+    /// Coverage totals of earlier coverage runs per project (label,
+    /// totals oldest first), projects with none left out.
+    pub coverage_history: Vec<(String, Vec<ide_core::test_explorer::CoverageRecord>)>,
     /// Folded suites and projects: (project id, node id; empty for the
     /// project). Pruned to what exists on each read.
     pub collapsed: BTreeSet<(String, String)>,
@@ -153,6 +158,18 @@ impl TestsView {
                 CoverageSummary { run, files }
             });
         self.continuous = Some(ide.continuous_tests());
+        self.affected = ide.affected_tests();
+        self.coverage_history = self
+            .projects
+            .iter()
+            .map(|p| {
+                (
+                    project_name(&p.project),
+                    ide.test_coverage_history(&p.project.id),
+                )
+            })
+            .filter(|(_, h)| !h.is_empty())
+            .collect();
         let exists: BTreeSet<(String, String)> = self
             .projects
             .iter()
@@ -335,6 +352,18 @@ impl TestsView {
         self.done(Ok(()));
     }
 
+    /// Find the tests affected by version control's changed files.
+    pub fn find_affected(&mut self, ide: &mut Ide) {
+        self.error = ide.request_affected_tests_for_changes().err();
+        self.stale = true;
+    }
+
+    /// Run the affected tests last found.
+    pub fn run_affected(&mut self, ide: &mut Ide) {
+        self.error = ide.run_affected_tests().err();
+        self.stale = true;
+    }
+
     pub fn set_continuous(&mut self, ide: &mut Ide, on: bool) {
         ide.set_continuous_tests(on);
         self.done(Ok(()));
@@ -502,10 +531,111 @@ pub fn row_status(p: &ProjectTests, i: usize) -> String {
         _ => "not run",
     }
     .to_owned();
+    if n.restored {
+        s.push_str(", from an earlier session");
+    }
     if n.stale {
         s.push_str(", stale");
     }
+    if n.flaky.is_some() {
+        s.push_str(", flaky");
+    }
     s
+}
+
+/// The flaky evidence in words: "Flaky: passed and failed 3 times in 5
+/// runs on the same code".
+pub fn flaky_text(n: &TestNode) -> Option<String> {
+    let f = n.flaky.as_ref()?;
+    Some(format!(
+        "Flaky: switched between passing and failing {} time{} in {} runs on the same code",
+        f.flips,
+        if f.flips == 1 { "" } else { "s" },
+        f.runs
+    ))
+}
+
+/// Recorded results, newest first, one line each: status, duration and
+/// whether the code was the same as the newest result's.
+pub fn history_lines(n: &TestNode, now_secs: u64) -> Vec<String> {
+    let newest = n.records.last().and_then(|r| r.code);
+    n.records
+        .iter()
+        .rev()
+        .map(|r| {
+            let mut line = format!(
+                "{} {}",
+                r.status.label(),
+                age_text(now_secs.saturating_sub(r.at))
+            );
+            if let Some(ms) = r.duration_ms {
+                line.push_str(&format!(
+                    ", {}",
+                    duration_text(std::time::Duration::from_millis(ms))
+                ));
+            }
+            match (r.code, newest) {
+                (Some(a), Some(b)) if a == b => line.push_str(", same code"),
+                (Some(_), Some(_)) => line.push_str(", other code"),
+                _ => line.push_str(", code not known"),
+            }
+            line
+        })
+        .collect()
+}
+
+/// How long ago, roughly: "just now", "5 min ago", "3 h ago", "2 days ago".
+pub fn age_text(secs: u64) -> String {
+    match secs {
+        0..60 => "just now".into(),
+        60..3_600 => format!("{} min ago", secs / 60),
+        3_600..86_400 => format!("{} h ago", secs / 3_600),
+        _ => {
+            let days = secs / 86_400;
+            format!("{days} day{} ago", if days == 1 { "" } else { "s" })
+        }
+    }
+}
+
+/// An affected test in one line: label, basis and reason.
+pub fn affected_text(t: &ide_core::test_explorer::AffectedTest) -> String {
+    format!("{} ({}: {})", t.label, t.basis.label(), t.reason)
+}
+
+/// A summary of an affected-tests answer, always saying it is not a
+/// complete list.
+pub fn affected_summary(a: &ide_core::test_explorer::AffectedTests) -> String {
+    let n = a.tests.len();
+    let mut s = format!(
+        "{n} test{} or suite{} likely affected by {} changed file{}",
+        if n == 1 { "" } else { "s" },
+        if n == 1 { "" } else { "s" },
+        a.changes.len(),
+        if a.changes.len() == 1 { "" } else { "s" }
+    );
+    if !a.unmatched.is_empty() {
+        s.push_str(&format!("; nothing found for {}", a.unmatched.len()));
+    }
+    if a.truncated {
+        s.push_str("; cut short at a limit");
+    }
+    s.push_str(". Not a complete list: found by names and conventions, not by running.");
+    s
+}
+
+/// A coverage total of the history in one line.
+pub fn coverage_record_text(r: &ide_core::test_explorer::CoverageRecord, now_secs: u64) -> String {
+    let lines = Ratio {
+        covered: r.lines.0,
+        total: r.lines.1,
+    };
+    format!(
+        "{} lines covered, {} file{}, {}",
+        ratio_text(lines),
+        r.files,
+        if r.files == 1 { "" } else { "s" },
+        age_text(now_secs.saturating_sub(r.at))
+    )
 }
 
 /// A project's name for people: its folder, then its language.
@@ -648,7 +778,10 @@ pub fn continuous_text(s: &ContinuousStatus) -> Option<String> {
     Some(match &s.state {
         ContinuousState::Off => return None,
         ContinuousState::Paused => "Continuous testing paused".into(),
-        ContinuousState::Idle => "Continuous testing on".into(),
+        ContinuousState::Idle => match &s.last_selection {
+            Some(last) => format!("Continuous testing on; last run: {last}"),
+            None => "Continuous testing on".into(),
+        },
         ContinuousState::Waiting { projects } => {
             format!("Continuous testing: changes in {projects} project(s), waiting for quiet")
         }
@@ -770,6 +903,9 @@ mod tests {
             history: Vec::new(),
             from_source: true,
             from_listing: false,
+            records: Vec::new(),
+            flaky: None,
+            restored: false,
         }
     }
 
@@ -795,6 +931,9 @@ mod tests {
                     dropped: 0,
                     scanned: true,
                     listed: false,
+                    files_read: 1,
+                    files_reused: 0,
+                    restored: false,
                 },
                 tones: rolled_up(&nodes),
                 nodes,

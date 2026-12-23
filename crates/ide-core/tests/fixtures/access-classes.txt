@@ -188,14 +188,17 @@ command tasks.test Command
 command terminal.new Command
 command test.cancel Command
 command test.clearCoverage Command
+command test.clearHistory Command
 command test.compareCoverage Command
 command test.debug Command
 command test.debugAtCursor Command
 command test.discover Command
+command test.findAffected Command
 command test.importCoverage Command
 command test.pauseContinuous Command
 command test.rerunFailed Command
 command test.run Command
+command test.runAffected Command
 command test.runAll Command
 command test.runAtCursor Command
 command test.runOneWithCoverage Command

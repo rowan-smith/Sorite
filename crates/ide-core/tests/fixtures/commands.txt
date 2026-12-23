@@ -110,6 +110,9 @@ test.runWithCoverage | Run All Tests with Coverage | Run | run | Some("play") | 
 test.importCoverage | Import Coverage Report… | Run | run | None | None | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
 test.compareCoverage | Compare Coverage… | Run | run | None | None | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
 test.clearCoverage | Clear Coverage | Run | run | None | None | [Workspace] | [Palette, MainMenu] | None | [] | refused(there is no coverage to clear) | refused(there is no coverage to clear)
+test.findAffected | Find Affected Tests | Run | run | None | None | [Workspace] | [Palette, MainMenu] | None | ["sorite.language.tests"] | refused(version control lists no changed files) | refused(version control lists no changed files)
+test.runAffected | Run Affected Tests | Run | run | None | None | [Workspace, Trusted] | [Palette, MainMenu] | Trusted | ["sorite.language.tests"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+test.clearHistory | Clear Test History | Run | run | None | None | [Workspace] | [Palette, MainMenu] | None | [] | core | core
 test.run | Run | Run | run | Some("play") | None | [Workspace, Trusted] | [TestContext] | Trusted | [] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
 test.debug | Debug | Run | run | Some("debug") | None | [Workspace, Trusted] | [TestContext] | Trusted | [] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
 test.runOneWithCoverage | Run with Coverage | Run | run | Some("play") | None | [Workspace, Trusted] | [TestContext] | Trusted | [] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)

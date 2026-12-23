@@ -302,6 +302,18 @@ const META: &[Meta] = &[
         Live,
     ),
     meta("tests.continuous", "Continuous testing", C::Build, Live),
+    meta(
+        "tests.continuous_selection",
+        "Continuous testing runs",
+        C::Build,
+        Live,
+    ),
+    meta(
+        "tests.history_days",
+        "Keep test history (days)",
+        C::Build,
+        Live,
+    ),
     meta("startup.mode", "On startup", C::General, Live),
     meta("startup.splash", "Splash screen", C::General, NeedsRestart),
     meta(
@@ -998,6 +1010,9 @@ impl Ide {
             "tests.continuous" => {
                 self.set_continuous_tests(next.tests.continuous);
                 return Ok(());
+            }
+            "tests.history_days" => {
+                self.set_test_history_days(next.tests.history_days);
             }
             "search.text_index" => {
                 return self

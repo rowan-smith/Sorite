@@ -301,7 +301,14 @@ const SUBSYSTEMS: &[(&str, &[&str])] = &[
     ("run_configs", &["run_configs.rs"]),
     ("tasks", &["tasks.rs"]),
     ("terminals", &["terminals.rs"]),
-    ("test_explorer", &["test_explorer.rs"]),
+    (
+        "test_explorer",
+        &[
+            "test_explorer.rs",
+            "test_explorer/impact.rs",
+            "test_explorer/store.rs",
+        ],
+    ),
     (
         "vcs",
         &[

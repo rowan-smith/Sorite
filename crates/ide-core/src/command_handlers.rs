@@ -174,6 +174,16 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
         ide.clear_coverage();
         Ok(())
     }),
+    (ids::TEST_FIND_AFFECTED, "test_explorer", |ide, _| {
+        ide.request_affected_tests_for_changes()
+    }),
+    (ids::TEST_RUN_AFFECTED, "test_explorer", |ide, _| {
+        ide.run_affected_tests().map(|_| ())
+    }),
+    (ids::TEST_CLEAR_HISTORY, "test_explorer", |ide, _| {
+        ide.clear_test_history();
+        Ok(())
+    }),
     (ids::TEST_TOGGLE_CONTINUOUS, "test_explorer", |ide, _| {
         let on = ide.settings().tests.continuous;
         ide.set_continuous_tests(!on);

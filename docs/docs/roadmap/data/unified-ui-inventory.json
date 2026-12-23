@@ -1457,6 +1457,27 @@
    "package": "Phase 3 027 / NF-027",
    "note": "Clears the results, the comparison and the editor marks"
   },
+  "test.findAffected": {
+   "native": "working",
+   "native_entry": "Tests tool window; palette",
+   "place": "Left bar: Tests tool window",
+   "package": "P4-024",
+   "note": "Tests likely affected by version control's changed files, each with its basis; Tests tool window lists the answer"
+  },
+  "test.runAffected": {
+   "native": "working",
+   "native_entry": "Tests tool window; palette",
+   "place": "Left bar: Tests tool window",
+   "package": "P4-024",
+   "note": "Runs the latest affected-tests answer, one run per project"
+  },
+  "test.clearHistory": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Left bar: Tests tool window",
+   "package": "P4-024",
+   "note": "Forgets recorded results and coverage totals; discovered tests stay"
+  },
   "test.toggleContinuous": {
    "native": "working",
    "native_entry": "Tests tool window header (Continuous testing); palette",

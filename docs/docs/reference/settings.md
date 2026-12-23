@@ -270,6 +270,26 @@ Run the affected tests after files change (experimental). Off by default.
 - **Default:** none
 - **Scopes:** application
 
+### Continuous testing runs
+
+`tests.continuous_selection`
+
+What continuous testing runs after a source file (not a test file) changes: the affected tests (`affected`, never a complete list) or all of the project's tests (`all`).
+
+- **Type:** enum: `affected`, `all`
+- **Default:** `affected`
+- **Scopes:** application
+
+### Keep test history (days)
+
+`tests.history_days`
+
+Days test results and coverage totals are kept in the test history; `0` keeps none.
+
+- **Type:** integer (0 to 3650)
+- **Default:** `30`
+- **Scopes:** application
+
 ### Use the login shell's PATH
 
 `toolchains.import_login_shell`

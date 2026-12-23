@@ -26,7 +26,34 @@ A test's row has a menu (right-click): **Run**, **Debug** and **Run with Coverag
 | Errored | the test could not run (for example a fixture failed) |
 | Unknown | the run covered the test but the tool reported nothing for it; Sorite never guesses a result |
 
-A failure keeps its message, details and location: select it to open the line. Editing a file marks its tests' results **stale** until they run again. Each test keeps its last 10 results.
+A failure keeps its message, details and location: select it to open the line. Editing a file marks its tests' results **stale** until they run again.
+
+## History and flaky tests
+
+Sorite remembers the tests it found and their results between sessions. When you reopen a folder, the tree and the last results show straight away, marked *from an earlier session* until the tests run again, and only test files that changed are read again.
+
+Select a test to see its **History**: up to 50 results with their durations and whether the code was the same. A test is marked **flaky** only when it both passed and failed on the same code, never by guessing. "Same code" means the project's source and build files had the same names, sizes and times when each run started and ended. The mark shows that evidence ("switched between passing and failing 2 times in 5 runs on the same code"). A pass followed by a failure after you changed code is a regression, not a flaky test.
+
+Coverage runs add their totals to the **Coverage History** in the Tests view, so you can see coverage over time.
+
+The history is private to you and kept in Sorite's cache folder (readable only by you on Linux and macOS). `history_days` under `[tests]` sets how long results and coverage totals are kept (30 days by default; `0` keeps none). **Clear Test History** forgets them now; the discovered tests stay.
+
+## Affected tests
+
+**Find Affected Tests** (Tests view, or the palette) suggests the tests likely affected by the files version control lists as changed. Each suggestion says why it was picked, from the most to the least trusted:
+
+| Basis | Meaning |
+|---|---|
+| test changed | the test's own file changed |
+| build file changed | a build file of its project, or of a project it depends on, changed (`Cargo.toml`, `package.json`, `*.csproj`, `pom.xml`, `CMakeLists.txt`, …) |
+| names the change | its test file names something the changed file declares, or something declared by a source file that uses the change |
+| named after the change | its file is named after the changed file (`cart_test.py` for `cart.py`) |
+
+A name in a test chooses the nearest test above it. A name above every test, such as an import, chooses the whole file. **Run Affected Tests** runs the suggestion, one run per project.
+
+:::warning Not a complete list
+Names are matched as words, not resolved, so a test reached through configuration, reflection, data files or an unrelated name can be missed. When you need certainty, run all tests. On Flask, the suggestion missed none of the failing tests from 40 injected faults, but it picked almost every test because Flask's modules all use one another ([measurement](../roadmap/phase-4-validation.md#p4-024-measurement)).
+:::
 
 ## Debug a test
 
@@ -49,7 +76,7 @@ Lines are marked covered, partly covered (a branch missed) or not covered in the
 
 ## Continuous testing (experimental)
 
-Turn on **Toggle Continuous Testing (Experimental)** (or `continuous = true` under `[tests]` in `settings.toml`): after you save, and 1.5 s of quiet, Sorite reruns the suites of a changed test file, or all of the project's tests for other changes. The status bar shows it while it is on.
+Turn on **Toggle Continuous Testing (Experimental)** (or `continuous = true` under `[tests]` in `settings.toml`): after you save, and 1.5 s of quiet, Sorite reruns the suites of a changed test file. For other changes it runs the [affected tests](#affected-tests), or all of the project's tests with `continuous_selection = "all"`. The Tests view says what the last run ran. Nothing runs when no affected test is found.
 
 ## Limits
 

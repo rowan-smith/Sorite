@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-295 commands.
+298 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -222,6 +222,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 |---|---|---|---|---|
 | Cancel Test Runs |  |  | always | `test.cancel` |
 | Clear Coverage |  |  | a folder is open | `test.clearCoverage` |
+| Clear Test History |  |  | a folder is open | `test.clearHistory` |
 | Compare Benchmark Runs… |  |  | a folder is open | `profiling.compareBenchmarks` |
 | Compare Coverage… |  |  | a folder is open | `test.compareCoverage` |
 | Compare Profiles… |  |  | a folder is open | `profiling.compareProfiles` |
@@ -232,6 +233,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Discover Tests |  |  | a folder is open; the folder is trusted | `test.discover` |
 | Edit Run Configurations… |  |  | a folder is open | `run.editConfigurations` |
 | Export Profile… |  |  | a folder is open | `profiling.exportProfile` |
+| Find Affected Tests |  |  | a folder is open | `test.findAffected` |
 | HTTP: Cancel Requests |  |  | always | `http.cancelRequests` |
 | HTTP: Clear History |  |  | always | `http.clearHistory` |
 | HTTP: Copy Request as cURL |  |  | an editor has focus | `http.copyAsCurl` |
@@ -247,6 +249,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Rerun Failed Tests |  |  | a folder is open; the folder is trusted | `test.rerunFailed` |
 | Run | Ctrl+F5 | ⌘F5 | a folder is open; the folder is trusted | `run.run` |
 | Run |  |  | a folder is open; the folder is trusted | `test.run` |
+| Run Affected Tests |  |  | a folder is open; the folder is trusted | `test.runAffected` |
 | Run All Tests |  |  | a folder is open; the folder is trusted | `test.runAll` |
 | Run All Tests with Coverage |  |  | a folder is open; the folder is trusted | `test.runWithCoverage` |
 | Run Build Task | Ctrl+Shift+B | ⌘⇧B | a folder is open; the folder is trusted | `tasks.build` |
