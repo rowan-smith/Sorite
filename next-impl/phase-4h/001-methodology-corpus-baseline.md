@@ -100,3 +100,7 @@ Rules for every package named below:
 ## Amendment 2026-12-17: Phase 3 advisory measurements not yet taken (owner decision, review MV-7)
 
 The owner deferred the outstanding advisory measurements of Phase 3 039 to the Phase 4H packages. This package measures: a 2.5H-comparable baseline for the native workbench, and at least 10 interleaved runs per workload for any before/after comparison (review AD-1). Advisory only, no numerical gate; VM and CI figures are labelled as such. This does not waive the physical-hardware verification, which is deferred to the end of Phase 5 (FINAL-000).
+
+## Amendment (P4-027 checkpoint, 2026-12-23)
+
+- Idle PSS rose about 6 MiB between AG-001 (aa3c4b6, 151.6 to 152.6 MiB) and P4-022 (ab353cf, 157.5 to 162.2 MiB), measured on one development VM image (ledger #p4-027-checkpoint-measurements). Bisect it on one machine image, attribute it by budget scope, and fix or record it in the baseline. Re-measure every earlier figure on the baseline machine: the same code measured 129 MiB on an earlier VM image.

@@ -101,3 +101,7 @@ The owner deferred the outstanding advisory measurements of Phase 3 039 to the P
 ## Amendment 2026-12-23: contextual extension profiles and recommendations
 
 Measure first frame, first edit and recommendation readiness separately on cold/warm startup, cached/uncached project facts and polyglot workspaces. Catalogue loading and matching never block first interaction; compare panel open and first-use latency. Record advisory results.
+
+## Amendment (P4-027 checkpoint, 2026-12-23)
+
+- A rename run as soon as rust-analyzer reported "running" proposed 1 change in 1 file; after indexing the same rename proposed 3 changes in 2 files, and nothing warned that the first answer was incomplete (screenshots review). Semantic operations during server indexing must be marked incomplete or wait for readiness, per server; add a regression test with a fake server that answers partially while indexing.

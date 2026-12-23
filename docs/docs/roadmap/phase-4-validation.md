@@ -2397,6 +2397,52 @@ Everything is in the Debugger workspace of the bottom dock: the status line, the
 - **Null text:** a local observed as null but not used by the interpreter is shown as "observed as null", not in the language's spelling.
 - **Exception forecasts beyond nulls** rest on the 020 interpreters and on the few exception rules above; no general exception-flow analysis.
 
+## P4-027 checkpoint: editor, testing, profiling and debugging maturity {#p4-027-checkpoint}
+
+The queue stops here for owner review (P4-023 to P4-027): a regression review against Phase 3 behaviour and updated measurements.
+
+### Regression review {#p4-027-checkpoint-regressions}
+
+| Check | Result |
+|---|---|
+| Full `ide-core` suite (`--features testing`, every test file, in batches) | 1,322 passed, 0 failed, 169 ignored (opt-in real-tool tests) at facbf30's tree |
+| Every other workspace crate (`cargo test --workspace --exclude ide-core`) | 2,168 passed, 2 failed: two `ide-vcs-git` tests fail only in this development environment, whose `git` is wrapped by a session guard that redirects `.git/info` and runs configured hooks differently; both passed on the CI Linux runner (run 51314031188) |
+| Phase 3 real-tool behaviour on the development VM | debugpy (six tests), lldb-dap Rust and C++ prediction, Pyright forecast: pass |
+| `cargo clippy --workspace --all-targets -D warnings`, `cargo fmt --check`, Windows clippy by cross-compiling (`x86_64-pc-windows-gnu`) for the changed crates | clean |
+| Extended CI run 51314031188 on 3824024 | Found three defects of this queue, fixed in eec90ee and 0524af9: kept profiles used the Unix-only private writer (every Windows build failed), an endpoint test raced parallel tests for a freed port, and the profiling slice lacked Valgrind and memray. The docs build failure was an unescaped `<config>` (fixed by the screenshots thread, fc8d4e9). macOS Rust and the x86_64 macOS WebView dev build passed; the other macOS jobs got no runner and were cancelled |
+| Confirming extended run on facbf30 (with the C# provider job of ADR 0108 stage 2) | run 51322690450, result below |
+
+### Measurements {#p4-027-checkpoint-measurements}
+
+Release build, development VM (Linux x86_64, 4 vCPU, software rendering through Mesa llvmpipe, Xvfb), advisory only.
+
+| Measure | Phase 3 / AG-001 record (Dec 18) | Now |
+|---|---|---|
+| Typing, 100 KB Rust file, UI pass p95 (5 runs) | 1.21 to 1.37 ms | 1.23 to 1.33 ms (minimap off, the default) |
+| Typing, frame CPU p95 | 2.48 to 2.86 ms | 2.60 to 2.74 ms |
+| Typing with the minimap on | n/a | UI pass p95 1.42 to 1.52 ms, frame CPU p95 2.95 to 3.36 ms: about 0.15 ms and 0.3 to 0.6 ms more |
+| Warm startup to first visible frame | 123 ms (earlier VM) | 106 to 109 ms |
+| Idle PSS after 12 s, same VM today: AG-001 (aa3c4b6) / pre-P4-023 (ab353cf) / head | 129 MiB (Dec 18, earlier VM image) | 151.6 to 152.6 / 157.5 to 162.2 / 157.6 to 159.1 MiB |
+| Step latency with prediction off / on (debugpy, 2 × 30 steps) | n/a | p50 226 / 224 ms; prediction shown about 80 ms after the stop ([P4-027](#p4-027-measurements)) |
+
+**Idle memory.** About 23 MiB of the rise from 129 MiB is the machine: the same AG-001 code measures 152 MiB on today's VM image. P4-023 to P4-027 add nothing measurable (pre-P4-023 and head overlap). About 6 MiB came between AG-001 and P4-022 (packages already accepted); which package is not attributed yet. Proposed: carried to P4H-001 (post-Phase 4 baseline) as a bisection on one machine image, amendment added there.
+
+### Findings from the screenshots review {#p4-027-checkpoint-findings}
+
+The screenshots thread (11 new guide scenes, merged 0d210b7) fixed two display defects (plain variables nearly invisible in Light; the Profiler's list pushing its columns off the window) and reported four for judgement, now carried:
+
+- **Rename right after a server says "running"** can propose an incomplete change (rust-analyzer: 1 change before indexing, 3 in 2 files after) without a warning. Carried to P4H-004 (semantic readiness), amendment added there.
+- **Inspections list a rustc finding twice** (once per lib and test target) and clip long rows. Carried to P4-040 (reliability), amendment added there.
+- **The Refactoring Preview tab runs under the dock's buttons** when the dock is narrow. Carried to P4-040 with the previous item.
+- **lldb-dap 20 logpoints are not counted** (its logpoint output names no line, like debugpy's). Recorded in the debugging limits.
+
+### Carried to owner {#p4-027-checkpoint-owner}
+
+- Accept P4-023 to P4-027 with the carried items of each ledger section (#p4-023 … #p4-027).
+- **Placement of visualisers and the Async and Concurrency Inspectors** (P4-026 carried): proposed for P4-037 next to adapter provisioning, since only lldb-dap and GDB inspect without side effects today.
+- **Off-machine debug endpoints** (P4-026): still waiting for the owner's decision card; loopback only until then.
+- **The 6 MiB idle memory rise** before P4-023: proposed for P4H-001.
+
 ## ADR 0108 stage 1: Roslyn language server trial {#adr-0108-stage-1}
 
 Approved by the owner on 2026-12-23, separately from P4-016 to P4-022: integrate the unmodified Microsoft Roslyn language server as an experimental provider, off by default, and measure it against csharp-ls. The results, capability comparison, project-context findings and limits are in [ADR 0108](../adr/0108-dotnet-intelligence-architecture.md#stage-1-results). Not part of this work: the Sorite extension for Roslyn, a change of the default server, and stages 2 to 4.

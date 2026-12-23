@@ -126,3 +126,8 @@ Integrate test-only differential harness per /docs/docs/architecture/adaptive-hy
 ## Amendment 2026-12-23: launched application monitoring and profiler integration
 
 Exercise P4-037A run identity/exit races, compound ownership, multi-view sampling leases, bounded history, stale target/attach rejection, stop/detach without terminating an attached target, cleanup on exit/cancel/revocation, and no idle sampler/collector. Test compatible existing-tool preference, storage migration/recovery, install lease conflicts and newer-language fallback/restore without duplicate provider. See resource-monitor.md and toolchains.md; don't reopen delivered packages.
+
+## Amendment (P4-027 checkpoint, 2026-12-23)
+
+- Inspections list each rustc finding twice (once per lib and test target) and clip long rows: deduplicate by rule, file and range across targets, and wrap or elide rows with the full text available.
+- The Refactoring Preview tab runs under the dock's buttons when the dock is narrow: lay the tab strip out within the dock at every width (UI test at the narrowest dock).
