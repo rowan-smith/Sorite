@@ -180,7 +180,49 @@ impl SoriteApp {
             ide_core::commands::MenuLocation::Toolbar,
             &scene,
         );
-        let available = ui.available_width() - if extra.is_empty() { 0.0 } else { side + gap };
+        // The person's own items (Customize Toolbar): registered commands
+        // only; one that is gone (removed, or its extension off) drops out
+        // with a notice.
+        let (custom, gone) = toolbar::custom::resolve(self.shell.layout(), |id| {
+            self.ide.commands().iter().any(|c| c.id == id)
+        });
+        if !gone.is_empty() {
+            self.shell
+                .change_layout(|l| l.toolbar.retain(|c| !gone.contains(c)));
+            self.notify(super::Notice::Info(format!(
+                "Removed from the toolbar, no longer available: {}",
+                gone.join(", ")
+            )));
+        }
+        let custom: Vec<(String, String, String)> = custom
+            .into_iter()
+            .map(|id| {
+                let title = self
+                    .ide
+                    .commands()
+                    .iter()
+                    .find(|c| c.id == id)
+                    .map_or_else(|| id.clone(), |c| c.title.clone());
+                let hover = self.titled(&id);
+                (id, title, hover)
+            })
+            .collect();
+        let pad = 2.0 * ui.spacing().button_padding.x;
+        let custom_width: f32 = custom
+            .iter()
+            .map(|(_, title, _)| text_width(ui, title) + pad + gap)
+            .sum();
+        // Crowded: the items go into one menu button.
+        let custom_menu = custom_width > ui.available_width() * 0.35;
+        let custom_room = if custom.is_empty() {
+            0.0
+        } else if custom_menu {
+            side + gap
+        } else {
+            custom_width
+        };
+        let available =
+            ui.available_width() - custom_room - if extra.is_empty() { 0.0 } else { side + gap };
         let fit_all = |wordmark: bool| -> Vec<Fit> {
             entries
                 .iter()
@@ -301,6 +343,23 @@ impl SoriteApp {
                 ui.set_min_width(t.sizes.popup_min);
                 contributed = crate::components::contributed_entries(ui, &extra);
             });
+        }
+        if custom_menu && !custom.is_empty() {
+            let button = icons::button(ui, Icon::More, "Your Toolbar Items");
+            egui::Popup::menu(&button).show(|ui| {
+                for (id, title, hover) in &custom {
+                    if ui.button(title).on_hover_text(hover).clicked() {
+                        actions.push(Action::Command(id.clone()));
+                        ui.close();
+                    }
+                }
+            });
+        } else {
+            for (id, title, hover) in &custom {
+                if ui.button(title).on_hover_text(hover).clicked() {
+                    actions.push(Action::Command(id.clone()));
+                }
+            }
         }
         let ctx = ui.ctx().clone();
         if let Some(id) = contributed {
@@ -1312,5 +1371,117 @@ impl SoriteApp {
             self.notify(ide_core::Notice::Error(err));
         }
         (!close).then_some(filter)
+    }
+}
+
+/// One change to the layout, made after the dialog is drawn.
+type LayoutChange = Box<dyn FnOnce(&mut ide_core::config::WorkbenchLayout)>;
+
+impl SoriteApp {
+    /// The Customize Toolbar dialog's body: the person's items (move up,
+    /// move down, remove), the commands to add (filtered), Reset and Done.
+    /// Every change is applied to the layout at once. Returns whether the
+    /// dialog stays open.
+    pub(super) fn customize_toolbar(&mut self, ui: &mut egui::Ui, filter: &mut String) -> bool {
+        use ide_workbench::model::toolbar::custom;
+        ui.heading("Customize Toolbar");
+        ui.label(
+            "Commands you add appear after the toolbar's own items. Reset Layout also clears them.",
+        );
+        let items = self.shell.layout().toolbar.clone();
+        let title = |app: &Self, id: &str| {
+            app.ide
+                .commands()
+                .iter()
+                .find(|c| c.id == id)
+                .map_or_else(|| id.to_owned(), |c| c.title.clone())
+        };
+        if items.is_empty() {
+            ui.weak("No items of your own yet.");
+        }
+        let mut change: Option<LayoutChange> = None;
+        for (i, id) in items.iter().enumerate() {
+            let name = title(self, id);
+            ui.horizontal(|ui| {
+                ui.label(&name);
+                if ui
+                    .add_enabled(i > 0, egui::Button::new("Up"))
+                    .on_hover_text(format!("Move {name} up"))
+                    .clicked()
+                {
+                    change = Some(Box::new(move |l| custom::shift(l, i, -1)));
+                }
+                if ui
+                    .add_enabled(i + 1 < items.len(), egui::Button::new("Down"))
+                    .on_hover_text(format!("Move {name} down"))
+                    .clicked()
+                {
+                    change = Some(Box::new(move |l| custom::shift(l, i, 1)));
+                }
+                if ui
+                    .button("Remove")
+                    .on_hover_text(format!("Remove {name}"))
+                    .clicked()
+                {
+                    change = Some(Box::new(move |l| custom::remove(l, i)));
+                }
+            });
+        }
+        ui.separator();
+        ui.add(
+            egui::TextEdit::singleline(filter)
+                .hint_text("Find a command to add")
+                .desired_width(f32::INFINITY),
+        )
+        .widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Find a command to add"));
+        let needle = filter.to_lowercase();
+        let full = items.len() >= ide_core::config::MAX_TOOLBAR_ITEMS;
+        let mut shown = 0;
+        let candidates: Vec<(String, String)> = self
+            .ide
+            .commands()
+            .iter()
+            .filter(|c| !items.contains(&c.id))
+            .filter(|c| needle.is_empty() || c.title.to_lowercase().contains(&needle))
+            .map(|c| (c.id.clone(), c.title.clone()))
+            .take(12)
+            .collect();
+        for (id, name) in candidates {
+            shown += 1;
+            ui.horizontal(|ui| {
+                ui.label(&name);
+                if ui
+                    .add_enabled(!full, egui::Button::new("Add"))
+                    .on_hover_text(format!("Add {name}"))
+                    .clicked()
+                {
+                    change = Some(Box::new(move |l| {
+                        custom::add(l, &id);
+                    }));
+                }
+            });
+        }
+        if shown == 0 {
+            ui.weak("No command matches.");
+        }
+        if full {
+            ui.weak(format!(
+                "The toolbar holds {} items of your own.",
+                ide_core::config::MAX_TOOLBAR_ITEMS
+            ));
+        }
+        let mut open = true;
+        ui.horizontal(|ui| {
+            if ui.button("Reset to Default").clicked() {
+                change = Some(Box::new(custom::reset));
+            }
+            if ui.button("Done").clicked() {
+                open = false;
+            }
+        });
+        if let Some(f) = change {
+            self.shell.change_layout(f);
+        }
+        open
     }
 }

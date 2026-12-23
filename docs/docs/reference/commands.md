@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-294 commands.
+295 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -303,6 +303,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Close to the Right |  |  | always | `tabs.closeToTheRight` |
 | Command Palette | Ctrl+Shift+P | ⌘⇧P | always | `view.commandPalette` |
 | Compare Artifacts… |  |  | a folder is open | `artifact.compare` |
+| Customize Toolbar… |  |  | always | `view.customizeToolbar` |
 | Documentation: Fetch Web Page… |  |  | always | `documentation.fetchPage` |
 | Documentation: Show for Symbol |  |  | an editor has focus | `documentation.showSymbol` |
 | Focus Editor | Ctrl+1 | ⌘1 | always | `view.focusEditor` |

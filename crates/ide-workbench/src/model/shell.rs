@@ -136,6 +136,7 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
             &[],
         ),
         ("view.resetLayout", "Reset Layout", "View", &[]),
+        ("view.customizeToolbar", "Customize Toolbar…", "View", &[]),
         (
             "view.reopenClosedEditor",
             "Reopen Closed Editor",

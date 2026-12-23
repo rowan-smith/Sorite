@@ -2549,6 +2549,14 @@
   },
   {
     "category": "View",
+    "id": "view.customizeToolbar",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Customize Toolbar…",
+    "when": []
+  },
+  {
+    "category": "View",
     "id": "view.distractionFree",
     "shortcut": {},
     "source": "frontend native",

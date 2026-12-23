@@ -121,6 +121,7 @@ pub fn structure() -> Vec<Node> {
                 C("view.togglePanel"),
                 C("view.distractionFree"),
                 C("view.resetLayout"),
+                C("view.customizeToolbar"),
                 S,
                 C("view.splitEditor"),
                 C("view.togglePinEditor"),

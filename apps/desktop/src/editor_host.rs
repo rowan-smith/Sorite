@@ -1227,7 +1227,9 @@ pub fn show(
     let scrollbar = tokens.sizes.scrollbar;
     // The minimap strip, between the text and the scroll bar, only while
     // its setting is on and the editor is wide enough.
-    let minimap_w = if ide.settings().editor.minimap && full.width() > 4.0 * crate::minimap::WIDTH {
+    let minimap_w = if ide.settings().editor.minimap
+        && full.width() > crate::minimap::MIN_EDITOR_STRIPS * crate::minimap::WIDTH
+    {
         crate::minimap::WIDTH
     } else {
         0.0
@@ -2037,13 +2039,13 @@ pub fn show(
         };
         let colors = crate::minimap::Colors {
             background: color(extras.theme.gutter_background),
-            text: color(extras.theme.foreground).gamma_multiply(0.45),
+            text: color(extras.theme.foreground).gamma_multiply(crate::minimap::TEXT_ALPHA),
             viewport: color(extras.theme.selection).gamma_multiply(0.5),
             error: color(extras.theme.error),
             warning: color(extras.theme.warning),
             change: color(extras.theme.info),
             found: color(extras.theme.highlight),
-            caret: color(extras.theme.caret).gamma_multiply(0.6),
+            caret: color(extras.theme.caret).gamma_multiply(crate::minimap::CARET_ALPHA),
         };
         crate::minimap::paint(
             &ui.painter_at(strip),

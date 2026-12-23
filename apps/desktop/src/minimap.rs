@@ -20,6 +20,11 @@ pub const WIDTH: f32 = 72.0;
 pub const ROW: f32 = 2.0;
 /// Text columns the strip's width stands for.
 const COLUMNS: usize = 120;
+/// The editor must be this many strips wide to show it.
+pub const MIN_EDITOR_STRIPS: f32 = 4.0;
+/// Opacity of the text bars and of the caret marks.
+pub const TEXT_ALPHA: f32 = 0.45;
+pub const CARET_ALPHA: f32 = 0.6;
 /// Markers of each kind drawn per frame.
 pub const MAX_MARKERS: usize = 5000;
 

@@ -61,6 +61,10 @@ enum Dialog {
     OpenFolder {
         input: String,
     },
+    /// Customize Toolbar: the filter of the command list.
+    CustomizeToolbar {
+        filter: String,
+    },
     /// Inspect Artifact: the file to inspect.
     InspectArtifact {
         input: String,
@@ -1651,6 +1655,11 @@ impl SoriteApp {
                 if let Some(doc) = self.active() {
                     self.open_compare(doc);
                 }
+            }
+            "view.customizeToolbar" => {
+                self.dialog = Some(Dialog::CustomizeToolbar {
+                    filter: String::new(),
+                });
             }
             "file.compareWithClipboard" => {
                 if let Some(doc) = self.active() {
@@ -3343,6 +3352,14 @@ impl SoriteApp {
                     self.open_chat();
                 } else if keep_open {
                     next = Some(Dialog::AiSetup);
+                }
+            }
+            Dialog::CustomizeToolbar { mut filter } => {
+                modal.show(ctx, |ui| {
+                    keep_open = self.customize_toolbar(ui, &mut filter);
+                });
+                if keep_open {
+                    next = Some(Dialog::CustomizeToolbar { filter });
                 }
             }
             Dialog::ConfirmConversationHistory {

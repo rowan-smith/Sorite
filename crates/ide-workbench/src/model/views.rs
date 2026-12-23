@@ -481,6 +481,7 @@ pub fn reset_layout(layout: &mut WorkbenchLayout) {
     layout.order.clear();
     layout.bar.clear();
     layout.zen = false;
+    layout.toolbar.clear();
     layout.sidebar_visible = true;
     layout.right_visible = false;
     layout.panel_visible = false;

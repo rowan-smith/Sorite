@@ -23,6 +23,16 @@ On macOS the same menu also fills the system menu bar, under **Sorite**, **File*
 
 An item only appears when there is something for it to act on: no project selector without an open folder, no branch selector outside a repository. In a narrow window the least-used items move into a **⋯** menu; the menu, Run, Debug and Stop stay longest.
 
+## Your own toolbar items
+
+Add commands you use often as buttons after the toolbar's own items: **View › Customize Toolbar…** (or the command palette).
+
+1. Type part of a command's name in **Find a command to add**, then click **Add** beside it.
+2. Use **Up**, **Down** and **Remove** beside each of your items to reorder or drop them.
+3. **Reset to Default** removes all of them; **Reset Layout** does too.
+
+Your items are saved with the window layout, up to 12. When they do not fit, they share one **Your Toolbar Items** menu. A button runs its command exactly as the palette would, so a command from an extension still needs that extension's permissions. If a command is no longer available (its extension was removed or turned off), its button is removed and a notification names it. Native app only.
+
 ## Run configurations
 
 **Edit Run Configurations…** opens the editor: your configurations on the left, the selected one's settings on the right.

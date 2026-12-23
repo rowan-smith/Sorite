@@ -1114,6 +1114,13 @@
    "package": "UI-007",
    "note": ""
   },
+  "view.customizeToolbar": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Application menu: View",
+   "package": "P4-023",
+   "note": ""
+  },
   "view.resetLayout": {
    "native": "working",
    "native_entry": "palette, application menu",

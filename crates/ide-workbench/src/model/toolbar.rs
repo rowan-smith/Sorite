@@ -91,8 +91,83 @@ pub fn entries(state: State) -> Vec<Entry> {
     out
 }
 
+/// The person's own toolbar items (P4-023): registered commands kept in
+/// the layout (`WorkbenchLayout::toolbar`), after the toolbar's own items.
+pub mod custom {
+    use ide_core::config::{MAX_TOOLBAR_ITEMS, WorkbenchLayout};
+
+    /// Add `id` at the end; false when it is there already or the list is
+    /// full.
+    pub fn add(layout: &mut WorkbenchLayout, id: &str) -> bool {
+        if layout.toolbar.iter().any(|c| c == id) || layout.toolbar.len() >= MAX_TOOLBAR_ITEMS {
+            return false;
+        }
+        layout.toolbar.push(id.to_owned());
+        true
+    }
+
+    pub fn remove(layout: &mut WorkbenchLayout, index: usize) {
+        if index < layout.toolbar.len() {
+            layout.toolbar.remove(index);
+        }
+    }
+
+    /// Move item `index` one place earlier (`-1`) or later (`1`).
+    pub fn shift(layout: &mut WorkbenchLayout, index: usize, by: isize) {
+        let to = index as isize + by;
+        if index < layout.toolbar.len() && (0..layout.toolbar.len() as isize).contains(&to) {
+            layout.toolbar.swap(index, to as usize);
+        }
+    }
+
+    /// Back to no items of the person's own.
+    pub fn reset(layout: &mut WorkbenchLayout) {
+        layout.toolbar.clear();
+    }
+
+    /// Split the kept items into those `known` accepts and those it does
+    /// not (removed, or their extension is off), in order.
+    pub fn resolve(
+        layout: &WorkbenchLayout,
+        known: impl Fn(&str) -> bool,
+    ) -> (Vec<String>, Vec<String>) {
+        layout.toolbar.iter().cloned().partition(|id| known(id))
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_persons_items_add_move_remove_and_reset() {
+        use ide_core::config::{MAX_TOOLBAR_ITEMS, WorkbenchLayout};
+        let mut l = WorkbenchLayout::default();
+        assert!(custom::add(&mut l, "file.save"));
+        assert!(custom::add(&mut l, "edit.format"));
+        assert!(!custom::add(&mut l, "file.save"), "no duplicates");
+        custom::shift(&mut l, 1, -1);
+        assert_eq!(l.toolbar, ["edit.format", "file.save"]);
+        custom::shift(&mut l, 0, -1);
+        custom::shift(&mut l, 1, 1);
+        assert_eq!(l.toolbar, ["edit.format", "file.save"], "ends stay put");
+        let (ok, gone) = custom::resolve(&l, |id| id == "file.save");
+        assert_eq!(
+            (ok, gone),
+            (vec!["file.save".to_owned()], vec!["edit.format".to_owned()])
+        );
+        custom::remove(&mut l, 0);
+        assert_eq!(l.toolbar, ["file.save"]);
+        for i in 0..20 {
+            custom::add(&mut l, &format!("c.{i}"));
+        }
+        assert_eq!(l.toolbar.len(), MAX_TOOLBAR_ITEMS);
+        custom::reset(&mut l);
+        assert!(l.toolbar.is_empty());
+        // Reset Layout clears them too.
+        custom::add(&mut l, "file.save");
+        crate::model::views::reset_layout(&mut l);
+        assert!(l.toolbar.is_empty());
+    }
+
     use super::*;
     use crate::model::components::{Fit, overflow};
 

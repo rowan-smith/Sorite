@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 364 working, 0 partial, 0 missing.
+Totals: 365 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -315,6 +315,7 @@ Totals: 364 working, 0 partial, 0 missing.
 | Reopen Closed Editor | `tabs.reopenClosed` | palette, tab menu | palette, main menu, tab menu | working | Editor tab menu (core registry groups) | Phase 3 035 / NF-027 |
 | Split Right | `tabs.splitRight` | palette, tab menu | palette, main menu, tab menu | working | Editor tab menu (core registry groups) | Phase 3 035 / NF-027 |
 | Command Palette | `view.commandPalette` | palette, application menu, key | palette, main menu, key | working | Search Everywhere: actions (one picker) | UI-005 |
+| Customize Toolbar… | `view.customizeToolbar` | palette, application menu | none (native shell only) | working | Application menu: View | P4-023 |
 | Toggle Distraction-Free Mode | `view.distractionFree` | palette, application menu | page command (palette) | working | Application menu: View | UI-005 |
 | Focus Editor | `view.focusEditor` | palette, key | palette, main menu, key | working | Keys | UI-004 |
 | Show Local History | `view.localHistory` | Toggle Local History (view.toggleHistory); left bar | page command (palette) | working | Left bar, registered: Local history | UI-004 |
