@@ -428,6 +428,18 @@
     "type": "list"
   },
   {
+    "description": "Change impact analysis: what a change may affect (changed declarations, dependent projects and files, affected tests), from the commit and refactoring previews. Approximate; off by default.",
+    "group": "Version Control",
+    "key": "experiments.change_impact",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Change impact analysis (experimental)",
+    "type": "boolean"
+  },
+  {
     "default": [],
     "description": "The six colours, outermost first. Defaults come from the theme.",
     "extension": "sorite.rainbow-brackets",

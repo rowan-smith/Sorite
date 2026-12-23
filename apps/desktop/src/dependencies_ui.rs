@@ -34,6 +34,7 @@ enum Act {
     Select(Vec<usize>),
     Toggle(Vec<usize>),
     Open(Spot),
+    UpgradeImpact(String),
 }
 
 impl SoriteApp {
@@ -51,10 +52,14 @@ impl SoriteApp {
             .zip(self.dependencies.selected_package())
             .map(|(p, i)| self.ide.dependency_locations(&p, i))
             .unwrap_or_default();
+        let show_impact = self.ide.change_impact_enabled();
+        // An upgrade's impact (P4-030) above the graph.
+        self.change_impact_section(ui, super::change_impact_ui::Place::Dependencies);
         show(
             ui,
             &self.dependencies,
             &locations,
+            show_impact,
             &mut self.labels,
             &mut acts,
         );
@@ -91,6 +96,15 @@ impl SoriteApp {
                 Act::Select(p) => d.selected = Some(p),
                 Act::Toggle(p) => d.toggle(p),
                 Act::Open(spot) => self.open_spot(&spot),
+                Act::UpgradeImpact(package) => {
+                    if let Some(project) = d.project.clone()
+                        && let Err(e) = self.ide.request_change_impact(
+                            ide_core::change_impact::ImpactSource::Upgrade { project, package },
+                        )
+                    {
+                        self.notify(ide_core::Notice::Warning(e));
+                    }
+                }
             }
         }
     }
@@ -115,6 +129,7 @@ fn show(
     ui: &mut egui::Ui,
     m: &DependenciesView,
     locations: &[Spot],
+    show_impact: bool,
     labels: &mut Labels,
     acts: &mut Vec<Act>,
 ) {
@@ -351,6 +366,16 @@ fn show(
                 }
                 if p.origin != ide_core::dependencies::Origin::Member {
                     ui.horizontal(|ui| {
+                        if show_impact
+                            && ui
+                                .button("Upgrade Impact")
+                                .on_hover_text(
+                                    "Versions, advisories, links and the files that import it",
+                                )
+                                .clicked()
+                        {
+                            acts.push(Act::UpgradeImpact(p.name.clone()));
+                        }
                         if ui.button("Update").clicked() {
                             acts.push(Act::Plan(PackageRequest::Update {
                                 name: p.name.clone(),

@@ -174,6 +174,22 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
         ide.clear_coverage();
         Ok(())
     }),
+    (ids::CHANGE_IMPACT, "change_impact", |ide, _| {
+        ide.request_change_impact(crate::change_impact::ImpactSource::WorkingChanges)
+    }),
+    (ids::REFACTORING_IMPACT, "change_impact", |ide, _| {
+        ide.request_change_impact(crate::change_impact::ImpactSource::Refactoring)
+    }),
+    (ids::CANCEL_CHANGE_IMPACT, "change_impact", |ide, _| {
+        if !matches!(
+            ide.change_impact().map(|v| &v.state),
+            Some(crate::change_impact::ImpactState::Computing)
+        ) {
+            return Err("no impact analysis is running".into());
+        }
+        ide.cancel_change_impact();
+        Ok(())
+    }),
     (ids::TEST_FIND_AFFECTED, "test_explorer", |ide, _| {
         ide.request_affected_tests_for_changes()
     }),

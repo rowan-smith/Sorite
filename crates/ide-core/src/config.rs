@@ -978,6 +978,10 @@ pub struct ExperimentSettings {
     /// Experimental language servers used instead of a language's own, by
     /// provider id (`sorite.csharp/roslyn`). Unknown ids do nothing.
     pub language_servers: BTreeSet<String>,
+    /// Change impact analysis (P4-030): what a change may affect, from the
+    /// commit and refactoring previews. Off until its measured quality is
+    /// accepted.
+    pub change_impact: bool,
 }
 
 impl ExperimentSettings {

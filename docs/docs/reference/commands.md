@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-299 commands.
+302 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -190,6 +190,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Move… |  |  | an editor has focus | `language.move` |
 | Organize Imports |  |  | an editor has focus | `language.organizeImports` |
 | Quick Fix… | Ctrl+. | ⌘. | an editor has focus | `language.quickFix` |
+| Refactoring: Analyze Impact |  |  | a folder is open | `language.analyzeRefactoringImpact` |
 | Refactor… |  |  | an editor has focus | `language.refactor` |
 | Remove Unused Imports |  |  | an editor has focus | `language.removeUnusedImports` |
 | Rename Symbol… | F2 | F2 | an editor has focus | `language.renameSymbol` |
@@ -385,6 +386,8 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Trust This Workspace |  |  | a folder is open | `workspace.trust` |
 | Turn Off Sharing This Folder with AI |  |  | a folder is open | `workspace.denySharing` |
 | Update Package… |  |  | a folder is open | `packages.update` |
+| Version Control: Analyze Impact of Changes |  |  | a folder is open | `vcs.analyzeChangeImpact` |
+| Version Control: Cancel Impact Analysis |  |  | a folder is open | `vcs.cancelChangeImpact` |
 | Version Control: Comment on Pull or Merge Request… |  |  | always | `vcs.commentOnChangeRequest` |
 | Version Control: Find Hosted Repositories |  |  | always | `vcs.findHostedRepositories` |
 | Version Control: Show Pull and Merge Requests |  |  | always | `vcs.showChangeRequests` |

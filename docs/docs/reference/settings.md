@@ -547,6 +547,16 @@ Catalogue sources Sorite may download tools from, such as `nodejs` or `dotnet`. 
 
 ## Version Control
 
+### Change impact analysis (experimental)
+
+`experiments.change_impact`
+
+Change impact analysis: what a change may affect (changed declarations, dependent projects and files, affected tests), from the commit and refactoring previews. Approximate; off by default.
+
+- **Type:** boolean
+- **Default:** none
+- **Scopes:** application
+
 ### Pull and merge requests (GitHub, GitLab)
 
 `hosting.enabled`

@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 369 working, 0 partial, 0 missing.
+Totals: 372 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -159,6 +159,7 @@ Totals: 369 working, 0 partial, 0 missing.
 | Show Hover | `editor.showHover` | palette, application menu, key | palette, main menu, key | working | Editor: keys | NF-014 |
 | Show Parameter Hints | `editor.signatureHelp` | palette, application menu, key | palette, main menu, key | working | Editor: keys | NF-014 |
 | Trigger Suggestions | `editor.triggerSuggest` | palette, application menu, key | palette, main menu, key | working | Editor: keys | NF-014 |
+| Refactoring: Analyze Impact | `language.analyzeRefactoringImpact` | palette, Impact section button | palette, main menu | working | Bottom dock: Refactoring Preview tab, Impact section (U14) | P4-030 |
 | Apply Safe Fixes | `language.applySafeFixes` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | P4-016 |
 | Change Signature | `language.changeSignature` | palette, editor context menu (Refactor group) | palette, main menu, editor menu | working | Editor: context menu and keys | P4-014 |
 | Convert… | `language.convert` | palette, editor context menu (Refactor group) | palette, main menu, editor menu | working | Editor: context menu and keys | P4-014 |
@@ -364,6 +365,8 @@ Totals: 369 working, 0 partial, 0 missing.
 | Restore Packages | `packages.restore` | Dependencies tool window header (Restore); palette | palette, main menu | working | Right dock: Dependencies tool window header | Phase 3 029 / NF checkpoint C |
 | Search Packages… | `packages.search` | Dependencies tool window (search field) | palette, main menu | working | Right dock: Dependencies tool window (package dialogs) | Phase 3 029 / NF checkpoint C |
 | Update Package… | `packages.update` | Dependencies tool window (row Update) | palette, main menu | working | Right dock: Dependencies tool window (package dialogs) | Phase 3 029 / NF checkpoint C |
+| Version Control: Analyze Impact of Changes | `vcs.analyzeChangeImpact` | palette, Impact section button | palette, main menu | working | Left bar: Version Control tool window, Impact section (U10) | P4-030 |
+| Version Control: Cancel Impact Analysis | `vcs.cancelChangeImpact` | palette, Impact section Cancel | palette, main menu | working | Version Control tool window and Refactoring Preview, Impact section | P4-030 |
 | Version Control: Comment on Pull or Merge Request… | `vcs.commentOnChangeRequest` | palette, section button, patch line menu | palette, main menu | working | Left bar: Version Control tool window, Pull/Merge Requests section | Phase 3 037 / NF-027 |
 | Version Control: Find Hosted Repositories | `vcs.findHostedRepositories` | palette, section button | palette, main menu | working | Left bar: Version Control tool window, Pull/Merge Requests section | Phase 3 037 / NF-027 |
 | Version Control: Show Pull and Merge Requests | `vcs.showChangeRequests` | palette | palette, main menu | working | Left bar: Version Control tool window, Pull/Merge Requests section | Phase 3 037 / NF-027 |

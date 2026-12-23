@@ -303,6 +303,12 @@ const META: &[Meta] = &[
     ),
     meta("tests.continuous", "Continuous testing", C::Build, Live),
     meta(
+        "experiments.change_impact",
+        "Change impact analysis (experimental)",
+        C::VersionControl,
+        Live,
+    ),
+    meta(
         "tests.continuous_selection",
         "Continuous testing runs",
         C::Build,

@@ -73,6 +73,48 @@ pub(crate) fn path_dependencies(table: &toml::Table, dir: &str) -> Vec<String> {
     out.into_iter().collect()
 }
 
+/// Names of a manifest's dependencies inherited from the workspace
+/// (`name = { workspace = true }`, `name.workspace = true`).
+pub(crate) fn workspace_dependencies(table: &toml::Table) -> Vec<String> {
+    let mut tables: Vec<&toml::Table> = DEPENDENCY_TABLES
+        .iter()
+        .filter_map(|t| table.get(*t).and_then(toml::Value::as_table))
+        .collect();
+    if let Some(targets) = table.get("target").and_then(toml::Value::as_table) {
+        for spec in targets.values() {
+            tables.extend(
+                DEPENDENCY_TABLES
+                    .iter()
+                    .filter_map(|t| spec.get(*t).and_then(toml::Value::as_table)),
+            );
+        }
+    }
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    for deps in tables {
+        for (name, spec) in deps {
+            if spec.get("workspace").and_then(toml::Value::as_bool) == Some(true) {
+                out.insert(name.clone());
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// `a/b/../c` as `a/c` (lexically; `..` past the start is kept).
+pub(crate) fn normalise(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|p| *p != "..") => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    parts.join("/")
+}
+
 fn source_set(sets: &mut Vec<SourceSet>, kind: SourceSetKind, path: PathBuf, target: &str) {
     if path.is_dir() && !sets.iter().any(|s| s.path == path) {
         sets.push(SourceSet {

@@ -46,6 +46,8 @@ pub(crate) struct CargoPackage {
     /// Folders of `path` dependencies, relative to the snapshot root
     /// (may contain `..`).
     pub path_deps: Vec<String>,
+    /// Dependencies inherited from the workspace, by name.
+    pub workspace_deps: Vec<String>,
     /// `[lib] proc-macro = true`.
     pub proc_macro: bool,
 }
@@ -364,6 +366,7 @@ pub(crate) fn cargo_model(
                 name: name.to_owned(),
                 targets: package_targets(&snapshot.root, name, &dir, &table, &files),
                 path_deps: crate::project_facts::path_dependencies(&table, &dir),
+                workspace_deps: crate::project_facts::workspace_dependencies(&table),
                 proc_macro: table
                     .get("lib")
                     .and_then(|l| l.get("proc-macro"))
@@ -426,6 +429,7 @@ pub(crate) fn cargo_model(
         .into_iter()
         .map(|(dir, mut packages)| {
             packages.sort_by(|a, b| a.name.cmp(&b.name));
+            link_members(&mut packages);
             CargoWorkspace {
                 declared: roots.iter().any(|(root, ..)| *root == dir),
                 profiles: profiles_of.get(&dir).cloned().unwrap_or_default(),
@@ -434,6 +438,40 @@ pub(crate) fn cargo_model(
             }
         })
         .collect())
+}
+
+/// Fill each package target's `references` with the workspace members it
+/// depends on: by `path` (matched on the member's folder) or inherited
+/// from the workspace (matched on the member's name).
+fn link_members(packages: &mut [CargoPackage]) {
+    use crate::project_facts::normalise;
+    let by_dir: BTreeMap<String, String> = packages
+        .iter()
+        .map(|p| (normalise(&p.dir), p.name.clone()))
+        .collect();
+    let names: BTreeSet<String> = packages.iter().map(|p| p.name.clone()).collect();
+    for package in packages.iter_mut() {
+        let mut refs: BTreeSet<String> = package
+            .path_deps
+            .iter()
+            .filter_map(|d| by_dir.get(&normalise(d)).cloned())
+            .collect();
+        refs.extend(
+            package
+                .workspace_deps
+                .iter()
+                .filter(|n| names.contains(*n))
+                .cloned(),
+        );
+        refs.remove(&package.name);
+        if let Some(target) = package
+            .targets
+            .iter_mut()
+            .find(|t| t.kind == TargetKind::Package)
+        {
+            target.references = refs.into_iter().collect();
+        }
+    }
 }
 
 // ---- project provider ------------------------------------------------------------
@@ -1415,6 +1453,53 @@ mod tests {
         ] {
             assert!(cargo_args(&project[0], bad).is_none(), "{bad}");
         }
+    }
+
+    #[test]
+    fn package_targets_reference_the_members_they_depend_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            root,
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/*\"]\n[workspace.dependencies]\nbase = { path = \"crates/base\" }\nserde = \"1\"\n",
+        );
+        for (name, manifest) in [
+            ("base", "[package]\nname = \"base\"\n"),
+            (
+                "mid",
+                "[package]\nname = \"mid\"\n[dependencies]\nbase.workspace = true\nserde = { workspace = true }\n",
+            ),
+            (
+                "top",
+                "[package]\nname = \"top\"\n[dev-dependencies]\nmid = { path = \"../mid\" }\n[target.'cfg(unix)'.dependencies]\nbase = { path = \"../base/\" }\n",
+            ),
+        ] {
+            write(root, &format!("crates/{name}/Cargo.toml"), manifest);
+            write(root, &format!("crates/{name}/src/lib.rs"), "");
+        }
+        let cancel = CancelToken::new();
+        let snapshot = WorkspaceSnapshot::scan(root, &SnapshotLimits::default(), &cancel).unwrap();
+        let model = cargo_model(&snapshot, &cancel).unwrap();
+        let refs = |pkg: &str| -> Vec<String> {
+            model
+                .iter()
+                .flat_map(|w| &w.packages)
+                .find(|p| p.name == pkg)
+                .unwrap()
+                .targets
+                .iter()
+                .find(|t| t.kind == TargetKind::Package)
+                .unwrap()
+                .references
+                .clone()
+        };
+        assert_eq!(refs("base"), Vec::<String>::new());
+        // `serde` is inherited but not a member.
+        assert_eq!(refs("mid"), ["base"]);
+        assert_eq!(refs("top"), ["base", "mid"]);
+        assert_eq!(crate::project_facts::normalise("a/b/../c/./d/"), "a/c/d");
+        assert_eq!(crate::project_facts::normalise("../x"), "../x");
     }
 
     #[test]

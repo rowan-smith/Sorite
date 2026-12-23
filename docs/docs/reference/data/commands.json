@@ -558,6 +558,19 @@
   },
   {
     "category": "Edit",
+    "id": "edit.expandSelection",
+    "shortcut": {
+      "macos": "⌘⌥⇧→",
+      "windowsLinux": "Ctrl+Alt+Shift+Right"
+    },
+    "source": "built-in",
+    "title": "Expand Selection",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
     "id": "edit.find",
     "shortcut": {
       "macos": "⌘F",
@@ -638,19 +651,6 @@
     },
     "source": "built-in",
     "title": "Select All",
-    "when": [
-      "editor"
-    ]
-  },
-  {
-    "category": "Edit",
-    "id": "edit.expandSelection",
-    "shortcut": {
-      "macos": "⌘⌥⇧→",
-      "windowsLinux": "Ctrl+Alt+Shift+Right"
-    },
-    "source": "built-in",
-    "title": "Expand Selection",
     "when": [
       "editor"
     ]
@@ -751,32 +751,6 @@
     },
     "source": "frontend native",
     "title": "Delete Line",
-    "when": [
-      "editor"
-    ]
-  },
-  {
-    "category": "Edit",
-    "id": "editor.toggleLineComment",
-    "shortcut": {
-      "macos": "⌘/",
-      "windowsLinux": "Ctrl+/"
-    },
-    "source": "frontend native",
-    "title": "Toggle Line Comment",
-    "when": [
-      "editor"
-    ]
-  },
-  {
-    "category": "Edit",
-    "id": "editor.toggleBlockComment",
-    "shortcut": {
-      "macos": "⌥⇧A",
-      "windowsLinux": "Alt+Shift+A"
-    },
-    "source": "frontend native",
-    "title": "Toggle Block Comment",
     "when": [
       "editor"
     ]
@@ -902,6 +876,32 @@
     "shortcut": {},
     "source": "frontend native",
     "title": "Surround With Template…",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
+    "id": "editor.toggleBlockComment",
+    "shortcut": {
+      "macos": "⌥⇧A",
+      "windowsLinux": "Alt+Shift+A"
+    },
+    "source": "frontend native",
+    "title": "Toggle Block Comment",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
+    "id": "editor.toggleLineComment",
+    "shortcut": {
+      "macos": "⌘/",
+      "windowsLinux": "Ctrl+/"
+    },
+    "source": "frontend native",
+    "title": "Toggle Line Comment",
     "when": [
       "editor"
     ]
@@ -1233,6 +1233,16 @@
     "title": "HTTP: Send Request",
     "when": [
       "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.analyzeRefactoringImpact",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Refactoring: Analyze Impact",
+    "when": [
+      "workspace"
     ]
   },
   {
@@ -2221,6 +2231,16 @@
   },
   {
     "category": "Run",
+    "id": "test.clearHistory",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Clear Test History",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Run",
     "id": "test.compareCoverage",
     "shortcut": {},
     "source": "built-in",
@@ -2265,6 +2285,16 @@
   },
   {
     "category": "Run",
+    "id": "test.findAffected",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Find Affected Tests",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Run",
     "id": "test.importCoverage",
     "shortcut": {},
     "source": "built-in",
@@ -2300,6 +2330,17 @@
     "shortcut": {},
     "source": "built-in",
     "title": "Run",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "test.runAffected",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Run Affected Tests",
     "when": [
       "workspace",
       "trusted"
@@ -2361,6 +2402,16 @@
     ]
   },
   {
+    "category": "Workspace",
+    "id": "vcs.analyzeChangeImpact",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Version Control: Analyze Impact of Changes",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
     "category": "Version Control",
     "id": "vcs.annotate",
     "shortcut": {},
@@ -2376,6 +2427,16 @@
     "shortcut": {},
     "source": "frontend native",
     "title": "Branches…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "vcs.cancelChangeImpact",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Version Control: Cancel Impact Analysis",
     "when": [
       "workspace"
     ]
@@ -2957,37 +3018,6 @@
     "shortcut": {},
     "source": "built-in",
     "title": "Trust This Workspace",
-    "when": [
-      "workspace"
-    ]
-  },
-  {
-    "category": "Run",
-    "id": "test.findAffected",
-    "shortcut": {},
-    "source": "built-in",
-    "title": "Find Affected Tests",
-    "when": [
-      "workspace"
-    ]
-  },
-  {
-    "category": "Run",
-    "id": "test.runAffected",
-    "shortcut": {},
-    "source": "built-in",
-    "title": "Run Affected Tests",
-    "when": [
-      "workspace",
-      "trusted"
-    ]
-  },
-  {
-    "category": "Run",
-    "id": "test.clearHistory",
-    "shortcut": {},
-    "source": "built-in",
-    "title": "Clear Test History",
     "when": [
       "workspace"
     ]

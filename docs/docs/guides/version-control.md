@@ -108,4 +108,38 @@ The **Pull and Merge Requests** section of the version-control tool window works
 
 Sorite does not push, merge, close, approve or label anything here, and nothing refreshes in the background. Self-hosted GitLab or GitHub Enterprise instances are added under `[[hosting.instance]]` in `settings.toml` (`https` only); `hosting.enabled = false` turns the feature off. Details: [Hosted Git services](../architecture/hosted-git.md).
 
+## Change impact (experimental)
+
+Before you commit, **Impact** shows what your changes may affect. It is an experiment: turn on **Change impact analysis (experimental)** in Settings, Version Control (`experiments.change_impact = true`). It is off by default.
+
+1. Open the **Impact** section of the Version Control tool window and click **Analyze Impact of Changes** (or run **Version Control: Analyze Impact of Changes** from the command palette).
+2. Read the sections:
+   - **Public API changes**: public declarations removed (may break users), with a changed declaration line (the signature may have changed), or added.
+   - **Changed declarations**: every declaration added, removed or edited.
+   - **Dependent projects**: projects (and, in a Cargo workspace, member crates) that depend on the changed one.
+   - **Files naming changed symbols**: files in the changed project and its dependents that still name a removed declaration, or one whose declaration line changed, with the line (a body change keeps callers valid; the affected tests cover its behaviour). Click one to open it.
+   - **Affected tests**: the same suggestion as **Find Affected Tests**.
+   - **Left out**: files not compared (binary, too large, or a language without declaration queries) and anything a limit cut short.
+3. Click **Cancel** to stop a running analysis, or **Clear** to forget it.
+
+The **Refactoring Preview** tab has the same section with **Analyze Impact**: it compares the files as the accepted edits would leave them, before anything is applied.
+
+<ThemedImage
+  alt="The Version Control tool window with the Impact section open: discounted's declaration line changed, so it is listed as a public API change; src/main.rs line 4 names it; one affected test."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/version-control/change-impact-light.png'),
+    dark: useBaseUrl('/img/docs/guides/version-control/change-impact-dark.png'),
+  }}
+/>
+
+:::warning Approximate, never complete
+Declarations are compared from syntax, and an edit counts for the nearest declaration above it. Users are found by matching names as whole words, not by resolving them: a different symbol with the same name is listed too, and a use through an alias or re-export is missed. Each row says its basis. No ecosystem API checker (such as `cargo-semver-checks`) runs, because those build the project and so run its code. Nothing blocks a commit.
+:::
+
+Each analysis runs once, on a worker, when you ask. It reads files and repository contents only, runs nothing from the workspace, and is bounded: 300 changed files, 2,000 changed declarations, 500 searched names, 20,000 searched files.
+
+### Upgrading a dependency
+
+In the **Dependencies** tool window, select a package and click **Upgrade Impact**. The window shows what an upgrade involves: the current, allowed and newest versions from the last **Check for Outdated Packages** answer, advisories from the last **Audit Packages** answer, links to the registry page and versions, and the files that import the package. Nothing is fetched. What is not known (no outdated answer, no audit, API differences between versions) is listed as not known.
+
 See also the [limitations](../roadmap/limitations.md#version-control) and, for the design, [version control](../architecture/version-control.md).

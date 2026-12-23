@@ -197,7 +197,7 @@ Status of every Phase 4 package against what Phase 3 delivered, read from the [P
 | P4-026 Debugging maturity | Done | Logpoints, conditional, function and data breakpoints, attach, concurrent sessions (019) | Tracepoints, Python module launch, loopback endpoint attach, source labels ([P4-026](#p4-026)); Java, hot reload, js-debug features and visualisers carried |
 | P4-027 Predictive debugging | Done | Prediction in six ecosystems (020) | Hazards from the languages' analysers joined with observed values, inputs classed observed/static/speculative, predicted state, suggested breakpoints ([P4-027](#p4-027)) |
 | P4-028, P4-029 Database | Gated | `sorite.sql` language, embedded SQL, plan inspector (no connections) | Owner approval needed |
-| P4-030 Change impact | Missing | Inputs exist: VCS diffs (007), dependency graph (028), tests (026) | All |
+| P4-030 Change impact | Done (experimental) | Inputs exist: VCS diffs (007), dependency graph (028), tests (026) | Changed declarations, public API changes, dependent projects and files, affected tests and upgrade previews, each with its basis; corpus precision and recall published ([P4-030](#p4-030)) |
 | P4-031 Architecture views | Missing | Dependency graph view (028) as input | All |
 | P4-032 Code evolution | Partial | History, annotations, graph (009) | Symbol-level history, change frequency, co-change |
 | P4-033 Repository-aware AI | Partial | Context sources and typed tools (036) | Index-backed retrieval, new Phase 4 sources |
@@ -2536,3 +2536,62 @@ Approved by the owner on 2026-12-23 with the acceptance of stage 1 and the Verif
 - csharp-ls found 182 references on Windows (two runs) where every other run found 191: not examined.
 - A run of the corrected refactoring test on macOS, required before the final Phase 4 acceptance. GitHub had no macOS runner in two attempts.
 - Provisioning of the extension and its compatibility with newer server versions: P4-037. The two open checks above are carried to P4-042.
+
+## P4-030: Change impact, API changes and upgrade previews {#p4-030}
+
+Before a commit or a refactoring, **Impact** shows what the change may affect: the declarations it adds, removes or edits; which of them are public (removed: may break users; declaration line changed: signature may have changed; added); the projects that depend on the changed one; the files that still name a removed or re-declared symbol; and the affected tests (P4-024). A dependency's **Upgrade Impact** shows its versions and advisories from the package answers already given, registry links, and the files that import it. Every row names its basis. It is an experiment, off by default (`experiments.change_impact`).
+
+![The Version Control tool window with the Impact section open: discounted's declaration line changed (public API change), src/main.rs line 4 names it, one affected test.](/img/docs/guides/version-control/change-impact-dark.png)
+
+### Changed files {#p4-030-files}
+
+- Core: `change_impact.rs` (new subsystem state in `SemanticState.impact`: `request_change_impact` for working changes, a revision (optionally some of its files), the refactoring preview or an upgrade; worker thread, cancel, `change_impact_tick` in `poll`; `compare` (declarations of both sides, LCS line diff, nearest declaration above an edit), whole-word mentions, project units with transitive dependents, upgrade preview with registry links and import patterns), `vcs_diff.rs` (`RevisionReader`: file contents and changed files of a revision for a worker), `config.rs` and the settings schema (`experiments.change_impact`), `settings_catalogue.rs`, commands `vcs.analyzeChangeImpact`, `language.analyzeRefactoringImpact`, `vcs.cancelChangeImpact`.
+- Rust provider (`extensions/languages/rust`): package targets now carry `references`, the workspace members each crate depends on (by `path`, or inherited from `[workspace.dependencies]` by member name). Before, a Cargo workspace was one project with no edges between its crates.
+- Workbench and native app: `model/change_impact.rs` (sections and rows with basis, `MAX_ROWS` 200), `change_impact_ui.rs` (one Impact section, three places), `vcs_ui.rs`, `refactoring_ui.rs`, `dependencies_ui.rs` (**Upgrade Impact**), `docs_screenshots.rs` (scene `guides/version-control/change-impact`, both themes).
+- Tests: `ide-core/tests/change_impact.rs` (5: working changes in a three-crate Git workspace, a revision read from the repository alone, the refactoring preview before applying, the upgrade preview, off/refusals/cancel), unit tests in `change_impact.rs` (3) and `model/change_impact.rs` (1), provider test `package_targets_reference_the_members_they_depend_on`, corpus harness `change_impact_corpus.rs` (ignored).
+- Docs: `guides/version-control.md` (Change impact, Upgrading a dependency), `limitations.md`.
+
+### Decisions {#p4-030-decisions}
+
+- **A query layer, no store.** Declarations come from the syntax declaration queries (P4-006) run on both sides on the worker; dependents from the project model; tests from the P4-024 engine; versions and advisories from package runs already answered. Nothing is cached beyond the latest answer.
+- **No ecosystem API checker.** `cargo-semver-checks` (MIT/Apache-2.0) and similar tools build the project (rustdoc JSON, build scripts, proc macros), so they run workspace code and need the execution permission and minutes per run. Not adopted here; the declaration-level comparison is used and labelled approximate. A tool-backed API check is a candidate for a later package with the owner's approval.
+- **Files list breaking candidates only.** After the first measurement, names are searched only for removed declarations and declarations whose declaration line changed; a body change keeps callers' code valid and its behaviour is the affected tests' job. Flask: precision 7.1 % → 8.9 %, recall 64.3 % → 48.9 % (F1 12.8 → 15.1).
+- **Scope.** Dependent files are looked for in the changed units and their dependents only (a binary at a workspace root does not widen the search). Units are projects, and inside a project the packages its targets name.
+- **Placement.** The Impact section sits in the Version Control tool window (U10) and inside the Refactoring Preview bottom-dock tab (U14), not in a separate tab: the preview is that tab, so the impact stays next to the edits it describes. The upgrade preview appears in the Dependencies tool window.
+- **Verified Hybrid Intelligence and index-first evidence.** Every row carries its class: project graph (structural), declarations compared (syntax, approximate), name match (approximate). Nothing is presented as compiler-backed. The analysis starts no language server and no AI. The file listing comes from the workspace listing (the index when it is complete). The name search reads the candidate files directly. Using the text index's postings when it is on is carried to P4H-009 (duplicate-work elimination).
+
+### Requirement trace {#p4-030-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Working changes, commits, refactoring preview: changed symbols, dependents by project, affected tests, basis per item | `change_impact.rs` tests 1–3; affected tests requested with the same paths; rows carry `Confidence` |
+| API change detection: tools where they exist, else approximate declaration diff | Decision above; `ApiChange` on public declarations, labelled approximate |
+| Upgrade preview: versions, changelog and advisory links, usages, API differences where a tool can | `an_upgrade_preview_lists_links_usages_and_what_is_not_known`; API differences listed as not known |
+| Entry points in commit and refactoring previews; nothing runs unless opened | Version Control and Refactoring Preview sections; `nothing_runs_until_asked_and_cancelling_stops_the_analysis` |
+| On demand, cancellable, bounded | One worker, cancel flag checked per file; bounds 300 changed files, 1 MiB per side, 2,000 symbols, 500 names, 20,000 files read (512 KiB each), 2,000 dependent files, 200 rows per section |
+| No workspace code, no network | Reads files and repository contents only (`RevisionReader` via the provider's read-only content and revision reads); upgrade links are opened by the person |
+| Corpus precision and recall | Below |
+| Experimental flag | `experiments.change_impact`, default off; commands refuse with where to turn it on |
+
+### Measurements {#p4-030-measurements}
+
+Harness: `SORITE_IMPACT_CORPUS=<clone> SORITE_IMPACT_COMMITS=60 cargo test -p ide-core --features testing --release --test change_impact_corpus measure -- --ignored --nocapture`. For each non-merge commit that modified 2–30 source files, up to three of its files are taken one at a time as the seed. Each seed's impact is predicted from the tree at the commit's parent, then compared with the other source files the same commit modified. Seeds with no removed or re-declared declaration are skipped, because they predict nothing by design. This is a **proxy**: a co-changed file is not necessarily broken, and a caller that a compatible change leaves valid is counted as a false positive. Building every historical commit would run the repository's code, so it was not done.
+
+| Corpus (clone, 2026-12-23) | Commits | Seeds (predicted nothing) | Predicted | Co-changed | Both | Precision | Recall | Analysis median / max |
+|---|---|---|---|---|---|---|---|---|
+| Flask `pallets/flask` (depth 400, Python) | 60 | 95 (33) | 2,080 | 378 | 185 | 8.9 % | 48.9 % | 276 / 344 ms |
+| axum `tokio-rs/axum` (depth 400, Rust workspace) | 35 | 48 (11) | 1,208 | 164 | 89 | 7.4 % | 54.3 % | 282 / 401 ms |
+
+Environment: the development VM (Linux x86_64, 4 vCPU), release build, Git status and contents through the Git provider. Reading: about half the files a commit co-changed are found, and most predicted files did not change. Name matching is noisy in codebases with common names. This is why the feature stays experimental until the owner accepts its quality (P4-030 risk). P4H can tune it with references from running language servers where one is already running.
+
+### Unified UI {#p4-030-ui}
+
+Built on the shared shell: one Impact section component with three placements (VCS tool window, Refactoring Preview tab, Dependencies window), commands through the shared command path, rows from the workbench model, warnings in the theme's warning colour, links opened by the person.
+
+### Limitations and unverified behaviour {#p4-030-limits}
+
+- Approximate by design (see the guide's warning and `limitations.md`). Aliases, re-exports, glob imports and same-named symbols are not resolved.
+- A revision's dependent files are read from the working tree, not from the revision.
+- The upgrade preview needs earlier **Check for Outdated Packages** and **Audit Packages** runs for versions and advisories. It shows no API differences between versions.
+- Dependents inside a project are linked only where the provider names target references: Rust (this package), .NET and Java (existing). Python and JavaScript projects link per project.
+- Verified on Linux only (unit, integration, native UI scene). Windows: cross-clippy clean. macOS: not run.

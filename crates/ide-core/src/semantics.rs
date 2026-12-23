@@ -640,6 +640,8 @@ pub(crate) struct SemanticState {
     pub(crate) analysis_runs: crate::session::workspace_analysis::AnalysisState,
     /// Unused-code trust and the unreferenced-declaration scan (P4-017).
     pub(crate) unused: crate::session::unused_code::UnusedState,
+    /// The latest change-impact analysis (P4-030).
+    pub(crate) impact: crate::session::change_impact::ImpactStore,
     /// Structural search and its server requests (P4-019).
     pub(crate) structural: crate::session::structural_search::StructuralSearchState,
     /// Template sets from the configuration folder, read the first time a

@@ -102,9 +102,17 @@ impl SoriteApp {
             );
         }
         ui.separator();
+        // Leave room for the Impact section below while the experiment
+        // is on (a share of the tab, not a size).
+        let room = if self.ide.change_impact_enabled() {
+            ui.available_height() * 0.6
+        } else {
+            f32::INFINITY
+        };
         egui::ScrollArea::vertical()
             .id_salt("refactoring-preview")
             .auto_shrink([false, false])
+            .max_height(room)
             .show(ui, |ui| {
                 for file in &session.files {
                     let name = shown(&file.path);
@@ -154,6 +162,8 @@ impl SoriteApp {
                     ui.weak(line);
                 }
             });
+        // What the refactoring may affect, before applying (P4-030).
+        self.change_impact_section(ui, super::change_impact_ui::Place::Refactoring);
         match ask {
             Some(Ask::File(change, on)) => self.ide.set_refactoring_included(change, None, on),
             Some(Ask::Edit(change, edit, on)) => {

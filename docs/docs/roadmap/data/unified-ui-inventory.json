@@ -2031,6 +2031,27 @@
    "package": "P4-016",
    "note": ""
   },
+  "vcs.analyzeChangeImpact": {
+   "native": "working",
+   "native_entry": "palette, Impact section button",
+   "place": "Left bar: Version Control tool window, Impact section (U10)",
+   "package": "P4-030",
+   "note": "Experimental (experiments.change_impact); change_impact_ui.rs on model::change_impact"
+  },
+  "language.analyzeRefactoringImpact": {
+   "native": "working",
+   "native_entry": "palette, Impact section button",
+   "place": "Bottom dock: Refactoring Preview tab, Impact section (U14)",
+   "package": "P4-030",
+   "note": "Experimental (experiments.change_impact)"
+  },
+  "vcs.cancelChangeImpact": {
+   "native": "working",
+   "native_entry": "palette, Impact section Cancel",
+   "place": "Version Control tool window and Refactoring Preview, Impact section",
+   "package": "P4-030",
+   "note": ""
+  },
   "workspace.findUnusedDeclarations": {
    "native": "working",
    "native_entry": "palette, Problems panel Inspections tab",

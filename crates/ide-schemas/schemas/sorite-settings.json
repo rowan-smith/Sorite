@@ -135,7 +135,8 @@
       "description": "Experiments (`[experiments]`), all off by default.",
       "additionalProperties": false,
       "properties": {
-        "language_servers": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "Experimental language servers used instead of a language's own, by provider id (`sorite.csharp/roslyn`)."}
+        "language_servers": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "Experimental language servers used instead of a language's own, by provider id (`sorite.csharp/roslyn`)."},
+        "change_impact": {"type": "boolean", "description": "Change impact analysis: what a change may affect (changed declarations, dependent projects and files, affected tests), from the commit and refactoring previews. Approximate; off by default."}
       }
     },
     "resources": {

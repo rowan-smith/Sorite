@@ -437,6 +437,61 @@ fn vcs_changes(theme: &str) {
     shoot(&mut h, "guides/version-control/changes", theme);
 }
 
+/// Version Control: the impact of the working changes (P4-030): a
+/// public function's signature changed, so the file calling it is listed.
+fn vcs_change_impact(theme: &str) {
+    let ws = example(theme, "rust").file(".gitignore", "/target\n");
+    git(&ws.root, &["init", "-q"]);
+    git(&ws.root, &["add", "."]);
+    git(&ws.root, &["commit", "-q", "-m", "Prices with VAT"]);
+    std::fs::write(
+        ws.path("src/lib.rs"),
+        std::fs::read_to_string(ws.path("src/lib.rs"))
+            .unwrap()
+            .replace(
+                "pub fn discounted(total: i64, percent: i64) -> i64",
+                "pub fn discounted(total: i64, percent: u8) -> i64",
+            )
+            .replace(
+                "total - total * percent / 100",
+                "total - total * i64::from(percent) / 100",
+            ),
+    )
+    .unwrap();
+    let mut h = launch_trusted_sized(&ws, TALL);
+    h.state_mut()
+        .ide
+        .set_setting(
+            "experiments.change_impact",
+            &ide_core::settings_catalogue::SettingScope::Application,
+            serde_json::json!(true),
+        )
+        .unwrap();
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    h.state_mut().show_view("vcs");
+    wait_until(&mut h, "the changes", |app| {
+        !app.ide
+            .vcs_changes("git", app.ide.workspace().unwrap().root())
+            .is_empty()
+    });
+    h.state_mut().ide.request_projects().ok();
+    wait_until(&mut h, "the projects", |app| {
+        !app.ide.project_model().projects.is_empty()
+    });
+    h.get_by_label("Impact").click();
+    frames(&mut h, 2);
+    h.get_by_label("Analyze Impact of Changes").click();
+    wait_until(&mut h, "the analysis", |app| {
+        matches!(
+            app.ide.change_impact().map(|v| &v.state),
+            Some(ide_core::change_impact::ImpactState::Ready(_))
+        )
+    });
+    h.state_mut().toasts.clear();
+    frames(&mut h, 4);
+    shoot(&mut h, "guides/version-control/change-impact", theme);
+}
+
 /// Find in Files over a project.
 fn find_in_files(theme: &str) {
     let ws = example(theme, "rust");
@@ -2175,6 +2230,11 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     (
         "guides/editor/rename-while-indexing",
         rust_rename_while_indexing,
+        BOTH,
+    ),
+    (
+        "guides/version-control/change-impact",
+        vcs_change_impact,
         BOTH,
     ),
     ("guides/testing/test-results", rust_tests, DARK),

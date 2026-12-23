@@ -1085,3 +1085,74 @@ impl Ide {
 pub fn side_of(side: &Side) -> DiffSide {
     DiffSide::from_side(side)
 }
+
+/// See [`RevisionReader::changes`].
+pub(crate) type RevisionFiles = (String, Vec<(PathBuf, Option<PathBuf>)>, bool);
+
+/// Reads files at revisions of one repository on a worker thread (change
+/// impact, P4-030). Read-only: runs nothing the repository controls.
+pub(crate) struct RevisionReader {
+    repo: Repository,
+    provider: Arc<dyn VcsProvider>,
+    ctx: StatusContext,
+}
+
+impl RevisionReader {
+    /// The text of `path` at `revision`; `None` when it does not exist
+    /// there, is binary or too large, or cannot be read.
+    pub(crate) fn read(&self, path: &Path, revision: &str) -> Option<String> {
+        match self
+            .provider
+            .content(&self.repo, path, revision, &self.ctx)
+            .ok()?
+            .content
+        {
+            Content::Text(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    /// The revision `revision` is compared with, the files it changed
+    /// (path, path before a rename), and whether that list was cut.
+    pub(crate) fn changes(&self, revision: &str) -> Result<RevisionFiles, String> {
+        let detail = self
+            .provider
+            .revision(&self.repo, revision, &self.ctx)
+            .map_err(|e| e.to_string())?;
+        Ok((
+            detail.compared_with,
+            detail
+                .changes
+                .into_iter()
+                .map(|c| (c.path, c.old_path))
+                .collect(),
+            detail.changes_truncated,
+        ))
+    }
+
+    pub(crate) fn root(&self) -> &Path {
+        &self.repo.root
+    }
+}
+
+impl Ide {
+    /// A reader of revisions of the repository owning `path`, if its
+    /// provider offers content (and history, when `history`).
+    pub(crate) fn vcs_revision_reader(
+        &self,
+        path: &Path,
+        history: bool,
+        cancel: Cancel,
+    ) -> Option<RevisionReader> {
+        let (repo, provider) = self.vcs.owner_with(path, Capability::Content)?;
+        if history && !provider.offer().has(Capability::History) {
+            return None;
+        }
+        let ctx = self.vcs.context(self.vcs_workspace_of(&repo.root), cancel);
+        Some(RevisionReader {
+            repo,
+            provider,
+            ctx,
+        })
+    }
+}

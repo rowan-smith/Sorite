@@ -38,6 +38,8 @@ impl SoriteApp {
             .id_salt("vcs-change-requests-scroll")
             .max_height(room)
             .show(ui, |ui| self.change_requests_section(ui));
+        // What the changes may affect, before committing (P4-030).
+        self.change_impact_section(ui, super::change_impact_ui::Place::VersionControl);
         draw(
             ui,
             &mut self.vcs.message,

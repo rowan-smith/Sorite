@@ -97,6 +97,8 @@ pub mod inspection_registry;
 #[path = "workspace_analysis.rs"]
 pub mod workspace_analysis;
 
+#[path = "change_impact.rs"]
+pub mod change_impact;
 #[path = "frameworks.rs"]
 pub mod frameworks;
 #[path = "queries.rs"]
@@ -3119,6 +3121,7 @@ impl Ide {
         self.start_queued_tasks_if_any();
         self.workspace_analysis_tick();
         self.unused_declaration_tick();
+        self.change_impact_tick();
         self.structural_tick();
         self.framework_tick();
         self.query_tick();

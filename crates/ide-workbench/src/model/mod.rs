@@ -16,6 +16,7 @@ pub mod artifacts;
 pub mod badges;
 pub mod brackets;
 pub mod breadcrumbs;
+pub mod change_impact;
 pub mod change_requests;
 pub mod changes;
 pub mod commands;

@@ -225,6 +225,12 @@ pub mod ids {
     /// Scan the workspace for declarations nothing refers to (P4-017;
     /// reads files only).
     pub const FIND_UNUSED_DECLARATIONS: &str = "workspace.findUnusedDeclarations";
+    /// What the working changes may affect (P4-030, experimental).
+    pub const CHANGE_IMPACT: &str = "vcs.analyzeChangeImpact";
+    /// What the open refactoring preview may affect (P4-030).
+    pub const REFACTORING_IMPACT: &str = "language.analyzeRefactoringImpact";
+    /// Stop a change impact analysis.
+    pub const CANCEL_CHANGE_IMPACT: &str = "vcs.cancelChangeImpact";
     /// Read every project's dependency graph from its manifests and
     /// lockfiles (Phase 3 028; runs nothing).
     pub const DEPENDENCIES_REFRESH: &str = "dependencies.refresh";
@@ -952,6 +958,10 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::CANCEL_ANALYSIS,
         // Counting names in the files runs nothing.
         ids::FIND_UNUSED_DECLARATIONS,
+        // Change impact reads files and repository contents only.
+        ids::CHANGE_IMPACT,
+        ids::REFACTORING_IMPACT,
+        ids::CANCEL_CHANGE_IMPACT,
         // Framework modules read files; they run nothing.
         ids::PROJECT_SHOW_FRAMEWORKS,
         // Reading manifests and lockfiles runs nothing.
@@ -1458,6 +1468,15 @@ impl CommandRegistry {
             (ids::ANALYZE_CHANGED, "Analyze Changed Projects"),
             (ids::CANCEL_ANALYSIS, "Stop Workspace Analysis"),
             (ids::FIND_UNUSED_DECLARATIONS, "Find Unused Declarations"),
+            (
+                ids::CHANGE_IMPACT,
+                "Version Control: Analyze Impact of Changes",
+            ),
+            (ids::REFACTORING_IMPACT, "Refactoring: Analyze Impact"),
+            (
+                ids::CANCEL_CHANGE_IMPACT,
+                "Version Control: Cancel Impact Analysis",
+            ),
             (ids::DEPENDENCIES_REFRESH, "Refresh Dependencies"),
             (ids::DEPENDENCIES_RESOLVE, "Resolve Dependency Graph"),
             (ids::PROJECT_EVALUATE_MODEL, "Evaluate Project Model"),

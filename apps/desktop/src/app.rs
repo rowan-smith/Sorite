@@ -4904,6 +4904,8 @@ mod notifications_ui;
 #[path = "history_ui.rs"]
 mod history_ui;
 
+#[path = "change_impact_ui.rs"]
+mod change_impact_ui;
 #[path = "refactoring_ui.rs"]
 mod refactoring_ui;
 

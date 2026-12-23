@@ -95,6 +95,7 @@ command http.copyAsCurl Command
 command http.exportExchange Command
 command http.selectEnvironment Command
 command http.sendRequest Command
+command language.analyzeRefactoringImpact Command
 command language.applySafeFixes Command
 command language.changeSignature Command
 command language.convert Command
@@ -205,6 +206,8 @@ command test.runAtCursor Command
 command test.runOneWithCoverage Command
 command test.runWithCoverage Command
 command test.toggleContinuous Command
+command vcs.analyzeChangeImpact Command
+command vcs.cancelChangeImpact Command
 command vcs.commentOnChangeRequest Command
 command vcs.findHostedRepositories Command
 command vcs.showChangeRequests Command
