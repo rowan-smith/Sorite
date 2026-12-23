@@ -621,6 +621,9 @@ pub(crate) struct SemanticState {
     pub(crate) unused: crate::session::unused_code::UnusedState,
     /// Structural search and its server requests (P4-019).
     pub(crate) structural: crate::session::structural_search::StructuralSearchState,
+    /// Template sets from the configuration folder, read the first time a
+    /// template is asked for (P4-023).
+    pub(crate) template_sets: std::sync::OnceLock<crate::templates::TemplateSets>,
     /// Expand and Shrink Selection (P4-023).
     pub(crate) selection_steps: crate::session::structural_selection::SelectionSteps,
     /// Framework facts of one project (P4-020).

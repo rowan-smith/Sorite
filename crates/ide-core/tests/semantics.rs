@@ -1062,9 +1062,12 @@ fn workspace_symbols_stream_from_running_servers_and_go_stale() {
 
 #[test]
 fn live_and_surround_templates_expand_with_tab_stops_and_undo_as_one_step() {
+    // The file is indented by four: detection is off so the setting's two
+    // spaces apply.
     let settings = r#"
 [editor]
 tab_size = 2
+detect_indentation = false
 
 [[template]]
 prefix = "iflet"
@@ -1956,4 +1959,60 @@ fn unused_code_findings_in_conditional_files_are_heuristic() {
     let p = problem(&f.ide, plain).unwrap();
     assert_eq!(p.certainty, Some(Certainty::Confirmed));
     assert_eq!(p.caveat, None);
+}
+
+/// P4-023 user template sets: `templates/<set>.toml` files add templates
+/// after the settings' own, a set with `enabled = false` is kept but not
+/// used, and a set that does not parse is skipped with its error.
+#[test]
+fn template_sets_from_the_configuration_folder() {
+    let settings = "[[template]]\nprefix = \"mine\"\nbody = \"m\"\n";
+    let f = fixture_with_options(
+        &[],
+        &[("src/main.rs", "fn main() {}\ntst")],
+        settings,
+        |o| {
+            let dir = o.config.template_sets();
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+            dir.join("rust.toml"),
+            "description = \"Rust helpers\"\n[[template]]\nprefix = \"tst\"\nbody = \"#[test]\\nfn ${1:name}() {\\n\\t$0\\n}\"\nlanguages = [\"rust\"]\n",
+        )
+        .unwrap();
+            fs::write(
+                dir.join("off.toml"),
+                "enabled = false\n[[template]]\nprefix = \"hidden\"\nbody = \"h\"\n",
+            )
+            .unwrap();
+            fs::write(dir.join("broken.toml"), "[[template]\n").unwrap();
+            fs::write(dir.join("notes.txt"), "not a set").unwrap();
+        },
+    );
+    let mut f = f;
+    let main = f.ide.open_file(&f.root.join("src/main.rs")).unwrap();
+    let prefixes: Vec<String> = f
+        .ide
+        .templates_for(main)
+        .into_iter()
+        .map(|t| t.prefix)
+        .collect();
+    assert_eq!(&prefixes[..2], ["mine", "tst"], "settings first, then sets");
+    assert!(
+        !prefixes.iter().any(|p| p == "hidden"),
+        "a disabled set is not used"
+    );
+    let sets = f.ide.template_sets();
+    let names: Vec<&str> = sets.sets.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["broken", "off", "rust"], "name order, .toml only");
+    assert!(sets.sets[0].error.is_some() && !sets.sets[0].enabled);
+    assert!(!sets.sets[1].enabled && sets.sets[1].error.is_none());
+    assert_eq!(sets.sets[2].description, "Rust helpers");
+    // A set's template expands like any other.
+    let end = f.ide.document(main).unwrap().text.len_chars();
+    f.ide.expand_template(main, 1, end - 3..end).unwrap();
+    assert!(
+        text(&f.ide, main).ends_with("#[test]\nfn name() {\n    \n}"),
+        "{}",
+        text(&f.ide, main)
+    );
 }

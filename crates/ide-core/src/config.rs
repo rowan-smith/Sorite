@@ -68,6 +68,11 @@ impl ConfigPaths {
         }
     }
 
+    /// Template sets (`templates/<set>.toml`), see [`crate::templates`].
+    pub fn template_sets(&self) -> PathBuf {
+        self.dir.join("templates")
+    }
+
     pub fn settings(&self) -> PathBuf {
         self.dir.join("settings.toml")
     }
