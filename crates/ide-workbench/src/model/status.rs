@@ -713,6 +713,15 @@ pub fn language_badge(status: &SemanticStatus) -> Option<(String, String, bool)>
             format!("The profile turns {server} off"),
             false,
         ),
+        SemanticStatus::LargeDocument { server } => (
+            format!("{server}: off (large file)"),
+            format!(
+                "Large file: {server} is not given files over {} MiB or {} lines",
+                ide_core::text::LARGE_DOCUMENT_BYTES / (1024 * 1024),
+                ide_core::text::LARGE_DOCUMENT_LINES
+            ),
+            false,
+        ),
         SemanticStatus::RestrictedWorkspace { server } => (
             format!("{server}: restricted"),
             format!("Trust this folder to start {server} (it may run code from the folder)"),

@@ -765,3 +765,40 @@ fn bracket_syntax_requests_stay_near_the_caret() {
         "a caret beside no bracket asked for the syntax around it"
     );
 }
+
+/// P4-023 large-document mode: indented blocks do not fold (Fold All
+/// would scan the whole text); the same text in a small file folds.
+#[test]
+fn large_documents_fold_no_indented_blocks() {
+    use ide_workbench::model::folding::{FoldCommand, Folding};
+    let block = "fn a() {\n    one\n}\n";
+    let lines = ide_core::text::LARGE_DOCUMENT_LINES / 3 + 1;
+    let mut rig = rig("large", &block.repeat(lines), "");
+    assert!(rig.ide.document(rig.id).unwrap().is_large());
+    let mut view = View::new();
+    let mut folding = Folding::default();
+    folding.update(&mut rig.ide, rig.id, std::time::Instant::now());
+    let src = CoreSource {
+        ide: &rig.ide,
+        id: rig.id,
+        cache: &rig.cache,
+    };
+    assert!(!folding.can_fold(&src, 0, 4));
+    folding.run(&mut view, &src, 4, FoldCommand::FoldAll);
+    assert!(view.folds().is_empty());
+    let small = rig_small_fold();
+    assert!(small, "the same block folds in a small file");
+}
+
+fn rig_small_fold() -> bool {
+    use ide_workbench::model::folding::Folding;
+    let mut rig = rig("small", "fn a() {\n    one\n}\n", "");
+    let mut folding = Folding::default();
+    folding.update(&mut rig.ide, rig.id, std::time::Instant::now());
+    let src = CoreSource {
+        ide: &rig.ide,
+        id: rig.id,
+        cache: &rig.cache,
+    };
+    folding.can_fold(&src, 0, 4)
+}

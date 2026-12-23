@@ -123,6 +123,18 @@ languages = ["rust", "typescript"]   # leave out for every language
 
 **Surround With Template…** (Edit menu) wraps the selection with a template that uses `$TM_SELECTED_TEXT`. Brackets and quotes are built in.
 
+## Large files
+
+Large files open and edit normally, but some features turn off as a file grows, so that typing stays quick:
+
+| Size | What changes |
+|---|---|
+| Over 1 MiB | No syntax tree: no syntax colouring, structural selection or syntax-tree folds. The status bar shows "Syntax: off (file over 1 MiB)". |
+| Over 8 MiB or 200,000 lines (a *large file*) | The language server is not given the file, so completion, navigation, diagnostics and the other language features are off for it. The status bar shows the server as "off (large file)", and a language command says why. Indented blocks do not fold. This is decided when the file is given to its server: a file that grows past the limit while open keeps its server until it is closed. |
+| Over 64 MiB | The file is not opened. |
+
+Local history keeps files up to 2 MiB (`max_file_kib` under `[history]`), and unsaved-change recovery keeps unsaved files up to 16 MiB.
+
 ## Find and replace
 
 **Ctrl+F** opens the find bar, and **Ctrl+H** opens it with the replace field.

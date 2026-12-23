@@ -291,6 +291,13 @@ pub enum SemanticStatus {
     },
     /// File is outside the open workspace.
     OutsideWorkspace,
+    /// The document is a large document (see
+    /// [`crate::documents::OpenDocument::is_large`]): the server is not
+    /// given its text. A document already given to its server keeps it if
+    /// edits make it large; one that is large is not given to it later.
+    LargeDocument {
+        server: String,
+    },
     Service {
         server: String,
         state: ServiceState,
@@ -2815,6 +2822,11 @@ impl Ide {
                     server: server.id.clone(),
                 }
             }
+            Some(server) if doc.service.is_none() && doc.is_large() => {
+                SemanticStatus::LargeDocument {
+                    server: server.id.clone(),
+                }
+            }
             Some(server) => match self.owner_root(&doc.path) {
                 None => SemanticStatus::OutsideWorkspace,
                 Some(ws) if !ws.trust().is_trusted() => SemanticStatus::RestrictedWorkspace {
@@ -2945,7 +2957,7 @@ impl Ide {
         let Some(doc) = self.documents.get(&id) else {
             return;
         };
-        if doc.service.is_some() || doc.unloaded.is_some() {
+        if doc.service.is_some() || doc.unloaded.is_some() || doc.is_large() {
             return;
         }
         // Authorised by the root that owns the document.

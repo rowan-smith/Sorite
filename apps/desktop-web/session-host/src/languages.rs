@@ -142,6 +142,9 @@ impl From<SemanticStatus> for WireService {
             SemanticStatus::DisabledByProfile { server } => Self::Disabled { server },
             SemanticStatus::RestrictedWorkspace { server } => Self::Restricted { server },
             SemanticStatus::OutsideWorkspace => Self::Outside,
+            // The frozen WebView has no large-file state: the server is off
+            // for this file, which it shows as disabled.
+            SemanticStatus::LargeDocument { server } => Self::Disabled { server },
             SemanticStatus::Service { server, state, .. } => match state {
                 ServiceState::Starting => Self::Starting { server },
                 ServiceState::Running => Self::Running { server },

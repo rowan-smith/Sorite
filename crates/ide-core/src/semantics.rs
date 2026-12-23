@@ -789,6 +789,11 @@ impl Ide {
                     format!("{server} is disabled by the current profile")
                 }
                 SemanticStatus::OutsideWorkspace => "File is outside the workspace".into(),
+                SemanticStatus::LargeDocument { server } => format!(
+                    "{what} is off in large files: {server} is not given files over {} MiB or {} lines",
+                    ide_text::LARGE_DOCUMENT_BYTES / (1024 * 1024),
+                    ide_text::LARGE_DOCUMENT_LINES
+                ),
                 SemanticStatus::Service { .. } => "Language server is not available".into(),
             });
         };

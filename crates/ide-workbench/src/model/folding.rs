@@ -64,6 +64,10 @@ pub struct Folding {
     asked: Option<u64>,
     /// Header lines folded in the view being drawn (for its gutter).
     folded: RefCell<Vec<usize>>,
+    /// A large document: no indentation blocks (Fold All would scan the
+    /// whole text), only the server's or the syntax tree's, which large
+    /// documents do not have either.
+    large: bool,
 }
 
 /// A folding command (CodeMirror's fold keymap in the WebView editor).
@@ -98,9 +102,14 @@ impl Folding {
     /// cache; a new server answer replaces the old one; after a typing
     /// pause the server is asked again. Cheap when nothing changed.
     pub fn update(&mut self, ide: &mut Ide, id: DocumentId, now: Instant) {
-        let Some(rev) = ide.document(id).map(|d| d.revision().0) else {
+        let Some((rev, large)) = ide.document(id).map(|d| (d.revision().0, d.is_large())) else {
             return;
         };
+        if large != self.large {
+            self.large = large;
+            self.ends.borrow_mut().clear();
+            self.foldable.borrow_mut().clear();
+        }
         if rev != self.rev {
             self.rev = rev;
             self.ends.borrow_mut().clear();
@@ -296,7 +305,7 @@ impl Folding {
         let last = src.len_lines().saturating_sub(1);
         let end = self.known_end(line).map_or_else(
             || {
-                if self.server.is_some() {
+                if self.server.is_some() || self.large {
                     None
                 } else {
                     indent_fold_end(src, line, tab)
@@ -335,7 +344,7 @@ impl Folding {
         let last = src.len_lines().saturating_sub(1);
         let can = match self.known_end(line) {
             Some(e) => e.min(last) > line,
-            None if self.server.is_some() => false,
+            None if self.server.is_some() || self.large => false,
             None => self.indent_folds(src, line, tab),
         };
         let mut foldable = self.foldable.borrow_mut();

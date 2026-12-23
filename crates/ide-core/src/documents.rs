@@ -211,6 +211,14 @@ impl OpenDocument {
         self.text.is_dirty()
     }
 
+    /// A large document ([`ide_text::LARGE_DOCUMENT_BYTES`] or
+    /// [`ide_text::LARGE_DOCUMENT_LINES`]): editing works, but no language
+    /// server is given the text and whole-document scans are off.
+    pub fn is_large(&self) -> bool {
+        let rope = self.text.rope();
+        ide_text::is_large_document(rope.len_bytes(), rope.len_lines())
+    }
+
     pub fn revision(&self) -> Revision {
         self.text.revision()
     }

@@ -30,8 +30,9 @@ mod position;
 mod selection;
 
 pub use document::{
-    AppliedChange, Document, DocumentError, Edit, LineEnding, MAX_DOCUMENT_BYTES, Revision,
-    SaveMarker, TextEncoding, TextSnapshot, checked_utf16_offset_to_char,
+    AppliedChange, Document, DocumentError, Edit, LARGE_DOCUMENT_BYTES, LARGE_DOCUMENT_LINES,
+    LineEnding, MAX_DOCUMENT_BYTES, Revision, SaveMarker, TextEncoding, TextSnapshot,
+    checked_utf16_offset_to_char, is_large_document,
 };
 pub use editing::{DETECT_INDENT_LINES, EditCommand, EditOptions, IndentUnit, detect_indent};
 pub use history::EditGroupHint;

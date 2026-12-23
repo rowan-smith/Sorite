@@ -1216,3 +1216,46 @@ fn expand_selection_takes_the_servers_smaller_step_when_it_offers_one() {
         "server step, then the identifier both offer"
     );
 }
+
+/// P4-023 large-document mode: a file over the line (or byte) limit opens
+/// and edits, but its language server is not given the text, the status
+/// says so, and semantic requests explain why; a small file beside it is
+/// served as before.
+#[test]
+fn large_documents_edit_but_are_not_given_to_the_language_server() {
+    let f = fixture();
+    let lines = ide_core::text::LARGE_DOCUMENT_LINES + 1;
+    fs::write(f.root.join("src/big.rs"), "// x\n".repeat(lines)).unwrap();
+    let mut ide = ide(&f);
+    ide.open_workspace(&f.root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    let main = ide.open_file(&f.root.join("src/main.rs")).unwrap();
+    poll_until(&mut ide, |ide, _| {
+        matches!(
+            ide.language_status(main).semantic,
+            SemanticStatus::Service {
+                state: ServiceState::Running,
+                ..
+            }
+        )
+    });
+    let big = ide.open_file(&f.root.join("src/big.rs")).unwrap();
+    assert!(ide.document(big).unwrap().is_large());
+    assert!(!ide.document(main).unwrap().is_large());
+    assert!(matches!(
+        ide.language_status(big).semantic,
+        SemanticStatus::LargeDocument { .. }
+    ));
+    type_text(&mut ide, big, "fn a() {}\n");
+    assert!(ide.document(big).unwrap().is_dirty(), "editing works");
+    let err = ide.goto_definition(big).unwrap_err();
+    assert!(err.contains("large files"), "{err}");
+    // Still not given to the server after more polling.
+    for _ in 0..5 {
+        ide.poll(Instant::now());
+    }
+    assert!(matches!(
+        ide.language_status(big).semantic,
+        SemanticStatus::LargeDocument { .. }
+    ));
+}
