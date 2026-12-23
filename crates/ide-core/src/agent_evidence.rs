@@ -232,10 +232,31 @@ impl Ide {
         summary: &str,
         value: &Value,
     ) -> Option<EvidenceId> {
+        self.record_observation(
+            session,
+            "tests",
+            &format!("test run {run}"),
+            run,
+            summary,
+            value,
+        )
+    }
+
+    /// Record a finished result of `subsystem` (`profiler`, `artifacts`,
+    /// AG-014) that does not move once finished: the record stays current.
+    pub(crate) fn record_observation(
+        &mut self,
+        session: AgentSessionId,
+        subsystem: &str,
+        resource: &str,
+        generation: u64,
+        summary: &str,
+        value: &Value,
+    ) -> Option<EvidenceId> {
         let kind = EvidenceKind::Observed(Observed {
-            subsystem: "tests".into(),
-            resource: format!("test run {run}"),
-            generation: run,
+            subsystem: subsystem.into(),
+            resource: resource.into(),
+            generation,
             at_ms: self.since_start(session),
             value_hash: hash_value(value),
             summary: clip(summary),

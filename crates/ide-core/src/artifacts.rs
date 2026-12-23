@@ -1010,6 +1010,7 @@ fn work(spec: Spec) -> Result<Done, ArtifactError> {
                 limits: &spec.limits,
                 budget: &budget,
                 cancel: &spec.cancel,
+                holder: crate::debug::Holder::Person,
             };
             let (text, truncated) = tool.run(&input, &request, &program, &env)?;
             let document = VirtualDocument {
@@ -1053,6 +1054,7 @@ fn compile_listing(spec: &Spec, compile: &Compile, budget: &Budget) -> Result<Do
         limits: &spec.limits,
         budget,
         cancel: &spec.cancel,
+        holder: compile.holder,
     };
     let (text, truncated) = tool.capture(
         &compile.tool,
@@ -1200,6 +1202,7 @@ struct ToolRun<'a> {
     limits: &'a Limits,
     budget: &'a Budget,
     cancel: &'a CancelToken,
+    holder: crate::debug::Holder,
 }
 
 impl ToolRun<'_> {
@@ -1264,7 +1267,8 @@ impl ToolRun<'_> {
                 operation: 0,
             },
         )
-        .args(args);
+        .args(args)
+        .held_by(self.holder);
         process.env_policy = ide_process::EnvPolicy::Minimal;
         process.inherit_prefixes = prefixes.to_vec();
         process.env = env.iter().map(|(k, v)| (k.into(), v.into())).collect();

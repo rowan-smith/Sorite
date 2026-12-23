@@ -50,10 +50,18 @@ pub enum OperationClass {
     PredictionCompare,
     #[serde(rename = "tests.run")]
     TestsRun,
+    /// A bounded profile of an approved profile configuration the agent
+    /// launches; stop its own captures (AG-014). Never an attach.
+    #[serde(rename = "profile.capture")]
+    ProfileCapture,
+    /// Read-only inspection of an approved configuration's output and
+    /// compiler listings through the listing providers (AG-014).
+    #[serde(rename = "artifacts.inspect")]
+    ArtifactsInspect,
 }
 
 impl OperationClass {
-    pub const ALL: [OperationClass; 9] = [
+    pub const ALL: [OperationClass; 11] = [
         OperationClass::DebugObserve,
         OperationClass::DebugObserveUser,
         OperationClass::DebugLaunch,
@@ -63,6 +71,8 @@ impl OperationClass {
         OperationClass::DebugTerminate,
         OperationClass::PredictionCompare,
         OperationClass::TestsRun,
+        OperationClass::ProfileCapture,
+        OperationClass::ArtifactsInspect,
     ];
 
     /// The stable identifier (`debug.observe`).
@@ -77,6 +87,8 @@ impl OperationClass {
             OperationClass::DebugTerminate => "debug.terminate",
             OperationClass::PredictionCompare => "prediction.compare",
             OperationClass::TestsRun => "tests.run",
+            OperationClass::ProfileCapture => "profile.capture",
+            OperationClass::ArtifactsInspect => "artifacts.inspect",
         }
     }
 

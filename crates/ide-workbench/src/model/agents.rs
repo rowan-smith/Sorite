@@ -239,6 +239,7 @@ fn session_row(ide: &Ide, s: &AgentSessionView) -> SessionRow {
                 R::Breakpoint(id) => format!("breakpoint {id}"),
                 R::TestRun(id) => format!("test run {id}"),
                 R::Capture(id) => format!("capture {id}"),
+                R::Listing(id) => format!("compiler listing {id}"),
                 R::TempFolder(p) => format!("temporary folder {}", p.display()),
                 R::LanguageServerHold(l) => format!("language server {l}"),
             }

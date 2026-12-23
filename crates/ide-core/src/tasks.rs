@@ -801,7 +801,18 @@ impl Ide {
         config: TaskConfig,
         folder: Option<&Path>,
     ) -> Result<RunId, String> {
-        self.queue_task(config, folder, None, ide_process::Holder::Person)
+        self.run_task_config_held(config, folder, ide_process::Holder::Person)
+    }
+
+    /// [`Ide::run_task_config_in`] for `holder`: an agent session's
+    /// profile (AG-014) starts contained under its supervisor.
+    pub(crate) fn run_task_config_held(
+        &mut self,
+        config: TaskConfig,
+        folder: Option<&Path>,
+        holder: ide_process::Holder,
+    ) -> Result<RunId, String> {
+        self.queue_task(config, folder, None, holder)
     }
 
     /// Queue a test listing or run of `project` (Phase 3 026) as a task,

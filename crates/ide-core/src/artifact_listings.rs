@@ -61,6 +61,9 @@ pub(crate) struct Compile {
     pub(crate) prefixes: Vec<String>,
     pub(crate) title: String,
     pub(crate) facts: Vec<(String, String)>,
+    /// Who answers for the compiler's process tree: an agent session's
+    /// listing (AG-014) runs contained under its supervisor.
+    pub(crate) holder: crate::debug::Holder,
 }
 
 /// A small file read without following links, or `None`.
@@ -128,6 +131,16 @@ impl Ide {
         &mut self,
         source: &Path,
         request: ListingRequest,
+    ) -> Result<ArtifactId, String> {
+        self.generate_listing_held(source, request, crate::debug::Holder::Person)
+    }
+
+    /// [`Ide::generate_listing`] for `holder` (an agent session, AG-014).
+    pub(crate) fn generate_listing_held(
+        &mut self,
+        source: &Path,
+        request: ListingRequest,
+        holder: crate::debug::Holder,
     ) -> Result<ArtifactId, String> {
         if source
             .components()
@@ -227,6 +240,7 @@ impl Ide {
             env,
             prefixes: plan.env_prefixes,
             facts,
+            holder,
         };
         let parts = self.parts(Instant::now());
         let (mut cx, artifacts) = (parts.cx, parts.artifacts);

@@ -39,6 +39,12 @@ fn class_words(class: OperationClass) -> &'static str {
         OperationClass::DebugTerminate => "Stop its own debug sessions",
         OperationClass::PredictionCompare => "Compare Sorite's predictions with what it observed",
         OperationClass::TestsRun => "Run the tests listed below",
+        OperationClass::ProfileCapture => {
+            "Profile the profile configurations listed below, for a limited time"
+        }
+        OperationClass::ArtifactsInspect => {
+            "Inspect the outputs of the configurations listed below and make compiler listings of their sources"
+        }
         _ => "An operation this version does not describe",
     }
 }

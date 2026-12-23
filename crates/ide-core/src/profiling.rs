@@ -607,6 +607,17 @@ impl Ide {
     /// has no profiler or the provider refuses the target; the task
     /// subsystem then checks trust as for any run.
     pub fn profile_run_configuration(&mut self, id: &str) -> Result<ProfileId, String> {
+        self.profile_run_configuration_held(id, crate::debug::Holder::Person)
+    }
+
+    /// [`Ide::profile_run_configuration`] for `holder` (an agent session's
+    /// capture, AG-014): the profiled program's tree and the profile
+    /// answer to it.
+    pub(crate) fn profile_run_configuration_held(
+        &mut self,
+        id: &str,
+        holder: crate::debug::Holder,
+    ) -> Result<ProfileId, String> {
         let config = self
             .run_configuration(id)
             .ok_or("no such configuration")?
@@ -712,7 +723,7 @@ impl Ide {
         };
         self.profiling.make_room()?;
         let started = SystemTime::now();
-        let run = self.run_task_config_in(task, Some(&home))?;
+        let run = self.run_task_config_held(task, Some(&home), holder)?;
         let pid = ProfileId(self.profiling.next_id());
         self.profiling.entries.push(Entry {
             view: ProfileEntry {
@@ -726,7 +737,7 @@ impl Ide {
                 },
                 state: ProfileState::Running,
                 started,
-                holder: crate::debug::Holder::Person,
+                holder,
                 summary: None,
                 kept: None,
             },
@@ -808,6 +819,26 @@ impl Ide {
             ProfileState::Stored => (L::Info, "Kept".to_owned()),
         };
         self.finish_notification(id, level, &text);
+    }
+
+    /// Whether profile `id` runs, answered for by `holder` (AG-014).
+    pub(crate) fn profiling_entry_running(
+        &self,
+        id: ProfileId,
+        holder: crate::debug::Holder,
+    ) -> bool {
+        self.profiling
+            .entry(id)
+            .is_some_and(|e| e.view.state == ProfileState::Running && e.view.holder == holder)
+    }
+
+    /// Who answers for profile `id` (the person again after an agent
+    /// session ends, AG-014).
+    pub(crate) fn set_profile_holder(&mut self, id: ProfileId, holder: crate::debug::Holder) {
+        if let Some(e) = self.profiling.entry_mut(id) {
+            e.view.holder = holder;
+            self.mark(Invalidation::Profiling);
+        }
     }
 
     /// Stop a profiled program and keep what the profiler wrote (some

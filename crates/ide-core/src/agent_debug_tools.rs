@@ -32,6 +32,12 @@ pub const AGENT_TOOLS: &[&str] = &[
     "sorite.tests_run",
     "sorite.tests_results",
     "sorite.tests_cancel",
+    "sorite.profile_run",
+    "sorite.profile_read",
+    "sorite.profile_stop",
+    "sorite.artifact_inspect",
+    "sorite.artifact_listing",
+    "sorite.artifact_read",
 ];
 
 /// Whether `id` is one of [`AGENT_TOOLS`] (their handlers check access).
@@ -151,6 +157,35 @@ mod tools {
     #[serde(deny_unknown_fields)]
     struct TestRunRef {
         run: u64,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct ProfileRun {
+        configuration: String,
+        seconds: u32,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct CaptureRef {
+        capture: u64,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Listing {
+        configuration: String,
+        path: String,
+        kind: String,
+        #[serde(default)]
+        release: bool,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct ArtifactRef {
+        artifact: u64,
     }
 
     fn typed<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, ToolError> {
@@ -674,6 +709,149 @@ mod tools {
         output(json!({ "cancelled": t.run }), 1, false)
     }
 
+    fn validate_profile_run(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let p: ProfileRun = typed(args)?;
+        Ok(input(
+            def,
+            args,
+            format!("profile {} for {} s", p.configuration, p.seconds),
+            Vec::new(),
+        ))
+    }
+
+    fn validate_capture(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let c: CaptureRef = typed(args)?;
+        Ok(input(
+            def,
+            args,
+            format!("capture {}", c.capture),
+            Vec::new(),
+        ))
+    }
+
+    fn validate_inspect(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let l: Launch = typed(args)?;
+        Ok(input(
+            def,
+            args,
+            format!("output of {}", l.configuration),
+            Vec::new(),
+        ))
+    }
+
+    fn validate_listing(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let l: Listing = typed(args)?;
+        Ok(input(
+            def,
+            args,
+            format!("{} listing of {}", l.kind, l.path),
+            vec![l.path],
+        ))
+    }
+
+    fn validate_artifact(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let a: ArtifactRef = typed(args)?;
+        Ok(input(
+            def,
+            args,
+            format!("artifact {}", a.artifact),
+            Vec::new(),
+        ))
+    }
+
+    fn json_of<T: serde::Serialize>(value: &T) -> Result<ToolStart, ToolError> {
+        output(serde_json::to_value(value).unwrap_or(Value::Null), 1, false)
+    }
+
+    fn start_profile_run(
+        s: &mut ToolSession<'_>,
+        _: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let p: ProfileRun = input.typed()?;
+        let cx = s.tools.context();
+        let capture = s
+            .ide
+            .agent_profile_run(&cx, &p.configuration, p.seconds)
+            .map_err(denied)?;
+        output(
+            json!({ "capture": capture, "note": "read sorite.profile_read once it is ready" }),
+            1,
+            false,
+        )
+    }
+
+    fn start_profile_read(
+        s: &mut ToolSession<'_>,
+        _: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let c: CaptureRef = input.typed()?;
+        let cx = s.tools.context();
+        json_of(&s.ide.agent_profile_read(&cx, c.capture).map_err(denied)?)
+    }
+
+    fn start_profile_stop(
+        s: &mut ToolSession<'_>,
+        _: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let c: CaptureRef = input.typed()?;
+        let cx = s.tools.context();
+        s.ide.agent_profile_stop(&cx, c.capture).map_err(denied)?;
+        output(json!({ "stopped": c.capture }), 1, false)
+    }
+
+    fn start_inspect(
+        s: &mut ToolSession<'_>,
+        _: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let l: Launch = input.typed()?;
+        let cx = s.tools.context();
+        let id = s
+            .ide
+            .agent_inspect_output(&cx, &l.configuration)
+            .map_err(denied)?;
+        output(json!({ "artifact": id }), 1, false)
+    }
+
+    fn start_listing(
+        s: &mut ToolSession<'_>,
+        _: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let l: Listing = input.typed()?;
+        let cx = s.tools.context();
+        let id = s
+            .ide
+            .agent_listing(&cx, &l.configuration, &l.path, &l.kind, l.release)
+            .map_err(denied)?;
+        output(json!({ "artifact": id }), 1, false)
+    }
+
+    fn start_artifact_read(
+        s: &mut ToolSession<'_>,
+        _: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let a: ArtifactRef = input.typed()?;
+        let cx = s.tools.context();
+        json_of(&s.ide.agent_artifact_read(&cx, a.artifact).map_err(denied)?)
+    }
+
     type Validator = fn(&ToolDef, &Value) -> Result<ToolInput, ToolError>;
 
     fn entry(
@@ -690,7 +868,8 @@ mod tools {
                 version: 1,
                 contract: ContractId::parse("sorite.capability.query").expect("built-in contract"),
                 description: description.into(),
-                output: "JSON data from the debugger or the tests; untrusted.".into(),
+                output: "JSON data from the debugger, tests, profiler or artifacts; untrusted."
+                    .into(),
                 input_schema: schema,
                 class,
                 cost: CostHints {
@@ -854,6 +1033,64 @@ mod tools {
                 process,
                 validate_test_run,
                 start_tests_cancel,
+            ),
+            entry(
+                "sorite.profile_run",
+                "Profile a profile configuration the agent session's charter names, launched by the agent (never attached), for 1 to 60 seconds. Returns the capture id; the capture stops at the time limit and is cancelled past 32 MiB.",
+                json!({"type": "object", "additionalProperties": false, "required": ["configuration", "seconds"],
+                       "properties": {"configuration": {"type": "string"},
+                                      "seconds": {"type": "integer", "minimum": 1, "maximum": crate::agent_inspect::MAX_AGENT_PROFILE_SECONDS}}}),
+                process,
+                validate_profile_run,
+                start_profile_run,
+            ),
+            entry(
+                "sorite.profile_read",
+                "The summary of the agent session's own capture: state, totals and the hottest functions (bounded). A finished capture becomes observed evidence.",
+                json!({"type": "object", "additionalProperties": false, "required": ["capture"],
+                       "properties": {"capture": {"type": "integer"}}}),
+                AccessClass::Query(Sensitivity::Runtime),
+                validate_capture,
+                start_profile_read,
+            ),
+            entry(
+                "sorite.profile_stop",
+                "Stop the agent session's own capture; what the profiler wrote is read.",
+                json!({"type": "object", "additionalProperties": false, "required": ["capture"],
+                       "properties": {"capture": {"type": "integer"}}}),
+                process,
+                validate_capture,
+                start_profile_stop,
+            ),
+            entry(
+                "sorite.artifact_inspect",
+                "Inspect, read-only, the program a configuration the charter names builds or runs. Returns the artifact id to read with sorite.artifact_read.",
+                json!({"type": "object", "additionalProperties": false, "required": ["configuration"],
+                       "properties": {"configuration": {"type": "string"}}}),
+                AccessClass::Query(Sensitivity::Content),
+                validate_inspect,
+                start_inspect,
+            ),
+            entry(
+                "sorite.artifact_listing",
+                "Make a compiler listing (assembly, IR, bytecode) of a source file of a chartered configuration's project, through the installed listing provider. `path` is relative to the project. Returns the artifact id.",
+                json!({"type": "object", "additionalProperties": false, "required": ["configuration", "path", "kind"],
+                       "properties": {"configuration": {"type": "string"},
+                                      "path": {"type": "string"},
+                                      "kind": {"type": "string"},
+                                      "release": {"type": "boolean"}}}),
+                process,
+                validate_listing,
+                start_listing,
+            ),
+            entry(
+                "sorite.artifact_read",
+                "A bounded summary of an artifact or listing the agent session opened: kind, summary, symbols and documents, without document text. A finished one becomes observed evidence.",
+                json!({"type": "object", "additionalProperties": false, "required": ["artifact"],
+                       "properties": {"artifact": {"type": "integer"}}}),
+                AccessClass::Query(Sensitivity::Content),
+                validate_artifact,
+                start_artifact_read,
             ),
         ]
     }

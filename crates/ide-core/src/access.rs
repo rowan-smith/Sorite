@@ -243,10 +243,25 @@ pub const fn agent_class_allowed_in(class: OperationClass, available: bool) -> b
         | OperationClass::DebugTerminate
         | OperationClass::PredictionCompare => available,
         // AG-013: the charter's test runs and coverage runs.
-        OperationClass::TestsRun => available,
+        // AG-014: bounded profiles of its own launches, read-only
+        // inspection and listings.
+        OperationClass::TestsRun
+        | OperationClass::ProfileCapture
+        | OperationClass::ArtifactsInspect => available,
         // A class added later is denied until it is decided.
         _ => false,
     }
+}
+
+/// Agent operation classes that start processes through a subsystem, each
+/// contained under the session's supervisor (AG-013, AG-014).
+pub const fn runs_processes(class: OperationClass) -> bool {
+    matches!(
+        class,
+        OperationClass::TestsRun
+            | OperationClass::ProfileCapture
+            | OperationClass::ArtifactsInspect
+    )
 }
 
 /// The error a caller sees for an agent session refusal.
@@ -608,13 +623,14 @@ impl Access<'_> {
         {
             return Err(agent_refusal_error(&AgentRefusal::Policy(class)));
         }
-        // Processes only as the charter's test runs (AG-013): every other
-        // task (run_task included) stays out of agent sessions.
+        // Processes only as the charter's test runs, profiles and listings
+        // (AG-013, AG-014): every other task (run_task included) stays out
+        // of agent sessions.
         if request.class == AccessClass::Privileged(Privilege::Process)
-            && class != Some(OperationClass::TestsRun)
+            && !class.is_some_and(runs_processes)
         {
             return Err(denied(
-                "in an agent session, tasks run only through the charter, and only its test runs (tests.run)",
+                "in an agent session, tasks run only through the charter, and only its test runs, profiles and listings",
                 Some("the owner's decision at checkpoint AG-006"),
             ));
         }
@@ -643,7 +659,7 @@ impl Access<'_> {
             && match request.class {
                 AccessClass::Privileged(Privilege::DebuggerControl) => request.operation.is_some(),
                 AccessClass::Privileged(Privilege::Process) => {
-                    request.operation == Some(OperationClass::TestsRun)
+                    request.operation.is_some_and(runs_processes)
                 }
                 _ => false,
             };

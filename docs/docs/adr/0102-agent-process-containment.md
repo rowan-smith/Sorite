@@ -16,7 +16,7 @@ Everything here is about **lifetime and resource use**: agent-owned processes en
 
 ## Context
 
-AG-011 left these gaps for agent-owned processes (debug adapters and the programs they launch; agent tasks stay out; agent test runs, since AG-013, start contained the same way):
+AG-011 left these gaps for agent-owned processes (debug adapters and the programs they launch; agent tasks stay out; agent test runs, since AG-013, and agent profile captures and compiler listings, since AG-014, start contained the same way):
 
 | Gap | Today |
 |---|---|

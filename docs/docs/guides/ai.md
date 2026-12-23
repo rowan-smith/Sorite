@@ -215,6 +215,18 @@ On Linux and Windows an agent can also run tests to check a fix you applied. It 
 - It reads the counts, the failing test names (up to 32) and coverage totals, not the output. A finished run becomes evidence it can cite; a run started after you applied its proposed fix says which proposal it verifies.
 - **End** or **Take Over** stops a run that is still going; finished results stay in the Tests window.
 
+### Profiling and compiler listings
+
+On Linux and Windows an agent can also profile a program to find where the time goes. It asks for **Profile the profile configurations listed below, for a limited time** (`profile.capture`) and **Inspect the outputs of the configurations listed below and make compiler listings of their sources** (`artifacts.inspect`), and names the profile configurations it wants.
+
+![The session request for profiling: both classes checked, with the Price report profile configuration](/img/docs/guides/ai/agent-profile-dark.png)
+
+- It profiles only a **profile** configuration the charter names, unchanged since you approved it, by launching it itself. It never attaches to a running process, takes no program, arguments or process id, and never needs elevation.
+- A capture runs for 1 to 60 seconds (the agent picks within that) and is stopped there; a capture that grows past 32 MiB is cancelled. One agent capture runs at a time.
+- It reads the total and up to 20 hot spots, which become evidence it can cite. Your own captures in the Profiler are never read or stopped.
+- It can inspect, read-only, the program a chartered configuration runs, and ask the installed listing provider for a listing (for example MIR or assembly) of a source file inside that configuration's project. The compiler runs contained, as the session's.
+- **End** or **Take Over** stops a capture that is still going; the finished capture stays in the Profiler as yours.
+
 ## Permissions and turning it off
 
 - Sharing a folder's content is a [workspace permission](../architecture/ai.md#permissions-and-grants); sharing the debugger's state is a separate one.

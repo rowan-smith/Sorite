@@ -1088,3 +1088,42 @@ Agents run the tests their charter names, with or without coverage, read the res
 - Failing ids come from each test's latest result, which a later run of the same tests can change.
 - The verification link is ordering (started after the proposal was applied), not proof the run exercised the change.
 - No test configuration editing: changes to test setup stay proposals, as before.
+
+## AG-014: Profiling, compiler listings and artifact inspection {#ag-014}
+
+Agents profile chartered profile configurations they launch themselves, read the captures as observed evidence, inspect configuration outputs read-only and make compiler listings of project sources. Linux and Windows, like the rest of agentic operation; macOS refuses every agent class.
+
+### What changed
+
+- **Operation classes.** `profile.capture` and `artifacts.inspect` (contracts `OperationClass`, now 11), allowed where agent debugging is available. They are an addendum to ADR 0077 within the D12 Stage C scope. The process privilege is admitted in an agent session only for `tests.run`, `profile.capture` and `artifacts.inspect` (`access::runs_processes`); `run_task` stays refused.
+- **Profiling** (`ide_core::agent_inspect`): `agent_profile_run` launches a chartered configuration whose fingerprint is unchanged, of kind Profile and with no pre-launch steps, for 1 to 60 s. One agent capture runs at a time over all sessions, and it counts against the launch budget. The poll stops a capture at its duration and cancels it past 32 MiB (checked each second, only while an agent capture runs). `agent_profile_read` gives the total and at most 20 hot spots, recorded once as `Observed` evidence (subsystem `profiler`). `agent_profile_stop` stops the session's own capture.
+- **No attach.** Agents have no profiler attach and no process-id input. The tool takes `configuration` and `seconds` and nothing else, and a launch or attach configuration is refused.
+- **Artifacts and listings.** `agent_inspect_output` inspects the configuration's program, below its folder, read-only and in process. `agent_listing` asks the installed listing provider (ADR 0075) to list a source file given relative to the configuration's project; absolute paths and `..` are refused. `agent_artifact_read` reads only artifacts the session opened (at most 16, 20 items each), recorded once as evidence (subsystem `artifacts`).
+- **Containment and ownership.** The profiled program and the listing compiler carry the session's `Holder`, so they start under its supervisor (ADR 0102). The ledger records `Capture` and `Listing`. Cleanup and take-over stop running captures and cancel running listings; finished captures stay in the Profiler as the person's.
+- **Tools.** `sorite.profile_run`, `profile_read`, `profile_stop`, `artifact_inspect`, `artifact_listing` and `artifact_read`, registered only with the other agent tools. Reads use the sharing grant; runs and stops are charter-bound.
+- **Guide.** [Profiling and compiler listings](../guides/ai.md#profiling-and-compiler-listings), with a native screenshot of the request (`guides/ai/agent-profile`, Python example workspace).
+
+### Required tests
+
+| Requirement | Test (`crates/ide-core/tests/agent_inspect.rs`) |
+|---|---|
+| Duration budget | `the_duration_budget_stops_a_capture`: 0 and 61 s refused; a 15 s program profiled for 1 s ends well under 10 s with limit `Duration` |
+| Size budget | `the_size_budget_cancels_a_capture`: a 33 MiB capture is cancelled with limit `Size` and no hot spots |
+| No attach path | `there_is_no_attach_path_and_the_class_and_charter_are_needed`: launch configuration refused ("not a profile configuration"); unchartered configuration and missing class refused; tool schema is exactly `configuration`, `seconds` with no other field |
+| Person's captures untouched | `the_persons_captures_are_never_touched_and_cleanup_stops_the_sessions`: read and stop of the person's capture refused ("does not own"); it runs on through the session's cleanup, which stops the agent's own capture (`capture N: stopped`) and hands the result to the person |
+| Summaries as evidence | `a_capture_of_an_agent_launch_is_read_as_evidence`: holder is the session; total 10, `hot` 4/7; one `profiler` record, not duplicated |
+| Artifacts read-only | `a_configurations_output_is_inspected_read_only`; `listings_are_made_only_of_the_projects_sources` (path escapes refused; real `rustc` MIR listing owned by the session) |
+
+### Checks
+
+- `cargo test -p ide-core --features testing` for `agent_inspect` (7), `agent_access` (12), `agent_observe` (12), `agent_tests` (6), `agent_cleanup` (15), `agent_debug` (13), `agent_evidence` (8), `agent_runs` (11), `agent_scans` (4), `agent_sessions` (17), `profiling` (12), `artifacts` (22), `capabilities` (11), `ai_tools` (6), `access` (11) and the library tests (286): all pass. `ide-workbench` and `ide-contracts` tests pass; desktop `agent` tests (6) pass.
+- `cargo test -p ide-agent-product --test product`: 6 checks passed on Linux, with the two classes among the landed ones.
+- Updated expectations: `agent_access` (class list, tool arguments; the many refusals in the every-tool test now trip the refusal flood limit, so the test continues in a fresh session and checks the drain reason), `agent_observe` (read tools use the sharing grant).
+- Workspace clippy and the Windows cross clippy (`x86_64-pc-windows-gnu`) are clean, as are `cargo fmt`, the language-matrix and reference checks, and the docs build.
+
+### Limits
+
+- Exercised with a synthetic profiler, the test supervisor and real `rustc` on Linux. No real profiler was run by an agent, and Windows and macOS were not run for this package locally.
+- The size check runs once a second, so a capture can pass 32 MiB by up to one second of writing before it is cancelled.
+- The agent reads totals and hot spots, not the flame graph or raw capture.
+- Configurations with pre-launch steps are refused rather than run (tasks stay out of agent sessions).

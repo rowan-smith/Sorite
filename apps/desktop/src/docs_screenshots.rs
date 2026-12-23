@@ -1107,6 +1107,69 @@ fn ai_agent_tests(theme: &str) {
     shoot(&mut h, "guides/ai/agent-tests", theme);
 }
 
+/// A profiling request (AG-014): the agent asks to profile one chartered
+/// profile configuration (`profile.capture`) and to inspect what it runs
+/// (`artifacts.inspect`); the dialog lists both, each with its bound.
+fn ai_agent_profile(theme: &str) {
+    use ide_core::contracts::wire::{CharterRequest, RootId};
+    use ide_core::runconfig::{RunConfiguration, RunKind, Scope};
+    let url = stub_model("1. Profile the price report for 20 s\n2. Read the hot spots");
+    let ws = example(theme, "python").settings(&ai_settings_for(theme, &url));
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("shop/prices.py"));
+    h.state_mut().ide.set_workspace_sharing(true).unwrap();
+    let _ = h.state_mut().ide.request_projects();
+    wait_long(
+        &mut h,
+        "the project",
+        |app| matches!(app.ide.projects(), ide_core::ProjectsState::Ready(r) if !r.projects.is_empty()),
+    );
+    let ide_core::ProjectsState::Ready(report) = h.state().ide.projects() else {
+        unreachable!()
+    };
+    let project = report.projects[0].id.clone();
+    let mut config = RunConfiguration::new("prices", "Price report", RunKind::Profile);
+    config.project = Some(project);
+    config.module = Some("shop".into());
+    h.state_mut()
+        .ide
+        .save_run_configuration(config, Scope::Private, None)
+        .unwrap();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("sorite.ai.showAgents", &ctx);
+    frames(&mut h, 2);
+    let (_, run) = h
+        .state_mut()
+        .ide
+        .conversation_new_run("Why is the price report slow?", false, true)
+        .unwrap();
+    wait_until(&mut h, "the plan", |app| {
+        app.ide.ai().agent_runs().any(|(_, s)| {
+            s.agent
+                .run
+                .as_ref()
+                .is_some_and(|r| r.state().label() == "waiting for plan approval")
+        })
+    });
+    let root = RootId(h.state().ide.roots()[0].id().0);
+    let request = CharterRequest {
+        roots: vec![root],
+        configurations: vec!["prices".into()],
+        tests: Vec::new(),
+        classes: vec!["profile.capture".into(), "artifacts.inspect".into()],
+        budgets: None,
+        purpose: "Profile the price report to find where the time goes".into(),
+    };
+    h.state_mut()
+        .ide
+        .agent_request_charter(run, &request)
+        .unwrap();
+    h.state_mut().review_charter(run);
+    settle(&mut h);
+    h.state_mut().toasts.clear();
+    shoot(&mut h, "guides/ai/agent-profile", theme);
+}
+
 /// Find Context in Index (P4-033): the question's names looked up in the
 /// symbol index, one suggestion added, and the preview listing every
 /// shared item with its source and class.
@@ -2534,6 +2597,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/ai/no-provider", ai_no_provider, DARK),
     ("guides/ai/agents", ai_agents, BOTH),
     ("guides/ai/agent-tests", ai_agent_tests, BOTH),
+    ("guides/ai/agent-profile", ai_agent_profile, BOTH),
     ("guides/ai/chat", ai_chat, BOTH),
     ("guides/ai/context", ai_context, BOTH),
     ("guides/ai/citations", ai_citations, BOTH),

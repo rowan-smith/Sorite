@@ -239,6 +239,11 @@ pub(crate) struct ObserveState {
     pub(crate) evidence: crate::agent_evidence::EvidenceState,
     /// The session's test runs (AG-013), bounded by its launch budget.
     pub(crate) test_runs: Vec<crate::agent_tests::AgentTestRun>,
+    /// The session's captures (AG-014), bounded by its launch budget.
+    pub(crate) captures: Vec<crate::agent_inspect::AgentCapture>,
+    /// Artifacts and listings it opened, at most
+    /// [`crate::agent_inspect::MAX_AGENT_ARTIFACTS`].
+    pub(crate) artifacts: Vec<crate::agent_inspect::AgentArtifact>,
 }
 
 /// What an execution operation led to, as the agent is told.

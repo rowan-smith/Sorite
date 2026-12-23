@@ -183,6 +183,8 @@ The audit trail is the same mechanism as `ide_core::access::AuditEntry`, extende
 | `debug.terminate` | Stop an agent-owned session; terminate the debuggee only if the agent launched it | Implied by `debug.launch` | Ownership |
 | `prediction.compare` | Retrieve Sorite's deterministic prediction and the core's comparison with observed values | Off | Charter; prediction exists for the language |
 | `tests.run` | Run approved test configurations or discovered tests within them | Off | Charter |
+| `profile.capture` | Launch an approved **profile** configuration under its profiler for at most 60 s and 32 MiB; read and stop own captures (AG-014) | Off | Charter |
+| `artifacts.inspect` | Inspect an approved configuration's program read-only; make compiler listings of its project's sources through the installed listing provider (AG-014) | Off | Charter |
 
 Separately considered, **not part of this proposal**, each needing its own ADR and the owner's approval before any agent may use it:
 
@@ -316,7 +318,7 @@ The same session model applies to other subsystems. Each row reuses that subsyst
 |---|---|---|---|---|
 | Testing | Discovered tests, results, failures, durations | Run approved test configurations or discovered tests within them; cancel own runs | Free-form test arguments; editing test configurations except by proposal | Phase 3 026 |
 | Coverage | Coverage summary and per-file data of own and the person's runs | Run an approved configuration with coverage | Continuous testing toggles | Phase 3 027 |
-| Profiling | Profile summaries, hot paths, flame graph data | Start a bounded capture of an approved configuration launched by the agent; stop own captures | Attaching a profiler to an existing process; system-wide profilers needing elevation | Phase 3 031 to 033 |
+| Profiling | Profile summaries, hot paths, flame graph data | Start a bounded capture of an approved configuration launched by the agent; stop own captures | Attaching a profiler to an existing process; system-wide profilers needing elevation | Phase 3 031 to 033; agents since AG-014 |
 | Compiler listings and artifacts | Listings, disassembly, IL and bytecode views (read-only) | Produce a listing through an approved listing provider (ADR 0075) for an approved configuration's output | Running arbitrary listing tools | Phase 3 021 to 025 (done) |
 | Language intelligence | Definitions, references, hierarchies, diagnostics, inspections (Existing) | Proposals: rename, code actions, format (Existing direction, ADR 0056) | Anything that writes without review | Existing, P4-033 |
 | Version control | Status, diff, history, annotation (provider-neutral) | Proposals: staged change sets, commit messages | Commit, push, rebase, reset, checkout, stash drop, branch deletion | Existing, 036 |

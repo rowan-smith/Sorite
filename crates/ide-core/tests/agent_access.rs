@@ -158,13 +158,16 @@ const ALL: &[&str] = &[
     "debug.terminate",
     "prediction.compare",
     "tests.run",
+    "profile.capture",
+    "artifacts.inspect",
 ];
 
 /// The access decisions (AG-006, 2026-12-18; normal sessions, 2026-12-22):
 /// where agent debugging is unavailable (macOS product builds) agents get
 /// no operation class; where it is available (Linux, Windows, test builds)
 /// only the classes of the packages that have landed (AG-007 to AG-009,
-/// and `tests.run` with AG-013).
+/// `tests.run` with AG-013, `profile.capture` and `artifacts.inspect`
+/// with AG-014).
 #[test]
 fn agents_get_only_landed_classes_and_none_where_unavailable() {
     for class in OperationClass::ALL {
@@ -186,7 +189,9 @@ fn agents_get_only_landed_classes_and_none_where_unavailable() {
             "debug.disassembly",
             "debug.terminate",
             "prediction.compare",
-            "tests.run"
+            "tests.run",
+            "profile.capture",
+            "artifacts.inspect"
         ]
     );
     const {
@@ -584,13 +589,30 @@ fn commands_reach_agents_only_through_their_descriptor_and_ownership() {
 fn every_agent_tool_in_a_session_goes_through_the_charter() {
     let mut f = fixture(true);
     let mut tools = AgentTools::new("p/m");
-    let binding = approve(&mut f.ide, tools.run(), route(), ALL);
+    let mut binding = approve(&mut f.ide, tools.run(), route(), ALL);
     tools.bind_agent_session(Some(binding));
     tools.set_endpoint(&route().endpoint);
     let registry = f.ide.tool_registry();
     let defs: Vec<_> = registry.tools().to_vec();
     assert!(defs.len() >= 10);
     for (i, def) in defs.iter().enumerate() {
+        // The refusals below are a flood (more than ten a minute): the
+        // session drains, and the rest go to a fresh one.
+        let state = f.ide.agent_session(binding.session).unwrap().state;
+        if state != ide_core::agent_sessions::AgentSessionState::Active {
+            assert!(
+                matches!(
+                    state,
+                    ide_core::agent_sessions::AgentSessionState::Draining(
+                        ide_core::agent_sessions::EndReason::RefusalFlood
+                    )
+                ),
+                "{state:?}"
+            );
+            f.ide.agent_cleanup_at(std::time::Instant::now());
+            binding = approve(&mut f.ide, tools.run(), route(), ALL);
+            tools.bind_agent_session(Some(binding));
+        }
         let before = f.ide.agent_session(binding.session).unwrap().audit.len();
         // The agent's debugging tools parse their arguments before they
         // act: give them well-formed ones naming nothing that exists.
@@ -613,6 +635,15 @@ fn every_agent_tool_in_a_session_goes_through_the_charter() {
             "sorite.propose_fix" => serde_json::json!({ "diagnosis": 999, "explanation": "x" }),
             "sorite.tests_run" => serde_json::json!({ "project": "none" }),
             "sorite.tests_results" | "sorite.tests_cancel" => serde_json::json!({ "run": 999 }),
+            "sorite.profile_run" => serde_json::json!({ "configuration": "none", "seconds": 5 }),
+            "sorite.profile_read" | "sorite.profile_stop" => {
+                serde_json::json!({ "capture": 999 })
+            }
+            "sorite.artifact_inspect" => serde_json::json!({ "configuration": "none" }),
+            "sorite.artifact_listing" => {
+                serde_json::json!({ "configuration": "none", "path": "lib.rs", "kind": "mir" })
+            }
+            "sorite.artifact_read" => serde_json::json!({ "artifact": 999 }),
             _ => serde_json::json!({}),
         };
         let input = ide_ai::tools::ToolInput::new(&def.id, args, String::new(), Vec::new());
@@ -623,12 +654,18 @@ fn every_agent_tool_in_a_session_goes_through_the_charter() {
             };
             ide_ai::tools::ToolHost::start_tool(&mut s, i as u64 + 1, &input, &def.limits, None)
         };
-        let after = f.ide.agent_session(binding.session).unwrap().audit.len();
+        let audit = &f.ide.agent_session(binding.session).unwrap().audit;
+        let after = audit.len()
+            - audit[before..]
+                .iter()
+                .filter(|r| r.operation == "transition")
+                .count();
         assert_eq!(
             after,
             before + 1,
-            "{} was not accounted in the session",
-            def.id
+            "{} was not accounted in the session: {:?}",
+            def.id,
+            &f.ide.agent_session(binding.session).unwrap().audit[before..]
         );
         match def.id.as_str() {
             "sorite.run_task" => {

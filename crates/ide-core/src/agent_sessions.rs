@@ -415,6 +415,8 @@ pub enum OwnedResource {
     Breakpoint(u64),
     TestRun(u64),
     Capture(u64),
+    /// A compiler listing the session's compiler run makes (AG-014).
+    Listing(u64),
     TempFolder(PathBuf),
     LanguageServerHold(String),
 }
@@ -660,6 +662,13 @@ impl AgentSessions {
     }
 
     /// Every operation awaiting its effect, over the sessions not closed.
+    /// Every live session's captures (AG-014).
+    pub(crate) fn captures_all(&self) -> Vec<(AgentSessionId, crate::agent_inspect::AgentCapture)> {
+        self.live()
+            .flat_map(|s| s.observe.captures.iter().map(|c| (s.id, c.clone())))
+            .collect()
+    }
+
     pub(crate) fn awaiting_all(&self) -> Vec<(AgentSessionId, crate::agent_observe::Awaiting)> {
         self.live()
             .flat_map(|s| s.observe.awaiting.iter().map(|w| (s.id, w.clone())))
@@ -2045,7 +2054,8 @@ impl Ide {
                 // A running agent test run is contained under the session's
                 // supervisor, which ends with it: stopped, not handed over.
                 OwnedResource::TestRun(t) => self.agent_end_test_run(id, *t),
-                OwnedResource::Capture(c) => format!("capture {c}: handed to you"),
+                OwnedResource::Capture(c) => self.agent_end_capture(id, *c),
+                OwnedResource::Listing(l) => self.agent_end_listing(*l),
                 OwnedResource::LanguageServerHold(k) => {
                     format!("language server hold {k}: stays with its debug session")
                 }
@@ -2138,6 +2148,9 @@ impl Ide {
             let soon = Instant::now() + CLEANUP_POLL;
             due = Some(due.map_or(soon, |d| d.min(soon)));
         }
+        if let Some(capture) = self.agent_capture_deadline() {
+            due = Some(due.map_or(capture, |d| d.min(capture)));
+        }
         due
     }
 
@@ -2162,6 +2175,7 @@ impl Ide {
         let draining = agents.draining();
         self.agent_prune_kept_breakpoints();
         self.agent_observe_tick(now);
+        self.agent_capture_tick(now);
         self.agent_tools_sync();
         if !ended.is_empty() {
             self.with_agent_sessions(|a, cx| {
@@ -2285,7 +2299,8 @@ impl Ide {
         for r in &ledger {
             let line = match r {
                 OwnedResource::TestRun(t) => self.agent_end_test_run(id, *t),
-                OwnedResource::Capture(c) => format!("capture {c}: stopped"),
+                OwnedResource::Capture(c) => self.agent_end_capture(id, *c),
+                OwnedResource::Listing(l) => self.agent_end_listing(*l),
                 OwnedResource::LanguageServerHold(k) => {
                     format!("language server hold {k}: released with its debug session")
                 }
