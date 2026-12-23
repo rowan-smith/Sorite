@@ -266,6 +266,22 @@ struct CompletionSession {
     selected: usize,
 }
 
+/// Templates offered as completion items at once.
+const MAX_TEMPLATE_COMPLETIONS: usize = 64;
+
+/// The template a fast-path completion item stands for.
+fn template_index(item: &CompletionItem) -> Option<usize> {
+    item.data
+        .as_ref()?
+        .get("soriteTemplate")?
+        .as_u64()
+        .map(|i| i as usize)
+}
+
+fn is_template_item(item: &CompletionItem) -> bool {
+    template_index(item).is_some()
+}
+
 /// A completion entry as the UI shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompletionEntry {
@@ -1270,7 +1286,16 @@ impl Ide {
         if self.request_embedded_completion(id) || self.request_analysis_completion(id) {
             return Ok(());
         }
-        self.semantic_target(id, SemanticOp::Completion)?;
+        if let Err(err) = self.semantic_target(id, SemanticOp::Completion) {
+            // No server to ask: the fast path alone (live templates), or
+            // why there is nothing.
+            return if self.start_template_completion(id) {
+                Ok(())
+            } else {
+                Err(err)
+            };
+        }
+        let fast = self.template_completion_items(id);
         let doc = &self.documents[&id];
         let caret = doc.selection.head;
         let line = doc.text.char_to_line(caret);
@@ -1288,8 +1313,9 @@ impl Ide {
             request_revision: doc.revision(),
             line,
             line_prefix: doc.text.slice_to_string(line_start..anchor),
-            items: Vec::new(),
-            resolved: Vec::new(),
+            // The fast path first: templates show while the server works.
+            resolved: vec![true; fast.len()],
+            items: fast,
             is_incomplete: false,
             loading: true,
             filtered: Vec::new(),
@@ -1309,6 +1335,7 @@ impl Ide {
         } else {
             self.cancel_semantic(SemanticOp::CompletionResolve);
             self.semantic.completion = Some(session);
+            self.completion_refilter();
         }
         let request = SemanticRequest::Completion {
             position: lsp_types::Position::new(p.line, p.character),
@@ -1380,6 +1407,74 @@ impl Ide {
         };
         self.semantic.completion = Some(session);
         self.completion_refilter();
+    }
+
+    /// The fast-path completion items of `id`: its live templates (not
+    /// the surround ones), each replacing the typed word; labelled
+    /// "Template" and ranked after other items with the same score.
+    fn template_completion_items(&self, id: DocumentId) -> Vec<CompletionItem> {
+        self.templates_for(id)
+            .into_iter()
+            .filter(|t| !t.surround)
+            .take(MAX_TEMPLATE_COMPLETIONS)
+            .map(|t| CompletionItem {
+                label: t.prefix.clone(),
+                kind: Some(lsp_types::CompletionItemKind::SNIPPET),
+                detail: Some(if t.description.is_empty() {
+                    "Template".to_owned()
+                } else {
+                    format!("Template: {}", t.description)
+                }),
+                filter_text: Some(t.prefix),
+                sort_text: Some(format!("~{:04}", t.index)),
+                data: Some(serde_json::json!({ "soriteTemplate": t.index })),
+                ..CompletionItem::default()
+            })
+            .collect()
+    }
+
+    /// Open the popup with the templates alone (no server to ask);
+    /// false when none applies.
+    fn start_template_completion(&mut self, id: DocumentId) -> bool {
+        let items = self.template_completion_items(id);
+        let Some(doc) = self.documents.get(&id) else {
+            return false;
+        };
+        let caret = doc.selection.head;
+        let line = doc.text.char_to_line(caret);
+        let line_start = doc.text.line_to_char(line);
+        let mut anchor = caret;
+        while anchor > line_start && doc.text.char_at(anchor - 1).is_some_and(is_word) {
+            anchor -= 1;
+        }
+        let typed = doc.text.slice_to_string(anchor..caret).to_lowercase();
+        if typed.is_empty()
+            || !items
+                .iter()
+                .any(|i| i.label.to_lowercase().starts_with(&typed))
+        {
+            return false;
+        }
+        let (revision, line_prefix) =
+            (doc.revision(), doc.text.slice_to_string(line_start..anchor));
+        self.cancel_semantic(SemanticOp::CompletionResolve);
+        self.semantic.completion = Some(CompletionSession {
+            doc: id,
+            key: None,
+            anchor,
+            request_caret: caret,
+            request_revision: revision,
+            line,
+            line_prefix,
+            resolved: vec![true; items.len()],
+            items,
+            is_incomplete: false,
+            loading: false,
+            filtered: Vec::new(),
+            selected: 0,
+        });
+        self.completion_refilter();
+        true
     }
 
     /// The completion popup's content, if it is open.
@@ -1566,6 +1661,13 @@ impl Ide {
             .ok_or("the document was closed")?;
         let item = &session.items[index];
         let caret = doc.selection.head;
+        if let Some(template) = template_index(item) {
+            // A template replaces the typed word, indented like its line.
+            if caret < session.anchor || doc.revision() < session.request_revision {
+                return Err("the text changed".into());
+            }
+            return self.expand_template(session.doc, template, session.anchor..caret);
+        }
         let unchanged = doc.revision() == session.request_revision;
         // Convert a server position that was computed for the request
         // text. Positions are trusted on unchanged lines and before the
@@ -3540,12 +3642,40 @@ impl Ide {
                 is_incomplete,
             } => {
                 if let Some(session) = &mut self.semantic.completion {
+                    // The item the person has selected stays selected when
+                    // the server's items arrive (P4-023 progressive
+                    // completion); the fast-path templates stay after them.
+                    let chosen = session
+                        .filtered
+                        .get(session.selected)
+                        .filter(|_| session.selected > 0)
+                        .map(|&i| session.items[i].label.clone());
+                    let fast: Vec<CompletionItem> = session
+                        .items
+                        .drain(..)
+                        .filter(is_template_item)
+                        .filter(|t| !items.iter().any(|s| s.label == t.label))
+                        .collect();
                     session.resolved = vec![false; items.len()];
+                    session
+                        .resolved
+                        .extend(std::iter::repeat_n(true, fast.len()));
                     session.items = items;
+                    session.items.extend(fast);
                     session.is_incomplete = is_incomplete;
                     session.loading = false;
                     session.selected = 0;
                     self.completion_refilter();
+                    if let Some(label) = chosen
+                        && let Some(session) = &mut self.semantic.completion
+                        && let Some(at) = session
+                            .filtered
+                            .iter()
+                            .take(MAX_VISIBLE_COMPLETIONS)
+                            .position(|&i| session.items[i].label == label)
+                    {
+                        session.selected = at;
+                    }
                     self.resolve_selected_completion();
                 }
             }

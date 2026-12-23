@@ -122,6 +122,8 @@ description = "A to-do comment"
 languages = ["rust", "typescript"]   # leave out for every language
 ```
 
+**Templates in the completion list.** Templates (other than surround templates) are in the completion list as soon as it opens, labelled *Template*, while the language server is still working out its suggestions. When the server answers, its items are added above them, and the item you have already selected stays selected. Accepting a template expands it like **Tab** does. In a file with no language server, Ctrl+Space shows the templates that match the word before the caret.
+
 **Template sets.** To keep templates in groups, put each group in its own file in the `templates` folder next to `settings.toml`, such as `templates/rust.toml`. A set file has the same `[[template]]` tables, plus an optional `description`, and `enabled = false` keeps a set without using it. Sets come after the templates in `settings.toml`, in file-name order, and all user templates together are limited to 256. Sorite reads the folder the first time a template is used and keeps it until it restarts. It reads up to 32 files of 256 KiB each, and skips a file that is not valid TOML.
 
 **Postfix completion** comes from the language server where it offers it. For example, rust-analyzer turns `ready.if` into `if ready { }` when you pick its `if` item.

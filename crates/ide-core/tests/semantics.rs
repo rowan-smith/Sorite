@@ -2016,3 +2016,56 @@ fn template_sets_from_the_configuration_folder() {
         text(&f.ide, main)
     );
 }
+
+/// P4-023 progressive completion (adaptive hybrid intelligence, fast
+/// path): live templates are in the list at once, while the server is
+/// still answering; the item the person selected stays selected when the
+/// server's items arrive; a template is expanded like Tab expands it.
+/// Without a server the templates alone are offered.
+#[test]
+fn templates_show_at_once_and_the_selection_survives_the_servers_answer() {
+    let settings = "[[template]]\nprefix = \"hel_a\"\nbody = \"a($1)\"\ndescription = \"first\"\n\n[[template]]\nprefix = \"hel_b\"\nbody = \"b(${1:x})\"\n";
+    let mut f = fixture_with_options(
+        &["--semantic", "--delay", "textDocument/completion=300"],
+        &[("src/main.rs", MAIN), ("notes.txt", "hel\n")],
+        settings,
+        |_| {},
+    );
+    let main = open(&mut f, "src/main.rs");
+    caret_after(&mut f.ide, main, "    hel");
+    f.ide
+        .request_completion(main, CompletionTrigger::Invoked)
+        .unwrap();
+    let view = f.ide.completion().unwrap();
+    assert!(view.loading, "the server has not answered");
+    let labels: Vec<&str> = view.entries.iter().map(|e| e.label.as_str()).collect();
+    assert_eq!(labels, ["hel_a", "hel_b"], "the templates at once");
+    assert_eq!(view.entries[0].detail.as_deref(), Some("Template: first"));
+    select(&mut f.ide, "hel_b");
+    wait_completion(&mut f.ide, "helper");
+    let view = f.ide.completion().unwrap();
+    assert_eq!(
+        view.entries[view.selected].label, "hel_b",
+        "the selection is kept: {view:?}"
+    );
+    assert!(
+        view.entries.iter().any(|e| e.label == "hel_a"),
+        "templates stay"
+    );
+    f.ide.completion_accept().unwrap();
+    assert!(
+        text(&f.ide, main).contains("    b(x)\n"),
+        "{}",
+        text(&f.ide, main)
+    );
+
+    // No server for a text file: the templates alone.
+    let notes = f.ide.open_file(&f.root.join("notes.txt")).unwrap();
+    caret_after(&mut f.ide, notes, "hel");
+    f.ide
+        .request_completion(notes, CompletionTrigger::Invoked)
+        .unwrap();
+    let view = f.ide.completion().unwrap();
+    assert!(!view.loading);
+    assert_eq!(view.entries.len(), 2);
+}
