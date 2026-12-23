@@ -36,6 +36,9 @@ impl Fixture {
         let config = dir.path().join("config");
         fs::create_dir_all(&root).unwrap();
         fs::create_dir_all(&config).unwrap();
+        // Proposals name real paths. The temporary folder is a link on macOS
+        // and may be a short name on Windows.
+        let root = ide_core::workspace::canonicalize(&root).unwrap();
         Self {
             _dir: dir,
             root,
