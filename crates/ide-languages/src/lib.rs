@@ -38,5 +38,6 @@ pub use language::{
 };
 pub use syntax::{GrammarId, HighlightClass, HighlightSpan, SyntaxEdit, SyntaxError, SyntaxTree};
 pub use syntax_service::{
-    Highlights, LiteralsSpec, RegionSet, SyntaxDoc, SyntaxLimits, SyntaxService, SyntaxUpdate,
+    Enclosing, Highlights, LiteralsSpec, MAX_ENCLOSING, RegionSet, SyntaxDoc, SyntaxLimits,
+    SyntaxService, SyntaxUpdate,
 };

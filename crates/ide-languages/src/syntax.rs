@@ -673,6 +673,37 @@ impl SyntaxTree {
         }
     }
 
+    /// The byte ranges of the syntax nodes that contain `range` and are
+    /// larger than it, innermost first, at most `max` (P4-023 structural
+    /// selection). Empty without a tree.
+    pub fn enclosing_ranges(&self, range: Range<usize>, max: usize) -> Vec<Range<usize>> {
+        let Some(tree) = &self.tree else {
+            return Vec::new();
+        };
+        let Some(mut node) = tree
+            .root_node()
+            .descendant_for_byte_range(range.start, range.end)
+        else {
+            return Vec::new();
+        };
+        let mut out: Vec<Range<usize>> = Vec::new();
+        loop {
+            let r = node.byte_range();
+            if r.start <= range.start && r.end >= range.end && r != range && out.last() != Some(&r)
+            {
+                out.push(r);
+                if out.len() >= max {
+                    break;
+                }
+            }
+            match node.parent() {
+                Some(parent) => node = parent,
+                None => break,
+            }
+        }
+        out
+    }
+
     /// Classified, non-overlapping spans intersecting `byte_range`.
     pub fn highlights(&self, rope: &Rope, byte_range: Range<usize>) -> Vec<HighlightSpan> {
         self.highlights_with_regions(rope, byte_range, &[])

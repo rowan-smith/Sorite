@@ -1721,3 +1721,25 @@ fn hostile_drops_are_bounded_and_never_block() {
     let opened = h.state().ide.documents().count() - before;
     assert!(opened <= crate::app::MAX_DROPPED_FILES, "{opened} opened");
 }
+
+#[test]
+fn expand_selection_keys_grow_and_shrink_by_syntax() {
+    let (_dir, mut h) = editor_in("conf.toml", "[table]\nkey = \"value\"\n", "", None);
+    caret(&mut h, 10);
+    let grow = Modifiers::COMMAND | Modifiers::SHIFT | Modifiers::ALT;
+    h.key_press_modifiers(grow, Key::ArrowRight);
+    let mut grown = core_selection(&h);
+    for _ in 0..200 {
+        if grown != (10, 10) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        frames(&mut h, 1);
+        grown = core_selection(&h);
+    }
+    assert_eq!(grown, (8, 11), "the key's bare name");
+    h.key_press_modifiers(grow, Key::ArrowLeft);
+    frames(&mut h, 2);
+    assert_eq!(core_selection(&h), (10, 10), "back to the caret");
+    assert_eq!(active_text(h.state()), "[table]\nkey = \"value\"\n");
+}

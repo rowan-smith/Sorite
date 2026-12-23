@@ -63,7 +63,7 @@ pub const MAX_DIAGNOSTIC_FILES: usize = 1_000;
 pub const MAX_DIAGNOSTICS_PER_FILE: usize = 1_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Purpose {
+pub(crate) enum Purpose {
     Plain,
     /// Resolve the selected completion item to show its details.
     ResolveView(usize),
@@ -621,6 +621,8 @@ pub(crate) struct SemanticState {
     pub(crate) unused: crate::session::unused_code::UnusedState,
     /// Structural search and its server requests (P4-019).
     pub(crate) structural: crate::session::structural_search::StructuralSearchState,
+    /// Expand and Shrink Selection (P4-023).
+    pub(crate) selection_steps: crate::session::structural_selection::SelectionSteps,
     /// Framework facts of one project (P4-020).
     pub(crate) frameworks: crate::session::frameworks::FrameworkState,
 }
@@ -807,7 +809,7 @@ impl Ide {
 
     /// Send `request` for `id`, replacing an outstanding request of the
     /// same kind.
-    fn send_semantic(
+    pub(crate) fn send_semantic(
         &mut self,
         id: DocumentId,
         request: SemanticRequest,
@@ -3457,6 +3459,16 @@ impl Ide {
                 self.retry_full_tokens(pending.ticket.document);
                 return;
             }
+            Err(message) if op == SemanticOp::SelectionRanges => {
+                // The syntax tree's ranges still apply.
+                log::debug!("selection ranges failed: {message}");
+                self.selection_server_answer(
+                    pending.ticket.document,
+                    pending.ticket.revision,
+                    None,
+                );
+                return;
+            }
             Err(message) => {
                 if op == SemanticOp::Completion
                     && let Some(session) = &mut self.semantic.completion
@@ -3949,6 +3961,9 @@ impl Ide {
                         return;
                     }
                 }
+            }
+            SemanticResponse::SelectionRanges(chains) => {
+                self.selection_server_answer(id, pending.ticket.revision, Some(chains));
             }
             SemanticResponse::Folds(folds) => {
                 self.semantic.folds = Some(Folds {

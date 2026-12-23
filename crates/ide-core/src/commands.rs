@@ -31,6 +31,10 @@ pub mod ids {
     pub const UNDO: &str = "edit.undo";
     pub const REDO: &str = "edit.redo";
     pub const SELECT_ALL: &str = "edit.selectAll";
+    /// Grow every selection to the next syntax node (P4-023).
+    pub const EXPAND_SELECTION: &str = "edit.expandSelection";
+    /// Back to the selections before the last expansion (P4-023).
+    pub const SHRINK_SELECTION: &str = "edit.shrinkSelection";
     pub const TOGGLE_THEME: &str = "view.toggleTheme";
     pub const COMMAND_PALETTE: &str = "view.commandPalette";
     pub const TOGGLE_PROBLEMS: &str = "view.toggleProblems";
@@ -720,7 +724,7 @@ fn builtin_group(id: &str) -> &'static str {
         | NEW_WINDOW
         | OPEN_FOLDER => "open",
         CUT | COPY | PASTE | SELECT_ALL => "clipboard",
-        UNDO | REDO | FIND | REPLACE => "edit",
+        UNDO | REDO | FIND | REPLACE | EXPAND_SELECTION | SHRINK_SELECTION => "edit",
         GOTO_DEFINITION
         | GOTO_IMPLEMENTATIONS
         | FIND_REFERENCES
@@ -851,6 +855,8 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::UNDO,
         ids::REDO,
         ids::SELECT_ALL,
+        ids::EXPAND_SELECTION,
+        ids::SHRINK_SELECTION,
         ids::FIND,
         ids::REPLACE,
         ids::GO_TO_LINE,
@@ -1313,6 +1319,8 @@ impl CommandRegistry {
             ),
             (ids::INTERRUPTED_CHANGES, "Review Interrupted Changes…"),
             (ids::SELECT_ALL, "Select All"),
+            (ids::EXPAND_SELECTION, "Expand Selection"),
+            (ids::SHRINK_SELECTION, "Shrink Selection"),
             (ids::FIND, "Find"),
             (ids::REPLACE, "Replace"),
             (ids::FIND_IN_FILES, "Find in Files"),

@@ -1096,3 +1096,123 @@ fn switching_workspace_stops_services_without_blocking() {
         ide.service_statuses().is_empty() || ide.service_statuses().iter().all(|s| s.pid.is_none())
     );
 }
+
+#[test]
+fn expand_selection_follows_the_syntax_tree_and_shrink_retraces_it() {
+    let f = fixture();
+    let mut ide = ide(&f);
+    // TypeScript has a grammar and, in these tests, no server: the
+    // syntax worker alone answers.
+    let id = ide.open_file(&f.root.join("app.ts")).unwrap();
+    spans(&mut ide, id, 0..1);
+    // "const answer: number = 42;": the caret inside `answer`.
+    ide.set_selection(id, Selection::caret(8));
+    let mut grown = Vec::new();
+    for _ in 0..3 {
+        let before = ide.document(id).unwrap().selection;
+        ide.expand_selection(id).unwrap();
+        poll_until(&mut ide, |ide, _| {
+            ide.document(id).unwrap().selection != before
+        });
+        let s = ide.document(id).unwrap().selection;
+        grown.push((s.start(), s.end()));
+    }
+    assert_eq!(
+        grown,
+        [(6, 12), (6, 25), (0, 26)],
+        "identifier, declarator, declaration"
+    );
+
+    ide.shrink_selection(id).unwrap();
+    let s = ide.document(id).unwrap().selection;
+    assert_eq!((s.start(), s.end()), (6, 25));
+    ide.shrink_selection(id).unwrap();
+    ide.shrink_selection(id).unwrap();
+    assert_eq!(ide.document(id).unwrap().selection, Selection::caret(8));
+
+    // A selection moved by hand starts a new history.
+    ide.expand_selection(id).unwrap();
+    poll_until(&mut ide, |ide, _| {
+        ide.document(id).unwrap().selection != Selection::caret(8)
+    });
+    ide.set_selection(id, Selection::caret(0));
+    ide.shrink_selection(id).unwrap();
+    assert_eq!(ide.document(id).unwrap().selection, Selection::caret(0));
+
+    // An edit made after the request drops the late answer.
+    ide.set_selection(id, Selection::caret(8));
+    ide.expand_selection(id).unwrap();
+    ide.edit(id, EditCommand::Type("x".into()));
+    let after = ide.document(id).unwrap().selection;
+    assert!(ide.wait_for_syntax(Duration::from_secs(10)));
+    for _ in 0..20 {
+        ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(ide.document(id).unwrap().selection, after);
+}
+
+#[test]
+fn expand_selection_without_any_structure_says_why() {
+    let f = fixture();
+    let mut ide = ide(&f);
+    let path = f.root.join("notes.unknownext");
+    fs::write(&path, "plain words\n").unwrap();
+    let id = ide.open_file(&path).unwrap();
+    let err = ide.expand_selection(id).unwrap_err();
+    assert!(err.contains("no grammar"), "{err}");
+}
+
+#[test]
+fn expand_selection_takes_the_servers_smaller_step_when_it_offers_one() {
+    let f = fixture();
+    let mut options = IdeOptions::new(ConfigPaths::at(&f.config));
+    options.server_overrides = vec![(
+        LanguageId::new("rust"),
+        Some(ServerConfig {
+            id: "rust-analyzer".into(),
+            command: fake_server(),
+            args: vec!["--semantic".into()],
+            settings: None,
+            inherit_env: Vec::new(),
+            runtimes: Vec::new(),
+            env: Vec::new(),
+            initialization_options: None,
+            approved: None,
+            client_commands: Vec::new(),
+        }),
+    )];
+    let mut ide = Ide::new(options);
+    ide.open_workspace(&f.root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    let main = ide.open_file(&f.root.join("src/main.rs")).unwrap();
+    poll_until(&mut ide, |ide, _| {
+        matches!(
+            ide.language_status(main).semantic,
+            SemanticStatus::Service {
+                state: ServiceState::Running,
+                ..
+            }
+        )
+    });
+    spans(&mut ide, main, 0..3);
+    // "fn main() {\n    helper();": the caret inside `helper` (16..22).
+    // The fake server's first step is the one character after the caret,
+    // smaller than the identifier the tree offers.
+    ide.set_selection(main, Selection::caret(18));
+    let mut grown = Vec::new();
+    for _ in 0..2 {
+        let before = ide.document(main).unwrap().selection;
+        ide.expand_selection(main).unwrap();
+        poll_until(&mut ide, |ide, _| {
+            ide.document(main).unwrap().selection != before
+        });
+        let s = ide.document(main).unwrap().selection;
+        grown.push((s.start(), s.end()));
+    }
+    assert_eq!(
+        grown,
+        [(18, 19), (16, 22)],
+        "server step, then the identifier both offer"
+    );
+}

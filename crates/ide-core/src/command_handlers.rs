@@ -350,6 +350,12 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
         ide.select_all(need(c)?);
         Ok(())
     }),
+    (ids::EXPAND_SELECTION, "semantics", |ide, c| {
+        ide.expand_selection(need(c)?)
+    }),
+    (ids::SHRINK_SELECTION, "semantics", |ide, c| {
+        ide.shrink_selection(need(c)?)
+    }),
     (ids::TOGGLE_THEME, "presentation", |ide, _| {
         ide.toggle_theme();
         Ok(())

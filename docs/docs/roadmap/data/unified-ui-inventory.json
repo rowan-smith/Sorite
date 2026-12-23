@@ -351,6 +351,13 @@
    "package": "NF-014",
    "note": "Keys go through the windowing layer's own clipboard events; the command acts on the focused editor"
   },
+  "edit.expandSelection": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor: keys",
+   "package": "P4-023",
+   "note": "Syntax tree from the syntax worker, merged with the language server's selection ranges when it offers them; every caret"
+  },
   "edit.find": {
    "native": "working",
    "native_entry": "palette, application menu, key",
@@ -385,6 +392,13 @@
    "place": "Editor: keys and context menu",
    "package": "NF-013",
    "note": ""
+  },
+  "edit.shrinkSelection": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor: keys",
+   "package": "P4-023",
+   "note": "Retraces the expansions while the selections are still the ones they made"
   },
   "edit.undo": {
    "native": "working",

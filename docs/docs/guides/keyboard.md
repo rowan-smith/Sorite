@@ -49,10 +49,12 @@ These keys belong to the controls themselves, not to commands, so they cannot be
 
 | Command | Windows and Linux | macOS | Id |
 |---|---|---|---|
+| Expand Selection | Ctrl+Alt+Shift+Right | ⌘⌥⇧→ | `edit.expandSelection` |
 | Find | Ctrl+F | ⌘F | `edit.find` |
 | Redo | Ctrl+Shift+Z | ⌘⇧Z | `edit.redo` |
 | Replace | Ctrl+H | ⌘H | `edit.replace` |
 | Select All | Ctrl+A | ⌘A | `edit.selectAll` |
+| Shrink Selection | Ctrl+Alt+Shift+Left | ⌘⌥⇧← | `edit.shrinkSelection` |
 | Undo | Ctrl+Z | ⌘Z | `edit.undo` |
 
 ## File

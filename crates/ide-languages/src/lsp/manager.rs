@@ -2340,6 +2340,7 @@ fn text_document_capabilities() -> TextDocumentClientCapabilities {
             ..Default::default()
         }),
         document_highlight: Some(Default::default()),
+        selection_range: Some(Default::default()),
         folding_range: Some(lsp_types::FoldingRangeClientCapabilities {
             line_folding_only: Some(true),
             range_limit: Some(super::semantic::MAX_FOLDING_RANGES as u32),

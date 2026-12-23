@@ -15,6 +15,8 @@ edit.saveLastChangeSet | Save Last Multi-File Change | Edit | other | None | Non
 edit.cancelChangeSetSave | Cancel Saving Multi-File Change | Edit | other | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 edit.reviewInterruptedChanges | Review Interrupted Changes… | Edit | other | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 edit.selectAll | Select All | Edit | clipboard | None | Some("Ctrl+A") | [Editor] | [Palette, MainMenu] | None | [] | refused(open a document first) | refused(open a document first)
+edit.expandSelection | Expand Selection | Edit | edit | None | Some("Ctrl+Shift+Alt+ArrowRight") | [Editor] | [Palette, MainMenu] | None | [] | refused(open a document first) | refused(open a document first)
+edit.shrinkSelection | Shrink Selection | Edit | edit | None | Some("Ctrl+Shift+Alt+ArrowLeft") | [Editor] | [Palette, MainMenu] | None | [] | refused(open a document first) | refused(open a document first)
 edit.find | Find | Edit | edit | Some("search") | Some("Ctrl+F") | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
 edit.replace | Replace | Edit | edit | None | Some("Ctrl+H") | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
 search.findInFiles | Find in Files | Search | other | Some("search") | Some("Ctrl+Shift+F") | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend

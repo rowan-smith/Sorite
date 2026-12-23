@@ -644,6 +644,32 @@
   },
   {
     "category": "Edit",
+    "id": "edit.expandSelection",
+    "shortcut": {
+      "macos": "⌘⌥⇧→",
+      "windowsLinux": "Ctrl+Alt+Shift+Right"
+    },
+    "source": "built-in",
+    "title": "Expand Selection",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
+    "id": "edit.shrinkSelection",
+    "shortcut": {
+      "macos": "⌘⌥⇧←",
+      "windowsLinux": "Ctrl+Alt+Shift+Left"
+    },
+    "source": "built-in",
+    "title": "Shrink Selection",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
     "id": "edit.undo",
     "shortcut": {
       "macos": "⌘Z",

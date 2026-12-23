@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-288 commands.
+290 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -79,6 +79,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Cut |  |  | an editor has focus | `edit.cut` |
 | Delete Line | Ctrl+Shift+K | ⌘⇧K | an editor has focus | `editor.deleteLine` |
 | Duplicate Line | Alt+Shift+Down | ⌥⇧↓ | an editor has focus | `editor.duplicateLine` |
+| Expand Selection | Ctrl+Alt+Shift+Right | ⌘⌥⇧→ | an editor has focus | `edit.expandSelection` |
 | Find | Ctrl+F | ⌘F | an editor has focus | `edit.find` |
 | Move Line Down | Alt+Down | ⌥↓ | an editor has focus | `editor.moveLineDown` |
 | Move Line Up | Alt+Up | ⌥↑ | an editor has focus | `editor.moveLineUp` |
@@ -89,6 +90,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Review Interrupted Changes… |  |  | always | `edit.reviewInterruptedChanges` |
 | Save Last Multi-File Change |  |  | always | `edit.saveLastChangeSet` |
 | Select All | Ctrl+A | ⌘A | an editor has focus | `edit.selectAll` |
+| Shrink Selection | Ctrl+Alt+Shift+Left | ⌘⌥⇧← | an editor has focus | `edit.shrinkSelection` |
 | Surround With Template… |  |  | an editor has focus | `editor.surroundWith` |
 | Toggle Block Comment | Alt+Shift+A | ⌥⇧A | an editor has focus | `editor.toggleBlockComment` |
 | Toggle Line Comment | Ctrl+/ | ⌘/ | an editor has focus | `editor.toggleLineComment` |

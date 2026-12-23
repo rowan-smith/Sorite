@@ -56,6 +56,17 @@ They act on every line that has a caret or a selection, as one undo step. Neighb
 
 The tokens come from the language's contribution: a language that declares none says so, and nothing changes. An extension declares them as `comments = { line = "//", block = ["/*", "*/"] }` on its language.
 
+## Structural selection
+
+| Command | Key |
+|---|---|
+| Expand Selection | **Ctrl+Alt+Shift+Right** (**⌘⌥⇧→**) |
+| Shrink Selection | **Ctrl+Alt+Shift+Left** (**⌘⌥⇧←**) |
+
+**Expand Selection** grows every caret and selection to the smallest piece of code around it: a name, then the expression or declaration that holds it, then the enclosing block, and so on out to the whole file. **Shrink Selection** steps back through those expansions. Move a caret or edit the text and the next expansion starts again from where you are.
+
+The steps come from the file's syntax tree, worked out off the editor thread, and from the language server's selection ranges when it offers them; when both answer, the smaller next step wins. A file with no grammar whose server offers no selection ranges says so, and nothing changes. An answer that arrives after you have edited the file is dropped.
+
 ## Folding
 
 The fold markers in the gutter show which blocks can fold: **v** for an open block, **>** for a folded one. Click a marker, or use the keys:

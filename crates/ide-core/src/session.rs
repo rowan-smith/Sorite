@@ -101,6 +101,8 @@ pub mod workspace_analysis;
 pub mod frameworks;
 #[path = "structural_search.rs"]
 pub mod structural_search;
+#[path = "structural_selection.rs"]
+pub mod structural_selection;
 #[path = "unused_code.rs"]
 pub mod unused_code;
 
@@ -3200,6 +3202,10 @@ impl Ide {
     fn apply_syntax_updates(&mut self) -> bool {
         let mut changed = false;
         let mut embedded = Vec::new();
+        for (key, answer) in self.syntax.take_enclosing() {
+            self.selection_syntax_answer(DocumentId(key), answer);
+            changed = true;
+        }
         for (key, update) in self.syntax.take_updates() {
             let Some(doc) = self.documents.get_mut(&DocumentId(key)) else {
                 continue; // closed since
