@@ -164,10 +164,13 @@
     },
     "debugging-testing": {
       "status": "verified",
-      "summary": "One debugpy session: stop, inspect, step, end; pytest results through its JUnit report, unittest through its output.",
+      "summary": "debugpy: stop, inspect, step, end; module launch and loopback endpoint attach (P4-026); pytest via JUnit report, unittest via output.",
       "evidence": [
         "test:crates/ide-core/tests/debug_real.rs::debugpy_stops_inspects_steps_and_ends",
-        "test:crates/ide-core/tests/python_real.rs::the_chosen_interpreter_runs_the_package_and_its_tests"
+        "test:crates/ide-core/tests/python_real.rs::the_chosen_interpreter_runs_the_package_and_its_tests",
+        "test:crates/ide-core/tests/debug_real.rs::debugpy_debugs_and_runs_a_module_by_name",
+        "test:crates/ide-core/tests/debug_real.rs::debugpy_attaches_to_a_listening_program_and_detaching_leaves_it_running",
+        "doc:docs/docs/roadmap/phase-4-validation.md#p4-026"
       ],
       "platforms": [
         "Linux x86_64 (CI runner)",

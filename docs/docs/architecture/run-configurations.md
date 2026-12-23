@@ -10,10 +10,10 @@ A **run configuration** is a named, saved way to run or debug something: an API 
 
 | Kind | Run | Debug | What it uses |
 |---|---|---|---|
-| `launch` | The project's run task for the target | Build the target, then debug what the build reported; or debug a source `program` directly | Provider tasks and debug plans |
+| `launch` | The project's run task for the target; a `module` runs by name (`python -m`, P4-026) | Build the target, then debug what the build reported; or debug a source `program` or a `module` directly | Provider tasks and debug plans |
 | `test`, `benchmark`, `profile`, `build` | The project's test, test, run or build task | `test` only | Provider tasks |
 | `custom` | A program and arguments, in the first folder | No | Tasks (custom command) |
-| `attach` | No | Attach to a process | Refused until the debugger supports attach (019) |
+| `attach` | No | Attach to a `process` (019), or to a program listening for a debugger at an `endpoint` on this computer (P4-026; endpoints from shared files need confirming) | Debug plans |
 | `compound` | Its components, in order | At most one component under the debugger | Other configurations |
 | `provider:<task id>` | One named provider task, such as `provider:script:.:dev` | No | Provider tasks |
 

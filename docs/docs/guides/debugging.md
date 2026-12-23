@@ -72,6 +72,22 @@ In the native workbench the Debugger sits in the bottom dock (bug icon in the le
 
 Closing the dock does not end a session.
 
+## Tracepoints, modules and attaching to a listening program
+
+- **Tracepoints.** A logpoint writes its message to the Console without stopping. When the debugger says which line wrote the message, **Breakpoints** also counts the logpoint's hits ("set, logged 3 times") and shows its latest three messages under it; the last 50 are kept for the session. debugpy (1.8) does not say which line wrote a message, so Python logpoints show no count.
+- **Python modules.** In a Launch configuration, set **Module** (for example `shop.cli`) instead of a program or target. Run starts `python -m shop.cli` and Debug starts the same module under debugpy, from the project's folder, with `src` on the import path for a src-layout package. Only dotted module names are accepted.
+- **Attach to a program that listens for a debugger.** Start your program with `python -m debugpy --listen 127.0.0.1:5678 --wait-for-client app.py`, then create an **Attach to Process** configuration with **Or endpoint** set to `127.0.0.1:5678` (or `localhost:5678`) and press **Debug**. Stopping the session detaches: the program goes on running.
+
+:::warning
+
+The debugger connects to whatever program listens at the endpoint and can run code in it, and any program on this computer can listen on a port. Attach only to a program you started.
+
+:::
+
+Endpoints on this computer only: Sorite refuses other hosts, a port that also listens beyond loopback (other computers could control that program), and on Linux a port opened by another user. An endpoint written in a shared configuration file is used only after you press **Allow Attaching to …** in the configuration's Debug preview; the permission lasts until Sorite closes or the endpoint changes. Agents never attach.
+
+A frame whose source is not your own says so in the call stack: `(npm package)`, `(Python package)`, `(generated)`, `(outside the workspace)`, or `(from the debugger, not a file)` for code the debugger serves itself (generated or decompiled). Async boundaries the debugger reports appear as separators that cannot be selected.
+
 ## Ask AI about the paused program
 
 **AI: Explain Debugger State**, **AI: Explain Prediction** and **AI: Suggest Fix from Debugger** (AI menu or command palette) send the paused state to your AI provider, but only after a separate permission that names where it goes (**AI: Allow Sharing Debugger State…**). The request labels what was observed and what Sorite predicted; answers must mark their own guesses as hypotheses. Resuming makes an answer out of date, and the chat says so. **AI: Stop Sharing Debugger State** withdraws the permission.

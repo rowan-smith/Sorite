@@ -194,7 +194,7 @@ Status of every Phase 4 package against what Phase 3 delivered, read from the [P
 | P4-023 Advanced editor | Partial | Phase 3 011 and 012, the native editor (NF-001 to NF-029): carets, folding, templates, sticky scroll | Structural selection, postfix, large documents; two carried defects |
 | P4-024 Testing maturity | Done | Test explorer, coverage, opt-in continuous testing (026, 027) | Persistent index, history, flaky evidence, impacted tests |
 | P4-025 Profiling maturity | Done | Profilers in six ecosystems (031 to 033) | Memory, GC and threads (approved deferral from 032), comparison, persistence |
-| P4-026 Debugging maturity | Partial | Logpoints, conditional, function and data breakpoints, attach, concurrent sessions (019) | Tracepoints, multi-process, remote attach, visualisers; real Java debugging (carried) |
+| P4-026 Debugging maturity | Done | Logpoints, conditional, function and data breakpoints, attach, concurrent sessions (019) | Tracepoints, Python module launch, loopback endpoint attach, source labels ([P4-026](#p4-026)); Java, hot reload, js-debug features and visualisers carried |
 | P4-027 Predictive debugging | Partial | Prediction in six ecosystems (020) | Exception and nullability forecasts, explanations, suggestions |
 | P4-028, P4-029 Database | Gated | `sorite.sql` language, embedded SQL, plan inspector (no connections) | Owner approval needed |
 | P4-030 Change impact | Missing | Inputs exist: VCS diffs (007), dependency graph (028), tests (026) | All |
@@ -2250,6 +2250,71 @@ Place: the Profiler (bottom dock, U14). New: the **Threads and Timeline** tab ne
 - **Thread timeline:** threads are shares, not a per-thread time axis; only Flight Recorder records GC pauses and lock waits. Formats without threads say so.
 - **Node heap profiles** hold only allocations still live at exit, so a program that frees what it allocated shows little.
 - **Kept profiles** on Windows rely on the cache folder being in the person's own profile (no ACL is set).
+
+## P4-026: Debugging maturity: tracepoints, module launch, endpoint attach {#p4-026}
+
+Logpoints now count their hits and keep their latest messages (tracepoints) when the debugger names the line that wrote them. Python run and debug configurations start a module by name (`python -m`). An Attach configuration can name a loopback endpoint where a program listens for a debugger, with a security notice, owner checks and confirmation for endpoints from shared files. Call-stack frames say when their source is a dependency, generated, outside the workspace or served by the debugger. The rest of the package is carried with reasons (below): most of it needs debug adapters that are not available (java-debug with the token handshake, js-debug) or runtime features none of the available adapters offers.
+
+### Changed files {#p4-026-files}
+
+- `crates/ide-debug`: `session.rs` (`Breakpoint::hits`, `Breakpoint::trace`, `TRACE_KEPT` 50, attribution of located `output` events), `bin/fake_dap.rs` (logpoint output names its source and line), `connection.rs` (`listener_owners` from `/proc/net/tcp{,6}`).
+- Contract 3.24 and 3.26 (`crates/ide-language-api/src/provider.rs`): `DebugRequest::Module`, `DebugRequest::Connect`, `AdapterTransport::Endpoint`, `module_refused`, `connect_refused`, `valid_module`; `check_attach_options` covers endpoints. 3.25 is ADR 0108 stage 1's.
+- Providers: Python (module launch with debugpy's `module` and the `module:<name>` task; endpoint attach straight to debugpy's `--listen` adapter); Rust, C and C++, .NET, Java and JavaScript refuse both with a reason.
+- Core: `attach.rs` (`parse_endpoint`, `check_endpoint`), `debug.rs` (`debug_module_options`, `debug_module_with`, `debug_attach_endpoint`; module and endpoint requests in `start_debugging_masked`, the endpoint checked again there), `tasks.rs` (`debug_launch_plan_for_module`, `debug_endpoint_plan`), `runconfig.rs` (`module`, `endpoint` and their checks), `run_sessions.rs` (module task, module and endpoint starts, preview text and notice, `confirm_attach_endpoint`, `ENDPOINT_NOTICE`), `run_configs.rs` (confirmed endpoints), `agent_debug.rs` (module configurations refused for agents).
+- Workbench and native app: `model/debug.rs` (tracepoint status and rows, frame source labels), `model/run_configs.rs` and `run_configs_ui.rs` (**Module** and **Or endpoint** fields, **Allow Attaching to …** in the Debug preview), `debug_ui.rs` (tracepoint messages under the row).
+- Tests: `ide-core/tests/breakpoints.rs`, `run_configs_providers.rs` (module refusals; endpoint confirmation and refusals), `debug_real.rs` (two real debugpy tests), `ide-workbench/tests/debugger.rs` (two tests), unit tests in `attach.rs`, `connection.rs` and the Python provider.
+- Docs: `guides/debugging.md`, `architecture/debugging.md`, `architecture/run-configurations.md`, the Python language matrix, `limitations.md`.
+
+### Decisions {#p4-026-decisions}
+
+- **Tracepoints from located output only.** DAP has no logpoint-hit event. A hit is counted only when an `output` event names the source and line of a logpoint, so nothing is guessed from message text. debugpy 1.8.23 writes logpoint output as plain `stdout` without a location (checked in its pydevd source), so Python logpoints show no count. That is reported, not worked around.
+- **Module launch is its own request** (`DebugRequest::Module`) rather than a program path, so a provider that does not know it refuses it instead of starting something else. Only dotted names reach `-m`, checked in the run configuration, the core and the provider (`-c`, paths and spaces are refused).
+- **Endpoints on loopback only.** The queue asks for an explicit, user-configured endpoint verified against a loopback target. ADR 0066's loopback rule covers adapter listeners, and reaching other computers falls under the remote-development boundary the owner kept on 2026-12-23. So only `127.0.0.1` and `localhost` are accepted, and the owner was asked whether other hosts should wait for that gate (decision card in this thread). IPv6 loopback is refused because the debugger connects over IPv4.
+- **Endpoint checks, three times.** When saved (syntax and host), when planned, and when the session starts, whoever made the plan: nothing on the port may listen beyond loopback, and on Linux every listener must belong to the person. Elsewhere the owner cannot be read, and the preview says so.
+- **Confirmation for shared files only.** An endpoint written in a shared (workspace) file is used only after the person confirms that exact endpoint for this session; the person's own private configurations need none. A changed endpoint needs confirming again.
+- **debugpy `--listen` is an adapter.** The program's debugpy runs its own adapter at the endpoint, so `AdapterTransport::Endpoint` connects there and starts nothing. Running a second adapter with `connect` (the first attempt) never completed the handshake.
+- **Agents.** Tracepoints are part of the person's breakpoints. Module launches and endpoint attach have no ADR 0077 class, so agent sessions refuse configurations that use them, and endpoints are person-only in the core too. The person's debugging is unchanged.
+- **Source labels reuse `source_origin`** (P4-012), so frames, search results and editors label dependency and generated sources the same way. Async boundaries were already shown as labels (019).
+
+### Requirement trace {#p4-026-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Tracepoints and richer logpoints | `breakpoints.rs::a_logpoint_counts_its_hits_and_keeps_its_latest_messages_as_a_tracepoint`; `debugger.rs::a_logpoint_row_shows_its_hits_and_latest_messages` |
+| Remote attach over an explicit, user-configured endpoint with a security notice; never from workspace files without confirmation | `run_configs_providers.rs::an_endpoint_from_a_shared_file_waits_for_confirmation_and_never_leaves_this_computer`; `attach.rs` unit tests `endpoints_name_this_computer_only`, `an_endpoint_must_listen_on_loopback_only`; `connection.rs` owner parsing |
+| Remote attach against a local loopback target | `debug_real.rs::debugpy_attaches_to_a_listening_program_and_detaching_leaves_it_running` (attach, stop, inspect, detach; the program finishes by itself) |
+| Python module launch for debug and run configurations | `debug_real.rs::debugpy_debugs_and_runs_a_module_by_name` (src layout, breakpoint in an imported module, then Run); `run_configs_providers.rs::a_module_launch_is_refused_by_debuggers_without_one_and_starts_nothing_else`; Python provider unit tests |
+| Stepping into dependency, generated and decompiled sources with a label | `debugger.rs::a_frame_in_a_dependency_says_where_its_source_comes_from`; served sources open read-only (019) |
+| Thread inspection, async stacks where supported | Delivered in 019 (threads tab, label frames); unchanged |
+| Features negotiated per adapter, unsupported hidden with a reason | Module and endpoint refusals per provider; contract checks for providers before 3.24 and 3.26 |
+| New debugger features declare agent use | `agent_debug.rs` refuses module configurations; endpoint attach refused for any holder but the person (`start_run_configuration_held`, `debug_attach_endpoint` is person-only) |
+| Fake adapter for every capability | Fake adapter covers tracepoints and refusals; module launch and endpoint attach need a real adapter, so they are real debugpy tests |
+
+### Measurements {#p4-026-measurements}
+
+Development VM, Linux x86_64, Python 3.13, debugpy 1.8.23, debug build. Tracepoint attribution is one map lookup per `output` event that names a location (a canonical-path comparison only when the adapter spells the path differently); there is nothing to measure separately. The real debugpy tests take 1.9 s (module) and 21 s (endpoint, mostly the program's own 50 ms ticks) and are not timing gates.
+
+### Unified UI {#p4-026-unified-ui}
+
+Everything is in the Debugger workspace of the bottom dock and the Run/Debug Configurations dialog: the Breakpoints tab shows tracepoint counts and messages, the call stack shows source labels, and the configuration form has **Module** and **Or endpoint** fields, with the security notice and **Allow Attaching to …** in its Debug preview. One command path: the same run configurations start Run and Debug.
+
+### Validation {#p4-026-validation}
+
+- `cargo test -p ide-debug`; `cargo test -p ide-core --features testing --test breakpoints --test run_configs --test run_configs_providers` and `--lib attach`; `cargo test -p ide-workbench`; `cargo test -p ide-lang-python` and the other language crates' unit tests; `cargo test -p sorite-desktop` (run configuration and debugger tests): all pass.
+- Real: `PATH=<venv with debugpy>:$PATH cargo test -p ide-core --features testing --test debug_real -- --ignored debugpy` (five debugpy tests, including the two new ones): pass on the development VM.
+- `cargo clippy --all-targets -- -D warnings` on the changed crates and `cargo fmt --check`: clean. `tools/docs/language_matrix.py --check`: ok.
+- Not run: Windows and macOS (no runner used for this package; the endpoint owner check is Linux-only by design), real js-debug, java-debug and netcoredbg sessions (not installed), the docs site build.
+
+### Limits and carried items {#p4-026-carried}
+
+- **Real Java debugging and stepped Java prediction** (owner decision D2): blocked upstream. java-debug 0.53.1 (November 2024) is still the newest release on Maven Central, and it listens on every interface, which stays refused. No reviewed source build or alternative adapter was adopted. Carried to P4-037 (adapter provisioning).
+- **Hot reload and hot swap** (.NET Hot Reload, JVM HotSwap, JavaScript live editing): no adapter on the verification machines offers them (debugpy, lldb-dap, GDB), netcoredbg is not installed, and the JVM and JavaScript paths need java-debug and js-debug. Nothing pretends to apply a change. Carried to P4-037.
+- **Java and Node.js attach, browser debugging through js-debug, child-process following beyond the existing `startDebugging` children:** need js-debug or java-debug. Carried to P4-037.
+- **Visualisers contributed as data:** not built. They must use non-side-effecting inspection only, and debugpy and netcoredbg list values in ways that can run program code; only lldb-dap and GDB qualify today. Placement and design for the owner at the 023–027 checkpoint.
+- **Async and Concurrency Inspectors (runtime amendment):** not built; they need adapters that expose tasks and locks (for example .NET parallel tasks). Placement for the owner at the checkpoint.
+- **Platform verification of the 019 security checks and the P4-026 endpoint checks on Windows and macOS:** carried to P4-042.
+- **Tracepoint counts** need adapters that name the line of logpoint output; debugpy 1.8 does not.
+- **Endpoints** are IPv4 loopback only; off-machine endpoints wait for the owner's decision and the remote-development gate.
 
 ## ADR 0108 stage 1: Roslyn language server trial {#adr-0108-stage-1}
 

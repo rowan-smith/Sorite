@@ -969,7 +969,7 @@ impl Debugger {
             .iter()
             .map(|frame| FrameRow {
                 id: frame.id,
-                text: frame_text(frame),
+                text: frame_text(ide, frame),
                 selected: session.selected_frame() == Some(frame.id),
             })
             .collect();
@@ -1390,7 +1390,10 @@ fn bounded_expression(text: &str) -> Result<String, String> {
     Ok(text.to_owned())
 }
 
-fn frame_text(frame: &ide_core::debug::Frame) -> String {
+/// A frame's row: its name, where it is, and (P4-026) where that source
+/// comes from when it is not the person's own: a dependency, generated
+/// code, or source only the debugger has (decompiled or inferred).
+fn frame_text(ide: &Ide, frame: &ide_core::debug::Frame) -> String {
     let place = match (&frame.path, &frame.source_name) {
         (Some(path), _) => format!(
             "{}:{}",
@@ -1400,7 +1403,15 @@ fn frame_text(frame: &ide_core::debug::Frame) -> String {
         (None, Some(name)) => format!("{name}:{}", frame.line),
         (None, None) => "no source".into(),
     };
-    format!("{}  {place}", frame.name)
+    let origin = match (&frame.path, frame.source_reference) {
+        (Some(path), _) => ide.source_origin(path).label(),
+        (None, Some(_)) => Some("from the debugger, not a file".into()),
+        (None, None) => None,
+    };
+    match origin {
+        Some(origin) => format!("{}  {place}  ({origin})", frame.name),
+        None => format!("{}  {place}", frame.name),
+    }
 }
 
 fn sessions(ide: &Ide) -> Vec<SessionRow> {
