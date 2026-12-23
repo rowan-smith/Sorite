@@ -282,7 +282,7 @@ CI run [51322690450](https://github.com/rowan-smith/Sorite/actions/runs/51322690
 | Operator table against .NET (270 operators) | Pass | Pass | Pass |
 | Four-way comparison | Pass | Pass | Pass |
 | Solution workflow and symbol search with the Roslyn server | Pass | Pass | Pass |
-| Rename and refactorings with the Roslyn server | Pass | Not confirmed | Not confirmed |
+| Rename and refactorings with the Roslyn server | Pass | Not confirmed | Pass (run [51330803451](https://github.com/rowan-smith/Sorite/actions/runs/51330803451)) |
 
 | Newtonsoft.Json, p50 and p95 | Linux | macOS | Windows |
 |---|---|---|---|
@@ -296,9 +296,9 @@ CI run [51322690450](https://github.com/rowan-smith/Sorite/actions/runs/51322690
 
 The measurement reads memory and processor time from `/proc`, so it has them on Linux only.
 
-**Not confirmed on macOS and Windows:** the rename changed the right three files, but the test compared their real paths with the temporary folder's linked or shortened path and stopped there. The test is corrected; the rest of it has not run on these two systems yet.
+**Not confirmed on macOS:** the rename changed the right three files, but the test compared their real paths with the temporary folder's linked path and stopped there. The corrected test passes on Windows, and on Linux with a linked temporary folder. GitHub had no macOS runner for the second run.
 
-**Unresolved:** on Windows, csharp-ls returned 182 references to `ReflectionUtils`. On Linux and macOS it returned 191, as the Roslyn server did on all three. It was one run, and the missing nine were not examined. The four-way comparison, whose references are written by hand, found no difference on Windows.
+**Unresolved:** on Windows, csharp-ls returned 182 references to `ReflectionUtils` in both runs. On Linux and macOS it returned 191, as the Roslyn server did on all three. The missing nine were not examined. The four-way comparison, whose references are written by hand, found no difference on Windows.
 
 ### Native promotion candidates {#stage-2-promotion}
 
