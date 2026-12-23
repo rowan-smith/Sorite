@@ -148,6 +148,7 @@ impl LanguageProvider for FakeLang {
                 serde_json::json!({ "processId": process_id }),
             ),
             DebugRequest::Module { .. } => return Err(DebugRequest::module_refused("Fake")),
+            DebugRequest::Connect { .. } => return Err(DebugRequest::connect_refused("Fake")),
         };
         let _ = program;
         Ok(LaunchPlan {
@@ -704,6 +705,107 @@ fn a_module_launch_is_refused_by_debuggers_without_one_and_starts_nothing_else()
             .save_run_configuration(bad, Scope::Private, None)
             .is_err()
     );
+}
+
+#[test]
+fn an_endpoint_from_a_shared_file_waits_for_confirmation_and_never_leaves_this_computer() {
+    let mut f = fixture_with(&["apia"]);
+    let project = project_of(&f.ide, "apia");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let mut config = RunConfiguration::new("remote", "Remote", RunKind::Attach);
+    config.project = Some(project.clone());
+    config.endpoint = Some(endpoint.clone());
+    let issues = f
+        .ide
+        .save_run_configuration(config.clone(), Scope::Shared, None)
+        .unwrap();
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.message.contains("after you confirm")),
+        "{issues:?}"
+    );
+    // The preview says what attaching means and asks for confirmation.
+    let preview = f
+        .ide
+        .run_configuration_preview("remote", RunMode::Debug)
+        .unwrap();
+    let c = &preview.components[0];
+    assert_eq!(c.program, format!("attach to {endpoint}"));
+    assert_eq!(c.confirm_endpoint.as_deref(), Some(endpoint.as_str()));
+    assert!(c.notes.iter().any(|n| n.contains("can run code in it")));
+    let why = f
+        .ide
+        .start_run_configuration("remote", RunMode::Debug)
+        .unwrap_err();
+    assert!(why.contains("confirm the endpoint"), "{why}");
+    assert!(f.ide.debug_sessions().is_empty());
+    // Confirmed, the provider is asked (this one has no endpoint attach).
+    assert_eq!(f.ide.confirm_attach_endpoint("remote").unwrap(), endpoint);
+    assert_eq!(
+        f.ide
+            .run_configuration_preview("remote", RunMode::Debug)
+            .unwrap()
+            .components[0]
+            .confirm_endpoint,
+        None
+    );
+    let why = debug_refusal(&mut f.ide, "remote");
+    assert!(
+        why.contains("does not attach to a network endpoint"),
+        "{why}"
+    );
+    assert!(f.ide.debug_sessions().is_empty());
+    // A changed endpoint needs confirming again.
+    let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut moved = config.clone();
+    moved.endpoint = Some(format!("localhost:{}", other.local_addr().unwrap().port()));
+    f.ide
+        .save_run_configuration(moved, Scope::Shared, Some("remote"))
+        .unwrap();
+    let why = f
+        .ide
+        .start_run_configuration("remote", RunMode::Debug)
+        .unwrap_err();
+    assert!(why.contains("confirm the endpoint"), "{why}");
+    // The person's own configuration needs no confirmation.
+    let mut own = config.clone();
+    own.id = "own".into();
+    f.ide
+        .save_run_configuration(own, Scope::Private, None)
+        .unwrap();
+    assert_eq!(
+        f.ide
+            .run_configuration_preview("own", RunMode::Debug)
+            .unwrap()
+            .components[0]
+            .confirm_endpoint,
+        None
+    );
+    // Other computers, and both a process and an endpoint, are refused
+    // before anything is saved; so is attaching from the core API.
+    for bad in ["10.1.2.3:5678", "example.com:5678", "0.0.0.0:5678"] {
+        let mut far = config.clone();
+        far.id = "far".into();
+        far.endpoint = Some(bad.into());
+        assert!(
+            f.ide
+                .save_run_configuration(far, Scope::Private, None)
+                .is_err(),
+            "{bad}"
+        );
+        assert!(f.ide.debug_attach_endpoint(&project, bad).is_err(), "{bad}");
+    }
+    let mut both = config.clone();
+    both.id = "both".into();
+    both.process = Some(std::process::id());
+    assert!(
+        f.ide
+            .save_run_configuration(both, Scope::Private, None)
+            .is_err()
+    );
+    drop(listener);
 }
 
 #[test]

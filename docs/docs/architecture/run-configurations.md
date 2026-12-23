@@ -10,10 +10,10 @@ A **run configuration** is a named, saved way to run or debug something: an API 
 
 | Kind | Run | Debug | What it uses |
 |---|---|---|---|
-| `launch` | The project's run task for the target | Build the target, then debug what the build reported; or debug a source `program` directly | Provider tasks and debug plans |
+| `launch` | The project's run task for the target; a `module` runs by name (`python -m`, P4-026) | Build the target, then debug what the build reported; or debug a source `program` or a `module` directly | Provider tasks and debug plans |
 | `test`, `benchmark`, `profile`, `build` | The project's test, test, run or build task | `test` only | Provider tasks |
 | `custom` | A program and arguments, in the first folder | No | Tasks (custom command) |
-| `attach` | No | Attach to a process | Refused until the debugger supports attach (019) |
+| `attach` | No | Attach to a `process` (019), or to a program listening for a debugger at an `endpoint` on this computer (P4-026; endpoints from shared files need confirming) | Debug plans |
 | `compound` | Its components, in order | At most one component under the debugger | Other configurations |
 | `provider:<task id>` | One named provider task, such as `provider:script:.:dev` | No | Provider tasks |
 
@@ -88,3 +88,7 @@ The status item `sorite.status.run` shows the selected configuration and how man
 - The limit of four running tasks is provisional (reviewed in P4H-010).
 - The WebView lists the new commands but has no selector or dialog (frozen).
 - The native dialog sets where a configuration is kept only when it is created; to move one, copy it and delete the other. Per-platform values are kept but edited in the file.
+
+## Amendment 2026-12-23: launched application monitoring and profiler integration
+
+P4-037A projects the actual final resolved launch plan (safe metadata only) and owned run identity into the existing resource sampler and Application Monitor. Include project/runtime/configuration, compound component, elapsed/state, resolved executable, redacted args/cwd and launch environment provenance; never expose credential values or claim wrapper/child changes are observed. Run/Debug/Profile share the monitor, stop/restart through current owners; compatible explicit attached profiling preserves target lifetime. See [resource monitor](./resource-monitor.md#amendment-2026-12-23-launched-application-monitoring-and-profiler-integration). No new run-config owner or implicit attachment.

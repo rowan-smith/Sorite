@@ -48,3 +48,7 @@ Considered and rejected: tracking daemons by name or command line (a PID heurist
 - Detached daemons on Linux and macOS are not counted; on Windows they count with their task and end with it.
 - Windows shows CPU per supervised tree plus Sorite's own, and memory for Sorite and every current member of each tree (membership rechecked after opening); terminals are reported as not measured.
 - macOS walks Sorite's descendants with identity checks and reports footprint, RSS and CPU per process (since 2026-12-16).
+
+## Amendment 2026-12-23: launched application monitoring and profiler integration
+
+Extend the accepted one-sampler architecture for run-specific views and bounded optional history, using existing ownership and actual launch metadata (redacted, not live environment scraping). Multiple displays share sampler leases; preserve hidden/no-work, platform memory semantics, process bounds and lifecycle controls. App versus launcher/adapter/collector attribution only when verified. P4-037A scope and proposed bounds in [Resource monitor](../architecture/resource-monitor.md#amendment-2026-12-23-launched-application-monitoring-and-profiler-integration); any new unsafe or process-ownership boundary needs existing separate review. No existing measurement semantics or privacy rule waived.

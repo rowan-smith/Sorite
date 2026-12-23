@@ -89,3 +89,11 @@ Standing owner decision ([ADR 0098](/docs/docs/adr/0098-verification-policy-and-
 ## Amendment 2026-12-23: verified hybrid intelligence
 
 Run applicable extended differential fixtures on supported OS/provider versions; compare equivalent contexts and record independent expected-result evidence, scope and coverage, legitimate differences, unsupported, unresolved and verification failures separately. No raw JSON equality requirement or false pass for missing tool/runner. Update existing compatibility matrix and preserve physical deferrals under ADR 0098.
+
+## Amendment 2026-12-23: carried from P4-026 (debugger security checks)
+
+Verify on Windows and macOS hardware (CI runners count as runner evidence only): the 019 checks (loopback-only listeners; the attach policy with `tasklist` owners on Windows and `ps` user ids on macOS; detaching, or ending an attached adapter, never ends the process, including Windows native debugging) and the P4-026 endpoint checks (`ide_core::attach::check_endpoint`: loopback only, refusal when the port also listens beyond loopback; the listener-owner check is Linux-only and must be reported as unavailable elsewhere). Ledger: [P4-026 carried](../../docs/docs/roadmap/phase-4-validation.md#p4-026-carried).
+
+## Amendment 2026-12-23: launched application monitoring and profiler integration
+
+Verify P4-037A on Linux/Windows/macOS with real owned run and known CPU/allocation fixture, correct OS memory units/aggregation and sampler lease/cleanup; verify supported optional profiler attach/counters where real tools permit, unsupported states not passes. Include environment redaction, compound/wrapper limitations, tool discovery/provisioning and language-version fallback evidence. Preserve existing physical deferrals.

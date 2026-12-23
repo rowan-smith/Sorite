@@ -86,3 +86,7 @@ No duplicate core/language engine, new runtime, general-purpose remote developme
 Enabled but collection off; initial runtime adapters and instrumentation methods; measurement overhead and debug policy review.
 
 **Proposed checkpoint:** review shared contracts and/or execution/security evidence with owner before dependent slices proceed; confirm at P4E-001.
+
+## Amendment 2026-12-23: optional tooling and launched application monitor
+
+Consume P4-037A run identity, monitor and profiling contracts for owned debug runs. Correlate actual observed timestamps/counters and captures only when identities/time bases match; distinguish stop intervals from execution time and sampler observations from instrumentation. No duplicate process sampler, capture state or unrestricted attachment.

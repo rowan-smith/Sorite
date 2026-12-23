@@ -349,6 +349,10 @@ pub struct RunConfiguration {
     /// Attach: the process id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process: Option<u32>,
+    /// Attach: where a program listens for a debugger (`127.0.0.1:5678`;
+    /// this computer only, P4-026), instead of a process id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub platform: BTreeMap<String, PlatformOverride>,
     /// Compound: the configurations it starts.
@@ -381,6 +385,7 @@ impl RunConfiguration {
             console: Console::default(),
             browser: None,
             process: None,
+            endpoint: None,
             platform: BTreeMap::new(),
             components: Vec::new(),
         }
@@ -1125,9 +1130,31 @@ pub fn check(config: &RunConfiguration, scope: Scope) -> Vec<Issue> {
                 ));
             }
         }
+        RunKind::Attach if config.endpoint.is_some() => {
+            if config.process.is_some() {
+                issues.push(Issue::error(
+                    Some(id),
+                    "an attach names a process id or an endpoint, not both",
+                ));
+            }
+            if let Some(endpoint) = &config.endpoint
+                && let Err(e) = crate::attach::parse_endpoint(endpoint)
+            {
+                issues.push(Issue::error(Some(id), e));
+            } else if scope == Scope::Shared {
+                // Workspace files are not the person's word.
+                issues.push(Issue::warning(
+                    Some(id),
+                    "an endpoint in a shared file is used only after you confirm it on this computer",
+                ));
+            }
+        }
         RunKind::Attach => {
             if config.process.is_none() {
-                issues.push(Issue::error(Some(id), "an attach needs a process id"));
+                issues.push(Issue::error(
+                    Some(id),
+                    "an attach needs a process id or an endpoint",
+                ));
             } else if scope == Scope::Shared {
                 // A process number means something on one computer, until
                 // that process ends; then it can name another one.

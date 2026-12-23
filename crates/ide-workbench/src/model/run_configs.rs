@@ -43,6 +43,8 @@ pub enum Field {
     Console,
     Browser,
     Process,
+    /// Attach: a loopback endpoint instead of a process (P4-026).
+    Endpoint,
     Before,
     Components,
 }
@@ -67,6 +69,7 @@ impl Field {
             Field::Console => "Console",
             Field::Browser => "Open in browser",
             Field::Process => "Process id",
+            Field::Endpoint => "Or endpoint",
             Field::Before => "Before launch",
             Field::Components => "Configurations",
         }
@@ -88,6 +91,7 @@ impl Field {
             Field::Adapter => "one the language module offers",
             Field::Browser => "https://localhost:5001",
             Field::Process => "the running process's number",
+            Field::Endpoint => "127.0.0.1:5678 (this computer only)",
             _ => "",
         }
     }
@@ -115,7 +119,7 @@ pub fn fields(kind: &RunKind) -> &'static [Field] {
             Browser,
             Before,
         ],
-        RunKind::Attach => &[Project, Process, Adapter],
+        RunKind::Attach => &[Project, Process, Endpoint, Adapter],
         RunKind::Custom => &[
             Program,
             Arguments,
@@ -361,6 +365,7 @@ pub struct Draft {
     pub console: Console,
     pub browser: String,
     pub process: String,
+    pub endpoint: String,
     pub before: Vec<String>,
     pub components: Vec<ComponentRow>,
     /// Kept as they were: the folder label, the provider and the
@@ -464,6 +469,7 @@ impl Draft {
             console: config.console,
             browser: text(&config.browser),
             process: config.process.map(|p| p.to_string()).unwrap_or_default(),
+            endpoint: text(&config.endpoint),
             before: config.before.clone(),
             components: config
                 .components
@@ -583,6 +589,9 @@ impl Draft {
                     }
                 },
             };
+        }
+        if has(Field::Endpoint) {
+            c.endpoint = optional(&self.endpoint);
         }
         if has(Field::Before) {
             c.before = self

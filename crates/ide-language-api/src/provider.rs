@@ -74,9 +74,11 @@ use crate::task::{TaskAction, TaskPlan};
 /// `python -m`), P4-026. 3.25 added experimental alternatives to
 /// a language's server ([`LanguageProvider::experimental`]) and servers
 /// that are told which project to open ([`LanguageProvider::open_project`],
-/// [`crate::ServerStartup`]), ADR 0108 stage 1. 3.27 added query facts
-/// ([`LanguageProvider::queries`]) and Sorite's own extensions of a server
-/// ([`crate::ServerExtension`]), ADR 0108 stage 2.
+/// [`crate::ServerStartup`]), ADR 0108 stage 1. 3.26 added endpoint attach
+/// ([`DebugRequest::Connect`], [`AdapterTransport::Endpoint`], loopback
+/// only), P4-026. 3.27 added query facts ([`LanguageProvider::queries`])
+/// and Sorite's own extensions of a server ([`crate::ServerExtension`]),
+/// ADR 0108 stage 2.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -526,8 +528,10 @@ impl DebugConfig {
     /// An attach cannot change a running process's environment or working
     /// folder: refuse them rather than drop them.
     pub fn check_attach_options(&self) -> Result<(), ProviderError> {
-        if matches!(self.request, DebugRequest::Attach { .. })
-            && (!self.env.is_empty() || self.cwd.is_some())
+        if matches!(
+            self.request,
+            DebugRequest::Attach { .. } | DebugRequest::Connect { .. }
+        ) && (!self.env.is_empty() || self.cwd.is_some())
         {
             return Err(ProviderError::Invalid(
                 "attaching to a running process cannot set its environment variables or working folder".into(),
@@ -554,6 +558,16 @@ pub enum DebugRequest {
         module: String,
         args: Vec<String>,
     },
+    /// Attach to a program that already listens for a debugger at a
+    /// network endpoint (contract 3.26), as `python -m debugpy --listen`
+    /// does. The host checks the endpoint before a provider sees it: only
+    /// loopback (`127.0.0.1`) is ever passed. A provider whose
+    /// adapter cannot connect refuses it with
+    /// [`DebugRequest::connect_refused`].
+    Connect {
+        host: String,
+        port: u16,
+    },
 }
 
 impl DebugRequest {
@@ -561,6 +575,13 @@ impl DebugRequest {
     pub fn module_refused(language: &str) -> ProviderError {
         ProviderError::Invalid(format!(
             "{language} programs are not started as modules; choose a program instead"
+        ))
+    }
+
+    /// The refusal of an endpoint attach by a provider that has none.
+    pub fn connect_refused(language: &str) -> ProviderError {
+        ProviderError::Invalid(format!(
+            "the {language} debugger does not attach to a network endpoint; attach to a process instead"
         ))
     }
 
@@ -655,6 +676,11 @@ pub enum AdapterTransport {
         start: ServerCommand,
         handshake: Option<ServerHandshake>,
     },
+    /// The adapter already listens at the endpoint of a
+    /// [`DebugRequest::Connect`] (contract 3.26; debugpy's `--listen` runs
+    /// its own adapter there): the host connects to that loopback port and
+    /// starts nothing. Only valid with that request and its port.
+    Endpoint,
 }
 
 /// Trusted, compiled-in provider code. Methods default to

@@ -122,3 +122,7 @@ Carried from Phase 3: the subsystem-isolation allowances SI-1 to SI-7 move to ne
 ## Amendment 2026-12-23: verified hybrid intelligence
 
 Integrate test-only differential harness per /docs/docs/architecture/adaptive-hybrid-intelligence.md: reviewed oracles, matched snapshots/contexts, capability-specific equivalence, incremental-vs-fresh, stale responses, cancellation and restart/failure regressions. Preserve unresolved disagreements, test no-start eligible native paths and safe fallback. Deterministic required correctness gates CI; performance advisory. No product shadow providers or reopened packages.
+
+## Amendment 2026-12-23: launched application monitoring and profiler integration
+
+Exercise P4-037A run identity/exit races, compound ownership, multi-view sampling leases, bounded history, stale target/attach rejection, stop/detach without terminating an attached target, cleanup on exit/cancel/revocation, and no idle sampler/collector. Test compatible existing-tool preference, storage migration/recovery, install lease conflicts and newer-language fallback/restore without duplicate provider. See resource-monitor.md and toolchains.md; don't reopen delivered packages.

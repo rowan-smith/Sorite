@@ -49,3 +49,7 @@ Verify P4-035 catalogue schema, shared recommendation view, trust and applicatio
 ## Amendment 2026-12-23: verified hybrid intelligence
 
 Add verified hybrid intelligence to extension conventions and P4E-900 validation. Consumers declare required authority/scope and use host-mediated eligible capabilities, preserve approximate/partial/stale/unsupported labels and safe fallback, add applicable differential/golden regressions against shared fixtures. No independent semantic backend, shadow queries or duplicate index. Recommendations never lower correctness authority or silently activate providers.
+
+## Amendment 2026-12-23: optional tooling and launched application monitor
+
+Require declarative tool dependencies (role, version/ABI/platform, optional feature, acquisition and permissions), reuse discovered compatible tools and existing managed catalogue; no implicit install or extension-local tool manager. P4E-900 checks missing/disabled/offline tools, consent and no extra process/collector while unused. P4E-028/042 reuse P4-037A run identity, monitor and profiling contracts.

@@ -1675,6 +1675,7 @@ impl LanguageProvider for DotnetDebug {
             })?;
         let cwd = match &config.request {
             DebugRequest::Module { .. } => return Err(DebugRequest::module_refused(".NET")),
+            DebugRequest::Connect { .. } => return Err(DebugRequest::connect_refused(".NET")),
             DebugRequest::Launch { program, .. } => {
                 let assembly = program.extension().is_some_and(|e| {
                     e.eq_ignore_ascii_case("dll") || e.eq_ignore_ascii_case("exe")
@@ -1712,7 +1713,9 @@ impl LanguageProvider for DotnetDebug {
                 "justMyCode": true,
             }),
             DebugRequest::Attach { process_id } => serde_json::json!({ "processId": process_id }),
-            DebugRequest::Module { .. } => unreachable!("module launches are refused above"),
+            DebugRequest::Module { .. } | DebugRequest::Connect { .. } => {
+                unreachable!("module launches and endpoints are refused above")
+            }
         };
         Ok(LaunchPlan {
             adapter: Invocation {

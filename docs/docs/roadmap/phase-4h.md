@@ -82,3 +82,11 @@ P4H-004/009/010 and P4H-017 include P4-035 [contextual recommendation profiles](
 ## Amendment 2026-12-23: verified hybrid intelligence
 
 Apply [verified hybrid intelligence](../architecture/adaptive-hybrid-intelligence.md#verified-hybrid-intelligence-differential-verification-and-capability-promotion) to existing matched benchmarks and resource policy. P4H-009 owns operation-specific LSP deadlines and duplicate-work prevention; 010 owns lifecycle/cost comparisons; 017 reviews scope-specific native promotion and policy/default changes against independent correctness and matched measurements. No extra permanent runtime or numeric CI gate.
+
+## Amendment 2026-12-23: analyser feature ownership and selectable runtimes
+
+P4H-009/010 measure per-feature native substitution and actual external analyser computation suppression, separately from presentation/query hiding; review supported controls, dependencies, user overrides, fallback and matched correctness/resource results at P4H-017. See [shared specification](../architecture/adaptive-hybrid-intelligence.md#analyser-feature-ownership-and-selectable-runtimes). Existing defaults retained until evidence and approval.
+
+## Amendment 2026-12-23: optional tooling and launched application monitor
+
+P4H-010/011 measure P4-037/037A's optional tool lifecycle, application-monitor sampler/history overhead, multiple-view subscriptions, collector overhead and reclamation, managed store/download cache usage and lease-safe cleanup. P4H-015 assesses minimal default distribution and optional verified offline language-tool packs (design only). Preserve installed offline functionality, version pins and approval gates. See [toolchains](../architecture/toolchains.md#amendment-2026-12-23-discovery-first-optional-tools-and-language-version-fallback) and [resource monitor](../architecture/resource-monitor.md#amendment-2026-12-23-launched-application-monitoring-and-profiler-integration).

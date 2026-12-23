@@ -334,6 +334,13 @@ impl Ide {
                     "the component `{id}` attaches to a process; agents never attach"
                 )));
             }
+            // P4-026 module launches have no ADR 0077 class yet: person
+            // only until the owner approves one.
+            if c.config.module.is_some() {
+                return Err(refused(format!(
+                    "the component `{id}` starts a module by name, which agents may not do yet"
+                )));
+            }
             if c.config.program.is_none() {
                 return Err(refused(format!(
                     "the component `{id}` builds before debugging; name the program it builds"

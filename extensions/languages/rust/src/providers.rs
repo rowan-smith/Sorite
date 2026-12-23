@@ -1220,6 +1220,7 @@ impl LanguageProvider for RustDebug {
             })?;
         let cwd = match &config.request {
             DebugRequest::Module { .. } => return Err(DebugRequest::module_refused("Rust")),
+            DebugRequest::Connect { .. } => return Err(DebugRequest::connect_refused("Rust")),
             DebugRequest::Launch { program, .. } => {
                 if !program.is_absolute() || !program.is_file() {
                     return Err(ProviderError::Invalid(format!(
@@ -1250,7 +1251,9 @@ impl LanguageProvider for RustDebug {
                 config.check_attach_options()?;
                 serde_json::json!({ "pid": process_id })
             }
-            DebugRequest::Module { .. } => unreachable!("module launches are refused above"),
+            DebugRequest::Module { .. } | DebugRequest::Connect { .. } => {
+                unreachable!("module launches and endpoints are refused above")
+            }
         };
         Ok(LaunchPlan {
             adapter: Invocation {

@@ -74,7 +74,13 @@ pub struct PreviewComponent {
     pub ready_within: Option<Duration>,
     /// Things the preview could not settle (shown, not refused).
     pub notes: Vec<String>,
+    /// An endpoint from a shared file the person must confirm before a
+    /// debugger attaches to it (P4-026).
+    pub confirm_endpoint: Option<String>,
 }
+
+/// What a person reads before a debugger attaches to an endpoint.
+pub const ENDPOINT_NOTICE: &str = "The debugger connects to whatever program listens at this endpoint and can run code in it. Any program on this computer can listen on a port: attach only to a program you started.";
 
 /// One session (one Run or Debug of a configuration).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -306,6 +312,20 @@ impl Ide {
             if debugger && let Err(e) = self.debug_options_supported(&config) {
                 notes.push(e);
             }
+            let confirm_endpoint = self.endpoint_to_confirm(&config);
+            if debugger && config.kind == RunKind::Attach && config.endpoint.is_some() {
+                notes.push(ENDPOINT_NOTICE.to_owned());
+                if cfg!(not(target_os = "linux")) {
+                    notes.push(
+                        "On this system Sorite cannot read whose program listens there.".to_owned(),
+                    );
+                }
+                if let Some(endpoint) = &confirm_endpoint {
+                    notes.push(format!(
+                        "{endpoint} comes from a shared file: confirm it before attaching."
+                    ));
+                }
+            }
             out.push(PreviewComponent {
                 configuration: config.id.clone(),
                 name: config.name.clone(),
@@ -320,6 +340,7 @@ impl Ide {
                 ready,
                 ready_within,
                 notes,
+                confirm_endpoint,
             });
         }
         Ok(RunPreview {
@@ -343,6 +364,12 @@ impl Ide {
                 &config.target,
                 config.process,
             ) {
+                (RunKind::Attach, _, _, _) if config.endpoint.is_some() => {
+                    format!(
+                        "attach to {}",
+                        config.endpoint.as_deref().unwrap_or_default()
+                    )
+                }
                 (RunKind::Attach, _, _, Some(pid)) => format!("attach to process {pid}"),
                 _ if config.module.is_some() => {
                     format!("module `{}`", config.module.as_deref().unwrap_or_default())
@@ -390,6 +417,18 @@ impl Ide {
         // sets (the preview lists the same reasons).
         for c in components.iter().filter(|c| c.debugger) {
             self.debug_options_supported(&c.config)?;
+            if c.config.kind == RunKind::Attach && c.config.endpoint.is_some() {
+                // Attaching is the person's own action (019 attach policy).
+                if holder != ide_process::Holder::Person {
+                    return Err("only you can attach a debugger to an endpoint".into());
+                }
+                if let Some(endpoint) = self.endpoint_to_confirm(&c.config) {
+                    return Err(format!(
+                        "{} attaches to {endpoint}, which comes from a shared file: confirm the endpoint first",
+                        c.config.name
+                    ));
+                }
+            }
         }
         let entry = self.run_configuration(id).ok_or("no such configuration")?;
         let name = entry.config.name.clone();
@@ -709,6 +748,35 @@ impl Ide {
             .ok_or_else(|| "no workspace is open".into())
     }
 
+    /// The endpoint of `config` the person still has to confirm: one
+    /// written in a shared (workspace) file and not confirmed this
+    /// session. The person's own configurations need none.
+    fn endpoint_to_confirm(&self, config: &RunConfiguration) -> Option<String> {
+        let endpoint = config.endpoint.clone()?;
+        let entry = self.run_configuration(&config.id)?;
+        let key = (config.id.clone(), endpoint.clone());
+        (entry.scope == crate::runconfig::Scope::Shared
+            && !self.run_configs.confirmed_endpoints.contains(&key))
+        .then_some(endpoint)
+    }
+
+    /// The person confirms configuration `id`'s endpoint (from a shared
+    /// file) for this session. A changed endpoint needs confirming again.
+    pub fn confirm_attach_endpoint(&mut self, id: &str) -> Result<String, String> {
+        let entry = self.run_configuration(id).ok_or("no such configuration")?;
+        let endpoint = entry
+            .config
+            .endpoint
+            .clone()
+            .ok_or("the configuration attaches to no endpoint")?;
+        crate::attach::parse_endpoint(&endpoint)?;
+        self.run_configs
+            .confirmed_endpoints
+            .insert((id.to_owned(), endpoint.clone()));
+        self.mark(Invalidation::RunConfigurations);
+        Ok(endpoint)
+    }
+
     /// Whether a debug session of `config` can take everything it sets:
     /// attach takes no arguments, variables or folder, and a provider
     /// written before contract 3.1 takes no variables or folder.
@@ -1002,6 +1070,15 @@ impl Ide {
             }
             let project = c.config.project.clone();
             match (&c.config.kind, &c.config.program, c.config.process) {
+                (RunKind::Attach, _, _) if c.config.endpoint.is_some() => {
+                    let project = project.ok_or("an attach needs a project (its debugger)")?;
+                    attach_takes_nothing(&c.config)?;
+                    let endpoint = c.config.endpoint.clone().unwrap_or_default();
+                    if let Some(endpoint) = self.endpoint_to_confirm(&c.config) {
+                        return Err(format!("confirm the endpoint {endpoint} first"));
+                    }
+                    c.debug = Some(self.debug_attach_endpoint(&project, &endpoint)?);
+                }
                 (RunKind::Attach, _, Some(pid)) => {
                     let project = project.ok_or("an attach needs a project (its debugger)")?;
                     attach_takes_nothing(&c.config)?;

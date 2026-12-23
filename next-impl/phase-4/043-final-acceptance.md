@@ -102,3 +102,7 @@ Trace P4-035 recommendations to implementation, tests and user documentation, in
 ## Amendment 2026-12-23: verified hybrid intelligence
 
 Trace /docs/docs/architecture/adaptive-hybrid-intelligence.md to delivered comparative evidence and independent oracles. P4-040 must cover deterministic discrepancy, incremental/failure/stale regressions; P4-041 reviews permissions/provenance/privacy and no false authority; P4-042 records real-tool cross-platform results and supported/unsupported/unverified scopes. Review unresolved discrepancies, exclusions, fallback and proposed native promotions; unresolved correctness blocks affected promotion and required evidence cannot be silently waived. Verify csharp-ls default and Roslyn opt-in unless separately changed. No new feature work or bypassed gates.
+
+## Amendment 2026-12-23: launched application monitoring and profiler integration
+
+Independently trace P4-037/037A: discovery-first optional tooling, version compatibility/fallback, opt-in catalogue and migration/lease safety, run CPU/memory/ownership, redacted launch environment, one sampler/hidden-no-work, live attachment lifecycle and real-tool support. Record partial/unsupported metrics and collectors, unverified platforms, remaining carried profiler items; no automatic bundling/download, new runtime or release authorised. No silent waiver of required evidence.

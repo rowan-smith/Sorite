@@ -85,3 +85,6 @@ No duplicate core/language engine, new runtime, general-purpose remote developme
 
 Enabled; whether bind existing view as enhancement or distinct capability, sampler limits and host enumeration permissions.
 
+## Amendment 2026-12-23: optional tooling and launched application monitor
+
+P4-037A now owns foundational Application Monitor, live run CPU/memory/history, redacted launch environment and profiler hooks. Reconcile existing functionality before enhancements: reuse one sampler, owner identity, histories, leases, platform metric semantics, safe redaction and Profiler views. Add only optional advanced diagnostics/port search/comparisons within existing approved scope; no duplicate sampler, ownership registry, arbitrary environment scrape or attach authority.

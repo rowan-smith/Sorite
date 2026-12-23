@@ -41,7 +41,6 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - **Checkpoint after 010 (010 done): stop for owner review.** Project model and lifecycle (007–010): evaluated-model security, cross-platform project discovery and updated compatibility matrices. Evidence: /docs/docs/roadmap/phase-4-validation.md#p4-010-checkpoint.
 - **Checkpoint after 015 (015 done): stop for owner review.** Navigation and refactoring (011–015): data-safety of workspace transactions, provider coverage and honest capability reporting. Evidence: /docs/docs/roadmap/phase-4-validation.md#p4-015-checkpoint.
 - **Checkpoint after 022 (022 done): stop for owner review.** Inspections, search and framework intelligence (016–022): compatibility matrices fully refreshed and capability claims audited against evidence. Evidence: /docs/docs/roadmap/phase-4-validation.md#p4-022-checkpoint.
-- 026: Debugging maturity (`026-debugging-maturity.md`; depends: Phase 3 019, 021–025; P4-001)
 - 027: Predictive debugging extensions (`027-predictive-debugging-extensions.md`; depends: Phase 3 020; P4-016, P4-026)
   - **Checkpoint: stop for owner review.** Editor, testing, profiling and debugging maturity (023–027): regression review against Phase 3 behaviour and updated measurements.
 - DS Stage A (only if the owner has approved database tooling): `../docker-services/` DS-001 to DS-006, Services foundations that P4-028 builds on; checkpoint at DS-006
@@ -62,6 +61,7 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - DS Stages B and C: `../docker-services/` DS-007 to DS-016; checkpoints at DS-010 and DS-016
 - AG-016: Docker Services orchestration (`../agentic/`; after DS-016; deferred with a blocker note otherwise)
 - 037: Toolchain and environment maturity (`037-toolchain-maturity.md`; depends: Phase 3 013A–013E; P4-008, P4-009)
+- 037A: Launched application monitor and profiler integration (`037A-launched-application-monitor.md`; depends: P4-025, P4-026, P4-037; ADRs 0087/0088).
 - 038: Containers, development containers and multi-service execution (`038-containers-multi-service.md`; depends: Phase 3 018; P4-037)
 - 039: Remote, SSH and WSL development: contract and assessment (`039-remote-development-assessment.md`; depends: P4-037, P4-038)
 - DS Stages D and E: `../docker-services/` DS-017 to DS-022; checkpoint at DS-022 (DS-023 waits for a runtime decision)
@@ -124,3 +124,7 @@ Standing owner-authorised requirements: /docs/docs/architecture/adaptive-hybrid-
 ## Amendment 2026-12-23: verified hybrid intelligence
 
 Read /docs/docs/architecture/adaptive-hybrid-intelligence.md and ADRs 0099/0108. Stage 2 supplies initial C# differential tests and LINQ oracle; P4-035/037 reuse capability/version/context metadata; P4-040–043 enforce deterministic regressions, authority/privacy, cross-platform evidence and independent acceptance trace. No product shadow queries, duplicate semantic engines, confidence elevation from agreement or default C# provider change. Existing gates and completed packages preserved.
+
+## Amendment 2026-12-23: launched application monitoring and profiler integration
+
+Owner-requested P4-037A follows 037 before 038; reuse the existing resource sampler, run/debug ownership and profiling plans. Do not reopen P4-025/026 or change existing checkpoints/gated scopes. See /docs/docs/architecture/resource-monitor.md and profiling.md; discovery-first optional tools and language-version fallback belong to 035/037 and Phase 4H.

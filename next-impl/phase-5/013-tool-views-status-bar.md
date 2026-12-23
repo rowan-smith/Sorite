@@ -87,3 +87,7 @@ Requested by the owner on 2026-12-11. The rules for every package (unified-ui.md
 ## Amendment 2026-12-18: defects carried from Phase 3 (P4-001 triage)
 
 The narrow HTTP panel hides its Preview tab ([limitations](/docs/docs/roadmap/limitations.md#found-while-documenting-2026-12-17)).
+
+## Amendment 2026-12-23: optional tooling and launched application monitor
+
+Integrate run-monitor summary and profiler readiness with existing tool views/status indicators. Consume the same sampler snapshot and lease, never cause extra sampling from a hidden view/status indicator. Distinguish application vs IDE/collector, unavailable metrics and capture state. Link to existing run context; keep redacted environment private.

@@ -25,6 +25,16 @@
 //!
 //! Detaching never ends the process: the session sends `disconnect` with
 //! `terminateDebuggee: false` and no `terminate`.
+//!
+//! **Endpoints** (P4-026): attaching to a program that listens for a
+//! debugger (`python -m debugpy --listen 127.0.0.1:5678`) is allowed on
+//! loopback only ([`parse_endpoint`], [`check_endpoint`]): off-machine
+//! endpoints wait for the owner's remote-development approval. A program
+//! that also listens beyond loopback is refused (other computers could
+//! control it), and on Linux every listener on the port must be the
+//! person's own (the kernel's tables). Elsewhere whose program listens
+//! cannot be read, and the security notice says so. An endpoint from a
+//! shared (workspace) file is used only once the person confirmed it.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -40,6 +50,77 @@ pub struct AttachTarget {
     /// When it started, in the platform's own form; empty when unknown
     /// (Windows).
     pub started: String,
+}
+
+/// The hosts an endpoint may name: this computer only (IPv4 loopback,
+/// which the debugger's connection uses).
+const LOOPBACK_HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
+
+/// `host:port` as the host and port the debugger connects to:
+/// `localhost` becomes `127.0.0.1` (a name is never looked up), and any
+/// host off this computer is refused. IPv6 loopback is not supported
+/// yet (the debugger connects over IPv4).
+pub fn parse_endpoint(text: &str) -> Result<(String, u16), String> {
+    let text = text.trim();
+    let (host, port) = text
+        .rsplit_once(':')
+        .ok_or_else(|| format!("`{text}` is not host:port"))?;
+    let port: u16 = port
+        .parse()
+        .ok()
+        .filter(|p| *p != 0)
+        .ok_or_else(|| format!("`{port}` is not a port (1 to 65535)"))?;
+    if matches!(host, "[::1]" | "::1" | "[::1") {
+        return Err(
+            "IPv6 loopback endpoints are not supported yet; listen on 127.0.0.1 instead".into(),
+        );
+    }
+    if !LOOPBACK_HOSTS.contains(&host) {
+        return Err(format!(
+            "`{host}` is not this computer: a debugger attaches to 127.0.0.1 or localhost only (other computers wait for remote development)"
+        ));
+    }
+    Ok(("127.0.0.1".to_owned(), port))
+}
+
+/// Whether the debugger may connect to `host`:`port` now: loopback, a
+/// program listening there, nothing on the port listening beyond this
+/// computer, and on Linux only the person's own listeners.
+pub(crate) fn check_endpoint(host: &str, port: u16) -> Result<(), String> {
+    if host != "127.0.0.1" || port == 0 {
+        return Err(format!(
+            "{host}:{port} is not this computer: a debugger attaches to loopback endpoints only"
+        ));
+    }
+    if let Some(address) = ide_debug::connection::exposure(port) {
+        return Err(format!(
+            "the program at port {port} also listens on {address}, so other computers could control it; restart it listening on 127.0.0.1 only"
+        ));
+    }
+    if let Some(owners) = ide_debug::connection::listener_owners(port) {
+        if owners.is_empty() {
+            return Err(format!("nothing is listening at {host}:{port}"));
+        }
+        let ours = own_uid().ok_or("cannot read this process's owner")?;
+        if owners.iter().any(|uid| *uid != ours) {
+            return Err(format!(
+                "another user's program listens at port {port}; a debugger attaches to your own programs only"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// This process's real user id (Linux, from `/proc/self/status`).
+fn own_uid() -> Option<u32> {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()?
+        .lines()
+        .find_map(|l| l.strip_prefix("Uid:"))?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
 }
 
 /// Read `pid` and check that it may be attached to.
@@ -268,6 +349,54 @@ mod platform {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn endpoints_name_this_computer_only() {
+        use super::parse_endpoint;
+        assert_eq!(
+            parse_endpoint("127.0.0.1:5678"),
+            Ok(("127.0.0.1".into(), 5678))
+        );
+        assert_eq!(
+            parse_endpoint(" localhost:5678 "),
+            Ok(("127.0.0.1".into(), 5678))
+        );
+        assert!(parse_endpoint("[::1]:9229").unwrap_err().contains("IPv6"));
+        for bad in [
+            "10.0.0.2:5678",
+            "example.com:5678",
+            "0.0.0.0:5678",
+            "127.0.0.2:5678",
+            "localhost.evil.test:5678",
+            "127.0.0.1",
+            "127.0.0.1:0",
+            "127.0.0.1:70000",
+            ":5678",
+        ] {
+            assert!(parse_endpoint(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_endpoint_must_listen_on_loopback_only() {
+        use super::check_endpoint;
+        let private = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = private.local_addr().unwrap().port();
+        assert_eq!(check_endpoint("127.0.0.1", port), Ok(()));
+        assert!(check_endpoint("10.0.0.2", port).is_err());
+        let open = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+        let exposed = open.local_addr().unwrap().port();
+        // Where the computer has an outward address to find it from.
+        if ide_debug::connection::exposure(exposed).is_some() {
+            let why = check_endpoint("127.0.0.1", exposed).unwrap_err();
+            assert!(why.contains("other computers"), "{why}");
+        }
+        drop(private);
+        if cfg!(target_os = "linux") {
+            let why = check_endpoint("127.0.0.1", port).unwrap_err();
+            assert!(why.contains("nothing is listening"), "{why}");
+        }
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn linux_ownership_privileges_and_start_time() {

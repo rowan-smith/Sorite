@@ -262,6 +262,24 @@ fn a_logpoint_row_shows_its_hits_and_latest_messages() {
 }
 
 #[test]
+fn a_frame_in_a_dependency_says_where_its_source_comes_from() {
+    let mut r = rig();
+    let mut dock = Debugger::default();
+    // The program lives in an installed package of the workspace.
+    let lib = r.root.join("node_modules/lib/notes.md");
+    fs::create_dir_all(lib.parent().unwrap()).unwrap();
+    fs::write(&lib, "a = 1\nb = 2\n").unwrap();
+    r.program = lib.clone();
+    r.ide.toggle_breakpoint(&lib, 2).unwrap();
+    start(&mut r);
+    wait(&mut r, "the stop", |ide| {
+        ide.debug_position().is_some_and(|(_, l)| l == 2)
+    });
+    let view = dock.view(&r.ide, Vec::new());
+    assert_eq!(view.frames[0].text, "main  notes.md:2  (npm package)");
+}
+
+#[test]
 fn variables_open_on_demand_and_watches_evaluate_only_when_asked() {
     let mut r = rig();
     let p = r.program.clone();
