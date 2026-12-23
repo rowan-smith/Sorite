@@ -48,6 +48,7 @@ Button "Diagnostics"
 Button "Search results"
 TextInput "File to attach"
 Button "Attach File"
+Button "Find Context in Index"
 MultilineTextInput "Message to AI"
 Button "Preview and Send…"
 Button "Allow inline suggestions…"
@@ -69,6 +70,6 @@ Button "Cancel"
 308 96 928 36 #eef1f5ff
 308 100 tab 36 #f8f9fbff
 412 156 tab 24 #dce7faff
-308 316 928 48 #ffffffff
+308 340 928 48 #ffffffff
 0 0 1280 800 #00000064
 276 156 732 488 #eef1f5ff

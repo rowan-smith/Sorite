@@ -80,6 +80,21 @@ pub enum ContextRequest {
     /// A project's manifests, lockfiles and dependency graph (036), as
     /// its language provider read them.
     Dependencies { project: String },
+    /// The lines of a declaration the symbol index found (P4-033): `line`
+    /// is 1-based. The host reads the file through the same checks as an
+    /// attached file, so ignored, secret and excluded files stay out.
+    Declaration {
+        path: PathBuf,
+        line: u32,
+        name: String,
+    },
+    /// The latest affected-tests suggestion (P4-024), as computed: the
+    /// changes considered and each suggested test with why. Derived.
+    AffectedTests,
+    /// Framework facts of a project (P4-020/021), or of every project
+    /// with facts: routes, entities, injections and findings, each with
+    /// its file and line and whether it rests on syntax or convention.
+    Frameworks { project: Option<String> },
 }
 
 /// Context returned by the host, as data.
@@ -108,7 +123,7 @@ pub struct ContextSourceInfo {
 /// Ids of the context sources this crate can ask for, with the priority a
 /// host without a registry uses (attachments, then nearby code, then
 /// related information, then search results).
-pub const STANDARD_CONTEXT_SOURCES: [ContextSourceInfo; 21] = [
+pub const STANDARD_CONTEXT_SOURCES: [ContextSourceInfo; 24] = [
     ContextSourceInfo {
         id: std::borrow::Cow::Borrowed("sorite.context.file"),
         priority: 0,
@@ -190,6 +205,18 @@ pub const STANDARD_CONTEXT_SOURCES: [ContextSourceInfo; 21] = [
         priority: 2,
     },
     ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.declaration"),
+        priority: 2,
+    },
+    ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.affected_tests"),
+        priority: 2,
+    },
+    ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.frameworks"),
+        priority: 2,
+    },
+    ContextSourceInfo {
         id: std::borrow::Cow::Borrowed("sorite.context.search"),
         priority: 3,
     },
@@ -220,6 +247,9 @@ impl ContextRequest {
             ContextRequest::SymbolDocumentation => "sorite.context.symbol_documentation",
             ContextRequest::ProjectDocumentation { .. } => "sorite.context.project_documentation",
             ContextRequest::Dependencies { .. } => "sorite.context.dependencies",
+            ContextRequest::Declaration { .. } => "sorite.context.declaration",
+            ContextRequest::AffectedTests => "sorite.context.affected_tests",
+            ContextRequest::Frameworks { .. } => "sorite.context.frameworks",
         }
     }
 
@@ -274,6 +304,16 @@ impl ContextRequest {
                 "the project's documentation pages".into()
             }
             ContextRequest::Dependencies { project } => format!("dependencies of {project}"),
+            ContextRequest::Declaration { path, line, name } => format!(
+                "declaration {name} in {} line {line}",
+                path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |n| n.to_string_lossy().into_owned()
+                )
+            ),
+            ContextRequest::AffectedTests => "the affected tests".into(),
+            ContextRequest::Frameworks { project: Some(p) } => format!("framework facts of {p}"),
+            ContextRequest::Frameworks { project: None } => "framework facts".into(),
         }
     }
 }

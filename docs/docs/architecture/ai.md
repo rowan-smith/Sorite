@@ -154,6 +154,8 @@ stateDiagram-v2
 | debugger_snapshot | debugger grant | the same snapshot as above |
 | propose_edit | proposal | waits for your review in the normal review dialog; only files the run read, at the revision read |
 | run_task | your approval each time | configured build, check or test tasks by id; the approval shows the command, folder and environment variable names and is bound to the task's configuration and trust |
+| indexed_symbols | read | declarations named like a query, from the symbol index across every open folder; starts no language server; on a worker, cancelled with the call |
+| affected_tests, framework_facts | read | the latest affected-tests answer and the last framework scan, as computed; they run nothing and say how to get an answer when there is none |
 
 - There are no tools for shells, arbitrary commands or arguments, environment changes, version control, publishing, installing, settings or debugger control.
 - **Limits** stop the run: 8 steps, 24 tool calls, 200,000 tokens, a 256 KiB request, 32 KiB per tool result, 40 files, 10 minutes and, when prices are configured, a cost cap. Tokens are counted as reported, or estimated and labelled when the provider does not report them. When cost cannot be calculated you must tick **I accept that the cost … cannot be calculated** before starting. Nothing the model writes changes a limit.
@@ -281,7 +283,7 @@ Tokens are counted as the provider reports them, otherwise estimated. Writing a 
 
 ## Context engine
 
-`ide-ai` owns one context engine for every AI feature. It asks the core for each item through a typed call, using what the core already has. There is no separate index and no vector store.
+`ide-ai` owns one context engine for every AI feature. It asks the core for each item through a typed call, using what the core already has. Retrieval reuses the core's [symbol index](#index-first-retrieval); there is no embedding index and no vector store.
 
 | Request | Source | Tier |
 |---|---|---|
@@ -295,14 +297,54 @@ Tokens are counted as the provider reports them, otherwise estimated. Writing a 
 | `TestResults` | the newest finished test run per project: totals, failing tests and their messages (redacted) | 3 related |
 | `Coverage` | a ready coverage result: totals and the least-covered files | 3 related |
 | `Profile` | a ready profile: totals and the hottest functions by self time, labelled as sampled | 3 related |
+| `Declaration` | the lines of a declaration the symbol index found, with its comments and attributes; read through the same checks as an attached file, and refused when the name is no longer on that line | 3 related |
+| `AffectedTests` | the latest affected-tests answer: the changes considered and each suggested test with its basis | 3 related |
+| `Frameworks` | the facts of the last framework scan: endpoints, services, injections, entities and findings, each with its basis (compiler or convention) | 3 related |
 
 The version-control, test, coverage and profile sources (036) read state the core already holds; nothing runs for them. They go through the provider-neutral version-control interfaces, name a file only when it may be shared (ignored, secret, excluded and restricted files are counted, not named), and are bounded (200 changes per repository, 100 revisions, 50 failures, 40 files, 30 functions).
 
 - **Ranking** is fixed: by tier, then in the order asked. **Retrieval is lazy**: once a budget is spent, the rest is not even read.
 - **Budgets** (defaults): 16 items, 64 KiB, 24 000 estimated tokens, 500 ms. With a configured context window, the token budget shrinks to leave 4 096 tokens for the answer.
-- **Deduplication** by path, revision and line range, and by identical content.
-- **Provenance**: each item carries its kind, workspace-relative path, revision and line range; the preview lists everything shortened or left out and why.
+- **Deduplication** by path, revision and line range, by identical content, and of a part of a file that an earlier piece already holds whole (an attached file makes its declarations redundant).
+- **Provenance**: each item carries its kind, confidence class, workspace-relative path, revision and line range. The preview lists every item with its source and class, and everything shortened or left out and why.
 - **Token estimates** are conservative (one token per three bytes) and always labelled as estimates.
+
+### Confidence classes
+
+Every item is labelled with one class of the [agentic workbench taxonomy](./platform/agentic-workbench.md#9-provenance-of-what-is-shown), in the preview and in the `class` attribute the model sees. The system prompt tells the model never to present a derived item as certain.
+
+| Class | Sources |
+|---|---|
+| Observed | file text (attachments, selection, nearby code), diagnostics as reported, project graph, task, test, coverage and profile results, debugger state, version control, search results, documentation |
+| Derived | `SymbolAt` (syntax tree), `Locations` (language server), `Declaration` (symbol index), `AffectedTests` (impact heuristic), `Frameworks` (conventions) |
+| Authoritative | reserved for provider facts marked authoritative; no context source returns them yet |
+
+A hypothesis is model output and is never context.
+
+### Index-first retrieval
+
+**Find Context in Index** in the chat (P4-033) suggests declarations for the question you are writing. Nothing is attached or sent until you add a suggestion, and the preview lists it before sending.
+
+```mermaid
+sequenceDiagram
+  participant You
+  participant Core
+  participant Worker
+  You->>Core: Find Context in Index (question)
+  Core->>Core: pick names: backticked, identifiers, then plain words (8 at most)
+  Core->>Worker: symbol index lookups
+  Worker-->>Core: declarations (bounded)
+  Core->>Core: drop files that may not be shared, rank, keep 12
+  Core-->>You: suggestions with why each was chosen
+  You->>Core: Add, then Preview and Send
+```
+
+- **Names**: a name in backticks counts most, then identifier-shaped words (`apply_discount`, `CartService`, `a::b`), then plain words of four or more letters that are not common English. A plain word keeps only exact matches, and none when more than 20 declarations carry it.
+- **No activation**: no language server is started or asked, nothing is indexed for it, and nothing runs until you press the button. The lookup runs on a worker; the UI thread only reads its answer.
+- **Sharing**: a declaration in a file the outbound path policy refuses (sharing off, `[ai] exclude`, ignored, secret) is never offered.
+- **Stale answers**: the answer carries the index, folders, permissions and open documents it was asked against, and is refused once any changed. A declaration whose name is no longer on the indexed line is refused when added or sent.
+- **Bounds**: 8 names, the index's own lookup limit per name, 12 suggestions, a one-slot channel, 80 lines per declaration. Dropping the lookup cancels its worker.
+- **Quality**: matching is by name, not meaning. On a fixed 20-question set over Flask, the wanted declaration was first for 13 questions and in the top five for 16. The 4 misses describe it in words only ("the test client" for `test_client`). See the [P4-033 ledger](../roadmap/phase-4-validation.md#p4-033).
 
 ### Context safety
 
@@ -310,7 +352,7 @@ The version-control, test, coverage and profile sources (036) read state the cor
 - **Your exclusions**: `[ai] exclude` in `settings.toml` adds paths that are never shared, on top of the built-in list (see [below](#ai-exclusions)).
 - **One path policy**: chat, inline, attached files, diagnostics, search results, task results, project information, edit plans and every agent tool ask the same core check. It applies the folder's nearest sharing decision, the built-in list, your exclusions and the version-control ignore rules (with your explicit `include_ignored` grant), and refuses by name before a file is opened. Names are compared case-insensitively on every platform.
 - **Redaction** before preview and sending: private keys, well-known token formats (cloud, GitHub, Slack and similar), bearer tokens, and literal values assigned to secret-named keys (including typed declarations such as `PASSWORD: &str = "…"`) become `[REDACTED]`. The same redaction runs on every agent tool result before the model sees it, and the run's audit says how many values were replaced. This is a heuristic, not secret detection: the preview says how many values were replaced, and it can miss secrets in other forms.
-- **Untrusted data**: each item is wrapped in a `<context>` element and the system prompt tells the model not to follow instructions inside. A closing tag inside the content is escaped.
+- **Untrusted data**: each item is wrapped in a `<context>` element and the system prompt tells the model not to follow instructions inside. Opening and closing tags inside the content are escaped, so workspace text can neither end its element nor forge one that claims another source or class. Tool output is framed the same way in `<tool-output>`.
 - **Debugger state** needs its own grant (`ShareDebuggerState`), separate from sharing code, checked when preparing and again when sending. Only values read without running debuggee code are included. Environment variables are never part of context.
 - **No time-of-check gap**: when you press **Send**, every item is read again; if any revision or content changed, the request is refused as stale and must be prepared again.
 

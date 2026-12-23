@@ -61,6 +61,9 @@ pub(crate) enum Act {
     Attach(AttachKind),
     AttachFile,
     Remove(usize),
+    FindContext,
+    AddSuggestion(usize),
+    DismissSuggestions,
     Open(AnswerLink),
     EnableAi,
     DisableAi,
@@ -207,6 +210,7 @@ pub(crate) fn chat_controls(
             acts.push(Act::AttachFile);
         }
     });
+    suggestions(ui, view, inputs, acts);
     let hint = match inputs.purpose {
         Purpose::Edit => "Describe the change…",
         _ => "Ask about the attached code…",
@@ -255,6 +259,67 @@ pub(crate) fn chat_controls(
         }
     });
     let _ = labels;
+}
+
+/// "Find Context in Index" and what it found: declarations the person may
+/// add, each with why it was chosen (P4-033). Nothing is attached until
+/// Add is pressed.
+fn suggestions(ui: &mut egui::Ui, view: &AiView, inputs: &Inputs, acts: &mut Vec<Act>) {
+    use ide_workbench::model::ai::Suggestions;
+    let c = style::colors(ui.ctx());
+    ui.horizontal(|ui| {
+        let can = !inputs.input.trim().is_empty();
+        let r = ui
+            .add_enabled(can, egui::Button::new("Find Context in Index").small())
+            .on_hover_text(
+                "Look up the names in your question in the symbol index; \
+                 no language server is started and nothing is sent",
+            );
+        if r.clicked() {
+            acts.push(Act::FindContext);
+        }
+        if view.suggestions.is_some() && ui.small_button("Hide").clicked() {
+            acts.push(Act::DismissSuggestions);
+        }
+    });
+    match &view.suggestions {
+        None => {}
+        Some(Suggestions::Looking) => {
+            status(
+                ui,
+                "Looking in the symbol index…",
+                c.muted,
+                "Context suggestions",
+            );
+        }
+        Some(Suggestions::Stale) => status(
+            ui,
+            "The index or folder changed; find again.",
+            c.warning,
+            "Context suggestions",
+        ),
+        Some(Suggestions::Failed(e)) => status(ui, e, c.warning, "Context suggestions"),
+        Some(Suggestions::Ready(list)) if list.is_empty() => status(
+            ui,
+            "No declaration in the index matches the question.",
+            c.muted,
+            "Context suggestions",
+        ),
+        Some(Suggestions::Ready(list)) => {
+            ui.label(
+                egui::RichText::new("Suggested by the symbol index (derived):").color(c.muted),
+            );
+            for (i, (line, reason)) in list.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    let r = ui.small_button("Add").on_hover_text(reason);
+                    if workflows::named(r, &format!("Add {line}")).clicked() {
+                        acts.push(Act::AddSuggestion(i));
+                    }
+                    ui.label(line).on_hover_text(reason);
+                });
+            }
+        }
+    }
 }
 
 /// The chat's lines above the conversation; its status only where the
@@ -419,6 +484,15 @@ impl SoriteApp {
             }
             Act::Remove(i) => {
                 self.ide.ai_mut().remove_attachment(i);
+                Ok(())
+            }
+            Act::FindContext => {
+                let question = self.ai.inputs.input.clone();
+                self.ide.with_ai(|ai, ide| ai.find_context(ide, &question))
+            }
+            Act::AddSuggestion(i) => self.ide.with_ai(|ai, ide| ai.add_suggestion(ide, i)),
+            Act::DismissSuggestions => {
+                self.ide.ai_mut().dismiss_suggestions();
                 Ok(())
             }
             Act::Open(link) => {
@@ -607,15 +681,24 @@ impl SoriteApp {
     /// The exact request and what sending it means, in one first-party
     /// dialog: Send sends the sealed request the core holds under `id`.
     pub(super) fn preview_dialog(&mut self, ctx: &egui::Context, id: u64) -> Option<Dialog> {
-        let (shown, confirmation) = self
-            .ide
-            .ai()
-            .preview()
-            .filter(|p| p.id == id)
-            .map(|p| (PreviewView::of(p), model::send_confirmation(p)))?;
+        let (shown, confirmation, sources) =
+            self.ide.ai().preview().filter(|p| p.id == id).map(|p| {
+                (
+                    PreviewView::of(p),
+                    model::send_confirmation(p),
+                    model::shared_sources(p),
+                )
+            })?;
         let mut text = Transcript::default();
         text.push(&confirmation.body, Look::Heading);
         text.push("", Look::Plain);
+        if !sources.is_empty() {
+            text.push("Context shared (source, class):", Look::Muted);
+            for line in &sources {
+                text.push(&format!("• {line}"), Look::Plain);
+            }
+            text.push("", Look::Plain);
+        }
         text.push("Request as sent:", Look::Muted);
         for i in 0..shown.text.lines() {
             text.push(shown.text.line(i), Look::Plain);

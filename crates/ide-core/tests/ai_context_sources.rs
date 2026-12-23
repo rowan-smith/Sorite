@@ -174,6 +174,9 @@ fn the_new_sources_are_registered() {
         "sorite.context.symbol_documentation",
         "sorite.context.project_documentation",
         "sorite.context.dependencies",
+        "sorite.context.declaration",
+        "sorite.context.affected_tests",
+        "sorite.context.frameworks",
     ] {
         assert!(ids.iter().any(|i| i == id), "{id} in {ids:?}");
     }

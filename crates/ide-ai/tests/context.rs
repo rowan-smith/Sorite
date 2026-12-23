@@ -368,7 +368,7 @@ fn the_preview_is_the_exact_body_and_context_is_framed_as_untrusted() {
     assert_eq!(body["messages"][0]["content"], "earlier question");
     let last = body["messages"][2]["content"].as_str().unwrap();
     assert!(last.starts_with("Why does this compile?"));
-    assert!(last.contains("<context source=\"selection\" name=\"src/main.rs\""));
+    assert!(last.contains("<context source=\"selection\" class=\"observed\" name=\"src/main.rs\""));
     let preview = prepared.preview();
     assert!(preview.starts_with("Sent to anthropic at https://api.example.com/v1, model m"));
     assert!(preview.contains("~") && preview.contains("(estimate)"));
@@ -460,4 +460,77 @@ fn debugger_state_needs_its_own_permission() {
     assert!(finished);
     let sent = provider.received.lock().unwrap().clone();
     assert!(sent.iter().any(|m| m.content.contains("x = 1")));
+}
+
+/// Index-chosen declarations (P4-033) are labelled derived, file text is
+/// observed; a declaration already inside an attached file's text is not
+/// sent twice, and declarations past the budget are not even retrieved.
+#[test]
+fn declarations_are_labelled_derived_deduplicated_and_bounded() {
+    use ide_ai::context::FactClass;
+    let decl = |line: u32, name: &str| ContextRequest::Declaration {
+        path: PathBuf::from("/work/src/cart.rs"),
+        line,
+        name: name.into(),
+    };
+    let total = "pub fn total(&self) -> u32 {\n    self.items.len() as u32\n}\n";
+    let mut piece = item("src/cart.rs", total, 3);
+    piece.lines = Some((4, 6));
+    let mut empty = item("src/cart.rs", "pub fn empty() -> bool {\n    true\n}\n", 3);
+    empty.lines = Some((8, 10));
+    let host = Host::new(vec![
+        (decl(4, "total"), Ok(piece.clone())),
+        // The same lines found through a second name: identical content.
+        (decl(5, "total"), Ok(piece)),
+        (decl(8, "empty"), Ok(empty)),
+        (
+            file("src/lib.rs"),
+            Ok(item("src/lib.rs", "pub mod cart;\n", 1)),
+        ),
+    ]);
+    let requests = [
+        decl(4, "total"),
+        decl(5, "total"),
+        decl(8, "empty"),
+        file("src/lib.rs"),
+    ];
+    let engine = ContextEngine::new(ContextBudget::default());
+    let (bundle, _) = engine
+        .assemble(&host, &scope(), &requests, &CancelToken::new())
+        .unwrap();
+    let kinds: Vec<(SourceKind, FactClass)> = bundle
+        .pieces
+        .iter()
+        .map(|p| (p.provenance.kind, p.provenance.kind.class()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (SourceKind::Attachment, FactClass::Observed),
+            (SourceKind::Declaration, FactClass::Derived),
+            (SourceKind::Declaration, FactClass::Derived),
+        ],
+        "the duplicate declaration is dropped"
+    );
+    assert!(bundle.omitted.iter().any(|o| o.what.contains("total")));
+    assert_eq!(
+        bundle.pieces[1].provenance.describe(),
+        "declaration src/cart.rs lines 4-6 (derived)"
+    );
+    let rendered = bundle.render();
+    assert!(rendered.contains(
+        "<context source=\"declaration\" class=\"derived\" name=\"src/cart.rs\" lines=\"4-6\" revision=\"3\""
+    ));
+    assert!(rendered.contains("<context source=\"attachment\" class=\"observed\""));
+
+    // One item fits: the declarations are not asked for at all.
+    let calls = host.calls.load(Ordering::SeqCst);
+    let (bundle, _) = ContextEngine::new(ContextBudget {
+        max_items: 1,
+        ..ContextBudget::default()
+    })
+    .assemble(&host, &scope(), &requests, &CancelToken::new())
+    .unwrap();
+    assert_eq!(bundle.pieces.len(), 1);
+    assert_eq!(host.calls.load(Ordering::SeqCst) - calls, 1, "lazy");
 }

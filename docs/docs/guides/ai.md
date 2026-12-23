@@ -2,6 +2,9 @@
 title: Use AI
 ---
 
+import ThemedImage from '@theme/ThemedImage';
+import useBaseUrl from '@docusaurus/useBaseUrl';
+
 # Use AI
 
 AI in Sorite is optional and off until you configure a provider. Every request is shown to you in full before it is sent, and nothing changes in your files without your review.
@@ -48,6 +51,33 @@ The chat lives in conversation tabs (it had its own tool window before). **AI > 
 - Explain, fix and the other AI commands from the editor each start a new conversation and open it. **AI: Edit Selection…** keeps you in the editor: its proposal opens in the review dialog, and the request is kept in a conversation too.
 - Files an answer names are listed under **Files:** as links only when the file exists in the folder and is not ignored or secret. **Ctrl+click** or **Enter** opens one at its line.
 - The status line says what is happening (waiting for the provider, streaming, failed and why), so a slow or lost provider never leaves you guessing, and typing in the editor carries on.
+
+### Find context in the index
+
+Write your question first, then press **Find Context in Index** under the attach buttons. Sorite looks up the names your question mentions in its symbol index and lists the declarations it found: a name in backticks counts most, then names like `apply_discount` or `CartService`, then plain words. Press **Add** next to the ones you want; nothing is attached until you do. **Hide** clears the list.
+
+<ThemedImage
+  alt="A question naming basket_total, with_vat and discounted, and three suggestions from the symbol index, each with an Add button and its file and line."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/ai/context-suggestions-light.png'),
+    dark: useBaseUrl('/img/docs/guides/ai/context-suggestions-dark.png'),
+  }}
+/>
+
+- No language server is started and nothing is sent to find them. The lookup reads the index Sorite already keeps (see [Search and problems](./search-and-problems.md)), on a background thread.
+- Files that may not be shared (sharing off, `[ai] exclude`, ignored or secret files) are never suggested.
+- Suggestions are matched by name, not meaning, so they are labelled **derived**. A question that describes code in words only ("the test client") may find nothing; attach the file or name the function in backticks instead.
+- If you edit a file after asking, the list says the index changed and asks you to find again. A suggestion whose name is no longer on its line is refused when you add or send it.
+
+The preview lists every piece of context with its source and class before anything is sent: **observed** for text Sorite read (files, selection, problems, test results), **derived** for what Sorite worked out (index matches, language-server answers, affected tests, framework facts). A declaration already inside a file you attached is sent once.
+
+<ThemedImage
+  alt="The request preview with “Context shared (source, class): declaration src/lib.rs lines 8-12 (derived)” above the exact request."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/ai/context-preview-light.png'),
+    dark: useBaseUrl('/img/docs/guides/ai/context-preview-dark.png'),
+  }}
+/>
 
 Every approval is a fixed dialog of Sorite's own, never text from the provider: the request preview, the agent's plan, a task the agent wants to run, inline suggestions for a folder and sharing the debugger's state. **Escape** or **Cancel** always declines, and focus starts on **Cancel**. If what was asked changes while the dialog is open (for example the agent replaces its plan), approving is refused and you are asked to look again.
 
@@ -123,7 +153,7 @@ Conversations are kept by default, in a private folder of your configuration (`c
 The agent works towards an objective you type, in steps you can see:
 
 1. It proposes a plan without seeing your files. You approve it, or not.
-2. It reads files, searches and looks at problems and task results through [typed tools](../architecture/ai.md#agent). Ignored and secret files (such as `.env`) and paths outside the folder are refused.
+2. It reads files, searches and looks at problems and task results through [typed tools](../architecture/ai.md#agent). It can also look names up in the symbol index, and read the latest affected-tests answer and framework facts, without starting a language server. Ignored and secret files (such as `.env`) and paths outside the folder are refused.
 3. Changes come back as one proposal that opens in the normal review. Nothing is saved for you.
 4. Running a build, check or test task needs a second approval that shows the exact command.
 5. It stops at its limits (steps, tool calls, tokens, time, files, cost) or when you press **Stop**.

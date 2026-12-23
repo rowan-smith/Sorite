@@ -1047,6 +1047,47 @@ fn ai_agents(theme: &str) {
     shoot(&mut h, "guides/ai/agents", theme);
 }
 
+/// Find Context in Index (P4-033): the question's names looked up in the
+/// symbol index, one suggestion added, and the preview listing every
+/// shared item with its source and class.
+fn ai_context(theme: &str) {
+    let url = stub_model("`basket_total` sums the net prices, then calls `with_vat` once.");
+    let ws = example(theme, "rust").settings(&ai_settings_for(theme, &url));
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    h.state_mut().ide.set_workspace_sharing(true).unwrap();
+    wait_until(&mut h, "the symbol index", |app| {
+        app.ide.indexing_status().is_some() && app.ide.indexing_idle()
+    });
+    h.state_mut().open_chat();
+    frames(&mut h, 2);
+    h.get_by_label("Message to AI").click();
+    h.step();
+    h.get_by_label("Message to AI")
+        .type_text("Why does `basket_total` call with_vat before the discounted price?");
+    h.step();
+    h.get_by_label("Find Context in Index").click();
+    wait_until(&mut h, "the suggestions", |app| {
+        matches!(
+            app.ide.ai().chat.suggestions,
+            Some(ide_core::ai_retrieval::ContextSuggestions::Ready(_))
+        )
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/ai/context-suggestions", theme);
+    h.state_mut()
+        .ide
+        .with_ai(|ai, ide| ai.add_suggestion(ide, 0))
+        .unwrap();
+    frames(&mut h, 2);
+    h.get_by_label("Preview and Send…").click();
+    wait_until(&mut h, "the preview", |app| {
+        app.ide.ai().preview().is_some()
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/ai/context-preview", theme);
+}
+
 /// Chat mode in a conversation tab (AW-009): a question about the open
 /// file, previewed and sent, and the answer with its file link.
 fn ai_chat(theme: &str) {
@@ -2380,6 +2421,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/ai/no-provider", ai_no_provider, DARK),
     ("guides/ai/agents", ai_agents, BOTH),
     ("guides/ai/chat", ai_chat, BOTH),
+    ("guides/ai/context", ai_context, BOTH),
     ("guides/ai/sessions", ai_sessions, BOTH),
     ("guides/ai/conversation", ai_conversation, BOTH),
     (

@@ -68,6 +68,8 @@ enum Pending {
     Symbols {
         generation: u64,
     },
+    /// A declaration lookup in the symbol index (dropping it cancels).
+    Indexed(Box<crate::ai_retrieval::ContextLookup>),
     /// A registered handler's own pending work.
     Native(crate::capabilities::PollFn),
 }
@@ -184,6 +186,12 @@ impl AgentTools {
     /// The agent session this run's calls are made in, if any.
     pub fn agent_binding(&self) -> Option<crate::access::AgentBinding> {
         self.session
+    }
+
+    /// Calls still in flight (tests and diagnostics).
+    #[doc(hidden)]
+    pub fn pending_calls(&self) -> usize {
+        self.pending.len()
     }
 
     /// The proposal waiting for the user's review, if any.
@@ -958,6 +966,11 @@ impl ToolSession<'_> {
                 self.tools.pending.remove(&call);
                 Some(result)
             }
+            Pending::Indexed(lookup) => {
+                let result = indexed_result(self.ide, lookup)?;
+                self.tools.pending.remove(&call);
+                Some(result)
+            }
             Pending::Native(poll) => {
                 let poll = *poll;
                 let result = poll(self, call)?;
@@ -1003,7 +1016,14 @@ impl ToolSession<'_> {
                     self.ide.clear_workspace_symbols();
                 }
             }
-            Some(Pending::Proposal(_) | Pending::Outline { .. } | Pending::Native(_)) | None => {}
+            // Dropping the lookup stops its worker.
+            Some(
+                Pending::Proposal(_)
+                | Pending::Outline { .. }
+                | Pending::Native(_)
+                | Pending::Indexed(_),
+            )
+            | None => {}
         }
     }
 
@@ -1607,6 +1627,124 @@ pub(crate) fn start_toolchain_snapshot(
         truncated: cut || tools.len() > limits.max_items,
         ..ToolOutput::default()
     }))
+}
+
+/// `sorite.indexed_symbols`: declarations named like the query, from the
+/// symbol index on a worker; no language server is started (P4-033).
+pub(crate) fn start_indexed_symbols(
+    s: &mut ToolSession<'_>,
+    call: u64,
+    input: &ToolInput,
+    _: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    let q: ide_ai::tools::QueryInput = input.typed()?;
+    s.root()?;
+    let lookup = s
+        .ide
+        .request_declarations(&q.query)
+        .map_err(|e| ToolError::new(ToolErrorKind::Unavailable, e))?;
+    s.tools
+        .pending
+        .insert(call, Pending::Indexed(Box::new(lookup)));
+    Ok(ToolStart::Pending)
+}
+
+fn indexed_result(
+    ide: &Ide,
+    lookup: &crate::ai_retrieval::ContextLookup,
+) -> Option<Result<ToolOutput, ToolError>> {
+    use crate::ai_retrieval::ContextSuggestions;
+    let list = match ide.context_suggestions(lookup) {
+        ContextSuggestions::Pending => return None,
+        ContextSuggestions::Ready(list) => list,
+        ContextSuggestions::Stale => {
+            return Some(Err(ToolError::new(
+                ToolErrorKind::Unavailable,
+                "the index or the folders changed during the lookup; ask again",
+            )));
+        }
+        ContextSuggestions::Failed(e) => {
+            return Some(Err(ToolError::new(ToolErrorKind::Unavailable, e)));
+        }
+    };
+    let mut text = String::from(
+        "declarations from the symbol index (derived from syntax: names, not meanings)\n",
+    );
+    for d in &list {
+        let _ = writeln!(
+            text,
+            "{} {}{} {}:{}",
+            d.kind,
+            d.name,
+            d.container
+                .as_deref()
+                .map_or(String::new(), |c| format!(" in {c}")),
+            d.shown,
+            d.line
+        );
+    }
+    if list.is_empty() {
+        text.push_str("no declaration matches\n");
+    }
+    Some(Ok(ToolOutput {
+        content: text,
+        items: list.len(),
+        truncated: list.len() >= crate::ai_retrieval::MAX_SUGGESTIONS,
+        ..ToolOutput::default()
+    }))
+}
+
+/// A context source's text as a tool result, for tools that read state
+/// the core already holds (affected tests, framework facts).
+fn source_result(
+    item: Result<ide_ai::host::ContextItem, ide_ai::host::HostError>,
+    limits: &ToolLimits,
+) -> Result<ToolStart, ToolError> {
+    let item = item.map_err(|e| match e {
+        ide_ai::host::HostError::Denied(m) => ToolError::new(ToolErrorKind::Denied, m),
+        other => ToolError::new(ToolErrorKind::Unavailable, other.to_string()),
+    })?;
+    let lines = item.text.lines().count();
+    let (content, cut) = bounded(item.text, limits.max_output_bytes);
+    done(Ok(ToolOutput {
+        content,
+        items: lines.min(limits.max_items),
+        truncated: cut,
+        ..ToolOutput::default()
+    }))
+}
+
+/// `sorite.affected_tests`: the latest affected-tests answer, as computed.
+pub(crate) fn start_affected_tests(
+    s: &mut ToolSession<'_>,
+    _: u64,
+    _: &ToolInput,
+    limits: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    s.root()?;
+    source_result(
+        s.ide
+            .affected_tests_source(&ide_ai::host::ContextRequest::AffectedTests),
+        limits,
+    )
+}
+
+/// `sorite.framework_facts`: the framework facts of the last scan.
+pub(crate) fn start_framework_facts(
+    s: &mut ToolSession<'_>,
+    _: u64,
+    _: &ToolInput,
+    limits: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    s.root()?;
+    source_result(
+        s.ide
+            .frameworks_source(&ide_ai::host::ContextRequest::Frameworks { project: None }),
+        limits,
+    )
 }
 
 impl ToolSession<'_> {

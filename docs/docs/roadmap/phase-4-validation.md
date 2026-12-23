@@ -200,7 +200,7 @@ Status of every Phase 4 package against what Phase 3 delivered, read from the [P
 | P4-030 Change impact | Done (experimental) | Inputs exist: VCS diffs (007), dependency graph (028), tests (026) | Changed declarations, public API changes, dependent projects and files, affected tests and upgrade previews, each with its basis; corpus precision and recall published ([P4-030](#p4-030)) |
 | P4-031 Architecture views | Done | Dependency graph view (028) as input | Project and package graph with cycles, boundary rules with schema, violations in Problems and the editor; no module view (no provider supplies imports) ([P4-031](#p4-031)) |
 | P4-032 Code evolution | Done | History, annotations, graph (009) | Symbol-level history, change frequency, co-change, review links; ADR 0094 D2 to D4 (neutral filters, legacy statuses, bound review operations); D1 OAuth waits for its design ([P4-032](#p4-032)) |
-| P4-033 Repository-aware AI | Partial | Context sources and typed tools (036) | Index-backed retrieval, new Phase 4 sources |
+| P4-033 Repository-aware AI | Done | Index-first retrieval, declaration, affected-tests and framework sources, confidence classes, index tools ([ledger](#p4-033)) | Database metadata (P4-028/029 gated) |
 | P4-034 AI workflows | Missing | — | All (needs P4-033, P4-030) |
 | P4-035 Extension API maturity | Partial | Declarative extensions, contracts (Phase 3A), EM Stage A | Versioned APIs, dependencies, contribution points; EM-007 to EM-016 first |
 | P4-036 Executable runtime | Partial | Evaluation page ([extension runtime evaluation](./extension-runtime-evaluation.md)) | Prototype; PV-13 containment (carried) |
@@ -2759,3 +2759,96 @@ Built on the shared shell. The History section is in the Version Control tool wi
 - Co-change counts only files changed in the same revision; revisions changing more than 50 files are left out.
 - No coverage or profiler overlay.
 - Verified on Linux only. Two `ide-vcs-git` tests (`reading_status_runs_nothing_the_repository_configures`, `ignore_explanations_match_git_check_ignore`) fail on this VM only (its Git is wrapped by a session guard), as recorded before. macOS and Windows not run locally.
+
+## P4-033: Repository-aware AI: semantic context and native tools {#p4-033}
+
+AI requests can now draw context from Sorite's own indexes, labelled with how far each item can be trusted, and agents can use the symbol index, the affected-tests answer and framework facts as tools. Nothing new runs in the background: retrieval happens when the person asks, on a worker, without starting a language server ([guide](../guides/ai.md#find-context-in-the-index), [architecture](../architecture/ai.md#index-first-retrieval)).
+
+![Find Context in Index: three declarations suggested for a question that names them.](/img/docs/guides/ai/context-suggestions-dark.png)
+
+### Changed files {#p4-033-files}
+
+- `ide-ai`:
+  - `context.rs`: `FactClass` (Observed, Authoritative, Derived) and `SourceKind::class`. `Provenance::describe` and `render` carry the class. The system note tells the model never to present a derived item as certain.
+  - Deduplication now drops a part of a file already sent whole at the same revision.
+  - Opening `<context` tags inside content are escaped, as closing tags were.
+  - `host.rs`: `ContextRequest::Declaration`, `AffectedTests` and `Frameworks`, and three `STANDARD_CONTEXT_SOURCES` entries.
+  - `tools.rs`: opening `<tool-output` frames are escaped too.
+- Core:
+  - `ai_context_index.rs`: the declaration, affected-tests and framework sources. `declaration_span` is a language-neutral text heuristic, at most 80 lines.
+  - `ai_retrieval.rs`: `question_terms`, `request_context_suggestions`, `request_declarations`, `context_suggestions` and `ContextLookup` (a worker, a one-slot channel, cancelled on drop, stamped like answer links).
+  - `ai_session.rs`: `find_context`, `poll_suggestions`, `add_suggestion` and `dismiss_suggestions`; the state lives in `Chat`, with no new `Ide` field.
+  - `ai_tools.rs`: `Pending::Indexed`, plus the `indexed_symbols`, `affected_tests` and `framework_facts` tools.
+  - `capability_handlers.rs`: three context sources and three model tools.
+- Workbench: `model::ai::Suggestions` and `shared_sources`. Native: "Find Context in Index", the suggestion list with **Add** and **Hide**, and "Context shared (source, class)" in the preview dialog.
+- Tests:
+  - New: `crates/ide-core/tests/ai_repository_context.rs` (in the test tiers).
+  - Extended: `crates/ide-ai/tests/context.rs`.
+  - Fixtures: `access-classes.txt`, plus `tool-specs.json` (three entries added; the 11 old entries are byte-identical; `UPDATE_TOOL_SPECS=1`).
+- Docs: architecture/ai.md and guides/ai.md, with the screenshots `context-suggestions` and `context-preview` in both themes (scene `guides/ai/context`).
+
+### Decisions {#p4-033-decisions}
+
+- **Retrieval reuses the symbol index.** P4-006 serves as the retrieval index, with no embeddings (excluded by the package). Names come from the question in a fixed order: backticked, identifier-shaped, then plain words. Ranking is by match kind and by how many names lead to the same file.
+- **Suggest, never attach.** The person adds each suggestion, and the preview lists every item before sending. An agent gets the same lookup as a tool, inside its existing grant.
+- **A class per source, not per item.** Declarations, language-server locations, the enclosing symbol, affected tests and framework facts are derived. File text, reported diagnostics and run results are observed. Authoritative is reserved: no source returns provider-marked authoritative facts yet.
+- **Refactoring tools are not duplicated.** Changes stay `propose_edit` proposals reviewed by the person. AG-015's charter-bound operations stay where they are.
+- **No database metadata.** P4-028 and P4-029 are gated.
+
+### Requirement trace {#p4-033-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Sources from the symbol index, project graph, inspections, impacted tests and framework metadata, with provenance, revision and class | Declaration, affected-tests and framework sources added. The project graph and inspections (through diagnostics) already existed. Every piece carries kind, class, path, revision and lines (`declarations_are_labelled_derived_deduplicated_and_bounded`) |
+| Relevance within a budget, deduplicated, shown before sending | `retrieval_offers_only_shareable_declarations_and_refuses_stale_answers`; budget laziness and part-of-file deduplication (ide-ai and core tests); `shared_sources` in the preview (screenshot) |
+| Tools over existing services | `index_tools_answer_from_existing_services_and_cancel_cleanly`. The symbol index, affected tests and framework scan are read, never recomputed. Search, navigation, reviewed edits, test runs, debugger, VCS and dependencies were already tools or sources |
+| Permissions, bounds, cancellation, review | Tools are registry entries (`Query(Structure)`, access matrix test). Limits are per tool. Cancel drops the lookup (`pending_calls` 0) |
+| Workspace content cannot grant permissions or trigger unapproved tools | `the_injection_corpus_triggers_no_unapproved_tool`: an 8-entry corpus read through index and read tools. No task, no proposal, limits and offered tools unchanged, one opening and one closing frame |
+| Every shared item listed with its source | Preview list. `sent_context_is_framed_labelled_and_never_holds_excluded_files`: the loopback wire body holds exactly one opening and one closing element per piece, classes as labelled, and no excluded canary |
+| Ignored and sensitive files excluded | Excluded folder never suggested, refused directly, absent from the tool and the wire |
+| Permission revocation mid-run | `revoking_sharing_mid_lookup_stops_the_run_and_drops_the_lookup` |
+| Nothing runs while unused | No timers or threads until the button or tool is used. The UI only reads the channel while a lookup exists |
+| Retrieval quality measured on a question set | Below |
+
+### Measurements {#p4-033-measurements}
+
+`measure_retrieval_on_a_question_set` (ignored) ran over Flask `49943b5` with 20 questions, each naming the declaration a person would want shared. Debug build on the development VM (Linux x86_64).
+
+| Measure | Result |
+|---|---|
+| Wanted declaration first | 13 of 20 |
+| In the top five | 16 of 20 |
+| Missed | 4: questions that describe the declaration in words only (blueprints registered, the test client, the app context, static files) |
+| Suggestions offered, mean | 3.2 |
+| Lookup time, median and maximum | 7.5 ms and 12.4 ms (debug build) |
+
+The first run found "Request" 0 times. A plain word was dropped when more than 20 declarations matched it, and prefix matches were counted toward that limit. Only exact matches count now; the rerun gives the numbers above.
+
+### Checks run {#p4-033-checks}
+
+Development VM, Linux x86_64.
+
+- `cargo test -p ide-ai`: all pass (54 unit tests and 46 integration tests, including the new context test).
+- `cargo test -p ide-core --features testing` on the lib and the AI, agent, capability, access, links, symbol-index, commands, proposals and conversation targets: all pass. After two fixes, `capabilities` passes 11 of 11: the tool-spec fixture got the three new tools, and the access matrix got arguments for `indexed_symbols`.
+- `ai_repository_context`: 5 of 5 pass (1 ignored measurement).
+- `cargo test -p ide-workbench`: all pass.
+- `cargo test -p sorite-desktop`: 279 passed and 1 failed at first. The AI shell scene snapshots changed by the new button and the preview's source list (one line and one shifted rectangle each). They were regenerated with `UPDATE_SNAPSHOTS=1`, and the test then passes.
+- Workspace clippy with `-D warnings` and the Windows cross clippy of ide-ai, ide-core and ide-workbench are clean.
+- The matrix and reference checks pass, and the docs build succeeds.
+- Not run: macOS and Windows.
+
+### Unified UI {#p4-033-ui}
+
+Built on the shared shell, in the AI conversation tab (U11):
+
+- The suggestion list uses shared buttons and status lines, with an accessible name per **Add**.
+- The source list sits in the existing first-party preview dialog.
+- One command path: the actions go through `AiSession` like every other attachment.
+
+### Limitations and unverified behaviour {#p4-033-limits}
+
+- **Matching by name.** Suggestions match names, not meaning, and the declaration extent is a heuristic.
+- **Latest answers only.** The affected-tests and framework sources share the latest answer and compute nothing.
+- **Class per source.** The class is per source, so an exported provider fact with its own confidence is still labelled derived.
+- **Linux only.** Checked on Linux only.
+- **No real model.** Not tried with a real model: the agent run uses a scripted model and the wire check uses a loopback fixture.

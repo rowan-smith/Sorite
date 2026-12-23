@@ -172,7 +172,9 @@ fn acme() -> Origin {
 // ---- tests ----------------------------------------------------------------------------
 
 /// The tool list sent to providers is generated from the registry and is
-/// exactly the tool set before PF-009 (fixture written from the old code).
+/// exactly the reviewed fixture (written from the code before PF-009; P4-033
+/// added the index tools). `UPDATE_TOOL_SPECS=1` rewrites it after a
+/// deliberate change.
 #[test]
 fn generated_tool_specifications_are_unchanged() {
     let f = fixture(true, true);
@@ -189,6 +191,10 @@ fn generated_tool_specifications_are_unchanged() {
         })
         .collect();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tool-specs.json");
+    if std::env::var_os("UPDATE_TOOL_SPECS").is_some() {
+        let text = serde_json::to_string_pretty(&Value::Array(specs.clone())).unwrap();
+        fs::write(&path, text + "\n").unwrap();
+    }
     let expected: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(Value::Array(specs), expected);
 }
@@ -219,7 +225,7 @@ fn no_tool_runs_commands_or_controls_the_debugger() {
     }
     // Queries and context sources are never offered as tools.
     let ids: Vec<String> = f.ide.ai_tools().into_iter().map(|t| t.id).collect();
-    assert_eq!(ids.len(), 11);
+    assert_eq!(ids.len(), 14);
     let queries = [
         "sorite.outline",
         "sorite.workspace_symbols",
@@ -345,7 +351,7 @@ fn valid_args(id: &str) -> Value {
             json!({"path": "main.rs", "line": 1, "column": 1})
         }
         "sorite.outline" | "sorite.vcs_diff" => json!({"path": "main.rs"}),
-        "sorite.workspace_symbols" => json!({"query": "m"}),
+        "sorite.workspace_symbols" | "sorite.indexed_symbols" => json!({"query": "m"}),
         _ => json!({}),
     }
 }
@@ -574,7 +580,7 @@ fn context_comes_from_registered_sources_only() {
     assert!(f.ide.ai_context(&request).is_ok());
     assert_eq!(f.ide.estimate_context(&request), Some(13));
     let sources = f.ide.context_sources();
-    assert_eq!(sources.len(), 21);
+    assert_eq!(sources.len(), 24);
     assert!(sources.iter().any(|s| s.id == "sorite.context.document"));
     f.ide.unregister_capability("sorite.context.document");
     assert!(

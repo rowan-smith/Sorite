@@ -122,12 +122,20 @@ pub struct Chat {
     /// The conversation the chat answers in (AW-009): its turns go to the
     /// conversation store instead of the single history file.
     pub conversation: Option<crate::conversation_store::ConversationId>,
+    /// Declarations the symbol index suggests for the question being
+    /// written (P4-033), once asked; nothing is attached until the person
+    /// adds one.
+    pub suggestions: Option<crate::ai_retrieval::ContextSuggestions>,
+    /// The suggestion lookup in flight (dropping it cancels the worker).
+    pub suggestion_lookup: Option<crate::ai_retrieval::ContextLookup>,
 }
 
 impl Default for Chat {
     fn default() -> Self {
         Self {
             attachments: Vec::new(),
+            suggestions: None,
+            suggestion_lookup: None,
             turns: Vec::new(),
             history: Conversation::new(AI_HISTORY_TURNS, AI_HISTORY_BYTES),
             history_loaded: false,
@@ -899,6 +907,73 @@ impl AiSession {
         });
         self.changed();
         Ok(())
+    }
+
+    /// Ask the symbol index for declarations `question` names (P4-033):
+    /// on a worker, without a language server. The answer arrives through
+    /// [`AiSession::poll_suggestions`].
+    pub fn find_context(&mut self, ide: &Ide, question: &str) -> Result<(), String> {
+        self.chat.suggestion_lookup = None;
+        match ide.request_context_suggestions(question) {
+            Ok(lookup) => {
+                self.chat.suggestion_lookup = Some(lookup);
+                self.chat.suggestions = Some(crate::ai_retrieval::ContextSuggestions::Pending);
+                self.changed();
+                Ok(())
+            }
+            Err(e) => {
+                self.chat.suggestions = None;
+                self.changed();
+                Err(e)
+            }
+        }
+    }
+
+    /// Take the suggestion lookup's answer once it has one. Bookkeeping
+    /// only: a channel read and, when ready, a sort of a bounded list.
+    pub fn poll_suggestions(&mut self, ide: &Ide) {
+        use crate::ai_retrieval::ContextSuggestions;
+        let Some(lookup) = &self.chat.suggestion_lookup else {
+            return;
+        };
+        let answer = ide.context_suggestions(lookup);
+        if answer != ContextSuggestions::Pending {
+            self.chat.suggestion_lookup = None;
+            self.chat.suggestions = Some(answer);
+            self.changed();
+        }
+    }
+
+    /// Add suggestion `index` as a declaration attachment: checked now, as
+    /// every attachment, so a refusal (the index is out of date, the file
+    /// may not be shared) is explained at once.
+    pub fn add_suggestion(&mut self, ide: &Ide, index: usize) -> Result<(), String> {
+        use crate::ai_retrieval::ContextSuggestions;
+        let Some(ContextSuggestions::Ready(list)) = &mut self.chat.suggestions else {
+            return Ok(());
+        };
+        if index >= list.len() {
+            return Ok(());
+        }
+        let suggestion = list.remove(index);
+        let request = suggestion.request();
+        let label = format!(
+            "{} {} ({}:{})",
+            suggestion.kind, suggestion.name, suggestion.shown, suggestion.line
+        );
+        self.changed();
+        AiHost::ai_context(ide, &request).map_err(|err| format!("Cannot attach {label}: {err}"))?;
+        if !self.chat.attachments.iter().any(|a| a.request == request) {
+            self.chat.attachments.push(Attachment { label, request });
+        }
+        Ok(())
+    }
+
+    /// Forget the suggestions (and stop a lookup in flight).
+    pub fn dismiss_suggestions(&mut self) {
+        if self.chat.suggestions.take().is_some() | self.chat.suggestion_lookup.take().is_some() {
+            self.changed();
+        }
     }
 
     pub fn remove_attachment(&mut self, index: usize) {

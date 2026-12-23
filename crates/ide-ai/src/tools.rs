@@ -597,7 +597,14 @@ pub fn frame_output(def: &ToolDef, output: &ToolOutput) -> String {
             ""
         }
     );
-    text.push_str(&output.content.replace("</tool-output", "<\\/tool-output"));
+    // Neither a closing nor an opening frame can be forged from inside:
+    // a forged opening frame could claim another tool's name.
+    text.push_str(
+        &output
+            .content
+            .replace("</tool-output", "<\\/tool-output")
+            .replace("<tool-output", "<\\tool-output"),
+    );
     if !text.ends_with('\n') {
         text.push('\n');
     }

@@ -83,7 +83,7 @@ pub struct SymbolPlace {
 /// What a workspace symbol lookup depends on: when any of it changes, its
 /// answer is stale.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct LinkStamp {
+pub(crate) struct LinkStamp {
     roots: u64,
     epoch: u64,
     /// Files indexed and forgotten by the symbol index so far.
@@ -203,7 +203,7 @@ impl Ide {
 }
 
 impl Ide {
-    fn link_stamp(&self) -> LinkStamp {
+    pub(crate) fn link_stamp(&self) -> LinkStamp {
         LinkStamp {
             roots: self.roots_generation(),
             epoch: self.permission_epoch(),
@@ -347,7 +347,7 @@ impl Ide {
 
 /// The last segment of a name written in an answer, when it can be a
 /// symbol: `Config::load()` gives `load`.
-fn symbol_name(name: &str) -> Option<&str> {
+pub(crate) fn symbol_name(name: &str) -> Option<&str> {
     let last = name
         .rsplit(['.', ':'])
         .find(|s| !s.is_empty())?
@@ -367,7 +367,7 @@ fn qualifier(name: &str) -> Option<&str> {
 }
 
 /// Names written in single backticks (not code fences), bounded.
-fn backticked(text: &str) -> Vec<&str> {
+pub(crate) fn backticked(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut rest = text;
     while let Some(start) = rest.find('`') {

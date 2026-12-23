@@ -571,11 +571,67 @@ pub struct AiView {
     /// None: no agent route; Some(false): its cost cannot be calculated.
     pub agent_cost_known: Option<bool>,
     pub agent_limits: String,
+    /// Declarations the symbol index suggests for the question (P4-033).
+    pub suggestions: Option<Suggestions>,
+}
+
+/// What "Find Context in Index" found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Suggestions {
+    Looking,
+    /// One line per suggestion, in the order [`ide_core::ai_session::AiSession::add_suggestion`]
+    /// takes them, and the reason each was chosen.
+    Ready(Vec<(String, String)>),
+    Stale,
+    Failed(String),
+}
+
+fn suggestions_view(s: &ide_core::ai_retrieval::ContextSuggestions) -> Suggestions {
+    use ide_core::ai_retrieval::ContextSuggestions as S;
+    match s {
+        S::Pending => Suggestions::Looking,
+        S::Ready(list) => Suggestions::Ready(
+            list.iter()
+                .map(|s| {
+                    let container = s
+                        .container
+                        .as_deref()
+                        .map_or(String::new(), |c| format!(" in {c}"));
+                    (
+                        format!("{} {}{container}  {}:{}", s.kind, s.name, s.shown, s.line),
+                        format!("{} (derived from the symbol index)", s.reason),
+                    )
+                })
+                .collect(),
+        ),
+        S::Stale => Suggestions::Stale,
+        S::Failed(e) => Suggestions::Failed(e.clone()),
+    }
+}
+
+/// Every piece of context preview `p` shares, with its source and class
+/// ("declaration src/cart.rs lines 3-9 (derived)"), and what was left
+/// out: listed before anything is sent (P4-033).
+pub fn shared_sources(p: &Preview) -> Vec<String> {
+    let bundle = &p.prepared.bundle;
+    let mut lines: Vec<String> = bundle
+        .pieces
+        .iter()
+        .map(|piece| piece.provenance.describe())
+        .collect();
+    lines.extend(
+        bundle
+            .omitted
+            .iter()
+            .map(|o| format!("not shared: {} ({})", o.what, o.reason)),
+    );
+    lines
 }
 
 impl AiView {
     pub fn build(ide: &mut Ide) -> Self {
         let setup = ide.with_ai(|ai, ide| ai.setup(ide));
+        ide.with_ai(|ai, ide| ai.poll_suggestions(ide));
         ide.with_ai(|ai, ide| ai.refresh_debugger_note(ide));
         let agent_cost_known = ide.with_ai(|ai, ide| ai.agent_cost_known(ide));
         let ai = ide.ai();
@@ -651,6 +707,7 @@ impl AiView {
                 limits.max_files,
                 limits.max_wall.as_secs() / 60
             ),
+            suggestions: chat.suggestions.as_ref().map(suggestions_view),
         }
     }
 }

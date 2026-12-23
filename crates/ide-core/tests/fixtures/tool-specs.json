@@ -317,5 +317,54 @@
     "max_output_bytes": 32768,
     "name": "sorite__run_task__v1",
     "timeout_secs": 600
+  },
+  {
+    "access": "read",
+    "description": "Declarations named like the query, from Sorite's symbol index (every open folder, unsaved text included). Starts no language server; matches are by name, from syntax. Returns: declarations as kind, name, container and path:line.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "query": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "max_input_bytes": 1024,
+    "max_items": 50,
+    "max_output_bytes": 8192,
+    "name": "sorite__indexed_symbols__v1",
+    "timeout_secs": 10
+  },
+  {
+    "access": "read",
+    "description": "The latest affected-tests suggestion for the current changes, with why each test was chosen (a heuristic, not a proof). Runs nothing. Returns: changed files considered and suggested tests with their basis.",
+    "input_schema": {
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "max_input_bytes": 1024,
+    "max_items": 300,
+    "max_output_bytes": 32768,
+    "name": "sorite__affected_tests__v1",
+    "timeout_secs": 2
+  },
+  {
+    "access": "read",
+    "description": "Framework facts of the last framework scan: endpoints, services, injections, entities and findings, each with its basis (compiler or convention). Returns: facts grouped by kind with path:line and links.",
+    "input_schema": {
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "max_input_bytes": 1024,
+    "max_items": 400,
+    "max_output_bytes": 32768,
+    "name": "sorite__framework_facts__v1",
+    "timeout_secs": 2
   }
 ]
