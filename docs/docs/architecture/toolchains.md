@@ -175,3 +175,7 @@ One data-driven Development Environment view (`apps/desktop-web/src/workbench/To
 - Packages: `/next-impl/phase-3/013A` to `013E`; maturity in Phase 4 package P4-037; hub integration in Phase 5 package P5-010.
 - [Language compatibility](../roadmap/language-compatibility.md)
 - [Security](./security.md)
+
+## Amendment 2026-12-23: analyser feature ownership and selectable runtimes
+
+Extend existing per-project selection, not a second interpreter manager. Distinguish implementation (CPython/PyPy), actual version (e.g. 3.12/3.13/3.14), environment/manager (Conda, uv, Poetry, pyenv, venv), executable identity and service-host runtime. P4-037 makes project evaluation, analysis, run/debug/test and other consumers honour selected context, with explicit overrides labelled and verified application. Preserve lexical venv path and safe approved environment activation; no implicit installs/hooks or silent fallback. See [adaptive hybrid intelligence](./adaptive-hybrid-intelligence.md#analyser-feature-ownership-and-selectable-runtimes).

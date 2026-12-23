@@ -107,3 +107,7 @@ No framework migration, broad backend expansion, production signing, public rele
 ## Amendment 2026-12-23: verified hybrid intelligence
 
 Expose only validated existing Economy/Adaptive/Full modes (P5-009/010/013) with explicit readiness, scope, provenance and trade-offs; never present unverified promotion as full semantic coverage. Recheck correctness and interaction budgets in 018/019 and physical qualification FINAL-000. See /docs/docs/architecture/adaptive-hybrid-intelligence.md.
+
+## Amendment 2026-12-23: analyser feature ownership and selectable runtimes
+
+P5-009/010 expose common feature ownership and provider-specific validated settings, effective state and restart/coverage trade-offs, plus existing cross-language interpreter/SDK/environment selection. See [shared specification](../architecture/adaptive-hybrid-intelligence.md#analyser-feature-ownership-and-selectable-runtimes). Preserve permission and correctness requirements.

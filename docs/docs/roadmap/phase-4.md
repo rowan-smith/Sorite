@@ -143,3 +143,7 @@ P4-035 additionally delivers composable extension profiles, declarative catalogu
 ## Amendment 2026-12-23: verified hybrid intelligence
 
 [Verified hybrid intelligence](../architecture/adaptive-hybrid-intelligence.md#verified-hybrid-intelligence-differential-verification-and-capability-promotion) extends ADRs 0099/0108 and the adaptive hybrid plan with capability-specific differential tests, independent oracles and evidence-based native preference. Stage 2 bounded C# slice; P4-035/037 metadata, P4-040–043 integrated correctness/security/cross-platform/acceptance. No new package or reopened work; existing stage gates remain.
+
+## Amendment 2026-12-23: analyser feature ownership and selectable runtimes
+
+[Shared analyser feature ownership and runtime selection](../architecture/adaptive-hybrid-intelligence.md#analyser-feature-ownership-and-selectable-runtimes) extends P4-035/037 and P4-040–043: version-aware controls, user overrides, verified native substitution and consistent selected runtime context (fix Python evaluation mismatch). P4H owns measured suppression/default review; P5 settings polish. No new package or reopened work.

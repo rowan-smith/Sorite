@@ -82,3 +82,7 @@ P4H-004/009/010 and P4H-017 include P4-035 [contextual recommendation profiles](
 ## Amendment 2026-12-23: verified hybrid intelligence
 
 Apply [verified hybrid intelligence](../architecture/adaptive-hybrid-intelligence.md#verified-hybrid-intelligence-differential-verification-and-capability-promotion) to existing matched benchmarks and resource policy. P4H-009 owns operation-specific LSP deadlines and duplicate-work prevention; 010 owns lifecycle/cost comparisons; 017 reviews scope-specific native promotion and policy/default changes against independent correctness and matched measurements. No extra permanent runtime or numeric CI gate.
+
+## Amendment 2026-12-23: analyser feature ownership and selectable runtimes
+
+P4H-009/010 measure per-feature native substitution and actual external analyser computation suppression, separately from presentation/query hiding; review supported controls, dependencies, user overrides, fallback and matched correctness/resource results at P4H-017. See [shared specification](../architecture/adaptive-hybrid-intelligence.md#analyser-feature-ownership-and-selectable-runtimes). Existing defaults retained until evidence and approval.
