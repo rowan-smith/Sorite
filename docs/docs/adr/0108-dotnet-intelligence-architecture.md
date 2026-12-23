@@ -1,6 +1,6 @@
 # 0108: .NET intelligence architecture
 
-- Status: Proposed. Stage 1 accepted by the owner on 2026-12-23 ([results](#stage-1-results)); csharp-ls stays the default. Stage 2 approved the same day as a bounded experiment. Stages 3 and 4 need separate approval. Consolidates the analysis-host decision of [ADR 0106](./0106-refactoring-operations-by-provider-capability.md) with investigation D-5 of P4-020
+- Status: Proposed. Stage 1 accepted by the owner on 2026-12-23 ([results](#stage-1-results)); csharp-ls stays the default. Stage 2 approved the same day as a bounded experiment and carried out ([results](#stage-2-results)); it waits for the owner's review. Stages 3 and 4 need separate approval. Consolidates the analysis-host decision of [ADR 0106](./0106-refactoring-operations-by-provider-capability.md) with investigation D-5 of P4-020
 - Date: 2026-12-22
 - Builds on: [0099](./0099-semantic-fact-model-and-provider-tiers.md) (semantic facts), [0103](./0103-logical-project-model.md) and [0104](./0104-project-model-evaluation-host.md) (project model and evaluation), [0105](./0105-workspace-refactoring-transactions.md) (refactoring transactions), [0106](./0106-refactoring-operations-by-provider-capability.md) (refactoring operations), [0064](./0064-unsafe-rust-exception-policy.md) and [0102](./0102-agent-process-containment.md) (process rules)
 
@@ -275,7 +275,30 @@ Closing and reopening the project was not measured again: the extension lives an
 
 ### Platforms {#stage-2-platforms}
 
-Linux x86_64: everything above. Windows and macOS: not run yet. The CI input `csharp_providers` runs the operator check, the four-way comparison, the real-server tests with the Roslyn server and advisory measurements on all three.
+CI run [51322690450](https://github.com/rowan-smith/Sorite/actions/runs/51322690450), job `C# providers`, one run on each GitHub runner. The runners differ in speed, so compare the providers within a column only.
+
+| Check | Linux x86_64 | macOS arm64 | Windows x86_64 |
+|---|---|---|---|
+| Operator table against .NET (270 operators) | Pass | Pass | Pass |
+| Four-way comparison | Pass | Pass | Pass |
+| Solution workflow and symbol search with the Roslyn server | Pass | Pass | Pass |
+| Rename and refactorings with the Roslyn server | Pass | Not confirmed | Not confirmed |
+
+| Newtonsoft.Json, p50 and p95 | Linux | macOS | Windows |
+|---|---|---|---|
+| Approximate LINQ answer | 9 and 16 ms | 12 and 22 ms | 11 and 18 ms |
+| First compiler LINQ answer | 0.5 s | 0.8 s | 0.5 s |
+| Later compiler LINQ answers | 8 and 16 ms | 13 and 20 ms | 11 and 18 ms |
+| Compiler LINQ answer after an edit | 111 and 141 ms | 86 and 126 ms | 116 and 172 ms |
+| First hover: csharp-ls, Roslyn | 11.2 and 12.6 s | 9.3 and 15.8 s | 13.6 and 14.0 s |
+| Edit to new diagnostic, p50: csharp-ls, Roslyn | 0.25 and 0.78 s | 0.32 and 0.75 s | 0.28 and 0.82 s |
+| Memory after loading, RSS: csharp-ls, Roslyn | 382 and 777 MiB | Not measured | Not measured |
+
+The measurement reads memory and processor time from `/proc`, so it has them on Linux only.
+
+**Not confirmed on macOS and Windows:** the rename changed the right three files, but the test compared their real paths with the temporary folder's linked or shortened path and stopped there. The test is corrected; the rest of it has not run on these two systems yet.
+
+**Unresolved:** on Windows, csharp-ls returned 182 references to `ReflectionUtils`. On Linux and macOS it returned 191, as the Roslyn server did on all three. It was one run, and the missing nine were not examined. The four-way comparison, whose references are written by hand, found no difference on Windows.
 
 ### Native promotion candidates {#stage-2-promotion}
 

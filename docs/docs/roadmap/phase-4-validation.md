@@ -2477,7 +2477,8 @@ Approved by the owner on 2026-12-23 with the acceptance of stage 1 and the Verif
 | Language-independent harness | `crates/ide-core/tests/tests_support/differential.rs`; its own tests and the reading from syntax run in normal CI (`tests/differential.rs`) |
 | Four-way comparison | `crates/ide-core/tests/intelligence_real.rs` (opt-in): one provider at a time, saved text and unsaved edits |
 | Measurements | `csharp_query_measurements` in `tests/dotnet_baseline.rs` (opt-in, advisory) |
-| Other platforms | CI input `csharp_providers`: Linux, macOS and Windows |
+| Other platforms | CI input `csharp_providers`, run 51322690450: operator check, four-way comparison and solution workflow pass on Linux, macOS and Windows; the refactoring test is confirmed on Linux only |
+| Owner acceptance | Pending |
 
 **Faults found and fixed on the way.** Nested queries were said to run where they are written; `Take(3).ToList()` was missed; C# events were listed as properties; `TryGetNonEnumeratedCount` was said to run its query. The measurements found one more: for a file of several target frameworks the extension used the server's default, which follows load order and changed between starts. Two of three runs on Newtonsoft.Json answered for a framework where the file does not use `System.Linq`. It now uses the newest framework unless one is selected.
 
@@ -2488,3 +2489,5 @@ Approved by the owner on 2026-12-23 with the acceptance of stage 1 and the Verif
 - Code-action menus of the Roslyn server and shared rules for server extensions: P4-035.
 - The .NET build context findings of stage 1: P4-037.
 - Razor with the Roslyn server: not tried.
+- csharp-ls found 182 references on Windows where every other run found 191: not examined.
+- A confirming run of the corrected refactoring test on macOS and Windows.
