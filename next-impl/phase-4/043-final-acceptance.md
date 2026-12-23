@@ -94,3 +94,7 @@ Standing owner decision ([ADR 0098](/docs/docs/adr/0098-verification-policy-and-
 ## Amendment 2026-12-20: Windows dev-build preview timeout (owner decision at the P4-010 checkpoint)
 
 The intermittent Windows native dev-build Markdown preview timeout (preview reclamation workload, first open; ledger phase-4-validation.md#p4-010-checkpoint) is a tracked reliability issue. Before P4-043 is accepted it must be resolved, or the owner must decide on it from evidence. Keep the diagnostic logging (the driver prints the app's log; the workload reports each preview tab's stage), and investigate each new occurrence. Do not raise timeouts or weaken verification to get green CI.
+
+## Amendment 2026-12-23: contextual extension profiles and recommendations
+
+Trace P4-035 recommendations to implementation, tests and user documentation, including all supported language matrices, Minecraft/EF Core detection fixtures, polyglot behaviour, explicit review/application and trust. Mark Phase 4E entries unavailable until delivered; carry workload to Phase 4H.

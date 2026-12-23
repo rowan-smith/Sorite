@@ -97,3 +97,7 @@ Rules for every package named below:
 ## Amendment 2026-12-17: Phase 3 advisory measurements not yet taken (owner decision, review MV-7)
 
 The owner deferred the outstanding advisory measurements of Phase 3 039 to the Phase 4H packages. This package measures: cold start with the page cache dropped (separately from warm start), and the cost of activating all six language ecosystems in one workspace. Advisory only, no numerical gate; VM and CI figures are labelled as such. This does not waive the physical-hardware verification, which is deferred to the end of Phase 5 (FINAL-000).
+
+## Amendment 2026-12-23: contextual extension profiles and recommendations
+
+Measure first frame, first edit and recommendation readiness separately on cold/warm startup, cached/uncached project facts and polyglot workspaces. Catalogue loading and matching never block first interaction; compare panel open and first-use latency. Record advisory results.

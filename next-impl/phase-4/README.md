@@ -115,3 +115,7 @@ Rowan authorised Phase 4 on 2026-12-18, in the thread "Implement Sorite Phase 4"
 **Verification.** Vertical slices, canonical architecture docs and ADRs, exact commands and real results, cross-platform matrices, regression tests for confirmed defects, product documentation with real screenshots, workspace trust and extension isolation, the Rono commit identity and Sorite names. Physical-hardware and owner-run checks stay deferred to FINAL-000 (ADR 0098), not waived.
 
 **Boundaries.** Stop at the first mandatory checkpoint or earlier owner decision. Database tooling, executable extension runtimes, remote development and other gated decisions keep their approval requirements. No major architectural change, scope expansion, distribution, signing, release or merge into `main` without the owner.
+
+## Amendment 2026-12-23: contextual extension profiles and recommendations
+
+P4-035 owns contextual recommendation profiles after EM-016; EM-007/012 supply lifecycle and scopes; P4-041 and P4-043 include security and acceptance. Reuse delivered project/index/framework facts without reopening completed packages. Canonical specification: /docs/docs/architecture/platform/extension-management.md (2026-12-23 amendment). P4H-004/009/010 and P4E-001/900 carry downstream obligations. No phase or checkpoint order changes.

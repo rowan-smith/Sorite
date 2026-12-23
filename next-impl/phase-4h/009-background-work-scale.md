@@ -113,3 +113,7 @@ The owner approved the direction of ADRs 0099 to 0101 at the P4-006 checkpoint a
 ## Amendment 2026-12-20: project model costs (owner decision at the P4-010 checkpoint)
 
 Measure and bound project model rebuild costs at scale (P4-007 measured 11.9 ms for 4,096 projects on a VM; rebuilds happen on discovery, restarts and toolchain choices), and decide whether evaluated models (ADR 0104) are cached across restarts. P4-010 does not persist them.
+
+## Amendment 2026-12-23: contextual extension profiles and recommendations
+
+Include P4-035 recommendations in large/multi-root dependency churn workloads. Measure event coalescing, affected-project recomputation, cancellation, cache/output/queue bounds and idle CPU; assert no per-extension recursive scans, polling or stale result publication. Reuse project/index invalidations.

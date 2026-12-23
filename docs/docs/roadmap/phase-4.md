@@ -131,3 +131,7 @@ Phase 4 is complete when every approved requirement is implemented, independentl
 ## Docker services (owner approval 2026-12-11)
 
 The owner approved the [Docker services plan](./docker-services.md) with Phase 4 placement: a reusable Services foundation (ADRs 0067 and 0068) that database tooling (P4-028, P4-029) also builds on, and the `sorite.docker` extension hosted as an interim compiled-in provider (ADR 0069). Its packages DS-001 to DS-023 are taken at the points marked in the Phase 4 queue. They are optional and never block the critical path. P4-038 is re-scoped to development containers and container execution targets.
+
+## Amendment 2026-12-23: contextual extension profiles and recommendations
+
+P4-035 additionally delivers composable extension profiles, declarative catalogue, project/dependency recommendations, shared Extensions UI, explicit profile application and generated language docs. Reuse P4-002/004/007–010/020–022 facts and EM-007/012/016 lifecycle/scopes; completed packages are not reopened. See [canonical requirements](../architecture/platform/extension-management.md#amendment-2026-12-23-contextual-extension-profiles-and-recommendations). P4-041 reviews security and P4-043 verifies the trace; Phase 4H measures it and Phase 4E supplies catalogue entries.

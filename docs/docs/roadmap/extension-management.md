@@ -228,3 +228,7 @@ Yes to both. The value store, scope resolution, schema additions and the appeara
 | EM-012 | Enablement scopes and setting scopes are separate; both are user-owned and never read from workspace files |
 
 The order stays: Stage A after the Phase 3 stop following 025, owner stop at EM-006. No runtime is involved.
+
+## Amendment 2026-12-23: contextual extension profiles and recommendations
+
+Owner-requested [contextual profiles and recommendations](../architecture/platform/extension-management.md#amendment-2026-12-23-contextual-extension-profiles-and-recommendations): EM-007/012 supply lifecycle and preference foundations; P4-035 owns catalogue, matching, recommendation UI and profile review/application after EM-016. Phase 4H measures it; Phase 4E populates it. No separate manager, marketplace, runtime or security scope.

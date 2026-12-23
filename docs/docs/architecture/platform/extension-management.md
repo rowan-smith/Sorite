@@ -308,3 +308,45 @@ flowchart LR
 The gutter marks for added, modified and deleted lines are named **VCS change markers** in editor features, settings and documentation. `Ide::vcs_document_changes()` is unchanged. Markers are provider-neutral; the provider chooses the baseline (Git: the index) and declares change actions. Revert, annotations, staging and navigation are offered only when the provider declares the capability; no Git-style index or staging is assumed. Disabling a VCS provider removes its markers and contributions. Synthetic-provider tests prove independence from Git (EM-005C); the regression test for disabling the real Git extension is in EM-009 and the Stage B checkpoint.
 
 **Implementation (EM-005C).** `ide_vcs::diff::Hunk::marker()` gives the marker kind (`ChangeMarker::Added`, `Modified`, `Deleted`) from the diff alone. The AI context source is `ContextRequest::VcsChanges` / `SourceKind::VcsChanges` (label `vcs-changes`); neither type is stored or serialised, so no alias is needed. Per-provider disabling does not exist before the disable contract (EM-008) and Git as a bundled extension (EM-009): until then the tests prove markers without Git and that turning version control off drops them.
+
+## Amendment 2026-12-23: contextual extension profiles and recommendations
+
+**Planned, owner-requested 2026-12-23.** Provide documented extension sets for every supported language and contextual suggestions for frameworks, dependencies and ecosystems (Minecraft plugins, EF Core). P4-035 owns the shared mechanism after EM-016; Phase 4E populates it. The detailed design is proposed, not implemented.
+
+### Catalogue and profile composition
+
+Keep application profiles (theme, language-service and resource defaults) intact. Add a versioned declarative catalogue of composable extension recommendation profiles: language, build system, framework, dependency, ecosystem, infrastructure, workflow and user-defined. Application profiles can refer to these sets as defaults; multiple projects can match different profiles in one workspace. Distinguish baseline/core capabilities, recommended and optional extensions; recommendations are not hard extension dependencies. Resolve inheritance deterministically, reject cycles, bound size/depth, deduplicate by canonical ID and retain reasons. Use the registry for alias, version, platform, host compatibility, conflicts, permissions and dependency resolution. Mark missing, gated, unsupported and incompatible entries honestly.
+
+Generate published language/framework matrices from this catalogue and validate consistency in CI. Cover Rust, C#, Java, JS/TS, Python and C/C++ initially, and every later supported language. Record purpose, supported versions/platforms (unknown where unverified), baseline, recommendations, optional companions and activation conditions. Offer review/select/apply, comparison and import/export in the existing manager. Applying a profile is explicit user-owned enablement, with preview of dependency/conflict/permission changes and reported failures; never reset unrelated preferences or automatically disable previous choices.
+
+### Detection and evidence
+
+Consume existing logical project model (ADR 0103), dependency graphs and framework facts (P4-020–022), static-first. Prefer exact dependency/plugin identities and resolved versions when available; distinguish declared/partial/stale facts, project kind and weak file markers. No new ecosystem parser in the core, no per-extension recursive scans, tool execution or network requests for recommendations. Detection must not depend on activating the recommended extension. Use bounded declarative any/all predicates over language, project type, dependency/plugin identity/version and file markers, not executable expressions. Incrementally recompute affected projects on existing invalidations; retain evidence, origin and revision, invalidate stale/removed matches and never equate unknown with absent. Persist reusable schema-versioned bounded metadata where useful.
+
+### UX and safety
+
+One core-owned recommendation model through shared contracts, native Extensions view by default and maintained WebView frontend. Persistent Recommended for this workspace section grouped by project/profile; show why suggested, evidence/freshness, compatibility, availability, installed/enabled/active status and permission/dependency requirements. Offer Review, Enable selected, Dismiss, Don't recommend again for this workspace and reset. Coalesce quiet notifications, deduplicate, never interrupt typing or repeat every open. Detect dependency changes; remove stale suggestions without disabling extensions. Optional unused-extension advice uses bounded local evidence and explicit confirmation, never automatic disable. Detection and recommendation are derived metadata, not new lifecycle states.
+
+Reuse ADR 0072 and EM-012: profile defaults < global user preferences < workspace user preferences; policy, compatibility, trust and permissions always win; dependencies resolve last. Project relevance routes activation but does not create a new enablement/security scope; project-specific enablement would need a separate ADR. Preserve approved bundled defaults, including EF Core; show relevant capabilities even if enabled. No service starts merely because a recommendation exists.
+
+A proposed repository file (e.g. `.sorite/extensions.toml`) may declare profile IDs, recommendations and recommendation exclusions only. Treat it as untrusted advisory data: no automatic install, enablement, execution, permission grants, network access or override of user preferences/security. User/imported profiles are data-only and previewed before applying. Installed third-party manifests may eventually contribute bounded validated detection/profile metadata with provenance visible, never claiming first-party trust. P4-035 records a proposed ADR for schema/contribution mechanism, retains format 5 compatibility and never silently accepts unknown fields. No marketplace or executable runtime decision.
+
+### Initial coverage
+
+| Context | Candidate recommendations (only if delivered and compatible) |
+|---|---|
+| Rust/Cargo | Coverage Lens, Build Detective, Generated Code Explorer, Memory Layout Explorer |
+| C#/.NET | Coverage Lens, Dependency Injection Explorer, Generated Code Explorer; ASP.NET Core, EF Core, Blazor and Aspire when detected |
+| Java/Maven/Gradle | Coverage Lens, Build Detective, Spring Boot, Gherkin, Minecraft when detected |
+| JS/TS | React, Angular, Vue, CSS Explorer, Colour Preview, Accessibility Lens, Snapshot Testing as applicable |
+| Python | Coverage Lens, Django and applicable framework/template features |
+| C/C++ | Build Detective, Crash Lab, Binary Explorer, Memory Layout Explorer, Coverage Lens where supported |
+| Cross-language | Error Lens, Gitignore Generator, Docker, Kubernetes, OpenAPI, Protobuf, JSON Schema Studio, Data Tools as appropriate |
+
+Minecraft: Paper/Spigot/Bukkit dependencies or descriptors, Fabric Loom or NeoForge build facts recommend `sorite.java.minecraft` (P4E-030), covering project support and run configurations in one extension; suggest supported version/workflow and supporting-file tooling. EF Core: package/provider facts recommend `sorite.dotnet.efcore` (P4E-015), covering model and migration workflows; offer compatible SQL, injection and database tooling where available and separately approved. ASP.NET Core, Spring Boot, React, Angular, Vue, Blazor, Django, Aspire and all future official integrations publish their own detection/compatibility entries. Also cover Dockerfile/Compose, Kubernetes manifests, OpenAPI, proto and Cucumber signals. File names alone are not proof. Gated Terraform/database capabilities are not presented as usable. These are candidates, not invented extension IDs or delivered functionality.
+
+### Performance and acceptance
+
+Off startup critical path; reuse progressive facts, bounded event-driven work/output/cache/UI updates, cancellation, existing invalidations and teardown. No polling, second registry or lifecycle/settings engine. P4H measures cold/warm first frame, first edit, recommendation readiness, manager latency, idle CPU, process-tree memory, activation/reclamation, workspace switches and dependency churn; P4E repeats with expanded catalogue. Numbers advisory only.
+
+Tests: malformed/oversized/cyclic profiles, compatibility and alias resolution, deterministic composition, positive/negative/partial/stale detection (Minecraft and EF Core fixtures), version/platform constraints, user precedence/trust, hostile metadata/no automatic external effects, suppression/reset, dependency invalidation, polyglot/multi-root, cancellation/teardown/no idle polling, native/shared contract UX and generated documentation consistency. Provide product docs and real native screenshots of recommendation/review/suppression; do not claim unavailable integrations.

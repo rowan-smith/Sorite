@@ -196,3 +196,7 @@ The P4E-048–071 batch covers the 24 owner-selected extensions. P4E-049 is the 
 ## Identifiers
 
 Prefix P4E, unique across queues. Owner extension packages take 002 to 899 in arrival order; 900 is always the acceptance package.
+
+## Amendment 2026-12-23: contextual extension profiles and recommendations
+
+Standing requirement for every package: populate the P4-035 catalogue with canonical extension IDs, supported languages, project/framework/dependency/version/platform signals, activation conditions, optional companions and provenance. If no project signal makes sense (e.g. themes), document user-selected/optional rather than inventing one. Supply positive/negative detection and compatibility fixtures where relevant, generated profile docs and product documentation; record actual resource/teardown evidence. P4E-001 verifies conventions; P4E-900 verifies every delivered entry and all supported languages. No hard extension dependencies merely for recommendations; no gated capabilities shown as available or changed approved defaults. Canonical specification: /docs/docs/architecture/platform/extension-management.md (2026-12-23 amendment).

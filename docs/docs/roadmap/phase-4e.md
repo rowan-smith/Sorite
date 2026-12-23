@@ -144,3 +144,7 @@ The owner may add checkpoints as the queue grows; P4E-001 proposes them once the
 |---|---|
 | Default enablement of each extension where the package leaves it open | each package |
 | Whether to run Phase 4E or go straight to Phase 5 if no extension ideas are queued when Phase 4H is accepted | P4H-017 |
+
+## Amendment 2026-12-23: contextual extension profiles and recommendations
+
+Each first-party extension package adds or updates entries in the shared P4-035 [recommendation catalogue](../architecture/platform/extension-management.md#amendment-2026-12-23-contextual-extension-profiles-and-recommendations). P4E-001 establishes conventions; P4E-900 verifies generated matrices, coverage, UX, trust and catalogue-scale performance. Preserve canonical IDs and defaults; Minecraft project/run configuration and EF Core model/migration tools remain consolidated in P4E-030 and P4E-015 respectively. Recommendations are contextual, not mandatory installs. No phase order change.

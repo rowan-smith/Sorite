@@ -70,3 +70,7 @@ Measure Sorite with its full feature set on representative workloads, remove the
 ## Completion
 
 Phase 4H ends with the performance assessment and acceptance (P4H-017), including [phase-end product documentation](../development/product-documentation.md) for any user-facing change, then stops for owner review. Production distribution, signing, major architectural change and any rendering replacement need separate explicit approval.
+
+## Amendment 2026-12-23: contextual extension profiles and recommendations
+
+P4H-004/009/010 and P4H-017 include P4-035 [contextual recommendation profiles](../architecture/platform/extension-management.md#amendment-2026-12-23-contextual-extension-profiles-and-recommendations): startup/first edit versus recommendation readiness, large/polyglot dependency churn, cache and queue bounds, cancellation, idle CPU, process-tree memory, activation/reclamation, and workspace switches. Record comparable advisory measurements; no numerical CI gate. Phase 4E repeats the workload with its expanded catalogue.

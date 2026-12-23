@@ -73,3 +73,7 @@ Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 
 ## Amendment 2026-12-11: extension-specific settings (ADR 0074, accepted 2026-12-11)
 
 - Enablement scopes (this package) and setting scopes (EM-004A) are separate models; both are user-owned and never read from workspace files. The view presents them consistently.
+
+## Amendment 2026-12-23: contextual extension profiles and recommendations
+
+P4-035 profile application reuses this user-owned preference and dependency path. Explicit global/workspace choices win over profile defaults; repository recommendations stay advisory. Project relevance is not a new enablement scope. Test composition against explicit preferences and restrictions; reuse existing preview/disable-plan semantics.
