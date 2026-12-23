@@ -4,7 +4,7 @@
 6:16 property Id in Order [public]
 7:12 constructor Order in Order [public]
 8:19 method Add in Order [restricted]
-9:38 property Changed in Order [public]
+9:38 field Changed in Order [public]
 12:15 class Line [public]
 14:8 struct Money
 16:18 interface IPriced [public]
