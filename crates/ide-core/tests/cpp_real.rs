@@ -122,16 +122,23 @@ fn ide(f: &Fixture, trusted: bool) -> Ide {
     ide
 }
 
+/// Discovery as a consumer drives it: a manifest change (the build files
+/// `meson setup` writes, reported by the watcher whenever it gets to them)
+/// stops discovery and leaves it to be asked for again, as the tasks view
+/// does.
 fn discovered(ide: &mut Ide) {
     ide.request_projects().unwrap();
     wait(ide, "project discovery", Duration::from_secs(60), |ide| {
+        if matches!(ide.projects(), ProjectsState::NotRequested) {
+            ide.request_projects().unwrap();
+        }
         matches!(ide.projects(), ProjectsState::Ready(_))
     });
 }
 
 const PROJECT: &str = "sorite.cpp/project#.";
 
-fn wait(ide: &mut Ide, what: &str, limit: Duration, mut done: impl FnMut(&Ide) -> bool) {
+fn wait(ide: &mut Ide, what: &str, limit: Duration, mut done: impl FnMut(&mut Ide) -> bool) {
     let deadline = Instant::now() + limit;
     loop {
         ide.poll(Instant::now());

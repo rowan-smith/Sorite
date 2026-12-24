@@ -3008,4 +3008,17 @@ The owner accepted ADR 0111 on condition that its gaps were closed before furthe
 | Architecture: the rules file is removed after the check and the graph is rebuilt | Groups unchanged, so no file was read |
 | Language suites (language API, languages, Python, JavaScript and C++ providers; core semantic, semantics, languages, refactoring_ops) | Pass (Linux) |
 
-Not yet run: Windows and macOS (CI dispatched with this push), and JDT LS against a real server.
+Not yet run then: Windows and macOS (CI dispatched with this push), and JDT LS against a real server.
+
+### Extended run on Windows and macOS
+
+Run 51459522386 on `b97c8f5` (tier extended, real tools on Windows and macOS, dispatched 2026-12-23 23:03Z):
+
+| Platform | Result |
+|---|---|
+| Windows | Rust, native workflows, WebView candidate and real tools for JavaScript, languages (including the readiness real-server tests), Java and tests-debug pass. Real tools for C++ failed in one test, `meson_and_make_projects_build_test_and_run`: discovery after `meson setup` timed out after 60 s |
+| macOS | Real tools for JavaScript, languages, Java and tests-debug, and the WebView candidate pass. Rust, native workflows, the preview host and real tools for C++ were cancelled without ever getting a runner, so they are **not run** and not passed |
+
+**The Windows C++ failure.** This is the intermittent Windows C++ discovery timeout carried since P4-015. The cause is in the test, not the product. When the watcher reports the build files `meson setup` wrote, discovery stops and leaves itself to be asked for again (`rediscover_projects`, which the tasks view drives). On Windows that report can arrive after the test's single `request_projects`, so nothing asked again and the state stayed `NotRequested` until the timeout. The test now asks again while it waits, as a consumer does, and the 60 s limit is unchanged. It passes on Linux (7 of 7). The Windows confirmation waits for the next extended run.
+
+macOS Rust, native workflows, the preview host and C++ real tools still need a run with runners. That is required before final Phase 4 acceptance.
