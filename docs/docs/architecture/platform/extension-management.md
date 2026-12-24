@@ -223,6 +223,14 @@ flowchart LR
 
 Resource sampling runs only while the Extensions view or a details page shows it, at most once a second, and stops when it closes.
 
+### Implementation (EM-015) {#resources-implementation}
+
+- **One sampler.** The Extensions view uses the resource monitor's sampler ([ADR 0087](../../adr/0087-resource-monitor.md)) and its 2 second interval. `Ide::set_extension_resources_visible` is a second reason to run it; it stops when neither the Resources view, the Extensions view nor `resources.sample_when_hidden` needs it.
+- **When.** The view asks for samples only while it is shown and the selected extension has processes, or while the list is sorted by memory or CPU.
+- **Owners.** `ResourceRow.extensions` comes from `OwnedProcess.extensions`, so memory and CPU follow the same ownership as diagnostics. A row with several owners is reported to each with the others named, and is in nobody's total.
+- **Totals.** An extension's total is the sum over the processes only it uses. It is absent when one of them lacks the measure, or when the measure cannot be summed (RSS, working set, footprint). No figure is ever filled in with zero.
+- **Inside the process.** No in-process cache reports its size for each extension today, so in-process memory and CPU are stated as not measured for each extension.
+
 ## Performance validation
 
 Measured before (EM-001 baseline) and after each stage (owner amendment 5), with environment, on the corpus:

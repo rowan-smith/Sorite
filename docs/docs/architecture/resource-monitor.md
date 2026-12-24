@@ -7,7 +7,7 @@ description: How Sorite reports what it and its processes use, and how the contr
 
 The resource monitor shows what Sorite and every process it started use, who owns each process, and offers the owner's controls: restart or unload a language service, cancel a task or package operation, stop a debug session, close a terminal. It is a diagnostic tool for people and the starting point for Sorite's own performance work ([ADR 0087](../adr/0087-resource-monitor.md), Phase 3 030).
 
-It samples **only while its view is shown**, unless the person turns on `resources.sample_when_hidden`.
+It samples **only while its view is shown**, unless the person turns on `resources.sample_when_hidden`. The Extensions view also runs the same sampler while it shows an extension's processes ([design](./platform/extension-management.md#resources-implementation)).
 
 ## How a sample is made
 

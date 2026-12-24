@@ -229,6 +229,7 @@ mod tests {
 
     fn row(id: &str, kind: ResourceKind, processes: usize) -> ResourceRow {
         ResourceRow {
+            extensions: Vec::new(),
             id: id.into(),
             kind,
             label: id.into(),
