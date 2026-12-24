@@ -485,12 +485,7 @@ impl AiSession {
         // is not enough: every folder needs the person's explicit grant
         // (P4-034A).
         for root in ide.roots() {
-            let resolved = ide
-                .trust
-                .resolve(root.root(), crate::trust::Permission::ExternalSharing);
-            if !resolved.is_granted()
-                || matches!(resolved.source, crate::trust::DecisionSource::Default)
-            {
+            if !ide.sharing_explicitly_granted(root.root()) {
                 return Err(format!(
                     "allow sharing for {} first: an external agent reads it without a request preview",
                     root.label()

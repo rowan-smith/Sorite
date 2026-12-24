@@ -215,6 +215,11 @@ impl Ide {
         }
         let started = Instant::now();
         self.open_conversations();
+        // Sorite AI and the model provider kinds wake with it (EM-011).
+        self.activate_extensions(
+            &ide_extensions::ActivationEvent::View(crate::ai_providers::AI_SURFACE.to_owned()),
+            None,
+        );
         let activation = Activation {
             cause,
             took: started.elapsed(),

@@ -817,6 +817,28 @@ fn extension_theme_pack(theme: &str) {
     shoot(&mut h, "guides/extensions/theme-pack-disabled", theme);
 }
 
+/// Sorite AI and the model provider kinds as extensions (EM-011): the
+/// AI category, Sorite AI selected after first use.
+fn extension_ai(theme: &str) {
+    let ws = example(theme, "rust").settings(&format!("theme = \"builtin.{theme}\"\n[ai]\n"));
+    let mut h = launch_trusted(&ws);
+    h.state_mut()
+        .ide
+        .activate_ai_workbench(ide_core::ai_workbench::ActivationCause::View(
+            ide_core::ai_workbench::SESSIONS_VIEW.into(),
+        ))
+        .unwrap();
+    command(&mut h, ids::MANAGE_EXTENSIONS);
+    frames(&mut h, 3);
+    {
+        let app = h.state_mut();
+        app.extensions.set_query("@category:ai");
+        app.extensions.select("sorite.ai");
+    }
+    frames(&mut h, 4);
+    shoot(&mut h, "guides/extensions/ai-extensions", theme);
+}
+
 /// The welcome page, with no folder open.
 fn welcome(theme: &str) {
     let ws = themed(theme);
@@ -3032,6 +3054,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         extension_theme_pack,
         DARK,
     ),
+    ("guides/extensions/ai-extensions", extension_ai, DARK),
 ];
 
 #[test]

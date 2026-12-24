@@ -186,6 +186,14 @@ pub const CONTRACTS: &[ContractSpec] = &[
         status: planned("no methods yet; Phase 3 task 036"),
     },
     ContractSpec {
+        id: "sorite.ai.models",
+        version: 1,
+        title: "AI model provider kinds (wire formats; the person configures endpoints and keys)",
+        owner: "ide-ai providers, admitted by ide-core ai_providers",
+        consumers: &["ide-ai registry", "AI service", "AI settings"],
+        status: ContractStatus::Implemented,
+    },
+    ContractSpec {
         id: "sorite.ai.tools",
         version: 1,
         title: "Typed AI agent tools",

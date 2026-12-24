@@ -31,7 +31,6 @@
 
 ## Order
 
-- 011 — AI provider kinds, toolchain probes, debug and test bindings (`011-ai-toolchains-debug-test.md`)
 - 012 — Global and workspace enablement (`012-enablement-scopes.md`)
 - 013 — Checkpoint B: first-party modularity and the disable contract (`013-checkpoint-b.md`)
   - **Checkpoint: stop for owner review.**

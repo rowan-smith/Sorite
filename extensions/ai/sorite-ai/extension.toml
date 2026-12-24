@@ -1,0 +1,32 @@
+# Sorite AI (ADR 0082, EM-011). Data only: the AI engine, host, agent
+# sessions and conversation store are compiled into the IDE; this record
+# makes AI one extension that is enabled, disabled and listed like any
+# other. Its enablement is the global AI switch. Disabling it ends every
+# run and agent session, unregisters the Sessions and Agents views, the
+# conversation tab type, the AI commands, settings section and status item
+# (registered by the AI host under this id), and keeps conversations,
+# settings and stored keys. Model providers are separate extensions that
+# require this one.
+manifest_version = 5
+id = "sorite.ai"
+name = "Sorite AI"
+version = "0.1.0"
+publisher = "sorite"
+description = "Conversations, agent runs and inline suggestions with the models you configure. Nothing is sent until you set up a provider and allow sharing."
+categories = ["ai"]
+tags = ["ai", "agents", "chat"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+# Lazy: the AI workbench wakes it on first use (an AI command, the
+# Sessions or Agents view, a conversation tab), never at start-up.
+activation = ["onView:sorite.ai/workbench"]
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"

@@ -173,6 +173,8 @@ pub(crate) mod supporting;
 pub mod agent_ownership;
 #[path = "agent_revisions.rs"]
 pub mod agent_revisions;
+#[path = "ai_providers.rs"]
+pub mod ai_providers;
 #[path = "declared_adapters.rs"]
 pub(crate) mod declared_adapters;
 #[path = "extension_disable.rs"]
@@ -227,6 +229,11 @@ pub const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/editor/rainbow/brackets/extension.toml"),
     include_str!("../../../extensions/editor/rainbow/indents/extension.toml"),
     include_str!("../../../extensions/version-control/git/extension.toml"),
+    include_str!("../../../extensions/ai/sorite-ai/extension.toml"),
+    include_str!("../../../extensions/ai/providers/openai/extension.toml"),
+    include_str!("../../../extensions/ai/providers/anthropic/extension.toml"),
+    include_str!("../../../extensions/ai/providers/openai-compatible/extension.toml"),
+    include_str!("../../../extensions/ai/providers/local/extension.toml"),
 ];
 
 /// Longest key chord text [`Ide::set_keybinding`] accepts.
@@ -1041,6 +1048,9 @@ impl Ide {
         // A Git extension disabled in settings leaves its provider out
         // before anything looks for repositories (EM-009).
         ide.vcs_bind_providers();
+        // Model provider kinds of disabled extensions are off (EM-011).
+        ide.ai_bind_model_providers();
+        ide.ai_follow_enablement();
         ide.ai_workbench_sync();
         ide.scan_interrupted_changes();
         ide
@@ -1091,35 +1101,39 @@ impl Ide {
 
     /// Whether AI is configured and switched on.
     pub fn ai_enabled(&self) -> bool {
-        self.settings.ai.as_ref().is_some_and(|a| a.enabled)
+        self.settings.ai.is_some() && self.sorite_ai_enabled()
     }
 
-    /// Turn AI on or off globally and remember the choice.
+    /// Turn AI on or off globally and remember the choice: the enablement
+    /// of the Sorite AI extension (EM-011). Turning it off ends every run
+    /// and agent session; conversations, settings and keys are kept.
     pub fn set_ai_enabled(&mut self, enabled: bool) {
-        if let Some(ai) = &mut self.settings.ai
-            && ai.enabled != enabled
+        if self.sorite_ai_enabled() != enabled
+            && let Err(err) = self.set_extension_enabled(crate::ai_providers::SORITE_AI, enabled)
         {
-            ai.enabled = enabled;
-            self.persist_settings();
-        }
-        if !enabled {
-            // Live agent runs end; their conversations record why before
-            // the store closes.
-            if let Some(ai) = self.ai.as_deref_mut() {
-                ai.queue_run_endings(Some("AI was turned off"));
-                ai.agent_runs_cancel_all("AI was turned off");
-            }
-            // External agents (P4-034A) end with it.
-            if self.ai.is_some() {
-                self.with_ai(|ai, ide| ai.external_cancel_all(ide, "AI was turned off"));
-            }
-            self.write_run_endings();
-            self.end_agent_sessions(crate::agent_sessions::EndReason::Revoked(
-                crate::agent_sessions::Revocation::AiDisabled,
-            ));
-            self.agent_tools_sync();
+            self.notices.push(Notice::Error(err));
         }
         self.ai_workbench_sync();
+    }
+
+    /// AI just went off: live runs, external agents and agent sessions end
+    /// with the reason.
+    pub(crate) fn ai_turned_off(&mut self) {
+        // Live agent runs end; their conversations record why before the
+        // store closes.
+        if let Some(ai) = self.ai.as_deref_mut() {
+            ai.queue_run_endings(Some("AI was turned off"));
+            ai.agent_runs_cancel_all("AI was turned off");
+        }
+        // External agents (P4-034A) end with it.
+        if self.ai.is_some() {
+            self.with_ai(|ai, ide| ai.external_cancel_all(ide, "AI was turned off"));
+        }
+        self.write_run_endings();
+        self.end_agent_sessions(crate::agent_sessions::EndReason::Revoked(
+            crate::agent_sessions::Revocation::AiDisabled,
+        ));
+        self.agent_tools_sync();
     }
 
     pub fn providers(&self) -> &ProviderRegistry {
@@ -4870,6 +4884,13 @@ impl Ide {
                                     ))
                                 }
                                 Some(_) => BindingStatus::Available,
+                            }
+                        }
+                        None if b.item.contract == crate::ai_providers::MODELS_CONTRACT => {
+                            match self.ai_models_binding_problem(&b.extension_id, &b.item.provider)
+                            {
+                                Some(why) => BindingStatus::Unsupported(why),
+                                None => BindingStatus::Available,
                             }
                         }
                         None if b.item.contract == crate::decorations::CONTRACT

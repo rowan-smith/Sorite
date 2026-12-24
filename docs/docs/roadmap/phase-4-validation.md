@@ -3101,7 +3101,7 @@ Connect to first tool list 75 ms (`server/discover` 2 ms). `read_range` 15 ms me
 
 ### Verification {#p4-034a-verification}
 
-Linux: ide-core AI, agent, capabilities, extension and foundations suites (35 targets, 237 tests) and lib (288); ide-ai 54 plus integration; ide-workbench 347; desktop 285 without and 288 with the feature (one known load-flaky change-requests test passed on rerun); `sorite-dev-mcp` unit and opt-in protocol tests; clippy `-D warnings` for Linux and `x86_64-pc-windows-gnu`, with and without `dev-agent-bridge`. Windows and macOS were **not run** for this package; the adapter's process handling (environment allow-list, kill on timeout) is written for all three but verified only on Linux.
+Linux: ide-core AI, agent, capabilities, extension and foundations suites (35 targets, 237 tests) and lib (288); ide-ai 54 plus integration; ide-workbench 347; desktop 285 without and 288 with the feature (one known load-flaky change-requests test passed on rerun); `sorite-dev-mcp` unit and opt-in protocol tests; clippy `-D warnings` for Linux and `x86_64-pc-windows-gnu`, with and without `dev-agent-bridge`. A later full fast-tier run found that `access::the_check_is_the_only_place_that_decides` failed: the explicit-sharing check read the trust decision outside `access.rs`. Fixed with EM-011 (`Ide::sharing_explicitly_granted`). Windows and macOS were **not run** for this package; the adapter's process handling (environment allow-list, kill on timeout) is written for all three but verified only on Linux.
 
 ### Limitations and recommendations {#p4-034a-limits}
 

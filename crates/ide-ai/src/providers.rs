@@ -159,6 +159,10 @@ impl fmt::Display for ProviderRegisterError {
 #[derive(Clone)]
 pub struct ModelProviders {
     entries: Vec<Arc<dyn ModelProviderEntry>>,
+    /// Kinds that are registered but turned off (their extension is
+    /// disabled, EM-011), with the reason. A turned-off kind serves
+    /// nothing: no body, no client, no request.
+    off: Vec<(ProviderKindId, String)>,
 }
 
 impl fmt::Debug for ModelProviders {
@@ -188,7 +192,27 @@ impl ModelProviders {
             .into_iter()
             .map(|kind| Arc::new(BuiltIn(kind)) as Arc<dyn ModelProviderEntry>)
             .collect(),
+            off: Vec::new(),
         }
+    }
+
+    /// Turn `kind` off with `reason`, or back on with `None`. Returns
+    /// whether anything changed.
+    pub fn set_off(&mut self, kind: &ProviderKindId, reason: Option<String>) -> bool {
+        let before = self.off.clone();
+        self.off.retain(|(k, _)| k != kind);
+        if let Some(reason) = reason {
+            self.off.push((kind.clone(), reason));
+        }
+        self.off != before
+    }
+
+    /// Why `kind` is turned off, if it is.
+    pub fn off_reason(&self, kind: &ProviderKindId) -> Option<&str> {
+        self.off
+            .iter()
+            .find(|(k, _)| k == kind)
+            .map(|(_, why)| why.as_str())
     }
 
     pub fn register(
@@ -199,7 +223,7 @@ impl ModelProviders {
         if kind.built_in_kind().is_some() && entry.origin() != Origin::BuiltIn {
             return Err(ProviderRegisterError::Reserved(kind.to_string()));
         }
-        if self.get(&kind).is_some() {
+        if self.entries.iter().any(|e| e.kind() == kind) {
             return Err(ProviderRegisterError::Duplicate(kind.to_string()));
         }
         if self.entries.len() >= MAX_MODEL_PROVIDERS {
@@ -217,12 +241,21 @@ impl ModelProviders {
         self.entries.len() != before
     }
 
+    /// The entry for `kind`; none while it is turned off.
     pub fn get(&self, kind: &ProviderKindId) -> Option<&Arc<dyn ModelProviderEntry>> {
+        if self.off_reason(kind).is_some() {
+            return None;
+        }
         self.entries.iter().find(|e| e.kind() == *kind)
     }
 
     /// The entry for `kind`, or why there is none.
     pub fn entry(&self, kind: &ProviderKindId) -> Result<&Arc<dyn ModelProviderEntry>, AiError> {
+        if let Some(why) = self.off_reason(kind) {
+            return Err(AiError::NotConfigured(format!(
+                "provider kind `{kind}` is off: {why}"
+            )));
+        }
         self.get(kind).ok_or_else(|| {
             AiError::NotConfigured(format!(
                 "unknown kind `{kind}` (registered: {})",

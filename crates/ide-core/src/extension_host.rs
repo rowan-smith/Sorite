@@ -102,6 +102,11 @@ impl Ide {
         // Version control providers of extensions that are off go, and
         // those of enabled ones come back (EM-009).
         self.vcs_bind_providers();
+        // Model provider kinds follow their extensions, and the AI switch
+        // follows Sorite AI (EM-011).
+        self.ai_bind_model_providers();
+        self.ai_follow_enablement();
+        self.ai_workbench_sync();
         self.toolchains_deactivate_unowned();
         // What a disabled, invalid or ungranted extension registered on
         // screen goes with it (its views, tab types and status items).

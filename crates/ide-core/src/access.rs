@@ -424,6 +424,14 @@ pub(crate) struct Access<'a> {
 }
 
 impl Ide {
+    /// Whether the person explicitly allowed sharing `root`'s content (a
+    /// workspace or folder decision, not the default). External agents
+    /// need this: their reads have no request preview (P4-034A).
+    pub(crate) fn sharing_explicitly_granted(&self, root: &Path) -> bool {
+        let resolved = self.trust.resolve(root, Permission::ExternalSharing);
+        resolved.is_granted() && !matches!(resolved.source, crate::trust::DecisionSource::Default)
+    }
+
     pub(crate) fn access_view(&self) -> Access<'_> {
         Access {
             roots: self.roots(),

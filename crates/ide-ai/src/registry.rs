@@ -461,6 +461,11 @@ fn validate(config: &AiConfig, providers: &ModelProviders) -> Result<(), AiError
                 provider.id
             )));
         }
+        // A kind that is turned off (EM-011) keeps its configuration; its
+        // routes are refused when used, and the other providers work.
+        if providers.off_reason(&provider.kind).is_some() {
+            continue;
+        }
         providers
             .entry(&provider.kind)
             .map_err(|e| AiError::NotConfigured(format!("provider `{}`: {e}", provider.id)))?

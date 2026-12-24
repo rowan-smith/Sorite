@@ -604,6 +604,32 @@ The first lazy build rebuilt the registries on every wake (first file 2.4 ms in 
 - The Extensions view does not say that a disabled pack holds the selected theme or keymap; the workbench silently uses the core one. A short note in the details would help (carried to EM-014 activation diagnostics).
 - Windows and macOS not run for this package.
 
+## EM-011 — AI provider kinds, toolchain probes, debug and test bindings {#em-011}
+
+**Result:** done on `claude/project-thread-d20nhx`.
+
+### What changed
+
+- **Contract `sorite.ai.models` 1.0** (implemented). Each built-in wire format is a bundled, data-only extension binding it to a compiled-in kind named after itself: `sorite.openai`, `sorite.anthropic`, `sorite.openai-compatible`, `sorite.local-models` (category `ai`, `requires = ["sorite.ai"]`). Admission (`ai_providers.rs`) follows enablement with the host's table and bundled source, as for Git. A kind whose extension is disabled is turned off in `ModelProviders` (`set_off`): configuration validation skips it, `get` and `entry` refuse it with the reason, so no client is built and nothing is sent; other kinds keep working. A change drops the AI service (its running requests are cancelled). Settings and stored keys are untouched.
+- **Sorite AI** (`sorite.ai`, ADR 0082): a bundled, data-only record whose enablement is the AI switch. `Ide::ai_enabled` is `[ai]` present and Sorite AI enabled; `set_ai_enabled` enables or disables the extension (through the EM-008 disable path), and disabling it in the Extensions view does the same: runs, external agents and agent sessions end (`ai_turned_off`), the AI workbench's views, tab type, commands, settings section and status item are unregistered (still registered by the AI host under the `sorite.ai` ids; moving them into the manifest waits for P4-035), the conversation store closes and its files stay. Lazy: Sorite AI and the provider kinds wake with the AI workbench's first use (`onView:sorite.ai/workbench`).
+- **Migration.** `[ai] enabled = false` disables Sorite AI once when there is no preference for it; the key is now a read-only alias, never written.
+- **Toolchain probes** already followed their languages' extensions (EM-008) and Git's (EM-009); every bundled probe set names its languages, so nothing changed beyond the documentation.
+- **Debug adapters and test frameworks** show as categories `debuggers` and `testing` of their language extensions (derived since EM-005); **SQL plan inspector** bound to `sorite.sql` since EM-008 (test `extension_disable` covers the saved plan).
+
+### Tests
+
+- `ide-core` `tests/extension_ai.rs` (new, fast tier): the five records and their available bindings, lazy until first use; the migration (old key, re-enable, key never written, preference wins); disabling Sorite AI (views, commands, activation and store gone, settings kept, conversations back on re-enable); a disabled provider kind sends nothing to a loopback fixture while another kind answers, settings kept, and works again on re-enable.
+- `ide-extensions` query and view counts (19 bundled, AI category of five); desktop extensions scene snapshots (Bundled 19, AI 5).
+- Regression: `ide-core` AI, agent, extension, foundations, commands, session, contracts, conversations, startup and presentation suites (317 before the new file), `ide-ai`, `ide-workbench`, `sorite-desktop` 285.
+- Screenshot `guides/extensions/ai-extensions` (native, Linux VM).
+- The rest of the `ide-core` fast tier (85 targets, 630 tests) also passes. It caught one failure from P4-034A, fixed here: the external agents' explicit-sharing check read the trust decision outside `access.rs` (`access::the_check_is_the_only_place_that_decides`); it is now `Ide::sharing_explicitly_granted` in `access.rs`.
+
+### Limits
+
+- Disabling one provider kind cancels every running AI request (the service is rebuilt), not only that kind's.
+- With Sorite AI disabled the provider kinds show *missing dependency* rather than disabled; their own preference is kept and they return with it.
+- Windows and macOS not run for this package.
+
 ## Extension modularisation (ADR 0078) {#modularisation}
 
 The [modularisation plan](extension-modularisation.md) ran in eight steps, M0 to M7, on `claude/project-thread-yyz7ay`, between Phase 3 026 and 027. Every move commit contains `git mv` plus the path edits needed to build.

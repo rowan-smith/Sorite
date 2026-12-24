@@ -1,0 +1,33 @@
+# A model provider kind (EM-011, ADR 0082 decision 4). Data only: the wire
+# format is compiled into the IDE (crate ide-ai); this manifest binds it to
+# the sorite.ai.models contract so it can be disabled on its own. While it
+# is disabled, providers of this kind in [ai] keep their settings and stored
+# keys, and every request routed to them is refused before anything is sent.
+manifest_version = 5
+id = "sorite.openai-compatible"
+name = "OpenAI-Compatible Models"
+version = "0.1.0"
+publisher = "sorite"
+description = "Any server that implements OpenAI Chat Completions (kind = \"openai-compatible\")."
+categories = ["ai"]
+tags = ["ai", "model-provider"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+requires = ["sorite.ai"]
+
+# Woken with Sorite AI; its kind is admitted whenever it is enabled.
+activation = ["onView:sorite.ai/workbench"]
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.capabilities]]
+contract = "sorite.ai.models"
+version = 1
+provider = "sorite.openai-compatible/openai-compatible"

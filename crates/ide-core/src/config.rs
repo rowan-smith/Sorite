@@ -445,8 +445,11 @@ impl WorkbenchState {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AiSettings {
-    /// The global switch.
-    #[serde(default = "enabled_by_default")]
+    /// Deprecated alias of the Sorite AI extension's enablement (EM-011,
+    /// ADR 0082): read from older files to initialise that enablement once
+    /// ([`Settings::migrate_legacy`]), then kept equal to it by the
+    /// session for readers; never written.
+    #[serde(default = "enabled_by_default", skip_serializing)]
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
@@ -1133,6 +1136,8 @@ impl Associations {
 /// The Rainbow Brackets extension, the successor of
 /// `editor.rainbow_brackets`.
 pub const RAINBOW_BRACKETS: &str = "sorite.rainbow-brackets";
+/// The Sorite AI extension, whose enablement is the AI switch (EM-011).
+pub const SORITE_AI: &str = "sorite.ai";
 
 /// Bundled extensions that are off until the user enables them
 /// (ADR 0073: both rainbow extensions).
@@ -1323,16 +1328,25 @@ impl Settings {
         disabled
     }
 
-    /// Initialise enablement from deprecated settings: a legacy
+    /// Initialise enablement from deprecated settings (a legacy
+    /// `[ai] enabled = false`, see below, and) a legacy
     /// `editor.rainbow_brackets = true` enables Rainbow Brackets only when
     /// there is no explicit preference for it. Idempotent, and never
     /// overrides a choice; whether it changed anything.
     pub fn migrate_legacy(&mut self) -> bool {
+        let mut changed = false;
         if self.editor.rainbow_brackets && !self.has_extension_preference(RAINBOW_BRACKETS) {
             self.enabled_extensions.insert(RAINBOW_BRACKETS.to_owned());
-            return true;
+            changed = true;
         }
-        false
+        // A legacy `[ai] enabled = false` disables Sorite AI unless there
+        // is a preference for it already (EM-011).
+        if self.ai.as_ref().is_some_and(|a| !a.enabled) && !self.has_extension_preference(SORITE_AI)
+        {
+            self.disabled_extensions.insert(SORITE_AI.to_owned());
+            changed = true;
+        }
+        changed
     }
 
     /// Load settings; a missing file yields defaults.

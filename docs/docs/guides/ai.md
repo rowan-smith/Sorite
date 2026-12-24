@@ -307,4 +307,7 @@ What your approval covers:
 - Sharing a folder's content is a [workspace permission](../architecture/ai.md#permissions-and-grants); sharing the debugger's state is a separate one.
 - Keep paths out of every AI request with `exclude = ["private", "*.sqlite"]` under `[ai]`; see [AI exclusions](../architecture/ai.md#ai-exclusions). `.gitignore` is not read yet.
 - **View → AI Enabled** turns AI off everywhere. Running requests are cancelled; editing, language features, tasks and debugging carry on unchanged.
+- AI is an extension, **Sorite AI**, and each kind of model provider is one too (**OpenAI Models**, **Anthropic Models**, **OpenAI-Compatible Models**, **Local Models**). **View → AI Enabled** and **Disable** on Sorite AI in the Extensions view are the same switch. Disabling a provider kind keeps its entries in `[ai]` and its stored key; requests routed to it are refused before anything is sent, and the other providers keep working. Files from before this version that say `enabled = false` under `[ai]` are read once as Sorite AI disabled.
+
+![The Extensions view filtered to AI: Anthropic, Local, OpenAI and OpenAI-Compatible Models, and Sorite AI selected, active, with the provider kinds that require it.](/img/docs/guides/extensions/ai-extensions-dark.png)
 - If the provider is down, the request fails with a reason and **Retry**; nothing else is affected.

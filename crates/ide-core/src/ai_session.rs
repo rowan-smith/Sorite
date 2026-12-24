@@ -456,6 +456,12 @@ impl AiSession {
     /// suggestions at once.
     pub fn set_enabled(&mut self, ide: &mut Ide, enabled: bool) {
         ide.set_ai_enabled(enabled);
+        // The session was lent out while the switch moved: follow it here.
+        self.follow_enabled(ide.ai_enabled());
+    }
+
+    /// Follow the AI switch (the Sorite AI extension's enablement).
+    pub(crate) fn follow_enabled(&mut self, enabled: bool) {
         if let Some(service) = &mut self.service {
             service.set_enabled(enabled);
         }
@@ -464,6 +470,27 @@ impl AiSession {
             self.preview = None;
         }
         self.changed();
+    }
+
+    /// Turn the listed built-in model provider kinds off (their extension
+    /// is disabled) and the others on (EM-011). A change drops the
+    /// service, cancelling its requests; the next use rebuilds it.
+    pub(crate) fn set_kinds_off(&mut self, off: &[(ide_ai::registry::ProviderKind, String)]) {
+        let mut changed = false;
+        for (_, kind) in crate::ai_providers::BOUND_KINDS {
+            let reason = off
+                .iter()
+                .find(|(k, _)| k == kind)
+                .map(|(_, why)| why.clone());
+            changed |= self
+                .interop
+                .model_providers
+                .set_off(&crate::ai_providers::kind_id(*kind), reason);
+        }
+        if changed {
+            self.service = None;
+            self.changed();
+        }
     }
 
     // ---- conversation -----------------------------------------------------
