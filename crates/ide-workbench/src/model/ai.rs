@@ -668,8 +668,6 @@ pub fn shared_sources(p: &Preview) -> Vec<String> {
 impl AiView {
     pub fn build(ide: &mut Ide) -> Self {
         let setup = ide.with_ai(|ai, ide| ai.setup(ide));
-        ide.with_ai(|ai, ide| ai.poll_suggestions(ide));
-        ide.with_ai(|ai, ide| ai.poll_citations(ide));
         ide.with_ai(|ai, ide| ai.refresh_debugger_note(ide));
         let agent_cost_known = ide.with_ai(|ai, ide| ai.agent_cost_known(ide));
         let ai = ide.ai();
@@ -888,6 +886,13 @@ pub struct Panel {
 impl Panel {
     /// Bring the view up to the core's state (call it only while shown).
     pub fn refresh(&mut self, ide: &mut Ide) {
+        // Lookups that finish on a worker move the version only when taken,
+        // so they are taken before it is compared: a view built while one
+        // ran would otherwise say "checking" until something else changed.
+        ide.with_ai(|ai, ide| {
+            ai.poll_suggestions(ide);
+            ai.poll_citations(ide);
+        });
         let key = (ide.ai().version(), ide.file_list_ready());
         if self.view.is_some() && self.seen == Some(key) {
             return;

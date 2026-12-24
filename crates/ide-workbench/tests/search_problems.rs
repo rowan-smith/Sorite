@@ -302,3 +302,44 @@ fn problems_group_filter_and_follow_inspection_changes() {
     assert_eq!(settings.rules.get("fake-lint/42"), Some(&Level::Off));
     assert!(r.ide.set_inspection_profile("missing").is_err());
 }
+
+/// A lookup that finishes after the AI view was built is taken by the next
+/// refresh, although nothing else moved: the view does not stay at
+/// "looking up" (the citations of an answer take the same path; found by a
+/// slow Windows runner, run 51601082555).
+#[test]
+fn the_ai_view_takes_a_lookup_that_finishes_after_it_was_built() {
+    use ide_core::ai_retrieval::ContextSuggestions;
+    let mut r = rig(None);
+    let end = Instant::now() + Duration::from_secs(10);
+    let ask =
+        |ide: &mut Ide| ide.with_ai(|ai, ide| ai.find_context(ide, "where is `old` declared?"));
+    while !r.ide.file_list_ready() || ask(&mut r.ide).is_err() {
+        assert!(
+            Instant::now() < end,
+            "the file list or symbol index never came"
+        );
+        let _ = r.ide.request_file_list();
+        r.ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let mut panel = ide_workbench::model::ai::Panel::default();
+    // Repeated: a lookup may also finish while the view is being built.
+    for _ in 0..20 {
+        ask(&mut r.ide).unwrap();
+        panel.refresh(&mut r.ide);
+        let end = Instant::now() + Duration::from_secs(10);
+        while matches!(
+            r.ide.ai().chat.suggestions,
+            Some(ContextSuggestions::Pending)
+        ) {
+            assert!(Instant::now() < end, "the view never took the lookup");
+            std::thread::sleep(Duration::from_millis(2));
+            panel.refresh(&mut r.ide);
+        }
+        // Nothing moved since: the view is kept, not built again.
+        let builds = panel.builds;
+        panel.refresh(&mut r.ide);
+        assert_eq!(panel.builds, builds);
+    }
+}

@@ -268,11 +268,11 @@ impl Ide {
             }
         }
         if check.lookup.is_none() {
-            // The symbol index is off: say so rather than guess.
+            // The symbol index is off or not open yet: say so rather than guess.
             for c in &mut check.citations {
                 if c.kind == CitationKind::Name && c.verdict == Verdict::Checking {
                     c.verdict = Verdict::Flagged(
-                        "not in the shared context; the symbol index is off, so it was not looked up"
+                        "not in the shared context; the symbol index is off or not ready, so it was not looked up"
                             .into(),
                     );
                 }

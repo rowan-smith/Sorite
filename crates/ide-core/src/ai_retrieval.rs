@@ -237,7 +237,7 @@ impl Ide {
             })
             .collect();
         if lookups.is_empty() {
-            return Err("the symbol index is off (search.symbol_index)".into());
+            return Err("the symbol index is off or not ready (search.symbol_index)".into());
         }
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, rx) = bounded(1);
