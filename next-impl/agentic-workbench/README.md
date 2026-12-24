@@ -20,7 +20,6 @@ Stage A — generic workbench mechanisms (no AI)
 Stage B — conversations, runs and views
 
 Stage C — integration and validation
-- 012 Concurrency, conflicts and worktree isolation evaluation (decision request)
 - 013 Performance and resource validation
 - 014 Final checkpoint (STOP)
 

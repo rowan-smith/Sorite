@@ -651,3 +651,41 @@ Answers link to Sorite's own results, and every AI surface labels what it shows 
 
 - Exercised on Linux. Windows and macOS were not run locally.
 - Test-run references open the Tests window, which shows the latest results rather than that run.
+
+## AW-012: Concurrency, conflicts and worktree isolation evaluation {#aw-012}
+
+Evaluation only (decision D7). Agents' changes stay safe against the person's edits today: every conflict found is refused, never rebased or forced. Two gaps make concurrent work coarser than the specification describes, and worktrees are not needed to close them.
+
+### Scenarios measured
+
+`crates/ide-core/tests/agent_concurrency.rs` (3 tests, loopback model, Linux VM, debug build). Times are advisory, from one run.
+
+| Scenario | What happens now |
+|---|---|
+| Two runs on different folders of one workspace (`two_writers_in_one_workspace_conflict_even_on_different_folders`) | A writer run's scope is **every folder open when it starts**, not the folders it works in. A second writer is refused even for another folder ("end it, wait for it, or take over"). A read-only run works beside it. Proposals for the two folders are independent and both apply. Runs in different workspaces do not conflict (`agent_runs.rs`). |
+| A run's proposal and the person on the same file (`the_persons_edits_refuse_a_proposal_on_the_same_file_and_keep_their_text`) | The person's unsaved typing refuses the approval (`Unsaved`); once saved, the approval is refused `Stale` (in about 20 µs). The person's text stays; nothing is rebased. The run itself is **not** marked out of date: its revision vector records folder epochs only. |
+| Stale proposals (`a_proposal_whose_base_moved_is_refused_never_rebased`) | Two proposals on one file: after the first is applied (into the editor, unsaved), the second is refused at review (`Unsaved`), and after saving, `Stale`. The file keeps only the first change. Pending proposals are bounded (4 per caller, 16 in all); a fifth from one caller is refused. Four proposals on a file changed on disk were all refused at review (in about 50 µs). For a file open in an editor, the check is against the editor's text, which takes disk changes through file watching, as for the person's own edits. |
+
+### Findings
+
+1. **Safety holds.** Proposals carry base versions and are checked at review and approval (ADR 0058). No scenario lost the person's text or applied an agent change over a newer one.
+2. **Writer scope is wider than specified.** Specification 4.3 says one state-changing run per root. The implementation holds every open folder, because a run records all folders at start (`AgentSlot::roots`). In a multi-folder workspace only one agent can propose at a time.
+3. **The revision vector is narrower than specified.** Specification 4.4 lists per-root epochs, the document versions a run read, and the VCS head per repository. Only epochs are recorded, so the Agents window cannot say "files changed since this run read them" after the person edits. Proposals still refuse, but the person learns it only at review.
+4. **Worktrees would add isolation, not safety.** They would let a run build and test its own copy without touching the person's files, which proposals already prevent from being changed.
+
+### Design note: isolated working copies (if approved later)
+
+- **Provider-neutral capability.** `VcsProvider` gains an optional `isolated_copy` capability: create, list and remove a working copy of a repository at a revision. Git implements it with linked worktrees; the existing `related_folders` already lists them. Other providers return unsupported, and agents fall back to proposals.
+- **A root of its own.** The copy is added as a workspace root with its own trust and permission epoch (never inherited from the person's folder), stored under Sorite's cache, not inside the repository. The charter names that root, and the run's writer scope is that root only.
+- **Changes come back as proposals or a change set.** Nothing is merged automatically. The person brings changes over as a reviewed proposal against their own folder, or as an AG-015 change set.
+- **Cleanup.** The copy belongs to the agent session's ledger. Cleanup removes it when the session ends unless the person keeps it. Uncommitted work in it is listed before removal. Bounded: one copy per session and two per workspace.
+- **Costs.** Disk (a full checkout), build caches per copy, and language servers per root (process-tree memory), all to be measured before any default.
+
+### Recommendation and owner decision
+
+Recommendation: **defer worktree isolation**, and first close the two gaps inside the approved rules:
+
+- scope a writer run to the folders it works in (its charter's roots, or the folder of its first proposal), so writers in different folders of one workspace do not block each other;
+- record the document versions a run read and each repository's head in its revision vector, and show "files changed since this run read them" in the Agents window.
+
+Owner decision: pending (decision card, 2026-12-24). Plan decision D7 is updated when it is made.
