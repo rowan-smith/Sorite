@@ -1205,3 +1205,31 @@ Under load, `coverage_runs_and_verifies_an_applied_proposal` failed 1 time in 9 
 - Loopback only, and only while the agent's own debug launch runs; programs started by agent test runs or profile captures do not count.
 - A request in flight when the session ends is not cancelled. It finishes within its timeout, and the agent can no longer read the answer.
 - Exercised against a loopback test server on Linux. Windows and macOS were not run locally for this package.
+
+## Correction: waiting for agent test results (2026-12-24) {#wait-for-test-results}
+
+Requested with the EM-013 owner decision: investigate the recurring `coverage_runs_and_verifies_an_applied_proposal` failure (push run 51531231186 on Linux, `Limit { what: "Operations" }` at the results read), preferring shared event-driven completion over repeated polling, without raising the operations budget or weakening the assertions.
+
+### Root cause
+
+The test waited for evidence by calling `agent_test_results` in a loop. Each call is an admitted agent operation. Between calls it called `wait_for_background`, which returns at once when no background work is in flight, so while the test process ran the loop spun, and on a slow runner it spent the session's whole operations budget (default 500) before the coverage report step finished. An agent waiting the same way would end its own session: the tool offered no way to wait other than asking again. `agent_http`'s `finished` helper had the same pattern (one `agent_http_result` call every 10 ms).
+
+### What changed
+
+- **Product.** `sorite.tests_results` takes `wait` (boolean). With it, the call is admitted once (one operation) and, while the run or its coverage step is still going, stays pending. The AI host answers it when the run has settled: the pending call reads the session's own run state on the host's existing poll of pending calls, which follows the task and coverage events, and makes no further agent call. A pending wait is cancelled with its agent run like any pending call (`cancel_tool` drops it) and is bounded by the tool call's deadline. The tool description tells models to use it rather than asking repeatedly. `Ide::agent_test_settled` is the shared state read; `agent_test_report` is the report once admitted.
+- **Tests.** The coverage test waits with the shared helper `tests_support::settle_agent_tests` (core state only), asserts that waiting spent no operation, then reads the results once with every original assertion. `agent_http`'s `finished` waits on the exchange's state and reads the result once.
+- The operations budget and every existing assertion are unchanged.
+
+### Tests
+
+| Requirement | Test |
+| --- | --- |
+| Waiting spends no operations; results and coverage evidence unchanged | `agent_tests.rs` `coverage_runs_and_verifies_an_applied_proposal` |
+| `wait` is pending while the run goes, answered once it and its coverage step settle, counted as one operation; a cancelled wait is never answered | `agent_tests.rs` `waiting_for_results_is_one_operation_answered_when_the_run_settles` |
+
+### Checks
+
+- `agent_tests` (8), `agent_http` (3), `agent_access` (12), `agent_observe` (11), `capabilities` (12): pass.
+- Load: 8 runs of `agent_tests` beside 3 parallel copies looping 5 times each: no failures.
+- Windows, macOS and physical-machine verification remain outstanding as recorded elsewhere; this correction does not change them.
+

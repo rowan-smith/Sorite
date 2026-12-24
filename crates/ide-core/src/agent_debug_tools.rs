@@ -45,6 +45,8 @@ pub const AGENT_TOOLS: &[&str] = &[
     "sorite.http_result",
 ];
 
+pub(crate) use tools::tests_report_output;
+
 /// Whether `id` is one of [`AGENT_TOOLS`] (their handlers check access).
 pub fn is_agent_tool(id: &str) -> bool {
     AGENT_TOOLS.contains(&id)
@@ -164,6 +166,17 @@ mod tools {
         run: u64,
     }
 
+    /// `sorite.tests_results`: `wait` answers once the run has settled
+    /// (one admitted operation however long it takes), instead of the
+    /// agent asking again.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct TestResultsRef {
+        run: u64,
+        #[serde(default)]
+        wait: bool,
+    }
+
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct ProfileRun {
@@ -246,6 +259,29 @@ mod tools {
             files: Vec::new(),
             debugger: None,
         }))
+    }
+
+    /// A test report as a tool output (pending or not).
+    pub(crate) fn tests_report_output(
+        report: Result<crate::agent_tests::AgentTestReport, ContractError>,
+    ) -> Result<ToolOutput, ToolError> {
+        let report = report.map_err(denied)?;
+        let truncated = report.failing.len() < report.failing_total;
+        Ok(ToolOutput {
+            content: serde_json::to_value(&report)
+                .unwrap_or(Value::Null)
+                .to_string(),
+            items: 1,
+            truncated,
+            files: Vec::new(),
+            debugger: None,
+        })
+    }
+
+    fn tests_report_start(
+        report: crate::agent_tests::AgentTestReport,
+    ) -> Result<ToolStart, ToolError> {
+        tests_report_output(Ok(report)).map(ToolStart::Done)
     }
 
     fn validate_launch(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
@@ -718,19 +754,31 @@ mod tools {
         output(crate::agent_tests::started_json(run), 1, false)
     }
 
+    fn validate_test_results(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let t: TestResultsRef = typed(args)?;
+        Ok(input(def, args, format!("test run {}", t.run), Vec::new()))
+    }
+
     fn start_tests_results(
         s: &mut ToolSession<'_>,
-        _: u64,
+        call: u64,
         input: &ToolInput,
         _: &ToolLimits,
         _: Option<&ExecutionPlan>,
     ) -> Result<ToolStart, ToolError> {
-        let t: TestRunRef = input.typed()?;
+        let t: TestResultsRef = input.typed()?;
         let cx = s.tools.context();
         let report = s.ide.agent_test_results(&cx, t.run).map_err(denied)?;
-        let truncated = report.failing.len() < report.failing_total;
-        let value = serde_json::to_value(&report).unwrap_or(Value::Null);
-        output(value, 1, truncated)
+        if t.wait
+            && let Some(session) = cx.agent_session().map(|b| b.session)
+            && !s.ide.agent_test_settled(session, t.run)
+        {
+            // Event-driven: the host answers when the run settles; the
+            // call is cancelled with the agent run like any pending call.
+            s.pend_test_run(call, session, t.run);
+            return Ok(ToolStart::Pending);
+        }
+        tests_report_start(report)
     }
 
     fn start_tests_cancel(
@@ -1208,11 +1256,11 @@ mod tools {
             ),
             entry(
                 "sorite.tests_results",
-                "The results of the agent session's own test run: state, counts, failing test ids (bounded), coverage totals, and the applied proposals it verifies. A finished run's results become observed evidence (an id to cite in a diagnosis).",
+                "The results of the agent session's own test run: state, counts, failing test ids (bounded), coverage totals, and the applied proposals it verifies. A finished run's results become observed evidence (an id to cite in a diagnosis). With `wait`, answers once the run (and its coverage step) has finished, as one call: use it rather than asking repeatedly.",
                 json!({"type": "object", "additionalProperties": false, "required": ["run"],
-                       "properties": {"run": {"type": "integer"}}}),
+                       "properties": {"run": {"type": "integer"}, "wait": {"type": "boolean"}}}),
                 AccessClass::Query(Sensitivity::Runtime),
-                validate_test_run,
+                validate_test_results,
                 start_tests_results,
             ),
             entry(

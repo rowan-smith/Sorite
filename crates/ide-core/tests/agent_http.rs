@@ -392,16 +392,22 @@ fn finished(
     cx: &CallContext,
     exchange: u64,
 ) -> ide_core::agent_http::AgentHttpResult {
+    // Wait on the exchange's own state (no agent call, so no operation is
+    // counted), then read the result once.
     let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        f.ide.poll(Instant::now());
-        let r = f.ide.agent_http_result(cx, exchange).unwrap();
-        if r.state != "sending" {
-            return r;
-        }
+    while f
+        .ide
+        .http_history()
+        .iter()
+        .any(|e| e.id.0 == exchange && e.state == ide_core::http_client::HttpState::Sending)
+    {
         assert!(Instant::now() < deadline, "the request did not finish");
-        std::thread::sleep(Duration::from_millis(10));
+        f.ide.poll(Instant::now());
+        f.ide.wait_for_background(Duration::from_millis(10));
     }
+    let r = f.ide.agent_http_result(cx, exchange).unwrap();
+    assert_ne!(r.state, "sending", "{r:?}");
+    r
 }
 
 fn edit_file(f: &Fixture, from: &str, to: &str) {

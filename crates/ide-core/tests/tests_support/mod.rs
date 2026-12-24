@@ -338,6 +338,15 @@ pub fn finish(ide: &mut Ide, run: TestRunId) -> ide_core::test_explorer::TestRun
     ide.test_run(run).unwrap()
 }
 
+/// Wait until an agent session's test run `run` and its coverage step
+/// have settled, reading core state only (no agent call is made, so no
+/// operation is counted).
+pub fn settle_agent_tests(ide: &mut Ide, session: ide_contracts::wire::AgentSessionId, run: u64) {
+    wait(ide, "the agent test run to settle", |ide| {
+        ide.agent_test_settled(session, run)
+    });
+}
+
 pub const SHOP: &str = "test.spec/p#app/shop";
 
 pub fn id(name: &str) -> String {

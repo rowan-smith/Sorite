@@ -281,6 +281,46 @@ impl Ide {
             request = request.at(folder);
         }
         self.agent_call(cx, request, "tests.results")?;
+        self.agent_test_report(session, run)
+    }
+
+    /// Whether `run` of `session` has settled: its tests finished and any
+    /// coverage report step is read. A state read for waiting callers (no
+    /// access check, no operation counted).
+    pub fn agent_test_settled(&self, session: AgentSessionId, run: u64) -> bool {
+        let Some(kept) = self
+            .agent_sessions
+            .as_ref()
+            .and_then(|a| a.observe_state(session))
+            .and_then(|o| o.test_runs.iter().find(|t| t.run.0 == run))
+        else {
+            // Unknown or no longer kept: the report says why at once.
+            return true;
+        };
+        let Some(state) = self.test_explorer.run(kept.run) else {
+            return true;
+        };
+        if state.state == TestRunState::Running {
+            return false;
+        }
+        !kept
+            .coverage
+            .then(|| self.coverage_of_test_run(kept.run))
+            .flatten()
+            .and_then(|(id, _)| self.coverage_run(id))
+            .is_some_and(|c| {
+                let label = format!("{:?}", c.state).to_lowercase();
+                label == "running" || label == "reading"
+            })
+    }
+
+    /// The report of `run` for `session`, after the caller's admission
+    /// (records the observation once it has settled).
+    pub(crate) fn agent_test_report(
+        &mut self,
+        session: AgentSessionId,
+        run: u64,
+    ) -> Result<AgentTestReport, ContractError> {
         let kept = self
             .agent_sessions
             .as_ref()

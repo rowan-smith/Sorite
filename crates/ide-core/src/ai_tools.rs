@@ -73,6 +73,12 @@ enum Pending {
     Indexed(Box<crate::ai_retrieval::ContextLookup>),
     /// A registered handler's own pending work.
     Native(crate::capabilities::PollFn),
+    /// `sorite.tests_results` with `wait`: answered once the agent
+    /// session's run has settled, admitted (one operation) at the start.
+    TestRun {
+        session: ide_contracts::wire::AgentSessionId,
+        run: u64,
+    },
 }
 
 /// Host-side state of one agent run's tools: what was read (and at which
@@ -350,6 +356,18 @@ impl ToolSession<'_> {
     /// Finish call `call` later with `poll` (for registered handlers).
     pub fn pend(&mut self, call: u64, poll: crate::capabilities::PollFn) {
         self.tools.pending.insert(call, Pending::Native(poll));
+    }
+
+    /// Answer call `call` once `run` of `session` has settled.
+    pub(crate) fn pend_test_run(
+        &mut self,
+        call: u64,
+        session: ide_contracts::wire::AgentSessionId,
+        run: u64,
+    ) {
+        self.tools
+            .pending
+            .insert(call, Pending::TestRun { session, run });
     }
 }
 
@@ -1048,6 +1066,16 @@ impl ToolSession<'_> {
                 self.tools.pending.remove(&call);
                 Some(result)
             }
+            Pending::TestRun { session, run } => {
+                let (session, run) = (*session, *run);
+                if !self.ide.agent_test_settled(session, run) {
+                    return None;
+                }
+                self.tools.pending.remove(&call);
+                Some(crate::agent_debug_tools::tests_report_output(
+                    self.ide.agent_test_report(session, run),
+                ))
+            }
             Pending::Native(poll) => {
                 let poll = *poll;
                 let result = poll(self, call)?;
@@ -1098,7 +1126,8 @@ impl ToolSession<'_> {
                 Pending::Proposal(_)
                 | Pending::Outline { .. }
                 | Pending::Native(_)
-                | Pending::Indexed(_),
+                | Pending::Indexed(_)
+                | Pending::TestRun { .. },
             )
             | None => {}
         }

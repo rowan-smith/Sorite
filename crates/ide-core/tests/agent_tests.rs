@@ -63,6 +63,11 @@ fn agent_fixture() -> Fixture {
 }
 
 fn approve(f: &mut Fixture, tests: &[&str]) -> CallContext {
+    approve_for(f, tests, RUN)
+}
+
+/// A session approved for agent run `run`.
+fn approve_for(f: &mut Fixture, tests: &[&str], run: u64) -> CallContext {
     let request = CharterRequest {
         roots: f
             .ide
@@ -76,11 +81,11 @@ fn approve(f: &mut Fixture, tests: &[&str]) -> CallContext {
         budgets: None,
         purpose: "verify the fix".into(),
     };
-    let draft = f.ide.agent_charter_draft(RUN, route(), &request).unwrap();
+    let draft = f.ide.agent_charter_draft(run, route(), &request).unwrap();
     let session = f.ide.approve_agent_charter(draft).unwrap();
     CallContext::new(
         Caller::Agent {
-            run: RUN,
+            run,
             provider: "p".into(),
             model: "m".into(),
         },
@@ -383,16 +388,17 @@ fn coverage_runs_and_verifies_an_applied_proposal() {
         f.ide.test_run(TestRunId(run)).unwrap().holder,
         Holder::AgentSession(session.0)
     );
-    let deadline = Instant::now() + Duration::from_secs(20);
-    let report = loop {
-        f.ide.poll(Instant::now());
-        f.ide.wait_for_background(Duration::from_millis(20));
-        let report = f.ide.agent_test_results(&cx, run).unwrap();
-        if report.evidence.is_some() {
-            break report;
-        }
-        assert!(Instant::now() < deadline, "{report:?}");
-    };
+    // Wait on the session's own state (no agent calls), then read the
+    // results once: waiting never spends the operations budget.
+    let used = f.ide.agent_session(session).unwrap().counters.operations;
+    settle_agent_tests(&mut f.ide, session, run);
+    assert_eq!(
+        f.ide.agent_session(session).unwrap().counters.operations,
+        used,
+        "waiting spent no operations"
+    );
+    let report = f.ide.agent_test_results(&cx, run).unwrap();
+    assert!(report.evidence.is_some(), "{report:?}");
     assert_eq!(report.passed, 1);
     assert_eq!(report.verifies, [pid.0]);
     let coverage = report.coverage.expect("coverage totals");
@@ -620,4 +626,91 @@ fn answer_references_resolve_only_existing_results_of_the_conversation() {
         }
     );
     assert!(refs[0].uncited, "a claim citing nothing is uncited");
+}
+
+/// `sorite.tests_results` with `wait` answers once the run and its
+/// coverage step have settled, as one admitted operation however long
+/// the run takes; a cancelled call is dropped.
+#[test]
+fn waiting_for_results_is_one_operation_answered_when_the_run_settles() {
+    use ide_ai::tools::{ToolHost, ToolStart, check_call};
+    use ide_core::ai_tools::{AgentTools, ToolSession};
+    let mut f = agent_fixture();
+    results(&f, &["SLEEP 2000", "PASS cart.spect::adds"]);
+    f.write(
+        "app/shop/.coverage.src",
+        &format!(
+            "SF:{}\nDA:1,3\nDA:2,0\nend_of_record\n",
+            f.root.join("app/shop/cart.spect").display()
+        ),
+    );
+    let mut tools = AgentTools::new("p/m");
+    let cx = approve_for(&mut f, &[SHOP], tools.run());
+    let session = session_of(&cx);
+    tools.bind_agent_session(cx.agent_session());
+    tools.set_endpoint(&route().endpoint);
+    let registry = f.ide.tool_registry();
+    let def = registry
+        .tools()
+        .iter()
+        .find(|d| d.id == "sorite.tests_results")
+        .unwrap()
+        .clone();
+    let run = f
+        .ide
+        .agent_tests_run(&cx, SHOP, &[id("adds")], true)
+        .unwrap();
+    let start = |ide: &mut ide_core::Ide, tools: &mut AgentTools, call: u64| {
+        let input = check_call(&def, &serde_json::json!({"run": run, "wait": true})).unwrap();
+        let mut s = ToolSession { ide, tools };
+        s.start_tool(call, &input, &def.limits, None).unwrap()
+    };
+
+    // A cancelled wait is dropped and never answered.
+    assert!(matches!(
+        start(&mut f.ide, &mut tools, 1),
+        ToolStart::Pending
+    ));
+    ToolSession {
+        ide: &mut f.ide,
+        tools: &mut tools,
+    }
+    .cancel_tool(1);
+
+    let used = f.ide.agent_session(session).unwrap().counters.operations;
+    assert!(matches!(
+        start(&mut f.ide, &mut tools, 2),
+        ToolStart::Pending
+    ));
+    // Polling a pending call reads state only (no agent call).
+    let mut answer = None;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while answer.is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "the waiting call was never answered"
+        );
+        f.ide.poll(Instant::now());
+        f.ide.wait_for_background(Duration::from_millis(20));
+        let mut s = ToolSession {
+            ide: &mut f.ide,
+            tools: &mut tools,
+        };
+        assert!(
+            s.poll_tool(1).is_none(),
+            "a cancelled call stays unanswered"
+        );
+        answer = s.poll_tool(2);
+    }
+    assert!(f.ide.agent_test_settled(session, run));
+    assert_eq!(
+        f.ide.agent_session(session).unwrap().counters.operations,
+        used + 1,
+        "the whole wait was one operation"
+    );
+    let report: serde_json::Value =
+        serde_json::from_str(&answer.unwrap().unwrap().content).unwrap();
+    assert_eq!(report["passed"], 1, "{report}");
+    assert_eq!(report["coverage"]["state"], "ready", "{report}");
+    assert!(report["evidence"].is_u64(), "{report}");
 }
