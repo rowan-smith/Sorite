@@ -1109,6 +1109,10 @@ impl Ide {
                 ai.queue_run_endings(Some("AI was turned off"));
                 ai.agent_runs_cancel_all("AI was turned off");
             }
+            // External agents (P4-034A) end with it.
+            if self.ai.is_some() {
+                self.with_ai(|ai, ide| ai.external_cancel_all(ide, "AI was turned off"));
+            }
             self.write_run_endings();
             self.end_agent_sessions(crate::agent_sessions::EndReason::Revoked(
                 crate::agent_sessions::Revocation::AiDisabled,

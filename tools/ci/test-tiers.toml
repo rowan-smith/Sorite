@@ -55,3 +55,5 @@ ide-lang-java = ["bytecode_real", "jvm_real", "predict_real"]
 ide-lang-python = ["bytecode_real"]
 ide-lang-javascript = ["generated_real", "predict_real"]
 ide-toolchains = ["shell_import"]
+# protocol: opt-in (#[ignore]); needs a display and SORITE_DEV_MCP_SORITE (a build with dev-agent-bridge).
+sorite-dev-mcp = ["protocol"]

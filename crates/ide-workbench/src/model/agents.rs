@@ -168,10 +168,29 @@ impl RunRow {
     }
 }
 
+/// One live external agent run (P4-034A): an agent driven from outside
+/// Sorite, through the same tools and checks as Sorite's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalRow {
+    pub run: RunId,
+    /// The agent's registered title (untrusted text, bounded).
+    pub title: String,
+    pub adapter: String,
+    pub state: &'static str,
+    /// Tool calls made and allowed.
+    pub calls: (u32, u32),
+    /// Its newest progress line (untrusted text).
+    pub current: Option<String>,
+    pub owns: Vec<String>,
+    pub stale: Option<String>,
+}
+
 /// The window's state.
 #[derive(Debug, Default)]
 pub struct Agents {
     pub rows: Vec<RunRow>,
+    /// Live external agent runs, shown above Sorite's own.
+    pub external: Vec<ExternalRow>,
     pub filter: Filter,
     /// The evidence record a conversation's reference opened (AW-011):
     /// the window expands it and scrolls to it once.
@@ -268,6 +287,23 @@ impl Agents {
         rows.sort_by_key(|r| (!r.live, std::cmp::Reverse(r.run)));
         rows.truncate(MAX_ROWS);
         self.rows = rows;
+        self.external = ai
+            .external_runs(ide)
+            .into_iter()
+            .filter_map(|r| {
+                let record = ai.runs().get(r.run)?;
+                Some(ExternalRow {
+                    run: r.run,
+                    title: record.title.clone(),
+                    adapter: r.adapter.clone(),
+                    state: record.state.label(),
+                    calls: (record.tool_calls, record.limits.max_tool_calls),
+                    current: ai.external_activity(r.run).last().cloned(),
+                    owns: r.owns.iter().map(|p| folder_label(ide, p)).collect(),
+                    stale: r.stale,
+                })
+            })
+            .collect();
     }
 
     /// Runs waiting for the person (the window's badge).

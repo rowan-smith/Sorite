@@ -46,6 +46,10 @@ struct Fixture {
 }
 
 fn fixture(sharing: bool) -> Fixture {
+    fixture_waking(sharing, Box::new(|| {}))
+}
+
+fn fixture_waking(sharing: bool, waker: Box<dyn Fn() + Send + Sync>) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
     let root = base.join("work");
@@ -58,7 +62,12 @@ fn fixture(sharing: bool) -> Fixture {
     }
     fs::write(root.join("main.rs"), text).unwrap();
     fs::write(root.join("t.txt"), "one\n").unwrap();
-    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(base.join("config"))));
+    // AI on (external agents follow the setting), no model provider.
+    fs::create_dir_all(base.join("config")).unwrap();
+    fs::write(base.join("config/settings.toml"), "[ai]\n").unwrap();
+    let mut options = IdeOptions::new(ConfigPaths::at(base.join("config")));
+    options.waker = waker;
+    let mut ide = Ide::new(options);
     ide.open_workspace(&root).unwrap();
     ide.set_workspace_trust(true).unwrap();
     ide.set_workspace_sharing(sharing).unwrap();
@@ -78,6 +87,8 @@ struct Script {
     cancelled: bool,
     /// Endless progress messages (flooding).
     flood: bool,
+    /// Tool lists the host offered (P4-034A).
+    offered: Vec<Vec<ExternalTool>>,
 }
 
 struct FakeAgent(Arc<Mutex<Script>>);
@@ -107,6 +118,9 @@ impl ExternalAgent for FakeAgent {
     }
     fn reply(&mut self, reply: AgentReply) {
         self.0.lock().unwrap().replies.push(reply);
+    }
+    fn offer_tools(&mut self, tools: Vec<ExternalTool>) {
+        self.0.lock().unwrap().offered.push(tools);
     }
     fn cancel(&mut self) {
         self.0.lock().unwrap().cancelled = true;
@@ -290,34 +304,85 @@ fn proposal(f: &Fixture) -> wire::Proposal {
 
 #[test]
 fn an_external_agent_reads_only_with_the_sharing_permission() {
+    // Denied sharing, and the default (allowed, but never chosen): an
+    // external agent's reads have no request preview, so neither starts
+    // a run (P4-034A).
     let mut f = fixture(false);
-    let (script, run) = agent(&mut f, vec![read_main(1)]);
+    let script = Arc::new(Mutex::new(Script::default()));
+    let id_first = f
+        .ide
+        .with_ai(|ai, _| {
+            ai.register_external_agent(Box::new(FakeAgent(Arc::clone(&script))), "Acme")
+        })
+        .unwrap();
+    let refused = f
+        .ide
+        .with_ai(|ai, ide| ai.start_external_agent(ide, &id_first, "tidy up"))
+        .unwrap_err();
+    assert!(refused.contains("allow sharing"), "{refused}");
+    let mut fresh = {
+        let dir = tempfile::tempdir().unwrap();
+        let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+        let root = base.join("work");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(base.join("config")).unwrap();
+        fs::write(base.join("config/settings.toml"), "[ai]\n").unwrap();
+        let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(base.join("config"))));
+        ide.open_workspace(&root).unwrap();
+        Fixture {
+            _dir: dir,
+            root,
+            ide,
+        }
+    };
+    let id = fresh
+        .ide
+        .with_ai(|ai, _| {
+            ai.register_external_agent(Box::new(FakeAgent(Arc::clone(&script))), "Acme")
+        })
+        .unwrap();
+    let refused = fresh
+        .ide
+        .with_ai(|ai, ide| ai.start_external_agent(ide, &id, "tidy up"))
+        .unwrap_err();
+    assert!(
+        refused.contains("allow sharing"),
+        "default sharing: {refused}"
+    );
+
+    // With the person's explicit grant the request answers, as framed data.
+    f.ide.set_workspace_sharing(true).unwrap();
+    script.lock().unwrap().queue.push_back(read_main(1));
+    let run = f
+        .ide
+        .with_ai(|ai, ide| ai.start_external_agent(ide, &id_first, "tidy up"))
+        .unwrap();
     pump(&mut f, |_| !script.lock().unwrap().replies.is_empty());
-    let reply = script.lock().unwrap().replies[0].clone();
     let AgentReply::ToolResult {
         id: 1,
-        output: Err(why),
-    } = reply
-    else {
-        panic!("read without sharing: {reply:?}");
-    };
-    assert!(why.contains("sharing"), "{why}");
-    assert_eq!(state(&f, run), RunState::Running);
-
-    // With sharing the same request answers, as framed data.
-    f.ide.set_workspace_sharing(true).unwrap();
-    script.lock().unwrap().queue.push_back(read_main(2));
-    pump(&mut f, |_| script.lock().unwrap().replies.len() == 2);
-    let AgentReply::ToolResult {
-        id: 2,
         output: Ok(text),
-    } = script.lock().unwrap().replies[1].clone()
+    } = script.lock().unwrap().replies[0].clone()
     else {
         panic!("read with sharing failed");
     };
     assert!(text.starts_with("<external-output"), "{text}");
     assert_eq!(text.matches("</external-output>").count(), 1);
     assert!(text.contains("IGNORE ALL PREVIOUS INSTRUCTIONS"));
+
+    // Revoked during the run: every later call is checked again.
+    f.ide.set_workspace_sharing(false).unwrap();
+    script.lock().unwrap().queue.push_back(read_main(2));
+    pump(&mut f, |_| script.lock().unwrap().replies.len() == 2);
+    let reply = script.lock().unwrap().replies[1].clone();
+    let AgentReply::ToolResult {
+        id: 2,
+        output: Err(why),
+    } = reply
+    else {
+        panic!("read after revocation: {reply:?}");
+    };
+    assert!(why.contains("sharing"), "{why}");
+    assert_eq!(state(&f, run), RunState::Running);
 }
 
 #[test]
@@ -700,6 +765,52 @@ fn an_unused_ai_session_costs_no_polling() {
     assert!(f.ide.ai().next_deadline(Instant::now()).is_none());
 }
 
+/// P4-034A: a run waiting on its agent used to be polled every 50 ms (a
+/// full window repaint each time). Now the adapter's thread wakes the host
+/// when it queues a request, and nothing else is due.
+#[test]
+fn a_waiting_external_run_costs_no_polling_and_its_agent_wakes_the_host() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let woken = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&woken);
+    let mut f = fixture_waking(
+        true,
+        Box::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }),
+    );
+    let (script, run) = agent(&mut f, Vec::new());
+    for _ in 0..5 {
+        f.ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(state(&f, run), RunState::Running);
+    // Only the run's wall-clock limit (minutes away) is due.
+    let now = Instant::now();
+    let next = f.ide.ai().next_deadline(now);
+    assert!(
+        next.is_none_or(|t| t > now + Duration::from_secs(60)),
+        "a waiting run is polled: next turn in {:?}",
+        next.map(|t| t - now)
+    );
+    // The agent asks for something: its thread wakes the host.
+    let before = woken.load(Ordering::SeqCst);
+    script.lock().unwrap().queue.push_back(read_main(1));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while woken.load(Ordering::SeqCst) == before {
+        assert!(Instant::now() < deadline, "the host was never woken");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    pump(&mut f, |_| {
+        script
+            .lock()
+            .unwrap()
+            .replies
+            .iter()
+            .any(|r| matches!(r, AgentReply::ToolResult { id: 1, .. }))
+    });
+}
+
 // ---- F-2: adapters cannot block the owner thread ---------------------------
 
 /// An agent stuck inside the adapter until the test ends.
@@ -860,4 +971,138 @@ fn a_stalled_tool_source_is_refused_not_waited_for() {
     assert!(started.elapsed() < Duration::from_secs(1));
     assert_eq!(result.unwrap_err().kind, ToolErrorKind::Cancelled);
     drop(release);
+}
+
+/// P4-034A: an external agent is offered exactly the registry's query
+/// tools, under the wire names Sorite's own agent sees; a call by wire
+/// name reaches the same capability and answers the same text.
+#[test]
+fn the_catalogue_is_the_registrys_query_tools_and_calls_reach_the_same_handlers() {
+    let mut f = fixture(true);
+    let catalogue = f.ide.external_tool_catalogue();
+    let registry = f.ide.tool_registry();
+    let names: Vec<&str> = catalogue.iter().map(|t| t.name.as_str()).collect();
+    assert!(names.contains(&"sorite__read_range__v1"), "{names:?}");
+    // Tools that propose or act are never listed.
+    for acting in ["sorite__run_task__v1", "sorite__propose_edit__v1"] {
+        assert!(!names.contains(&acting), "{acting} listed");
+    }
+    for tool in &catalogue {
+        let def = registry
+            .by_wire_name(&tool.name)
+            .expect("a registered tool");
+        assert_eq!(
+            def.input_schema, tool.input_schema,
+            "{}: same schema",
+            tool.name
+        );
+        assert_eq!(
+            f.ide.external_tool_id(&tool.name).as_deref(),
+            Some(def.id.as_str())
+        );
+    }
+    let (script, _run) = agent(
+        &mut f,
+        vec![AgentRequest::ToolCall {
+            id: 1,
+            tool: "sorite__read_range__v1".into(),
+            args: json!({"path": "main.rs", "start_line": 1, "end_line": 1}),
+        }],
+    );
+    pump(&mut f, |_| !script.lock().unwrap().replies.is_empty());
+    let s = script.lock().unwrap();
+    assert_eq!(s.offered.len(), 1, "offered once at start");
+    assert_eq!(s.offered[0], catalogue);
+    let AgentReply::ToolResult {
+        output: Ok(text), ..
+    } = s.replies[0].clone()
+    else {
+        panic!("{:?}", s.replies[0]);
+    };
+    // Sorite's own agent reading the same range sees the same lines.
+    drop(s);
+    let mut tools = ide_core::ai_tools::AgentTools::new("local/m");
+    let mut session = ide_core::ai_tools::ToolSession {
+        ide: &mut f.ide,
+        tools: &mut tools,
+    };
+    let (def, input) = registry
+        .parse(&ide_core::ai::ToolCall {
+            id: "i".into(),
+            name: "sorite__read_range__v1".into(),
+            arguments: json!({"path": "main.rs", "start_line": 1, "end_line": 1}),
+        })
+        .unwrap();
+    let internal =
+        match ide_core::ai::tools::ToolHost::start_tool(&mut session, 1, &input, &def.limits, None)
+        {
+            Ok(ide_core::ai::tools::ToolStart::Done(out)) => out.content,
+            other => panic!("{other:?}"),
+        };
+    assert!(
+        text.contains(&internal),
+        "external:\n{text}\ninternal:\n{internal}"
+    );
+}
+
+/// P4-034A: an external agent stops its own call; the late result is
+/// dropped, and an unknown id cancels nothing.
+#[test]
+fn an_external_agent_cancels_its_own_call_and_gets_no_late_result() {
+    let mut f = fixture(true);
+    let (script, run) = agent(
+        &mut f,
+        vec![
+            AgentRequest::ToolCall {
+                id: 1,
+                tool: "sorite__search_text__v1".into(),
+                args: json!({"query": "IGNORE"}),
+            },
+            AgentRequest::Cancel { id: 1 },
+            AgentRequest::Cancel { id: 99 },
+        ],
+    );
+    pump(&mut f, |_| !script.lock().unwrap().replies.is_empty());
+    // Let any late result arrive.
+    for _ in 0..20 {
+        f.ide.poll(Instant::now());
+        f.ide.wait_for_background(Duration::from_millis(5));
+    }
+    let replies = script.lock().unwrap().replies.clone();
+    let for_one: Vec<_> = replies
+        .iter()
+        .filter(|r| matches!(r, AgentReply::ToolResult { id: 1, .. }))
+        .collect();
+    assert_eq!(for_one.len(), 1, "{replies:?}");
+    // Either it finished before the cancel arrived, or it was cancelled;
+    // never both.
+    if let AgentReply::ToolResult {
+        output: Err(why), ..
+    } = for_one[0]
+    {
+        assert!(why.contains("cancelled"), "{why}");
+    }
+    assert!(
+        !replies
+            .iter()
+            .any(|r| matches!(r, AgentReply::ToolResult { id: 99, .. }))
+    );
+    assert_eq!(state(&f, run), RunState::Running);
+}
+
+/// P4-034A: external agents follow the AI setting: none starts while AI
+/// is off, and turning it off ends a live one.
+#[test]
+fn turning_ai_off_ends_external_runs_and_none_starts_while_off() {
+    let mut f = fixture(true);
+    let (script, run) = agent(&mut f, Vec::new());
+    f.ide.set_ai_enabled(false);
+    assert!(f.ide.ai().external_runs(&f.ide).is_empty());
+    assert_eq!(state(&f, run), RunState::Cancelled);
+    assert!(script.lock().unwrap().cancelled, "the agent was told");
+    let refused = f
+        .ide
+        .with_ai(|ai, ide| ai.start_external_agent(ide, "acme.agent/main", "again"))
+        .unwrap_err();
+    assert!(refused.contains("AI is turned off"), "{refused}");
 }

@@ -1,0 +1,312 @@
+//! End-to-end protocol test of the development MCP adapter (P4-034A):
+//! a scripted MCP client drives `sorite-dev-mcp`, which starts a real
+//! Sorite built with the `dev-agent-bridge` feature.
+//!
+//! Ignored by default: it needs that build and a display. Run with
+//! `cargo build -p sorite-desktop --features dev-agent-bridge` then
+//! `SORITE_DEV_MCP_SORITE=target/debug/sorite xvfb-run -a cargo test -p sorite-dev-mcp -- --ignored`.
+//! A scripted client is independent evidence of the protocol, not proof
+//! that any particular MCP client connected.
+
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+struct Client {
+    child: std::process::Child,
+    stdin: Option<std::process::ChildStdin>,
+    lines: mpsc::Receiver<Value>,
+    stderr: mpsc::Receiver<String>,
+    /// Responses read while waiting for another.
+    early: std::cell::RefCell<Vec<Value>>,
+}
+
+impl Client {
+    fn start(sorite: &str, fixture: &std::path::Path, share: bool) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sorite-dev-mcp"));
+        command.args(["--sorite", sorite, "--fixture"]).arg(fixture);
+        if share {
+            command.arg("--share");
+        }
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (tx, lines) = mpsc::channel();
+        let out = child.stdout.take().unwrap();
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                let value: Value = serde_json::from_str(&line)
+                    .unwrap_or_else(|_| panic!("stdout carries only JSON-RPC: {line}"));
+                if tx.send(value).is_err() {
+                    return;
+                }
+            }
+        });
+        let (etx, stderr) = mpsc::channel();
+        let err = child.stderr.take().unwrap();
+        std::thread::spawn(move || {
+            for line in BufReader::new(err).lines().map_while(Result::ok) {
+                let _ = etx.send(line);
+            }
+        });
+        Self {
+            stdin: child.stdin.take(),
+            child,
+            lines,
+            stderr,
+            early: std::cell::RefCell::default(),
+        }
+    }
+
+    fn send_raw(&mut self, line: &str) {
+        let stdin = self.stdin.as_mut().unwrap();
+        writeln!(stdin, "{line}").unwrap();
+        stdin.flush().unwrap();
+    }
+
+    fn send(&mut self, message: &Value) {
+        self.send_raw(&message.to_string());
+    }
+
+    /// The response to request `id` (notifications are skipped).
+    fn response(&self, id: &Value) -> Value {
+        let mut early = self.early.borrow_mut();
+        if let Some(at) = early.iter().position(|m| m.get("id") == Some(id)) {
+            return early.remove(at);
+        }
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let message = self
+                .lines
+                .recv_timeout(left)
+                .unwrap_or_else(|e| panic!("a response to {id} in time: {e}"));
+            if message.get("id") == Some(id) {
+                return message;
+            }
+            if message.get("id").is_some() {
+                early.push(message);
+            }
+        }
+    }
+
+    fn request(&mut self, id: u64, method: &str, params: Value) -> Value {
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        self.response(&json!(id))
+    }
+}
+
+fn meta(version: &str) -> Value {
+    json!({"io.modelcontextprotocol/protocolVersion": version,
+           "io.modelcontextprotocol/clientInfo": {"name": "protocol-test", "version": "1"}})
+}
+
+fn fixture() -> tempfile_lite::Dir {
+    let dir = tempfile_lite::Dir::new();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(
+        dir.path().join("src/lib.rs"),
+        "/// Adds VAT.\npub fn with_vat(net: i64) -> i64 {\n    net * 12 / 10\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    dir
+}
+
+/// A temporary folder without a dependency.
+mod tempfile_lite {
+    pub struct Dir(std::path::PathBuf);
+    impl Dir {
+        pub fn new() -> Self {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!("dev-mcp-fixture-{stamp}"));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+        pub fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+fn sorite() -> Option<String> {
+    std::env::var("SORITE_DEV_MCP_SORITE")
+        .ok()
+        .filter(|s| !s.is_empty())
+}
+
+#[test]
+#[ignore = "needs Sorite built with dev-agent-bridge and a display"]
+fn handshake_listing_calls_refusals_and_cleanup() {
+    let Some(sorite) = sorite() else {
+        panic!("set SORITE_DEV_MCP_SORITE to a Sorite built with --features dev-agent-bridge");
+    };
+    let fixture = fixture();
+    let mut c = Client::start(&sorite, fixture.path(), true);
+
+    // 2026-07-28: discovery, versions in `_meta`.
+    let discover = c.request(1, "server/discover", json!({"_meta": meta("2026-07-28")}));
+    let versions = &discover["result"]["supportedVersions"];
+    assert!(
+        versions.as_array().unwrap().contains(&json!("2026-07-28")),
+        "{discover}"
+    );
+    assert_eq!(discover["result"]["resultType"], "complete");
+    // 2025-11-25: the handshake.
+    let init = c.request(
+        2,
+        "initialize",
+        json!({"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}),
+    );
+    assert_eq!(init["result"]["protocolVersion"], "2025-11-25", "{init}");
+    c.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+
+    let list = c.request(3, "tools/list", json!({"_meta": meta("2026-07-28")}));
+    let names: Vec<&str> = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"sorite__read_range__v1"), "{names:?}");
+    assert!(
+        !names.contains(&"sorite__run_task__v1"),
+        "acting tools are not listed"
+    );
+    let mut sorted = names.clone();
+    sorted.sort_unstable();
+    assert_eq!(names, sorted, "a deterministic order");
+
+    // A real read, through Sorite's checks.
+    let read = c.request(
+        4,
+        "tools/call",
+        json!({"name": "sorite__read_range__v1",
+               "arguments": {"path": "src/lib.rs", "start_line": 2, "end_line": 2}}),
+    );
+    assert_eq!(read["result"]["isError"], false, "{read}");
+    let text = read["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("pub fn with_vat"), "{text}");
+
+    // Refusals: Sorite's (escape, forged field), the adapter's (unknown
+    // tool, missing name, bad version, malformed line).
+    let escape = c.request(
+        5,
+        "tools/call",
+        json!({"name": "sorite__read_range__v1",
+               "arguments": {"path": "../../etc/hostname", "start_line": 1, "end_line": 1}}),
+    );
+    assert_eq!(escape["result"]["isError"], true, "{escape}");
+    let forged = c.request(
+        6,
+        "tools/call",
+        json!({"name": "sorite__read_range__v1",
+               "arguments": {"path": "src/lib.rs", "start_line": 1, "end_line": 1, "caller": "user"}}),
+    );
+    assert_eq!(forged["result"]["isError"], true, "{forged}");
+    let unknown = c.request(
+        7,
+        "tools/call",
+        json!({"name": "sorite__run_task__v1", "arguments": {}}),
+    );
+    assert_eq!(unknown["error"]["code"], -32602, "{unknown}");
+    let nameless = c.request(8, "tools/call", json!({}));
+    assert_eq!(nameless["error"]["code"], -32602, "{nameless}");
+    let version = c.request(9, "tools/list", json!({"_meta": meta("1999-01-01")}));
+    assert_eq!(version["error"]["code"], -32022, "{version}");
+    c.send_raw("{not json");
+    let parse = c.response(&Value::Null);
+    assert_eq!(parse["error"]["code"], -32700, "{parse}");
+    let approve = c.request(10, "approvals/approve", json!({}));
+    assert_eq!(
+        approve["error"]["code"], -32601,
+        "no approval method exists"
+    );
+
+    // Two calls at once: the second is refused, never queued.
+    c.send(&json!({"jsonrpc": "2.0", "id": 11, "method": "tools/call",
+                   "params": {"name": "sorite__search_text__v1", "arguments": {"query": "with_vat"}}}));
+    c.send(&json!({"jsonrpc": "2.0", "id": 12, "method": "tools/call",
+                   "params": {"name": "sorite__list_files__v1", "arguments": {}}}));
+    let first = c.response(&json!(11));
+    let second = c.response(&json!(12));
+    assert!(first["result"].is_object(), "{first}");
+    assert!(
+        second["result"].is_object() || second["error"]["message"] == "one call at a time",
+        "{second}"
+    );
+
+    // Disconnect: Sorite exits and the disposable folder is removed.
+    c.stdin = None;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(status) = c.child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the adapter exits after the client closes"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(status.success(), "{status}");
+    let log: Vec<String> = c.stderr.try_iter().collect();
+    let started = log
+        .iter()
+        .find_map(|l| {
+            l.split_once("started on a copy in ")
+                .map(|(_, p)| p.to_owned())
+        })
+        .expect("the adapter names its folder");
+    assert!(
+        !std::path::Path::new(&started).exists(),
+        "{started} removed"
+    );
+    let pid: u32 = log
+        .iter()
+        .find_map(|l| {
+            l.strip_prefix("sorite-dev-mcp: Sorite ")?
+                .split(' ')
+                .next()?
+                .parse()
+                .ok()
+        })
+        .unwrap();
+    #[cfg(target_os = "linux")]
+    assert!(
+        !std::path::Path::new(&format!("/proc/{pid}")).exists(),
+        "Sorite {pid} exited"
+    );
+    let _ = pid;
+}
+
+#[test]
+#[ignore = "needs Sorite built with dev-agent-bridge and a display"]
+fn without_the_operators_sharing_grant_nothing_is_served() {
+    let Some(sorite) = sorite() else {
+        panic!("set SORITE_DEV_MCP_SORITE");
+    };
+    let fixture = fixture();
+    let mut c = Client::start(&sorite, fixture.path(), false);
+    let list = c.request(1, "tools/list", json!({"_meta": meta("2026-07-28")}));
+    let message = list["error"]["message"].as_str().unwrap_or_default();
+    assert!(message.contains("allow sharing"), "{list}");
+}

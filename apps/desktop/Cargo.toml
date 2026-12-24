@@ -17,10 +17,15 @@ default = ["wgpu"]
 # The wgpu window renderer besides glow (NF-004, ADR 0045; chosen at run
 # time). The default on Windows and macOS, the fallback on Linux.
 wgpu = ["eframe/wgpu"]
+# The development agent bridge (P4-034A, ADR 0112): `--agent-bridge`
+# drives an external agent through standard input and output. Off in
+# every product build; `tools/dev-mcp` builds it for dogfooding.
+dev-agent-bridge = ["dep:serde_json"]
 
 [dependencies]
 ide-core.workspace = true
 ide-ai.workspace = true
+serde_json = { workspace = true, optional = true }
 ide-editor-view.workspace = true
 ide-workbench.workspace = true
 ide-vcs.workspace = true

@@ -4842,6 +4842,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sorite-dev-mcp"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "sorite-perf"
 version = "0.1.0"
 dependencies = [

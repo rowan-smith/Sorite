@@ -67,6 +67,7 @@ const IDLE: Duration = Duration::from_millis(5);
 enum AgentCommand {
     Start { epoch: u64, objective: String },
     Reply(AgentReply),
+    Tools(Vec<ExternalTool>),
     Cancel,
 }
 
@@ -91,8 +92,18 @@ impl std::fmt::Debug for IsolatedAgent {
     }
 }
 
+/// Called on the worker thread when something waits for the owner.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
 impl IsolatedAgent {
+    /// [`Self::spawn_waking`] for an owner that polls on its own.
     pub fn spawn(adapter: Box<dyn ExternalAgent>) -> Result<Self, String> {
+        Self::spawn_waking(adapter, Arc::new(|| {}))
+    }
+
+    /// The adapter on its own thread; `wake` is called whenever requests
+    /// were queued for the owner, so the owner need not poll.
+    pub fn spawn_waking(adapter: Box<dyn ExternalAgent>, wake: Wake) -> Result<Self, String> {
         let info = adapter.info();
         let (commands, worker_commands) = mpsc::sync_channel(COMMAND_QUEUE);
         let (worker_requests, requests) = mpsc::sync_channel(OUTPUT_QUEUE);
@@ -102,7 +113,15 @@ impl IsolatedAgent {
         let worker_queued = Arc::clone(&queued);
         std::thread::Builder::new()
             .name("ai-agent-adapter".into())
-            .spawn(move || agent_worker(adapter, worker_commands, worker_requests, worker_queued))
+            .spawn(move || {
+                agent_worker(
+                    adapter,
+                    worker_commands,
+                    worker_requests,
+                    worker_queued,
+                    wake,
+                )
+            })
             .map_err(|e| format!("could not start the adapter's thread: {e}"))?;
         Ok(Self {
             info,
@@ -140,6 +159,7 @@ fn bound_request(request: AgentRequest) -> Result<(usize, AgentRequest), AgentRe
             let summary = cut(summary);
             Ok((summary.len(), AgentRequest::Finish { summary }))
         }
+        AgentRequest::Cancel { id } => Ok((8, AgentRequest::Cancel { id })),
         AgentRequest::ToolCall { id, tool, args } => {
             let size = serde_json::to_vec(&args).map_or(usize::MAX, |v| v.len());
             if tool.len() > MAX_TOOL_NAME_BYTES || size > MAX_ARGS_BYTES {
@@ -172,6 +192,7 @@ fn agent_worker(
     commands: Receiver<AgentCommand>,
     requests: SyncSender<(u64, usize, AgentRequest)>,
     queued: Arc<AtomicUsize>,
+    wake: Wake,
 ) {
     let mut epoch = 0;
     let mut running = false;
@@ -196,17 +217,20 @@ fn agent_worker(
                     Ok(()) => true,
                     Err(err) => {
                         // The owner learns it as the run's end.
-                        let _ = requests.try_send((
-                            epoch,
-                            0,
-                            AgentRequest::Finish {
-                                summary: bound_text(
-                                    &format!("the agent did not start: {err}"),
-                                    MAX_MESSAGE_BYTES,
-                                )
-                                .0,
-                            },
-                        ));
+                        wake_after(
+                            &wake,
+                            requests.try_send((
+                                epoch,
+                                0,
+                                AgentRequest::Finish {
+                                    summary: bound_text(
+                                        &format!("the agent did not start: {err}"),
+                                        MAX_MESSAGE_BYTES,
+                                    )
+                                    .0,
+                                },
+                            )),
+                        );
                         false
                     }
                 };
@@ -215,6 +239,12 @@ fn agent_worker(
             Ok(AgentCommand::Reply(reply)) => {
                 if running {
                     adapter.reply(reply);
+                }
+                continue;
+            }
+            Ok(AgentCommand::Tools(tools)) => {
+                if running {
+                    adapter.offer_tools(tools);
                 }
                 continue;
             }
@@ -237,6 +267,7 @@ fn agent_worker(
         if !running {
             continue;
         }
+        let mut sent = false;
         loop {
             let (size, request) = match held.take() {
                 Some(next) => next,
@@ -256,7 +287,7 @@ fn agent_worker(
             }
             queued.fetch_add(size, Ordering::AcqRel);
             match requests.try_send((epoch, size, request)) {
-                Ok(()) => {}
+                Ok(()) => sent = true,
                 Err(mpsc::TrySendError::Full((_, size, request))) => {
                     queued.fetch_sub(size, Ordering::AcqRel);
                     held = Some((size, request));
@@ -265,6 +296,15 @@ fn agent_worker(
                 Err(mpsc::TrySendError::Disconnected(_)) => return,
             }
         }
+        if sent {
+            wake();
+        }
+    }
+}
+
+fn wake_after<E>(wake: &Wake, sent: Result<(), E>) {
+    if sent.is_ok() {
+        wake();
     }
 }
 
@@ -316,6 +356,10 @@ impl ExternalAgent for IsolatedAgent {
         let _ = self.send(AgentCommand::Reply(reply));
     }
 
+    fn offer_tools(&mut self, tools: Vec<ExternalTool>) {
+        let _ = self.send(AgentCommand::Tools(tools));
+    }
+
     fn cancel(&mut self) {
         // Everything of this run is late from now on.
         self.epoch.fetch_add(1, Ordering::Relaxed);
@@ -356,14 +400,23 @@ impl std::fmt::Debug for IsolatedToolSource {
 }
 
 impl IsolatedToolSource {
+    /// [`Self::spawn_waking`] for an owner that polls on its own.
     pub fn spawn(adapter: Box<dyn ExternalToolSource>) -> Result<Self, String> {
+        Self::spawn_waking(adapter, Arc::new(|| {}))
+    }
+
+    /// The source on its own thread; `wake` is called whenever its tool
+    /// list or results were queued for the owner.
+    pub fn spawn_waking(adapter: Box<dyn ExternalToolSource>, wake: Wake) -> Result<Self, String> {
         let info = adapter.info();
         let (commands, worker_commands) = mpsc::sync_channel(COMMAND_QUEUE);
         let (worker_results, results) = mpsc::sync_channel(OUTPUT_QUEUE);
         let (worker_tools, tools) = mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name("ai-tool-adapter".into())
-            .spawn(move || tool_worker(adapter, worker_commands, worker_results, worker_tools))
+            .spawn(move || {
+                tool_worker(adapter, worker_commands, worker_results, worker_tools, wake)
+            })
             .map_err(|e| format!("could not start the adapter's thread: {e}"))?;
         Ok(Self {
             info,
@@ -386,6 +439,7 @@ fn tool_worker(
     commands: Receiver<ToolCommand>,
     results: SyncSender<ExternalResult>,
     tools: SyncSender<Vec<ExternalTool>>,
+    wake: Wake,
 ) {
     // Bounded before it is queued: entries, descriptions and schemas.
     let listed: Vec<ExternalTool> = adapter
@@ -405,6 +459,7 @@ fn tool_worker(
     if tools.try_send(listed).is_err() {
         return;
     }
+    wake();
     let mut held: VecDeque<ExternalResult> = VecDeque::new();
     // Calls started and not yet answered or cancelled. With none (and
     // nothing held) the worker sleeps: an idle source costs no polling.
@@ -445,15 +500,19 @@ fn tool_worker(
                 }
             }
         }
+        let mut sent = false;
         while let Some(result) = held.pop_front() {
             match results.try_send(result) {
-                Ok(()) => {}
+                Ok(()) => sent = true,
                 Err(mpsc::TrySendError::Full(result)) => {
                     held.push_front(result);
                     break;
                 }
                 Err(mpsc::TrySendError::Disconnected(_)) => return,
             }
+        }
+        if sent {
+            wake();
         }
     }
 }

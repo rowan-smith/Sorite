@@ -950,6 +950,17 @@ impl Ide {
 }
 
 impl Ide {
+    /// What changed since the caller of `cx` read it (AW-012), for a
+    /// caller whose calls come through the capability registry (external
+    /// agents); `None` while its context holds.
+    pub(crate) fn caller_staleness(&self, cx: &CallContext) -> Option<String> {
+        let tools = self.capabilities.sessions.get(&caller_key(cx.origin()))?;
+        let report = self.agent_staleness(&[], tools.revisions());
+        (!report.is_empty()).then(|| report.summary())
+    }
+}
+
+impl Ide {
     /// Query calls started and not yet finished.
     pub fn capabilities_in_flight(&self) -> usize {
         self.capabilities.in_flight()

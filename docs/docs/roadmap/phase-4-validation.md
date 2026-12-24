@@ -3022,3 +3022,92 @@ Run 51459522386 on `b97c8f5` (tier extended, real tools on Windows and macOS, di
 **The Windows C++ failure.** This is the intermittent Windows C++ discovery timeout carried since P4-015. The cause is in the test, not the product. When the watcher reports the build files `meson setup` wrote, discovery stops and leaves itself to be asked for again (`rediscover_projects`, which the tasks view drives). On Windows that report can arrive after the test's single `request_projects`, so nothing asked again and the state stayed `NotRequested` until the timeout. The test now asks again while it waits, as a consumer does, and the 60 s limit is unchanged. It passes on Linux (7 of 7). The Windows confirmation waits for the next extended run.
 
 macOS Rust, native workflows, the preview host and C++ real tools still need a run with runners. That is required before final Phase 4 acceptance.
+
+## P4-034A: External-agent MCP dogfooding pilot {#p4-034a}
+
+Owner request 2026-12-24 02:44Z. Built on `88c1540` (after AW-012), Linux VM (kernel 6.18, Xvfb, Mesa llvmpipe), rustc 1.97.0, Claude Code 2.1.357, MCP 2026-07-28. Design and decisions: [specification](../architecture/platform/external-agent-dogfooding.md#p4-034a-implementation), [ADR 0112](../adr/0112-external-agent-mcp-dogfooding.md) (still proposed: returned for owner review). Setup: [Using Sorite from Claude Code](../development/dogfooding.md#claude-mcp).
+
+### Changed files {#p4-034a-files}
+
+- `tools/dev-mcp` (new crate `sorite-dev-mcp`): MCP server, disposable instance, CLI fallback; `tests/protocol.rs` (opt-in).
+- `apps/desktop/src/agent_bridge.rs` (new, `dev-agent-bridge` feature), `app.rs`, `main.rs`, `Cargo.toml`; `ai_workbench_ui.rs` external-run card with **Stop**.
+- `ide-ai`: `AgentRequest::Cancel`, `ExternalAgent::offer_tools`, `IsolatedAgent`/`IsolatedToolSource::spawn_waking`.
+- `ide-core`: `ai_interop.rs` (catalogue, ownership, staleness, AI and sharing gates, cancel, end-all, no polling), `ai_agent_runs.rs`, `capabilities.rs` (`caller_staleness`), `session.rs` (AI off ends external runs), `ai_tools.rs` and `ai_host.rs` (diagnostics wording).
+- `ide-workbench` `model/agents.rs` (`ExternalRow`).
+
+### Seam audit {#p4-034a-audit}
+
+| Requirement | Before | After |
+|---|---|---|
+| Same dispatch as internal agents | yes (`call_capability`, `ToolSession`) | unchanged; catalogue projected from the registry |
+| AI on/off lifecycle | not checked | start refused while off; turning off ends runs |
+| Sharing without request preview | default sharing (Granted) allowed reads | explicit grant on every folder required |
+| Writer ownership | none | held and released like internal runs; both exclude each other |
+| Staleness | none | AW-012 revision vector, shown on the card |
+| Agents window | not shown | card with origin, step, calls, folders, **Stop** |
+| Cancel one call | not possible | `AgentRequest::Cancel`, late result dropped |
+| Idle cost of a waiting run | 50 ms poll | woken by the adapter thread |
+
+### Claude connection {#p4-034a-claude}
+
+- `claude mcp add --scope local sorite-dev -- <wrapper>` then `claude mcp get sorite-dev`: **Status: Connected**. Wire log: `server/discover` (protocol 2026-07-28, client `claude-code`), `subscriptions/listen` (answered -32601, Claude continued), `tools/list` answered with 12 tools in 75 to 245 ms. Temporary folder removed afterwards; the local registration was removed.
+- **Blocker.** A model session (`claude -p --strict-mcp-config --mcp-config …`) showed the server connected but answered "Claude Code isn't signed in inside this container", at zero cost. This session cannot load an MCP server mid-session. So no tool call was made by Claude; every tool call below ran through the CLI fallback on the same adapter and dispatch.
+
+### Dogfooding results (CLI fallback) {#p4-034a-dogfooding}
+
+Rust fixture (`fixtures/docs-workspaces/rust`), `--share --trust`, `cli script`:
+
+| Call | Result |
+|---|---|
+| `project_info`, `list_files`, `indexed_symbols with_vat`, `search_text with_vat`, `read_range` | answered (148, 41, 20, 21 ms; reads 15 ms warm) |
+| `diagnostics src/lib.rs` (not open) | answered "No problems." although nothing had checked it: **defect, fixed** |
+| `definitions`, `references` | refused: "the file is not open in the editor; definitions and references need its language server" (missing capability, see recommendations) |
+| `read_range` with a `caller` field | refused: unknown field |
+| `run_task` | refused: proposes or acts, not callable as a query |
+| absolute path, `..` path | refused |
+| first `indexed_symbols` in a cold instance | refused "index or folders changed during the lookup; ask again" (correct; led to script mode) |
+| 25th call in one run | run ended at its 24-call limit; client was told only "the run ended": **defect, fixed** (reason relayed) |
+| read without `--share` | succeeded before the fix: **security defect, fixed** (now refused) |
+
+### Defects and regression tests {#p4-034a-tests}
+
+| Found | Test |
+|---|---|
+| reads under default sharing | `ai_interop::an_external_agent_reads_only_with_the_sharing_permission`; `sorite-dev-mcp protocol::without_the_operators_sharing_grant_nothing_is_served` |
+| AI setting ignored | `ai_interop::turning_ai_off_ends_external_runs_and_none_starts_while_off` (found by the desktop card test failing) |
+| no ownership between external and internal writers | `agent_ownership::an_external_agent_and_an_internal_writer_exclude_each_other` |
+| catalogue and handler parity | `ai_interop::the_catalogue_is_the_registrys_query_tools_and_calls_reach_the_same_handlers` |
+| cancel one call | `ai_interop::an_external_agent_cancels_its_own_call_and_gets_no_late_result` |
+| 50 ms polling | `ai_interop::a_waiting_external_run_costs_no_polling_and_its_agent_wakes_the_host` |
+| misleading diagnostics | `ai_tools::diagnostics_of_an_unchecked_file_say_it_was_not_checked` |
+| card and Stop | desktop `an_external_agent_run_is_shown_and_stopped_from_the_agents_window` |
+| bridge framing, one call at a time, oversized lines, disconnect | desktop `agent_bridge` unit tests (3) |
+| protocol: discover, initialize, list, calls, forged field, unknown/nameless tool, bad version, malformed JSON, approval method, concurrent call, disconnect cleanup | `sorite-dev-mcp protocol::handshake_listing_calls_refusals_and_cleanup` (opt-in: `SORITE_DEV_MCP_SORITE=… xvfb-run cargo test -p sorite-dev-mcp -- --ignored`, 2 of 2 pass) |
+
+`foundations` now runs with AI on and still starts nothing while idle.
+
+### Measurements {#p4-034a-measurements}
+
+Release build, Xvfb, `fixtures/docs-workspaces/rust`, `--share`; process-tree PSS from `smaps_rollup`, CPU over 10 s after 15 s idle. Advisory.
+
+| | Plain Sorite (same binary, no flag) | Through the adapter |
+|---|---|---|
+| Processes | 1 | adapter + Sorite |
+| PSS | 168.6 MiB | 1.2 MiB + 168.6 MiB = 169.8 MiB |
+| Threads | 22 | 4 + 24 |
+| Idle CPU | 0.0% | 0.1% (43.9% before the polling fix) |
+
+Connect to first tool list 75 ms (`server/discover` 2 ms). `read_range` 15 ms median, p95 40 ms, max 99 ms (15 calls); `search_text` 16 ms median (8 calls). Disconnect to adapter exit 66 ms; temporary folder removed; Sorite process gone. A default build (`cargo build -p sorite-desktop`) contains no bridge strings, so there is no adapter thread, process, pipe or polling unless built with the feature and started with `--agent-bridge`. Language services and the index are the instance's own: the adapter never starts a second one, and calls in one instance reuse them (warm `indexed_symbols` 20 ms).
+
+### Verification {#p4-034a-verification}
+
+Linux: ide-core AI, agent, capabilities, extension and foundations suites (35 targets, 237 tests) and lib (288); ide-ai 54 plus integration; ide-workbench 347; desktop 285 without and 288 with the feature (one known load-flaky change-requests test passed on rerun); `sorite-dev-mcp` unit and opt-in protocol tests; clippy `-D warnings` for Linux and `x86_64-pc-windows-gnu`, with and without `dev-agent-bridge`. Windows and macOS were **not run** for this package; the adapter's process handling (environment allow-list, kill on timeout) is written for all three but verified only on Linux.
+
+### Limitations and recommendations {#p4-034a-limits}
+
+- No Claude-driven tool call yet (sign-in blocker above). Recommended next: one session where Claude Code is signed in, recording its calls through the same adapter.
+- Read-only: no proposals, approvals or native observation over MCP. Screenshots over MCP are not implemented.
+- `definitions` and `references` need the file open in the editor. Recommend one shared, Query-class "open for analysis" capability (bounded, no editor tab) rather than an MCP-specific workaround.
+- An external run is capped at 24 tool calls and 10 minutes (built-in limit); the adapter exits after a run and the client must reconnect. Raising the cap for dogfooding is an owner decision.
+- One call at a time, one client, one instance per connection; a cold instance may refuse the first index lookup until the index settles.
+- `subscriptions/listen` is not supported; `notifications/tools/list_changed` is sent on the request stream instead.

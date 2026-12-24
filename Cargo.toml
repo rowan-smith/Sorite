@@ -47,6 +47,7 @@ members = [
     "crates/ide-editor-view",
     "crates/ide-workbench",
     "apps/desktop",
+    "tools/dev-mcp",
     "tools/perf",
 ]
 default-members = [

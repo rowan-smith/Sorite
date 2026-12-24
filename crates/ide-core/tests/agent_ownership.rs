@@ -469,3 +469,59 @@ fn folders_inside_one_project_overlap() {
     let why = refused_because(f.start_in(&[&ws.join("two")]).unwrap_err(), held);
     assert!(why.contains("links both folders"), "{why}");
 }
+
+/// An external agent driver that asks for nothing (P4-034A).
+struct Quiet;
+impl ide_ai::interop::ExternalAgent for Quiet {
+    fn info(&self) -> ide_ai::interop::AdapterInfo {
+        ide_ai::interop::AdapterInfo {
+            id: "acme.quiet/agent".into(),
+            name: "Quiet".into(),
+        }
+    }
+    fn start(&mut self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn next_request(&mut self) -> Option<ide_ai::interop::AgentRequest> {
+        None
+    }
+    fn reply(&mut self, _: ide_ai::interop::AgentReply) {}
+    fn cancel(&mut self) {}
+}
+
+/// P4-034A: an external agent may propose changes, so it owns every open
+/// folder: it and Sorite's own writers exclude each other, and its
+/// ownership ends with it.
+#[test]
+fn an_external_agent_and_an_internal_writer_exclude_each_other() {
+    let mut f = fixture(&["a", "b"], |_| {}, true);
+    // An external agent needs every folder shared explicitly.
+    let second = f.ide.roots()[1].id();
+    f.ide
+        .set_root_permission(second, ide_core::trust::Permission::ExternalSharing, true)
+        .unwrap();
+    let id = f
+        .ide
+        .with_ai(|ai, _| ai.register_external_agent(Box::new(Quiet), "Quiet"))
+        .unwrap();
+    let internal = f.start_in(&[&f.roots[0].clone()]).unwrap();
+    let refused = f
+        .ide
+        .with_ai(|ai, ide| ai.start_external_agent(ide, &id, "look around"))
+        .unwrap_err();
+    assert!(refused.contains("already changes files"), "{refused}");
+    f.end(internal);
+    let external = f
+        .ide
+        .with_ai(|ai, ide| ai.start_external_agent(ide, &id, "look around"))
+        .unwrap();
+    let runs = f.ide.ai().external_runs(&f.ide);
+    assert_eq!(runs[0].owns.len(), 2, "every open folder");
+    let Err(StartRefusal::Writer { .. }) = f.start_in(&[&f.roots[1].clone()]) else {
+        panic!("an internal writer started beside the external one");
+    };
+    f.ide
+        .with_ai(|ai, ide| ai.cancel_external_agent(ide, external, "stopped by you"));
+    assert!(f.ide.ai().external_runs(&f.ide).is_empty());
+    f.start_in(&[&f.roots[1].clone()]).expect("free again");
+}

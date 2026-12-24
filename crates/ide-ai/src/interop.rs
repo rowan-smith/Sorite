@@ -110,6 +110,9 @@ pub enum AgentRequest {
         id: u64,
         proposal: ide_contracts::wire::Proposal,
     },
+    /// Stop a tool call this agent asked for (its request id); a result
+    /// that arrives after is dropped.
+    Cancel { id: u64 },
     /// Progress text for the person (untrusted, bounded).
     Message(String),
     /// The agent is done.
@@ -140,6 +143,12 @@ pub trait ExternalAgent: Send {
     /// [`MAX_REQUESTS_PER_TURN`] per turn.
     fn next_request(&mut self) -> Option<AgentRequest>;
     fn reply(&mut self, reply: AgentReply);
+    /// The tools this run may call now, as the host lists them: sent when
+    /// the run starts and again when the list changes. Listing grants
+    /// nothing; every call is checked when it is made.
+    fn offer_tools(&mut self, tools: Vec<ExternalTool>) {
+        let _ = tools;
+    }
     /// The run ended (cancelled, failed or a limit); stop all work.
     fn cancel(&mut self);
 }

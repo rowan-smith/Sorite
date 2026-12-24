@@ -701,12 +701,15 @@ impl ToolSession<'_> {
         path: Option<&str>,
         limits: &ToolLimits,
     ) -> Result<ToolOutput, ToolError> {
-        let text = match self
+        let (text, unavailable_reason) = match self
             .ide
             .ai_context(&ContextRequest::Diagnostics { document: None })
         {
-            Ok(item) => item.text,
-            Err(HostError::Unavailable(_)) => String::new(),
+            Ok(item) => (item.text, None),
+            Err(HostError::Unavailable(reason)) if reason == crate::ai_host::NO_PROBLEMS => {
+                (String::new(), None)
+            }
+            Err(HostError::Unavailable(reason)) => (String::new(), Some(reason)),
             Err(err) => return Err(unavailable(err)),
         };
         let lines: Vec<&str> = text
@@ -714,10 +717,22 @@ impl ToolSession<'_> {
             .filter(|l| path.is_none_or(|p| l.starts_with(&format!("{p}:"))))
             .take(limits.max_items)
             .collect();
-        let body = if lines.is_empty() {
-            "No problems.".to_owned()
-        } else {
-            lines.join("\n")
+        // "No problems" only where something checked: a file that is not
+        // open has not been checked by its language server (P4-034A
+        // dogfooding found this answer misleading).
+        let open = path.is_none_or(|p| {
+            self.root()
+                .ok()
+                .map(|root| root.join(p))
+                .is_some_and(|full| self.ide.documents().any(|d| d.path == full))
+        });
+        let body = match (lines.is_empty(), unavailable_reason, path) {
+            (false, _, _) => lines.join("\n"),
+            (true, Some(reason), _) => format!("Diagnostics are not available: {reason}"),
+            (true, None, Some(p)) if !open => format!(
+                "No problems are known for {p}, but it has not been checked: it is not open in the editor, so its language server has not analysed it. Only task and analysis results would show here."
+            ),
+            (true, None, _) => "No problems.".to_owned(),
         };
         let (content, cut) = bounded(body, limits.max_output_bytes);
         Ok(ToolOutput {

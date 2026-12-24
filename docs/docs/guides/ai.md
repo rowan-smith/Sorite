@@ -210,6 +210,12 @@ When you edit, save or check out a file the run read, or its diagnostics, test r
 
 Limits: a run tracks up to 256 files and 64 pieces of evidence. Beyond that, or after the file watcher had to rescan, the card says it **may be** out of date rather than naming files.
 
+#### External agents
+
+![An external agent's card in the Agents window: External agent (dogfood.bridge/external), not Sorite's model; State: running; Now: Checking how with_vat rounds; Tool calls 3/24; Stop](/img/docs/guides/ai/external-agent-dark.png)
+
+An agent that runs outside Sorite, with its own model, gets a card of its own: **External agent (…), not Sorite's model**, its state, what it says it is doing (**Now:**), its tool calls against its limit, the folders it may propose changes in and **Out of date:** when they changed. **Stop** ends its run. An external agent uses the same tools as Sorite's agent, but only those that look at things; it never proposes or applies changes on its own, and it starts only while AI is on and you have allowed sharing for every open folder, because its reads have no preview. Turning AI off ends its run. Today this is used for [development dogfooding](../development/dogfooding.md#claude-mcp) only.
+
 The window keeps up to 8 working and 16 ended runs. On Linux and Windows it also shows [agent debugging sessions](#agent-debugging), with **Interrupt**, **Resume**, **Take Over** and **End Session**.
 
 ### Conversation history and privacy

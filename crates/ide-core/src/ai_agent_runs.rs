@@ -353,7 +353,9 @@ impl AiSession {
         wanted: &crate::agent_ownership::Ownership,
         except: Option<RunId>,
     ) -> Option<(RunId, crate::agent_ownership::Overlap)> {
-        self.agent_runs.writer_overlap(ide, wanted, except)
+        self.agent_runs
+            .writer_overlap(ide, wanted, except)
+            .or_else(|| self.external_writer_overlap(ide, wanted))
     }
 
     /// The run whose tool caller has the id `tools_run`.
@@ -569,7 +571,7 @@ impl AiSession {
             crate::agent_ownership::Ownership::default()
         };
         if start.writes
-            && let Some((run, overlap)) = self.agent_runs.writer_overlap(ide, &ownership, None)
+            && let Some((run, overlap)) = self.agent_writer_overlap(ide, &ownership, None)
         {
             return Err(StartRefusal::Writer {
                 run,

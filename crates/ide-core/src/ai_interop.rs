@@ -41,6 +41,10 @@ pub struct Interop {
     /// Progress of ended runs, newest last (bounded).
     ended: std::collections::VecDeque<(RunId, Vec<String>)>,
     next_call: u64,
+    /// A turn stopped at its request limit with more waiting: the next
+    /// turn is due at once. Otherwise adapters wake the owner when they
+    /// have something (nothing polls while a run waits).
+    again: bool,
 }
 
 /// Ended external runs whose progress is kept.
@@ -124,6 +128,66 @@ struct ExternalRun {
     /// Capability calls in flight: ticket -> the agent's request id.
     tickets: HashMap<u64, u64>,
     activity: Vec<String>,
+    /// The folders it may propose changes in (AW-012): every open folder,
+    /// so it conflicts with any other writer.
+    ownership: crate::agent_ownership::Ownership,
+    /// The tool list last offered to it.
+    offered: Vec<ExternalTool>,
+}
+
+/// A live or ended external run, for the Agents window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalRunInfo {
+    pub run: RunId,
+    pub adapter: String,
+    /// The folders it may propose changes in (empty once released).
+    pub owns: Vec<std::path::PathBuf>,
+    /// What changed since it read it, for people (AW-012).
+    pub stale: Option<String>,
+}
+
+impl Ide {
+    /// The tools an external agent may call now: the registry's query
+    /// tools, with the wire names, descriptions and schemas Sorite's own
+    /// agent sees. A protocol adapter lists exactly these; listing grants
+    /// nothing, and every call is checked again as the run's caller.
+    pub fn external_tool_catalogue(&self) -> Vec<ExternalTool> {
+        let mut tools: Vec<ExternalTool> = self
+            .capabilities
+            .registry
+            .tools()
+            .into_iter()
+            .filter(|def| {
+                self.capabilities
+                    .registry
+                    .get(&def.id)
+                    .is_some_and(|c| matches!(c.descriptor.class, AccessClass::Query(_)))
+            })
+            .map(|def| ExternalTool {
+                name: def.wire_name(),
+                description: def
+                    .description
+                    .chars()
+                    .take(MAX_DESCRIPTION_CHARS)
+                    .collect(),
+                input_schema: def.input_schema,
+            })
+            .collect();
+        tools.sort_by(|a, b| a.name.cmp(&b.name));
+        tools.truncate(MAX_TOOLS_PER_SOURCE * 2);
+        tools
+    }
+
+    /// The capability id behind a catalogue name (a wire name such as
+    /// `sorite__read_range__v1`, or the id itself).
+    pub fn external_tool_id(&self, name: &str) -> Option<String> {
+        if self.capabilities.registry.get(name).is_some() {
+            return Some(name.to_owned());
+        }
+        self.tool_registry()
+            .by_wire_name(name)
+            .map(|d| d.id.clone())
+    }
 }
 
 /// A tool an external source offers, as the person sees it.
@@ -190,8 +254,9 @@ impl AiSession {
         }
         // The adapter runs on its own thread from now on (F-2); its tools
         // arrive when it lists them.
-        let adapter: Box<dyn ExternalToolSource> =
-            Box::new(ide_ai::isolation::IsolatedToolSource::spawn(adapter)?);
+        let adapter: Box<dyn ExternalToolSource> = Box::new(
+            ide_ai::isolation::IsolatedToolSource::spawn_waking(adapter, self.wake.clone())?,
+        );
         let mut source = Source {
             id: info.id,
             adapter,
@@ -354,14 +419,26 @@ impl AiSession {
         adapter: Box<dyn ExternalAgent>,
         title: &str,
     ) -> Result<String, String> {
+        self.register_external_agent_with(adapter, title, ide_ai::agent::AgentLimits::default())
+    }
+
+    /// [`Self::register_external_agent`] with the agent's own limits; the
+    /// person's budgets still cap them when a run starts.
+    pub fn register_external_agent_with(
+        &mut self,
+        adapter: Box<dyn ExternalAgent>,
+        title: &str,
+        limits: ide_ai::agent::AgentLimits,
+    ) -> Result<String, String> {
         let info = adapter.info();
         checked_info(&info)?;
         if self.interop.agents.len() >= MAX_ADAPTERS {
             return Err("too many external agents".into());
         }
         // The driver runs on its own thread from now on (F-2).
-        let adapter: Box<dyn ExternalAgent> =
-            Box::new(ide_ai::isolation::IsolatedAgent::spawn(adapter)?);
+        let adapter: Box<dyn ExternalAgent> = Box::new(
+            ide_ai::isolation::IsolatedAgent::spawn_waking(adapter, self.wake.clone())?,
+        );
         self.agents
             .register(AgentDescriptor {
                 id: info.id.clone().into(),
@@ -370,7 +447,7 @@ impl AiSession {
                     adapter: info.id.clone(),
                 },
                 origin: adapter_origin(&info.id, "agent"),
-                limits: ide_ai::agent::AgentLimits::default(),
+                limits,
             })
             .map_err(|e| e.to_string())?;
         self.interop.agents.push((info.id.clone(), adapter));
@@ -397,8 +474,28 @@ impl AiSession {
         if self.interop.runs.values().any(|r| r.adapter == adapter) {
             return Err(format!("{} is already running", descriptor.title));
         }
+        if !ide.ai_enabled() {
+            return Err("AI is turned off".into());
+        }
         if ide.roots().is_empty() {
             return Err("open a folder first".into());
+        }
+        // An external agent's reads leave Sorite without the request
+        // preview Sorite's own model gets, so the default (sharing allowed)
+        // is not enough: every folder needs the person's explicit grant
+        // (P4-034A).
+        for root in ide.roots() {
+            let resolved = ide
+                .trust
+                .resolve(root.root(), crate::trust::Permission::ExternalSharing);
+            if !resolved.is_granted()
+                || matches!(resolved.source, crate::trust::DecisionSource::Default)
+            {
+                return Err(format!(
+                    "allow sharing for {} first: an external agent reads it without a request preview",
+                    root.label()
+                ));
+            }
         }
         let objective = objective.trim();
         if objective.is_empty() {
@@ -433,6 +530,21 @@ impl AiSession {
             CancelToken::new(),
             Deadline::after(now, limits.max_wall),
         );
+        // It may propose changes: it owns every open folder, so it starts
+        // only while no other run may change files (AW-012), and its
+        // proposals stay inside them.
+        let ownership = ide.agent_ownership_of_all();
+        if let Some((other, why)) = self.agent_writer_overlap(ide, &ownership, None) {
+            let _ = self
+                .runs
+                .finish(run, RunState::Failed, Some("another run changes files"));
+            return Err(format!(
+                "agent run {} already changes files here ({why}): end it, wait for it, or take over",
+                other.0
+            ));
+        }
+        let cx = cx.with_write_scope(ownership.paths().to_vec());
+        let offered = ide.external_tool_catalogue();
         let (_, driver) = self
             .interop
             .agents
@@ -443,6 +555,7 @@ impl AiSession {
             let _ = self.runs.finish(run, RunState::Failed, Some(&err));
             return Err(format!("{} did not start: {err}", descriptor.title));
         }
+        driver.offer_tools(offered.clone());
         self.interop.runs.insert(
             run,
             ExternalRun {
@@ -450,6 +563,8 @@ impl AiSession {
                 cx,
                 tickets: HashMap::new(),
                 activity: Vec::new(),
+                ownership,
+                offered,
             },
         );
         self.changed();
@@ -466,6 +581,51 @@ impl AiSession {
             .iter()
             .find(|(id, _)| *id == run)
             .map_or(&[], |(_, activity)| activity.as_slice())
+    }
+
+    /// End every external run (AI was turned off): its calls are
+    /// cancelled and the agent is told.
+    pub(crate) fn external_cancel_all(&mut self, ide: &mut Ide, reason: &str) {
+        let runs: Vec<RunId> = self.interop.runs.keys().copied().collect();
+        for run in runs {
+            self.cancel_external_agent(ide, run, reason);
+        }
+    }
+
+    /// The live external runs, for the Agents window.
+    pub fn external_runs(&self, ide: &Ide) -> Vec<ExternalRunInfo> {
+        let mut runs: Vec<ExternalRunInfo> = self
+            .interop
+            .runs
+            .iter()
+            .map(|(run, r)| ExternalRunInfo {
+                run: *run,
+                adapter: r.adapter.clone(),
+                owns: r.ownership.paths().to_vec(),
+                stale: ide.caller_staleness(&r.cx),
+            })
+            .collect();
+        runs.sort_by_key(|r| r.run.0);
+        runs
+    }
+
+    /// Ended external runs whose progress is kept, newest last.
+    pub fn ended_external_runs(&self) -> impl Iterator<Item = RunId> + '_ {
+        self.interop.ended.iter().map(|(run, _)| *run)
+    }
+
+    /// A live external writer whose folders overlap `wanted` (AW-012).
+    pub(crate) fn external_writer_overlap(
+        &self,
+        ide: &Ide,
+        wanted: &crate::agent_ownership::Ownership,
+    ) -> Option<(RunId, crate::agent_ownership::Overlap)> {
+        self.interop.runs.iter().find_map(|(run, r)| {
+            if r.ownership.folders.is_empty() || !ide.agent_ownership_current(&r.ownership) {
+                return None;
+            }
+            ide.agent_overlap(&r.ownership, wanted).map(|o| (*run, o))
+        })
     }
 
     /// The person stops an external run. Its calls are cancelled and the
@@ -502,6 +662,7 @@ impl AiSession {
 
     /// One owner-thread turn of every external run (bounded work).
     pub(super) fn interop_tick(&mut self, ide: &mut Ide, now: Instant) {
+        self.interop.again = false;
         self.collect_external_results();
         let runs: Vec<RunId> = self.interop.runs.keys().copied().collect();
         for run in runs {
@@ -509,8 +670,36 @@ impl AiSession {
                 self.end_external(ide, run);
                 continue;
             }
+            // A permission change ends its ownership (AW-012); a changed
+            // tool list is offered again (it grants nothing by itself).
+            let catalogue = ide.external_tool_catalogue();
+            if let Some(state) = self.interop.runs.get_mut(&run) {
+                if !state.ownership.folders.is_empty()
+                    && !ide.agent_ownership_current(&state.ownership)
+                {
+                    state.ownership = crate::agent_ownership::Ownership::default();
+                    state.cx = state.cx.clone().with_write_scope(Vec::new());
+                }
+                if state.offered != catalogue {
+                    state.offered = catalogue.clone();
+                    let adapter = state.adapter.clone();
+                    if let Some((_, driver)) = self
+                        .interop
+                        .agents
+                        .iter_mut()
+                        .find(|(id, _)| *id == adapter)
+                    {
+                        driver.offer_tools(catalogue);
+                    }
+                }
+            }
             self.external_results(ide, run);
-            for _ in 0..MAX_REQUESTS_PER_TURN {
+            for taken in 0..=MAX_REQUESTS_PER_TURN {
+                if taken == MAX_REQUESTS_PER_TURN {
+                    // More may wait: take them on the next turn, at once.
+                    self.interop.again = true;
+                    break;
+                }
                 let Some(state) = self.interop.runs.get(&run) else {
                     break;
                 };
@@ -559,6 +748,8 @@ impl AiSession {
                     return;
                 }
                 let _ = self.runs.transition(run, RunState::AwaitingTool);
+                // A catalogue (wire) name names the same capability.
+                let tool = ide.external_tool_id(&tool).unwrap_or(tool);
                 match ide.call_capability(&cx, &tool, args) {
                     Ok(ticket) => {
                         if let Some(state) = self.interop.runs.get_mut(&run) {
@@ -586,6 +777,35 @@ impl AiSession {
                     .map(|p| p.0)
                     .map_err(|r| crate::access::reason(&r.error));
                 self.reply(run, AgentReply::Proposed { id, outcome });
+            }
+            AgentRequest::Cancel { id } => {
+                let ticket = self.interop.runs.get_mut(&run).and_then(|state| {
+                    let ticket = state
+                        .tickets
+                        .iter()
+                        .find(|(_, r)| **r == id)
+                        .map(|(t, _)| *t)?;
+                    state.tickets.remove(&ticket);
+                    Some(ticket)
+                });
+                if let Some(ticket) = ticket {
+                    ide.cancel_capability(CallTicket(ticket));
+                    if self
+                        .interop
+                        .runs
+                        .get(&run)
+                        .is_some_and(|s| s.tickets.is_empty())
+                    {
+                        let _ = self.runs.transition(run, RunState::Running);
+                    }
+                    self.reply(
+                        run,
+                        AgentReply::ToolResult {
+                            id,
+                            output: Err("the call was cancelled".into()),
+                        },
+                    );
+                }
             }
             AgentRequest::Message(text) => {
                 let (text, _) = bound_text(&text, 512);
@@ -687,7 +907,13 @@ impl AiSession {
     }
 
     /// How soon external work wants another turn.
+    ///
+    /// Adapters wake the owner when they queue requests or results, and
+    /// capability results arrive through the core's own events, so a run
+    /// waiting on its agent costs no polling (P4-034A measured a 50 ms
+    /// poll here at 44% of a CPU on a software-rendered window). Run
+    /// wall-clock limits are the run registry's own deadline.
     pub(super) fn interop_deadline(&self, now: Instant) -> Option<Instant> {
-        self.interop_busy().then(|| now + Duration::from_millis(50))
+        (self.interop_busy() && self.interop.again).then_some(now)
     }
 }

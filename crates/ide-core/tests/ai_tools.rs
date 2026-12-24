@@ -748,3 +748,36 @@ fn a_task_is_refused_over_changed_reads_and_outside_the_runs_folders() {
     );
     assert!(s.ide.task_runs().is_empty(), "nothing ran");
 }
+
+/// P4-034A dogfooding: a file nobody checked is not reported as having
+/// no problems.
+#[test]
+fn diagnostics_of_an_unchecked_file_say_it_was_not_checked() {
+    let mut f = fixture();
+    let mut tools = AgentTools::new("m");
+    let mut s = ToolSession {
+        ide: &mut f.ide,
+        tools: &mut tools,
+    };
+    let unchecked = done(call(
+        &mut s,
+        1,
+        "sorite__diagnostics__v1",
+        json!({"path": "src/lib.rs"}),
+    ));
+    assert!(unchecked.contains("has not been checked"), "{unchecked}");
+    assert!(!unchecked.contains("No problems."), "{unchecked}");
+    let lib = f.root.join("src/lib.rs");
+    f.ide.open_file(&lib).unwrap();
+    let mut s = ToolSession {
+        ide: &mut f.ide,
+        tools: &mut tools,
+    };
+    let checked = done(call(
+        &mut s,
+        2,
+        "sorite__diagnostics__v1",
+        json!({"path": "src/lib.rs"}),
+    ));
+    assert!(!checked.contains("has not been checked"), "{checked}");
+}

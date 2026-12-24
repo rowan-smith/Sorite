@@ -191,6 +191,9 @@ fn the_foundations_cost_nothing_until_used_and_leave_nothing_behind() {
     let ext = config.join("extensions").join("zz");
     fs::create_dir_all(&ext).unwrap();
     fs::write(ext.join("extension.toml"), EXTENSION).unwrap();
+    // AI on with no model provider (external agents follow the setting):
+    // turning it on must not start anything either.
+    fs::write(config.join("settings.toml"), "[ai]\n").unwrap();
 
     // I-3: a session with an inactive extension installed and no AI run.
     #[cfg(target_os = "linux")]

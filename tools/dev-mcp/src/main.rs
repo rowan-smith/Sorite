@@ -1,0 +1,159 @@
+//! `sorite-dev-mcp`: the development-only MCP adapter of the P4-034A
+//! dogfooding pilot (ADR 0112). Not part of any product build.
+//!
+//! It speaks MCP over its own standard input and output (stdio
+//! transport) and starts one disposable Sorite instance, built with the
+//! `dev-agent-bridge` feature, as its child on a copy of a fixture. The
+//! two talk over the child's standard input and output only: no socket,
+//! listener or discovery. Sorite runs the connection as one external
+//! agent run, so every call goes through its tool registry, access check,
+//! budgets and Agents window; this adapter only translates.
+//!
+//! ```text
+//! sorite-dev-mcp --sorite <exe> --fixture <dir> [--share] [--trust]   # MCP server
+//! sorite-dev-mcp --sorite <exe> --fixture <dir> [--share] cli list    # CLI fallback
+//! sorite-dev-mcp --sorite <exe> --fixture <dir> [--share] cli call <tool> '<json>'
+//! ```
+
+mod instance;
+mod mcp;
+
+use std::path::PathBuf;
+
+/// What the operator asked for on the command line (never the agent).
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// The Sorite executable (built with `--features dev-agent-bridge`).
+    pub sorite: PathBuf,
+    /// The fixture copied into the disposable workspace.
+    pub fixture: PathBuf,
+    /// Allow sharing the disposable copy with the agent.
+    pub share: bool,
+    /// Trust the disposable copy (language servers, build scripts).
+    pub trust: bool,
+    /// Keep the disposable folder after exit (for inspection).
+    pub keep: bool,
+}
+
+const USAGE: &str = "\
+Usage: sorite-dev-mcp --sorite <EXE> --fixture <DIR> [--share] [--trust] [--keep] [cli list | cli call <TOOL> <JSON> | cli script <FILE|->]
+
+Development-only MCP adapter (P4-034A). Starts one disposable Sorite
+instance on a copy of DIR and serves MCP over standard input and output,
+or runs CLI requests through the same path (a script holds one
+`<TOOL> <JSON>` per line; `#` starts a comment).
+
+  --sorite <EXE>   Sorite built with --features dev-agent-bridge
+  --fixture <DIR>  Folder copied into a new temporary workspace
+  --share          Let the agent read the copy (the operator's choice)
+  --trust          Trust the copy (language servers may run its build scripts)
+  --keep           Keep the temporary folder after exit
+";
+
+fn main() -> std::process::ExitCode {
+    let mut args = std::env::args().skip(1);
+    let (mut sorite, mut fixture) = (None, None);
+    let (mut share, mut trust, mut keep) = (false, false, false);
+    let mut rest = Vec::new();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--sorite" => sorite = args.next().map(PathBuf::from),
+            "--fixture" => fixture = args.next().map(PathBuf::from),
+            "--share" => share = true,
+            "--trust" => trust = true,
+            "--keep" => keep = true,
+            "-h" | "--help" => {
+                eprint!("{USAGE}");
+                return std::process::ExitCode::SUCCESS;
+            }
+            _ => rest.push(arg),
+        }
+    }
+    let (Some(sorite), Some(fixture)) = (sorite, fixture) else {
+        eprint!("{USAGE}");
+        return std::process::ExitCode::from(2);
+    };
+    let options = Options {
+        sorite,
+        fixture,
+        share,
+        trust,
+        keep,
+    };
+    let result = match rest.first().map(String::as_str) {
+        None => mcp::serve(&options),
+        Some("cli") => cli(&options, &rest[1..]),
+        Some(other) => Err(format!("unknown argument `{other}`")),
+    };
+    match result {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("sorite-dev-mcp: {err}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+/// Run a script of calls in one instance (so language services and
+/// indexes stay warm): each line is `<tool> <json arguments>`; blank
+/// lines and lines starting with `#` are skipped. `-` reads standard
+/// input. Every call prints its outcome and time; refusals do not stop
+/// the script.
+fn run_script(sorite: &mut instance::Instance, file: &str) -> Result<(), String> {
+    let text = if file == "-" {
+        std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?
+    } else {
+        std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?
+    };
+    sorite.tools(instance::READY)?;
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (tool, json) = line.split_once(' ').unwrap_or((line, "{}"));
+        let args: serde_json::Value =
+            serde_json::from_str(json).map_err(|e| format!("{line}: arguments: {e}"))?;
+        let started = std::time::Instant::now();
+        let outcome = sorite.call_blocking(tool, args, instance::CALL)?;
+        let ms = started.elapsed().as_secs_f64() * 1000.0;
+        match outcome {
+            Ok(text) => println!("=== {tool} ok ({ms:.1} ms)\n{text}"),
+            Err(why) => println!("=== {tool} refused ({ms:.1} ms): {why}"),
+        }
+    }
+    Ok(())
+}
+
+/// The CLI fallback: one request through the same instance, bridge and
+/// checks as the MCP server.
+fn cli(options: &Options, args: &[String]) -> Result<(), String> {
+    let mut sorite = instance::Instance::start(options)?;
+    let result = (|| match args {
+        [list] if list == "list" => {
+            let tools = sorite.tools(instance::READY)?;
+            for tool in tools {
+                println!(
+                    "{}",
+                    tool.get("name").and_then(|n| n.as_str()).unwrap_or("?")
+                );
+            }
+            Ok(())
+        }
+        [call, tool, json] if call == "call" => {
+            let args: serde_json::Value =
+                serde_json::from_str(json).map_err(|e| format!("arguments: {e}"))?;
+            sorite.tools(instance::READY)?;
+            match sorite.call_blocking(tool, args, instance::CALL)? {
+                Ok(text) => {
+                    println!("{text}");
+                    Ok(())
+                }
+                Err(why) => Err(format!("refused: {why}")),
+            }
+        }
+        [script, file] if script == "script" => run_script(&mut sorite, file),
+        _ => Err("cli takes `list`, `call <tool> <json>` or `script <file>`".into()),
+    })();
+    sorite.stop();
+    result
+}

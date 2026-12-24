@@ -280,6 +280,9 @@ struct Perf {
 
 pub struct SoriteApp {
     ide: Ide,
+    /// The development agent bridge (P4-034A), when started with it.
+    #[cfg(feature = "dev-agent-bridge")]
+    bridge: Option<agent_bridge::Bridge>,
     /// Whose names shortcut hints outside menus use: this platform's, or
     /// one fixed by UI tests so recorded scenes read the same on every OS.
     pub(crate) key_labels: Platform,
@@ -483,6 +486,8 @@ impl SoriteApp {
         let key_labels = Platform::current();
         let mut app = Self {
             ide,
+            #[cfg(feature = "dev-agent-bridge")]
+            bridge: args.agent_bridge.map(agent_bridge::Bridge::Pending),
             key_labels,
             shell: Shell::new(layouts),
             labels: crate::labels::Labels::default(),
@@ -4827,6 +4832,8 @@ impl eframe::App for SoriteApp {
             self.applied_theme = look;
         }
         self.process_events(&ctx);
+        #[cfg(feature = "dev-agent-bridge")]
+        self.bridge_frame(&ctx);
         self.open_shown_restored();
         self.save_session(false);
         self.open_dropped(&ctx);
@@ -4902,6 +4909,9 @@ mod tests {
     }
 }
 
+#[cfg(feature = "dev-agent-bridge")]
+#[path = "agent_bridge.rs"]
+pub(crate) mod agent_bridge;
 #[path = "agent_session_ui.rs"]
 mod agent_session_ui;
 #[path = "ai_ui.rs"]

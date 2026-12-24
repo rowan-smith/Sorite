@@ -6130,3 +6130,61 @@ fn a_proposed_change_set_is_used_from_the_agents_window() {
     h.get_by_label("Proposed commit (used)");
     assert!(h.query_by_label("Use in Commit").is_none());
 }
+
+/// An external driver that reports one progress line (P4-034A).
+struct Reporter(bool);
+impl ide_ai::interop::ExternalAgent for Reporter {
+    fn info(&self) -> ide_ai::interop::AdapterInfo {
+        ide_ai::interop::AdapterInfo {
+            id: "acme.reporter/agent".into(),
+            name: "Reporter".into(),
+        }
+    }
+    fn start(&mut self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn next_request(&mut self) -> Option<ide_ai::interop::AgentRequest> {
+        (!std::mem::replace(&mut self.0, true))
+            .then(|| ide_ai::interop::AgentRequest::Message("Reading the project".into()))
+    }
+    fn reply(&mut self, _: ide_ai::interop::AgentReply) {}
+    fn cancel(&mut self) {}
+}
+
+/// P4-034A: an external agent's run is shown in the Agents window with
+/// where it comes from and what it may change, and Stop ends it.
+#[test]
+fn an_external_agent_run_is_shown_and_stopped_from_the_agents_window() {
+    let f = fixture();
+    // AI on, no model provider: the external agent brings its own.
+    fs::create_dir_all(&f.config).unwrap();
+    fs::write(f.config.join("settings.toml"), "[ai]\n").unwrap();
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut().ide.set_workspace_sharing(true).unwrap();
+    command(&mut h, "sorite.ai.showAgents");
+    let run = h
+        .state_mut()
+        .ide
+        .with_ai(|ai, ide| {
+            let id = ai.register_external_agent(Box::new(Reporter(false)), "Reporter")?;
+            ai.start_external_agent(ide, &id, "Review the project")
+        })
+        .unwrap();
+    wait_for_label_containing(&mut h, "External agent (acme.reporter/agent)");
+    wait_for_label_containing(&mut h, "Now: Reading the project");
+    assert!(
+        h.query_by_label_contains("May propose changes in: project")
+            .is_some()
+    );
+    frames(&mut h, 2);
+    h.get_by_label("Stop").click();
+    wait_until(&mut h, "the external run to end", |app| {
+        app.ide.ai().external_runs(&app.ide).is_empty()
+    });
+    let state = h.state().ide.ai().runs().get(run).unwrap().state;
+    assert_eq!(state, ide_core::ai::run::RunState::Cancelled);
+    assert!(h.query_by_label_contains("External agent (").is_none());
+}

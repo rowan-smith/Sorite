@@ -67,6 +67,10 @@ pub struct Args {
     pub gallery: bool,
     /// Initial inner window size in points.
     pub window_size: Option<[f32; 2]>,
+    /// Drive an external agent through standard input and output
+    /// (P4-034A development bridge; only in builds with the feature).
+    #[cfg(feature = "dev-agent-bridge")]
+    pub agent_bridge: Option<app::agent_bridge::Options>,
     /// What was chosen before the window, and why (diagnostics).
     pub renderer_note: String,
     /// Language servers to use instead of the configured ones (UI tests).
@@ -168,6 +172,14 @@ fn parse_args() -> Result<Args, String> {
             }
             #[cfg(debug_assertions)]
             Some("--gallery") => args.gallery = true,
+            #[cfg(feature = "dev-agent-bridge")]
+            Some("--agent-bridge") => {
+                args.agent_bridge.get_or_insert_default();
+            }
+            #[cfg(feature = "dev-agent-bridge")]
+            Some("--bridge-share") => args.agent_bridge.get_or_insert_default().share = true,
+            #[cfg(feature = "dev-agent-bridge")]
+            Some("--bridge-trust") => args.agent_bridge.get_or_insert_default().trust = true,
             Some("--perf-startup") => args.perf_startup = true,
             Some("--splash") => args.splash = Some(true),
             Some("--no-splash") => args.splash = Some(false),

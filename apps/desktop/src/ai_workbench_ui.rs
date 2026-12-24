@@ -50,6 +50,8 @@ enum RunAct {
 /// What the person asked for in the Agents window this frame.
 enum AgentAct {
     Run(ide_core::ai::run::RunId, RunAct),
+    /// Stop an external agent run (P4-034A).
+    StopExternal(ide_core::ai::run::RunId),
     Revoke(ide_core::ai::run::RunId),
     OpenConversation(ConversationId),
     ReviewCharter(ide_core::ai::run::RunId),
@@ -144,7 +146,7 @@ impl SoriteApp {
         };
         self.agents.set_filter(&self.ide, wanted);
         ui.separator();
-        if self.agents.rows.is_empty() {
+        if self.agents.rows.is_empty() && self.agents.external.is_empty() {
             ui.add_space(style::spacing(ui.ctx()).l);
             ui.vertical_centered(|ui| {
                 ui.weak(if this_conversation {
@@ -158,6 +160,9 @@ impl SoriteApp {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 let highlight = self.agents.highlight;
+                for row in &self.agents.external {
+                    external_row(ui, row, &mut acts);
+                }
                 for row in &self.agents.rows {
                     agent_row(ui, row, highlight, &mut acts);
                 }
@@ -172,6 +177,11 @@ impl SoriteApp {
         let result = match act {
             AgentAct::Run(run, what) => {
                 self.tab_act_run(run, what);
+                Ok(())
+            }
+            AgentAct::StopExternal(run) => {
+                self.ide
+                    .with_ai(|ai, ide| ai.cancel_external_agent(ide, run, "stopped by you"));
                 Ok(())
             }
             AgentAct::Revoke(run) => self.ide.ai_mut().agent_focus(run).map(|()| {
@@ -1085,6 +1095,61 @@ fn state_dot(ui: &mut egui::Ui, indicator: Indicator) {
 
 /// One run of the Agents window: its state and figures, then buttons
 /// that act through the AI host or open first-party dialogs.
+/// An external agent run's card (P4-034A): where it comes from, what it
+/// may change, and Stop. Its title and progress are untrusted text.
+fn external_row(
+    ui: &mut egui::Ui,
+    row: &ide_workbench::model::agents::ExternalRow,
+    acts: &mut Vec<AgentAct>,
+) {
+    let c = style::colors(ui.ctx());
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            state_dot(ui, ide_workbench::model::sessions::Indicator::Active);
+            let name = format!("Run {}: {}", row.run.0, row.title);
+            let r = ui.add(egui::Label::new(egui::RichText::new(&row.title).strong()).truncate());
+            r.widget_info(|| WidgetInfo::labeled(Role::Label, true, &name));
+        });
+        ui.label(
+            egui::RichText::new(format!(
+                "External agent ({}), not Sorite's model",
+                row.adapter
+            ))
+            .color(c.muted),
+        );
+        let state = format!("State: {}", row.state);
+        let r = ui.label(&state);
+        r.widget_info(|| {
+            let mut info =
+                WidgetInfo::labeled(Role::Status, true, format!("Run {} state", row.run.0));
+            info.current_text_value = Some(state.clone());
+            info
+        });
+        if let Some(current) = &row.current {
+            ui.add(
+                egui::Label::new(egui::RichText::new(format!("Now: {current}")).color(c.muted))
+                    .truncate(),
+            );
+        }
+        ui.label(
+            egui::RichText::new(format!("Tool calls {}/{}", row.calls.0, row.calls.1))
+                .color(c.muted),
+        );
+        ui.label(if row.owns.is_empty() {
+            "Changes nothing now".to_owned()
+        } else {
+            format!("May propose changes in: {}", row.owns.join(", "))
+        });
+        if let Some(stale) = &row.stale {
+            ui.label(egui::RichText::new(format!("Out of date: {stale}")).color(c.warning));
+        }
+        if ui.button("Stop").clicked() {
+            acts.push(AgentAct::StopExternal(row.run));
+        }
+    });
+}
+
 fn agent_row(
     ui: &mut egui::Ui,
     row: &RunRow,

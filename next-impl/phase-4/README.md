@@ -48,7 +48,7 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - **Checkpoint after 034 (034 done, accepted 2026-12-23; 028 and 029 gated): stop for owner review.** Database (if approved), differentiation features and AI (028–034): security review of new data flows and owner confirmation of which experimental features stay enabled. Evidence: /docs/docs/roadmap/phase-4-validation.md#p4-034-checkpoint.
 - AG Stage C (part): `../agentic/` AG-013, AG-014, AG-015, AG-017 (testing and coverage, profiling and listings, language intelligence and VCS and package proposals, HTTP client)
 - AW-011 and AW-012: `../agentic-workbench/` (engineering integration and provenance; concurrency, conflicts and worktree evaluation with a decision request)
-- 034A: External-agent MCP dogfooding pilot (`034A-external-agent-dogfooding.md`; independent early slice at next safe package boundary, before 035 where feasible; does not interrupt EM or bypass owner checkpoints).
+- 034A: External-agent MCP dogfooding pilot (`034A-external-agent-dogfooding.md`; independent early slice at next safe package boundary, before 035 where feasible; does not interrupt EM or bypass owner checkpoints). Implemented 2026-12-24 (ledger #p4-034a); awaiting owner review of the pilot, file kept until then.
 - EM Stages B and C: `../extension-management/` EM-007 to EM-016 (first-party modularity, disable contract, scopes, diagnostics); checkpoints at EM-013 and EM-016
 - 035: Extension API maturity (`035-extension-api-maturity.md`; depends: P4-001; EM-016)
 - DS Stage A (if it did not run before 028): `../docker-services/` DS-001 to DS-006; checkpoint at DS-006

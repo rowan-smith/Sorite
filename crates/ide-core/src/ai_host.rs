@@ -15,6 +15,9 @@ use crate::Ide;
 use crate::documents::DocumentId;
 use crate::trust::Permission;
 
+/// The diagnostics context had nothing to list (not a failure).
+pub(crate) const NO_PROBLEMS: &str = "there are no problems to share";
+
 /// Bounds on what one context call returns.
 pub(crate) const MAX_FILE_BYTES: u64 = 256 * 1024;
 const DOCUMENT_WINDOW_LINES: u32 = 40;
@@ -669,9 +672,7 @@ impl Ide {
             }
         }
         if listed == 0 {
-            return Err(HostError::Unavailable(
-                "there are no problems to share".into(),
-            ));
+            return Err(HostError::Unavailable(NO_PROBLEMS.into()));
         }
         if skipped > 0 {
             let _ = writeln!(text, "({skipped} more problems not listed)");

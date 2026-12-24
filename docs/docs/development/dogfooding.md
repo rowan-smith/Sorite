@@ -75,3 +75,49 @@ Never on ordinary pushes. The runner's self-test (`corpus_runner_self_test`, a t
 ## Amendment 2026-12-24: external-agent MCP dogfooding pilot
 
 In addition to the existing deterministic corpus runner, use the optional [external-agent dogfooding pilot](../architecture/platform/external-agent-dogfooding.md) to exercise the real IDE during development. P4-034A proves the Claude client or records its environment blocker and exercises the same dispatch using a CLI fallback. Follow AGENTS.md and /.skills/ide-dogfooding/SKILL.md. Build the current revision, launch a disposable profile/workspace, obtain the normal host authorisation, exercise changed workflows through shared agent tools, observe actual UI where relevant, record results, resources and limitations, and clean up. Never send the person's private workspace or credential data to an external client without scoped consent. No automated approvals, host network listener or model-dependent CI gate. The corpus runner remains independent; P5-019 still tests the shipped product.
+
+## Using Sorite from Claude Code (P4-034A) {#claude-mcp}
+
+The development adapter lets an MCP client (Claude Code, or the adapter's own CLI) use Sorite's agent tools on a disposable copy of a folder. It is for development only: it is not shipped, opens no network port and never attaches to your normal Sorite.
+
+**Build** the app with the bridge feature, and the adapter:
+
+```sh
+cargo build -p sorite-desktop --features dev-agent-bridge -p sorite-dev-mcp
+```
+
+**Try it without a client** (the same path Claude would use):
+
+```sh
+target/debug/sorite-dev-mcp --sorite target/debug/sorite \
+    --fixture fixtures/docs-workspaces/rust --share cli list
+target/debug/sorite-dev-mcp --sorite target/debug/sorite \
+    --fixture fixtures/docs-workspaces/rust --share \
+    cli call sorite__read_range__v1 '{"path":"src/lib.rs","start_line":1,"end_line":10}'
+```
+
+`cli script <file>` runs several `<tool> <json>` lines in one instance, so language services and indexes warm once.
+
+**Register it with Claude Code**, locally and only on your machine. On Linux without a display, wrap it in `xvfb-run`, and send the adapter's log to a file: `xvfb-run` merges its command's standard error into standard output, which would corrupt the MCP stream. Save as, say, `~/sorite-mcp.sh` and `chmod +x` it:
+
+```sh
+#!/bin/sh
+REPO=/path/to/sorite
+exec xvfb-run -a sh -c "exec $REPO/target/debug/sorite-dev-mcp \
+  --sorite $REPO/target/debug/sorite \
+  --fixture $REPO/fixtures/docs-workspaces/rust --share 2>>/tmp/sorite-mcp.log"
+```
+
+```sh
+claude mcp add --scope local sorite-dev -- ~/sorite-mcp.sh
+claude mcp get sorite-dev        # Status: Connected
+claude mcp remove sorite-dev     # when you are done
+```
+
+With a desktop session, call the adapter directly instead of through `xvfb-run`. Do not commit an MCP configuration that launches it automatically.
+
+**What the flags mean.** `--share` is your decision to let the external agent read the copy: without it Sorite refuses the run, because an external agent's reads have no request preview. `--trust` trusts the copy, so language servers may start and run its build scripts; use it only for fixtures you trust. Both apply only to the copy the adapter made, never to another folder.
+
+**What it can do.** Sorite's Query-class agent tools: project information, file listing, text search, indexed symbols, read ranges, diagnostics, definitions and references (for files open in the editor), framework facts, affected tests, task results and debugger snapshots. It cannot propose or apply changes, run tasks or commands, approve anything or change trust and sharing. A run may make 24 tool calls and last 10 minutes (Sorite's limit for external agents); after that the client gets the reason and the adapter exits. Reconnect for a new run.
+
+**Watching it.** The Sorite window opens the Agents window, where the run's card shows its origin, what it is doing, its tool calls and **Stop**. Closing the client, **Stop**, turning AI off or the run's limit each end the run; the adapter then stops Sorite and deletes the copy.

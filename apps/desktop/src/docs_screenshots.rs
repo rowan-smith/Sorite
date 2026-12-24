@@ -1132,6 +1132,75 @@ fn ai_agent_freshness(theme: &str) {
     shoot(&mut h, "guides/ai/agent-freshness", theme);
 }
 
+/// An external agent's run in the Agents window (P4-034A): where it comes
+/// from, what it is doing, its tool calls against the run's limit and the
+/// Stop button. The agent here is scripted; the development bridge shows
+/// the same card for an MCP client.
+fn ai_external_agent(theme: &str) {
+    use ide_ai::interop::AgentRequest;
+    struct Scripted(std::collections::VecDeque<AgentRequest>);
+    impl ide_ai::interop::ExternalAgent for Scripted {
+        fn info(&self) -> ide_ai::interop::AdapterInfo {
+            ide_ai::interop::AdapterInfo {
+                id: "dogfood.bridge/external".into(),
+                name: "Development bridge".into(),
+            }
+        }
+        fn start(&mut self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn next_request(&mut self) -> Option<AgentRequest> {
+            self.0.pop_front()
+        }
+        fn reply(&mut self, _: ide_ai::interop::AgentReply) {}
+        fn cancel(&mut self) {}
+    }
+    let ws = example(theme, "rust").settings(&format!("theme = \"builtin.{theme}\"\n[ai]\n"));
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    h.state_mut().ide.set_workspace_sharing(true).unwrap();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("sorite.ai.showAgents", &ctx);
+    frames(&mut h, 2);
+    let script = vec![
+        AgentRequest::ToolCall {
+            id: 1,
+            tool: "sorite__project_info__v1".into(),
+            args: serde_json::json!({}),
+        },
+        AgentRequest::ToolCall {
+            id: 2,
+            tool: "sorite__search_text__v1".into(),
+            args: serde_json::json!({"query": "with_vat"}),
+        },
+        AgentRequest::ToolCall {
+            id: 3,
+            tool: "sorite__read_range__v1".into(),
+            args: serde_json::json!({"path": "src/lib.rs", "start_line": 1, "end_line": 20}),
+        },
+        AgentRequest::Message("Checking how with_vat rounds".into()),
+    ];
+    h.state_mut()
+        .ide
+        .with_ai(|ai, ide| {
+            let id = ai.register_external_agent(
+                Box::new(Scripted(script.into())),
+                "External agent (development bridge)",
+            )?;
+            ai.start_external_agent(ide, &id, "External agent through the development bridge")
+        })
+        .unwrap();
+    wait_until(&mut h, "the agent's progress", |app| {
+        app.agents
+            .external
+            .iter()
+            .any(|r| r.current.as_deref() == Some("Checking how with_vat rounds"))
+    });
+    settle(&mut h);
+    h.state_mut().toasts.clear();
+    shoot(&mut h, "guides/ai/external-agent", theme);
+}
+
 /// The charter dialog for an agent's verification run (AG-013): the
 /// agent asks to run one discovered test file with `tests.run`; the
 /// dialog lists the tests, which the person can narrow.
@@ -2860,6 +2929,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/ai/no-provider", ai_no_provider, DARK),
     ("guides/ai/agents", ai_agents, BOTH),
     ("guides/ai/agent-freshness", ai_agent_freshness, BOTH),
+    ("guides/ai/external-agent", ai_external_agent, BOTH),
     ("guides/ai/agent-tests", ai_agent_tests, BOTH),
     ("guides/ai/agent-profile", ai_agent_profile, BOTH),
     ("guides/ai/agent-commit", ai_agent_commit, BOTH),
