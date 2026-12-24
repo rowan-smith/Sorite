@@ -2093,9 +2093,16 @@ impl SoriteApp {
             self.sessions.stale();
             self.conversations.stale();
         }
+        // What a run read changing makes its context out of date (AW-012):
+        // read again only while the window is shown.
         if fx.kinds.contains("ai")
             || fx.kinds.contains("agentSessions")
             || fx.kinds.contains("conversations")
+            || fx.kinds.contains("document")
+            || fx.kinds.contains("vcs")
+            || fx.kinds.contains("projects")
+            || fx.kinds.contains("roots")
+            || fx.kinds.contains("permissions")
         {
             self.agents.stale();
         }

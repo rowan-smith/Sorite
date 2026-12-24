@@ -197,7 +197,7 @@ The owner approved the plan **as recommended** (decision card, 2026-12-12 04:10 
 | D4 | ADRs 0080, 0081 and 0082 accepted in principle; formally accepted at AW-010 (2026-12-19) |
 | D5 | **Conversations are persisted by default** in private local per-user storage, with a one-click off switch, per-conversation delete and export, and retention of archived conversations for 90 days after their last activity. This replaces today's opt-in `[ai] keep_history` default for the new conversation store (AW-005); the setting remains the off switch |
 | D6 | 2 live agent runs per workspace, 4 in total, 1 delegated child per run, one state-changing run per root |
-| D7 | Worktree isolation evaluated in AW-012 only; implementation needs a separate approval |
+| D7 | Worktree isolation evaluated in AW-012 and deferred (owner, 2026-12-24); scoped writer ownership and a complete revision vector built instead. Worktrees need a separate approval |
 | D8 | Delegated child runs only on the person's request or a plan step needing isolation; no automatic multi-agent planner in Phase 4 |
 | D9 | Existing tab kinds migrate to contributed types only when their package is next touched |
 | D10 | Sorite AI code stays compiled in under `crates/`; revisited at P4-035 |

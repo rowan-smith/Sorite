@@ -215,28 +215,25 @@ impl Fixture {
     }
 }
 
-/// Scenario 1: two runs on different folders of one workspace. A run's
-/// writer scope is every folder open when it starts, so a second writer
-/// is refused even for another folder; a reader works beside it. (Runs in
-/// different workspaces do not conflict: `agent_runs.rs`.)
+/// Scenario 1: two runs on different folders of one workspace. A run that
+/// names no folders owns every open folder, so a second writer is refused
+/// even for another folder; a reader works beside it. Runs that name their
+/// folders work side by side once the folders are shown to be independent
+/// (AW-012 correction, `agent_ownership.rs`). (Runs in different workspaces
+/// do not conflict: `agent_runs.rs`.)
 #[test]
-fn two_writers_in_one_workspace_conflict_even_on_different_folders() {
+fn two_writers_in_one_workspace_conflict_unless_they_name_independent_folders() {
     let mut f = fixture(&["a", "b"]);
     let first = start(&mut f, "fix a", true).unwrap();
-    let scope: Vec<PathBuf> = f
-        .ide
-        .ai()
-        .agent_slot(first)
-        .unwrap()
-        .roots
-        .iter()
-        .map(|(p, _)| p.clone())
-        .collect();
-    assert_eq!(scope, f.roots, "the run's scope is every open folder");
+    let scope = f.ide.ai().agent_slot(first).unwrap().ownership.paths();
+    assert_eq!(
+        scope, f.roots,
+        "a run naming no folders owns every open folder"
+    );
     match start(&mut f, "fix b", true).unwrap_err() {
-        StartRefusal::Writer { run, roots } => {
+        StartRefusal::Writer { run, roots, .. } => {
             assert_eq!(run, first);
-            assert_eq!(roots, f.roots, "both folders are held");
+            assert_eq!(roots, f.roots, "both folders are wanted");
         }
         other => panic!("{other:?}"),
     }

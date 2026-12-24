@@ -38,8 +38,9 @@ pub struct ContractSpec {
 
 /// Contracts past their first minor version: additions an older binding
 /// does not need (P4-032: line-range history in the VCS provider contract,
-/// version 1.1, answered through `sorite.vcs.history`).
-pub const MINOR_VERSIONS: &[(&str, u16)] = &[("sorite.vcs.provider", 1), ("sorite.vcs.history", 1)];
+/// version 1.1, answered through `sorite.vcs.history`; AW-012: the status
+/// report's revision identity, version 1.2).
+pub const MINOR_VERSIONS: &[(&str, u16)] = &[("sorite.vcs.provider", 2), ("sorite.vcs.history", 1)];
 
 /// The language roles of manifest formats 1 and 2 (`languages.providers`)
 /// map one to one onto these contracts. Their version is the language

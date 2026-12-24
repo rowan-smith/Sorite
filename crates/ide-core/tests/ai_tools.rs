@@ -683,3 +683,68 @@ fn task_input(task_id: impl Into<String>) -> ToolInput {
         .expect("a valid task call")
         .1
 }
+
+/// AW-012: a run's task is refused while what it read changed since, and
+/// outside the folders it owns; nothing runs either way.
+#[test]
+fn a_task_is_refused_over_changed_reads_and_outside_the_runs_folders() {
+    let mut f = fixture();
+    f.ide.set_workspace_trust(true).unwrap();
+    let id = test_task(&mut f.ide, &["script", "exit:0"]);
+    let lib = f.root.join("src/lib.rs");
+    let doc = f.ide.open_file(&lib).unwrap();
+    let mut tools = AgentTools::new("m");
+    let limits = registry()
+        .by_wire_name("sorite__run_task__v1")
+        .unwrap()
+        .limits;
+    let task = task_input(id);
+    {
+        let mut s = ToolSession {
+            ide: &mut f.ide,
+            tools: &mut tools,
+        };
+        done(call(
+            &mut s,
+            1,
+            "sorite__read_range__v1",
+            json!({"path": "src/lib.rs", "start_line": 1, "end_line": 3}),
+        ));
+    }
+    // The person types in the file the run read.
+    f.ide
+        .edit(doc, ide_core::text::EditCommand::Type("// note\n".into()));
+    {
+        let mut s = ToolSession {
+            ide: &mut f.ide,
+            tools: &mut tools,
+        };
+        let plan = s.plan_execution(&task).unwrap();
+        let err = s.start_tool(2, &task, &limits, Some(&plan)).unwrap_err();
+        assert_eq!(err.kind, ToolErrorKind::Stale, "{}", err.message);
+        assert!(err.message.contains("lib.rs"), "{}", err.message);
+        // Reading it again brings the run up to date.
+        done(call(
+            &mut s,
+            3,
+            "sorite__read_range__v1",
+            json!({"path": "src/lib.rs", "start_line": 1, "end_line": 3}),
+        ));
+    }
+    // A run owning another folder may not run a task of this one.
+    let elsewhere = f.root.join("target");
+    tools.set_write_scope(Some(vec![elsewhere]));
+    let mut s = ToolSession {
+        ide: &mut f.ide,
+        tools: &mut tools,
+    };
+    let plan = s.plan_execution(&task).unwrap();
+    let err = s.start_tool(4, &task, &limits, Some(&plan)).unwrap_err();
+    assert_eq!(err.kind, ToolErrorKind::Denied, "{}", err.message);
+    assert!(
+        err.message.contains("outside the folders"),
+        "{}",
+        err.message
+    );
+    assert!(s.ide.task_runs().is_empty(), "nothing ran");
+}

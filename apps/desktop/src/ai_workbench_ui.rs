@@ -1124,12 +1124,17 @@ fn agent_row(
             );
         }
         ui.label(egui::RichText::new(&row.agent.progress).color(c.muted));
-        let access = if row.writes {
-            "may propose changes"
-        } else {
-            "looks only"
+        let text = match (row.writes, row.owns.is_empty()) {
+            (false, _) => format!("{}; looks only", row.roots.join(", ")),
+            (true, false) => format!("May propose changes in: {}", row.owns.join(", ")),
+            (true, true) => {
+                "Changes nothing now: a folder it owned closed or its permissions changed".into()
+            }
         };
-        ui.label(egui::RichText::new(format!("{}; {access}", row.roots.join(", "))).color(c.muted));
+        ui.label(egui::RichText::new(text).color(c.muted));
+        if let Some(stale) = &row.stale {
+            ui.label(egui::RichText::new(format!("Out of date: {stale}")).color(c.warning));
+        }
         if !row.agent.files.is_empty() {
             ui.label(
                 egui::RichText::new(format!("Files read: {}", row.agent.files.join(", ")))

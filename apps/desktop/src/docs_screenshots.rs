@@ -1085,6 +1085,53 @@ fn ai_agents(theme: &str) {
     shoot(&mut h, "guides/ai/agents", theme);
 }
 
+/// A run's card after the person edited a file the run read (AW-012):
+/// the folders the run may propose changes in, and what went out of date.
+fn ai_agent_freshness(theme: &str) {
+    let url = stub_model("1. Read `with_vat` in src/lib.rs\n2. Propose a 25% rate");
+    let ws = example(theme, "rust").settings(&ai_settings_for(theme, &url));
+    let mut h = launch_trusted(&ws);
+    let lib = ws.path("src/lib.rs");
+    open_file(&mut h, &lib);
+    let doc = h
+        .state()
+        .ide
+        .documents()
+        .find(|d| d.path == lib)
+        .map(|d| d.id)
+        .expect("the open file");
+    h.state_mut().ide.set_workspace_sharing(true).unwrap();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("sorite.ai.showAgents", &ctx);
+    frames(&mut h, 2);
+    let (_, run) = h
+        .state_mut()
+        .ide
+        .conversation_new_run("Raise the VAT rate to 25%", true, true)
+        .unwrap();
+    wait_until(&mut h, "the plan", |app| {
+        app.ide.ai().agent_runs().any(|(_, s)| {
+            s.agent
+                .run
+                .as_ref()
+                .is_some_and(|r| r.state().label() == "waiting for plan approval")
+        })
+    });
+    let read = ide_core::workspace::canonicalize(&lib).unwrap_or(lib.clone());
+    h.state_mut().ide.agent_note_read_for_test(run, &read);
+    // The person types in the file while the run waits.
+    h.state_mut().ide.edit(
+        doc,
+        ide_core::text::EditCommand::Type("// checked\n".into()),
+    );
+    wait_until(&mut h, "the out-of-date notice", |app| {
+        app.agents.rows.iter().any(|r| r.stale.is_some())
+    });
+    settle(&mut h);
+    h.state_mut().toasts.clear();
+    shoot(&mut h, "guides/ai/agent-freshness", theme);
+}
+
 /// The charter dialog for an agent's verification run (AG-013): the
 /// agent asks to run one discovered test file with `tests.run`; the
 /// dialog lists the tests, which the person can narrow.
@@ -2812,6 +2859,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/toolbar/symbol-index", symbol_index, BOTH),
     ("guides/ai/no-provider", ai_no_provider, DARK),
     ("guides/ai/agents", ai_agents, BOTH),
+    ("guides/ai/agent-freshness", ai_agent_freshness, BOTH),
     ("guides/ai/agent-tests", ai_agent_tests, BOTH),
     ("guides/ai/agent-profile", ai_agent_profile, BOTH),
     ("guides/ai/agent-commit", ai_agent_commit, BOTH),

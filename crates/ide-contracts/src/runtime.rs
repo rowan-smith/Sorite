@@ -242,6 +242,9 @@ pub struct CallContext {
     deadline: Deadline,
     agent: Option<AgentBinding>,
     endpoint: Option<String>,
+    /// The folders a state-changing call may affect (an agent run's
+    /// ownership, AW-012). `None`: not limited beyond the access check.
+    write_scope: Option<Arc<[std::path::PathBuf]>>,
 }
 
 /// The agent session a call is made in, and the session generation it was
@@ -267,6 +270,7 @@ impl CallContext {
             deadline,
             agent: None,
             endpoint: None,
+            write_scope: None,
         }
     }
 
@@ -287,6 +291,19 @@ impl CallContext {
     pub fn with_route_endpoint(mut self, endpoint: &str) -> Self {
         self.endpoint = Some(endpoint.to_owned());
         self
+    }
+
+    /// For the AI host: state-changing calls may affect only these
+    /// canonical folders (the run's ownership). Kept through delegation;
+    /// nothing in request data sets it.
+    pub fn with_write_scope(mut self, folders: Vec<std::path::PathBuf>) -> Self {
+        self.write_scope = Some(folders.into());
+        self
+    }
+
+    /// The folders state-changing calls are limited to, if any.
+    pub fn write_scope(&self) -> Option<&[std::path::PathBuf]> {
+        self.write_scope.as_deref()
     }
 
     /// The endpoint the host attached, if any.
@@ -332,6 +349,7 @@ impl CallContext {
             deadline: self.deadline.min(deadline),
             agent: self.agent,
             endpoint: self.endpoint.clone(),
+            write_scope: self.write_scope.clone(),
         })
     }
 }

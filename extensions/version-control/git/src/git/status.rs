@@ -141,6 +141,7 @@ pub fn parse(root: &Path, out: &[u8], max_files: usize) -> StatusReport {
             _ => {}
         }
     }
+    report.head = oid.clone().filter(|o| o != "(initial)");
     report.revision = match (head.as_deref(), oid.as_deref()) {
         (Some("(detached)"), Some(oid)) => {
             Some(format!("detached at {}", oid.get(..7).unwrap_or(oid)))

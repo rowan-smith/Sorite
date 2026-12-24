@@ -5991,9 +5991,13 @@ fn an_agent_http_request_is_approved_from_the_agents_window() {
         .ide
         .agent_request_charter(run, &request)
         .unwrap();
+    // A window takes clicks from its second frame on (egui lays it out
+    // invisibly first), so each click waits for its button, then a frame.
+    wait_for_label_containing(&mut h, "Review Session Request…");
     frames(&mut h, 2);
     h.get_by_label("Review Session Request…").click();
-    frames(&mut h, 6);
+    wait_for_label_containing(&mut h, "Approve Session");
+    frames(&mut h, 2);
     h.get_by_label("Approve Session").click();
     frames(&mut h, 3);
     let context = |app: &SoriteApp| app.ide.ai().agent_slot(run).unwrap().agent.tools.context();

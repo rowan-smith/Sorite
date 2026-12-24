@@ -643,6 +643,7 @@ impl Ide {
         }
         let changed: Vec<PathBuf> = paths.iter().cloned().collect();
         self.vcs_paths_changed(&changed, rescan);
+        self.agents_disk_changed(&changed, rescan);
         self.toolchains_paths_changed(&changed);
         self.requirements_paths_changed(&changed);
         self.run_configs_paths_changed(&changed, rescan);

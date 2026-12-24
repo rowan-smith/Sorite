@@ -178,7 +178,7 @@ fn one_run_per_folder_may_change_it_and_the_person_can_take_over() {
     let writer = start(&mut f, "fix it", true).unwrap();
     let refused = start(&mut f, "fix it too", true).unwrap_err();
     match &refused {
-        StartRefusal::Writer { run, roots } => {
+        StartRefusal::Writer { run, roots, .. } => {
             assert_eq!(*run, writer);
             assert_eq!(roots, &[f.roots[0].clone()]);
         }

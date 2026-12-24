@@ -854,6 +854,7 @@ mod tests {
             root: std::path::PathBuf::from(root),
             labels: Vec::new(),
             revision: Some("main".into()),
+            head: None,
             read_only: false,
             initialised: true,
             working_tree: true,

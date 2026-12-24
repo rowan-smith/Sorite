@@ -1846,6 +1846,26 @@ impl Ide {
                 ));
             }
         }
+        // Approving the charter is the person's authorisation of its
+        // folders: the run's ownership widens to them, unless another
+        // writer holds an overlapping folder (AW-012).
+        if let Some(run) = self
+            .ai
+            .as_deref()
+            .and_then(|ai| ai.agent_run_of_tools(draft.run))
+            && self
+                .ai()
+                .agent_slot(run)
+                .is_some_and(|s| s.writes && s.live())
+        {
+            let folders: Vec<std::path::PathBuf> = draft
+                .roots
+                .iter()
+                .filter_map(|(id, _)| self.roots().iter().find(|w| w.id() == *id))
+                .map(|w| w.root().to_path_buf())
+                .collect();
+            self.agent_widen_scope(&crate::access::user(), run, &folders)?;
+        }
         if self.agent_sessions.is_none() {
             let dir = self.config_paths().dir.join(AUDIT_DIR);
             let mut sessions = AgentSessions::new(dir);

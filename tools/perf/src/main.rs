@@ -553,6 +553,66 @@ fn main() -> Result<(), String> {
     }
     memory.push(memory_json("after agent listing and search"));
 
+    // AW-012: what revision tracking and writer ownership cost a run
+    // (advisory). A read notes the file's revision; a state-changing
+    // step checks every noted file without reading any; a writer start
+    // checks its folders against every other writer.
+    {
+        // Measures the cost of a call, not the per-minute policy a real
+        // run is held to.
+        ide.set_capability_caller_limits(ide_core::capabilities::CallerLimits {
+            max_in_flight: 4,
+            max_per_minute: usize::MAX,
+        });
+        let mut state = ide_core::ai_tools::AgentTools::new("perf");
+        // The 500 generated 2 KB module files.
+        let base = root.as_path();
+        let readable: Vec<PathBuf> = (0..20)
+            .flat_map(|dir| {
+                (0..25).map(move |file| {
+                    let ext = if file % 2 == 0 { "rs" } else { "ts" };
+                    base.join(format!("src/module_{dir:02}/file_{file:02}.{ext}"))
+                })
+            })
+            .collect();
+        let mut samples = measure(n, || {
+            for path in readable.iter().take(8) {
+                agent_read(&mut ide, &mut state, &root, path);
+            }
+        });
+        results.push(summarize(
+            "agent_read_range_8_files_with_revisions",
+            &mut samples,
+        ));
+        // Fill the vector past its bound: it keeps 256 files and counts
+        // the rest as dropped.
+        for path in &readable {
+            agent_read(&mut ide, &mut state, &root, path);
+        }
+        let tracked = state.revisions().files();
+        let mut samples = measure(n, || {
+            std::hint::black_box(ide.agent_staleness(&[], state.revisions()));
+        });
+        results.push(summarize(
+            &format!("agent_staleness_check_{tracked}_files"),
+            &mut samples,
+        ));
+        let all = ide.agent_ownership_of_all();
+        let one = ide
+            .agent_ownership(&[root.join("src")])
+            .map_err(|e| e.to_string())?;
+        let mut samples = measure(n, || {
+            std::hint::black_box(ide.agent_overlap(&all, &one));
+        });
+        results.push(summarize("agent_writer_overlap_check", &mut samples));
+        results.push(json!({
+            "name": "agent_revision_vector_bound",
+            "files_tracked": tracked,
+            "files_dropped": state.revisions().dropped(),
+        }));
+        memory.push(memory_json("after agent revision tracking at its bound"));
+    }
+
     // Language-service activation with the deterministic fake server.
     let mut notes = Vec::new();
     match fake_server() {
@@ -614,6 +674,35 @@ fn main() -> Result<(), String> {
     }
 
     report(&options, results, memory, notes)
+}
+
+/// One `sorite.read_range` call by the run whose state is `state`.
+fn agent_read(ide: &mut Ide, state: &mut ide_core::ai_tools::AgentTools, root: &Path, path: &Path) {
+    use ide_core::ai::tools::{ToolHost, ToolStart};
+    let tools = ide_core::capabilities::builtin_tool_registry();
+    let relative = path
+        .strip_prefix(root)
+        .expect("under the root")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let (def, input) = tools
+        .parse(&ide_core::ai::ToolCall {
+            id: "perf".into(),
+            name: "sorite__read_range__v1".into(),
+            arguments: json!({"path": relative, "start_line": 1, "end_line": 40}),
+        })
+        .expect("valid call");
+    let mut session = ide_core::ai_tools::ToolSession { ide, tools: state };
+    match session.start_tool(1, &input, &def.limits, None) {
+        Ok(ToolStart::Done(_)) => {}
+        Ok(ToolStart::Pending) => loop {
+            session.ide.wait_for_background(Duration::from_millis(5));
+            if session.poll_tool(1).is_some() {
+                return;
+            }
+        },
+        Err(err) => panic!("{err:?}"),
+    }
 }
 
 /// One agent tool call through the core's tool host, waited for.

@@ -688,4 +688,59 @@ Recommendation: **defer worktree isolation**, and first close the two gaps insid
 - scope a writer run to the folders it works in (its charter's roots, or the folder of its first proposal), so writers in different folders of one workspace do not block each other;
 - record the document versions a run read and each repository's head in its revision vector, and show "files changed since this run read them" in the Agents window.
 
-Owner decision: pending (decision card, 2026-12-24). Plan decision D7 is updated when it is made.
+### Owner decision (2026-12-24) {#aw-012-owner}
+
+Rowan chose **Defer worktrees, close two gaps**: scoped agent writer ownership and a complete revision vector, conservative wherever independence cannot be established; worktrees deferred (provider-neutral proposal kept, not a sandbox, separate approval after a cost evaluation). All approval gates stay. Plan decision D7 is updated.
+
+### Corrections built {#aw-012-corrections}
+
+| Requirement | Built |
+|---|---|
+| Ownership scoped to the roots and resources affected | `ide_core::agent_ownership`: a writer owns its folders (all open folders by default, or its approved charter's roots). Proposals (`submit_proposal`) and tasks (`sorite.run_task`) outside them are refused. |
+| Non-overlapping roots work concurrently | Two writers in independent folders of one workspace both start (`agent_ownership.rs` `independent_writers…`). |
+| Nested roots, symlink aliases, shared repositories | Paths are canonicalised (deepest existing ancestor, `..` rejected); nesting and link aliases conflict; folders in one repository (same common storage, worktrees included) conflict. |
+| Conservative where independence is unproven | Project model not ready, failed or truncated, a project spanning both folders, cross-folder edges, or unresolved project facts (a `.csproj` reference outside the folder) all refuse with "Sorite cannot tell whether the folders are independent". |
+| Atomic acquisition, explicit widening | Checked and taken in one `agent_start` call. `agent_widen_scope` takes a person only (no delegates); charter approval widens to the charter's roots after the same overlap check. |
+| Release | On end, cancellation, failure and permission change (root epoch moved), tested. Existing limits (2 runs per workspace, 4 in all), containment, permission checks and budgets unchanged. |
+| Revision vector | `ide_core::agent_revisions`: workspace and permission epochs; file revisions read, unsaved state and disk version of closed files; repository head (VCS contract 1.2) and path status; project generation; evidence revisions (diagnostics, test results, debugger, project facts). Bounded: 256 files, 16 repositories, 64 evidence items; past that, or after a watcher rescan, "may be out of date". |
+| Staleness shown, naming files and repositories | Agents window card: **Out of date: files changed since read: lib.rs**, plus **May propose changes in: project**. |
+| Existing events, no polling, no duplicate index | Fed by document revisions, `file_version`, watcher events (`agents_disk_changed`) and VCS status; checking reads no files. |
+| Revalidate before state changes | `sorite.run_task` is refused `Stale` while files, repositories, folders or the project changed; proposals keep their per-file base checks at review and approval. The run's own applied proposals are absorbed into its vector. |
+| Never rebase or overwrite | Unchanged: refusals only. |
+
+### Tests {#aw-012-tests}
+
+| Requirement | Test |
+|---|---|
+| Independent writers, default scope | `agent_ownership.rs` (9 tests) |
+| Overlapping and nested roots, symlink aliases | `agent_ownership.rs` `nested_folders_and_links…` |
+| Shared repository resources | `agent_ownership.rs` repository and worktree test, Cargo workspace spanning both folders, `.csproj` cross-reference |
+| User edits during a run | `agent_revisions.rs` unsaved and saved edits; `ai_tools.rs` `a_task_is_refused_over_changed_reads_and_outside_the_runs_folders` |
+| Stale evidence | `agent_revisions.rs` evidence test |
+| Repository changes | `agent_revisions.rs` repository head and project change |
+| Cancellation and release | `agent_ownership.rs` release on end and permission change |
+| Bounded tracking | `agent_revisions.rs` permission change and bounds |
+| Concurrency scenarios updated | `agent_concurrency.rs` `two_writers_in_one_workspace_conflict_unless_they_name_independent_folders` |
+
+Regression run (Linux VM, debug): 48 ide-core suites for agents, AI, VCS, extensions, contracts, toolchains and startup (301 tests), ide-core lib (288), ide-vcs, ide-workbench, ide-extensions, ide-contracts, desktop (284). The two ide-vcs-git tests that fail only under this VM's Git wrapper still fail locally, as before. Clippy clean for Linux and the Windows target. Desktop test `an_agent_http_request_is_approved_from_the_agents_window` failed once under full-suite load because it clicked after a fixed number of frames; it now waits for each button to appear, then lets the window take clicks (no timeout raised).
+
+### Measurements (advisory) {#aw-012-measurements}
+
+`sorite-perf --iterations 20` (release, Linux VM, one run), 500 generated 2 KB files:
+
+| Measure | Median | p95 |
+|---|---|---|
+| 8 `sorite.read_range` calls with revision tracking | 0.98 ms | 1.02 ms |
+| Staleness check over 256 tracked files (bound reached, 244 dropped) | 0.053 ms | 0.064 ms |
+| Writer overlap check (open folder against a folder inside it) | under 1 µs | under 1 µs |
+| Process PSS before and after filling the vector to its bound | 87.9 MiB | 87.9 MiB |
+
+No baseline without tracking was built, so the per-read overhead is not separated from the read itself. Memory retained at the bound is below the measurement's resolution.
+
+### Limits
+
+- No folder picker for a run yet: a run owns every open folder until a charter names fewer.
+- Cross-folder references that providers report only as unresolved notes are treated as "cannot tell", which refuses some independent pairs.
+- Proposal approval still relies on per-file base checks, not on the run's whole vector.
+- After a watcher rescan the vector cannot name files and reports "may be out of date".
+- Builds, tests and package operations can touch shared caches outside the folders (for example `~/.cargo`); ownership does not claim to isolate them.

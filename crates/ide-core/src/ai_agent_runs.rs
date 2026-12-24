@@ -104,6 +104,10 @@ pub struct AgentSlot {
     pub roots: Vec<(PathBuf, u64)>,
     /// Whether it may change the workspace.
     pub writes: bool,
+    /// The folders a writer run owns (AW-012): those it was authorised
+    /// for, widened only by the person. Released when the run ends or a
+    /// folder's permission epoch moves.
+    pub ownership: crate::agent_ownership::Ownership,
     pub started: Instant,
     /// Its summary was queued (once).
     summarised: bool,
@@ -128,9 +132,13 @@ impl AgentSlot {
 pub enum StartRefusal {
     /// The limit of live runs is reached.
     Limit(String),
-    /// Another live run already writes in one of these folders: end it,
-    /// wait for it, or take over.
-    Writer { run: RunId, roots: Vec<PathBuf> },
+    /// Another live run already writes in folders these overlap (`why`):
+    /// end it, wait for it, or take over.
+    Writer {
+        run: RunId,
+        roots: Vec<PathBuf>,
+        why: String,
+    },
     /// The run would send the conversation's history to `destination`,
     /// which the person has not agreed to for this conversation since AI
     /// was turned on (W14): ask, then
@@ -144,9 +152,9 @@ impl std::fmt::Display for StartRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             StartRefusal::Limit(why) | StartRefusal::Other(why) => f.write_str(why),
-            StartRefusal::Writer { run, .. } => write!(
+            StartRefusal::Writer { run, why, .. } => write!(
                 f,
-                "agent run {} already changes files in this folder: end it, wait for it, or take over",
+                "agent run {} already changes files here ({why}): end it, wait for it, or take over",
                 run.0
             ),
             StartRefusal::History { destination, turns } => write!(
@@ -168,6 +176,9 @@ pub struct AgentStart {
     /// objective the person approves.
     pub history: Option<String>,
     pub writes: bool,
+    /// The folders a writer run may change (each inside an open folder);
+    /// `None`: every open folder.
+    pub scope: Option<Vec<PathBuf>>,
     /// A configured model (`provider/model`) for every request of the run,
     /// instead of the agent route (a conversation's model).
     pub model: Option<String>,
@@ -182,6 +193,7 @@ impl AgentStart {
             conversation: None,
             history: None,
             writes: true,
+            scope: None,
             model: None,
         }
     }
@@ -223,6 +235,27 @@ pub fn parse_model(model: &str) -> Result<ide_ai::registry::Route, String> {
 }
 
 impl AgentRuns {
+    /// The first live writer (other than `except`) whose ownership still
+    /// holds and overlaps `wanted`, with why.
+    fn writer_overlap(
+        &self,
+        ide: &Ide,
+        wanted: &crate::agent_ownership::Ownership,
+        except: Option<RunId>,
+    ) -> Option<(RunId, crate::agent_ownership::Overlap)> {
+        self.slots.iter().find_map(|(id, s)| {
+            if Some(*id) == except
+                || !s.live()
+                || !s.writes
+                || s.ownership.folders.is_empty()
+                || !ide.agent_ownership_current(&s.ownership)
+            {
+                return None;
+            }
+            ide.agent_overlap(&s.ownership, wanted).map(|o| (*id, o))
+        })
+    }
+
     fn live_count(&self, workspace: Option<&str>) -> usize {
         self.slots
             .values()
@@ -310,6 +343,26 @@ impl AiSession {
 
     pub fn agent_slot(&self, run: RunId) -> Option<&AgentSlot> {
         self.agent_runs.slots.get(&run)
+    }
+
+    /// The live writer (other than `except`) whose ownership overlaps
+    /// `wanted`, with why (AW-012).
+    pub(crate) fn agent_writer_overlap(
+        &self,
+        ide: &Ide,
+        wanted: &crate::agent_ownership::Ownership,
+        except: Option<RunId>,
+    ) -> Option<(RunId, crate::agent_ownership::Overlap)> {
+        self.agent_runs.writer_overlap(ide, wanted, except)
+    }
+
+    /// The run whose tool caller has the id `tools_run`.
+    pub(crate) fn agent_run_of_tools(&self, tools_run: u64) -> Option<RunId> {
+        self.agent_runs
+            .slots
+            .iter()
+            .find(|(_, s)| s.agent.tools.run() == tools_run)
+            .map(|(id, _)| *id)
     }
 
     pub(crate) fn agent_slot_mut(&mut self, run: RunId) -> Option<&mut AgentSlot> {
@@ -505,18 +558,24 @@ impl AiSession {
             .iter()
             .map(|r| (r.root().to_path_buf(), r.epoch()))
             .collect();
+        // Ownership is checked here and recorded below in the same call on
+        // the owner thread, so two starts cannot both pass (AW-012).
+        let ownership = if start.writes {
+            match &start.scope {
+                Some(folders) => ide.agent_ownership(folders).map_err(StartRefusal::Other)?,
+                None => ide.agent_ownership_of_all(),
+            }
+        } else {
+            crate::agent_ownership::Ownership::default()
+        };
         if start.writes
-            && let Some((run, shared)) = self.agent_runs.slots.iter().find_map(|(id, s)| {
-                let shared: Vec<PathBuf> = s
-                    .roots
-                    .iter()
-                    .filter(|(p, _)| roots.iter().any(|(q, _)| q == p))
-                    .map(|(p, _)| p.clone())
-                    .collect();
-                (s.live() && s.writes && !shared.is_empty()).then_some((*id, shared))
-            })
+            && let Some((run, overlap)) = self.agent_runs.writer_overlap(ide, &ownership, None)
         {
-            return Err(StartRefusal::Writer { run, roots: shared });
+            return Err(StartRefusal::Writer {
+                run,
+                roots: ownership.paths(),
+                why: overlap.to_string(),
+            });
         }
         let descriptor = self.agents.get(&start.agent).cloned().ok_or_else(|| {
             StartRefusal::Other(format!("no agent `{}` is registered", start.agent))
@@ -573,6 +632,9 @@ impl AiSession {
             .map_err(|err| StartRefusal::Other(format!("The agent cannot start: {err}")))?;
         let mut tools = AgentTools::new(&model);
         tools.set_read_only(!start.writes);
+        if start.writes {
+            tools.set_write_scope(Some(ownership.paths()));
+        }
         tools.set_endpoint(run.endpoint());
         self.agent_runs.slots.insert(
             id,
@@ -586,6 +648,7 @@ impl AiSession {
                 workspace,
                 roots,
                 writes: start.writes,
+                ownership,
                 started: Instant::now(),
                 summarised: false,
                 charter_request: None,
@@ -631,6 +694,12 @@ impl AiSession {
                     endpoint,
                 },
             );
+        }
+        // A folder closed or its permission changed: the ownership is
+        // released and the run can no longer change anything (AW-012).
+        if !slot.ownership.folders.is_empty() && !ide.agent_ownership_current(&slot.ownership) {
+            slot.ownership = crate::agent_ownership::Ownership::default();
+            slot.agent.tools.set_write_scope(Some(Vec::new()));
         }
         let mut host = ToolSession {
             ide,

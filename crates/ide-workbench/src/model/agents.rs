@@ -148,6 +148,12 @@ pub struct RunRow {
     pub current: Option<String>,
     pub roots: Vec<String>,
     pub writes: bool,
+    /// The folders a writer run owns (AW-012); empty for a reader, or
+    /// once a folder closed or its permission changed.
+    pub owns: Vec<String>,
+    /// What changed since the run read it (AW-012), for people; `None`
+    /// while its context holds.
+    pub stale: Option<String>,
     pub live: bool,
     pub focused: bool,
     pub session: Option<SessionRow>,
@@ -237,6 +243,19 @@ impl Agents {
                         .map(|(p, _)| p.display().to_string())
                         .collect(),
                     writes: slot.writes,
+                    owns: if ide.agent_ownership_current(&slot.ownership) {
+                        slot.ownership
+                            .paths()
+                            .iter()
+                            .map(|p| folder_label(ide, p))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    },
+                    stale: {
+                        let report = ide.agent_staleness(&slot.roots, slot.agent.tools.revisions());
+                        (!report.is_empty()).then(|| report.summary())
+                    },
                     live: slot.live(),
                     focused: focused == Some(run),
                     session: sessions
@@ -530,6 +549,27 @@ pub fn session_state(state: &AgentSessionState) -> String {
         AgentSessionState::Draining(why) => format!("Ending: {why:?}"),
         AgentSessionState::Closed(why) => format!("Ended: {why:?}"),
     }
+}
+
+/// An owned folder as people know it: its root's label, then the path
+/// inside the root; the full path when no open folder holds it.
+fn folder_label(ide: &ide_core::Ide, path: &std::path::Path) -> String {
+    ide.roots()
+        .iter()
+        .filter_map(|r| Some((r, path.strip_prefix(r.root()).ok()?)))
+        .max_by_key(|(r, _)| r.root().as_os_str().len())
+        .map(|(r, inner)| {
+            let inner: Vec<_> = inner
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            if inner.is_empty() {
+                r.label().to_owned()
+            } else {
+                format!("{}/{}", r.label(), inner.join("/"))
+            }
+        })
+        .unwrap_or_else(|| path.display().to_string())
 }
 
 #[cfg(test)]

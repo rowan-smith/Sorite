@@ -27,6 +27,7 @@ use ide_ai::tools::{
 use ide_languages::provider::TaskAction;
 
 use crate::Ide;
+use crate::agent_revisions::EvidenceKind;
 use crate::semantics::LocationItem;
 use crate::tasks::{RunId, TaskCommand, TaskConfig, TaskId};
 use crate::transaction::EditProposal;
@@ -99,6 +100,15 @@ pub struct AgentTools {
     /// The model endpoint the run's requests go to (set by the AI host),
     /// attached to every call and checked against the charter (F7).
     endpoint: String,
+    /// The folders this run's state-changing calls may affect (its
+    /// ownership, AW-012), attached to every call.
+    write_scope: Option<Vec<std::path::PathBuf>>,
+    /// What the run's context was built from (AW-012), bounded.
+    revisions: crate::agent_revisions::RevisionVector,
+    /// Files of this run's own proposals the person applied, to read into
+    /// the revision vector at its next step (its own changes never make
+    /// it stale).
+    applied: Vec<String>,
 }
 
 /// The operation a user's approval of an agent's task names: the
@@ -147,6 +157,10 @@ impl AgentTools {
             crate::access::Deadline::NONE,
         )
         .with_route_endpoint(&self.endpoint);
+        let cx = match &self.write_scope {
+            Some(scope) => cx.with_write_scope(scope.clone()),
+            None => cx,
+        };
         match self.session {
             Some(binding) => cx.in_agent_session(binding),
             None => cx,
@@ -165,6 +179,40 @@ impl AgentTools {
     /// model sends can change it).
     pub fn set_read_only(&mut self, read_only: bool) {
         self.read_only = read_only;
+    }
+
+    /// Limit this run's state-changing calls to `scope` (set by the AI
+    /// host from the run's ownership; nothing the model sends changes it).
+    pub fn set_write_scope(&mut self, scope: Option<Vec<std::path::PathBuf>>) {
+        self.write_scope = scope;
+    }
+
+    /// What this run's context was built from.
+    pub fn revisions(&self) -> &crate::agent_revisions::RevisionVector {
+        &self.revisions
+    }
+
+    pub(crate) fn revisions_mut(&mut self) -> &mut crate::agent_revisions::RevisionVector {
+        &mut self.revisions
+    }
+
+    /// Read the files of its own applied proposals into the vector.
+    pub(crate) fn absorb_applied(&mut self, ide: &Ide) {
+        if self.applied.is_empty() {
+            return;
+        }
+        let Some(root) = ide.workspace().map(|w| w.root().to_path_buf()) else {
+            return;
+        };
+        for rel in std::mem::take(&mut self.applied) {
+            if let Some(full) = crate::agent_ownership::resolve(&root.join(rel)) {
+                ide.agent_note_file(&mut self.revisions, &full);
+            }
+        }
+    }
+
+    pub fn write_scope(&self) -> Option<&[std::path::PathBuf]> {
+        self.write_scope.as_deref()
     }
 
     pub fn read_only(&self) -> bool {
@@ -211,10 +259,13 @@ impl AgentTools {
         self.pending.remove(&call);
         let output = match outcome {
             Ok(files) => ToolOutput {
-                content: format!(
-                    "The user applied the proposal. Changed: {}",
-                    files.join(", ")
-                ),
+                content: {
+                    self.applied.extend(files.iter().cloned());
+                    format!(
+                        "The user applied the proposal. Changed: {}",
+                        files.join(", ")
+                    )
+                },
                 items: files.len(),
                 files,
                 ..ToolOutput::default()
@@ -396,6 +447,12 @@ impl ToolSession<'_> {
             .ok_or_else(|| ToolError::new(ToolErrorKind::Unavailable, "no folder is open"))
     }
 
+    /// Remember evidence the run consumed (AW-012).
+    fn note_evidence(&mut self, kind: EvidenceKind, file: Option<&Path>, generation: Option<u64>) {
+        self.ide
+            .agent_note_evidence(&mut self.tools.revisions, kind, file, generation);
+    }
+
     fn read_range(
         &mut self,
         path: &str,
@@ -432,6 +489,9 @@ impl ToolSession<'_> {
         }
         let (content, cut) = bounded(text, limits.max_output_bytes);
         self.tools.read.insert(path.to_owned(), item.revision);
+        if let Some(full) = crate::agent_ownership::resolve(&root.join(path)) {
+            self.ide.agent_note_file(&mut self.tools.revisions, &full);
+        }
         Ok(ToolOutput {
             content,
             items: usize::try_from(last.saturating_sub(start) + 1).unwrap_or(0),
@@ -855,6 +915,8 @@ impl ToolHost for ToolSession<'_> {
         limits: &ToolLimits,
         approved: Option<&ExecutionPlan>,
     ) -> Result<ToolStart, ToolError> {
+        // The run's own applied proposals are what it now knows.
+        self.tools.absorb_applied(self.ide);
         let now = Instant::now();
         let caller = self.tools.context().origin().clone();
         let result = self
@@ -1367,7 +1429,14 @@ pub(crate) fn start_diagnostics(
     _: Option<&ExecutionPlan>,
 ) -> Result<ToolStart, ToolError> {
     let d: ide_ai::tools::DiagnosticsInput = input.typed()?;
-    done(s.diagnostics(d.path.as_deref(), limits))
+    let out = s.diagnostics(d.path.as_deref(), limits)?;
+    let file = d
+        .path
+        .as_deref()
+        .and_then(|p| s.root().ok().map(|r| r.join(p)))
+        .and_then(|p| crate::agent_ownership::resolve(&p));
+    s.note_evidence(EvidenceKind::Diagnostics, file.as_deref(), None);
+    done(Ok(out))
 }
 
 pub(crate) fn start_project_info(
@@ -1377,7 +1446,9 @@ pub(crate) fn start_project_info(
     limits: &ToolLimits,
     _: Option<&ExecutionPlan>,
 ) -> Result<ToolStart, ToolError> {
-    done(s.project_info(limits))
+    let out = s.project_info(limits)?;
+    s.note_evidence(EvidenceKind::Project, None, None);
+    done(Ok(out))
 }
 
 pub(crate) fn start_task_results(
@@ -1387,7 +1458,9 @@ pub(crate) fn start_task_results(
     limits: &ToolLimits,
     _: Option<&ExecutionPlan>,
 ) -> Result<ToolStart, ToolError> {
-    done(s.task_results(limits))
+    let out = s.task_results(limits)?;
+    s.note_evidence(EvidenceKind::TaskResults, None, None);
+    done(Ok(out))
 }
 
 pub(crate) fn start_debugger_snapshot(
@@ -1397,7 +1470,9 @@ pub(crate) fn start_debugger_snapshot(
     limits: &ToolLimits,
     _: Option<&ExecutionPlan>,
 ) -> Result<ToolStart, ToolError> {
-    done(s.debugger_snapshot(limits))
+    let out = s.debugger_snapshot(limits)?;
+    s.note_evidence(EvidenceKind::Debugger, None, out.debugger);
+    done(Ok(out))
 }
 
 pub(crate) fn start_propose_edit(
@@ -1430,6 +1505,31 @@ pub(crate) fn start_run_task(
         return Err(ToolError::new(
             ToolErrorKind::Stale,
             "the task's configuration or the workspace trust changed after approval",
+        ));
+    }
+    // A writer run's task runs only in the folders it owns (AW-012).
+    if let Some(scope) = s.tools.write_scope() {
+        let home = s.ide.task_affected_folder(&TaskId(current.task_id.clone()));
+        if !home
+            .as_ref()
+            .is_some_and(|h| scope.iter().any(|f| h.starts_with(f)))
+        {
+            return Err(ToolError::new(
+                ToolErrorKind::Denied,
+                "the task runs outside the folders this agent run owns; the person can widen its scope",
+            ));
+        }
+    }
+    // Revalidate what the run read before it changes anything: a task
+    // over files the person changed since is refused (AW-012).
+    let stale = s.ide.agent_staleness(&[], s.tools.revisions());
+    if stale.blocks_changes() {
+        return Err(ToolError::new(
+            ToolErrorKind::Stale,
+            format!(
+                "the workspace changed since this run read it ({}); read the changed files again first",
+                stale.summary()
+            ),
         ));
     }
     let run = s

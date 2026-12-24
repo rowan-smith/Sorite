@@ -96,6 +96,9 @@ pub struct VcsRepositoryView {
     pub root: PathBuf,
     pub labels: Vec<Label>,
     pub revision: Option<String>,
+    /// The opaque identity of the current revision (contract 1.2), for
+    /// noticing that it moved; never shown.
+    pub head: Option<String>,
     pub read_only: bool,
     pub initialised: bool,
     pub working_tree: bool,
@@ -452,6 +455,11 @@ impl Ide {
         })
     }
 
+    /// The admitted providers (file-only probes for agent ownership).
+    pub(crate) fn vcs_admitted_providers(&self) -> Vec<Arc<dyn VcsProvider>> {
+        self.vcs.registry.providers().to_vec()
+    }
+
     /// Whether the provider `id` (its own id, `git`) is admitted: not
     /// bound to an extension that is off (EM-009).
     pub(crate) fn vcs_admits(&self, id: &str) -> bool {
@@ -652,6 +660,10 @@ impl Ide {
             RepoStatus::Ready(report) => report.revision.clone().or(repo.revision.clone()),
             _ => repo.revision.clone(),
         };
+        let head = match &status {
+            RepoStatus::Ready(report) => report.head.clone(),
+            _ => None,
+        };
         let changes = self
             .vcs
             .files
@@ -664,6 +676,7 @@ impl Ide {
             root: repo.root.clone(),
             labels: repo.labels.clone(),
             revision,
+            head,
             read_only: repo.read_only,
             initialised: repo.initialised,
             working_tree: repo.working_tree,

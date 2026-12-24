@@ -477,6 +477,7 @@ mod tests {
             root: PathBuf::from(root),
             labels: Vec::new(),
             revision: revision.map(Into::into),
+            head: None,
             read_only: false,
             initialised: true,
             working_tree: true,

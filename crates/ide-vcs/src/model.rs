@@ -8,8 +8,9 @@ use ide_contracts::ContractVersion;
 
 /// Version of the VCS provider contract implemented by this build
 /// ([`CONTRACT_ID`]). A provider written for a newer version is refused;
-/// older ones are accepted.
-pub const CONTRACT_VERSION: ContractVersion = ContractVersion::new(1, 1);
+/// older ones are accepted. 1.1 added line-range history (P4-032); 1.2
+/// the status report's [`StatusReport::head`] (AW-012).
+pub const CONTRACT_VERSION: ContractVersion = ContractVersion::new(1, 2);
 
 /// The provider contract's id.
 pub const CONTRACT_ID: &str = "sorite.vcs.provider";
@@ -209,6 +210,10 @@ pub struct StatusReport {
     pub truncated: bool,
     /// The current revision for people, if known.
     pub revision: Option<String>,
+    /// An opaque identity of the current revision, for noticing that it
+    /// moved (Git: the commit id); never shown. Contract 1.2; `None` from
+    /// older providers.
+    pub head: Option<String>,
     /// Provider-defined facts about the repository (Git: ahead/behind).
     pub details: Vec<Label>,
 }

@@ -801,6 +801,34 @@ impl Ide {
             .map_err(Refusal::new)?;
         proposal.validate().map_err(Refusal::new)?;
         let converted = self.proposal_from_contract(cx, proposal)?;
+        // An agent run proposes only in the folders it owns (AW-012).
+        if let Some(scope) = cx.write_scope() {
+            let mut paths: Vec<PathBuf> = converted
+                .changes
+                .iter()
+                .filter_map(|c| match &c.target {
+                    ChangeTarget::File { path, .. } | ChangeTarget::NewFile { path } => {
+                        Some(path.clone())
+                    }
+                    ChangeTarget::Document { id, .. } => self.document(*id).map(|d| d.path.clone()),
+                })
+                .collect();
+            for op in &converted.resources {
+                paths.extend(paths_of(op).iter().map(|p| p.to_path_buf()));
+            }
+            if let Some(outside) = paths.iter().find(|p| {
+                !crate::agent_ownership::resolve(p)
+                    .is_some_and(|r| scope.iter().any(|f| r.starts_with(f)))
+            }) {
+                return Err(Refusal::new(ContractError::Denied {
+                    reason: format!(
+                        "{} is outside the folders this agent run owns",
+                        outside.display()
+                    ),
+                    needs: Some("the person widens the run's folders".into()),
+                }));
+            }
+        }
         // It must hold now: the person reviews what will apply.
         self.preflight(&converted)
             .map_err(|c| self.refusal_with_current(c, proposal))?;

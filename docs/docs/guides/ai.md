@@ -200,6 +200,16 @@ Opening or reopening a conversation sends nothing and starts no run. Limits: [co
 
 The buttons are the same as in the run's conversation tab: **Review Plan…**, **Review Task…** or **Decline**, **Review Proposal**, **Stop** and **Revoke permission**. **Stop** ends only that run. When a run waits for you, the Agents and Sessions icons show how many are waiting. Hiding the window or closing a tab never stops a run.
 
+#### Which folders a run may change, and when it is out of date
+
+![An agent run's card: May propose changes in: project, and in orange Out of date: files changed since read: lib.rs](/img/docs/guides/ai/agent-freshness-dark.png)
+
+A run that may propose changes owns folders: by default every folder open when it starts, or the folders its agent session's request names once you approve it. The card says **May propose changes in:** and names them. Two such runs can work at once only in folders that are clearly independent. Sorite refuses the second run when the folders are nested or the same through a link, are in one repository, or are linked by one project (a Cargo workspace, or a `.csproj` reference). It also refuses while it cannot tell yet, for example before projects are discovered. A run never widens its own folders: only your approval of its session request does.
+
+When you edit, save or check out a file the run read, or its diagnostics, test results or project facts change, the card shows **Out of date:** and names what changed. Sorite then refuses the run's next task until it reads those files again, and a proposal built on old text is refused at review as before. Nothing is rebased or overwritten for you. Your own applied proposals do not make the run out of date.
+
+Limits: a run tracks up to 256 files and 64 pieces of evidence. Beyond that, or after the file watcher had to rescan, the card says it **may be** out of date rather than naming files.
+
 The window keeps up to 8 working and 16 ended runs. On Linux and Windows it also shows [agent debugging sessions](#agent-debugging), with **Interrupt**, **Resume**, **Take Over** and **End Session**.
 
 ### Conversation history and privacy

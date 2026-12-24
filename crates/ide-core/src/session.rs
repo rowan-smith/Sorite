@@ -169,6 +169,10 @@ pub mod workspace_session;
 #[path = "supporting.rs"]
 pub(crate) mod supporting;
 
+#[path = "agent_ownership.rs"]
+pub mod agent_ownership;
+#[path = "agent_revisions.rs"]
+pub mod agent_revisions;
 #[path = "declared_adapters.rs"]
 pub(crate) mod declared_adapters;
 #[path = "extension_disable.rs"]
