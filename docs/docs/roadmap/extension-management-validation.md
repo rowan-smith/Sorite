@@ -744,7 +744,7 @@ Every time is at or below the EM-006 amendment's figures. The memory column is l
     - `agent_observe::every_request_the_agent_path_causes_is_on_the_allow_list` (AG) ran out of the operations budget. Its read loop re-asked after a fixed 50 ms, and every ask counts. It now waits until the debugger's outstanding requests are answered.
     - The desktop AI chat scene snapshot was taken while a citation was still *Checking*. Citations are checked on a worker (P4-034), and six frames were not enough there. It now waits until no citation is pending.
   - All four test fixes are harness races; no limit or assertion was relaxed. They were run locally, also with the CPU saturated by eight busy loops.
-- **Third run** on the head with those fixes: result recorded when it ends.
+- **Third run** (51531229048, on `5ca32d5`): Rust tests passed on Linux, Windows and macOS, and the real toolchain jobs passed. The macOS Preview host, the WebView candidate and the aarch64 WebView and native dev builds were cancelled without a runner being assigned: not run, not passed. The push run on the same commit (51531231186) failed on Linux in `coverage_runs_and_verifies_an_applied_proposal` (operations budget spent while polling results); fixed by [waiting for agent test results](agentic-operation-validation.md#wait-for-test-results).
 
 ### Security review of scopes and disable {#em-013-security}
 
