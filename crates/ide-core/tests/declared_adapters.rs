@@ -63,14 +63,26 @@ fn install_tool(at: &Path, name: &str, package: &str, bin: &str) -> PathBuf {
     path
 }
 
-/// Replace a program the way an installer does.
-fn replace_tool(path: &Path) {
+/// Replace a program the way an installer does. Windows refuses to replace
+/// a program that still runs, and stopping one does not wait for its exit:
+/// `meanwhile` runs until it is gone. A program that is never stopped fails
+/// the test.
+fn replace_tool(path: &Path, mut meanwhile: impl FnMut()) {
     let mut bytes = fs::read(path).unwrap();
     bytes.extend_from_slice(b"\0update");
     let staged = path.with_extension("staged");
     fs::write(&staged, bytes).unwrap();
     fs::set_permissions(&staged, fs::metadata(path).unwrap().permissions()).unwrap();
-    fs::rename(&staged, path).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while let Err(e) = fs::rename(&staged, path) {
+        assert!(
+            cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied,
+            "{e}"
+        );
+        assert!(Instant::now() < deadline, "{} still runs", path.display());
+        meanwhile();
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 fn install_extension(f: &Fixture, text: &str) {
@@ -375,7 +387,7 @@ fn any_change_to_the_approved_program_or_launch_asks_again() {
 
     // 1. The program is replaced: refused, consent withdrawn, then
     //    approved again it runs.
-    replace_tool(&program);
+    replace_tool(&program, || ());
     let mut ide = start_refused(&f, "changed since it was approved");
     approve(&mut ide);
     let _ = ide.open_file(&f.work.join("main.fk")).unwrap();
@@ -451,7 +463,9 @@ fn a_declared_debug_adapter_debugs_a_file_after_consent() {
     ide.debug_stop();
 
     // A replaced adapter is refused before it starts.
-    replace_tool(&da);
+    replace_tool(&da, || {
+        ide.poll(Instant::now());
+    });
     let err = ide.debug_program(&project, &file).unwrap_err();
     assert!(err.contains("changed since it was approved"), "{err}");
 }
