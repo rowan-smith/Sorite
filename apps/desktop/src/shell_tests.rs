@@ -2708,6 +2708,17 @@ fn the_ai_scenes_in_both_themes() {
                 wait_until(&mut h, "the answer", |app| {
                     app.ide.ai().chat.status == "Done"
                 });
+                // Citations of closed files are checked on a worker
+                // (P4-034): on a slow runner six frames were not enough
+                // (Windows, run 51522927069).
+                wait_until(&mut h, "the citations checked", |app| {
+                    app.ide
+                        .ai()
+                        .chat
+                        .citations
+                        .as_ref()
+                        .is_some_and(|c| !c.pending())
+                });
                 frames(&mut h, 6);
             }
             let scene: String = scene_summary(&h, &ws)

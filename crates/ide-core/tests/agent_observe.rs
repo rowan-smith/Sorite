@@ -376,10 +376,20 @@ fn read(f: &mut Fixture, cx: &CallContext, asked: ObserveRequest) -> Observation
         }
         assert!(Instant::now() < deadline, "never complete: {asked:?}");
         // Every ask counts against the operations budget: let the answer
-        // arrive before asking again.
-        for _ in 0..10 {
+        // arrive before asking again. Wait for the debugger's outstanding
+        // requests to be answered, not a fixed number of turns (a slow
+        // Windows runner used up the budget, run 51522927069).
+        loop {
             f.ide.poll(Instant::now());
             f.ide.wait_for_background(Duration::from_millis(5));
+            let waiting = f.ide.debug_sessions().iter().any(|info| {
+                f.ide
+                    .debug_session_by_id(info.id)
+                    .is_some_and(|s| s.pending_requests() > 0)
+            });
+            if !waiting || Instant::now() >= deadline {
+                break;
+            }
         }
     }
 }
