@@ -365,3 +365,7 @@ The same session model applies to other subsystems. Each row reuses that subsyst
 - No remote targets (ADR 0057, P4-039).
 - No automatic application of proposals, commits, pushes, installs or publishing.
 - No change for the person's own debugging.
+
+## Amendment 2026-12-24: external-agent MCP dogfooding pilot
+
+External clients are drivers of the same run/session and capability dispatch, not first-party frontend callers. The [development pilot](./external-agent-dogfooding.md) reuses the same charter, ownership, operation classes, evidence, permission checks, budgets and cleanup. No generic UI input/command dispatch or automated approvals are authorised: optional bounded observation and narrow typed navigation of an isolated native development instance are proposed only for dogfooding, using classified capabilities. Existing agentic operation restrictions (including platform gates) apply. No production protocol or authority expansion is authorised.

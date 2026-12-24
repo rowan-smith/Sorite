@@ -131,3 +131,7 @@ Exercise P4-037A run identity/exit races, compound ownership, multi-view samplin
 
 - Inspections list each rustc finding twice (once per lib and test target) and clip long rows: deduplicate by rule, file and range across targets, and wrap or elide rows with the full text available.
 - The Refactoring Preview tab runs under the dock's buttons when the dock is narrow: lay the tab strip out within the dock at every width (UI test at the narrowest dock).
+
+## Amendment 2026-12-24: external-agent MCP dogfooding pilot
+
+Exercise the development pilot's same-dispatch parity, stale replies, cancellation/disconnect, queue pressure, malformed frames, version mismatch, client/IDE death, extension disable and recovery with no residual owner resources. Reuse existing lifecycle tests and deterministic protocol client; real Claude use is additional dogfooding evidence, not a CI dependency. See /docs/docs/architecture/platform/external-agent-dogfooding.md.

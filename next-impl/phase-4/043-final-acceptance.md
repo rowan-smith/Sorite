@@ -106,3 +106,7 @@ Trace /docs/docs/architecture/adaptive-hybrid-intelligence.md to delivered compa
 ## Amendment 2026-12-23: launched application monitoring and profiler integration
 
 Independently trace P4-037/037A: discovery-first optional tooling, version compatibility/fallback, opt-in catalogue and migration/lease safety, run CPU/memory/ownership, redacted launch environment, one sampler/hidden-no-work, live attachment lifecycle and real-tool support. Record partial/unsupported metrics and collectors, unverified platforms, remaining carried profiler items; no automatic bundling/download, new runtime or release authorised. No silent waiver of required evidence.
+
+## Amendment 2026-12-24: external-agent MCP dogfooding pilot
+
+Trace the P4-034A bounded pilot and development adoption to real tool calls, native workflow evidence, shared-dispatch parity, permissions and teardown; verify no normal-product listener/adapter, no second registry/IDE session or unapproved production capability. Review unresolved blockers and findings, record deferred features explicitly. P5-019 still validates shipped artifacts.

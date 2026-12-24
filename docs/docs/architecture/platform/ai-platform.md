@@ -197,3 +197,7 @@ Constraints on any adapter:
 | `AiSession` held and polled by each frontend | Owned and polled by the core session (done, PF-015) |
 | `ToolAccess`, `Operation` | The shared access classes |
 | Tool ids of the working name | `sorite.*` (aliases removed by the 2026-12-17 hard rename) |
+
+## Amendment 2026-12-24: external-agent MCP dogfooding pilot
+
+The owner requests a bounded development-only outward MCP adapter, using the existing `ide_ai::interop::ExternalAgent` seam, host-established run/session identity, canonical tool registry, access checks and proposal/evidence lifecycle. See [external-agent dogfooding](./external-agent-dogfooding.md) and proposed [ADR 0112](../../adr/0112-external-agent-mcp-dogfooding.md). No production external adapter or inbound tool source, new model provider, general command dispatcher or executable extension runtime is approved. The existing synthetic adapter isolation and ADR 0093 production gate remain; protocol code belongs in the development adapter, not the core.

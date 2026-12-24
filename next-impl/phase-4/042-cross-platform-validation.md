@@ -102,3 +102,7 @@ Verify P4-037A on Linux/Windows/macOS with real owned run and known CPU/allocati
 
 - Run the CI input `csharp_providers` on macOS and confirm `roslyn_language_server_refactorings_across_three_projects`. Its corrected test passes on Linux and Windows only.
 - Find out why csharp-ls returns 182 references to `ReflectionUtils` (Newtonsoft.Json) on Windows and 191 on Linux and macOS. [Evidence](../../docs/docs/adr/0108-dotnet-intelligence-architecture.md#stage-2-platforms).
+
+## Amendment 2026-12-24: external-agent MCP dogfooding pilot
+
+Record development pilot transport/cleanup and same-tool behaviour across Linux, Windows and macOS where supported, using the deterministic client and real native view where available. Report existing platform class restrictions, actual Claude environment compatibility and runner/hardware gaps; no false pass or expansion of agent authority. Keep corpus and shipped-product validation independent.

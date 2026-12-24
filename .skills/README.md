@@ -18,6 +18,7 @@ Load only skills relevant to the task; combine them when responsibilities overla
 | [unit-testing](unit-testing/SKILL.md) | Verify isolated behaviour, invariants and error handling. |
 | [integration-testing](integration-testing/SKILL.md) | Validate subsystem contracts, protocols and real component interactions. |
 | [end-to-end-testing](end-to-end-testing/SKILL.md) | Validate complete user workflows and application startup through real entry points. |
+| [ide-dogfooding](ide-dogfooding/SKILL.md) | Exercise the current Sorite build through shared agent capabilities and the optional development MCP/CLI pilot. |
 | [property-based-testing](property-based-testing/SKILL.md) | Generate inputs and operation sequences to test well-defined invariants. |
 | [fuzz-testing](fuzz-testing/SKILL.md) | Exercise parsers, protocol decoders and untrusted inputs with bounded fuzz campaigns. |
 | [concurrency-testing](concurrency-testing/SKILL.md) | Verify races, cancellation, ordering and shared state lifecycle. |

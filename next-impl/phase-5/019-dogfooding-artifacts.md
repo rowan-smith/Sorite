@@ -80,3 +80,7 @@ dev-build workflow; dogfooding corpus and runner; development/dogfooding.md.
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11. The rules for every package (unified-ui.md#rules) apply. Phase 5 is now the **polish phase** of the unified UI. The reference is /docs/docs/roadmap/unified-ui.md and the prototype, which replace the Architect values in this file (colours, sizes, rail contents, settings grouping); the frontend is the native workbench (ADR 0044), so WebView-specific wording here (React, CSS, Vitest, bundle size) reads as its native equivalent. Start from the inventory in unified-ui-validation.md: verify what earlier packages delivered, finish what is missing, polish, and never rebuild a complete area; if nothing remains, record the evidence and close. Dogfooding uses the unified UI on the corpus and reports workflow friction against U23.
+
+## Amendment 2026-12-24: external-agent MCP dogfooding pilot
+
+Use development pilot findings and reproducible workflows as inputs to shipped-product trials. The development-only bridge must not be required or silently packaged in normal artifacts; exercise real product capabilities through supported product interfaces. Public external agent integration needs its own owner decision. Continue real-machine trials and existing corpus evidence.

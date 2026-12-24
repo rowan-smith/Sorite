@@ -124,6 +124,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0109](./0109-framework-module-contract.md) | Framework module contract: modules from language providers, detection from project files, pure per-file facts with a basis, host-resolved links preferring the own unit, findings per unit, lazy and bounded scans | Accepted |
 | [0110](./0110-build-selection-reaches-language-servers.md) | Build selection reaches language servers: providers translate selected configurations and variants into the launch and report what they honoured, one answer for launch and label, only that project's service restarts, pull diagnostics per measured server | Accepted |
 | [0111](./0111-semantic-readiness.md) | Semantic readiness before refactoring plans: providers declare how a server says its index is complete, the manager tracks it per process with an epoch, project-wide refactorings are refused unless the server is ready when asked and answered, unknown readiness refuses | Proposed |
+| [0112](./0112-external-agent-mcp-dogfooding.md) | Optional development MCP adapter through existing external-agent seam, one registry and charter; no production host approval | Proposed |
 
 ## Template
 

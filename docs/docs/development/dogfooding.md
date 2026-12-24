@@ -71,3 +71,7 @@ Never on ordinary pushes. The runner's self-test (`corpus_runner_self_test`, a t
 - Large repositories change or disappear: commits are pinned and each entry names an alternate.
 - Hosted runners have limited time and disk; the large entries are manual.
 - Semantic readiness needs the language server installed on the machine; an entry without one reports a note instead of a time.
+
+## Amendment 2026-12-24: external-agent MCP dogfooding pilot
+
+In addition to the existing deterministic corpus runner, use the optional [external-agent dogfooding pilot](../architecture/platform/external-agent-dogfooding.md) to exercise the real IDE during development. P4-034A proves the Claude client or records its environment blocker and exercises the same dispatch using a CLI fallback. Follow AGENTS.md and /.skills/ide-dogfooding/SKILL.md. Build the current revision, launch a disposable profile/workspace, obtain the normal host authorisation, exercise changed workflows through shared agent tools, observe actual UI where relevant, record results, resources and limitations, and clean up. Never send the person's private workspace or credential data to an external client without scoped consent. No automated approvals, host network listener or model-dependent CI gate. The corpus runner remains independent; P5-019 still tests the shipped product.

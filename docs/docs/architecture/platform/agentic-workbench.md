@@ -287,3 +287,7 @@ Full assessment: [Agentic workbench assessment](../../roadmap/agentic-workbench-
 ## 12. Non-goals
 
 No separate application modes; no AI-specific docking, tab or layout infrastructure; no second agent subsystem; no new executable extension runtime; no external agent protocol; no remote targets; no change to accepted access policies; no automatic multi-agent planning in Phase 4; no change to the frontend architecture (ADR 0044) or to the frozen WebView workbench.
+
+## Amendment 2026-12-24: external-agent MCP dogfooding pilot
+
+Show an external dogfooding driver through the existing Agents view, with host-established external origin, session state, authorisation, activity, evidence and stop/revoke controls. Do not create an external-agent session store, conversation engine or model provider. External inference is outside Sorite and its cost is unknown, not zero; host tool budgets still apply. Respect `sorite.ai` enablement and disable/drain lifecycle; the explicit pilot is not a hidden AI-on bypass. See [external-agent dogfooding](./external-agent-dogfooding.md).
