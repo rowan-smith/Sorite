@@ -31,9 +31,6 @@
 
 ## Order
 
-  - **Checkpoint: stop for owner review.**
-- 016 — Checkpoint C: diagnostics and validation (`016-checkpoint-c.md`)
-  - **Checkpoint: stop for owner review.**
 - 017 — Runtime-hosted extensions in the manager (conditional) (`017-runtime-lifecycle.md`)
 - 018 — Checkpoint D: final acceptance (`018-checkpoint-final.md`)
   - **Checkpoint: stop for owner review.**

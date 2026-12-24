@@ -32,6 +32,7 @@ Evidence for the [extension management queue](./extension-management.md) (`/next
 | EM-013 | Checkpoint B | Accepted (see owner decision) |
 | EM-014 | Activation and failure diagnostics | Done |
 | EM-015 | Resource measurement and attribution | Done |
+| EM-016 | Checkpoint C | Waiting for the owner |
 
 ## EM-001 — Reconciliation and baseline
 
@@ -869,6 +870,105 @@ The categories add up to about 27 of the 30.5 MiB. The remainder is thread stack
 **Not changed here.** Nothing was optimised and nothing was removed. For P4H-001 and the Phase 4H allocator work, in order of expected effect: reuse the open document's syntax tree for indexing, or run the index parse on a long-lived thread; evaluate an arena limit or trimming after indexing (ADR 0064 E-05, which needs this evidence and separate approval); then the resident size of the program file.
 
 **Limits:** Linux with software rendering only. On a machine with a GPU the driver's share will differ, and Windows and macOS use other allocators. Categories follow symbol and crate names, so generic Rust code is not assigned to the feature that uses it.
+
+## EM-016 — Checkpoint C {#em-016}
+
+Covers EM-014 (`d839c5b`) and EM-015 (`ef92b1c`, `dc1928c`): diagnostics, and measured memory and CPU. **Stage D stays blocked** until the owner decides on an extension runtime (ADR 0055).
+
+### Measurements {#em-016-measurements}
+
+EM-006 (`1f90c9d`) and the EM-015 code (`ef92b1c`) were built with the same release settings and run alternately on one idle VM (4 vCPUs, software rendering). `sorite-perf --extension-baseline --iterations 20`, three runs each; lowest to highest median, in ms. The EM-001 column is the recorded one, from another day's machine and build settings, so compare it with care. Advisory. Windows and macOS were not measured.
+
+| Measurement | EM-001 (recorded) | EM-006 (same machine) | Now |
+|---|---|---|---|
+| New session and open the corpus | 4.7 to 4.8 | 3.2 to 3.3 | 4.6 to 6.4 |
+| First file of each language until active | 0.40 to 0.65 | 0.32 to 0.47 | 0.34 to 0.56 |
+| First version control action | 1.6 to 1.8 | 1.5 to 1.6 | 2.2 to 2.5 |
+| Extensions view open / filter | not available | 0.015 to 0.017 / 0.005 to 0.008 | 0.023 to 0.032 / 0.008 to 0.013 |
+| Disable / enable `sorite.python` | 1.3 to 1.6 / 1.3 to 1.4 | 0.85 to 0.99 / 0.83 to 0.94 | 1.1 to 1.9 / 1.0 to 1.7 |
+| Disable / enable `sorite.git` | not possible | not possible | 1.2 to 1.5 / 1.0 to 1.3 |
+| 100 enable and disable cycles, total | 314 to 345 | 179 to 189 | 256 to 298 |
+| Switch to a small folder / back (owner thread) | 0.03 to 0.04 / 0.05 to 0.07 | 0.02 / 0.03 to 0.05 | 0.40 to 0.68 / 0.45 to 0.72 |
+| Core PSS, corpus and a file per language, MiB | 45.7 to 46.1 | 47.7 to 49.1 | 64.3 to 65.6 |
+| Core PSS after 100 cycles, MiB | unchanged | +0.2 at most | +0.2 at most |
+| Idle CPU over 10 s | 0.02 s | 0.00 to 0.01 s | 0.02 s |
+
+**No improvement is claimed.** On one machine, almost everything here is slower than at EM-006. Every step on the owner thread is still a few milliseconds or less. EM-013 compared figures from different days, and that hid part of this.
+
+**App**, one Rust file in a Cargo project, five warm starts:
+
+| | EM-006 | Now |
+|---|---|---|
+| First interface built, median | 67 ms | 92 ms |
+| First frame presented, median | 96 ms | 123 ms |
+| Idle PSS | 135 MiB | 165 to 167 MiB |
+
+| Disabled extension (now) | Usable, ms (5 starts) | Idle PSS, MiB |
+|---|---|---|
+| none | 104 to 107 | 166 to 167 |
+| `sorite.rust` | 101 to 104 | 160 to 161 |
+| `sorite.git` | 103 to 109 | 166 to 167 |
+| `sorite.ai` | 101 to 110 | 166 to 167 |
+| `sorite.csharp` | not measured | 166 to 167 |
+| 17 bundled extensions | 100 to 103 | 159 to 160 |
+
+The two start-up tables come from separate series, minutes apart; compare within a table only.
+
+**Rainbow extensions** (`--decorations --iterations 20`, one run each; median ms, EM-006 then now): scrolling request 0.170 and 0.191 (brackets), 0.117 and 0.118 (indents), 0.262 and 0.289 (both); jump to the end with nothing cached 25.9 and 29.8, 16.6 and 16.9, 28.1 and 31.8. Memory with this 900 KB file is in the [EM-015 section](#em-015-memory).
+
+### Security review {#em-016-security}
+
+| Area | Finding | State |
+|---|---|---|
+| Error text in the history | Reasons come from language servers. The first line only, redacted as for logs, cut at 300 characters, shown as plain text | Holds |
+| Bounds | 16 events for each extension; repeats counted; memory only, nothing written to disk | Holds |
+| Ownership | Process owners come from the core's records (provider, language, session), never from a manifest or the frontend | Holds |
+| Sampling | Reads only the process tree Sorite started, through the sampler reviewed with ADR 0087. No new platform code | Holds |
+| Extension code | None runs (ADR 0055) | Holds |
+| Agent benchmark tools | Outside the app; a model run is refused without the operator's statement that the owner approved it. Not a sandbox | Holds, with the limits stated in the [specification](./agent-effectiveness-benchmark.md#infrastructure) |
+
+### Dogfooding
+
+The current build was used through the development adapter's CLI for the scripted benchmark calls (search, read, list, and a refused read outside the workspace). MCP driven by Claude stays unverified: no client is signed in here.
+
+### CI {#em-016-ci}
+
+No limit, timeout or assertion was relaxed for any of these.
+
+- **First run** ([51578090424](https://github.com/rowan-smith/Sorite/actions/runs/51578090424) on `bcf9c15`, extended tier with dev builds): failed.
+  - **Real toolchains (core):** `rust_analyzer_postfix_completion_rewrites_the_receiver` read the text before the accepted item had been resolved and inserted. Reproduced on every run by accepting at once; the test now waits for the insertion (`dc1928c`).
+  - **Rust (Windows):** `the_version_control_tool_window_stages_and_commits` timed out waiting for the commit. Not reproduced on Linux in more than 80 runs, with other copies running, a slowed `git` and delays before the click. It passed on Windows in the next run. **Not explained and not fixed.** The test now reports the reason if Sorite refused the commit (`ac5e06f`).
+  - The push run on the same commit failed once in the Linux WebView window check: the app ended with status 1 at the close step. The same job passed in this run. Not investigated further; the WebView frontend is frozen.
+- **Second run** ([51585595710](https://github.com/rowan-smith/Sorite/actions/runs/51585595710) on `ac5e06f`): failed.
+  - **Rust (Windows):** `an_agent_http_request_is_approved_from_the_agents_window`. The run's plan arrived between finding a button and clicking it, and moved the button. Reproduced on every run with a delay before the click; the test now waits for the plan (`6e8516f`).
+  - The push run failed on Linux in `a_record_left_by_a_killed_sorite_is_recovered_once_the_tree_is_gone`. This was a real defect, though a small one: when the system removes an emptied control group while crash recovery is about to kill it, recovery reported unfinished cleanup. It is now recognised as gone, and a replaced group is still never touched (`6e8516f`, `residual` test `a_cgroup_removed_during_recovery_is_settled_and_a_replaced_one_is_kept`).
+- **Third run** ([51594461652](https://github.com/rowan-smith/Sorite/actions/runs/51594461652) on `6e8516f`): failed. In the [push run](https://github.com/rowan-smith/Sorite/actions/runs/51594464175) on the same commit, the Rust jobs passed on Linux, Windows and macOS, which is the first macOS run with EM-015.
+  - **Rust (Windows):** `every_request_the_agent_path_causes_is_on_the_allow_list` and `a_getter_is_never_evaluated_by_any_allowed_request` used up the operations budget. The first had failed the same way at EM-013, and that fix was incomplete: the helper still asked for a stop report repeatedly when a session had stopped but its frames had not arrived. Reproduced for the first of them by delaying the frames by 150 ms. The helper now waits for the operation's effect and asks once, and the test keeps the delay. The budget is unchanged.
+  - **Real toolchains (java):** Maven Central answered HTTP 429 (rate limiting), as at EM-013. The job passed in the first two runs.
+- **Fourth run** ([51601082555](https://github.com/rowan-smith/Sorite/actions/runs/51601082555) on `d3ac6b9`): failed on one test. Rust passed on Linux and macOS, as did every real toolchain (java included), the macOS WebView candidate and both macOS native builds. The Preview host (macOS) and the x86_64 macOS WebView build were cancelled without a runner, so they are **not run**. In the [push run](https://github.com/rowan-smith/Sorite/actions/runs/51601083357) Rust passed on Linux and Windows; its macOS jobs were cancelled.
+  - **Rust (Windows):** `the_ai_scenes_in_both_themes` waited for an answer's citations to be checked. This was a defect in the product: the AI view took a finished check only while it was being rebuilt, and it was rebuilt only when something else had changed. A check that finished after the last rebuild left the answer at "checking". Reproduced on every run by delaying the check by 400 ms. Finished checks are now taken before the view decides whether to rebuild, for citations and for context suggestions (`396286f`, `the_ai_view_takes_a_lookup_that_finishes_after_it_was_built`).
+- **Fifth run** ([51609785938](https://github.com/rowan-smith/Sorite/actions/runs/51609785938) on `396286f`): failed on one test. Rust passed on Linux and Windows, as did every real toolchain, the macOS WebView candidate, both macOS native builds and the x86_64 macOS WebView build. The Preview host (macOS) and the aarch64 macOS WebView build were cancelled without a runner: **not run**. In the [push run](https://github.com/rowan-smith/Sorite/actions/runs/51609788123) on the same commit, Rust passed on Linux, Windows and macOS.
+  - **Rust (macOS):** `review_with_evidence_lists_its_evidence_and_flags_fabricated_citations` found a declared name flagged. Also a defect in the product: when a file was edited or indexed again while a cited name was being looked up, the out-of-date lookup was dropped and the name was flagged as if it might be invented. The test's own edit was being indexed at that moment. Reproduced on every run by editing during the lookup. The name is now looked up again, at most three times (`99b7f10`, `a_cited_name_is_looked_up_again_when_the_folder_moves_during_the_check`).
+- **Sixth run** ([51615878502](https://github.com/rowan-smith/Sorite/actions/runs/51615878502) on `99b7f10`): the first attempt failed. Rust passed on Linux and macOS, and every real toolchain passed except the one below.
+  - **Rust (Windows):** `a_declared_debug_adapter_debugs_a_file_after_consent` replaced the debug adapter right after stopping it. Stopping does not wait for the exit, and Windows refuses to replace a running program. The test now keeps trying until the adapter is gone, and fails if it never goes (`e1a018e`). Not reproduced on Linux, which allows the replacement.
+  - **Real toolchains (dependencies-packages):** four Maven and Gradle tests could not download packages; npm, NuGet, pip and the other tools passed in the same job. The log does not show the server's answer. The three Maven tests pass on the development VM; the Gradle test could not be checked there.
+  - **Re-run of the failed and cancelled jobs**, same commit: Rust (Windows), dependencies-packages, the Preview host (macOS), the macOS WebView candidate and the x86_64 macOS WebView build passed. Three macOS builds were cancelled without a runner, so they are **not run** on this commit: both native builds (last passed on `396286f`) and the aarch64 WebView build (last passed on `d3ac6b9`). The run is therefore still marked failed, although every test job has passed on this commit.
+- **After it**, only that Windows test changed. In its [push run](https://github.com/rowan-smith/Sorite/actions/runs/51626328596) Rust passed on Linux and Windows; the macOS job was cancelled.
+
+### Open findings {#em-016-findings}
+
+1. **Memory.** The app grew about 30 MiB since EM-006 on one machine, and 35 to 39 MiB with a 900 KB file open. The causes are recorded; none is extension management. The second syntax tree built by the symbol index and the allocator's retention are the first candidates in P4H-001.
+2. **Speed.** Opening a session, the first version control action, start-up and workspace switching are slower than at EM-006, as above. The causes were not attributed. Carried to P4H-001.
+3. **Verification.** Windows and macOS have CI evidence only, as listed above. Physical machines, screen readers and GPU rendering stay outstanding.
+4. **Intermittent tests.** Each of the six full runs failed at first on a different test. Three of those failures were defects in Sorite and are fixed (crash cleanup, and two in AI citations); more timing-dependent tests may remain. The Windows commit test above is unexplained. `search_targets::results_follow_edits_and_file_changes` failed once on Linux (run 51521567528): folders reported again when watching starts count as changed files. The effect is an unneeded refresh offer, not a wrong result. Not fixed.
+5. **Limits of the diagnostics.** The history starts with the app and is not saved. Failures of tasks and debug sessions stay in their own views. In-process memory for each extension is not measured.
+6. **Agents cannot wait for a debugger stop.** They can wait for test results in one operation, but must ask again for a stop after resuming, and each ask uses the operations budget. Carried to P4-034B; the budget is not raised.
+
+### For the owner
+
+1. Accept Stage C with the open findings above.
+2. The next authorised work after that is P4-034B (open for analysis, and development session limits), then P4-035.
+3. Stage D (EM-017, EM-018) stays blocked until the runtime decision.
 
 ## Extension modularisation (ADR 0078) {#modularisation}
 
