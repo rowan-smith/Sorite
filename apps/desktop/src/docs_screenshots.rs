@@ -752,6 +752,32 @@ fn extensions(theme: &str) {
     shoot(&mut h, "guides/extensions/extensions-view", theme);
 }
 
+/// The disable prompt (EM-008): a dependent and an unsaved file.
+fn extension_disable(theme: &str) {
+    let ws = example(theme, "rust");
+    let helper = ws.config.join("extensions/cargo-helper");
+    std::fs::create_dir_all(&helper).unwrap();
+    std::fs::write(
+        helper.join("extension.toml"),
+        "manifest_version = 5\nid = \"acme.cargo-helper\"\nname = \"Cargo Helper\"\nversion = \"1.0.0\"\npublisher = \"Acme\"\nrequires = [\"sorite.rust\"]\n\n[host]\napi = \"^0.1\"\n",
+    )
+    .unwrap();
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    h.event(egui::Event::Text("// draft ".into()));
+    frames(&mut h, 2);
+    command(&mut h, ids::MANAGE_EXTENSIONS);
+    frames(&mut h, 3);
+    {
+        let app = h.state_mut();
+        app.extensions.select("sorite.rust");
+        app.extensions
+            .set_enabled(&mut app.ide, "sorite.rust", false);
+    }
+    frames(&mut h, 4);
+    shoot(&mut h, "guides/extensions/disable-prompt", theme);
+}
+
 /// The welcome page, with no folder open.
 fn welcome(theme: &str) {
     let ws = themed(theme);
@@ -2842,6 +2868,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/terminal/terminal", terminal, DARK),
     ("guides/settings/settings-dialog", settings, DARK),
     ("guides/extensions/extensions-view", extensions, DARK),
+    ("guides/extensions/disable-prompt", extension_disable, DARK),
 ];
 
 #[test]

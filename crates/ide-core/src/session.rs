@@ -171,6 +171,8 @@ pub(crate) mod supporting;
 
 #[path = "declared_adapters.rs"]
 pub(crate) mod declared_adapters;
+#[path = "extension_disable.rs"]
+pub mod extension_disable;
 #[path = "extension_host.rs"]
 pub(crate) mod extension_host;
 #[path = "extension_settings.rs"]
@@ -3132,6 +3134,7 @@ impl Ide {
         self.framework_tick();
         self.query_tick();
         self.debug_tick(now, &mut events);
+        self.extensions_teardown_tick(now);
         self.agent_cleanup_tick(now);
         self.flush_structured();
         self.analysis_tick(now);
@@ -4537,22 +4540,37 @@ impl Ide {
     /// removes everything it registered; enabling lists it again, and it
     /// activates on its events. An extension that asks for permissions
     /// stays waiting until [`Ide::grant_extension`].
+    /// Enable or disable `id`. Disabling here is the confirmed path: it
+    /// applies the disable plan (EM-008), stopping the work the extension
+    /// owns; dependents are not disabled and fail for the missing
+    /// requirement. Frontends show [`Ide::extension_disable_plan`] first
+    /// and call [`Ide::disable_extension`] with the person's answer.
     pub fn set_extension_enabled(&mut self, id: &str, enabled: bool) -> Result<(), String> {
+        if !enabled {
+            let plan = self.extension_disable_plan(id)?;
+            return self.apply_disable(&plan, false).map(|_| ());
+        }
         let id = id.to_owned();
         if self.extensions.set_enabled(&id, enabled)? {
-            if enabled {
-                self.settings.disabled_extensions.remove(&id);
-                if crate::config::DEFAULT_DISABLED_EXTENSIONS.contains(&id.as_str()) {
-                    self.settings.enabled_extensions.insert(id.clone());
-                }
-            } else {
-                self.settings.enabled_extensions.remove(&id);
-                self.settings.disabled_extensions.insert(id.clone());
-            }
+            self.record_enablement(&id, enabled);
             self.persist_settings();
             self.extensions_changed();
         }
         Ok(())
+    }
+
+    /// Keep the person's choice in their settings (not persisted here).
+    fn record_enablement(&mut self, id: &str, enabled: bool) {
+        let id = id.to_owned();
+        if enabled {
+            self.settings.disabled_extensions.remove(&id);
+            if crate::config::DEFAULT_DISABLED_EXTENSIONS.contains(&id.as_str()) {
+                self.settings.enabled_extensions.insert(id);
+            }
+        } else {
+            self.settings.enabled_extensions.remove(&id);
+            self.settings.disabled_extensions.insert(id);
+        }
     }
 
     fn persist_settings(&mut self) {

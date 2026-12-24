@@ -134,6 +134,13 @@ pub struct ArtifactEntry {
 }
 
 impl ArtifactEntry {
+    /// The module (extension) whose provider read it.
+    fn module(&self) -> Option<&str> {
+        self.provider
+            .as_ref()
+            .and_then(|(p, _)| p.split('/').next())
+    }
+
     pub fn inspection(&self) -> Option<&Arc<Inspection>> {
         match &self.view {
             ArtifactView::Ready(inspection) => Some(inspection),
@@ -241,6 +248,12 @@ pub(crate) struct ArtifactState {
     supervisor: ide_process::Supervisor,
     /// Listing providers, asked in order.
     listings: Vec<ListingSource>,
+    /// Modules (extensions) that are disabled: their inspectors and
+    /// listing providers are not registered and their late results are
+    /// dropped (EM-008).
+    disabled: std::collections::BTreeSet<String>,
+    /// Providers registered after start-up, kept across rebuilds.
+    registered: Vec<Registration>,
 }
 
 impl std::fmt::Debug for ArtifactState {
@@ -254,12 +267,69 @@ impl std::fmt::Debug for ArtifactState {
 
 impl ArtifactState {
     pub(crate) fn new() -> Self {
+        let (registry, listings) = Self::registrations(&Default::default());
+        Self {
+            registry,
+            limits: Limits::default(),
+            entries: Vec::new(),
+            queue: VecDeque::new(),
+            running: Vec::new(),
+            cache: Arc::new(Mutex::new(VecDeque::new())),
+            live: Arc::new(AtomicUsize::new(0)),
+            next: 0,
+            last_stale_check: None,
+            calls: Arc::new(AtomicUsize::new(0)),
+            supervisor: ide_process::Supervisor::new(),
+            listings,
+            disabled: Default::default(),
+            registered: Vec::new(),
+        }
+    }
+
+    /// The modules whose extensions are disabled changed (EM-008): drop
+    /// their inspectors and listing providers, and make what they showed
+    /// inert with the reason. Re-enabling registers them again.
+    pub(crate) fn set_disabled_modules(&mut self, disabled: std::collections::BTreeSet<String>) {
+        if disabled == self.disabled {
+            return;
+        }
+        let (mut registry, listings) = Self::registrations(&disabled);
+        for registration in &self.registered {
+            let owner = match &registration.origin {
+                crate::contracts::Origin::Extension { id } => Some(id.as_str().to_owned()),
+                _ => None,
+            };
+            if !owner.is_some_and(|o| disabled.contains(&o)) {
+                registry.register(registration.clone());
+            }
+        }
+        self.registry = registry;
+        self.listings = listings;
+        for entry in &mut self.entries {
+            if let Some(module) = entry.module().filter(|m| disabled.contains(*m)) {
+                entry.view = ArtifactView::Failed(format!("{module} is disabled"));
+                entry.documents.clear();
+                entry.provider_id = None;
+            }
+        }
+        lock(&self.cache).retain(|((id, _), _)| {
+            !disabled.contains(id.as_ref().split('/').next().unwrap_or_default())
+        });
+        self.disabled = disabled;
+    }
+
+    fn registrations(
+        disabled: &std::collections::BTreeSet<String>,
+    ) -> (Registry, Vec<ListingSource>) {
         // Inspectors of the bundled language modules first, registered
         // under the module that contributes them: a JAR goes to the Java
         // inspector, which shows its members too. The generic archive
         // inspector takes every other archive.
         let mut registrations = Vec::new();
-        for (module, provider) in ide_languages::provider::bundled_artifact_providers() {
+        for (module, provider) in ide_languages::provider::bundled_artifact_providers()
+            .into_iter()
+            .filter(|(module, _)| !disabled.contains(*module))
+        {
             match crate::contracts::ExtensionId::parse(module) {
                 Ok(id) => registrations.push(Registration {
                     provider,
@@ -278,6 +348,7 @@ impl ArtifactState {
         // built-in compiler one (Rust, C, C++).
         let mut listings: Vec<ListingSource> = ide_languages::provider::bundled_listing_providers()
             .into_iter()
+            .filter(|(module, _)| !disabled.contains(*module))
             .map(|(module, provider)| ListingSource {
                 module: module.to_owned(),
                 provider,
@@ -287,20 +358,7 @@ impl ArtifactState {
             module: "sorite.artifacts".into(),
             provider: Arc::new(ide_artifacts_native::NativeListings::new()),
         });
-        Self {
-            registry: Registry::new(registrations),
-            limits: Limits::default(),
-            entries: Vec::new(),
-            queue: VecDeque::new(),
-            running: Vec::new(),
-            cache: Arc::new(Mutex::new(VecDeque::new())),
-            live: Arc::new(AtomicUsize::new(0)),
-            next: 0,
-            last_stale_check: None,
-            calls: Arc::new(AtomicUsize::new(0)),
-            supervisor: ide_process::Supervisor::new(),
-            listings,
-        }
+        (Registry::new(registrations), listings)
     }
 
     fn entry_mut(&mut self, id: ArtifactId) -> Option<&mut ArtifactEntry> {
@@ -661,9 +719,24 @@ impl ArtifactState {
 
     /// Record the outcome of one request.
     fn finish(&mut self, request: Request, outcome: Result<Done, ArtifactError>) {
+        let disabled = &self.disabled;
         let Some(entry) = self.entries.iter_mut().find(|e| e.id == request.artifact) else {
             return;
         };
+        // A result from a module disabled meanwhile is dropped (EM-008).
+        let from = match &outcome {
+            Ok(Done::Inspected { provider, .. }) => Some(provider.to_string()),
+            _ => entry.provider.as_ref().map(|(p, _)| p.clone()),
+        };
+        if let Some(module) = from
+            .as_deref()
+            .and_then(|p| p.split('/').next())
+            .filter(|m| disabled.contains(*m))
+        {
+            entry.view = ArtifactView::Failed(format!("{module} is disabled"));
+            entry.provider_id = None;
+            return;
+        }
         match (request.work, outcome) {
             (
                 Work::Inspect,
@@ -1864,7 +1937,10 @@ impl Ide {
     /// Register an artifact provider: the path built-in providers take.
     /// Refused (false) for another contract version or a duplicate id.
     pub fn register_artifact_provider(&mut self, registration: Registration) -> bool {
-        let added = self.artifacts.registry.register(registration);
+        let added = self.artifacts.registry.register(registration.clone());
+        if added {
+            self.artifacts.registered.push(registration);
+        }
         if added {
             self.mark(Invalidation::Registry {
                 registry: crate::contracts::RegistryKind::Providers,

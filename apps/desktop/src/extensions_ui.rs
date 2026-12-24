@@ -82,6 +82,7 @@ impl SoriteApp {
             self.extensions_list_page(ui);
         }
         self.consent_prompt(ui.ctx());
+        self.disable_prompt(ui.ctx());
     }
 
     fn extensions_list_page(&mut self, ui: &mut egui::Ui) {
@@ -296,6 +297,58 @@ impl SoriteApp {
         }
         if let Some(confirmed) = answer {
             self.extensions.answer_reset_all(&mut self.ide, confirmed);
+        }
+    }
+
+    /// The native disable prompt (EM-008): what disabling stops and leaves.
+    fn disable_prompt(&mut self, ctx: &egui::Context) {
+        let Some(prompt) = self.extensions.disable.clone() else {
+            return;
+        };
+        let mut answer = None;
+        let shown = components::dialog(
+            ctx,
+            egui::Id::unique("extension-disable"),
+            &prompt.title,
+            |ui| {
+                let t = style::tokens(ui.ctx());
+                if !prompt.dependents.is_empty() {
+                    ui.strong("Extensions that need it are disabled too");
+                    for name in &prompt.dependents {
+                        ui.label(name);
+                    }
+                    ui.add_space(t.spacing.s);
+                }
+                if !prompt.operations.is_empty() {
+                    ui.strong("Running work that stops");
+                    for operation in &prompt.operations {
+                        ui.label(operation);
+                    }
+                    ui.add_space(t.spacing.s);
+                }
+                if !prompt.unsaved.is_empty() {
+                    ui.strong("Unsaved files stay open as plain text");
+                    for file in &prompt.unsaved {
+                        ui.label(file);
+                    }
+                    ui.add_space(t.spacing.s);
+                }
+                ui.weak("Settings and permissions are kept. You can enable it again at any time.");
+            },
+            |ui| {
+                if ui.button("Disable").clicked() {
+                    answer = Some(true);
+                }
+                if components::safe_button(ui, "Cancel").clicked() {
+                    answer = Some(false);
+                }
+            },
+        );
+        if shown.escape {
+            answer = Some(false);
+        }
+        if let Some(confirm) = answer {
+            self.extensions.answer_disable(&mut self.ide, confirm);
         }
     }
 

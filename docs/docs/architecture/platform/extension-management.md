@@ -160,6 +160,12 @@ stateDiagram-v2
 
 Every core subsystem that holds per-extension state implements the deactivation step for what it owns (ADR 0054); the registry knows owners by the qualified provider id prefix (`sorite.rust/…`) already carried by `ide-process` `Owner.provider`.
 
+:::info[Implemented in EM-008]
+
+`Ide::extension_disable_plan` and `Ide::disable_extension` (module `extension_disable`). Owned work today: task, test and analysis runs of the extension's providers (their later output is dropped by the core), debug sessions of its languages, and a refactoring preview from its language server (closed, never applied). Agent-held runs and sessions are among them, so agent cleanup is not a separate path. Generations: `ExtensionRecord::generation` ends whenever the record leaves the enabled state; `ExtensionRegistry::lease`/`lease_live` check it, and discovery, analysers, embedded regions and artifact inspections drop stale results. The bound is `TEARDOWN_BOUND` (10 s); enabling while a teardown is recorded is refused rather than queued. Services operations join when Services exists (DS packages).
+
+:::
+
 **Fallbacks** that cannot be disabled: plain text, supporting-file languages (ADR 0043), the minimal core theme, the procedural icon family, the default keymap.
 
 **Compiled in is not loaded.** A disabled bundled extension leaves its code in the binary and nothing else: no registrations, no state, no work. Removing code is a build option (Cargo features); unloading code exists only with a runtime (Stage D).

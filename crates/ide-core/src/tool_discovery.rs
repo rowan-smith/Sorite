@@ -257,15 +257,56 @@ impl Ide {
         }
     }
 
-    /// Activate every ecosystem (the toolchain listing was opened).
+    /// Activate every ecosystem the registered languages use, plus those
+    /// no language owns (the toolchain listing was opened). A disabled
+    /// language extension's probes do not run (EM-008).
     pub fn toolchains_activate_all(&mut self) {
         let all: Vec<String> = self
             .tools
             .probes
             .iter()
+            .filter(|p| self.probes_have_a_language(p))
             .map(|p| p.ecosystem().to_owned())
             .collect();
         self.toolchains_activate(all);
+    }
+
+    fn probes_have_a_language(&self, probes: &Probes) -> bool {
+        probes.set.languages.is_empty()
+            || probes.set.languages.iter().any(|l| {
+                self.languages
+                    .get(&ide_languages::LanguageId::new(l))
+                    .is_some()
+            })
+    }
+
+    /// Stop discovering ecosystems whose every language is gone (its
+    /// extension was disabled, EM-008); what they found leaves the
+    /// listing at the next discovery. Returns whether any stopped.
+    pub(crate) fn toolchains_deactivate_unowned(&mut self) -> bool {
+        let gone: Vec<String> = self
+            .tools
+            .probes
+            .iter()
+            .filter(|p| {
+                self.tools.active.contains(p.ecosystem()) && !self.probes_have_a_language(p)
+            })
+            .map(|p| p.ecosystem().to_owned())
+            .collect();
+        for ecosystem in &gone {
+            self.tools.active.remove(ecosystem);
+        }
+        if !gone.is_empty() {
+            if self.tools.active.is_empty() {
+                // Nothing left to discover: forget what was found, and
+                // drop a result still in flight.
+                self.tools.generation += 1;
+                self.tools.snapshot = None;
+            } else {
+                self.toolchains_rediscover();
+            }
+        }
+        !gone.is_empty()
     }
 
     /// Ecosystems discovery covers now.

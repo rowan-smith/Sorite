@@ -24,6 +24,12 @@ An enabled extension is **Inactive** until something needs it, then **Active**. 
 
 Select it and press **Enable** or **Disable**. Disabling stops what the extension contributed at once.
 
+When disabling would do more than that, Sorite asks first, for example *Disable Rust?*. The prompt lists the extensions that need it (they are disabled too), the runs and debug sessions of its languages that stop, and files with unsaved changes, which stay open as plain text with your edits. **Cancel** changes nothing. Settings and permissions are kept either way.
+
+![The Disable Rust? prompt: Cargo Helper is disabled too, and main.rs stays open as plain text.](/img/docs/guides/extensions/disable-prompt-dark.png)
+
+Until the stopped work has ended the extension shows as stopping and cannot be turned on again. If something it started has not ended after 10 seconds it shows **Disable failed** with what is still running; press **Disable** again to retry. Output a stopped run prints afterwards is not kept, so it cannot report problems for an extension that is off.
+
 An extension that asks for permissions waits until you allow them in this workspace. Sorite shows its own prompt, for example *Allow Blame Lens?*, with each permission, what it lets the extension do, the reason the extension gives, and any programs it would start. **Allow** grants exactly what the prompt showed; if the extension changed meanwhile, nothing is granted and you are asked again. **Don't Allow** leaves it waiting; **Review Permissions…** in its details asks again.
 
 :::note

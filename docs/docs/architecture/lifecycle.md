@@ -33,6 +33,10 @@ Each folder (or set of roots) has its own session file, `config/sessions/<hash o
 - **Restoring:** project choices are always restored; editors only when the startup mode is `restoreSession`. Only the shown tab of each group is opened. Hidden tabs are placeholders that hold a path and a cursor and are opened when first shown, so restoring never starts a language service for a hidden editor. Contributed tabs come back inert: nothing is activated, loaded or contacted until a tab is shown, and placeholders whose owner is missing say so. At most 16 such placeholders are shown; the rest stay in the saved arrangement and come back when their extension is on, and a notice says so. Files that no longer exist are left out and named in a notice; files changed while closed open with their new contents.
 - **Metadata changed while closed:** manifests whose stamp differs from the saved one are named in a notice; the project model is rebuilt from disk at open, so only what changed differs. While running, the [watcher](./files-and-search.md#watching) refreshes affected projects only.
 
+## Extensions {#extensions}
+
+Extensions move through the registry's lifecycle ([extensions](./extensions.md)): installed, inactive until an activation event, active, and disabled. Disabling follows the disable contract (EM-008, [extension management](./platform/extension-management.md#disable-contract)): the core shows the plan (dependents, owned runs and debug sessions, a refactoring preview from its language server, unsaved documents), then disables, cancels the owned work, unregisters, stops servers no other language uses, drops its artifact inspectors and toolchain probes, and marks invalidations. Each disable ends the record's generation; results of earlier work are dropped. The record shows *stopping* until the cancelled work has ended and *disable failed* past 10 seconds, and cannot be enabled meanwhile.
+
 ## Documents
 
 ```mermaid

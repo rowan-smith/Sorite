@@ -185,6 +185,58 @@ pub fn set_enabled(ide: &mut Ide, id: &str, on: bool) -> Result<Option<ConsentPr
     Ok(if on { consent_prompt(ide, id) } else { None })
 }
 
+/// What disabling asks before it runs (EM-008): the dependents that go
+/// too, the work that stops, the unsaved documents that stay open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisablePrompt {
+    pub title: String,
+    /// Dependents by display name.
+    pub dependents: Vec<String>,
+    /// "Run: cargo build" and so on.
+    pub operations: Vec<String>,
+    /// File names.
+    pub unsaved: Vec<String>,
+    pub plan: ide_core::extension_disable::DisablePlan,
+}
+
+impl DisablePrompt {
+    fn of(ide: &Ide, plan: ide_core::extension_disable::DisablePlan) -> Self {
+        let name = |id: &str| {
+            ide.extensions()
+                .get(id)
+                .and_then(|r| r.manifest.as_ref())
+                .map_or_else(|| id.to_owned(), |m| m.name.clone())
+        };
+        let kind = |label: &str| {
+            let mut chars = label.chars();
+            chars
+                .next()
+                .map(|c| c.to_uppercase().chain(chars).collect::<String>())
+                .unwrap_or_default()
+        };
+        Self {
+            title: format!("Disable {}?", name(&plan.extension)),
+            dependents: plan.dependents.iter().map(|d| name(d)).collect(),
+            operations: plan
+                .operations
+                .iter()
+                .map(|o| format!("{}: {}", kind(o.kind.label()), o.title))
+                .collect(),
+            unsaved: plan
+                .unsaved
+                .iter()
+                .map(|p| {
+                    p.file_name().map_or_else(
+                        || p.display().to_string(),
+                        |n| n.to_string_lossy().into_owned(),
+                    )
+                })
+                .collect(),
+            plan,
+        }
+    }
+}
+
 /// What reset all asks before it runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResetAll {
@@ -237,6 +289,8 @@ pub struct Pane {
     pub publishers: Vec<String>,
     /// A consent prompt to show.
     pub consent: Option<ConsentPrompt>,
+    /// A disable plan waiting for the person's answer (EM-008).
+    pub disable: Option<DisablePrompt>,
     /// The last refusal, to show at the top of the pane.
     pub error: Option<String>,
     /// The list was shown again: scroll its anchor row to the top once.
@@ -255,6 +309,7 @@ impl Default for Pane {
             authors: Vec::new(),
             publishers: Vec::new(),
             consent: None,
+            disable: None,
             error: None,
             scroll_to_anchor: false,
             stale: true,
@@ -707,14 +762,50 @@ impl Pane {
     }
 
     /// Turn the selected (or given) extension on or off; a consent prompt
-    /// is kept to show when turning on needs one.
+    /// is kept to show when turning on needs one, and a disable prompt
+    /// when turning off would stop work or dependents (EM-008).
     pub fn set_enabled(&mut self, ide: &mut Ide, id: &str, on: bool) {
+        if !on {
+            match ide.extension_disable_plan(id) {
+                // Shown when it would stop work, take dependents with it
+                // or turn unsaved files into plain text.
+                Ok(plan) if plan.needs_confirmation() || !plan.unsaved.is_empty() => {
+                    self.disable = Some(DisablePrompt::of(ide, plan));
+                    self.error = None;
+                    return;
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    self.error = Some(err);
+                    return;
+                }
+            }
+        }
         match set_enabled(ide, id, on) {
             Ok(prompt) => {
                 self.error = None;
                 self.consent = prompt;
             }
             Err(err) => self.error = Some(err),
+        }
+        self.stale = true;
+    }
+
+    /// Answer the disable prompt: confirm disables the dependents too and
+    /// stops the work listed; cancel changes nothing.
+    pub fn answer_disable(&mut self, ide: &mut Ide, confirm: bool) {
+        let Some(prompt) = self.disable.take() else {
+            return;
+        };
+        if confirm {
+            let choice = ide_core::extension_disable::DisableChoice {
+                disable_dependents: true,
+                stop_operations: true,
+            };
+            match ide.disable_extension(&prompt.plan.extension, choice) {
+                Ok(_) => self.error = None,
+                Err(err) => self.error = Some(err.to_string()),
+            }
         }
         self.stale = true;
     }

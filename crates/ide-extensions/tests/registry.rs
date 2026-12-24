@@ -815,3 +815,70 @@ fn an_activation_caused_by_its_own_consequence_is_refused() {
     assert!(refused.is_empty());
     assert!(r.get("a.base").unwrap().is_active());
 }
+
+/// EM-008: leaving the enabled state ends a generation, so a lease taken
+/// before is dead; a teardown in progress or failed shows in the status
+/// and refuses enabling until it clears.
+#[test]
+fn generations_leases_and_teardown_state() {
+    let mut r = ExtensionRegistry::new();
+    r.add(
+        ExtensionSource::Bundled,
+        &v4("a.base", "1.0.0", "activation = [\"onStartup\"]"),
+        &none(),
+    );
+    r.add(
+        ExtensionSource::Bundled,
+        &v4("a.top", "1.0.0", "requires = [\"a.base\"]"),
+        &none(),
+    );
+    let lease = r.lease("a.base").unwrap();
+    assert!(r.lease_live(&lease));
+    assert_eq!(r.dependents_of("a.base"), ["a.top"]);
+
+    assert_eq!(r.set_enabled("a.base", false), Ok(true));
+    assert!(!r.lease_live(&lease), "disabled: the generation ended");
+    assert!(r.lease("a.base").is_none());
+    // The dependant lost its requirement: its generation ended too.
+    assert_eq!(r.get("a.top").unwrap().generation, 1);
+
+    let started = std::time::Instant::now();
+    r.set_teardown(
+        "a.base",
+        Some(ide_extensions::Teardown {
+            reason: "1 run".into(),
+            failed: false,
+            started,
+        }),
+    );
+    let shown = r.get("a.base").unwrap().status();
+    assert_eq!(shown.status, ide_extensions::Status::Disabled);
+    assert!(shown.transient);
+    assert_eq!(shown.reason.as_deref(), Some("stopping: 1 run"));
+    let refused = r.set_enabled("a.base", true).unwrap_err();
+    assert!(refused.contains("still stopping"), "{refused}");
+
+    r.set_teardown(
+        "a.base",
+        Some(ide_extensions::Teardown {
+            reason: "1 run after 10s".into(),
+            failed: true,
+            started,
+        }),
+    );
+    let shown = r.get("a.base").unwrap().status();
+    assert_eq!(shown.status, ide_extensions::Status::Failed);
+    assert_eq!(
+        shown.reason.as_deref(),
+        Some("disable failed: 1 run after 10s")
+    );
+    let refused = r.set_enabled("a.base", true).unwrap_err();
+    assert!(refused.contains("disable it again"), "{refused}");
+
+    r.set_teardown("a.base", None);
+    assert_eq!(r.set_enabled("a.base", true), Ok(true));
+    let renewed = r.lease("a.base").unwrap();
+    assert_ne!(renewed, lease, "a new generation");
+    assert!(r.lease_live(&renewed));
+    assert!(r.get("a.top").unwrap().is_enabled());
+}

@@ -57,7 +57,21 @@ impl ExtensionRecord {
             transient: false,
         };
         match &self.state {
-            ExtensionState::Disabled => plain(Status::Disabled),
+            // EM-008: Disabled only once its owned work ended; until then
+            // it is shown stopping (transient), or failed with why.
+            ExtensionState::Disabled => match &self.teardown {
+                None => plain(Status::Disabled),
+                Some(t) if t.failed => DisplayStatus {
+                    status: Status::Failed,
+                    reason: Some(format!("disable failed: {}", t.reason)),
+                    transient: false,
+                },
+                Some(t) => DisplayStatus {
+                    status: Status::Disabled,
+                    reason: Some(format!("stopping: {}", t.reason)),
+                    transient: true,
+                },
+            },
             ExtensionState::Incompatible(reason) => DisplayStatus {
                 status: Status::Incompatible,
                 reason: Some(reason.clone()),

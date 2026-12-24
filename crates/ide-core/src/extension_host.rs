@@ -88,6 +88,18 @@ impl Ide {
     /// tell frontends.
     pub(crate) fn extensions_changed(&mut self) {
         self.rebuild_contributions();
+        // Inspectors and listing providers of disabled modules go, and
+        // ecosystems no remaining language uses stop being probed
+        // (EM-008).
+        let disabled: BTreeSet<String> = self
+            .extensions
+            .records()
+            .iter()
+            .filter(|r| !r.is_enabled())
+            .map(|r| r.id.clone())
+            .collect();
+        self.artifacts.set_disabled_modules(disabled);
+        self.toolchains_deactivate_unowned();
         // What a disabled, invalid or ungranted extension registered on
         // screen goes with it (its views, tab types and status items).
         let gone: Vec<String> = self

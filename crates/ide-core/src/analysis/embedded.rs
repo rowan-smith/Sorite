@@ -90,6 +90,9 @@ struct Host {
     unanalysed: usize,
     /// Analysers the posted regions use.
     analysers: Vec<ProviderId>,
+    /// The analysers the regions had when they were posted, posted or not
+    /// (EM-008: a change means an embedded language came or went).
+    available: Vec<ProviderId>,
     /// The last region formatting that was used.
     format_report: Option<FormatReport>,
 }
@@ -220,6 +223,38 @@ impl Ide {
                 self.analysis.embedded.hosts.remove(&id);
             }
         }
+        // Hosts whose regions' analysers changed (an embedded language's
+        // extension was disabled or enabled, EM-008): their results go
+        // and the regions are posted again to whoever analyses them now.
+        let posted: Vec<DocumentId> = self
+            .analysis
+            .embedded
+            .hosts
+            .iter()
+            .filter(|(_, h)| h.posted.is_some())
+            .map(|(id, _)| *id)
+            .collect();
+        for id in posted {
+            let host = &self.analysis.embedded.hosts[&id];
+            let Some(set) = host.set.clone() else {
+                continue;
+            };
+            let mut now: Vec<ProviderId> = Vec::new();
+            for region in &set.regions {
+                if let Some(p) = self.region_analyser(&region.target.language)
+                    && !now.contains(&p)
+                {
+                    now.push(p);
+                }
+            }
+            now.sort();
+            if host.available != now {
+                self.embedded_unpublish(id);
+                if let Some(host) = self.analysis.embedded.hosts.get_mut(&id) {
+                    host.posted = None;
+                }
+            }
+        }
         // New hosts.
         let ids: Vec<DocumentId> = self.documents.keys().copied().collect();
         for id in ids {
@@ -245,6 +280,7 @@ impl Ide {
                     published: Vec::new(),
                     unanalysed: 0,
                     analysers: Vec::new(),
+                    available: Vec::new(),
                     format_report: None,
                 },
             );
@@ -276,10 +312,14 @@ impl Ide {
             let mut unanalysed = 0;
             let mut posted = 0;
             let mut analysers: Vec<ProviderId> = Vec::new();
+            let mut available: Vec<ProviderId> = Vec::new();
             for (index, region) in set.regions.iter().enumerate() {
                 let Some(provider) = self.region_analyser(&region.target.language) else {
                     continue;
                 };
+                if !available.contains(&provider) {
+                    available.push(provider.clone());
+                }
                 if posted >= MAX_ANALYSED_REGIONS || budget == 0 {
                     unanalysed += 1;
                     continue;
@@ -317,6 +357,8 @@ impl Ide {
                 host.posted = Some(revision);
                 host.unanalysed = unanalysed;
                 host.analysers = analysers;
+                available.sort();
+                host.available = available;
                 // Regions that no longer exist lose their results.
                 host.results
                     .retain(|index, _| (*index as usize) < set.regions.len());

@@ -144,8 +144,33 @@ pub struct ExtensionRecord {
     pub lifecycle: Lifecycle,
     /// Accepted problems to show (old ids, for example).
     pub notes: Vec<String>,
+    /// Ends each time the record stops being enabled (EM-008): work the
+    /// host started under an earlier value is stale and its results are
+    /// dropped ([`ExtensionRegistry::lease_live`]).
+    pub generation: u64,
+    /// The host is still stopping work it owned after a disable, or could
+    /// not (EM-008). While set it cannot be enabled again.
+    pub teardown: Option<Teardown>,
     wanted: bool,
     fixed: Option<ExtensionState>,
+}
+
+/// A disable whose owned work has not all ended (EM-008).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Teardown {
+    /// What is still running, or why it failed.
+    pub reason: String,
+    /// A bound was exceeded or a step failed: reported as *disable failed*.
+    pub failed: bool,
+    /// When the disable began (the bound runs from here).
+    pub started: std::time::Instant,
+}
+
+/// Work started for an extension under one of its generations (EM-008).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Lease {
+    pub extension: String,
+    pub generation: u64,
 }
 
 impl ExtensionRecord {
@@ -352,6 +377,8 @@ impl ExtensionRegistry {
                     state: ExtensionState::Invalid(reason.clone()),
                     lifecycle: Lifecycle::Failed,
                     notes,
+                    generation: 0,
+                    teardown: None,
                     wanted: false,
                     fixed: Some(ExtensionState::Invalid(reason)),
                 }
@@ -427,6 +454,8 @@ impl ExtensionRegistry {
             state: ExtensionState::Disabled,
             lifecycle: Lifecycle::Installed,
             notes,
+            generation: 0,
+            teardown: None,
             wanted,
             fixed,
         }
@@ -565,6 +594,11 @@ impl ExtensionRegistry {
                 _ => Lifecycle::Failed,
             };
             if record.state != state {
+                if record.state == ExtensionState::Enabled {
+                    // Its generation ends: later results of earlier work
+                    // are dropped by the host.
+                    record.generation += 1;
+                }
                 record.state = state;
                 changed = true;
             }
@@ -792,6 +826,8 @@ impl ExtensionRegistry {
                         state: ExtensionState::Invalid(message.clone()),
                         lifecycle: Lifecycle::Failed,
                         notes: Vec::new(),
+                        generation: 0,
+                        teardown: None,
                         wanted: false,
                         fixed: Some(ExtensionState::Invalid(message)),
                     });
@@ -816,6 +852,19 @@ impl ExtensionRegistry {
             {
                 return Err(format!("extension `{id}` cannot be enabled: {reason}"));
             }
+            if enabled && let Some(teardown) = &record.teardown {
+                return Err(if teardown.failed {
+                    format!(
+                        "extension `{id}` could not be disabled completely ({}); disable it again to retry",
+                        teardown.reason
+                    )
+                } else {
+                    format!(
+                        "extension `{id}` is still stopping its work ({}); enable it when that ends",
+                        teardown.reason
+                    )
+                });
+            }
             if record.fixed.is_none() && record.wanted != enabled {
                 record.wanted = enabled;
                 changed = true;
@@ -829,6 +878,56 @@ impl ExtensionRegistry {
             self.resolve();
         }
         Ok(changed)
+    }
+
+    /// A lease on `id`'s current generation, while it is enabled.
+    pub fn lease(&self, id: &str) -> Option<Lease> {
+        self.records
+            .iter()
+            .find(|r| r.id == id && r.is_enabled())
+            .map(|r| Lease {
+                extension: r.id.clone(),
+                generation: r.generation,
+            })
+    }
+
+    /// Work under `lease` may still publish: the extension is enabled and
+    /// in the same generation.
+    pub fn lease_live(&self, lease: &Lease) -> bool {
+        self.records
+            .iter()
+            .any(|r| r.id == lease.extension && r.is_enabled() && r.generation == lease.generation)
+    }
+
+    /// Record that `id`'s owned work is still ending (`failed`: it could
+    /// not be ended), or clear it with `None`. Changes the status shown.
+    pub fn set_teardown(&mut self, id: &str, teardown: Option<Teardown>) {
+        for record in self.records.iter_mut().filter(|r| r.id == id) {
+            if record.teardown != teardown {
+                record.teardown = teardown.clone();
+                self.generation += 1;
+            }
+        }
+    }
+
+    /// The enabled extensions that require `id`, directly or not, in
+    /// dependency order (nearest first).
+    pub fn dependents_of(&self, id: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut frontier = vec![id.to_owned()];
+        while let Some(next) = frontier.pop() {
+            for record in self.records.iter().filter(|r| r.is_enabled()) {
+                let requires = record
+                    .manifest
+                    .as_ref()
+                    .is_some_and(|m| m.requires.iter().any(|d| d.id == next));
+                if requires && record.id != id && !out.contains(&record.id) {
+                    out.push(record.id.clone());
+                    frontier.push(record.id.clone());
+                }
+            }
+        }
+        out
     }
 
     /// What the user must approve before `id` may be enabled here, if

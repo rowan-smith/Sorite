@@ -31,7 +31,6 @@
 
 ## Order
 
-- 008 — Disable contract and deactivation in every owning subsystem (`008-disable-contract.md`)
 - 009 — Git as the bundled extension sorite.git (`009-git-bundled.md`)
 - 010 — Themes, icon packs and keymaps as bundled packs (`010-themes-icons-keymaps.md`)
 - 011 — AI provider kinds, toolchain probes, debug and test bindings (`011-ai-toolchains-debug-test.md`)

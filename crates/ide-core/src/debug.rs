@@ -220,6 +220,9 @@ pub(crate) struct Active {
     preparing: Option<Preparing>,
     /// The language server kept running for this session's adapter.
     held: Option<ServiceKey>,
+    /// The extension whose language provided the plan (EM-008): disabling
+    /// it stops the session.
+    pub(crate) owner: Option<String>,
     /// Who answers for the session: the person, or the agent session that
     /// launched it (children inherit it). Only the person's sessions take
     /// focus or move the editor.
@@ -977,6 +980,9 @@ impl Ide {
             DebugRequest::Module { .. } => plan.cwd.clone(),
             DebugRequest::Attach { .. } | DebugRequest::Connect { .. } => {
                 evidence.lock().unwrap_or_else(|p| p.into_inner()).done = true;
+                let owner = project
+                    .and_then(|id| self.project(id))
+                    .and_then(|p| self.language_owner(&p.language));
                 self.debug.sessions.push(Active {
                     id,
                     label: label.to_owned(),
@@ -993,6 +999,7 @@ impl Ide {
                     seen_version: 0,
                     preparing: None,
                     held: None,
+                    owner,
                     holder,
                 });
                 self.debug_prepare(id, held);
@@ -1054,6 +1061,7 @@ impl Ide {
             seen_version: 0,
             preparing: None,
             held: None,
+            owner: self.language_owner(&language),
             holder,
         });
         self.debug_prepare(id, held);
@@ -1434,6 +1442,14 @@ impl Ide {
         let id = self.debug_provider_of(project)?;
         let version = self.providers.get(&id)?.contract();
         Some((id, version))
+    }
+
+    /// The extension that contributes `language`, if one does.
+    pub(crate) fn language_owner(&self, language: &ide_languages::LanguageId) -> Option<String> {
+        match &self.languages.get(language)?.source {
+            ide_languages::DefinitionSource::Extension(id) => Some(id.clone()),
+            _ => None,
+        }
     }
 
     /// The debug provider of a discovered project.
@@ -2253,8 +2269,10 @@ impl Ide {
                 return Err(e);
             }
         };
+        let mut parent_owner = None;
         if let Some(parent) = self.debug.sessions.iter().find(|a| a.id == parent) {
             session.inherit_masks(&parent.session);
+            parent_owner = parent.owner.clone();
         }
         self.debug.sessions.push(Active {
             id,
@@ -2272,6 +2290,7 @@ impl Ide {
             seen_version: 0,
             preparing: None,
             held: None,
+            owner: parent_owner,
             holder,
         });
         self.agent_child_started(holder, id);

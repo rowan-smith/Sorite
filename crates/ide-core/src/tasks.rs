@@ -13,7 +13,7 @@
 //! is inferred from the exit code.
 
 use crate::invalidations::Invalidation;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::fmt;
 use std::io::Read;
@@ -407,6 +407,10 @@ struct RunShared {
     cancel: AtomicBool,
     /// Trust was revoked (or the workspace closed): kill without grace.
     revoked: AtomicBool,
+    /// The extension whose provider produced the run was disabled (its
+    /// generation ended, EM-008): the run is cancelled and nothing it
+    /// reports later is kept.
+    disabled_by: Mutex<Option<String>>,
     parser: Mutex<Box<dyn OutputParser>>,
     limits: TaskLimits,
     /// A test listing or run (Phase 3 026): resolved with the provider's
@@ -940,6 +944,7 @@ impl Ide {
             }),
             cancel: AtomicBool::new(false),
             revoked: AtomicBool::new(false),
+            disabled_by: Mutex::new(None),
             parser: Mutex::new(Box::new(RawOutput)),
             limits,
             tests,
@@ -1031,6 +1036,45 @@ impl Ide {
             }
             _ => {}
         }
+    }
+
+    /// Cancel the live runs whose provider is one of `providers` because
+    /// `extension` is being disabled (EM-008): later results are dropped.
+    /// Returns how many were asked to stop.
+    pub(crate) fn tasks_cancel_owned(
+        &mut self,
+        extension: &str,
+        providers: &BTreeSet<String>,
+    ) -> usize {
+        let owned: Vec<RunId> = self
+            .tasks
+            .runs
+            .iter()
+            .filter(|r| {
+                matches!(&r.provenance, Provenance::Provider(p) if providers.contains(p.as_str()))
+                    && lock(&r.inner).state.is_active()
+            })
+            .map(|r| r.id)
+            .collect();
+        for id in &owned {
+            if let Some(run) = self.tasks.run(*id) {
+                *lock(&run.disabled_by) = Some(extension.to_owned());
+            }
+            self.cancel_task(*id);
+        }
+        owned.len()
+    }
+
+    /// Runs cancelled for `extension`'s disable that are still ending.
+    pub(crate) fn tasks_owned_live(&self, extension: &str) -> usize {
+        self.tasks
+            .runs
+            .iter()
+            .filter(|r| {
+                lock(&r.disabled_by).as_deref() == Some(extension)
+                    && lock(&r.inner).state.is_active()
+            })
+            .count()
     }
 
     /// Provider task configurations depend on discovery over every root:
@@ -2094,8 +2138,10 @@ fn launch(
         lock(&run.parser).finish(&mut items);
         let mut inner = lock(&run.inner);
         let cwd = inner.cwd.clone().unwrap_or_else(|| run.root.clone());
-        for item in items {
-            keep_item(&mut inner, item, &run.root, &cwd, item_limit(run));
+        if lock(&run.disabled_by).is_none() {
+            for item in items {
+                keep_item(&mut inner, item, &run.root, &cwd, item_limit(run));
+            }
         }
     }
     let state = if run.revoked.load(Ordering::SeqCst) {
@@ -2261,7 +2307,9 @@ fn parse_line(run: &RunShared, stream: OutputStream, line: &[u8]) {
             "the output parser failed on a line".into(),
         ));
     }
-    if items.is_empty() {
+    // Results of a run whose extension was disabled are dropped here, in
+    // the core, whatever the provider's parser produced (EM-008).
+    if items.is_empty() || lock(&run.disabled_by).is_some() {
         return;
     }
     let mut inner = lock(&run.inner);

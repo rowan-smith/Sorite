@@ -24,6 +24,7 @@ Evidence for the [extension management queue](./extension-management.md) (`/next
 | EM-005C | Provider-neutral VCS change markers | Done |
 | EM-006 | Checkpoint A | Accepted (see owner review) |
 | EM-007 | Status model and lazy activation | Done |
+| EM-008 | Disable contract | Done |
 
 ## EM-001 — Reconciliation and baseline
 
@@ -521,6 +522,34 @@ Same VM (4 vCPUs), release `sorite-perf --extension-baseline --iterations 20`, t
 | 100 enable and disable cycles (total) | 211 to 218 | 209 to 212 |
 
 The first lazy build rebuilt the registries on every wake (first file 2.4 ms in a debug build, enable 1.5 ms); the behaviour comparison above removed that, giving the parity shown. Start-up does not get faster either: the bundled language extensions register nothing beyond detection data, so lazy activation is about status, ordering and future behaviour, not a start-up saving. macOS and Windows were not measured.
+
+## EM-008 — Disable contract {#em-008}
+
+**Result:** done on `claude/project-thread-d20nhx`.
+
+### What changed
+
+- **Plan first.** `Ide::extension_disable_plan(id)` lists the enabled dependents (transitively), the work it and they own, and unsaved documents in its languages. `Ide::disable_extension(id, DisableChoice)` refuses with the plan until the person agrees to disable the dependents and stop the work. `set_extension_enabled(id, false)` stays the confirmed programmatic path (work stopped, dependents fail for the missing requirement, as before).
+- **Owned work:** task, test and analysis runs whose provenance is one of the extension's providers; debug sessions whose program's language it contributes (`Active.owner`, inherited by child sessions); a refactoring preview its language server proposed (closed, never applied). Agent-held runs and sessions are included, so agent cleanup (AG-005) is not a separate path.
+- **Ordered apply** (`apply_disable`): disable the records (refuses activation, ends the generation), cancel owned runs and stop owned sessions, persist the choice, then `extensions_changed`: unregister contributions, stop servers no remaining language uses, analysers forgotten, presentation unregistered, artifact inspectors and listing providers of disabled modules dropped (`ArtifactState::set_disabled_modules`; open inspections become *"`<module>` is disabled"*; registrations made after start-up are kept), ecosystems with no remaining language no longer probed (`toolchains_deactivate_unowned`; the toolchain listing probes only ecosystems of registered languages). Settings and grants are kept.
+- **Generations.** `ExtensionRecord::generation` ends whenever a record leaves the enabled state; `lease`/`lease_live` expose it. Results dropped in the core: a run cancelled for a disable keeps nothing its parser reports afterwards (`RunShared.disabled_by`); an artifact inspection finishing for a disabled module is discarded; embedded hosts whose region analysers changed are unpublished and posted again (this was a real gap: disabling `sorite.sql` left its `(embedded)` diagnostics on host documents); discovery, analysers and servers already carried generations.
+- **Status.** A record with work still ending shows *Disabled, stopping: 1 run* (transient) and refuses enabling; past `TEARDOWN_BOUND` (10 s) it shows *Failed, disable failed: still running…*, still prevented from activating; disabling again retries. The check runs in the turn only while a teardown is recorded.
+- **Shared resources.** A language server several languages use keeps running while any of their extensions is enabled (existing behaviour of `apply_language_changes`, now tested). Persisted indexes, toolchain caches and configuration are kept; processes Sorite did not start are never selected (everything goes through the core's own run and session records).
+- **Native UI.** The Extensions view's **Disable** asks first when the plan has dependents, owned work or unsaved files (*Disable Rust?*), with **Cancel** focused.
+
+### Tests
+
+- `ide-core` `tests/extension_disable.rs` (new, core tier): plan then apply with a running provider task whose late problem is dropped, the dependent disabled too, the unsaved document kept as plain text with its edits, settings kept, re-enable restores; "disabled is dead" for bundled Python and SQL (language, discovery, toolchain probes including the listing, activation events, SQL plan inspector and an open plan made inert, embedded diagnostics) with restore on enable; a shared server survives disabling one of its two owners and stops with the last; 100 rapid cycles end 100 generations and leave no teardown, run or lost dependant; debug sessions of the disabled language stop while another extension's keep running.
+- `ide-extensions` registry: `generations_leases_and_teardown_state` (lease ends, dependants' generations end, stopping and failed statuses, enabling refused until cleared, new generation after).
+- `sorite-desktop`: `disabling_an_extension_with_a_dependent_asks_first` (prompt, Cancel changes nothing, Disable disables both).
+- Regression: `ide-core` lib (287) and 33 integration suites (analysis, artifacts, tasks, debugger, toolchains, tool_discovery, managed_toolchains, languages, extensions, foundations, contracts, decorations, rainbow*, declared_adapters, presentation, nested_trust, multi_root, startup, session, workspace_session, project_model, targets, test_explorer, run_configs, agent_cleanup, agent_tests, workspace_analysis, refactoring and others), `ide-extensions`, `ide-workbench`, `sorite-desktop` (284), both clippy runs.
+
+### Limits and measurements
+
+- The core-level path from *stopping* to *disable failed* is not exercised end to end: every test process ends on the polite stop well within the bound. Its status, refusal and retry are tested in the registry.
+- Enabling during a teardown is refused with the reason rather than queued.
+- Services operations and streams join the contract with the Services subsystem (DS packages); watchers are core-owned (no per-extension watcher exists yet).
+- Teardown time (advisory): `disable_sorite_python` in `sorite-perf --extension-baseline` stays at 0.87 to 0.96 ms median (EM-007 runs, same VM), within the 250 ms objective; the server's exit grace is not included.
 
 ## Extension modularisation (ADR 0078) {#modularisation}
 

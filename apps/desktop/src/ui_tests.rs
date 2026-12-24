@@ -2203,6 +2203,69 @@ fn a_prediction_is_shown_while_paused_and_hidden_on_resume() {
 /// core, reset all asks first; the breadcrumb returns to the list as it
 /// was; permissions are granted only through the native prompt. Every
 /// control is named, also in a narrow tool window.
+/// EM-008: disabling an extension another one needs shows the native
+/// disable prompt first; Cancel changes nothing, Disable disables both.
+#[test]
+fn disabling_an_extension_with_a_dependent_asks_first() {
+    use ide_core::commands::ids;
+    let f = fixture();
+    let helper = f.config.join("extensions/helper");
+    fs::create_dir_all(&helper).unwrap();
+    fs::write(
+        helper.join("extension.toml"),
+        r#"manifest_version = 5
+id = "acme.helper"
+name = "Marker Helper"
+version = "1.0.0"
+publisher = "Acme"
+requires = ["sorite.todo-highlights"]
+
+[host]
+api = "^0.1"
+"#,
+    )
+    .unwrap();
+    let mut h = launch(&f);
+    frames(&mut h, 2);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(ids::MANAGE_EXTENSIONS, &ctx);
+    frames(&mut h, 3);
+    h.state_mut().extensions.select("sorite.todo-highlights");
+    frames(&mut h, 3);
+    let enabled = |h: &Harness<'static, SoriteApp>, id: &str| {
+        h.state().ide.extensions().get(id).unwrap().is_enabled()
+    };
+    h.get_by_label("Disable TODO Highlights").click();
+    frames(&mut h, 3);
+    h.get_by_label("Disable TODO Highlights?");
+    h.get_by_label("Extensions that need it are disabled too");
+    h.get_by_label("Marker Helper");
+    assert!(enabled(&h, "sorite.todo-highlights"), "nothing changed yet");
+    h.get_by_label("Cancel").click();
+    frames(&mut h, 3);
+    assert!(h.query_by_label("Disable TODO Highlights?").is_none());
+    assert!(enabled(&h, "sorite.todo-highlights"));
+    assert!(enabled(&h, "acme.helper"));
+
+    h.get_by_label("Disable TODO Highlights").click();
+    frames(&mut h, 3);
+    h.get_by_label("Disable").click();
+    frames(&mut h, 3);
+    assert!(!enabled(&h, "sorite.todo-highlights"));
+    assert!(!enabled(&h, "acme.helper"));
+    assert_eq!(
+        h.state()
+            .ide
+            .extensions()
+            .get("acme.helper")
+            .unwrap()
+            .status()
+            .status,
+        ide_core::extensions::Status::Disabled,
+        "disabled with it, not failed"
+    );
+}
+
 #[test]
 fn the_extensions_view_filters_configures_and_grants_natively() {
     use egui::accesskit::Role;
