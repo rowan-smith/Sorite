@@ -96,6 +96,35 @@ After an answer, the conversation tab lists the evidence that was shared (**Evid
 - **Found** means the file or name exists. It does not mean the claim about it is right.
 - Common words in backticks (`None`, `true`, numbers) are not citations. At most 32 files and 32 names are checked per answer. A file cited with a line is read to count its lines (up to 256 KiB per file, 1 MiB per answer); past that, the citation says its lines were not checked.
 
+### Links to results
+
+An answer can point to something Sorite produced, and the conversation lists it under **Results:** as a link that opens the view where that result lives. Each link starts with what it rests on, as a word and an icon:
+
+<ThemedImage
+  alt="Under an answer, Results lists Observed: change to src/lib.rs with an eye icon and Derived: the Inspections tab with a layers icon."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/ai/references-light.png'),
+    dark: useBaseUrl('/img/docs/guides/ai/references-dark.png'),
+  }}
+/>
+
+| Label | Meaning |
+|---|---|
+| **Observed** (eye) | Something Sorite ran or read: a test run, a profile, a file's change, a tool's result |
+| **Authoritative** (shield) | A fact a language provider marks authoritative |
+| **Derived** (layers) | Computed by Sorite and possibly wrong: analyses, inspections, predictions |
+| **Hypothesis** (sparkle) | The model's own claim. **Uncited** when none of the evidence it cites exists |
+
+| Written in the answer | Opens |
+|---|---|
+| `` `test-run:3` `` | the **Tests** window |
+| `` `profile:2` `` | the **Profiler**, with that profile selected |
+| `` `change:src/lib.rs` `` | the comparison of the file's change |
+| `` `evidence:4` `` | the record on its agent session's card in **Agents** |
+| `` `view:architecture` ``, `` `view:inspections` ``, `` `view:refactoring` `` | that view |
+
+Sorite links only what exists now: the run, the profile, a changed file you may share, and evidence of this conversation's own agent sessions. A name that matches nothing, or evidence that two of the conversation's sessions both have, stays plain text. At most 16 per answer. Agents are told to write these; in chat you can ask for them. The **Agents** window labels each evidence record the same way.
+
 ### Workflows that cite evidence
 
 Three AI commands build their answer on what Sorite has computed:

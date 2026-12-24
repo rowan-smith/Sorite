@@ -577,6 +577,17 @@ impl<'a> Tokens<'a> {
     }
 }
 
+/// The icon drawn beside a provenance label (AW-011): never the only sign.
+pub fn of_provenance(p: ide_core::ai_references::Provenance) -> Icon {
+    use ide_core::ai_references::Provenance;
+    match p {
+        Provenance::Observed => Icon::Eye,
+        Provenance::Authoritative => Icon::Shield,
+        Provenance::Derived => Icon::Layers,
+        Provenance::Hypothesis => Icon::Sparkle,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

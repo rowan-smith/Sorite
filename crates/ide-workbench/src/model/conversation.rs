@@ -88,6 +88,10 @@ pub struct ConversationTab {
     turns: Vec<StoredTurn>,
     pub transcript: Transcript,
     pub links: Vec<AnswerLink>,
+    /// References to Sorite's results in the model's text (AW-011): test
+    /// runs, profiles, changes, evidence of this conversation's agent
+    /// sessions, views. The core resolves them.
+    pub references: Vec<ide_core::ai_references::AnswerReference>,
     /// The newest run linked to the conversation, and what it shows.
     pub run: Option<RunId>,
     pub agent: Option<AgentView>,
@@ -151,7 +155,7 @@ impl ConversationTab {
         self.total = total;
         self.trim();
         self.follow_run(ide, id);
-        self.build(ide);
+        self.build(ide, id);
     }
 
     /// Read the page before the loaded turns.
@@ -175,7 +179,7 @@ impl ConversationTab {
         older.append(&mut self.turns);
         self.turns = older;
         self.loaded_from = from;
-        self.build(ide);
+        self.build(ide, id);
     }
 
     fn read(&mut self, ide: &mut Ide, id: &ConversationId, mut from: u32, to: u32) {
@@ -267,7 +271,7 @@ impl ConversationTab {
         }
     }
 
-    fn build(&mut self, ide: &Ide) {
+    fn build(&mut self, ide: &Ide, id: &ConversationId) {
         let mut text = Transcript::default();
         let mut links = Vec::new();
         let mut model_text = String::new();
@@ -311,7 +315,12 @@ impl ConversationTab {
                 text.push(agent.log.line(line), agent.log.look(line));
             }
             collect_links(ide, agent.log.text(), &mut links);
+            if model_text.len() < MAX_TURN_BYTES {
+                model_text.push_str(&cut(agent.log.text(), MAX_TURN_BYTES));
+            }
         }
+        self.references =
+            ide.ai_answer_references(&model_text, &ide.conversation_agent_sessions(id));
         if let Some(answer) = &self.chat_live {
             text.push("", Look::Plain);
             text.push("AI (writing)", Look::Heading);

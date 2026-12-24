@@ -26,6 +26,8 @@ pub(super) enum SessionAct {
     UseCommit(AgentSessionId, u64),
     DismissCommit(AgentSessionId, u64),
     ApproveHttp(AgentSessionId, u64),
+    /// The highlighted evidence row was shown: highlight once.
+    Highlighted,
     DeclineHttp(AgentSessionId, u64),
 }
 
@@ -219,7 +221,12 @@ fn budgets(ui: &mut egui::Ui, b: &mut CharterBudgets) {
 }
 
 /// The session part of a run card in the Agents window.
-pub(super) fn session_card(ui: &mut egui::Ui, session: &SessionRow, acts: &mut Vec<SessionAct>) {
+pub(super) fn session_card(
+    ui: &mut egui::Ui,
+    session: &SessionRow,
+    highlight: Option<(AgentSessionId, u64)>,
+    acts: &mut Vec<SessionAct>,
+) {
     let c = style::colors(ui.ctx());
     let t = style::tokens(ui.ctx());
     ui.add_space(t.spacing.s);
@@ -349,20 +356,32 @@ pub(super) fn session_card(ui: &mut egui::Ui, session: &SessionRow, acts: &mut V
         });
     }
     if !session.evidence.is_empty() {
+        let wanted = highlight
+            .filter(|(s, _)| *s == session.id)
+            .map(|(_, id)| id);
         egui::CollapsingHeader::new(format!("Evidence ({})", session.evidence.len()))
             .id_salt(("agent-evidence", session.id.0))
+            .open(wanted.is_some().then_some(true))
             .show(ui, |ui| {
                 for e in &session.evidence {
-                    ui.horizontal_wrapped(|ui| {
-                        // The kind is a word, never only a colour.
-                        let color = match e.kind {
-                            "Observed" => c.success,
-                            "Predicted" => c.accent,
-                            _ => c.muted,
-                        };
-                        ui.colored_label(color, format!("{} #{}", e.kind, e.id));
+                    let row = ui.horizontal_wrapped(|ui| {
+                        // The provenance is an icon and a word, never only
+                        // a colour (AW-011).
+                        super::ai_workbench_ui::provenance_icon(ui, e.provenance);
+                        let mut head = format!("{} #{}", e.kind, e.id);
+                        if e.uncited {
+                            head.push_str(" (uncited)");
+                        }
+                        let color = if e.uncited { c.warning } else { c.muted };
+                        ui.colored_label(color, head);
                         ui.label(&e.text);
                     });
+                    if wanted == Some(e.id) {
+                        row.response
+                            .highlight()
+                            .scroll_to_me(Some(egui::Align::Center));
+                        acts.push(SessionAct::Highlighted);
+                    }
                 }
             });
     }
@@ -407,6 +426,10 @@ impl SoriteApp {
             SessionAct::UseCommit(id, commit) => self.use_agent_commit(id, commit),
             SessionAct::DismissCommit(id, commit) => {
                 self.ide.dismiss_agent_commit_proposal(id, commit);
+                Ok(())
+            }
+            SessionAct::Highlighted => {
+                self.agents.highlight = None;
                 Ok(())
             }
             SessionAct::ApproveHttp(id, request) => {

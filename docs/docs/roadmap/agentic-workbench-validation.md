@@ -618,3 +618,36 @@ Not measured at this checkpoint; AW-013 measures. By construction: nothing is ac
 
 All outstanding limitations and verification requirements are carried forward. No scope expansion or frontend migration is authorised.
 
+
+## AW-011: Engineering integration and provenance {#aw-011}
+
+Answers link to Sorite's own results, and every AI surface labels what it shows with one provenance taxonomy (specification sections 8 and 9).
+
+### What changed
+
+- **Provenance** (`ide_core::ai_references::Provenance`): Observed, Authoritative, Derived, Hypothesis, mapped from the context classes of P4-033 (`FactClass`) and from agent evidence (ADR 0076: predictions are Derived). Drawn with a label and an icon (eye, shield, layers, sparkle; `ide_workbench::model::icons::of_provenance`). A hypothesis whose citations name no existing record is "uncited" (`Ide::evidence_provenance`).
+- **References** (`Ide::ai_answer_references`): backticked `evidence:N`, `test-run:N`, `profile:N`, `change:path`, `view:architecture`, `view:inspections`, `view:refactoring`. The core resolves each to what exists now. Evidence is resolved only in the conversation's own agent sessions (`Ide::conversation_agent_sessions`), and a number two of them share stays text. Changes must be changed files that may be shared. At most 16 per answer. Reference tokens are never taken as symbol names, so citation checks and symbol links skip them.
+- **Navigation**: the conversation tab lists them under **Results:**. Evidence opens the Agents window, expands the session's evidence and scrolls to the record once; test runs open the Tests window; profiles open the Profiler with the profile selected; changes open the comparison; the views open as named.
+- **Agents window**: evidence rows carry the provenance icon and word, and "(uncited)" in warning colour.
+- **Agent instructions**: the agent's working instructions ask it to refer to results this way.
+- Consumes existing capabilities only: no new AI service, store or background work; resolution is bounded bookkeeping on the owner thread when a tab is rebuilt.
+- **Guide.** [Links to results](../guides/ai.md#links-to-results), with a native screenshot (`guides/ai/references`, Rust example workspace under real Git).
+
+### Required tests
+
+| Requirement | Test |
+|---|---|
+| Provenance rendering | `every_answer_reference_opens_its_authoritative_view` (desktop): the Agents window shows `Hypothesis #N (uncited)`; reference provenance Hypothesis and uncited; screenshot shows icons beside labels |
+| Hostile citations | `answer_references_resolve_only_existing_results_of_the_conversation` (`crates/ide-core/tests/agent_tests.rs`): unknown evidence and runs, negative and overlong numbers, `profile:1` with no profile, `change:../x` and absolute paths, unknown views, empty ids, wrong case, `::`, references in code fences: all plain text; evidence outside the conversation's sessions refused; a number in two sessions refused; at most 16; cited vs uncited hypotheses. `references_are_never_symbol_names` (unit) |
+| Navigation per reference kind | Desktop test above: evidence (Agents window shown, record expanded, highlight cleared), change (comparison opened), test run (Tests window), profile (Profiler, selected), architecture view, Inspections tab, refactoring preview |
+
+### Checks
+
+- `cargo test -p ide-core --features testing`: library tests (287), `agent_tests` (7), `agent_evidence` (8), `ai_links` (1), `ai_workflows_evidence` (2), `ai_repository_context` (5), `ai_tools` (6), `symbol_index` (9): all pass. `cargo test -p ide-ai` passes.
+- `cargo test -p sorite-desktop --bin sorite` for `agent` (8, including the new navigation test), `conversation` (5), `shell` (44) and the view boundary check; `ide-workbench` tests pass.
+- Workspace clippy and the Windows cross clippy are clean, as are `cargo fmt`, the language-matrix and reference checks, and the docs build.
+
+### Limits
+
+- Exercised on Linux. Windows and macOS were not run locally.
+- Test-run references open the Tests window, which shows the latest results rather than that run.

@@ -252,6 +252,8 @@ One display taxonomy, mapped onto existing records (no new evidence store):
 
 Each is drawn with a label and an icon, never by colour alone, and a hypothesis without resolvable citations is marked "uncited".
 
+Implemented in AW-011 as `ide_core::ai_references::Provenance` (icons: eye, shield, layers, sparkle). Answers reference results as backticked `evidence:N`, `test-run:N`, `profile:N`, `change:path` and `view:architecture|inspections|refactoring`. The core resolves them (`Ide::ai_answer_references`) to what exists, evidence only within the conversation's own agent sessions and never when two of them share the number, at most 16 per answer. Each opens its authoritative view. Services and databases have no references until they are approved.
+
 ## 10. Performance and resource requirements
 
 | Area | Requirement |

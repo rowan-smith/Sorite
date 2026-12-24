@@ -5655,6 +5655,213 @@ fn git_in(root: &Path, args: &[&str]) -> String {
 /// AG-015: a change set the agent proposed is shown on its session's card;
 /// Use in Commit stages exactly its files and puts the message in the
 /// Version Control window's commit box; nothing is committed.
+/// AW-011: every kind of reference to a Sorite result opens its
+/// authoritative view, and the Agents window labels evidence with its
+/// provenance (icon and word), an uncited hypothesis marked.
+#[test]
+fn every_answer_reference_opens_its_authoritative_view() {
+    use ide_core::ai_references::{Provenance, ReferenceTarget as T};
+    use ide_core::contracts::wire::{CharterRequest, RootId};
+    let ai = fake_ai(vec![Reply::Stream(
+        vec!["1. Check the tests".into()],
+        Duration::ZERO,
+    )]);
+    let f = fixture();
+    fs::write(
+        f.root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"app\", \"sums\"]\nresolver = \"2\"\n",
+    )
+    .unwrap();
+    for (path, text) in [
+        (
+            "app/Cargo.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nsums = { path = \"../sums\" }\n",
+        ),
+        (
+            "app/src/main.rs",
+            "fn main() {\n    old();\n}\nfn old() {}\n",
+        ),
+        (
+            "sums/Cargo.toml",
+            "[package]\nname = \"sums\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        (
+            "sums/src/lib.rs",
+            "pub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n\n#[test]\nfn adds() {\n    assert_eq!(add(1, 2), 3);\n}\n",
+        ),
+        ("capture.folded", "main;parse 40\nmain;render 60\n"),
+    ] {
+        let path = f.root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    git_in(&f.root, &["init", "-q"]);
+    git_in(&f.root, &["add", "."]);
+    git_in(&f.root, &["commit", "-q", "-m", "init"]);
+    fs::write(f.root.join("notes.md"), "# Notes\n\nChanged.\n").unwrap();
+    agent_settings(&f, &ai.url);
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h.state_mut().ide.set_workspace_sharing(true).unwrap();
+    h.state_mut().ide.vcs_activate();
+    h.state_mut().ide.request_projects().unwrap();
+    let notes = f.root.join("notes.md");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !(h.state().ide.vcs_path_status(&notes).is_some()
+        && !h.state().ide.test_projects().is_empty()
+        && h.state().ide.architecture_offered())
+    {
+        assert!(Instant::now() < deadline, "the change, tests and model");
+        if matches!(
+            h.state().ide.projects(),
+            ide_core::ProjectsState::NotRequested
+        ) {
+            let _ = h.state_mut().ide.request_projects();
+        }
+        frames(&mut h, 1);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Evidence: a session of the conversation's run, with an uncited
+    // hypothesis.
+    command(&mut h, "sorite.ai.showAgents");
+    let (conversation, run) = h
+        .state_mut()
+        .ide
+        .conversation_new_run("Check the tests", false, true)
+        .unwrap();
+    let request = CharterRequest {
+        roots: vec![RootId(h.state().ide.roots()[0].id().0)],
+        configurations: Vec::new(),
+        tests: Vec::new(),
+        classes: vec!["debug.observe".into()],
+        budgets: None,
+        purpose: "Check the tests".into(),
+    };
+    let app = h.state_mut();
+    app.ide.agent_request_charter(run, &request).unwrap();
+    let draft = app.ide.agent_charter_request(run).unwrap().clone();
+    app.ide.agent_approve_charter_request(run, draft).unwrap();
+    let cx = app.ide.ai().agent_slot(run).unwrap().agent.tools.context();
+    let session = cx.agent_session().unwrap().session;
+    assert_eq!(
+        app.ide.conversation_agent_sessions(&conversation),
+        [session]
+    );
+    let claim = app
+        .ide
+        .agent_diagnose(
+            &cx,
+            vec![ide_core::agent_evidence::ClaimRequest {
+                claim: "the sums are right".into(),
+                cites: Vec::new(),
+            }],
+        )
+        .unwrap()
+        .claims[0]
+        .hypothesis
+        .0;
+    let refs = app.ide.ai_answer_references(
+        &format!("`evidence:{claim}` and `change:notes.md`"),
+        &app.ide.conversation_agent_sessions(&conversation),
+    );
+    assert_eq!(refs.len(), 2, "{refs:?}");
+    assert_eq!(refs[0].provenance, Provenance::Hypothesis);
+    assert!(refs[0].uncited);
+    assert_eq!(refs[1].target, T::Change(notes.clone()));
+    h.state_mut().hide_view(ide_core::ai_workbench::AGENTS_VIEW);
+    frames(&mut h, 2);
+    h.state_mut().open_reference(refs[0].target.clone());
+    frames(&mut h, 3);
+    assert!(
+        h.state()
+            .shell_view_shown(ide_core::ai_workbench::AGENTS_VIEW)
+    );
+    // Expanded at the record, labelled by word, then no longer held.
+    h.get_by_label(&format!("Hypothesis #{claim} (uncited)"));
+    assert_eq!(h.state().agents.highlight, None);
+
+    // A change opens its comparison.
+    let before = h.state().diff_tabs.pages.len();
+    h.state_mut().open_reference(T::Change(notes.clone()));
+    frames(&mut h, 2);
+    assert_eq!(h.state().diff_tabs.pages.len(), before + 1);
+
+    // A test run: the Tests view.
+    h.state_mut().open_reference(T::TestRun(1));
+    frames(&mut h, 2);
+    assert!(h.state().shell_view_shown("tests"));
+
+    // A profile: the Profiler with it selected.
+    let profile = h
+        .state_mut()
+        .ide
+        .import_profile(&f.root.join("capture.folded"))
+        .unwrap();
+    h.state_mut().open_reference(T::Profile(profile.0));
+    wait_until(&mut h, "the profile selected", |app| {
+        app.profiler
+            .selected
+            .as_ref()
+            .is_some_and(|s| s.id == profile)
+    });
+    assert!(h.state().shell_view_shown("profiler"));
+
+    // The architecture view and the Inspections tab.
+    h.state_mut().open_reference(T::Architecture);
+    frames(&mut h, 2);
+    assert!(
+        h.state()
+            .shell_view_shown(ide_workbench::model::architecture::ARCHITECTURE_VIEW)
+    );
+    h.state_mut().open_reference(T::Inspections);
+    frames(&mut h, 2);
+    assert!(h.state().shell_view_shown("problems"));
+    assert_eq!(
+        h.state().problems.tab,
+        ide_workbench::model::problems::ProblemsTab::Inspections
+    );
+
+    // The refactoring preview, once one is open (a textual replace).
+    let main = f.root.join("app/src/main.rs");
+    h.state_mut().open_path(&main);
+    wait_until(&mut h, "the file", |app| app.active().is_some());
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::F);
+    frames(&mut h, 2);
+    h.get_by_label("Search in files").type_text("old");
+    h.step();
+    h.get_by_label("Replace").click();
+    frames(&mut h, 2);
+    h.get_by_label("Replace with").click();
+    h.step();
+    h.get_by_label("Replace with").type_text("fresh");
+    h.step();
+    h.get_by_label("Search in files").click();
+    frames(&mut h, 2);
+    h.key_press(Key::Enter);
+    wait_until(
+        &mut h,
+        "search results",
+        |app| matches!(app.ide.search_state(), ide_core::search::SearchState::Done(r) if !r.hits.is_empty()),
+    );
+    h.get_by_label("Replace All…").click();
+    frames(&mut h, 2);
+    assert!(h.state().ide.refactoring().is_some());
+    h.state_mut().hide_view("refactoring");
+    frames(&mut h, 1);
+    let refs = h
+        .state()
+        .ide
+        .ai_answer_references("`view:refactoring`", &[]);
+    assert_eq!(refs[0].target, T::Refactoring);
+    h.state_mut().open_reference(T::Refactoring);
+    frames(&mut h, 2);
+    assert!(h.state().shell_view_shown("refactoring"));
+}
+
 /// AG-017: the agent's saved HTTP request waits in the Agents window with
 /// its destination and masked credentials; the person approves it there
 /// and only then does the agent's send go out.

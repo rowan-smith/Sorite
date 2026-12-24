@@ -31,6 +31,8 @@ enum TabAct {
     Send,
     Earlier,
     Open(ide_workbench::model::ai::AnswerLink),
+    /// A reference to a Sorite result (AW-011).
+    Result(ide_core::ai_references::ReferenceTarget),
     Model(Option<String>),
     Reference,
     Run(ide_core::ai::run::RunId, RunAct),
@@ -155,8 +157,9 @@ impl SoriteApp {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                let highlight = self.agents.highlight;
                 for row in &self.agents.rows {
-                    agent_row(ui, row, &mut acts);
+                    agent_row(ui, row, highlight, &mut acts);
                 }
             });
         for act in acts {
@@ -403,6 +406,16 @@ impl SoriteApp {
                 }
             });
         }
+        if !tab.references.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("Results:").color(c.muted));
+                for r in &tab.references {
+                    if reference_link(ui, r).clicked() {
+                        acts.push(TabAct::Result(r.target.clone()));
+                    }
+                }
+            });
+        }
         let theme = self.ide.theme().clone();
         let font_size = self.ide.settings().font_size;
         let (view, follow) = self
@@ -621,6 +634,7 @@ impl SoriteApp {
                 tab.earlier(&mut self.ide, id);
             }
             TabAct::Open(link) => self.ai_act(Act::Open(link)),
+            TabAct::Result(target) => self.open_reference(target),
             TabAct::Model(model) => {
                 if let Err(err) = self.ide.conversation_set_model(id, model.as_deref()) {
                     self.notify(Notice::Warning(err));
@@ -1071,7 +1085,12 @@ fn state_dot(ui: &mut egui::Ui, indicator: Indicator) {
 
 /// One run of the Agents window: its state and figures, then buttons
 /// that act through the AI host or open first-party dialogs.
-fn agent_row(ui: &mut egui::Ui, row: &RunRow, acts: &mut Vec<AgentAct>) {
+fn agent_row(
+    ui: &mut egui::Ui,
+    row: &RunRow,
+    highlight: Option<(ide_core::contracts::wire::AgentSessionId, u64)>,
+    acts: &mut Vec<AgentAct>,
+) {
     use ide_workbench::model::ai::Waiting;
     let c = style::colors(ui.ctx());
     let t = style::tokens(ui.ctx());
@@ -1170,9 +1189,74 @@ fn agent_row(ui: &mut egui::Ui, row: &RunRow, acts: &mut Vec<AgentAct>) {
         }
         if let Some(session) = &row.session {
             let mut session_acts = Vec::new();
-            super::agent_session_ui::session_card(ui, session, &mut session_acts);
+            super::agent_session_ui::session_card(ui, session, highlight, &mut session_acts);
             acts.extend(session_acts.into_iter().map(AgentAct::Session));
         }
     });
     ui.add_space(t.spacing.s);
+}
+
+/// A reference as a link: the provenance icon and label, then what it is
+/// (the label is the accessible name; the icon is never the only sign).
+fn reference_link(
+    ui: &mut egui::Ui,
+    r: &ide_core::ai_references::AnswerReference,
+) -> egui::Response {
+    let text = format!(
+        "{}: {}{}",
+        r.provenance.label(),
+        r.label,
+        if r.uncited { " (uncited)" } else { "" }
+    );
+    ui.horizontal(|ui| {
+        provenance_icon(ui, r.provenance);
+        ui.link(text)
+    })
+    .inner
+}
+
+/// The provenance icon at text height.
+pub(super) fn provenance_icon(ui: &mut egui::Ui, p: ide_core::ai_references::Provenance) {
+    let side = ui.text_style_height(&egui::TextStyle::Body);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
+    let color = ui.visuals().text_color();
+    crate::icons::paint(
+        ui.painter(),
+        rect,
+        ide_workbench::model::icons::of_provenance(p),
+        color,
+    );
+}
+
+impl SoriteApp {
+    /// Open the authoritative view of a reference (AW-011). The core
+    /// resolved it when the answer was shown; what has gone since says so.
+    pub(super) fn open_reference(&mut self, target: ide_core::ai_references::ReferenceTarget) {
+        use ide_core::ai_references::ReferenceTarget as T;
+        match target {
+            T::Evidence { session, id } => {
+                self.agents.highlight = Some((session, id));
+                self.show_view(ide_core::ai_workbench::AGENTS_VIEW);
+            }
+            T::TestRun(_) => self.show_view("tests"),
+            T::Profile(id) => {
+                self.show_view("profiler");
+                let id = ide_core::profiling::ProfileId(id);
+                if self.ide.performance_profiles().iter().any(|p| p.id == id) {
+                    self.profiler.select(&self.ide, id);
+                } else {
+                    self.notify(Notice::Info("That profile is no longer open".into()));
+                }
+            }
+            T::Change(path) => self.open_comparison(&path, None),
+            T::Architecture => {
+                self.show_view(ide_workbench::model::architecture::ARCHITECTURE_VIEW)
+            }
+            T::Inspections => {
+                self.problems.tab = ide_workbench::model::problems::ProblemsTab::Inspections;
+                self.show_view("problems");
+            }
+            T::Refactoring => self.show_view("refactoring"),
+        }
+    }
 }

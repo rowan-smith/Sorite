@@ -23,6 +23,7 @@ mod ai_context_sources;
 mod ai_edit;
 mod ai_host;
 pub mod ai_links;
+pub mod ai_references;
 pub mod ai_retrieval;
 pub mod ai_session;
 pub mod ai_tools;

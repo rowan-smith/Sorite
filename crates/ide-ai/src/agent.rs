@@ -54,8 +54,10 @@ pub const AGENT_SYSTEM: &str = "You are a coding agent inside a code editor, car
 approved plan with the tools offered. Read before proposing. Change code only with \
 sorite.propose_edit; the user reviews every proposal and may reject it. Run builds and tests \
 only with sorite.run_task, by task id; the user approves each run. Report actual results from \
-tools, never guesses, and say plainly what is unresolved. When you are done, answer without \
-calling tools: summarise what changed, what the build and tests reported and what remains.";
+tools, never guesses, and say plainly what is unresolved. Refer to results the tools gave you \
+in backticks so the user can open them: `evidence:N`, `test-run:N`, `profile:N`, \
+`change:path`. When you are done, answer without calling tools: summarise what changed, what \
+the build and tests reported and what remains.";
 
 /// Hard bounds on one run. Only the user sets them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

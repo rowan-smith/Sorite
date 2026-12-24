@@ -348,6 +348,10 @@ impl Ide {
 /// The last segment of a name written in an answer, when it can be a
 /// symbol: `Config::load()` gives `load`.
 pub(crate) fn symbol_name(name: &str) -> Option<&str> {
+    // `evidence:3`, `view:architecture`: references (AW-011), not names.
+    if crate::ai_references::is_reference(name) {
+        return None;
+    }
     let last = name
         .rsplit(['.', ':'])
         .find(|s| !s.is_empty())?

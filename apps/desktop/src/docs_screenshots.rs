@@ -1431,6 +1431,48 @@ fn ai_chat(theme: &str) {
     shoot(&mut h, "guides/ai/chat", theme);
 }
 
+/// References to Sorite results in an answer (AW-011): under the
+/// conversation, each with its provenance icon and label, opening the
+/// comparison of a changed file or the Inspections tab.
+fn ai_references(theme: &str) {
+    let url = stub_model(
+        "The rate is set in `with_vat`, and your edit in `change:src/lib.rs` moves it to 21%. The Inspections tab (`view:inspections`) lists what the last analysis found.",
+    );
+    let ws = example(theme, "rust").settings(&ai_settings_for(theme, &url));
+    git(&ws.root, &["init", "-q"]);
+    git(&ws.root, &["add", "."]);
+    git(&ws.root, &["commit", "-q", "-m", "Shop"]);
+    let lib = ws.path("src/lib.rs");
+    let text = std::fs::read_to_string(&lib).unwrap();
+    std::fs::write(&lib, text.replacen("12 / 10", "121 / 100", 1)).unwrap();
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &lib);
+    h.state_mut().ide.set_workspace_sharing(true).unwrap();
+    h.state_mut().ide.vcs_activate();
+    wait_long(&mut h, "the change", |app| {
+        app.ide.vcs_path_status(&lib).is_some()
+    });
+    h.state_mut().open_chat();
+    frames(&mut h, 2);
+    h.get_by_label("Message to AI").click();
+    h.step();
+    h.get_by_label("Message to AI")
+        .type_text("What did my change do to the VAT rate?");
+    h.step();
+    h.get_by_label("Preview and Send…").click();
+    wait_until(&mut h, "the preview", |app| {
+        app.ide.ai().preview().is_some()
+    });
+    frames(&mut h, 4);
+    h.get_by_label("Send").click();
+    wait_until(&mut h, "the answer", |app| {
+        app.ide.ai().chat.status == "Done"
+    });
+    settle(&mut h);
+    h.state_mut().toasts.clear();
+    shoot(&mut h, "guides/ai/references", theme);
+}
+
 /// The Sessions window with a few saved conversations (AW-007). The
 /// provider is a local endpoint nothing listens on: listing conversations
 /// sends nothing.
@@ -2736,6 +2778,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/ai/agent-profile", ai_agent_profile, BOTH),
     ("guides/ai/agent-commit", ai_agent_commit, BOTH),
     ("guides/ai/agent-http", ai_agent_http, BOTH),
+    ("guides/ai/references", ai_references, BOTH),
     ("guides/ai/chat", ai_chat, BOTH),
     ("guides/ai/context", ai_context, BOTH),
     ("guides/ai/citations", ai_citations, BOTH),

@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use ide_core::Ide;
 use ide_core::agent_sessions::{AgentSessionState, AgentSessionView};
 use ide_core::ai::run::RunId;
+use ide_core::ai_references::Provenance;
 use ide_core::contracts::wire::AgentSessionId;
 use ide_core::conversation_store::ConversationId;
 
@@ -127,7 +128,12 @@ pub struct AuditLine {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EvidenceLine {
     pub id: u64,
+    /// Observed, derived (a prediction) or hypothesis (AW-011).
+    pub provenance: Provenance,
+    /// The provenance's label.
     pub kind: &'static str,
+    /// A hypothesis none of whose citations resolves: shown "uncited".
+    pub uncited: bool,
     pub text: String,
 }
 
@@ -161,6 +167,9 @@ impl RunRow {
 pub struct Agents {
     pub rows: Vec<RunRow>,
     pub filter: Filter,
+    /// The evidence record a conversation's reference opened (AW-011):
+    /// the window expands it and scrolls to it once.
+    pub highlight: Option<(AgentSessionId, u64)>,
     stale: bool,
     visible: bool,
     /// Reads, for tests: nothing is read while hidden.
@@ -450,30 +459,27 @@ fn evidence_lines(ide: &Ide, id: AgentSessionId) -> Vec<EvidenceLine> {
         .take(MAX_EVIDENCE_ROWS)
         .rev()
         .map(|r| {
-            let (kind, text) = match &r.kind {
-                EvidenceKind::Observed(o) => ("Observed", o.summary.clone()),
-                EvidenceKind::Predicted(p) => (
-                    "Predicted",
-                    match &p.unknown {
-                        Some(why) => format!("{} by {}: unknown ({why})", p.resource, p.method),
-                        None => format!("{} by {}", p.resource, p.method),
-                    },
-                ),
+            let text = match &r.kind {
+                EvidenceKind::Observed(o) => o.summary.clone(),
+                EvidenceKind::Predicted(p) => match &p.unknown {
+                    Some(why) => format!("{} by {}: unknown ({why})", p.resource, p.method),
+                    None => format!("{} by {}", p.resource, p.method),
+                },
                 EvidenceKind::Hypothesis(h) => {
                     let cites: Vec<String> = h.cites.iter().map(|c| format!("#{}", c.0)).collect();
                     if cites.is_empty() {
-                        ("Hypothesis", h.claim.clone())
+                        h.claim.clone()
                     } else {
-                        (
-                            "Hypothesis",
-                            format!("{} (cites {})", h.claim, cites.join(", ")),
-                        )
+                        format!("{} (cites {})", h.claim, cites.join(", "))
                     }
                 }
             };
+            let (provenance, uncited) = ide.evidence_provenance(id, r);
             EvidenceLine {
                 id: r.id.0,
-                kind,
+                provenance,
+                kind: provenance.label(),
+                uncited,
                 text,
             }
         })

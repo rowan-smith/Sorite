@@ -463,3 +463,161 @@ fn test_runs_need_the_class_and_a_session() {
     assert!(why.contains("only in an agent session"), "{why}");
     assert!(f.ide.test_runs().is_empty());
 }
+
+/// AW-011: references to Sorite results in an answer resolve only to what
+/// exists and, for evidence, only within the conversation's own sessions;
+/// each carries its provenance, and a hypothesis whose citations resolve
+/// to nothing is uncited. Hostile and ambiguous references stay text.
+#[test]
+fn answer_references_resolve_only_existing_results_of_the_conversation() {
+    use ide_core::ai_references::{MAX_REFERENCES, Provenance, ReferenceTarget};
+    let mut f = agent_fixture();
+    results(&f, &["PASS cart.spect::adds"]);
+    let cx = approve(&mut f, &["cart.spect"]);
+    let session = session_of(&cx);
+    let run = f
+        .ide
+        .agent_tests_run(&cx, SHOP, &[id("adds")], false)
+        .unwrap();
+    finish(&mut f.ide, TestRunId(run));
+    let observed = f
+        .ide
+        .agent_test_results(&cx, run)
+        .unwrap()
+        .evidence
+        .unwrap();
+    let report = f
+        .ide
+        .agent_diagnose(
+            &cx,
+            vec![
+                ClaimRequest {
+                    claim: "adds passes".into(),
+                    cites: vec![observed],
+                },
+                ClaimRequest {
+                    claim: "the cart is fine".into(),
+                    cites: vec![ide_contracts::wire::EvidenceId(999)],
+                },
+            ],
+        )
+        .unwrap();
+    let (cited, uncited) = (report.claims[0].hypothesis.0, report.claims[1].hypothesis.0);
+    let answer = format!(
+        "Ran `test-run:{run}` (`evidence:{}`); `evidence:{cited}` and `evidence:{uncited}`. \
+         Not: `evidence:999`, `test-run:99999`, `test-run:-1`, `test-run:{run}9999999999999`, \
+         `profile:1`, `change:../x`, `change:/etc/passwd`, `view:nope`, `evidence:`, \
+         `Evidence:{cited}`, `test-run::{run}`. See `view:inspections`.\n```\n`test-run:{run}`\n```",
+        observed.0
+    );
+    let refs = f.ide.ai_answer_references(&answer, &[session]);
+    let shown: Vec<(&str, Provenance, bool)> = refs
+        .iter()
+        .map(|r| (r.text.as_str(), r.provenance, r.uncited))
+        .collect();
+    let run_text = format!("test-run:{run}");
+    let observed_text = format!("evidence:{}", observed.0);
+    let cited_text = format!("evidence:{cited}");
+    let uncited_text = format!("evidence:{uncited}");
+    assert_eq!(
+        shown,
+        [
+            (run_text.as_str(), Provenance::Observed, false),
+            (observed_text.as_str(), Provenance::Observed, false),
+            (cited_text.as_str(), Provenance::Hypothesis, false),
+            (uncited_text.as_str(), Provenance::Hypothesis, true),
+            ("view:inspections", Provenance::Derived, false),
+        ]
+    );
+    assert_eq!(refs[0].target, ReferenceTarget::TestRun(run));
+    assert_eq!(
+        refs[1].target,
+        ReferenceTarget::Evidence {
+            session,
+            id: observed.0
+        }
+    );
+    // Evidence belongs to the conversation's sessions only.
+    let none = f.ide.ai_answer_references(&answer, &[]);
+    assert!(
+        none.iter()
+            .all(|r| !matches!(r.target, ReferenceTarget::Evidence { .. }))
+    );
+    assert_eq!(none.len(), 2);
+    // Bounded.
+    let many: String = (0..11)
+        .map(|i| {
+            format!(
+                "`test-run:{0}{run}` `evidence:{0}{1}` ",
+                "0".repeat(i),
+                observed.0
+            )
+        })
+        .collect();
+    assert_eq!(
+        f.ide.ai_answer_references(&many, &[session]).len(),
+        MAX_REFERENCES
+    );
+    // The same number in two of the conversation's sessions is a choice
+    // Sorite does not make: plain text.
+    f.ide.end_agent_session(session);
+    let request = CharterRequest {
+        roots: vec![ide_contracts::wire::RootId(f.ide.roots()[0].id().0)],
+        configurations: Vec::new(),
+        tests: vec!["cart.spect".into()],
+        classes: vec!["tests.run".into()],
+        budgets: None,
+        purpose: "again".into(),
+    };
+    let draft = f.ide.agent_charter_draft(RUN, route(), &request).unwrap();
+    let other = f.ide.approve_agent_charter(draft).unwrap();
+    let cx2 = CallContext::new(
+        Caller::Agent {
+            run: RUN,
+            provider: "p".into(),
+            model: "m".into(),
+        },
+        CancelToken::new(),
+        Deadline::NONE,
+    )
+    .in_agent_session(AgentBinding {
+        session: other,
+        generation: f.ide.agent_session(other).unwrap().generation,
+    })
+    .with_route_endpoint("http://127.0.0.1:9/v1");
+    let mine = f
+        .ide
+        .agent_diagnose(
+            &cx2,
+            vec![ClaimRequest {
+                claim: "again".into(),
+                cites: Vec::new(),
+            }],
+        )
+        .unwrap()
+        .claims[0]
+        .hypothesis
+        .0;
+    let both = format!("`evidence:{mine}`");
+    let in_first = f
+        .ide
+        .agent_evidence(session)
+        .0
+        .iter()
+        .any(|r| r.id.0 == mine);
+    let refs = f.ide.ai_answer_references(&both, &[session, other]);
+    if in_first {
+        assert!(refs.is_empty(), "ambiguous: {refs:?}");
+    } else {
+        assert_eq!(refs.len(), 1);
+    }
+    let refs = f.ide.ai_answer_references(&both, &[other]);
+    assert_eq!(
+        refs[0].target,
+        ReferenceTarget::Evidence {
+            session: other,
+            id: mine
+        }
+    );
+    assert!(refs[0].uncited, "a claim citing nothing is uncited");
+}
