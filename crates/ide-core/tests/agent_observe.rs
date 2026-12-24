@@ -394,31 +394,22 @@ fn read(f: &mut Fixture, cx: &CallContext, asked: ObserveRequest) -> Observation
     }
 }
 
-/// The next stop report for session `id`.
+/// The next stop report for session `id`. Asking counts against the
+/// operations budget, and a session that has stopped may still be waiting
+/// for its frames: ask once the operation's effect has arrived, not
+/// repeatedly until then.
 fn next_report(f: &mut Fixture, cx: &CallContext, id: u64) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        // Reads count against the operations budget: on a slow runner,
-        // wait for the session to leave Running before asking.
-        while f
-            .ide
-            .debug_session_by_id(id)
-            .is_some_and(|s| *s.state() == SessionState::Running)
-            && Instant::now() < deadline
-        {
-            f.ide.poll(Instant::now());
-            f.ide.wait_for_background(Duration::from_millis(5));
-        }
-        let got = read(f, cx, ObserveRequest::Stops { session: id });
-        if let Some(first) = got.value["items"].as_array().and_then(|i| i.first()) {
-            return first.clone();
-        }
-        assert!(Instant::now() < deadline, "no report");
-        for _ in 0..20 {
-            f.ide.poll(Instant::now());
-            f.ide.wait_for_background(Duration::from_millis(5));
-        }
-    }
+    let session = binding(cx).session;
+    wait(&mut f.ide, "the operation's effect", |ide| {
+        ide.agent_session(session)
+            .is_none_or(|s| s.in_flight.is_empty())
+    });
+    let got = read(f, cx, ObserveRequest::Stops { session: id });
+    got.value["items"]
+        .as_array()
+        .and_then(|items| items.first())
+        .expect("a report")
+        .clone()
 }
 
 /// Every request the adapter received, by command.
@@ -451,7 +442,9 @@ fn recording(f: &Fixture, extra: &[&str]) -> PathBuf {
 #[test]
 fn every_request_the_agent_path_causes_is_on_the_allow_list() {
     let mut f = fixture();
-    let record = recording(&f, &["--native", "--threads"]);
+    // Frames arrive late, as on a slow machine: waiting for them must not
+    // spend the operations budget.
+    let record = recording(&f, &["--native", "--threads", "--delay", "stackTrace=150"]);
     let cx = approve(&mut f.ide, None);
     let id = agent_at_3(&mut f, &cx);
     f.ide

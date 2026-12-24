@@ -30,3 +30,7 @@ No production MCP exposure, no inbound tool integration, no extension runtime, n
 ## Completion
 
 Follow AGENTS.md and /.skills/README.md (ai-integration, ide-dogfooding, platform-contracts, security, concurrency-testing). Record evidence in the Phase 4 ledger. Commit as `phase4(034B): …` and delete this file and its README line in the same commit.
+
+## Finding from EM-016 (2026-12-24)
+
+`sorite.tests_results` can wait for a run to settle (one operation), but the debugger's `stops` read cannot: after a resume, an agent has to ask again until the stop arrives, and every ask counts against its operations budget. Evaluate the same event-driven wait for stop reports together with the session limits here. Do not raise the budget instead.
