@@ -66,3 +66,7 @@ Amendments:
 7. **Performance.** Keep the advisory budgets and benchmark policy. Measure total resource use: parsed SVG, queued jobs, CPU raster buffers, GPU textures, map storage and interned keys. Budgets are targets to verify, not results. The built-in path stays procedural and independent of third-party asset loading.
 
 No further development phase, executable extension runtime, marketplace dependency or unnecessary abstraction is introduced.
+
+## Note: bundled packs (EM-010, 2026-12-24)
+
+The core themes (Sorite Light and Dark), the built-in icon packs and the default keymap stay core. Solarized and the IntelliJ keymap are bundled, data-only packs that can be disabled; the fallback rules are in [themes and decorations](../architecture/theming.md#theme-and-keymap-packs-em-010).

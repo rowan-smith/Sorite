@@ -311,3 +311,75 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
     assert!(details.contributions.iter().any(|(k, _)| *k == "languages"));
     assert!(ide.extension_details("acme.none").is_none());
 }
+
+// ---- EM-010: themes and keymaps as bundled packs ---------------------------
+
+/// Disabling the selected theme pack falls back to the core theme with one
+/// appearance invalidation and no restart, keeps the person's choice and
+/// restores it on re-enable; switching themes is one invalidation too.
+#[test]
+fn disabling_the_selected_theme_pack_falls_back_and_keeps_the_choice() {
+    use ide_core::invalidations::Invalidation;
+    fn appearance_marks(ide: &mut Ide) -> usize {
+        ide.take_invalidations()
+            .iter()
+            .filter(|i| matches!(i, Invalidation::Appearance { .. }))
+            .count()
+    }
+    let f = fixture();
+    let mut ide = ide(&f);
+    ide.open_workspace(&f.work).unwrap();
+    let core = ide.theme().id.clone();
+    assert!(core.starts_with("builtin."), "{core}");
+    ide.take_invalidations();
+    ide.set_theme("sorite.solarized/dark").unwrap();
+    assert_eq!(appearance_marks(&mut ide), 1, "one invalidation per switch");
+    assert_eq!(ide.theme().id, "sorite.solarized/dark");
+
+    ide.set_extension_enabled("sorite.solarized", false)
+        .unwrap();
+    assert_eq!(appearance_marks(&mut ide), 1);
+    assert_eq!(ide.theme().id, core, "the core theme stands in");
+    assert!(
+        ide.themes()
+            .iter()
+            .all(|t| !t.id.starts_with("sorite.solarized/"))
+    );
+    assert_eq!(
+        ide.settings().color_theme(),
+        Some("sorite.solarized/dark"),
+        "the choice is kept"
+    );
+    let saved = fs::read_to_string(ide.config_paths().settings()).unwrap();
+    assert!(saved.contains("sorite.solarized/dark"), "{saved}");
+    // The core themes cannot be disabled: they are not a pack.
+    assert!(ide.themes().iter().any(|t| t.id == "builtin.light"));
+    assert!(ide.themes().iter().any(|t| t.id == "builtin.dark"));
+
+    ide.set_extension_enabled("sorite.solarized", true).unwrap();
+    assert_eq!(appearance_marks(&mut ide), 1);
+    assert_eq!(ide.theme().id, "sorite.solarized/dark", "restored");
+}
+
+/// Bundled theme and keymap packs are data only: they contribute nothing
+/// but their themes or keymaps, and their category says so.
+#[test]
+fn bundled_theme_and_keymap_packs_are_data_only() {
+    let f = fixture();
+    let ide = ide(&f);
+    let mut packs = 0;
+    for row in ide.extensions_view("@bundled").rows {
+        let wanted = if row.categories.contains(&"themes") {
+            "themes"
+        } else if row.categories.contains(&"keymaps") {
+            "keymaps"
+        } else {
+            continue;
+        };
+        packs += 1;
+        let details = ide.extension_details(&row.id).unwrap();
+        let kinds: Vec<&str> = details.contributions.iter().map(|(k, _)| *k).collect();
+        assert_eq!(kinds, [wanted], "{}: {kinds:?}", row.id);
+    }
+    assert_eq!(packs, 2, "sorite.solarized and sorite.keymap-intellij");
+}

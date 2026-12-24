@@ -28,6 +28,10 @@ Git is an extension too: **Git** wakes when version control is first used, and d
 
 ![Git selected in the Extensions view: Active, version control, five capabilities, activated by the version control window.](/img/docs/guides/extensions/git-extension-dark.png)
 
+Themes and keymaps other than Sorite's own are extensions too. Disabling the one you selected switches to Sorite's theme or keys at once; your choice is kept and comes back when you enable it again.
+
+![Solarized Editor Themes disabled in the Extensions view: the editor is back in Sorite's dark theme.](/img/docs/guides/extensions/theme-pack-disabled-dark.png)
+
 When disabling would do more than that, Sorite asks first, for example *Disable Rust?*. The prompt lists the extensions that need it (they are disabled too), the runs and debug sessions of its languages that stop, and files with unsaved changes, which stay open as plain text with your edits. **Cancel** changes nothing. Settings and permissions are kept either way.
 
 ![The Disable Rust? prompt: Cargo Helper is disabled too, and main.rs stays open as plain text.](/img/docs/guides/extensions/disable-prompt-dark.png)

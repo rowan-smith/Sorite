@@ -790,6 +790,33 @@ fn extension_disable(theme: &str) {
     shoot(&mut h, "guides/extensions/disable-prompt", theme);
 }
 
+/// A disabled theme pack (EM-010): Solarized was the selected theme; with
+/// its pack disabled the workbench uses the core theme and the choice is
+/// kept for when the pack is enabled again.
+fn extension_theme_pack(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    h.state_mut()
+        .ide
+        .set_theme(&format!("sorite.solarized/{theme}"))
+        .unwrap();
+    frames(&mut h, 2);
+    command(&mut h, ids::MANAGE_EXTENSIONS);
+    frames(&mut h, 3);
+    {
+        let app = h.state_mut();
+        app.extensions.select("sorite.solarized");
+        app.extensions
+            .set_enabled(&mut app.ide, "sorite.solarized", false);
+    }
+    wait_until(&mut h, "the core theme", |app| {
+        app.ide.theme().id.starts_with("builtin.")
+    });
+    frames(&mut h, 4);
+    shoot(&mut h, "guides/extensions/theme-pack-disabled", theme);
+}
+
 /// The welcome page, with no folder open.
 fn welcome(theme: &str) {
     let ws = themed(theme);
@@ -3000,6 +3027,11 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/extensions/extensions-view", extensions, DARK),
     ("guides/extensions/disable-prompt", extension_disable, DARK),
     ("guides/extensions/git-extension", extension_git, DARK),
+    (
+        "guides/extensions/theme-pack-disabled",
+        extension_theme_pack,
+        DARK,
+    ),
 ];
 
 #[test]

@@ -573,6 +573,37 @@ The first lazy build rebuilt the registries on every wake (first file 2.4 ms in 
 - No test runs a long Git operation through a disable: the plan and teardown count them through the same run records as the operations view, but the end-to-end path is only exercised for runs and debug sessions (EM-008).
 - Hosted services (GitHub, GitLab) are not separate extensions yet; they find nothing to work on while Git is off.
 
+## EM-010 — Themes, icon packs and keymaps as bundled packs {#em-010}
+
+**Result:** done on `claude/project-thread-d20nhx`. Most of it already held; this package verified it, added the tests and the screenshot, and records what stays core.
+
+### What is a pack and what stays core
+
+| Item | Where | Notes |
+|---|---|---|
+| Sorite Light and Sorite Dark | core (`theme.rs`) | the minimal core themes; cannot be disabled |
+| Solarized Light and Dark | bundled pack `sorite.solarized` (`extensions/themes/solarized`, format 5, category `themes`, data only) | |
+| Built-in icon packs (files, projects, workbench, symbols) | core (`builtin/appearance/*.toml`, procedural glyphs) | the fallback of every slot (ADR 0065) |
+| Other first-party icon packs | none exist yet | the optional colourful pack and format 5 icon-pack contributions are P4-035 work; nothing to move |
+| Sorite's default keymap | core (`keybindings.rs`) | |
+| IntelliJ keymap | bundled pack `sorite.keymap-intellij` (format 5 `contributes.keymaps`, brought forward 2026-12-11) | |
+
+### Behaviour verified
+
+- Disabling the selected theme pack: the core theme of the profile stands in at once, with one appearance invalidation and no restart (the native frontend re-applies its style when the theme id changes); the choice stays in `settings.toml` and returns on re-enable. Switching themes is one invalidation.
+- Disabling the selected keymap pack: Sorite's keys at once, the choice kept, the person's `[keybindings]` win in both states (existing test `commands::the_intellij_keymap_replaces_defaults_and_the_persons_keys_still_win`).
+- Packs are data only: each bundled theme or keymap pack contributes only its themes or keymaps.
+
+### Tests
+
+- `ide-core` `tests/extensions.rs`: `disabling_the_selected_theme_pack_falls_back_and_keeps_the_choice`, `bundled_theme_and_keymap_packs_are_data_only` (new); `commands` keymap tests (existing).
+- Screenshot `guides/extensions/theme-pack-disabled` (native, Linux VM, lavapipe).
+
+### Limits
+
+- The Extensions view does not say that a disabled pack holds the selected theme or keymap; the workbench silently uses the core one. A short note in the details would help (carried to EM-014 activation diagnostics).
+- Windows and macOS not run for this package.
+
 ## Extension modularisation (ADR 0078) {#modularisation}
 
 The [modularisation plan](extension-modularisation.md) ran in eight steps, M0 to M7, on `claude/project-thread-yyz7ay`, between Phase 3 026 and 027. Every move commit contains `git mv` plus the path edits needed to build.

@@ -21,6 +21,10 @@ Editor keys: `background`, `foreground`, `gutter_background`, `gutter_foreground
 
 The choice is saved in `settings.toml`; **Toggle Light/Dark Theme** switches between the built-ins.
 
+### Theme and keymap packs (EM-010) {#theme-and-keymap-packs-em-010}
+
+Sorite Light and Sorite Dark are core and always available. Other first-party themes ship as bundled, data-only packs (today `sorite.solarized`), and so do keymaps other than Sorite's own (`sorite.keymap-intellij`); both can be disabled in the Extensions view. Disabling the pack that holds the selected theme or keymap makes Sorite use the core one at once, with one appearance invalidation and no restart, and keeps the choice in `settings.toml` so it returns when the pack is enabled again. The built-in icon packs stay core as the fallback of every slot; other icon packs come with format 5 appearance packs ([ADR 0065](../adr/0065-appearance-packs-and-semantic-icons.md), P4-035).
+
 ## Design tokens (native workbench)
 
 The native workbench draws its chrome from design tokens (UI-002): `ide_workbench::model::tokens`, toolkit-free data with colour roles, type sizes, spacing, default sizes, shape and motion. The full list is on the [design tokens](../development/design-tokens.md) page.
