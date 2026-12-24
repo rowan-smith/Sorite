@@ -48,7 +48,8 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - **Checkpoint after 034 (034 done, accepted 2026-12-23; 028 and 029 gated): stop for owner review.** Database (if approved), differentiation features and AI (028–034): security review of new data flows and owner confirmation of which experimental features stay enabled. Evidence: /docs/docs/roadmap/phase-4-validation.md#p4-034-checkpoint.
 - AG Stage C (part): `../agentic/` AG-013, AG-014, AG-015, AG-017 (testing and coverage, profiling and listings, language intelligence and VCS and package proposals, HTTP client)
 - AW-011 and AW-012: `../agentic-workbench/` (engineering integration and provenance; concurrency, conflicts and worktree evaluation with a decision request)
-- 034A: External-agent MCP dogfooding pilot (`034A-external-agent-dogfooding.md`; independent early slice at next safe package boundary, before 035 where feasible; does not interrupt EM or bypass owner checkpoints). Implemented 2026-12-24 (ledger #p4-034a); awaiting owner review of the pilot, file kept until then.
+- 034A: External-agent MCP dogfooding pilot. Done and accepted by the owner 2026-12-24 with ADR 0112 (ledger #p4-034a-owner).
+- 034B: Shared open-for-analysis leases and bounded development-session limits (`034B-open-for-analysis.md`; depends: P4-034A; after EM-016, before 035)
 - EM Stages B and C: `../extension-management/` EM-007 to EM-016 (first-party modularity, disable contract, scopes, diagnostics); checkpoints at EM-013 and EM-016
 - 035: Extension API maturity (`035-extension-api-maturity.md`; depends: P4-001; EM-016)
 - DS Stage A (if it did not run before 028): `../docker-services/` DS-001 to DS-006; checkpoint at DS-006
@@ -127,3 +128,7 @@ Owner-requested P4-037A follows 037 before 038; reuse the existing resource samp
 ## Amendment 2026-12-24: external-agent MCP dogfooding pilot
 
 Owner-requested P4-034A uses the existing external-agent seam and shared agent tool registry. Follow /docs/docs/architecture/platform/external-agent-dogfooding.md, proposed ADR 0112 and AGENTS.md. Prove actual Claude use or document concrete environment blocker with same-dispatch CLI fallback. No production adapter/extension runtime or new authority approved.
+
+## Amendment 2026-12-24: P4-034A accepted; P4-034B
+
+The owner accepted P4-034A and ADR 0112 as a bounded development-only pilot (ledger phase-4-validation.md#p4-034a-owner). P4-034B delivers the approved shared open-for-analysis capability and evaluates configurable, bounded development-session operation limits. Production MCP exposure and expanded execution authority remain separately gated.

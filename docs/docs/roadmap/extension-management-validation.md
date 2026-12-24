@@ -29,7 +29,7 @@ Evidence for the [extension management queue](./extension-management.md) (`/next
 | EM-010 | Themes, icon packs and keymaps as bundled packs | Done |
 | EM-011 | AI provider kinds, toolchain probes, debug and test bindings | Done |
 | EM-012 | Global and workspace enablement | Done |
-| EM-013 | Checkpoint B | Stopped for owner review |
+| EM-013 | Checkpoint B | Accepted (see owner decision) |
 
 ## EM-001 — Reconciliation and baseline
 
@@ -777,6 +777,16 @@ Every time is at or below the EM-006 amendment's figures. The memory column is l
 1. Accept Stage B (EM-007 to EM-012) with the open findings above, and allow EM-014 onward (Stage C, diagnostics) and then P4-035 onward.
 2. A workspace switch that turns an extension off stops that extension's work without a prompt. The alternative is to keep it running until the old workspace's work ends.
 3. Phase 4 memory growth since EM-006 is carried to EM-015 and P4H-001 rather than investigated at this checkpoint.
+
+### Owner decision (2026-12-24) {#em-013-owner}
+
+The owner (Rowan, 2026-12-24 07:58Z) **accepted Stage B with the documented open findings** and authorised EM-014 and the packages after it, up to the next owner checkpoint (EM-016).
+
+- **Workspace switch.** The current behaviour stays: switching workspaces stops extension-owned work that is no longer permitted or required. It must keep unsaved documents, completed results and user configuration. It cancels only the affected owned operations. It keeps shared resources that another active consumer still needs. It rejects late results through the existing generation and ownership mechanisms, and it gives understandable cancellation reasons and teardown status. Ordinary workspace switching gets no new confirmation prompt, but the existing safeguards against losing user work stay.
+- **AI provider cancellation.** Carried into lifecycle maturity (P4-035 amendment): disabling one model provider kind should eventually cancel only that provider's requests, instead of rebuilding the whole AI service.
+- **Memory.** Attribution is carried into EM-015 and P4H-001. The 12 to 17 MiB core and about 46 MiB app increases since EM-006 are investigated and split into: native rendering and presentation, editor and document state, symbol and text indexes, project and framework intelligence, extension registrations and active behaviour, AI infrastructure, allocator retention, external processes, and environmental and measurement differences. The comparison uses comparable revisions, workloads, builds and environments, and separates retained memory from temporary peaks and shared memory. It assumes no cause, and no useful functionality is removed before the actual contributors are known.
+- **CI and operation budgets.** Investigate the recurring `coverage_runs_and_verifies_an_applied_proposal` failure, where the agent's operation budget runs out while it waits for test results. Prefer shared event-driven completion, cancellable waiting or bounded backoff to repeated polling. Do not raise the budget or weaken assertions.
+- **Verification.** The outstanding Windows, macOS and physical-machine verification requirements stay.
 
 ## Extension modularisation (ADR 0078) {#modularisation}
 

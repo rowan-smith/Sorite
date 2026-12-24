@@ -106,3 +106,7 @@ The owner deferred the outstanding advisory measurements of Phase 3 039 to the P
 - Idle PSS rose about 6 MiB between AG-001 (aa3c4b6, 151.6 to 152.6 MiB) and P4-022 (ab353cf, 157.5 to 162.2 MiB), measured on one development VM image (ledger #p4-027-checkpoint-measurements). Bisect it on one machine image, attribute it by budget scope, and fix or record it in the baseline. Re-measure every earlier figure on the baseline machine: the same code measured 129 MiB on an earlier VM image.
 
 Owner, 2026-12-23: bisect the ~6 MiB with identical machine images, builds, workloads and measurement conditions, and attribute it before attempting optimisation. Do not remove useful functionality to recover a small amount of memory; distinguish legitimate feature costs from unnecessary retention, duplication and regressions.
+
+## Amendment 2026-12-24: memory attribution carried from EM-013 (owner)
+
+EM-015 starts the attribution of the memory increase measured at EM-013 (core +12 to 17 MiB, app idle +46 MiB since EM-006; ledger extension-management-validation.md#em-013-owner). This package carries the same breakdown into the post-Phase 4 baseline. That breakdown covers rendering and presentation, documents, indexes, project and framework intelligence, extensions, AI, allocator retention, external processes, and environment. It keeps retained memory, temporary peaks and shared memory apart.

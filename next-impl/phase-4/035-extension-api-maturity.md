@@ -162,3 +162,8 @@ Extend existing capability metadata with effective language version/edition, fea
 ## Amendment 2026-12-24: external-agent MCP dogfooding pilot
 
 Reconcile the P4-034A pilot's existing external-agent seam and registry projection with the public versioned capability/settings contracts. No independent MCP tool catalogue, generic command path, protocol dependency in the core, production adapter-host decision or new extension runtime. New eligible capabilities automatically use the same schemas and access checks; disabled/unregistered capabilities disappear and cached calls are refused. See /docs/docs/architecture/platform/external-agent-dogfooding.md.
+
+## Amendment 2026-12-24: lifecycle maturity carried from EM-013 (owner)
+
+- **Provider-specific AI cancellation.** Disabling one model provider kind cancels only the requests that belong to that provider, instead of dropping and rebuilding the whole AI service (EM-011 limit, ledger extension-management-validation.md#em-013-owner).
+- **Workspace switch lifecycle.** The owner kept the EM-012 behaviour. Teardown on a workspace switch cancels only affected owned operations. It keeps unsaved documents, completed results, configuration and shared resources still in use, rejects late results by generation and ownership, and reports understandable reasons and teardown status, with no new prompt for ordinary switching.

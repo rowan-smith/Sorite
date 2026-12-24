@@ -41,6 +41,7 @@ Canonical requirements: /docs/docs/roadmap/phase-4h.md. Evidence ledger: /docs/d
   - **Checkpoint: stop for owner review.** System-level hardening (009–014): security and data-integrity findings resolved or explicitly accepted by the owner.
 - 015: Distribution architecture assessment (`015-distribution-architecture.md`; depends: P4H-012)
 - 016: Evidence-based rendering architecture reassessment (`016-rendering-reassessment.md`; depends: P4H-003 to P4H-008)
+- 018: Agent Effectiveness Benchmark (`018-agent-effectiveness-benchmark.md`; infrastructure prepared in Phase 4; model-driven runs need the owner's consent, authentication and cost decisions)
 - 017: Full performance assessment and Phase 4H acceptance (`017-performance-assessment-acceptance.md`; depends: All Phase 4H packages complete or deferred by the owner)
   - **Checkpoint: stop for owner review.** End of Phase 4H. Phase 5 does not start without the owner's approval.
 

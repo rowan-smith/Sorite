@@ -70,3 +70,7 @@ Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 
 - Run the checks in the queue README for every affected crate, plus the docs build. Report exact commands and real outcomes; disclose anything not run.
 - Append a section for this package to /docs/docs/roadmap/extension-management-validation.md (created by EM-001).
 - Commit as `em(015): …` and delete this file and its README line in the same commit. A blocked package keeps its file with a blocker note.
+
+## Amendment 2026-12-24: memory attribution after Checkpoint B (owner)
+
+The owner accepted Stage B (ledger #em-013-owner) and carried memory attribution into this package and P4H-001. Investigate the measured increase since EM-006: about 12 to 17 MiB in the core baseline and about 46 MiB in app idle PSS. Separate native rendering and presentation, editor and document state, symbol and text indexes, project and framework intelligence, extension registrations and active behaviour, AI infrastructure, allocator retention, external processes, and environmental and measurement differences. Use comparable revisions, workloads, build configurations and environments. Distinguish retained memory from temporary allocation peaks and from shared memory. Do not assume extension management caused the increase, and do not remove useful functionality before identifying the actual contributors.

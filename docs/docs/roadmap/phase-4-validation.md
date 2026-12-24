@@ -3111,3 +3111,11 @@ Linux: ide-core AI, agent, capabilities, extension and foundations suites (35 ta
 - An external run is capped at 24 tool calls and 10 minutes (built-in limit); the adapter exits after a run and the client must reconnect. Raising the cap for dogfooding is an owner decision.
 - One call at a time, one client, one instance per connection; a cold instance may refuse the first index lookup until the index settles.
 - `subscriptions/listen` is not supported; `notifications/tools/list_changed` is sent on the request stream instead.
+
+### Owner decision (2026-12-24) {#p4-034a-owner}
+
+Accepted by the owner (Rowan, 2026-12-24 07:58Z) as a bounded development-only pilot, together with ADR 0112, within the limitations above.
+- Claude-driven MCP execution is unverified; the handshake and same-dispatch CLI execution count as preliminary interoperability evidence. Dogfooding continues through the CLI fallback until an authenticated Claude session is available.
+- The shared open-for-analysis capability is approved: analysis leases without editor tabs on the existing document, language-service and readiness architecture, with trust and sharing preserved, cancellation, expiry and reclamation, and no AI-specific store. Configurable bounded development-session limits are to be evaluated, keeping hard ceilings, deadlines, cancellation and budgets. Both are queued as P4-034B.
+- An Agent Effectiveness Benchmark specification is added to Phase 4H (P4H-018).
+- Production MCP exposure and expanded execution authority stay separately gated.

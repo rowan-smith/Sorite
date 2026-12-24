@@ -1,6 +1,6 @@
 # 0112: External-agent MCP dogfooding through the existing agent architecture
 
-- Status: Proposed implementation decision (owner-requested bounded development pilot, 2026-12-24); no production adapter-host or public protocol approval.
+- Status: Accepted (2026-12-24) as a bounded, development-only pilot within its documented implementation limitations; no production MCP exposure, public protocol or expanded execution authority.
 - Date: 2026-12-24
 - Builds on [0056](./0056-ai-platform-and-interoperability.md), [0053](./0053-caller-identity-and-access-classes.md), [0076](./0076-bounded-agent-sessions.md), [0081](./0081-conversations-agent-runs-and-execution-authority.md), [0082](./0082-sorite-ai-bundled-extension.md), [0092](./0092-ai-adapter-isolation-and-workflows.md), [0093](./0093-out-of-process-ai-adapter-host.md), [0102](./0102-agent-process-containment.md). Specification: [external-agent dogfooding](../architecture/platform/external-agent-dogfooding.md).
 
@@ -25,7 +25,7 @@ P4-034A implements the minimal dev-only slice and reports owner review of actual
 
 ## Implementation decisions and measurements (P4-034A)
 
-Status stays proposed: the pilot is returned for owner review. Recorded in the [specification](../architecture/platform/external-agent-dogfooding.md#p4-034a-implementation) and the [Phase 4 ledger](../roadmap/phase-4-validation.md#p4-034a).
+The pilot was returned for owner review and accepted (see Owner decision below). Recorded in the [specification](../architecture/platform/external-agent-dogfooding.md#p4-034a-implementation) and the [Phase 4 ledger](../roadmap/phase-4-validation.md#p4-034a).
 
 - **Boundary.** A separate dev-only process (`sorite-dev-mcp`, `serde_json` only) plus a cargo-feature bridge in the desktop app (`dev-agent-bridge`, off by default and absent from default builds). No MCP code or dependency in `ide-core` or `ide-ai`. Private inherited pipes; no listener. No new unsafe code.
 - **One path.** External calls go through `call_capability`, the same `ToolSession` and handlers as internal agents; the tool list is projected from the registry. Parity is tested (`the_catalogue_is_the_registrys_query_tools_and_calls_reach_the_same_handlers`).
@@ -33,3 +33,12 @@ Status stays proposed: the pilot is returned for owner review. Recorded in the [
 - **Not changed.** External agents stay capped at the built-in agent's limits (24 tool calls, 10 minutes a run). Raising that for dogfooding would widen authority and needs a separate decision.
 - **Claude.** Claude Code 2.1.357 registered the server (`claude mcp add --scope local`), reported it connected, discovered it over MCP 2026-07-28 and listed its 12 tools. A model session could not run in this container (Claude Code is not signed in there), so tool calls ran through the CLI fallback on the same dispatch.
 - **Cost (release build, Linux VM, Xvfb, llvmpipe).** Adapter 1.2 MiB PSS and 4 threads; the bridge adds 2 threads to Sorite and no measurable PSS (169.8 vs 168.6 MiB, within run-to-run spread); idle CPU 0.1% with a run open; first tool list 75 ms after connecting; `read_range` 15 ms median (p95 40 ms), `search_text` 16 ms median; Sorite exits 66 ms after disconnect and the temporary folder is removed. Advisory figures.
+
+## Owner decision (2026-12-24) {#owner-decision}
+
+The owner (Rowan, 2026-12-24 07:58Z) **accepted the bounded development-only pilot and this ADR** within the documented implementation limitations.
+
+- **Evidence.** Claude-driven MCP tool execution remains unverified. The handshake and the same-dispatch CLI execution are accepted as preliminary interoperability evidence. Dogfooding continues through the CLI fallback until a properly authenticated Claude session can use MCP directly.
+- **Shared open-for-analysis capability (approved).** It reuses the existing document, language-service and semantic-readiness architecture. Internal and external agents acquire bounded analysis leases without opening visible editor tabs. Workspace trust, sharing permissions and execution restrictions are preserved, and existing language-server instances are reused. Leases support cancellation, expiry and resource reclamation. There is no AI-specific document store or semantic backend. Queued as P4-034B.
+- **Development-session operation limits.** Evaluate configurable, bounded limits for development sessions, so that realistic dogfooding is not needlessly restricted by the current 24-call cap. Hard ceilings, deadlines, cancellation and resource budgets stay (P4-034B).
+- **Still gated.** Production MCP exposure and expanded execution authority remain separately gated.
