@@ -12,12 +12,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ide_extensions::ExtensionEvent;
+use ide_extensions::query::{Measured, Usage};
 use ide_process::ProviderCounts;
 
 use super::Ide;
 use crate::extension_disable::OperationKind;
 use crate::invalidations::Invalidation;
-use crate::resource_monitor::{OwnedProcess, ResourceKind};
+use crate::resource_monitor::{MemoryMeasure, OwnedProcess, ResourceKind};
 
 /// Processes listed for one extension.
 pub const MAX_LISTED_PROCESSES: usize = 32;
@@ -32,8 +33,38 @@ pub struct ExtensionProcess {
     pub shared_with: Vec<String>,
 }
 
+/// Measured use of one process tree an extension's features started.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProcessUsage {
+    pub label: String,
+    /// Processes in the tree.
+    pub processes: usize,
+    /// The platform's first measure it has, named for what it is.
+    pub memory: Option<(MemoryMeasure, u64)>,
+    /// Percent of one CPU; `None` on the first sample and where the
+    /// system gives none.
+    pub cpu_percent: Option<f64>,
+    /// Other extensions using it: its figures belong to none of them
+    /// alone and are left out of every extension's total.
+    pub shared_with: Vec<String>,
+}
+
+/// What the system measures of one extension's processes (EM-015). Its
+/// data and work inside the Sorite process are not here: they share that
+/// process's memory and CPU and are not measured apart.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ExtensionUsage {
+    pub processes: Vec<ProcessUsage>,
+    /// The sum over the processes only it uses, when every one of them
+    /// was measured by a measure that can be summed.
+    pub own_memory: Option<(MemoryMeasure, u64)>,
+    pub own_cpu_percent: Option<f64>,
+    /// What the sample could not measure, in words.
+    pub limitations: Vec<String>,
+}
+
 /// One extension's diagnostics, read now.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ExtensionDiagnostics {
     pub extension: String,
     /// Newest first, at most [`ide_extensions::history::MAX_EVENTS`].
@@ -49,6 +80,10 @@ pub struct ExtensionDiagnostics {
     /// Starts and failures since Sorite started of the language servers
     /// and version control programs it uses.
     pub launches: Vec<(String, ProviderCounts)>,
+    /// `None` while nothing is sampled
+    /// ([`Ide::set_extension_resources_visible`]) and before the first
+    /// sample.
+    pub usage: Option<ExtensionUsage>,
 }
 
 /// Who owns what, from the enabled extensions: built once for a pass over
@@ -157,7 +192,79 @@ impl Ide {
                 })
                 .collect(),
             launches,
+            usage: self.extension_usage(id),
         })
+    }
+
+    fn extension_usage(&self, id: &str) -> Option<ExtensionUsage> {
+        let sample = self.current_resource_sample()?;
+        if sample.unavailable.is_some() {
+            return Some(ExtensionUsage {
+                limitations: sample.unavailable.iter().cloned().collect(),
+                ..ExtensionUsage::default()
+            });
+        }
+        let processes: Vec<ProcessUsage> = sample
+            .rows
+            .iter()
+            .filter(|r| r.extensions.iter().any(|e| e == id))
+            .map(|r| ProcessUsage {
+                label: r.label.clone(),
+                processes: r.processes,
+                memory: sample
+                    .measures
+                    .iter()
+                    .find_map(|m| Some((*m, r.memory.get(*m)?))),
+                cpu_percent: r.cpu_percent,
+                shared_with: r.extensions.iter().filter(|e| *e != id).cloned().collect(),
+            })
+            .collect();
+        let own: Vec<&ProcessUsage> = processes
+            .iter()
+            .filter(|p| p.shared_with.is_empty())
+            .collect();
+        let own_memory = match own.as_slice() {
+            [] => None,
+            [one] => one.memory,
+            [first, rest @ ..] => first.memory.filter(|(m, _)| m.sums()).and_then(|first| {
+                rest.iter().try_fold(first, |(measure, sum), p| {
+                    p.memory
+                        .filter(|(m, _)| *m == measure)
+                        .map(|(_, kib)| (measure, sum + kib))
+                })
+            }),
+        };
+        let own_cpu_percent = (!own.is_empty())
+            .then(|| own.iter().map(|p| p.cpu_percent).sum::<Option<f64>>())
+            .flatten();
+        Some(ExtensionUsage {
+            processes,
+            own_memory,
+            own_cpu_percent,
+            limitations: sample.limitations.clone(),
+        })
+    }
+
+    /// Every extension's own measured use, for the memory and CPU sorts;
+    /// `None` while nothing is sampled.
+    pub(crate) fn extensions_measured(&self) -> Option<Measured> {
+        let sample = self.current_resource_sample()?;
+        let owners: BTreeSet<&String> = sample.rows.iter().flat_map(|r| &r.extensions).collect();
+        Some(
+            owners
+                .into_iter()
+                .filter_map(|id| {
+                    let usage = self.extension_usage(id)?;
+                    Some((
+                        id.clone(),
+                        Usage {
+                            memory_kib: usage.own_memory.map(|(_, kib)| kib),
+                            cpu_percent: usage.own_cpu_percent,
+                        },
+                    ))
+                })
+                .collect(),
+        )
     }
 
     /// A language server crashed or could not run: an error of every

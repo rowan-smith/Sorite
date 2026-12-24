@@ -476,6 +476,23 @@ fn a_shared_server_survives_disabling_one_of_its_owners() {
         assert!(d.launches[0].0 == "shared-lsp" && d.launches[0].1.launched >= 1);
     }
 
+    // Measured only once something shows it, for each owner, and counted
+    // as neither's own while both use it (EM-015).
+    let usage = |ide: &Ide, id: &str| ide.extension_diagnostics(id).unwrap().usage;
+    assert!(usage(&ide, "test.one").is_none());
+    assert_eq!(ide.resource_samplers_started(), 0);
+    ide.set_extension_resources_visible(true);
+    wait(&mut ide, "a sample of the shared server", |ide| {
+        usage(ide, "test.one").is_some_and(|u| !u.processes.is_empty())
+    });
+    for (id, other) in [("test.one", "test.two"), ("test.two", "test.one")] {
+        let u = usage(&ide, id).unwrap();
+        assert_eq!(u.processes[0].shared_with, [other], "{u:?}");
+        assert_eq!((u.own_memory, u.own_cpu_percent), (None, None));
+        #[cfg(target_os = "linux")]
+        assert!(u.processes[0].memory.unwrap().1 > 0);
+    }
+
     ide.set_extension_enabled("test.one", false).unwrap();
     for _ in 0..20 {
         ide.poll(Instant::now());
@@ -485,6 +502,22 @@ fn a_shared_server_survives_disabling_one_of_its_owners() {
     assert_eq!(ide.services_spawned(), spawned, "not restarted either");
     let d = ide.extension_diagnostics("test.two").unwrap();
     assert!(d.processes[0].shared_with.is_empty(), "no longer shared");
+    // The next sample counts it as the last user's own, with CPU once
+    // there are two to compare.
+    wait(&mut ide, "the server measured as its own", |ide| {
+        usage(ide, "test.two").is_some_and(|u| u.own_cpu_percent.is_some())
+    });
+    let own = usage(&ide, "test.two").unwrap();
+    assert_eq!(own.own_memory, own.processes[0].memory);
+    assert!(own.own_memory.is_some());
+    let view = ide.extensions_view("@sort:memory");
+    assert!(view.sort_available);
+    assert_eq!(view.rows[0].id, "test.two", "the only one measured");
+    // Hidden again: the sampler stops and old figures are not shown.
+    ide.set_extension_resources_visible(false);
+    assert!(!ide.resource_sampler_running());
+    assert!(usage(&ide, "test.two").is_none());
+    assert!(!ide.extensions_view("@sort:memory").sort_available);
 
     ide.set_extension_enabled("test.two", false).unwrap();
     wait(&mut ide, "the server to stop", |ide| !running(ide));

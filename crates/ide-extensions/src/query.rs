@@ -55,8 +55,8 @@ pub enum SortKey {
     Status,
     /// Newest first.
     Version,
-    /// Resource sorts: accepted, but there are no measurements yet
-    /// (EM-015); the result is ordered by name and the query says so.
+    /// Resource sorts, largest first: by the processes only one extension
+    /// uses, while the host measures them (EM-015).
     Memory,
     Cpu,
     /// The last measured activation, slowest first (EM-014).
@@ -93,11 +93,24 @@ impl SortKey {
         }
     }
 
-    /// Whether this build measures what the key sorts by.
-    pub fn is_available(self) -> bool {
-        !matches!(self, Self::Memory | Self::Cpu)
+    /// Whether the key sorts by a measurement the host must supply
+    /// ([`ExtensionQuery::run_measured`]); without one the order is by
+    /// name.
+    pub fn is_measured(self) -> bool {
+        matches!(self, Self::Memory | Self::Cpu)
     }
 }
+
+/// What the host measured of the processes only one extension uses.
+/// `None` where nothing was measured: never a guess.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Usage {
+    pub memory_kib: Option<u64>,
+    pub cpu_percent: Option<f64>,
+}
+
+/// Usage per extension id.
+pub type Measured = std::collections::BTreeMap<String, Usage>;
 
 /// A parsed query. Built only by [`ExtensionQuery::parse`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -190,12 +203,6 @@ impl ExtensionQuery {
             ("sort", Some(value)) => match SortKey::parse(&value) {
                 Some(key) => {
                     self.sort = key;
-                    if !key.is_available() {
-                        self.problems.push(format!(
-                            "sorting by {} is not available yet (nothing is measured); sorted by name",
-                            key.name()
-                        ));
-                    }
                 }
                 None => self
                     .problems
@@ -294,11 +301,21 @@ impl ExtensionQuery {
     /// The indices of the matching records, in this query's order (ties by
     /// name, then id).
     pub fn run(&self, records: &[ExtensionRecord]) -> Vec<usize> {
+        self.run_measured(records, &Measured::new())
+    }
+
+    /// [`Self::run`] with what the host measured, for the memory and CPU
+    /// sorts (EM-015).
+    pub fn run_measured(&self, records: &[ExtensionRecord], measured: &Measured) -> Vec<usize> {
         let mut hits: Vec<(usize, Facts<'_>)> = records
             .iter()
             .enumerate()
             .filter(|(_, r)| self.matches(r))
-            .map(|(i, r)| (i, Facts::of(r)))
+            .map(|(i, r)| {
+                let mut facts = Facts::of(r);
+                facts.usage = measured.get(&r.id).copied().unwrap_or_default();
+                (i, facts)
+            })
             .collect();
         hits.sort_by(|(_, a), (_, b)| {
             self.compare(a, b)
@@ -317,7 +334,13 @@ impl ExtensionQuery {
             (None, None) => Ordering::Equal,
         };
         match self.sort {
-            SortKey::Name | SortKey::Memory | SortKey::Cpu => Ordering::Equal,
+            SortKey::Name => Ordering::Equal,
+            // Largest first; one that is not measured goes last.
+            SortKey::Memory => b.usage.memory_kib.cmp(&a.usage.memory_kib),
+            SortKey::Cpu => match (a.usage.cpu_percent, b.usage.cpu_percent) {
+                (Some(a), Some(b)) => b.total_cmp(&a),
+                (a, b) => b.is_some().cmp(&a.is_some()),
+            },
             // Slowest first; one that was never activated goes last.
             SortKey::Activation => b.activation.cmp(&a.activation),
             SortKey::Author => last(a.authors.first(), b.authors.first()),
@@ -357,6 +380,7 @@ struct Facts<'a> {
     status: Status,
     version: Option<semver::Version>,
     activation: Option<std::time::Duration>,
+    usage: Usage,
 }
 
 impl<'a> Facts<'a> {
@@ -380,6 +404,7 @@ impl<'a> Facts<'a> {
             status: record.status().status,
             version: m.and_then(|m| semver::Version::parse(&m.version).ok()),
             activation: record.history.activation_time().map(|a| a.took),
+            usage: Usage::default(),
         }
     }
 

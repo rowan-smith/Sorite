@@ -27,6 +27,8 @@ impl SoriteApp {
     pub(super) fn follow_resources(&mut self) {
         let shown = self.shell_view_shown("resources");
         self.resource_monitor.follow(&mut self.ide, shown);
+        let shown = self.shell_view_shown("extensions");
+        self.extensions.follow_resources(&mut self.ide, shown);
     }
 
     pub(super) fn resources_view(&mut self, ui: &mut egui::Ui) {

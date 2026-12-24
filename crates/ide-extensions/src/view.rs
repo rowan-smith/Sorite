@@ -64,7 +64,8 @@ pub struct ExtensionsView {
     pub query: ExtensionQuery,
     /// Problems with the query, to show beside the search field.
     pub problems: Vec<String>,
-    /// Whether the query's sort is measured (resource sorts are not yet).
+    /// Whether the query's sort applies (a resource sort needs a
+    /// measurement; without one the order is by name).
     pub sort_available: bool,
     /// The registry generation this snapshot was built from.
     pub generation: u64,
@@ -84,10 +85,20 @@ impl ExtensionsView {
     /// Build the list for `query_text`. Cost: one pass over the records
     /// plus the sort; nothing is cached.
     pub fn build(registry: &ExtensionRegistry, query_text: &str) -> Self {
+        Self::build_measured(registry, query_text, None)
+    }
+
+    /// [`Self::build`] with what the host measures now, if it does.
+    pub fn build_measured(
+        registry: &ExtensionRegistry,
+        query_text: &str,
+        measured: Option<&crate::query::Measured>,
+    ) -> Self {
         let query = ExtensionQuery::parse(query_text);
         let records = registry.records();
+        let none = crate::query::Measured::new();
         let rows = query
-            .run(records)
+            .run_measured(records, measured.unwrap_or(&none))
             .into_iter()
             .map(|i| row(&records[i]))
             .collect();
@@ -95,7 +106,7 @@ impl ExtensionsView {
             rows,
             facets: facets(records),
             problems: query.problems.clone(),
-            sort_available: query.sort.is_available(),
+            sort_available: !query.sort.is_measured() || measured.is_some(),
             query,
             generation: registry.generation(),
         }

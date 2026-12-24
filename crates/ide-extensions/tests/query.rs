@@ -244,10 +244,10 @@ fn sorting() {
     // Author: records without authors last.
     let by_author = ids(&r, "@sort:author");
     assert_eq!(by_author[0], "acme.midnight");
-    // A resource sort is accepted, reported, and orders by name.
+    // A resource sort without a measurement orders by name.
     let query = ExtensionQuery::parse("@sort:memory @bundled");
     assert_eq!(query.sort, SortKey::Memory);
-    assert!(query.problems[0].contains("not available"));
+    assert!(query.sort.is_measured() && query.problems.is_empty());
     assert_eq!(ids(&r, "@sort:memory @bundled"), by_name);
 }
 

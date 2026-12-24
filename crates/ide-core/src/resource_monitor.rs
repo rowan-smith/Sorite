@@ -270,6 +270,9 @@ pub struct ResourceRow {
     pub memory: Memory,
     pub facts: Vec<(String, String)>,
     pub actions: Vec<ResourceAction>,
+    /// The extensions whose features started it (EM-015): one owns it,
+    /// several share it, none for Sorite's own and the person's.
+    pub extensions: Vec<String>,
 }
 
 /// Disk used by a store Sorite manages.
@@ -423,6 +426,7 @@ pub fn attribute(
                         detail: o.detail.clone(),
                         facts: o.facts.clone(),
                         actions: o.actions.clone(),
+                        extensions: o.extensions.clone(),
                         ..empty_row()
                     }
                 }
@@ -587,6 +591,7 @@ fn empty_row() -> ResourceRow {
         memory: Memory::default(),
         facts: Vec::new(),
         actions: Vec::new(),
+        extensions: Vec::new(),
     }
 }
 
@@ -990,6 +995,11 @@ fn disk_use(label: &str, path: &Path, stop: &AtomicBool) -> DiskUse {
 /// The monitor's state on the owner thread.
 pub(crate) struct ResourceMonitor {
     visible: bool,
+    /// The Extensions window shows an extension's processes (EM-015).
+    extensions_visible: bool,
+    /// When sampling last turned on: older samples describe a time nobody
+    /// was looking and are not shown as current.
+    since: Option<Instant>,
     sampler: Option<Sampler>,
     /// A request is with the sampler.
     waiting: bool,
@@ -1004,6 +1014,8 @@ impl ResourceMonitor {
     pub(crate) fn new() -> Self {
         Self {
             visible: false,
+            extensions_visible: false,
+            since: None,
             sampler: None,
             waiting: false,
             latest: None,
@@ -1043,7 +1055,7 @@ impl Subsystem for ResourceMonitor {
 
 impl Ide {
     fn resource_sampling(&self) -> Sampling {
-        if self.resource_monitor.visible {
+        if self.resource_monitor.visible || self.resource_monitor.extensions_visible {
             Sampling::Visible
         } else if self.settings.resources.sample_when_hidden {
             Sampling::WhenHidden
@@ -1060,6 +1072,26 @@ impl Ide {
             self.resource_monitor.now = visible;
             self.resources_tick();
         }
+    }
+
+    /// The frontend shows or hides an extension's memory and CPU (or a
+    /// list sorted by them): the same sampler as the Resources view, and
+    /// the same rule that it runs only while something shows it.
+    pub fn set_extension_resources_visible(&mut self, visible: bool) {
+        if self.resource_monitor.extensions_visible != visible {
+            self.resource_monitor.extensions_visible = visible;
+            self.resource_monitor.now |= visible;
+            self.resources_tick();
+        }
+    }
+
+    /// The last sample, when it was taken since sampling last turned on.
+    pub(crate) fn current_resource_sample(&self) -> Option<&ProcessSnapshot> {
+        let since = self.resource_monitor.since?;
+        self.resource_monitor
+            .latest
+            .as_ref()
+            .filter(|s| s.taken >= since)
     }
 
     /// Turn sampling while hidden on or off (`resources.sample_when_hidden`)
@@ -1116,7 +1148,11 @@ impl Ide {
     pub(crate) fn resources_tick(&mut self) {
         if self.resource_sampling() == Sampling::Off {
             self.resource_monitor.halt();
+            self.resource_monitor.since = None;
             return;
+        }
+        if self.resource_monitor.since.is_none() {
+            self.resource_monitor.since = Some(Instant::now());
         }
         if self.resource_monitor.waiting {
             return;

@@ -51,7 +51,12 @@ impl Ide {
     /// nothing is computed while no view is open. Frontends refetch on
     /// `Invalidation::Extensions` and render it as is.
     pub fn extensions_view(&self, query: &str) -> ide_extensions::ExtensionsView {
-        ide_extensions::ExtensionsView::build(&self.extensions, query)
+        let measured = ide_extensions::ExtensionQuery::parse(query)
+            .sort
+            .is_measured()
+            .then(|| self.extensions_measured())
+            .flatten();
+        ide_extensions::ExtensionsView::build_measured(&self.extensions, query, measured.as_ref())
     }
 
     /// One extension's details (EM-004), or `None` for an unknown id.

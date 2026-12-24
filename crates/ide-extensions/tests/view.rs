@@ -111,7 +111,26 @@ fn the_list_has_rows_chip_counts_and_the_query() {
     }
     let view = ExtensionsView::build(&r, "@sort:cpu");
     assert!(!view.sort_available);
-    assert_eq!(view.problems.len(), 1);
+    assert!(view.problems.is_empty());
+    let usage = |memory_kib, cpu_percent| ide_extensions::query::Usage {
+        memory_kib,
+        cpu_percent,
+    };
+    let measured = [
+        ("acme.base".to_owned(), usage(Some(10), Some(0.5))),
+        ("sorite.rust".to_owned(), usage(Some(900), None)),
+        ("acme.child".to_owned(), usage(None, Some(7.0))),
+    ]
+    .into();
+    for (text, expected) in [
+        ("@sort:memory", ["sorite.rust", "acme.base"]),
+        ("@sort:cpu", ["acme.child", "acme.base"]),
+    ] {
+        let view = ExtensionsView::build_measured(&r, text, Some(&measured));
+        assert!(view.sort_available);
+        let ids: Vec<&str> = view.rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids[..2], expected, "{text}");
+    }
     assert_eq!(sort_keys().len(), 9);
 }
 

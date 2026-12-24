@@ -888,7 +888,15 @@ fn extension_diagnostics(theme: &str) {
         app.extensions.select("sorite.rust");
     }
     frames(&mut h, 4);
-    h.get_by_label("rust-analyzer started once").scroll_to_me();
+    wait_long(&mut h, "its memory and CPU", |app| {
+        app.extensions
+            .diagnostics
+            .as_ref()
+            .and_then(|d| d.usage.as_ref())
+            .is_some_and(|u| u.own_cpu_percent.is_some())
+    });
+    h.get_by_label_contains("not measured per extension")
+        .scroll_to_me();
     frames(&mut h, 5);
     shoot(&mut h, "guides/extensions/diagnostics", theme);
 }

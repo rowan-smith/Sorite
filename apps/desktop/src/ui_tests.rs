@@ -2285,6 +2285,20 @@ fn an_extensions_history_shows_in_its_details() {
     frames(&mut h, 3);
     h.get_by_label("Diagnostics");
     h.get_by_label("Nothing is running for it");
+    h.get_by_label_contains("not measured per extension");
+    // Nothing of its own to measure: no sampler. A list sorted by memory
+    // samples while it shows and stops with the window (EM-015).
+    assert!(!h.state().ide.resource_sampler_running());
+    h.state_mut()
+        .extensions
+        .set_sort(ide_core::extensions::query::SortKey::Memory);
+    frames(&mut h, 2);
+    assert!(h.state().ide.resource_sampler_running());
+    h.state_mut()
+        .extensions
+        .set_sort(ide_core::extensions::query::SortKey::Name);
+    frames(&mut h, 2);
+    assert!(!h.state().ide.resource_sampler_running());
     h.get_by_label_contains("Activated just now: start-up (registered in");
     h.state_mut()
         .ide

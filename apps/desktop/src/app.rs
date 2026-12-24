@@ -2150,6 +2150,9 @@ impl SoriteApp {
         {
             self.extensions.diagnostics_stale();
         }
+        if fx.kinds.contains("resources") {
+            self.extensions.sampled();
+        }
         self.follow_contributed(ctx, fx.presentation, &fx.kinds);
         self.follow_contributed_tabs(ctx, fx.presentation);
         for (doc, view) in &mut self.views {

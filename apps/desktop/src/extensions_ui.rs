@@ -100,7 +100,7 @@ impl SoriteApp {
             }
             if !view.sort_available {
                 ui.weak(format!(
-                    "Sorting by {} is not measured yet; listed by name.",
+                    "Sorting by {} waits for a measurement; listed by name.",
                     sort_label(view.query.sort).to_lowercase()
                 ));
             }
@@ -433,16 +433,8 @@ fn list_toolbar(ui: &mut egui::Ui, pane: &Pane, acts: &mut Vec<Act>) {
             ui.weak("Sort by");
             let current = pane.sort();
             for key in ide_core::extensions::view::sort_keys() {
-                let label = if key.is_available() {
-                    sort_label(key).to_owned()
-                } else {
-                    format!("{} (not measured yet)", sort_label(key))
-                };
                 if ui
-                    .add_enabled(
-                        key.is_available(),
-                        egui::Button::selectable(current == key, label),
-                    )
+                    .add(egui::Button::selectable(current == key, sort_label(key)))
                     .clicked()
                 {
                     acts.push(Act::Sort(key));
@@ -776,6 +768,9 @@ fn diagnostics_section(ui: &mut egui::Ui, d: &Diagnostics) {
     let c = style::colors(ui.ctx());
     for line in ext::activity_lines(d) {
         ui.label(line);
+    }
+    for line in ext::usage_lines(d) {
+        ui.weak(line);
     }
     let now = std::time::SystemTime::now();
     ui.weak(if d.history.is_empty() {

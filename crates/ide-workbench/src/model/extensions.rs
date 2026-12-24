@@ -334,6 +334,8 @@ pub struct Pane {
     /// Only the diagnostics changed (a run, a session or a version control
     /// operation started or ended).
     diagnostics_stale: bool,
+    /// The core samples processes for this window (EM-015).
+    sampling: bool,
 }
 
 impl Default for Pane {
@@ -354,6 +356,7 @@ impl Default for Pane {
             scroll_to_anchor: false,
             stale: true,
             diagnostics_stale: false,
+            sampling: false,
         }
     }
 }
@@ -368,6 +371,32 @@ impl Pane {
     /// [`Pane::refresh`]: a hidden window reads nothing.
     pub fn diagnostics_stale(&mut self) {
         self.diagnostics_stale = true;
+    }
+
+    /// Once per frame: have the core sample processes only while the
+    /// window shows something it measures, which is a selection with
+    /// processes or a list sorted by memory or CPU.
+    pub fn follow_resources(&mut self, ide: &mut Ide, shown: bool) {
+        let wanted = shown
+            && self.settings_extension().is_none()
+            && (self.sort().is_measured()
+                || self
+                    .diagnostics
+                    .as_ref()
+                    .is_some_and(|d| d.processes_running > 0));
+        if wanted != self.sampling {
+            self.sampling = wanted;
+            ide.set_extension_resources_visible(wanted);
+            self.diagnostics_stale = true;
+        }
+    }
+
+    /// The core took a sample: read what depends on it.
+    pub fn sampled(&mut self) {
+        if self.sampling {
+            self.diagnostics_stale = true;
+            self.stale |= self.sort().is_measured();
+        }
     }
 
     fn read_diagnostics(&mut self, ide: &Ide) {
@@ -1043,6 +1072,57 @@ pub fn activity_lines(d: &ExtensionDiagnostics) -> Vec<String> {
         }
         out.push(line);
     }
+    out
+}
+
+/// What the system measures of an extension's processes, as lines. Its
+/// share of the Sorite process is said to be unmeasured, never guessed.
+pub fn usage_lines(d: &ExtensionDiagnostics) -> Vec<String> {
+    use super::resource_monitor::{cpu_text, kib_text};
+    let figures = |memory: Option<(ide_core::resource_monitor::MemoryMeasure, u64)>,
+                   cpu: Option<f64>| {
+        let memory = match memory {
+            Some((m, kib)) => format!("{} {}", kib_text(Some(kib)), m.label()),
+            None => format!("memory {}", kib_text(None)),
+        };
+        format!("{memory}, CPU {}", cpu_text(cpu))
+    };
+    let mut out = Vec::new();
+    match &d.usage {
+        None if d.processes_running > 0 => out.push("Measuring its processes…".to_owned()),
+        None => {}
+        Some(u) => {
+            for p in &u.processes {
+                let mut line = format!("{}: {}", p.label, figures(p.memory, p.cpu_percent));
+                if p.processes > 1 {
+                    line.push_str(&format!(" ({} processes)", p.processes));
+                }
+                if !p.shared_with.is_empty() {
+                    line.push_str(&format!(
+                        ", shared with {}: not counted as its own",
+                        p.shared_with.join(", ")
+                    ));
+                }
+                out.push(line);
+            }
+            let own = u
+                .processes
+                .iter()
+                .filter(|p| p.shared_with.is_empty())
+                .count();
+            if own > 1 {
+                out.push(format!(
+                    "Its own processes together: {}",
+                    figures(u.own_memory, u.own_cpu_percent)
+                ));
+            }
+            out.extend(u.limitations.iter().cloned());
+        }
+    }
+    out.push(
+        "Its data and work inside Sorite share Sorite's memory and CPU, which are not measured per extension"
+            .to_owned(),
+    );
     out
 }
 
