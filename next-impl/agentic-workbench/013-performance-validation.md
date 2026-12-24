@@ -72,3 +72,7 @@ Plan: /docs/docs/roadmap/agentic-workbench.md. Specification: /docs/docs/archite
 - Run the checks the CI strategy selects for every affected crate, plus the docs build. Report exact commands and real outcomes; disclose anything not run.
 - Append a section for this package to /docs/docs/roadmap/agentic-workbench-validation.md (created by AW-001).
 - Commit as `workbench(AW-013): …` and delete this file and its README line in the same commit. A blocked package keeps its file with a blocker note.
+
+## Amendment 2026-12-24: external-agent MCP dogfooding pilot
+
+For the optional P4-034A development adapter, measure complete process-tree overhead, queue and owner latency, no extra semantic services, disconnect/drain and no cost when disabled. Keep production external protocols excluded from AW-013; this is a measurement of a separately scoped pilot, not broader adapter approval.

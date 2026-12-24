@@ -122,3 +122,7 @@ Audit routing/comparison boundaries against ADR 0099 and /docs/docs/architecture
 ## Amendment 2026-12-23: launched application monitoring and profiler integration
 
 Review launch-plan redaction and environment provenance, no raw secrets through monitor/export/history/log/AI, typed ownership/PID-reuse checks, no arbitrary attachment/elevation, capture privacy/limits and collector cleanup. Audit managed-tool catalogue/consent/hashes/archives, durable storage migration and leases, no workspace-controlled URL/executable bypass or implicit network, fallback retains semantic authority. Record residual limitations and regression tests.
+
+## Amendment 2026-12-24: external-agent MCP dogfooding pilot
+
+Review P4-034A's outward adapter boundary, private IPC, host-established external caller, sharing and charter, schema/class validation and approvals; no generic dispatch, input simulation of approvals, remote exposure, unapproved root/secret access or production packaging. Test confused deputy, spoofed identity, stale grant, replay, malicious content, screenshots containing secrets, disconnect and disable. ADR 0093 production host remains a separate decision.

@@ -110,6 +110,7 @@ The status column is the [P4-001 trace](./phase-4-validation.md#p4-001-trace) of
 | P4-032 | Code evolution and historical context | P2 | Bring history to the point of use: who changed a symbol and why, how often it changes, and what tends to change with it. | Done |
 | P4-033 | Repository-aware AI: semantic context and native tools | P1 | Let AI features draw precise, bounded, permission-checked context from Sorite's indexes and act only through Sorite's own capabilities. | Done |
 | P4-034 | AI workflows grounded in deterministic evidence **(checkpoint)** | P1 | Deliver the repository-aware workflows, with every claim tied to evidence Sorite computed or marked as hypothesis. | Done |
+| P4-034A | External-agent MCP dogfooding pilot | P1 | Optional development adapter over existing AI agent seam; real Claude workflow or documented same-dispatch fallback, safe isolated native instance and evidence. | Planned |
 | P4-035 | Extension API maturity | P1 | Stabilise declarative extensions: versioned manifests and APIs, dependencies, lifecycle, and the full set of contribution points. | Partial |
 | P4-036 | Executable extension runtime: evaluation and isolated prototype | P2 | Evaluate execution and isolation models for code-running extensions and prototype the preferred one behind a flag, for an owner decision. | Partial |
 | P4-037 | Toolchain and environment maturity | P1 | Complete the development-environment experience on top of the Phase 3 toolchain service: health checks, environment configuration, build-system discovery and all six ecosystems. | Partial |
@@ -152,3 +153,7 @@ P4-035 additionally delivers composable extension profiles, declarative catalogu
 ## Amendment 2026-12-23: discovery-first optional tools and language-version fallback
 
 [Discovery-first optional tooling](../architecture/toolchains.md#amendment-2026-12-23-discovery-first-optional-tools-and-language-version-fallback) and language-version fallback extend P4-035/037; P4-037A adds the [application monitor](../architecture/resource-monitor.md#amendment-2026-12-23-launched-application-monitoring-and-profiler-integration). Preserve existing completed packages and checkpoint order.
+
+## Amendment 2026-12-24: external-agent MCP dogfooding pilot
+
+[External-agent dogfooding](../architecture/platform/external-agent-dogfooding.md) is a bounded early development pilot, scheduled at the next safe package boundary. Reuse canonical AI capabilities, agent sessions and access rules; P4-035 reconciles contracts, AW-013 measures overhead, P4-040–043 verify. Do not reopen completed work or change production adapter/runtime gates.

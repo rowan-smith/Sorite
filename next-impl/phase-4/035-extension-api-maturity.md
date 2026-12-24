@@ -158,3 +158,7 @@ Extend existing capability metadata with effective language version/edition, fea
 
 - **Code-action menus.** The Roslyn server returns Introduce Local, Introduce Parameter and Fix All as one action whose inner actions sit in `data`, meant for a client-side menu. `codeAction/resolve` answers each inner action with an ordinary edit ([evidence](../../docs/docs/adr/0108-dotnet-intelligence-architecture.md#stage-1-capabilities)). Support them in the client for the tested server version: list the inner actions, resolve the chosen one, and pass its edit through the refactoring preview and transaction rules. Refuse an unknown shape.
 - **Server extensions.** `ServerExtension` (provider contract 3.27) covers one read-only extension per server, compiled into Sorite's own providers. Contributed extensions stay out of scope until P4-036 decides how third-party code may run.
+
+## Amendment 2026-12-24: external-agent MCP dogfooding pilot
+
+Reconcile the P4-034A pilot's existing external-agent seam and registry projection with the public versioned capability/settings contracts. No independent MCP tool catalogue, generic command path, protocol dependency in the core, production adapter-host decision or new extension runtime. New eligible capabilities automatically use the same schemas and access checks; disabled/unregistered capabilities disappear and cached calls are refused. See /docs/docs/architecture/platform/external-agent-dogfooding.md.
