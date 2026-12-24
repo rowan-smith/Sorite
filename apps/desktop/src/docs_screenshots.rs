@@ -1170,6 +1170,75 @@ fn ai_agent_profile(theme: &str) {
     shoot(&mut h, "guides/ai/agent-profile", theme);
 }
 
+/// A proposed change set (AG-015): the agent's commit message and files
+/// on its session card, waiting for Use in Commit; nothing is staged.
+fn ai_agent_commit(theme: &str) {
+    use ide_core::contracts::wire::{CharterRequest, RootId};
+    let url = stub_model("1. Read the change to prices.py\n2. Propose a commit");
+    let ws = example(theme, "python").settings(&ai_settings_for(theme, &url));
+    git(&ws.root, &["init", "-q"]);
+    git(&ws.root, &["add", "."]);
+    git(&ws.root, &["commit", "-q", "-m", "Shop prices"]);
+    let prices = ws.path("shop/prices.py");
+    let text = std::fs::read_to_string(&prices).unwrap();
+    std::fs::write(
+        &prices,
+        text.replacen(
+            "\"\"\"Prices for the shop, in cents.\"\"\"",
+            "\"\"\"Prices for the shop, in cents, VAT included.\"\"\"",
+            1,
+        ),
+    )
+    .unwrap();
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &prices);
+    h.state_mut().ide.set_workspace_sharing(true).unwrap();
+    h.state_mut().ide.vcs_activate();
+    wait_long(&mut h, "the change", |app| {
+        app.ide.vcs_path_status(&prices).is_some()
+    });
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("sorite.ai.showAgents", &ctx);
+    frames(&mut h, 2);
+    let (_, run) = h
+        .state_mut()
+        .ide
+        .conversation_new_run("Write a commit for my prices change", false, true)
+        .unwrap();
+    wait_until(&mut h, "the plan", |app| {
+        app.ide.ai().agent_runs().any(|(_, s)| {
+            s.agent
+                .run
+                .as_ref()
+                .is_some_and(|r| r.state().label() == "waiting for plan approval")
+        })
+    });
+    let root = RootId(h.state().ide.roots()[0].id().0);
+    let request = CharterRequest {
+        roots: vec![root],
+        configurations: Vec::new(),
+        tests: Vec::new(),
+        classes: vec!["debug.observe".into()],
+        budgets: None,
+        purpose: "Read the change and propose a commit".into(),
+    };
+    let app = h.state_mut();
+    app.ide.agent_request_charter(run, &request).unwrap();
+    let draft = app.ide.agent_charter_request(run).unwrap().clone();
+    app.ide.agent_approve_charter_request(run, draft).unwrap();
+    let cx = app.ide.ai().agent_slot(run).unwrap().agent.tools.context();
+    app.ide
+        .agent_propose_commit(
+            &cx,
+            &["shop/prices.py".to_owned()],
+            "Say that shop prices include VAT\n\nThe module docstring now states that prices are in cents with VAT included.",
+        )
+        .unwrap();
+    settle(&mut h);
+    h.state_mut().toasts.clear();
+    shoot(&mut h, "guides/ai/agent-commit", theme);
+}
+
 /// Find Context in Index (P4-033): the question's names looked up in the
 /// symbol index, one suggestion added, and the preview listing every
 /// shared item with its source and class.
@@ -2598,6 +2667,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/ai/agents", ai_agents, BOTH),
     ("guides/ai/agent-tests", ai_agent_tests, BOTH),
     ("guides/ai/agent-profile", ai_agent_profile, BOTH),
+    ("guides/ai/agent-commit", ai_agent_commit, BOTH),
     ("guides/ai/chat", ai_chat, BOTH),
     ("guides/ai/context", ai_context, BOTH),
     ("guides/ai/citations", ai_citations, BOTH),

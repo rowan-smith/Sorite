@@ -534,6 +534,9 @@ struct AgentSession {
     /// Operations awaiting their effect, stop reports and the person's
     /// read grants (AG-008).
     observe: crate::agent_observe::ObserveState,
+    /// Commit proposals for the person (AG-015); kept after the session
+    /// closes, like edit proposals.
+    commits: Vec<crate::agent_vcs::CommitProposal>,
 }
 
 /// A session as frontends and tests read it.
@@ -552,6 +555,8 @@ pub struct AgentSessionView {
     pub late: Vec<LateResult>,
     /// The cleanup report so far (Draining) or as sealed (Closed).
     pub cleanup_report: Vec<String>,
+    /// Commit proposals, newest last (AG-015).
+    pub commits: Vec<crate::agent_vcs::CommitProposal>,
 }
 
 /// The agent session subsystem.
@@ -707,7 +712,19 @@ impl AgentSessions {
                 .cleanup
                 .as_ref()
                 .map_or_else(|| s.report.clone(), |c| c.report.clone()),
+            commits: s.commits.clone(),
         })
+    }
+
+    /// Session `id`'s commit proposals, live or closed.
+    pub(crate) fn commits_mut(
+        &mut self,
+        id: AgentSessionId,
+    ) -> Option<&mut Vec<crate::agent_vcs::CommitProposal>> {
+        self.sessions
+            .iter_mut()
+            .find(|s| s.id == id)
+            .map(|s| &mut s.commits)
     }
 
     pub(crate) fn ids(&self) -> Vec<AgentSessionId> {
@@ -744,6 +761,7 @@ impl AgentSessions {
             report: Vec::new(),
             breakpoints: Default::default(),
             observe: Default::default(),
+            commits: Vec::new(),
         };
         let fingerprint = session.charter.fingerprint;
         session.transition(&Transition::Approve);
@@ -2824,6 +2842,7 @@ mod tests {
             report: Vec::new(),
             breakpoints: Default::default(),
             observe: Default::default(),
+            commits: Vec::new(),
         };
         // Ten in a minute are tolerated; the eleventh floods.
         for i in 0..MAX_REFUSALS_PER_MINUTE {

@@ -23,6 +23,8 @@ pub(super) enum SessionAct {
     TakeOver(AgentSessionId),
     End(AgentSessionId),
     ExportAudit(AgentSessionId),
+    UseCommit(AgentSessionId, u64),
+    DismissCommit(AgentSessionId, u64),
 }
 
 /// What an operation class lets the agent do, in the person's words.
@@ -272,6 +274,43 @@ pub(super) fn session_card(ui: &mut egui::Ui, session: &SessionRow, acts: &mut V
             }
         });
     }
+    for commit in &session.commits {
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.label(format!("Proposed commit ({})", commit.state));
+            ui.strong(&commit.summary);
+            if !commit.body.is_empty() {
+                ui.label(&commit.body);
+            }
+            ui.label(
+                egui::RichText::new(format!(
+                    "Stage {}: {}",
+                    if commit.files.len() == 1 {
+                        "1 file"
+                    } else {
+                        "these files"
+                    },
+                    commit.files.join(", ")
+                ))
+                .color(c.muted),
+            );
+            if commit.waiting {
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .button("Use in Commit")
+                        .on_hover_text(
+                            "Stage these files and put the message in the commit box. You commit.",
+                        )
+                        .clicked()
+                    {
+                        acts.push(SessionAct::UseCommit(session.id, commit.id));
+                    }
+                    if ui.button("Dismiss").clicked() {
+                        acts.push(SessionAct::DismissCommit(session.id, commit.id));
+                    }
+                });
+            }
+        });
+    }
     if !session.evidence.is_empty() {
         egui::CollapsingHeader::new(format!("Evidence ({})", session.evidence.len()))
             .id_salt(("agent-evidence", session.id.0))
@@ -328,10 +367,34 @@ impl SoriteApp {
                 Ok(())
             }
             SessionAct::ExportAudit(id) => self.export_agent_audit(id),
+            SessionAct::UseCommit(id, commit) => self.use_agent_commit(id, commit),
+            SessionAct::DismissCommit(id, commit) => {
+                self.ide.dismiss_agent_commit_proposal(id, commit);
+                Ok(())
+            }
         };
         if let Err(err) = result {
             self.notify(Notice::Info(err));
         }
+    }
+
+    /// Stage a proposed change set's files and put its message in the
+    /// Version Control window's commit box; the person commits.
+    pub(super) fn use_agent_commit(
+        &mut self,
+        id: AgentSessionId,
+        commit: u64,
+    ) -> Result<(), String> {
+        let (message, skipped) = self.ide.use_agent_commit_proposal(id, commit)?;
+        self.vcs.message = message;
+        self.show_view("vcs");
+        if !skipped.is_empty() {
+            self.notify(Notice::Info(format!(
+                "Not staged, no longer changed: {}",
+                skipped.join(", ")
+            )));
+        }
+        Ok(())
     }
 
     fn export_agent_audit(&mut self, id: AgentSessionId) -> Result<(), String> {

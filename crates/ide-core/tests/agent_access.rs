@@ -644,6 +644,10 @@ fn every_agent_tool_in_a_session_goes_through_the_charter() {
                 serde_json::json!({ "configuration": "none", "path": "lib.rs", "kind": "mir" })
             }
             "sorite.artifact_read" => serde_json::json!({ "artifact": 999 }),
+            "sorite.propose_commit" => {
+                serde_json::json!({ "paths": ["none.txt"], "message": "m" })
+            }
+            "sorite.commit_proposal_state" => serde_json::json!({ "proposal": 999 }),
             _ => serde_json::json!({}),
         };
         let input = ide_ai::tools::ToolInput::new(&def.id, args, String::new(), Vec::new());

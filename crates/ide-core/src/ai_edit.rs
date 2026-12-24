@@ -110,7 +110,7 @@ impl Ide {
     /// `WorkspaceScope::roots`), so a leading label picks that root;
     /// anything else is inside the primary root. Each root's own sharing
     /// decision is checked later, on the resolved file.
-    fn plan_root(&self, path: &str) -> (PathBuf, String) {
+    pub(crate) fn plan_root(&self, path: &str) -> (PathBuf, String) {
         let roots = self.roots();
         if roots.len() > 1
             && let Some((label, rest)) = path.split_once('/')

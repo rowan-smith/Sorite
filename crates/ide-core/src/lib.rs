@@ -14,6 +14,7 @@ pub mod agent_inspect;
 pub mod agent_observe;
 pub mod agent_sessions;
 pub mod agent_tests;
+pub mod agent_vcs;
 pub mod ai_citations;
 mod ai_context_index;
 mod ai_context_more;

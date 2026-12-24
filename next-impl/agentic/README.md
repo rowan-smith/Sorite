@@ -21,7 +21,6 @@ Stage B — agentic debugging
 - 012 Checkpoint B (STOP) — closed 2026-12-22: containment (ADR 0102), E-07 and normal sessions on Linux and Windows accepted; Stage C authorised at its scheduled positions
 
 Stage C — broader orchestration (each after its subsystem exists)
-- 015 Language intelligence, version control and package proposals
 - 016 Docker Services (after DS checkpoint C)
 - 017 HTTP client
 - 018 Database tooling (gated on the database approval)

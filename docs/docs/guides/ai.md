@@ -227,6 +227,18 @@ On Linux and Windows an agent can also profile a program to find where the time 
 - It can inspect, read-only, the program a chartered configuration runs, and ask the installed listing provider for a listing (for example MIR or assembly) of a source file inside that configuration's project. The compiler runs contained, as the session's.
 - **End** or **Take Over** stops a capture that is still going; the finished capture stays in the Profiler as yours.
 
+### Proposed commits
+
+In an agent session an agent can propose a commit for changes in your working tree: which changed files to stage and a commit message. It needs no extra permission beyond sharing the folder, because it changes nothing by itself.
+
+![A proposed commit on the session card: the message, the file to stage, and Use in Commit and Dismiss](/img/docs/guides/ai/agent-commit-dark.png)
+
+- The proposal shows on the session's card in the **Agents** window, with the message and the files.
+- **Use in Commit** stages exactly those files (as **Stage** in the Version Control window would) and puts the message in the commit box. You review and commit. Files that no longer have changes are skipped, and Sorite tells you which.
+- **Dismiss** drops it. Proposals stay on the card after the session ends.
+- Agents never commit, push, switch branches, rebase, reset, install, update or publish. Every version control, hosting and package command refuses an agent caller, and so do provider operations, even ones you reviewed.
+- A dependency change is an ordinary edit proposal of the manifest: applying it changes the file's text only, and nothing installs until you run the package manager yourself.
+
 ## Permissions and turning it off
 
 - Sharing a folder's content is a [workspace permission](../architecture/ai.md#permissions-and-grants); sharing the debugger's state is a separate one.

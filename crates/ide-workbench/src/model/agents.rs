@@ -64,6 +64,24 @@ pub struct SessionRow {
     pub withheld: usize,
     /// The charter's grants in words.
     pub charter: Vec<String>,
+    /// Change sets the agent proposed (AG-015), newest last.
+    pub commits: Vec<CommitRow>,
+}
+
+/// A proposed change set: files to stage and a commit message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitRow {
+    pub id: u64,
+    /// The message's first line.
+    pub summary: String,
+    /// The rest of the message.
+    pub body: String,
+    /// The files, relative to their folder.
+    pub files: Vec<String>,
+    /// Waiting for the person: Use in Commit and Dismiss are offered.
+    pub waiting: bool,
+    /// "waiting", "used" or "dismissed".
+    pub state: &'static str,
 }
 
 /// Audit rows the window shows per session.
@@ -285,6 +303,40 @@ fn session_row(ide: &Ide, s: &AgentSessionView) -> SessionRow {
             .collect(),
         withheld: ide.agent_withheld_breakpoints(s.id).len(),
         charter: charter_lines(s),
+        commits: s
+            .commits
+            .iter()
+            .map(|c| {
+                use ide_core::agent_vcs::CommitProposalState as S;
+                let (summary, body) = c
+                    .message
+                    .split_once('\n')
+                    .map_or((c.message.as_str(), ""), |(a, b)| (a, b.trim_start()));
+                CommitRow {
+                    id: c.id,
+                    summary: summary.to_owned(),
+                    body: body.to_owned(),
+                    files: c
+                        .paths
+                        .iter()
+                        .map(|p| {
+                            p.strip_prefix(&c.repository)
+                                .unwrap_or(p)
+                                .components()
+                                .map(|part| part.as_os_str().to_string_lossy())
+                                .collect::<Vec<_>>()
+                                .join("/")
+                        })
+                        .collect(),
+                    waiting: c.state == S::Waiting,
+                    state: match c.state {
+                        S::Waiting => "waiting for you",
+                        S::Used => "used",
+                        S::Dismissed => "dismissed",
+                    },
+                }
+            })
+            .collect(),
     }
 }
 

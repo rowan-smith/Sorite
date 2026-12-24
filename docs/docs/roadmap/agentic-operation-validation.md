@@ -1127,3 +1127,41 @@ Agents profile chartered profile configurations they launch themselves, read the
 - The size check runs once a second, so a capture can pass 32 MiB by up to one second of writing before it is cancelled.
 - The agent reads totals and hot spots, not the flame graph or raw capture.
 - Configurations with pre-launch steps are refused rather than run (tasks stay out of agent sessions).
+
+## AG-015: Language intelligence, version control and package proposals {#ag-015}
+
+Queries and proposals behave in an agent session as outside one. Agents can propose a change set (files to stage and a commit message), and no version control or package write path is reachable by an agent.
+
+### What changed
+
+- **Audit of what an agent reaches.** An agent reaches the core only through model tools, the capability registry and command dispatch. Language intelligence, VCS status and diff, and dependency context are queries under the sharing grant. Edits, including manifest edits, are reviewed proposals (ADR 0056). VCS provider operations (`vcs_run_operation_as`) classify writes as unreviewed writes and reads as commands, and both are denied to agents. Package operations and hosting actions take no caller and are reached only from the person's UI. Every `vcs.*`, `packages.*` and hosting command is a command, denied to agents.
+- **Change sets** (`ide_core::agent_vcs`, tool `sorite.propose_commit`): 1 to 64 changed files of one repository and folder, plus a message of at most 4 KiB. Unchanged, ignored, conflicted, excluded and `.git` paths are refused. A change set is checked as a proposal (sharing grant) and audited as `vcs.proposeCommit`. It is kept on the session record (at most 8; while 8 are waiting a new one is refused) and stays after the session closes. `sorite.commit_proposal_state` reads its state.
+- **The person uses it.** `Ide::use_agent_commit_proposal` stages exactly those files through the provider's own stage action (the change action that takes the working file into the left side, which is Git's Stage) and returns the message. The Agents window's **Use in Commit** puts it in the Version Control commit box. Nothing commits. `dismiss_agent_commit_proposal` drops it.
+- **Manifest edits** stay `sorite.propose_edit` proposals. No new tool, because the existing one serves.
+- **UI.** Proposed commits on the session card (`CommitRow` in the workbench model), with **Use in Commit** and **Dismiss**.
+- **Guide.** [Proposed commits](../guides/ai.md#proposed-commits), with a native screenshot (`guides/ai/agent-commit`, Python example workspace under real Git).
+
+### Required tests
+
+| Requirement | Test |
+|---|---|
+| Bypass: provider operations | `every_vcs_and_package_write_path_refuses_an_agent` (`crates/ide-core/tests/agent_vcs.rs`): commit, amend and reflog plans, each with the person's own confirmation of exactly that plan, refused for the agent; no run starts |
+| Bypass: commands | Same test: every `vcs.*`, `packages.*` and `git.*` command refused and accounted in the session (in fresh sessions after a refusal flood drains one); no VCS or package run |
+| Bypass: tools and capabilities | Same test: VCS, Git, package, dependency and commit tools are reads, except `sorite.propose_commit` (charter); no capability is a command, an unreviewed write, network or secret |
+| Bypass: tasks and repository files | Same test: `run_task` for a `git-commit` or `npm-install` task refused ("tasks run only through the charter"); proposals creating `.git/hooks/pre-commit` or `.git/config` refused; the person's staging and commits untouched |
+| Change set staged only by the person | `a_change_set_is_staged_only_when_the_person_uses_it`: nothing staged or committed on proposal; use stages exactly `src/a.txt` and `src/c.txt`; no commit; second use and use after dismissal refused; kept after the session ends |
+| Change set validation | `a_change_set_names_only_changed_shared_files_of_one_repository`: empty, too many, empty or NUL message, unchanged file, folder, `..`, absolute and `.git` paths refused; outside a session refused; without the sharing grant refused |
+| Queries and manifest edits | `queries_and_manifest_edits_keep_their_rules_in_a_session`: `sorite.vcs_status` and `sorite.vcs_diff` answer (diff of an open document, as outside); a `package.json` edit is a pending proposal and the file is unchanged; extra tool fields refused |
+| Native UI | `a_proposed_change_set_is_used_from_the_agents_window` (desktop): the card shows the message and files; Use in Commit fills the commit box and stages the file; nothing committed; the card then says used |
+
+### Checks
+
+- `cargo test -p ide-core --features testing` for `agent_vcs` (4), `agent_access` (12), `agent_observe` (12), `agent_inspect` (7), `agent_tests` (6), `agent_evidence` (8), `agent_sessions` (17), `agent_cleanup` (15), `vcs_diff` (5), `proposals` (10), `capabilities` (11), `ai_tools` (6) and the library tests (286): all pass.
+- `cargo test -p sorite-desktop --bin sorite agent` (7, including the new UI test); `ide-workbench` tests, including the boundary check, pass; product checks pass (6, Linux).
+- Workspace clippy and the Windows cross clippy are clean, as are `cargo fmt`, the language-matrix and reference checks, and the docs build.
+
+### Limits
+
+- Whole files only, with no hunk selection. A repository whose provider offers no stage action cannot use a change set.
+- Exercised with real Git on Linux. Windows and macOS were not run locally for this package.
+- A manifest edit proposal has no dependency preview. The provider previews (ADR 0086) stay the person's own operations.

@@ -38,6 +38,8 @@ pub const AGENT_TOOLS: &[&str] = &[
     "sorite.artifact_inspect",
     "sorite.artifact_listing",
     "sorite.artifact_read",
+    "sorite.propose_commit",
+    "sorite.commit_proposal_state",
 ];
 
 /// Whether `id` is one of [`AGENT_TOOLS`] (their handlers check access).
@@ -186,6 +188,19 @@ mod tools {
     #[serde(deny_unknown_fields)]
     struct ArtifactRef {
         artifact: u64,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct ProposeCommit {
+        paths: Vec<String>,
+        message: String,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct CommitRef {
+        proposal: u64,
     }
 
     fn typed<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, ToolError> {
@@ -749,6 +764,79 @@ mod tools {
         ))
     }
 
+    fn validate_propose_commit(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let c: ProposeCommit = typed(args)?;
+        if c.paths.len() > crate::agent_vcs::MAX_COMMIT_PATHS
+            || c.message.len() > crate::agent_vcs::MAX_COMMIT_MESSAGE_BYTES
+        {
+            return Err(ToolError::new(
+                ToolErrorKind::InvalidInput,
+                format!(
+                    "at most {} files and {} bytes of message",
+                    crate::agent_vcs::MAX_COMMIT_PATHS,
+                    crate::agent_vcs::MAX_COMMIT_MESSAGE_BYTES
+                ),
+            ));
+        }
+        let summary = c.message.lines().next().unwrap_or_default();
+        Ok(input(
+            def,
+            args,
+            format!("propose a commit of {} files: {summary}", c.paths.len()),
+            Vec::new(),
+        ))
+    }
+
+    fn start_propose_commit(
+        s: &mut ToolSession<'_>,
+        _: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let c: ProposeCommit = input.typed()?;
+        let cx = s.tools.context();
+        let id = s
+            .ide
+            .agent_propose_commit(&cx, &c.paths, &c.message)
+            .map_err(denied)?;
+        output(
+            json!({
+                "proposal": id,
+                "state": "waiting",
+                "note": "the person reviews it; nothing is staged or committed until they use it, and they commit themselves",
+            }),
+            1,
+            false,
+        )
+    }
+
+    fn validate_commit_ref(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let c: CommitRef = typed(args)?;
+        Ok(input(
+            def,
+            args,
+            format!("change set {}", c.proposal),
+            Vec::new(),
+        ))
+    }
+
+    fn start_commit_state(
+        s: &mut ToolSession<'_>,
+        _: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let c: CommitRef = input.typed()?;
+        let cx = s.tools.context();
+        let state = s
+            .ide
+            .agent_commit_proposal_state(&cx, c.proposal)
+            .map_err(denied)?;
+        output(json!({ "proposal": c.proposal, "state": state }), 1, false)
+    }
+
     fn validate_artifact(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
         let a: ArtifactRef = typed(args)?;
         Ok(input(
@@ -1091,6 +1179,25 @@ mod tools {
                 AccessClass::Query(Sensitivity::Content),
                 validate_artifact,
                 start_artifact_read,
+            ),
+            entry(
+                "sorite.propose_commit",
+                "Propose a change set for the person: changed files to stage (workspace-relative paths of one repository) and a commit message. The person reviews it; using it stages those files and fills in the message, and the person commits. Nothing is committed, pushed or staged by this call.",
+                json!({"type": "object", "additionalProperties": false, "required": ["paths", "message"],
+                       "properties": {"paths": {"type": "array", "minItems": 1, "maxItems": crate::agent_vcs::MAX_COMMIT_PATHS, "items": {"type": "string"}},
+                                      "message": {"type": "string", "maxLength": crate::agent_vcs::MAX_COMMIT_MESSAGE_BYTES}}}),
+                control,
+                validate_propose_commit,
+                start_propose_commit,
+            ),
+            entry(
+                "sorite.commit_proposal_state",
+                "Whether the person used, dismissed or has yet to decide on the session's change set.",
+                json!({"type": "object", "additionalProperties": false, "required": ["proposal"],
+                       "properties": {"proposal": {"type": "integer"}}}),
+                AccessClass::Query(Sensitivity::Structure),
+                validate_commit_ref,
+                start_commit_state,
             ),
         ]
     }

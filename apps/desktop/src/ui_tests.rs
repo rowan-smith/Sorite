@@ -5632,3 +5632,114 @@ fn refactorings_are_previewed_confirmed_saved_and_redone() {
     frames(&mut h, 2);
     assert!(h.state().dialog.is_none());
 }
+
+fn git_in(root: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .current_dir(root)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args([
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "commit.gpgSign=false",
+        ])
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("HOME", root)
+        .output()
+        .expect("this test needs git on PATH");
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// AG-015: a change set the agent proposed is shown on its session's card;
+/// Use in Commit stages exactly its files and puts the message in the
+/// Version Control window's commit box; nothing is committed.
+#[test]
+fn a_proposed_change_set_is_used_from_the_agents_window() {
+    use ide_core::contracts::wire::{CharterRequest, RootId};
+    let ai = fake_ai(vec![Reply::Stream(
+        vec!["1. Tidy the change".into()],
+        Duration::ZERO,
+    )]);
+    let f = fixture();
+    git_in(&f.root, &["init", "-q"]);
+    git_in(&f.root, &["add", "."]);
+    git_in(&f.root, &["commit", "-q", "-m", "init"]);
+    fs::write(f.root.join("src/util.rs"), "pub fn new() {}\n").unwrap();
+    fs::write(f.root.join("notes.md"), "# Notes\n\nMore.\n").unwrap();
+    agent_settings(&f, &ai.url);
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut().ide.set_workspace_sharing(true).unwrap();
+    h.state_mut().ide.vcs_activate();
+    let util = f.root.join("src/util.rs");
+    wait_until(&mut h, "the change", |app| {
+        app.ide.vcs_path_status(&util).is_some()
+    });
+    command(&mut h, "sorite.ai.showAgents");
+    let (_, run) = h
+        .state_mut()
+        .ide
+        .conversation_new_run("Tidy the change", false, true)
+        .unwrap();
+    wait_until(&mut h, "the run", |app| app.agents.rows.len() == 1);
+    let root = RootId(h.state().ide.roots()[0].id().0);
+    let request = CharterRequest {
+        roots: vec![root],
+        configurations: Vec::new(),
+        tests: Vec::new(),
+        classes: vec!["debug.observe".into()],
+        budgets: None,
+        purpose: "Commit the rename".into(),
+    };
+    h.state_mut()
+        .ide
+        .agent_request_charter(run, &request)
+        .unwrap();
+    frames(&mut h, 2);
+    h.get_by_label("Review Session Request…").click();
+    // The dialog settles its size over the first frames.
+    frames(&mut h, 6);
+    h.get_by_label("Approve Session").click();
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none());
+    assert_eq!(h.state().ide.agent_sessions().len(), 1);
+    let context = |app: &SoriteApp| app.ide.ai().agent_slot(run).unwrap().agent.tools.context();
+    wait_until(&mut h, "the session bound", |app| {
+        context(app).agent_session().is_some()
+    });
+    let cx = context(h.state());
+    h.state_mut()
+        .ide
+        .agent_propose_commit(
+            &cx,
+            &["src/util.rs".to_owned()],
+            "Rename old to new\n\nOnly the helper.",
+        )
+        .unwrap();
+    frames(&mut h, 2);
+    h.get_by_label("Proposed commit (waiting for you)");
+    h.get_by_label("Rename old to new");
+    h.get_by_label("Stage 1 file: src/util.rs");
+    assert_eq!(git_in(&f.root, &["diff", "--cached", "--name-only"]), "");
+    h.get_by_label("Use in Commit").click();
+    frames(&mut h, 2);
+    assert_eq!(
+        h.state().vcs.message,
+        "Rename old to new\n\nOnly the helper."
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while git_in(&f.root, &["diff", "--cached", "--name-only"]) != "src/util.rs" {
+        assert!(Instant::now() < deadline, "not staged");
+        frames(&mut h, 1);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(git_in(&f.root, &["rev-list", "--count", "HEAD"]), "1");
+    command(&mut h, "sorite.ai.showAgents");
+    frames(&mut h, 2);
+    h.get_by_label("Proposed commit (used)");
+    assert!(h.query_by_label("Use in Commit").is_none());
+}

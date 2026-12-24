@@ -1176,6 +1176,7 @@ fn the_agent_tools_exist_only_while_a_session_is_active_and_answer_through_the_c
             "sorite.profile_read",
             "sorite.artifact_inspect",
             "sorite.artifact_read",
+            "sorite.commit_proposal_state",
         ]
         .contains(id)
         {
