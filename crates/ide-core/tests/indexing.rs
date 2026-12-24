@@ -326,10 +326,12 @@ fn a_killed_session_resumes_without_redoing_committed_work() {
     });
     let committed = status(&f.ide).unwrap().indexed as usize;
     // The session ends mid-run (shutdown cancels at the next file). Files
-    // keep being indexed until then, so the first session's calls are
-    // counted after it.
+    // in flight keep being indexed until then, and shutdown waits for the
+    // coordinator only up to its bound, so the first session's calls are
+    // counted once the second session has finished (a slow runner could
+    // otherwise index one more file after an early count).
     f.ide.shutdown();
-    let first_calls = f.indexer.count();
+    let first = f.indexer.clone();
     drop(std::mem::replace(
         &mut f.ide,
         Ide::new(IdeOptions::new(ConfigPaths::at(
@@ -342,6 +344,7 @@ fn a_killed_session_resumes_without_redoing_committed_work() {
     ide.open_workspace(&f.root).unwrap();
     until(&mut ide, "the rest", idle);
     let redone = second.count();
+    let first_calls = first.count();
     eprintln!(
         "P4-004 resume: {committed} committed of {first_calls} started before the kill; {redone} indexed after"
     );
