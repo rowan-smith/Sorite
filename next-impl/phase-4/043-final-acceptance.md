@@ -114,3 +114,7 @@ Trace the P4-034A bounded pilot and development adoption to real tool calls, nat
 ## Amendment 2026-12-24: repeated verification (owner)
 
 Source: ledger extension-management-validation.md#em-016-owner. Before acceptance: repeated extended runs on Linux, Windows and macOS with every first-attempt failure listed and classed, and the review of timing-dependent tests from P4-040 complete.
+
+## Amendment 2026-12-25: follow-up trace
+
+Trace P4-040/042 unresolved findings to evidence or explicit owner disposition, not successful reruns alone. Verify P4-034B lease/wait correctness and same-dispatch dogfooding; shared trial workspace freshness and independent evaluator isolation remain prerequisites to model comparisons. Carry matched EM-015/016 memory/startup workloads to Phase 4H without declaring optimisation or imposing a numeric gate. P4H-018 is advisory, real model runs separately gated.

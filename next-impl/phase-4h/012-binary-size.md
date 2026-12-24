@@ -108,3 +108,7 @@ Rules for every package named below:
 ## Amendment 2026-12-17: independent binary reproducibility (owner decision, review MV-6)
 
 Approved by the owner on 2026-12-17 after the independent follow-up review of `18d34f33`. Phase 3 verified archive reproducibility only (packaging the same binaries twice gives identical archives). This package adds **independent binary reproducibility**: build the same revision twice on independent runners or machines from a clean checkout, with the pinned toolchain and `SOURCE_DATE_EPOCH`, and compare the binaries per target; record every difference and its cause (paths, timestamps, build IDs, codegen nondeterminism) and fix or justify it. **Acceptance:** identical binaries for each Linux target, or each remaining difference recorded with its cause; the result kept apart from archive reproducibility and from size measurements.
+
+## Amendment 2026-12-25: EM-016 follow-up
+
+EM-015 found matched idle resident Sorite program mappings rising 29.0 to 48.8 MiB (+19.8 MiB), distinct from heap and on-disk binary size. Profile touched code/read-only data, shared generic code, linker/codegen layout and optional dependency reachability. Compare justified release build variants, code size and resident pages under identical cold/warm workloads; report file-backed/reclaimable memory separately. Stripping debug symbols or shrinking the archive alone is not a demonstrated runtime-memory improvement. Preserve supported features, diagnostics/symbolication and correctness; avoid architecture churn without evidence.

@@ -145,3 +145,7 @@ Source: ledger extension-management-validation.md#em-016-owner. Resolve, or reco
 - The Linux WebView window check ended with status 1 at the close step once (push run on `bcf9c15`). Not investigated.
 
 For every new failure: class it as product defect, harness race, environmental or unresolved; add a regression test that reproduces it; wait on observable readiness or completion, not sleeps; run the relevant concurrency tests under load with delayed and reordered events. Never weaken an assertion, raise a budget or extend a timeout to pass. Review the timing-dependent tests as a group.
+
+## Amendment 2026-12-25: reliability evidence
+
+Carry the six extended first-attempt failures in EM-016 as evidence, including the three genuine product defects. A successful rerun is not a fix. Use refusal reasons, process completion and workbench generations to diagnose the Windows Git failure; retain the frozen WebView boundary. Audit agent waits, approval-button readiness, citation/suggestion publication, semantic readiness, index recovery and adapter replacement for timing assumptions; exercise delayed/reordered/coalesced events, load, cancellation and shutdown. Record exact jobs, reproduction attempts and unresolved causes. Verify P4-034B shared document ownership, invalidation, wait and teardown regressions and same-workspace trial isolation. Fix relevant product defects before dependent work; independent authorised work may continue.

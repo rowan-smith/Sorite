@@ -973,6 +973,10 @@ No limit, timeout or assertion was relaxed for any of these.
 - **P4-034B, agent waiting, development-session limits and the Agent Effectiveness Benchmark:** requirements recorded in their packages. Production defaults do not change without separate approval, and model-driven runs still need authentication, consent and a cost decision.
 - **Stage D** (EM-017, EM-018) stays blocked until the decision on an executable extension runtime. All other approval gates and checkpoints stay.
 
+### Implementation follow-up (2026-12-25)
+
+The owner's accepted Stage C decision above is unchanged. The additional implementation safeguards are now in the existing packages: P4-034B (shared document identity/ownership, revision-bound waits, same authorised disposable benchmark root); P4-040/041/042/043 (unresolved failures, repeat verification, lease and trial security and final trace); P4H-001/004/006/009/012/016/017 (matched regression workloads, parse reuse, allocator, native presentation, resident code and acceptance); P4H-018 and the canonical benchmark specification (evaluator isolation, usage and paired reporting prerequisites). These are requirements, not completed fixes. No runtime, allocator unsafe exception, wider agent authority or model-run approval is added.
+
 ## Extension modularisation (ADR 0078) {#modularisation}
 
 The [modularisation plan](extension-modularisation.md) ran in eight steps, M0 to M7, on `claude/project-thread-yyz7ay`, between Phase 3 026 and 027. Every move commit contains `git mv` plus the path edits needed to build.

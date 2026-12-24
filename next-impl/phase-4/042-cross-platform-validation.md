@@ -106,3 +106,7 @@ Verify P4-037A on Linux/Windows/macOS with real owned run and known CPU/allocati
 ## Amendment 2026-12-24: external-agent MCP dogfooding pilot
 
 Record development pilot transport/cleanup and same-tool behaviour across Linux, Windows and macOS where supported, using the deterministic client and real native view where available. Report existing platform class restrictions, actual Claude environment compatibility and runner/hardware gaps; no false pass or expansion of agent authority. Keep corpus and shipped-product validation independent.
+
+## Amendment 2026-12-25: EM-016 follow-up
+
+Repeat relevant fast and extended automated suites on Linux, Windows and macOS for the EM-016 timing findings and P4-034B lease/agent-wait changes. Record actual commit, job, attempt, failures and whether fixed or merely not reproduced; include deliberate delayed/reordered events and load where practical. Do not count cancelled or skipped jobs as passing. Track the unexplained Windows Git commit test, Linux watcher refresh anomaly and frozen WebView close failure with P4-040. Distinguish CI coverage from outstanding physical-machine/GPU/accessibility evidence under the existing FINAL-000 policy.

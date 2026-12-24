@@ -93,3 +93,7 @@ Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#own
 ## Amendment 2026-12-17: physical-hardware parts deferred (ADR 0098)
 
 Standing owner decision ([ADR 0098](/docs/docs/adr/0098-verification-policy-and-frontend-roles.md)). The physical-machine and owner-run parts of this package's acceptance move to the final Phase 5 production qualification checkpoint (FINAL-000). This package closes on its automated and CI evidence (CI runners and virtual machines, labelled as such). The deferred parts are deferred, not waived.
+
+## Amendment 2026-12-25: EM-016 follow-up
+
+Include a separate EM-016 regression-disposition table: matched idle/large-file memory, live versus retained allocations, duplicate parsing, startup/first frame, workspace switching and first VCS action. Compare independent candidate and combined results against the retained baseline with variation, trade-offs and platform limits; identify unresolved regressions and owner decisions rather than assuming savings. Confirm no semantic regressions, removed useful features, new unsafe exception or unapproved allocator/default changes. Reference P4H-018 deterministic/model evidence separately; do not claim agent productivity or block Phase 4H solely on unavailable/unauthorised model evaluations.

@@ -78,3 +78,7 @@ ADR 0027, 0028, 0029; 2.5 feasibility records; Phase 4H results.
 ## Amendment 2026-12-09
 
 The owner brought the rendering reassessment forward. It is now carried out by the frontend feasibility experiment (/docs/docs/roadmap/frontend-feasibility.md), which decides the frontend direction before Phase 5. This package is reduced to confirming that decision against the Phase 4H measurements and recording any new evidence; it does not reopen the question without it.
+
+## Amendment 2026-12-25: EM-016 follow-up
+
+Use EM-015 matched attribution (~10.5 MiB native presentation growth, including driver allocations, glyph atlas, fonts and resident UI code) to guide targeted profiling in the existing egui frontend. Separate software renderer, physical GPU, shared driver mappings and Sorite-owned resources. Measure atlas/font/cache lifetimes, idle/active PSS or platform metric, first frame, input/frame latency, scaling and visual correctness. Optimise only measured causes with tests; no frontend replacement or unapproved rendering migration. Physical verification remains under FINAL-000.

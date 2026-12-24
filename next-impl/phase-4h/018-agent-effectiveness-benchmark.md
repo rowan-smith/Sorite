@@ -35,3 +35,7 @@ Source: ledger extension-management-validation.md#em-016-owner.
 - Never expose the canonical checkout, the hidden tests or a private workspace.
 - Keep extending the deterministic layer, and prepare token, cost and tool-usage collection for each client, paired statistics and independent verification.
 - Model-driven runs still need authentication, consent and a cost decision. Deterministic tool tests support no productivity claim.
+
+## Amendment 2026-12-25: evaluation readiness
+
+Complete the canonical benchmark specification's readiness requirements before layer 2: shared disposable trial root (P4-034B), deterministic freshness/isolation tests, independent evaluator outside agent container, client-specific usage/cost/tool-call readers, explicit cold/warm and transport conditions, full-tree resources, expanded tasks and paired statistics including failures and uncertainty. Reuse tools/agent-bench and existing perf infrastructure; absent metrics stay unknown. Record unresolved prerequisites rather than start model trials without the existing approval.

@@ -120,3 +120,7 @@ Source: ledger extension-management-validation.md#em-016-owner. Carry the EM-016
 Priorities across Phase 4H: reuse of the open document's syntax tree by the indexer (P4H-009); duplicate parsing and temporary allocations (P4H-009); indexing worker lifetime (P4H-009); allocators, reclamation and contention (P4H-006); native rendering and presentation memory (P4H-016); resident code footprint (P4H-012); start-up (P4H-004), workspace switching and first version control action (here).
 
 Measure throughput, concurrency, input latency, peak memory and retained memory. Keep functionality, semantic correctness and responsiveness: no blanket cache reductions and no feature removal to improve a figure.
+
+## Amendment 2026-12-25: baseline detail
+
+Retain EM-015 mapping series (135.4 to 165.9 MiB idle app PSS; end of Phase 3 b2cf944 at 158.9 MiB), EM-016 core series (47.7–49.1 to 64.3–65.6 MiB), 900 KB file and repeated-session/decorations workloads. Record first interface/frame (67/96 to 92/123 ms), corpus open (3.2–3.3 to 4.6–6.4 ms), workspace switching and first VCS (1.5–1.6 to 2.2–2.5 ms). Preserve raw samples where available; distinguish environment mismatch and series, live heap, allocator retention, resident code, renderer/driver mappings, peaks, threads and external processes. Rebuild matched revisions and Phase 4 acceptance revision, compare interleaved runs using existing repeat policy. Report platform-specific metrics and variation; attribute before optimisation. P4H-017 records each disposition.
