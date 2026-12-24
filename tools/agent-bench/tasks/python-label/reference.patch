@@ -1,0 +1,8 @@
+--- a/shop/prices.py
++++ b/shop/prices.py
+@@ -26,4 +26,4 @@
+ 
+ 
+ def label(item: Item) -> str:
+-    return item.name + ": " + with_vat(item.net)
++    return f"{item.name}: {with_vat(item.net) / 100:.2f}"

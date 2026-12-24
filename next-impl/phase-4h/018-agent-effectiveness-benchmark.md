@@ -8,8 +8,12 @@ Measure whether the same AI agent does identical engineering tasks better with S
 
 ## Dependencies
 
-- Preparation (task manifest, hidden-test format, trial runner, deterministic layer): may start in Phase 4 once P4-034B lands. It is outside the IDE runtime.
+- Preparation (task manifest, hidden-test format, trial runner, deterministic layer): started in Phase 4 at the owner's request. It is outside the IDE runtime.
 - Model-driven comparative runs: only after the owner's consent, authentication and cost decisions.
+
+## Prepared (2026-12-24)
+
+`tools/agent-bench/` holds the task manifest, hidden-check format, trial runner and scripted layer 1. What is missing is listed under "Not ready yet" in the specification.
 
 ## Requirements
 

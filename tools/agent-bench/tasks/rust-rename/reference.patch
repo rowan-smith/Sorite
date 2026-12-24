@@ -1,0 +1,30 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,14 +1,14 @@
+ //! Prices for the shop.
+ 
+-/// Adds 20% VAT to a net price in cents.
+-pub fn with_vat(net: i64) -> i64 {
+-    net * 12 / 10
++/// Adds VAT to a net price in cents.
++pub fn add_vat(net: i64, rate_percent: i64) -> i64 {
++    net * (100 + rate_percent) / 100
+ }
+ 
+ /// The total of a basket, VAT included.
+ pub fn basket_total(prices: &[i64]) -> i64 {
+     let net: i64 = prices.iter().sum();
+-    with_vat(net)
++    add_vat(net, 20)
+ }
+ 
+ /// A discount in percent, applied to a total.
+@@ -23,7 +23,7 @@
+ 
+     #[test]
+     fn adds_vat() {
+-        assert_eq!(with_vat(1000), 1200);
++        assert_eq!(add_vat(1000, 20), 1200);
+     }
+ 
+     #[test]

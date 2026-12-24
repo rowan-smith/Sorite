@@ -1,0 +1,77 @@
+# Agent Effectiveness Benchmark (P4H-018): tasks and scripted cases.
+# Specification: docs/docs/roadmap/agent-effectiveness-benchmark.md
+#
+# [tasks.<id>]
+#   kind        bug-fix | refactor | feature | diagnosis | multi-language
+#   source      fixture:<folder under fixtures/> or corpus:<entry in
+#               tools/perf/corpus.toml> (at that entry's pinned commit)
+#   statement   what the agent is told, word for word, in both arms
+#   verify      the hidden check, run in a copy after the agent ended
+#   regression  the repository's own tests, run in the same copy; a test
+#               that already fails at the start is left out by name (both
+#               shop fixtures ship one, `a_discount_rounds_down`)
+#   protected   paths put back from the start state before checking, so
+#               a weakened test cannot pass
+#   seconds     wall-clock limit of the agent
+# tasks/<id>/hidden/     files added for `verify`; the agent never sees them
+# tasks/<id>/reference.patch   a correct solution: `check --run` proves the
+#               hidden check fails without it and passes with it
+
+[tasks.python-label]
+kind = "bug-fix"
+source = "fixture:docs-workspaces/python"
+statement = """
+In this Python project, calling `label(Item("tea", 500))` from `shop/prices.py` raises a TypeError.
+Fix it so that it returns the item's name, a colon, a space and its price with VAT in whole currency units with two decimals, for example `tea: 6.00`.
+Keep the existing behaviour of the other functions.
+"""
+verify = ["python3", "hidden_check.py"]
+regression = ["python3", "repository_check.py"]
+protected = ["tests"]
+seconds = 600
+
+[tasks.rust-rename]
+kind = "refactor"
+source = "fixture:docs-workspaces/rust"
+statement = """
+In this Rust project, rename the public function `with_vat` to `add_vat` and give it a second parameter, `rate_percent: i64`.
+Every existing caller must keep its current result (20%).
+The old name must be gone. The crate must build without warnings about the function and its tests must pass.
+"""
+verify = ["cargo", "test", "--offline", "--test", "hidden_check"]
+regression = ["cargo", "test", "--offline", "--lib", "--bins", "--", "--skip", "a_discount_rounds_down"]
+protected = []
+seconds = 900
+
+# Layer 1: scripted capability calls with known answers, no model.
+# `contains` must all be in the answer and `absent` must not.
+[[cases]]
+id = "text-search"
+source = "fixture:docs-workspaces/rust"
+tool = "sorite__search_text__v1"
+arguments = { query = "with_vat" }
+contains = ["src/lib.rs"]
+absent = ["src/main.rs"]
+
+[[cases]]
+id = "read-range"
+source = "fixture:docs-workspaces/rust"
+tool = "sorite__read_range__v1"
+arguments = { path = "src/lib.rs", start_line = 3, end_line = 6 }
+contains = ["pub fn with_vat"]
+absent = ["pub fn discounted"]
+
+[[cases]]
+id = "list-files"
+source = "fixture:docs-workspaces/python"
+tool = "sorite__list_files__v1"
+arguments = {}
+contains = ["shop/prices.py", "tests/test_prices.py"]
+absent = ["src/lib.rs"]
+
+[[cases]]
+id = "outside-the-workspace"
+source = "fixture:docs-workspaces/python"
+tool = "sorite__read_range__v1"
+arguments = { path = "../../etc/hostname", start_line = 1, end_line = 1 }
+refused = true
