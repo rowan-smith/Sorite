@@ -99,6 +99,9 @@ struct Inner {
     rules: Vec<(String, Arc<dyn IgnoreRules>)>,
     /// Repository roots, deepest first (empty until the registry is known).
     boundaries: RwLock<Vec<Boundary>>,
+    /// Providers left out (their extension is off, EM-009): their rules
+    /// answer nothing and keep no cache.
+    left_out: RwLock<BTreeSet<String>>,
     /// Bumped whenever a decision may have changed.
     version: AtomicU64,
 }
@@ -114,6 +117,7 @@ impl Exclusions {
                 excluded_names: excluded_names.into_iter().collect(),
                 rules,
                 boundaries: RwLock::new(Vec::new()),
+                left_out: RwLock::new(BTreeSet::new()),
                 version: AtomicU64::new(0),
             }),
         }
@@ -152,6 +156,27 @@ impl Exclusions {
         for (_, rules) in &self.inner.rules {
             rules.invalidate();
         }
+        self.bump();
+    }
+
+    /// Leave out the rules of these providers (their extension was
+    /// disabled, EM-009); what they cached is dropped.
+    pub fn set_left_out(&self, providers: BTreeSet<String>) {
+        let mut current = self
+            .inner
+            .left_out
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        if *current == providers {
+            return;
+        }
+        for (id, rules) in &self.inner.rules {
+            if providers.contains(id) {
+                rules.invalidate();
+            }
+        }
+        *current = providers;
+        drop(current);
         self.bump();
     }
 
@@ -198,10 +223,16 @@ impl Exclusions {
     /// repository across providers, unless a deeper repository of a
     /// provider without an answer owns the path.
     fn deciding(&self, path: &Path, is_dir: bool) -> Option<(&Arc<dyn IgnoreRules>, IgnoreStatus)> {
+        let left_out = self
+            .inner
+            .left_out
+            .read()
+            .unwrap_or_else(|e| e.into_inner());
         let best = self
             .inner
             .rules
             .iter()
+            .filter(|(id, _)| !left_out.contains(id))
             .filter_map(|(id, rules)| rules.status(path, is_dir).map(|s| (id, rules, s)))
             .max_by_key(|(_, _, s)| s.repo_root.components().count())?;
         let boundaries = self

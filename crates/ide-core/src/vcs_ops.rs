@@ -165,6 +165,20 @@ impl OpsState {
         self.running.len()
     }
 
+    /// The targets of running operations, with their cancels.
+    pub(crate) fn running_targets(&self) -> Vec<(OperationTarget, Cancel)> {
+        self.running.values().cloned().collect()
+    }
+
+    /// Running operations as (run id, target provider, label).
+    pub(crate) fn running_runs(&self) -> Vec<(u64, String, String)> {
+        self.runs
+            .iter()
+            .filter(|r| self.running.contains_key(&r.id))
+            .map(|r| (r.id, r.target.provider.clone(), r.label.clone()))
+            .collect()
+    }
+
     pub(crate) fn cancel_all(&mut self) {
         for (_, c) in self.running.values() {
             c.cancel();

@@ -99,6 +99,9 @@ impl Ide {
             .map(|r| r.id.clone())
             .collect();
         self.artifacts.set_disabled_modules(disabled);
+        // Version control providers of extensions that are off go, and
+        // those of enabled ones come back (EM-009).
+        self.vcs_bind_providers();
         self.toolchains_deactivate_unowned();
         // What a disabled, invalid or ungranted extension registered on
         // screen goes with it (its views, tab types and status items).

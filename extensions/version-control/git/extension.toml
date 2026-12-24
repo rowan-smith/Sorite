@@ -1,0 +1,58 @@
+# Bundled Git support (EM-009). Data only: the provider named here is the
+# Git provider compiled into the IDE (crate ide-vcs-git); this manifest
+# binds it to the version control contracts so it is enabled, disabled and
+# listed like any other extension. Disabling it leaves the version control
+# infrastructure (and any other provider) working; repositories show as
+# unmanaged and no Git process, watcher or cache remains.
+manifest_version = 5
+id = "sorite.git"
+name = "Git"
+version = "0.1.0"
+publisher = "sorite"
+description = "Git repositories: status, change markers, diffs and staging, history and blame, conflicts and merges, and previewed operations such as commit, pull and push."
+categories = ["version-control"]
+tags = ["git", "vcs", "scm"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+# Lazy: the version control window (or anything else that turns version
+# control on) activates it. Its provider is admitted while it is enabled,
+# so repositories are found as before; nothing runs until then.
+activation = ["onView:sorite.vcs/vcs"]
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+# The compiled-in provider keeps its provider header id `sorite.vcs/git`
+# (an alias of `sorite.git/git`), so saved state and contract headers keep
+# working.
+[[contributes.capabilities]]
+contract = "sorite.vcs.provider"
+version = 1
+provider = "sorite.git/git"
+
+[[contributes.capabilities]]
+contract = "sorite.vcs.diff"
+version = 1
+provider = "sorite.git/git"
+
+[[contributes.capabilities]]
+contract = "sorite.vcs.operations"
+version = 1
+provider = "sorite.git/git"
+
+[[contributes.capabilities]]
+contract = "sorite.vcs.history"
+version = 1
+provider = "sorite.git/git"
+
+[[contributes.capabilities]]
+contract = "sorite.vcs.conflicts"
+version = 1
+provider = "sorite.git/git"

@@ -168,8 +168,28 @@ struct Backoff {
     not_before: Instant,
 }
 
+/// Compiled-in providers that a bundled extension binds (EM-009): the
+/// provider id its manifest names, and the provider's own id (its header
+/// stays `sorite.vcs/<id>`, an alias that keeps saved state working).
+/// A provider not listed here (one a host or test registers) is always
+/// admitted.
+pub(crate) const BOUND_PROVIDERS: &[(&str, &str)] = &[("sorite.git/git", "git")];
+
+/// The Git provider's own id.
+fn ide_vcs_git_id() -> &'static str {
+    BOUND_PROVIDERS[0].1
+}
+
+/// The surface that turns version control on: activates the extensions
+/// that bind a provider (`onView:sorite.vcs/vcs`).
+pub const VCS_SURFACE: &str = "sorite.vcs/vcs";
+
 pub(crate) struct VcsState {
     registry: Registry,
+    /// Every compiled-in provider; the registry holds those admitted.
+    all: Vec<Arc<dyn VcsProvider>>,
+    /// Providers bound to an extension that is not enabled (EM-009).
+    excluded: BTreeSet<String>,
     limits: VcsLimits,
     active: bool,
     /// Bumped when folders, permissions or the workspace change.
@@ -260,7 +280,9 @@ impl VcsState {
     ) -> Self {
         let (tx, rx) = channel();
         Self {
-            registry: Registry::new(providers),
+            registry: Registry::new(providers.clone()),
+            all: providers,
+            excluded: BTreeSet::new(),
             limits,
             active: false,
             generation: 0,
@@ -402,8 +424,156 @@ impl Ide {
             &crate::access::first_party("vcs"),
             crate::access::Elevation::VcsReadOnly,
         );
+        // The extensions that bind a provider wake as version control is
+        // used (EM-009); their providers are admitted whether or not they
+        // are active, so this changes nothing discovery sees.
+        self.activate_extensions(
+            &ide_extensions::ActivationEvent::View(VCS_SURFACE.to_owned()),
+            None,
+        );
         self.vcs_discover();
-        self.toolchains_activate([super::tool_discovery::GIT_ECOSYSTEM.to_owned()]);
+        if self.vcs_admits(ide_vcs_git_id()) {
+            self.toolchains_activate([super::tool_discovery::GIT_ECOSYSTEM.to_owned()]);
+        }
+    }
+
+    /// The capability contracts the compiled-in provider `id` offers
+    /// (admitted or not).
+    pub(crate) fn vcs_provider_offer(&self, id: &str) -> Option<Vec<&'static str>> {
+        self.vcs.all.iter().find(|p| p.id() == id).map(|p| {
+            let mut contracts: Vec<&'static str> = p
+                .offer()
+                .capabilities
+                .iter()
+                .map(|c| c.contract())
+                .collect();
+            contracts.dedup();
+            contracts
+        })
+    }
+
+    /// Whether the provider `id` (its own id, `git`) is admitted: not
+    /// bound to an extension that is off (EM-009).
+    pub(crate) fn vcs_admits(&self, id: &str) -> bool {
+        !self.vcs.excluded.contains(id)
+    }
+
+    /// The providers (own ids) `extension` binds: a bundled extension
+    /// whose manifest binds `sorite.vcs.provider` to a compiled-in
+    /// provider named after itself. Trust comes from the host (bundled
+    /// source, own namespace, the host's table), never from the manifest.
+    pub(crate) fn vcs_providers_of(&self, extension: &str) -> BTreeSet<String> {
+        let Some(record) = self.extensions.get(extension) else {
+            return BTreeSet::new();
+        };
+        let Some(manifest) = record.manifest.as_ref() else {
+            return BTreeSet::new();
+        };
+        if record.source != ide_extensions::ExtensionSource::Bundled {
+            return BTreeSet::new();
+        }
+        manifest
+            .declared_capability_bindings()
+            .into_iter()
+            .filter(|b| {
+                b.contract == ide_vcs::CONTRACT_ID
+                    && b.status() == ide_extensions::contracts::BindingStatus::Available
+            })
+            .filter(|b| {
+                b.provider
+                    .split_once('/')
+                    .is_some_and(|(owner, _)| owner == extension)
+            })
+            .filter_map(|b| {
+                BOUND_PROVIDERS
+                    .iter()
+                    .find(|(bound, _)| *bound == b.provider)
+                    .map(|(_, own)| (*own).to_owned())
+            })
+            .collect()
+    }
+
+    /// Admit the bound providers whose extension is enabled and leave out
+    /// the rest (EM-009), from [`Ide::extensions_changed`]. When the set
+    /// changes, a provider that went is forgotten as if it had never been
+    /// there: its reads, operations, diffs, history and merges are
+    /// cancelled or dropped, its repositories become unmanaged folders
+    /// and discovery runs again with the providers that remain. Returns
+    /// whether anything changed.
+    pub(crate) fn vcs_bind_providers(&mut self) -> bool {
+        let mut admitted = BTreeSet::new();
+        for record in self.extensions.records() {
+            if record.is_enabled() {
+                admitted.extend(self.vcs_providers_of(&record.id));
+            }
+        }
+        let excluded: BTreeSet<String> = BOUND_PROVIDERS
+            .iter()
+            .map(|(_, own)| (*own).to_owned())
+            .filter(|own| !admitted.contains(own))
+            .collect();
+        if excluded == self.vcs.excluded {
+            return false;
+        }
+        let gone: BTreeSet<String> = excluded.difference(&self.vcs.excluded).cloned().collect();
+        self.vcs.excluded = excluded;
+        // Operations of a provider that went are cancelled (their process
+        // is killed); the others keep running.
+        for (target, cancel) in self.vcs.ops.running_targets() {
+            if gone.contains(&target.provider) {
+                cancel.cancel();
+            }
+        }
+        self.vcs.cancel_all();
+        self.vcs.generation += 1;
+        let providers: Vec<Arc<dyn VcsProvider>> = self
+            .vcs
+            .all
+            .iter()
+            .filter(|p| !self.vcs.excluded.contains(p.id()))
+            .cloned()
+            .collect();
+        self.vcs.registry = Registry::new(providers);
+        self.vcs.statuses.clear();
+        self.vcs.dirty.clear();
+        self.vcs.refresh_at = None;
+        self.vcs.backoff.clear();
+        self.vcs.focus_due = None;
+        self.vcs.files.clear();
+        self.vcs.folders.clear();
+        self.vcs.diffs.clear();
+        self.vcs.history.clear();
+        self.vcs.merges.clear();
+        self.exclusions.set_boundaries(Vec::new());
+        self.exclusions.set_left_out(self.vcs.excluded.clone());
+        if gone.contains(ide_vcs_git_id()) {
+            self.toolchains_deactivate_unowned();
+        }
+        if self.vcs.active {
+            self.vcs_discover();
+            if self.vcs_admits(ide_vcs_git_id()) {
+                self.toolchains_activate([super::tool_discovery::GIT_ECOSYSTEM.to_owned()]);
+            }
+        }
+        self.vcs.version += 1;
+        self.mark(crate::invalidations::Invalidation::Vcs);
+        true
+    }
+
+    /// Running operations of providers `extension` binds (EM-009), as
+    /// (run id, label).
+    pub(crate) fn vcs_owned_operations(&self, extension: &str) -> Vec<(u64, String)> {
+        let providers = self.vcs_providers_of(extension);
+        if providers.is_empty() {
+            return Vec::new();
+        }
+        self.vcs
+            .ops
+            .running_runs()
+            .into_iter()
+            .filter(|(_, provider, _)| providers.contains(provider))
+            .map(|(id, _, label)| (id, label))
+            .collect()
     }
 
     pub fn vcs_active(&self) -> bool {

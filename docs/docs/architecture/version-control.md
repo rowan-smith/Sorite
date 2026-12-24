@@ -197,6 +197,8 @@ Nothing is initialised, updated or fetched when a folder opens.
 
 ## The Git provider
 
+Git is the bundled extension `sorite.git` (EM-009): its manifest (`extensions/version-control/git/extension.toml`, data only) binds `sorite.vcs.provider`, `diff`, `operations`, `history` and `conflicts` to the compiled-in provider `sorite.git/git`. The host admits a bound provider only for a bundled extension in its own namespace listed in its table of compiled-in providers (`vcs::BOUND_PROVIDERS`); its header keeps the id `sorite.vcs/git`. The provider is admitted while the extension is enabled, so discovery is unchanged; turning version control on (`onView:sorite.vcs/vcs`) activates the extension. Disabling it rebuilds the registry without Git: its status reads and operations are cancelled, statuses, markers, diffs, history and merges are dropped, repositories become unmanaged folders, Git's ignore rules stop applying, Git's toolchain probes stop, and other providers keep working. Providers a host registers without an extension (tests, the synthetic provider) are always admitted.
+
 | Part | How |
 |---|---|
 | Discovery | Files only: a `.git` folder or `gitdir:` pointer file; `commondir` for linked worktrees; `HEAD` for the branch or a detached head; `.gitmodules` for submodules never set up (they own their folder but have no status); bare repositories (`HEAD`, `objects/`, `refs/`, `core.bare`), inspection only |

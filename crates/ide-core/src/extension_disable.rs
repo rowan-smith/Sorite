@@ -44,6 +44,8 @@ pub enum OperationKind {
     /// A refactoring preview its language server proposed (closed, never
     /// applied, on disable).
     Refactoring,
+    /// A version control operation of a provider it binds (EM-009).
+    Vcs,
 }
 
 impl OperationKind {
@@ -52,6 +54,7 @@ impl OperationKind {
             Self::Task => "run",
             Self::Debug => "debug session",
             Self::Refactoring => "refactoring preview",
+            Self::Vcs => "version control operation",
         }
     }
 }
@@ -350,6 +353,16 @@ impl Ide {
                 extension: extension.to_owned(),
             })
         }));
+        out.extend(
+            self.vcs_owned_operations(extension)
+                .into_iter()
+                .map(|(id, title)| OwnedOperation {
+                    kind: OperationKind::Vcs,
+                    id,
+                    title,
+                    extension: extension.to_owned(),
+                }),
+        );
         if self.refactoring_from(&self.owned_servers(extension)) {
             out.push(OwnedOperation {
                 kind: OperationKind::Refactoring,
@@ -374,7 +387,14 @@ impl Ide {
             .iter()
             .filter(|a| a.owner.as_deref() == Some(extension) && a.session.state().is_live())
             .count();
+        let vcs = self.vcs_owned_operations(extension).len();
         let mut parts = Vec::new();
+        if vcs > 0 {
+            parts.push(format!(
+                "{vcs} version control operation{}",
+                if vcs == 1 { "" } else { "s" }
+            ));
+        }
         if runs > 0 {
             parts.push(format!("{runs} run{}", if runs == 1 { "" } else { "s" }));
         }

@@ -222,6 +222,7 @@ pub const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/languages/regex/extension.toml"),
     include_str!("../../../extensions/editor/rainbow/brackets/extension.toml"),
     include_str!("../../../extensions/editor/rainbow/indents/extension.toml"),
+    include_str!("../../../extensions/version-control/git/extension.toml"),
 ];
 
 /// Longest key chord text [`Ide::set_keybinding`] accepts.
@@ -1033,6 +1034,9 @@ impl Ide {
             agent_scans: AgentScans::default(),
         };
         ide.rebuild_contributions();
+        // A Git extension disabled in settings leaves its provider out
+        // before anything looks for repositories (EM-009).
+        ide.vcs_bind_providers();
         ide.ai_workbench_sync();
         ide.scan_interrupted_changes();
         ide
@@ -4824,6 +4828,37 @@ impl Ide {
                                         "`{}` does not offer {}",
                                         b.item.provider,
                                         role.label()
+                                    ))
+                                }
+                                Some(_) => BindingStatus::Available,
+                            }
+                        }
+                        None if b.item.contract.starts_with("sorite.vcs.") => {
+                            // A compiled-in provider bound by its own
+                            // bundled extension (EM-009) that offers the
+                            // contract.
+                            let own = b
+                                .item
+                                .provider
+                                .split_once('/')
+                                .is_some_and(|(e, _)| e == b.extension_id);
+                            let bound = crate::vcs::BOUND_PROVIDERS
+                                .iter()
+                                .find(|(p, _)| *p == b.item.provider)
+                                .map(|(_, own_id)| *own_id);
+                            match bound.and_then(|id| self.vcs_provider_offer(id)) {
+                                _ if !own => BindingStatus::Unsupported(
+                                    "a version control provider is bound by its own extension"
+                                        .into(),
+                                ),
+                                None => BindingStatus::Unsupported(format!(
+                                    "unknown version control provider `{}`",
+                                    b.item.provider
+                                )),
+                                Some(contracts) if !contracts.contains(&b.item.contract.as_str()) => {
+                                    BindingStatus::Unsupported(format!(
+                                        "`{}` does not offer {}",
+                                        b.item.provider, b.item.contract
                                     ))
                                 }
                                 Some(_) => BindingStatus::Available,

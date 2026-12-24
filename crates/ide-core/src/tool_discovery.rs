@@ -272,6 +272,10 @@ impl Ide {
     }
 
     fn probes_have_a_language(&self, probes: &Probes) -> bool {
+        // Git's probes belong to the Git extension (EM-009).
+        if probes.ecosystem() == GIT_ECOSYSTEM {
+            return self.vcs_admits(GIT_ECOSYSTEM);
+        }
         probes.set.languages.is_empty()
             || probes.set.languages.iter().any(|l| {
                 self.languages

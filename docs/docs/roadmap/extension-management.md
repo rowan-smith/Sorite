@@ -53,7 +53,7 @@ The extension platform is further along than the proposal assumes. The parts to 
 
 | Functionality | How it is wired today | Consequence |
 |---|---|---|
-| **Git** | `GitProvider` constructed directly in `Ide::new` (`session.rs`); the VCS registry (`ide-vcs/src/registry.rs`) admits it under the fixed header `sorite.vcs/git`. No manifest. | Cannot be disabled or listed; contradicts "Git = first provider" being one provider among several. |
+| **Git** | `GitProvider` constructed directly in `Ide::new` (`session.rs`); the VCS registry (`ide-vcs/src/registry.rs`) admits it under the fixed header `sorite.vcs/git`. No manifest. | Cannot be disabled or listed; contradicts "Git = first provider" being one provider among several. *Closed in EM-009:* the bundled extension `sorite.git` binds it; disabling it leaves unmanaged folders. |
 | **AI model providers** | `ide-ai` `ModelProviders::built_in()` registers four kinds (OpenAI, Anthropic, OpenAI-compatible, local) unconditionally. | Not listed in Extensions; cannot be turned off individually (only by configuration). |
 | **Built-in agent and workflows** | `BUILT_IN_AGENT`, `built_in_workflows()` in `ide-ai`. | Same. |
 | **Built-in colour themes** | `theme.rs` `builtin_light` / `builtin_dark`; unified UI themes on the native branch. | Correctly core as the fallback; the additional first-party themes are not separately manageable. |
@@ -182,7 +182,7 @@ Requested by the owner on 2026-12-11. **Approved the same day with clarification
 | `sorite.rainbow-brackets`, `sorite.rainbow-indents` (both disabled by default), setting migration; frontends render core decorations and retire their copies | EM-005B | Phase 3 owner (core, crate, manifests); native frontend owner (rendering, appearance settings page in NF-023) |
 | VCS change markers: naming in core, settings and docs; `GitChanges` renamed `VcsChanges` with a serde alias; synthetic-provider tests incl. disabled provider | EM-005C | Phase 3 owner (core, docs); native frontend owner (UI strings, guides) |
 | Revert, annotations, staging and navigation negotiate provider capabilities | NF-019 amendment | native frontend owner |
-| Disabling the real Git extension removes its markers (regression test) | EM-009 and checkpoint EM-013 | Phase 4 owner |
+| Disabling the real Git extension removes its markers (regression test) | EM-009 (done: `tests/extension_git.rs`) and checkpoint EM-013 | Phase 4 owner |
 
 None of this changes the approved order: EM-005A to EM-005C run inside Stage A after the Phase 3 checkpoint; the native parts join NF packages the native thread already plans (NF-019, NF-022, NF-023).
 

@@ -14,7 +14,7 @@ The **Extensions** tool window lists every installed extension, shows what each 
 - **Clear filters** (the cross) drops every filter and the sort and keeps what you typed.
 - Arrow keys move through the list; the details of the selected extension are shown below it.
 
-![The Extensions view with filter chips (Bundled 13, Enabled 11, Active 4, Inactive 7, Languages 8 and others): Rust is active because a Rust file is open, C and C++ is inactive.](/img/docs/guides/extensions/extensions-view-dark.png)
+![The Extensions view with filter chips (Bundled 14, Enabled 12, Active 5, Inactive 7, Languages 8, Version control 1 and others): Git is active, C and C++ is inactive.](/img/docs/guides/extensions/extensions-view-dark.png)
 
 ## Active and inactive
 
@@ -23,6 +23,10 @@ An enabled extension is **Inactive** until something needs it, then **Active**. 
 ## Turning an extension on or off
 
 Select it and press **Enable** or **Disable**. Disabling stops what the extension contributed at once.
+
+Git is an extension too: **Git** wakes when version control is first used, and disabling it leaves your repositories as plain folders while version control keeps working for any other provider. A running Git operation is listed in the disable prompt and stops.
+
+![Git selected in the Extensions view: Active, version control, five capabilities, activated by the version control window.](/img/docs/guides/extensions/git-extension-dark.png)
 
 When disabling would do more than that, Sorite asks first, for example *Disable Rust?*. The prompt lists the extensions that need it (they are disabled too), the runs and debug sessions of its languages that stop, and files with unsaved changes, which stay open as plain text with your edits. **Cancel** changes nothing. Settings and permissions are kept either way.
 

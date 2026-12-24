@@ -25,6 +25,7 @@ Evidence for the [extension management queue](./extension-management.md) (`/next
 | EM-006 | Checkpoint A | Accepted (see owner review) |
 | EM-007 | Status model and lazy activation | Done |
 | EM-008 | Disable contract | Done |
+| EM-009 | Git as the bundled extension `sorite.git` | Done |
 
 ## EM-001 — Reconciliation and baseline
 
@@ -550,6 +551,27 @@ The first lazy build rebuilt the registries on every wake (first file 2.4 ms in 
 - Enabling during a teardown is refused with the reason rather than queued.
 - Services operations and streams join the contract with the Services subsystem (DS packages); watchers are core-owned (no per-extension watcher exists yet).
 - Teardown time (advisory): `disable_sorite_python` in `sorite-perf --extension-baseline` stays at 0.87 to 0.96 ms median (EM-007 runs, same VM), within the 250 ms objective; the server's exit grace is not included.
+
+## EM-009 — Git as a bundled extension {#em-009}
+
+**Result:** done on `claude/project-thread-d20nhx`.
+
+### What changed
+
+- **Manifest.** `extensions/version-control/git/extension.toml` (format 5, category `version-control`, data only) binds `sorite.vcs.provider`, `sorite.vcs.diff`, `sorite.vcs.operations`, `sorite.vcs.history` and `sorite.vcs.conflicts` to `sorite.git/git`. It is lazy: `onView:sorite.vcs/vcs`, fired by `Ide::vcs_activate` (the version control window, status bar or any consumer turning version control on).
+- **Admission.** `VcsState` keeps every compiled-in provider and admits the bound ones (`vcs::BOUND_PROVIDERS`, today only `sorite.git/git` → `git`) while an enabled, bundled extension in the provider's namespace binds `sorite.vcs.provider` to it. Trust comes from the host (bundled source, own namespace, host table), never the manifest. Admission follows enablement, not activation, as for language bindings (EM-007), so discovery does not change. The provider header keeps `sorite.vcs/git` (the alias). Providers a host registers without an extension (the synthetic test provider) are always admitted.
+- **Capability states.** The five bindings are *Available* when the provider offers the contract; a binding by another extension or of an unknown provider is *Unsupported* with the reason.
+- **Disable path.** `Ide::vcs_bind_providers` runs from `extensions_changed` and once at start-up. When Git leaves: its running operations are cancelled (listed in the EM-008 plan as *version control operation*, counted in the teardown), status reads and discovery are cancelled, statuses, file and folder indexes, diffs (the editor's change marks), history and merge sessions are dropped, repository boundaries cleared, the registry rebuilt without Git and, if version control is on, discovery runs again with the remaining providers. Git's toolchain probes stop and the toolchain listing no longer probes Git. The exclusion service leaves Git's ignore rules out (`Exclusions::set_left_out`, cache dropped), so `.gitignore` stops hiding files from search, quick open and scans while Git is off. The watcher's metadata folders come from the registry, so `.git` folders stop being watched.
+
+### Tests
+
+- `ide-core` `tests/extension_git.rs` (new, core tier): bundled, enabled and inactive until version control is turned on, then active with five available bindings and the `sorite.vcs/git` header, repositories as before; disabling with a Git repository and a nested synthetic repository: statuses and change marks of the Git file go at once, only the synthetic repository remains (its status still served), `.gitignore` no longer applies, no Git process or probe remains, editing brings nothing back, refreshing does not wake it; enabling restores repositories, statuses, marks and probes; a disable is remembered by the next session (also for the toolchain listing). This is the real-Git regression test deferred from EM-005C.
+- Regression: `ide-core` vcs, vcs_diff, vcs_history, vcs_markers, vcs_merge, vcs_ops, agent_vcs, hosting, history_context, extensions, extension_activation, extension_disable, extension_settings, contracts, capabilities, toolchains, tool_discovery, startup, foundations, presentation and the lib tests (287); `ide-extensions` (query and view counts include the 14th bundled extension), `ide-workbench`, `sorite-desktop` (extensions scene snapshots updated: Bundled 14, Active 4, Version control 1).
+
+### Limits
+
+- No test runs a long Git operation through a disable: the plan and teardown count them through the same run records as the operations view, but the end-to-end path is only exercised for runs and debug sessions (EM-008).
+- Hosted services (GitHub, GitLab) are not separate extensions yet; they find nothing to work on while Git is off.
 
 ## Extension modularisation (ADR 0078) {#modularisation}
 

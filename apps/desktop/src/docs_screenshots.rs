@@ -752,6 +752,18 @@ fn extensions(theme: &str) {
     shoot(&mut h, "guides/extensions/extensions-view", theme);
 }
 
+/// Git, a bundled extension (EM-009), selected in the Extensions view.
+fn extension_git(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    h.state_mut().ide.vcs_activate();
+    command(&mut h, ids::MANAGE_EXTENSIONS);
+    frames(&mut h, 3);
+    h.state_mut().extensions.select("sorite.git");
+    frames(&mut h, 4);
+    shoot(&mut h, "guides/extensions/git-extension", theme);
+}
+
 /// The disable prompt (EM-008): a dependent and an unsaved file.
 fn extension_disable(theme: &str) {
     let ws = example(theme, "rust");
@@ -2869,6 +2881,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/settings/settings-dialog", settings, DARK),
     ("guides/extensions/extensions-view", extensions, DARK),
     ("guides/extensions/disable-prompt", extension_disable, DARK),
+    ("guides/extensions/git-extension", extension_git, DARK),
 ];
 
 #[test]

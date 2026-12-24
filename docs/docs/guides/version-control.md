@@ -10,6 +10,12 @@ import useBaseUrl from '@docusaurus/useBaseUrl';
 
 Sorite shows the version control of every repository in your workspace folders. **Git** is the first provider. Everything here comes from the provider: a provider offers only what it supports, and Sorite shows only what it offers. A repository nested in another (a submodule, or a folder of another provider) owns its own files.
 
+:::tip[Turning Git off]
+
+Git is the bundled extension **Git** in the [Extensions view](./extensions.md). Disable it to treat repositories as plain folders: no Git process runs, change marks and statuses go, `.gitignore` no longer hides files from search, and other version control providers keep working. Enable it again to bring everything back.
+
+:::
+
 ## The Version Control tool window
 
 Open it from the third button of the left bar. With several repositories, pick one in the list at the top. Otherwise it shows the repository that holds the workspace folder.
