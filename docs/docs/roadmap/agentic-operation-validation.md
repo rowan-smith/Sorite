@@ -1165,3 +1165,43 @@ Queries and proposals behave in an agent session as outside one. Agents can prop
 - Whole files only, with no hunk selection. A repository whose provider offers no stage action cannot use a change set.
 - Exercised with real Git on Linux. Windows and macOS were not run locally for this package.
 - A manifest edit proposal has no dependency preview. The provider previews (ADR 0086) stay the person's own operations.
+
+## AG-017: HTTP client orchestration {#ag-017}
+
+An agent can send a saved request of a saved `.http` file to the program it launched, on this computer, after the person approves that exact request.
+
+### What changed
+
+- **Class `http.send`** (contract `OperationClass::HttpSend`): network privilege, admitted by the access check only for this operation. Off by default; a charter opt-in.
+- **Sends** (`ide_core::agent_http`, tool `sorite.http_send` with `file` and `request`, a `###` name or 0-based index). The request is read from the saved file (at most 1 MiB) and resolved with the selected environment, its private values included, exactly as the person's **Send** does. Redirects are switched off. The destination must be loopback, and the session must have a live debug session it launched. The approval binds a hash of the method, URL, headers, body, redirect setting, timeout and environment name. A send with no matching approval returns `waiting` and an approval id. A send whose approved request has since changed is refused, the old approval is marked superseded and a new one waits.
+- **Approvals** (at most 16 per session) show the person the method, the destination, the headers and the body (cut to 4 KiB) with credential values masked. `Ide::approve_agent_http` and `decline_agent_http` are the person's; `sorite.http_approval` reads the state.
+- **Results** (`sorite.http_result`, at most 16 exchanges per session): the session's own exchanges only. Status, up to 32 headers and 16 KiB of body, masked. A redirect is reported as the end of the call. Each finished answer is recorded once as evidence (subsystem `http`).
+- **Sending** goes through the HTTP client subsystem off the owner thread, with its in-flight limit. `resolve_http` and `send_http_request` were split so the person's and the agent's paths share the resolution and send code.
+- **UI.** Requests on the session card (`HttpRow` in the workbench model) with **Approve Request** and **Decline**; the charter dialog names the class.
+- **Guide.** [HTTP requests to your program](../guides/ai.md#http-requests-to-your-program), with a native screenshot (`guides/ai/agent-http`, Python example workspace).
+
+### Required tests
+
+| Requirement | Test |
+|---|---|
+| Changed destination, method or body refused | `approval_binds_destination_method_content_and_credentials` (`crates/ide-core/tests/agent_http.rs`): after approval, a changed body, method, path, header, private token or environment is refused ("changed since the person approved it") and the approval is superseded; nothing more reaches the server; declined requests are not sent |
+| A redirect to another host or port ends the call | `a_redirect_ends_the_call`: a 302 to another port and a 302 on the same server both end the call with status 302 and a reason; the other server gets no request and the same server only the first |
+| Credential values absent from model-bound data and audit | First test: the server receives the token; the result JSON, the evidence, the approvals and the audit never contain it |
+| Only saved loopback requests of its own launch | `only_saved_loopback_requests_to_its_own_launch`: refused without the class, without a live launch of the session's own, for a non-loopback URL, an unknown request, a non-`.http` file, paths outside the workspace, and a request only typed in the editor |
+| Native UI | `an_agent_http_request_is_approved_from_the_agents_window` (desktop): the card shows the request without the token; nothing is sent before **Approve Request**; after it the send goes out. The desktop has no provider whose launch a test can run everywhere, so this test and the screenshot waive the launch check through a test-build-only hook (`agent_http_waive_launch_for_test`, `testing` feature); the core tests run the real check with an agent-launched fake debug adapter |
+
+### Checks
+
+- `cargo test -p ide-core --features testing` for `agent_http` (3), `agent_access` (12), `agent_observe` (12), `agent_tests` (6), `agent_inspect` (7), `agent_vcs` (4), `agent_debug` (13), `agent_evidence` (8), `agent_sessions` (17), `agent_cleanup` (15), `agent_runs` (11), `agent_scans` (4), `access` (11), `capabilities` (11), `ai_tools` (6), `http_documentation` (5) and the library tests (286): all pass.
+- `cargo test -p sorite-desktop --bin sorite agent` (8, including the new UI test); `ide-workbench` tests pass; product checks pass (6, Linux).
+- Workspace clippy and the Windows cross clippy are clean, as are `cargo fmt`, the language-matrix and reference checks, and the docs build.
+
+### Fix found on the way (AG-013)
+
+Under load, `coverage_runs_and_verifies_an_applied_proposal` failed 1 time in 9 with `Limit { what: "StateChanging" }`. Reading a run's results is a query under the `tests.run` class, and the admission counted every admitted call of a state-changing class against the state-changing budget, so an agent polling results could end its own session (and a paused session that keeps reading could not read them). Admission now takes the call's effect: a query never counts as state-changing and is allowed while paused with reading kept; everything else follows its class. The same applies to `profile.capture` and `artifacts.inspect` reads. Regression check in `chartered_tests_run_and_their_results_become_observed_evidence`: more reads than the budget leave the state-changing count at 1. 30 runs of `agent_tests` beside 3 parallel copies passed after the fix (before: a failure within 9).
+
+### Limits
+
+- Loopback only, and only while the agent's own debug launch runs; programs started by agent test runs or profile captures do not count.
+- A request in flight when the session ends is not cancelled. It finishes within its timeout, and the agent can no longer read the answer.
+- Exercised against a loopback test server on Linux. Windows and macOS were not run locally for this package.

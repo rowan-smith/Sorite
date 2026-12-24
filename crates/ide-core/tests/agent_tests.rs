@@ -162,6 +162,28 @@ fn chartered_tests_run_and_their_results_become_observed_evidence() {
     let again = f.ide.agent_test_results(&cx, run).unwrap();
     assert_eq!(again.evidence, Some(evidence));
     assert_eq!(f.ide.agent_evidence(session).0.len(), records.len());
+    // Reading results is a query: polling them never uses the
+    // state-changing budget (only the run did), so a waiting agent is not
+    // ended by its own polling.
+    let changing = f
+        .ide
+        .agent_session(session)
+        .unwrap()
+        .counters
+        .state_changing;
+    assert_eq!(changing, 1, "only the run changed state");
+    let budget = charter.budgets().state_changing;
+    for _ in 0..=budget {
+        f.ide.agent_test_results(&cx, run).unwrap();
+    }
+    assert_eq!(
+        f.ide
+            .agent_session(session)
+            .unwrap()
+            .counters
+            .state_changing,
+        changing
+    );
 
     // Outside the charter: a test of another suite, the whole project.
     let why = reason(

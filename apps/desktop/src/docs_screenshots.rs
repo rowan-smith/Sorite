@@ -1239,6 +1239,73 @@ fn ai_agent_commit(theme: &str) {
     shoot(&mut h, "guides/ai/agent-commit", theme);
 }
 
+/// A saved HTTP request (AG-017) on the agent's session card, waiting for
+/// Approve Request: the destination, the masked token and the environment
+/// are what the approval binds. Nothing has been sent.
+fn ai_agent_http(theme: &str) {
+    use ide_core::contracts::wire::{CharterRequest, RootId};
+    let url = stub_model("1. Start the price service\n2. Ask it for the price of tea");
+    let ws = example(theme, "python").settings(&ai_settings_for(theme, &url));
+    std::fs::write(
+        ws.path("prices.http"),
+        "### Price of tea\nGET {{base}}/prices/tea?currency=EUR\nAccept: application/json\nAuthorization: Bearer {{token}}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        ws.path("http-client.env.json"),
+        r#"{"local": {"base": "http://127.0.0.1:8000"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        ws.path("http-client.private.env.json"),
+        r#"{"local": {"token": "dev-token-1234"}}"#,
+    )
+    .unwrap();
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("prices.http"));
+    h.state_mut().ide.set_workspace_sharing(true).unwrap();
+    h.state_mut().ide.select_http_environment(Some("local"));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("sorite.ai.showAgents", &ctx);
+    frames(&mut h, 2);
+    let (_, run) = h
+        .state_mut()
+        .ide
+        .conversation_new_run("Check the price of tea from the service", false, true)
+        .unwrap();
+    wait_until(&mut h, "the plan", |app| {
+        app.ide.ai().agent_runs().any(|(_, s)| {
+            s.agent
+                .run
+                .as_ref()
+                .is_some_and(|r| r.state().label() == "waiting for plan approval")
+        })
+    });
+    let root = RootId(h.state().ide.roots()[0].id().0);
+    let request = CharterRequest {
+        roots: vec![root],
+        configurations: Vec::new(),
+        tests: Vec::new(),
+        classes: vec!["http.send".into()],
+        budgets: None,
+        purpose: "Ask the local price service for a price".into(),
+    };
+    let app = h.state_mut();
+    app.ide.agent_request_charter(run, &request).unwrap();
+    let draft = app.ide.agent_charter_request(run).unwrap().clone();
+    app.ide.agent_approve_charter_request(run, draft).unwrap();
+    let cx = app.ide.ai().agent_slot(run).unwrap().agent.tools.context();
+    // The scene has no launched service; the card is what is shown.
+    app.ide
+        .agent_http_waive_launch_for_test(cx.agent_session().unwrap().session);
+    app.ide
+        .agent_http_send(&cx, "prices.http", "Price of tea")
+        .unwrap();
+    settle(&mut h);
+    h.state_mut().toasts.clear();
+    shoot(&mut h, "guides/ai/agent-http", theme);
+}
+
 /// Find Context in Index (P4-033): the question's names looked up in the
 /// symbol index, one suggestion added, and the preview listing every
 /// shared item with its source and class.
@@ -2668,6 +2735,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/ai/agent-tests", ai_agent_tests, BOTH),
     ("guides/ai/agent-profile", ai_agent_profile, BOTH),
     ("guides/ai/agent-commit", ai_agent_commit, BOTH),
+    ("guides/ai/agent-http", ai_agent_http, BOTH),
     ("guides/ai/chat", ai_chat, BOTH),
     ("guides/ai/context", ai_context, BOTH),
     ("guides/ai/citations", ai_citations, BOTH),

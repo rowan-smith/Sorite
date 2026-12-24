@@ -239,7 +239,25 @@ In an agent session an agent can propose a commit for changes in your working tr
 - Agents never commit, push, switch branches, rebase, reset, install, update or publish. Every version control, hosting and package command refuses an agent caller, and so do provider operations, even ones you reviewed.
 - A dependency change is an ordinary edit proposal of the manifest: applying it changes the file's text only, and nothing installs until you run the package manager yourself.
 
-## Permissions and turning it off
+### HTTP requests to your program
+
+An agent that launched your program in its session can send a saved request from one of your `.http` files to that program on this computer, and read the answer. Each request waits for your approval first. It needs the `http.send` permission in the session request.
+
+![A saved request waiting on the session card: the destination, the masked token, the environment, and Approve Request and Decline](/img/docs/guides/ai/agent-http-dark.png)
+
+1. The agent names a saved request (by its `###` name or its number) in a saved `.http` file. Unsaved edits in the editor are not what is sent.
+2. The session card in the **Agents** window shows it: the method and destination, the headers and body with credential values masked as `••••`, and the [environment](http-client.md) whose values it uses.
+3. **Approve Request** lets the agent send exactly that request. **Decline** refuses it.
+4. The agent sends it and reads the status, headers and the first 16 KiB of the body, with secrets masked. The answer is kept as evidence of the session.
+
+What your approval covers:
+
+- The destination (scheme, host, port and path), the method, the headers, the body, the credentials and the environment. If any of them changes, for example you edit the file, change a token or pick another environment, the send is refused and the card asks you again.
+- Only loopback destinations (`localhost`, `127.0.0.1`, `::1`), and only while the program the agent launched in this session is running. Any other address is refused.
+- Redirects are never followed. A redirect ends the call and the agent is told where it pointed.
+- The agent never sees credential values: not in the card's data it can read, the answer, the evidence or the audit.
+
+
 
 - Sharing a folder's content is a [workspace permission](../architecture/ai.md#permissions-and-grants); sharing the debugger's state is a separate one.
 - Keep paths out of every AI request with `exclude = ["private", "*.sqlite"]` under `[ai]`; see [AI exclusions](../architecture/ai.md#ai-exclusions). `.gitignore` is not read yet.

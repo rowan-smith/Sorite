@@ -66,6 +66,29 @@ pub struct SessionRow {
     pub charter: Vec<String>,
     /// Change sets the agent proposed (AG-015), newest last.
     pub commits: Vec<CommitRow>,
+    /// Saved HTTP requests the agent asked to send (AG-017), newest last.
+    pub http: Vec<HttpRow>,
+}
+
+/// A saved HTTP request waiting for, or past, the person's approval.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpRow {
+    pub id: u64,
+    /// The request's name, or "request N" of its file.
+    pub title: String,
+    /// The file, relative to its folder.
+    pub file: String,
+    /// `METHOD destination`, secrets masked.
+    pub line: String,
+    /// Headers, credential values masked.
+    pub headers: Vec<String>,
+    /// The body, masked and cut.
+    pub body: Option<String>,
+    pub environment: Option<String>,
+    /// Waiting for the person: Approve Request and Decline are offered.
+    pub waiting: bool,
+    /// "waiting for you", "approved", "declined" or "changed, asked again".
+    pub state: &'static str,
 }
 
 /// A proposed change set: files to stage and a commit message.
@@ -337,6 +360,39 @@ fn session_row(ide: &Ide, s: &AgentSessionView) -> SessionRow {
                 }
             })
             .collect(),
+        http: s.http.iter().map(|a| http_row(ide, a)).collect(),
+    }
+}
+
+fn http_row(ide: &Ide, a: &ide_core::agent_http::HttpApproval) -> HttpRow {
+    use ide_core::agent_http::HttpApprovalState as S;
+    let file = ide
+        .roots()
+        .iter()
+        .find_map(|r| a.file.strip_prefix(r.root()).ok())
+        .unwrap_or(&a.file)
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/");
+    HttpRow {
+        id: a.id,
+        title: a
+            .name
+            .clone()
+            .unwrap_or_else(|| format!("request {}", a.index + 1)),
+        file,
+        line: format!("{} {}", a.method, a.url),
+        headers: a.headers.iter().map(|(k, v)| format!("{k}: {v}")).collect(),
+        body: a.body.clone(),
+        environment: a.environment.clone(),
+        waiting: a.state == S::Waiting,
+        state: match a.state {
+            S::Waiting => "waiting for you",
+            S::Approved => "approved",
+            S::Declined => "declined",
+            S::Superseded => "changed, asked again",
+        },
     }
 }
 

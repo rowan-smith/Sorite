@@ -185,6 +185,7 @@ The audit trail is the same mechanism as `ide_core::access::AuditEntry`, extende
 | `tests.run` | Run approved test configurations or discovered tests within them | Off | Charter |
 | `profile.capture` | Launch an approved **profile** configuration under its profiler for at most 60 s and 32 MiB; read and stop own captures (AG-014) | Off | Charter |
 | `artifacts.inspect` | Inspect an approved configuration's program read-only; make compiler listings of its project's sources through the installed listing provider (AG-014) | Off | Charter |
+| `http.send` | Send a saved request of a saved `.http` file to a loopback destination while the agent's own launch runs; each request needs the person's approval, bound to destination, method, content, credentials and environment (AG-017) | Off | Charter plus per-request approval |
 
 Separately considered, **not part of this proposal**, each needing its own ADR and the owner's approval before any agent may use it:
 
@@ -325,7 +326,7 @@ The same session model applies to other subsystems. Each row reuses that subsyst
 | Package management | Dependencies, versions, vulnerability information | Proposals: manifest edits | Install, update, publish, registry changes (person runs them after review) | Phase 3 028, 029 |
 | Docker Services | Inventory, state, bounded logs of permitted connections (`Runtime` sensitivity) | Start, stop and restart containers or Compose services **created by an agent-owned approved configuration**, and only where the service operation permissions (ADR 0068) are also granted | Exec into containers; images, volumes and networks removal; registry login; remote endpoints (P4-039); any shared or pre-existing person's resource, never stopped or removed | DS queue, ADR 0067 to 0069 |
 | Database tooling | Schema and metadata of an approved connection only | None | Query execution (even read-only) needs the database tooling approval and its own ADR | P4-028, P4-029 (gated) |
-| HTTP client | Saved request definitions and past responses (redacted) | Send a saved request whose approval binds the actual destination (scheme, host, port, path), method, request content and the credentials it uses | Arbitrary URLs; redirects or endpoint changes that leave the approved destination (they end the call, never widen it); loopback is not treated as trusted on its own | Phase 3 034 |
+| HTTP client | Saved request definitions and past responses (redacted) | Send a saved request whose approval binds the actual destination (scheme, host, port, path), method, request content and the credentials it uses | Arbitrary URLs; redirects or endpoint changes that leave the approved destination (they end the call, never widen it); loopback is not treated as trusted on its own | Phase 3 034; agents since AG-017 (loopback of the agent's own launch only, each request approved) |
 | Terminals and tasks | Bounded output of shared terminals (Existing) | Run an approved task (Existing, ADR 0026) | Shell input, new terminals, arbitrary commands | Existing |
 
 **Existing policies stay (amendment 7).** Every row keeps its subsystem's own permission and execution policy; agent ownership and the charter are added on top and never replace it. Optional or gated rows (Docker Services, databases) never block approved work; their packages are deferred explicitly when their prerequisites are missing.

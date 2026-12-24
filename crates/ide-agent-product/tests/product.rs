@@ -51,6 +51,7 @@ const LANDED: &[OperationClass] = &[
     OperationClass::TestsRun,
     OperationClass::ProfileCapture,
     OperationClass::ArtifactsInspect,
+    OperationClass::HttpSend,
 ];
 
 /// Protocol requests no agent policy may ever allow: evaluation, attach,

@@ -40,6 +40,9 @@ pub const AGENT_TOOLS: &[&str] = &[
     "sorite.artifact_read",
     "sorite.propose_commit",
     "sorite.commit_proposal_state",
+    "sorite.http_send",
+    "sorite.http_approval",
+    "sorite.http_result",
 ];
 
 /// Whether `id` is one of [`AGENT_TOOLS`] (their handlers check access).
@@ -201,6 +204,25 @@ mod tools {
     #[serde(deny_unknown_fields)]
     struct CommitRef {
         proposal: u64,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct HttpSend {
+        file: String,
+        request: String,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct HttpApprovalRef {
+        approval: u64,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct HttpExchangeRef {
+        exchange: u64,
     }
 
     fn typed<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, ToolError> {
@@ -837,6 +859,86 @@ mod tools {
         output(json!({ "proposal": c.proposal, "state": state }), 1, false)
     }
 
+    fn validate_http_send(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let h: HttpSend = typed(args)?;
+        Ok(input(
+            def,
+            args,
+            format!("send saved request {} of {}", h.request, h.file),
+            Vec::new(),
+        ))
+    }
+
+    fn start_http_send(
+        s: &mut ToolSession<'_>,
+        _: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let h: HttpSend = input.typed()?;
+        let cx = s.tools.context();
+        let started = s
+            .ide
+            .agent_http_send(&cx, &h.file, &h.request)
+            .map_err(denied)?;
+        json_of(&started)
+    }
+
+    fn validate_http_approval(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let h: HttpApprovalRef = typed(args)?;
+        Ok(input(
+            def,
+            args,
+            format!("HTTP approval {}", h.approval),
+            Vec::new(),
+        ))
+    }
+
+    fn start_http_approval(
+        s: &mut ToolSession<'_>,
+        _: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let h: HttpApprovalRef = input.typed()?;
+        let cx = s.tools.context();
+        let state = s
+            .ide
+            .agent_http_approval_state(&cx, h.approval)
+            .map_err(denied)?;
+        output(json!({ "approval": h.approval, "state": state }), 1, false)
+    }
+
+    fn validate_http_result(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let h: HttpExchangeRef = typed(args)?;
+        Ok(input(
+            def,
+            args,
+            format!("HTTP exchange {}", h.exchange),
+            Vec::new(),
+        ))
+    }
+
+    fn start_http_result(
+        s: &mut ToolSession<'_>,
+        _: u64,
+        input: &ToolInput,
+        _: &ToolLimits,
+        _: Option<&ExecutionPlan>,
+    ) -> Result<ToolStart, ToolError> {
+        let h: HttpExchangeRef = input.typed()?;
+        let cx = s.tools.context();
+        let result = s.ide.agent_http_result(&cx, h.exchange).map_err(denied)?;
+        let truncated = result.truncated;
+        output(
+            serde_json::to_value(&result).unwrap_or(Value::Null),
+            1,
+            truncated,
+        )
+    }
+
     fn validate_artifact(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
         let a: ArtifactRef = typed(args)?;
         Ok(input(
@@ -1198,6 +1300,33 @@ mod tools {
                 AccessClass::Query(Sensitivity::Structure),
                 validate_commit_ref,
                 start_commit_state,
+            ),
+            entry(
+                "sorite.http_send",
+                "Send a saved request of an `.http` file (workspace-relative `file`; `request` is its name or its position from 0) to a program the agent launched on this computer. The person approves each request first: the call returns `waiting` with an approval id until they do, and a request that changed since its approval is refused. Redirects are not followed.",
+                json!({"type": "object", "additionalProperties": false, "required": ["file", "request"],
+                       "properties": {"file": {"type": "string"}, "request": {"type": "string"}}}),
+                control,
+                validate_http_send,
+                start_http_send,
+            ),
+            entry(
+                "sorite.http_approval",
+                "Whether the person approved, declined or has yet to decide on an HTTP request the agent asked to send.",
+                json!({"type": "object", "additionalProperties": false, "required": ["approval"],
+                       "properties": {"approval": {"type": "integer"}}}),
+                AccessClass::Query(Sensitivity::Structure),
+                validate_http_approval,
+                start_http_approval,
+            ),
+            entry(
+                "sorite.http_result",
+                "The result of the session's own HTTP exchange: status, headers and body, secrets masked and bounded. A finished one becomes observed evidence.",
+                json!({"type": "object", "additionalProperties": false, "required": ["exchange"],
+                       "properties": {"exchange": {"type": "integer"}}}),
+                AccessClass::Query(Sensitivity::Runtime),
+                validate_http_result,
+                start_http_result,
             ),
         ]
     }

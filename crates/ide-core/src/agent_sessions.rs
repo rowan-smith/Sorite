@@ -537,6 +537,9 @@ struct AgentSession {
     /// Commit proposals for the person (AG-015); kept after the session
     /// closes, like edit proposals.
     commits: Vec<crate::agent_vcs::CommitProposal>,
+    /// HTTP approvals and exchanges (AG-017); kept after the session
+    /// closes, for the person.
+    http: crate::agent_http::SessionHttp,
 }
 
 /// A session as frontends and tests read it.
@@ -557,6 +560,8 @@ pub struct AgentSessionView {
     pub cleanup_report: Vec<String>,
     /// Commit proposals, newest last (AG-015).
     pub commits: Vec<crate::agent_vcs::CommitProposal>,
+    /// HTTP requests the agent asked to send, as approved (AG-017).
+    pub http: Vec<crate::agent_http::HttpApproval>,
 }
 
 /// The agent session subsystem.
@@ -587,6 +592,32 @@ fn unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// Whether an admitted call counts against the state-changing budget and
+/// is refused while the session is paused. A query (reading the results
+/// of a run, a capture or an exchange) changes nothing, even under a class
+/// that can (`tests.run` for its results); everything else follows its
+/// class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Effect {
+    /// A read under the class: never state-changing.
+    Reads,
+    /// As the class says.
+    OfClass,
+}
+
+impl Effect {
+    pub(crate) fn of(request: &crate::access::Request<'_>) -> Self {
+        match request.class {
+            ide_contracts::wire::AccessClass::Query(_) => Effect::Reads,
+            _ => Effect::OfClass,
+        }
+    }
+
+    fn changes(self, class: Option<OperationClass>) -> bool {
+        self == Effect::OfClass && class.is_some_and(OperationClass::changes_state)
+    }
 }
 
 // Admission, acquisition and the ledger are reached only from tests until
@@ -713,7 +744,24 @@ impl AgentSessions {
                 .as_ref()
                 .map_or_else(|| s.report.clone(), |c| c.report.clone()),
             commits: s.commits.clone(),
+            http: s.http.approvals.clone(),
         })
+    }
+
+    /// Session `id`'s HTTP state, live or closed.
+    #[cfg(feature = "testing")]
+    pub(crate) fn http_ref(&self, id: AgentSessionId) -> Option<&crate::agent_http::SessionHttp> {
+        self.sessions.iter().find(|s| s.id == id).map(|s| &s.http)
+    }
+
+    pub(crate) fn http_mut(
+        &mut self,
+        id: AgentSessionId,
+    ) -> Option<&mut crate::agent_http::SessionHttp> {
+        self.sessions
+            .iter_mut()
+            .find(|s| s.id == id)
+            .map(|s| &mut s.http)
     }
 
     /// Session `id`'s commit proposals, live or closed.
@@ -762,6 +810,7 @@ impl AgentSessions {
             breakpoints: Default::default(),
             observe: Default::default(),
             commits: Vec::new(),
+            http: Default::default(),
         };
         let fingerprint = session.charter.fingerprint;
         session.transition(&Transition::Approve);
@@ -840,8 +889,15 @@ impl AgentSessions {
         let session = self.get(id).ok_or(AgentRefusal::NoSession)?;
         // Bookkeeping only: what it acts on is checked where it is known
         // (the access check, `Ide::agent_call`).
-        let verdict = session.decide(generation, Some(class), route, Ownership::Unchecked, now);
-        self.account(cx, id, Some(class), operation, verdict)
+        let verdict = session.decide(
+            generation,
+            Some(class),
+            Effect::OfClass,
+            route,
+            Ownership::Unchecked,
+            now,
+        );
+        self.account(cx, id, Some(class), Effect::OfClass, operation, verdict)
     }
 
     /// The charter's decision on one call, without changing anything (the
@@ -853,6 +909,7 @@ impl AgentSessions {
         binding: ide_contracts::AgentBinding,
         caller: (u64, &str, &str, &str),
         class: Option<OperationClass>,
+        effect: Effect,
         target: Option<&OwnedResource>,
         open: &[crate::workspace::Workspace],
         now: Instant,
@@ -876,6 +933,7 @@ impl AgentSessions {
         session.decide(
             binding.generation,
             class,
+            effect,
             &route,
             Ownership::Of(target),
             now,
@@ -909,6 +967,7 @@ impl AgentSessions {
         cx: &mut Cx<'_>,
         id: AgentSessionId,
         class: Option<OperationClass>,
+        effect: Effect,
         operation: &str,
         verdict: Result<(), (AgentRefusal, Option<EndReason>)>,
     ) -> Result<(), AgentRefusal> {
@@ -918,7 +977,7 @@ impl AgentSessions {
         match verdict {
             Ok(()) => {
                 session.counters.operations += 1;
-                if class.is_some_and(OperationClass::changes_state) {
+                if effect.changes(class) {
                     session.counters.state_changing += 1;
                 }
                 if audit_full {
@@ -1456,6 +1515,7 @@ impl AgentSession {
         &self,
         generation: u64,
         class: Option<OperationClass>,
+        effect: Effect,
         route: &RouteBinding,
         ownership: Ownership<'_>,
         now: Instant,
@@ -1469,7 +1529,7 @@ impl AgentSession {
                 None,
             ));
         }
-        let changes = class.is_some_and(OperationClass::changes_state);
+        let changes = effect.changes(class);
         match &self.state {
             AgentSessionState::Active => {}
             AgentSessionState::Paused {
@@ -2516,6 +2576,7 @@ impl Ide {
                 binding,
                 caller,
                 class,
+                Effect::of(&request),
                 request.target,
                 self.roots(),
                 Instant::now(),
@@ -2530,8 +2591,16 @@ impl Ide {
                 )),
             },
         };
-        let accounted = self
-            .with_agent_sessions(|a, c| a.account(c, binding.session, class, operation, verdict));
+        let accounted = self.with_agent_sessions(|a, c| {
+            a.account(
+                c,
+                binding.session,
+                class,
+                Effect::of(&request),
+                operation,
+                verdict,
+            )
+        });
         match (decided, accounted) {
             (Ok(_), Some(Err(refusal))) => Err(agent_refusal_error(&refusal)),
             (decided, _) => decided,
@@ -2843,6 +2912,7 @@ mod tests {
             breakpoints: Default::default(),
             observe: Default::default(),
             commits: Vec::new(),
+            http: Default::default(),
         };
         // Ten in a minute are tolerated; the eleventh floods.
         for i in 0..MAX_REFUSALS_PER_MINUTE {

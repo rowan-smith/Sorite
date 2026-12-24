@@ -58,10 +58,15 @@ pub enum OperationClass {
     /// compiler listings through the listing providers (AG-014).
     #[serde(rename = "artifacts.inspect")]
     ArtifactsInspect,
+    /// Send saved HTTP requests to loopback destinations, each bound by
+    /// the person's approval to its destination, method, content and
+    /// credentials (AG-017).
+    #[serde(rename = "http.send")]
+    HttpSend,
 }
 
 impl OperationClass {
-    pub const ALL: [OperationClass; 11] = [
+    pub const ALL: [OperationClass; 12] = [
         OperationClass::DebugObserve,
         OperationClass::DebugObserveUser,
         OperationClass::DebugLaunch,
@@ -73,6 +78,7 @@ impl OperationClass {
         OperationClass::TestsRun,
         OperationClass::ProfileCapture,
         OperationClass::ArtifactsInspect,
+        OperationClass::HttpSend,
     ];
 
     /// The stable identifier (`debug.observe`).
@@ -89,6 +95,7 @@ impl OperationClass {
             OperationClass::TestsRun => "tests.run",
             OperationClass::ProfileCapture => "profile.capture",
             OperationClass::ArtifactsInspect => "artifacts.inspect",
+            OperationClass::HttpSend => "http.send",
         }
     }
 

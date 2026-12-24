@@ -25,6 +25,8 @@ pub(super) enum SessionAct {
     ExportAudit(AgentSessionId),
     UseCommit(AgentSessionId, u64),
     DismissCommit(AgentSessionId, u64),
+    ApproveHttp(AgentSessionId, u64),
+    DeclineHttp(AgentSessionId, u64),
 }
 
 /// What an operation class lets the agent do, in the person's words.
@@ -46,6 +48,9 @@ fn class_words(class: OperationClass) -> &'static str {
         }
         OperationClass::ArtifactsInspect => {
             "Inspect the outputs of the configurations listed below and make compiler listings of their sources"
+        }
+        OperationClass::HttpSend => {
+            "Send saved HTTP requests to this computer (loopback), each only after you approve it"
         }
         _ => "An operation this version does not describe",
     }
@@ -311,6 +316,38 @@ pub(super) fn session_card(ui: &mut egui::Ui, session: &SessionRow, acts: &mut V
             }
         });
     }
+    for request in &session.http {
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.label(format!("HTTP request ({})", request.state));
+            ui.strong(format!("{} in {}", request.title, request.file));
+            ui.monospace(&request.line);
+            for header in &request.headers {
+                ui.label(egui::RichText::new(header).monospace().color(c.muted));
+            }
+            if let Some(body) = &request.body {
+                ui.label(egui::RichText::new(body).monospace().color(c.muted));
+            }
+            if let Some(env) = &request.environment {
+                ui.label(egui::RichText::new(format!("Environment: {env}")).color(c.muted));
+            }
+            if request.waiting {
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .button("Approve Request")
+                        .on_hover_text(
+                            "Let the agent send exactly this request. Any change asks again.",
+                        )
+                        .clicked()
+                    {
+                        acts.push(SessionAct::ApproveHttp(session.id, request.id));
+                    }
+                    if ui.button("Decline").clicked() {
+                        acts.push(SessionAct::DeclineHttp(session.id, request.id));
+                    }
+                });
+            }
+        });
+    }
     if !session.evidence.is_empty() {
         egui::CollapsingHeader::new(format!("Evidence ({})", session.evidence.len()))
             .id_salt(("agent-evidence", session.id.0))
@@ -370,6 +407,14 @@ impl SoriteApp {
             SessionAct::UseCommit(id, commit) => self.use_agent_commit(id, commit),
             SessionAct::DismissCommit(id, commit) => {
                 self.ide.dismiss_agent_commit_proposal(id, commit);
+                Ok(())
+            }
+            SessionAct::ApproveHttp(id, request) => {
+                self.ide.approve_agent_http(id, request);
+                Ok(())
+            }
+            SessionAct::DeclineHttp(id, request) => {
+                self.ide.decline_agent_http(id, request);
                 Ok(())
             }
         };

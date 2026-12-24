@@ -419,11 +419,23 @@ impl Ide {
         index: usize,
     ) -> Result<(PathBuf, Resolved, Vec<String>), String> {
         let (path, file) = self.http_document(id).ok_or("not an .http document")?;
+        let (resolved, notes) = self.resolve_http_in(&path, &file, index)?;
+        Ok((path, resolved, notes))
+    }
+
+    /// Resolve request `index` of `file` (the text of the `.http` file at
+    /// `path`) with the selected environment.
+    pub(crate) fn resolve_http_in(
+        &self,
+        path: &Path,
+        file: &ide_http::HttpFile,
+        index: usize,
+    ) -> Result<(Resolved, Vec<String>), String> {
         let block = file
             .requests
             .get(index)
             .ok_or("no such request in the file")?;
-        let (envs, _, trusted) = self.http_environment_list(Some(&path));
+        let (envs, _, trusted) = self.http_environment_list(Some(path));
         let environment = match &self.http.selected {
             Some(name) => Some(
                 envs.iter()
@@ -455,7 +467,7 @@ impl Ide {
         if block.handler_ignored {
             notes.push("The response handler of this request is not run.".to_owned());
         }
-        Ok((path, resolved, notes))
+        Ok((resolved, notes))
     }
 
     /// What request `index` of document `id` would send, secrets masked,
@@ -499,6 +511,21 @@ impl Ide {
             ));
         }
         let (path, resolved, _) = self.resolve_http(id, index)?;
+        self.send_resolved_http(path, resolved)
+    }
+
+    /// Send a resolved request from the `.http` file at `path`; listed in
+    /// the history like the person's own.
+    pub(crate) fn send_resolved_http(
+        &mut self,
+        path: PathBuf,
+        resolved: Resolved,
+    ) -> Result<HttpExchangeId, String> {
+        if self.http.in_flight() >= MAX_IN_FLIGHT {
+            return Err(format!(
+                "{MAX_IN_FLIGHT} requests are already being sent; wait or cancel one"
+            ));
+        }
         let redactor = resolved.redactor();
         let xid = HttpExchangeId(self.http.next);
         self.http.next += 1;

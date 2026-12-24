@@ -5655,6 +5655,119 @@ fn git_in(root: &Path, args: &[&str]) -> String {
 /// AG-015: a change set the agent proposed is shown on its session's card;
 /// Use in Commit stages exactly its files and puts the message in the
 /// Version Control window's commit box; nothing is committed.
+/// AG-017: the agent's saved HTTP request waits in the Agents window with
+/// its destination and masked credentials; the person approves it there
+/// and only then does the agent's send go out.
+#[test]
+fn an_agent_http_request_is_approved_from_the_agents_window() {
+    use ide_core::agent_http::{AgentHttpStart, HttpApprovalState};
+    use ide_core::contracts::wire::{CharterRequest, RootId};
+    use std::io::{Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = std::sync::Arc::clone(&hits);
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+        }
+    });
+    let ai = fake_ai(vec![Reply::Stream(
+        vec!["1. Check the health endpoint".into()],
+        Duration::ZERO,
+    )]);
+    let f = fixture();
+    fs::write(
+        f.root.join("api.http"),
+        format!(
+            "### Health\nGET http://127.0.0.1:{port}/health\nAuthorization: Bearer {{{{token}}}}\n"
+        ),
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("http-client.private.env.json"),
+        r#"{"local": {"token": "tok-5ecret-42"}}"#,
+    )
+    .unwrap();
+    agent_settings(&f, &ai.url);
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h.state_mut().ide.set_workspace_sharing(true).unwrap();
+    h.state_mut().ide.select_http_environment(Some("local"));
+    command(&mut h, "sorite.ai.showAgents");
+    let (_, run) = h
+        .state_mut()
+        .ide
+        .conversation_new_run("Check the health endpoint", false, true)
+        .unwrap();
+    wait_until(&mut h, "the run", |app| app.agents.rows.len() == 1);
+    let root = RootId(h.state().ide.roots()[0].id().0);
+    let request = CharterRequest {
+        roots: vec![root],
+        configurations: Vec::new(),
+        tests: Vec::new(),
+        classes: vec!["http.send".into()],
+        budgets: None,
+        purpose: "Check the endpoint".into(),
+    };
+    h.state_mut()
+        .ide
+        .agent_request_charter(run, &request)
+        .unwrap();
+    frames(&mut h, 2);
+    h.get_by_label("Review Session Request…").click();
+    frames(&mut h, 6);
+    h.get_by_label("Approve Session").click();
+    frames(&mut h, 3);
+    let context = |app: &SoriteApp| app.ide.ai().agent_slot(run).unwrap().agent.tools.context();
+    wait_until(&mut h, "the session bound", |app| {
+        context(app).agent_session().is_some()
+    });
+    let cx = context(h.state());
+    let session = cx.agent_session().unwrap().session;
+    h.state_mut().ide.agent_http_waive_launch_for_test(session);
+    let Ok(AgentHttpStart::Waiting { approval }) =
+        h.state_mut().ide.agent_http_send(&cx, "api.http", "Health")
+    else {
+        panic!("the request did not wait for the person");
+    };
+    frames(&mut h, 2);
+    h.get_by_label("HTTP request (waiting for you)");
+    h.get_by_label("Health in api.http");
+    h.get_by_label(&format!("GET http://127.0.0.1:{port}/health"));
+    h.get_by_label("Environment: local");
+    assert!(h.query_by_label_contains("tok-5ecret-42").is_none());
+    assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+    h.get_by_label("Approve Request").click();
+    frames(&mut h, 2);
+    assert_eq!(
+        h.state_mut()
+            .ide
+            .agent_http_approval_state(&cx, approval)
+            .unwrap(),
+        HttpApprovalState::Approved
+    );
+    h.get_by_label("HTTP request (approved)");
+    assert!(h.query_by_label("Approve Request").is_none());
+    assert!(matches!(
+        h.state_mut().ide.agent_http_send(&cx, "api.http", "Health"),
+        Ok(AgentHttpStart::Sent { .. })
+    ));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while hits.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        assert!(Instant::now() < deadline, "not sent");
+        frames(&mut h, 1);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn a_proposed_change_set_is_used_from_the_agents_window() {
     use ide_core::contracts::wire::{CharterRequest, RootId};

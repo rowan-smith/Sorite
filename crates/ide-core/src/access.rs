@@ -248,6 +248,8 @@ pub const fn agent_class_allowed_in(class: OperationClass, available: bool) -> b
         OperationClass::TestsRun
         | OperationClass::ProfileCapture
         | OperationClass::ArtifactsInspect => available,
+        // AG-017: approved saved HTTP requests to loopback destinations.
+        OperationClass::HttpSend => available,
         // A class added later is denied until it is decided.
         _ => false,
     }
@@ -613,6 +615,7 @@ impl Access<'_> {
                 binding,
                 caller,
                 class,
+                crate::agent_sessions::Effect::of(&request),
                 request.target,
                 self.roots,
                 std::time::Instant::now(),
@@ -660,6 +663,11 @@ impl Access<'_> {
                 AccessClass::Privileged(Privilege::DebuggerControl) => request.operation.is_some(),
                 AccessClass::Privileged(Privilege::Process) => {
                     request.operation.is_some_and(runs_processes)
+                }
+                // An approved HTTP request (AG-017) is the network
+                // privilege it names, likewise.
+                AccessClass::Privileged(Privilege::Network) => {
+                    request.operation == Some(OperationClass::HttpSend)
                 }
                 _ => false,
             };

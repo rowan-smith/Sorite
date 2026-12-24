@@ -160,6 +160,7 @@ const ALL: &[&str] = &[
     "tests.run",
     "profile.capture",
     "artifacts.inspect",
+    "http.send",
 ];
 
 /// The access decisions (AG-006, 2026-12-18; normal sessions, 2026-12-22):
@@ -167,7 +168,7 @@ const ALL: &[&str] = &[
 /// no operation class; where it is available (Linux, Windows, test builds)
 /// only the classes of the packages that have landed (AG-007 to AG-009,
 /// `tests.run` with AG-013, `profile.capture` and `artifacts.inspect`
-/// with AG-014).
+/// with AG-014, `http.send` with AG-017).
 #[test]
 fn agents_get_only_landed_classes_and_none_where_unavailable() {
     for class in OperationClass::ALL {
@@ -191,7 +192,8 @@ fn agents_get_only_landed_classes_and_none_where_unavailable() {
             "prediction.compare",
             "tests.run",
             "profile.capture",
-            "artifacts.inspect"
+            "artifacts.inspect",
+            "http.send"
         ]
     );
     const {
@@ -648,6 +650,9 @@ fn every_agent_tool_in_a_session_goes_through_the_charter() {
                 serde_json::json!({ "paths": ["none.txt"], "message": "m" })
             }
             "sorite.commit_proposal_state" => serde_json::json!({ "proposal": 999 }),
+            "sorite.http_send" => serde_json::json!({ "file": "none.http", "request": "0" }),
+            "sorite.http_approval" => serde_json::json!({ "approval": 999 }),
+            "sorite.http_result" => serde_json::json!({ "exchange": 999 }),
             _ => serde_json::json!({}),
         };
         let input = ide_ai::tools::ToolInput::new(&def.id, args, String::new(), Vec::new());

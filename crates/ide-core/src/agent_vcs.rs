@@ -55,6 +55,12 @@ fn refused(why: impl Into<String>) -> ContractError {
     agent_refusal_error(&AgentRefusal::Denied(why.into()))
 }
 
+/// `rel` (workspace-relative, as the tools take it) made absolute, when it
+/// is a plain relative path.
+pub(crate) fn tool_path_of(ide: &Ide, rel: &str) -> Option<PathBuf> {
+    plain(rel).then(|| ide.tool_path(rel))
+}
+
 fn plain(rel: &str) -> bool {
     let path = Path::new(rel);
     !rel.is_empty()
@@ -65,7 +71,7 @@ fn plain(rel: &str) -> bool {
 impl Ide {
     /// A workspace-relative path as the tools take it (root label first
     /// when several folders are open), made absolute.
-    fn tool_path(&self, rel: &str) -> PathBuf {
+    pub(crate) fn tool_path(&self, rel: &str) -> PathBuf {
         let (root, relative) = self.plan_root(rel);
         root.join(relative)
     }

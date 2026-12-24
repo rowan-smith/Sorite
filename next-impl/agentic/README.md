@@ -22,7 +22,6 @@ Stage B — agentic debugging
 
 Stage C — broader orchestration (each after its subsystem exists)
 - 016 Docker Services (after DS checkpoint C)
-- 017 HTTP client
 - 018 Database tooling (gated on the database approval)
 - 019 Final checkpoint (STOP)
 
