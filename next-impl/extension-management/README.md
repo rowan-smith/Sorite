@@ -31,7 +31,6 @@
 
 ## Order
 
-- 013 — Checkpoint B: first-party modularity and the disable contract (`013-checkpoint-b.md`)
   - **Checkpoint: stop for owner review.**
 - 014 — Activation and failure diagnostics (`014-activation-diagnostics.md`)
 - 015 — Resource measurement and attribution (`015-resource-attribution.md`)

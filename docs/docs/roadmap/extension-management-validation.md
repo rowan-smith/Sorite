@@ -26,6 +26,10 @@ Evidence for the [extension management queue](./extension-management.md) (`/next
 | EM-007 | Status model and lazy activation | Done |
 | EM-008 | Disable contract | Done |
 | EM-009 | Git as the bundled extension `sorite.git` | Done |
+| EM-010 | Themes, icon packs and keymaps as bundled packs | Done |
+| EM-011 | AI provider kinds, toolchain probes, debug and test bindings | Done |
+| EM-012 | Global and workspace enablement | Done |
+| EM-013 | Checkpoint B | Stopped for owner review |
 
 ## EM-001 — Reconciliation and baseline
 
@@ -649,6 +653,130 @@ The first lazy build rebuilt the registries on every wake (first file 2.4 ms in 
 **Wider run.** The whole `ide-core` fast tier passes (130 targets, 953 tests), as do `--lib` (288), `ide-extensions`, `ide-workbench`, `sorite-desktop` (286), clippy for Linux and `x86_64-pc-windows-gnu` (with and without `dev-agent-bridge`), and `check-tiers`. `workspace_extensions` was added to `sorite-settings.json` (bounded); settings import skips it.
 
 **Limits.** Profiles are not switched at runtime, so the profile layer is read at start-up and on each resolve. A workspace switch that turns an extension off stops its owned work without a prompt, because the previous workspace's work is ending anyway. Windows and macOS were not run for this package.
+
+## EM-013 — Checkpoint B {#em-013}
+
+**Result:** Stage B (EM-007 to EM-012) is complete in the core and the native frontend, and stopped for the owner's review. Diagnostics (EM-014 onward) and P4-035 wait for it.
+
+| Package | Commit | Notes |
+|---|---|---|
+| EM-007 | see its section | status model, lazy activation |
+| EM-008 | see its section | disable contract |
+| EM-009 | see its section | Git as `sorite.git` |
+| EM-010 | `309174a` | themes and keymaps as bundled packs |
+| EM-011 | `704987c`, `6e5efb4` | Sorite AI and four model provider kinds; first-use fix from checkpoint CI |
+| EM-012 | `da1bf14` | global and workspace enablement |
+| EM-013 | `cfc0959` and this section | CI follow-ups, measurements, security review |
+
+### Measurements against the baselines {#em-013-measurements}
+
+Same machine class as EM-001 and EM-006: Linux x86_64 VM, 4 vCPUs, kernel 6.18, Xvfb with software rendering. Release builds of `6e5efb4`. Advisory, not a gate. macOS and Windows were not measured.
+
+**Core** (`sorite-perf --extension-baseline --iterations 20`, two runs; median / p95 ms):
+
+| Measurement | EM-001 | EM-006 | Now |
+|---|---|---|---|
+| New session and open the corpus | 4.8 / 9.5 and 4.7 / 6.3 | 4.9 / 8.7 and 4.7 / 4.9 | 4.19 / 4.39 |
+| First file of each language until active, median | 0.40 to 0.65 | 0.37 to 0.70 | 0.29 to 0.38 |
+| First version control action | 1.8 and 1.6 | 1.7 and 1.6 | 2.28 and 2.25 |
+| Disable / enable `sorite.python`, median | 1.3 to 1.6 / 1.3 to 1.4 | 1.3 to 1.5 / 1.3 to 1.4 | 1.08 to 1.09 / 0.95 to 0.96 |
+| Disable / enable `sorite.git`, median | not possible | not possible | 1.13 / 1.04 |
+| 100 enable and disable cycles, total | 345 and 314 | 251 to 263 | 237 and 232 |
+| Extensions view open / filter, median | not available | 0.015 / 0.007 | 0.022 / 0.008 |
+| Switch to a small folder / back (owner-thread part), median | 0.03 / 0.05 | unchanged | 0.27 to 0.31 / 0.28 to 0.32 |
+| Core PSS, corpus and a file per language, MiB | 46.1 and 45.7 | 46.2 to 47.4 | 57.9 and 63.2 |
+| Core memory after 100 cycles and switches | unchanged | unchanged | unchanged (+0.2 MiB) |
+| Idle CPU over 10 s | 0.02 s | 0.01 s | 0.00 and 0.01 s |
+
+- **Workspace switching** went from about 0.04 ms to 0.3 ms on the owner thread. The phase 4 workspace work (P4-007 to P4-010, agent sessions, indexing) landed between EM-006 and now. EM-012's own share was measured apart: 0.32 ms per switch with no preferences, and 1.99 ms when a switch toggles 20 extensions (EM-012 section). The rise is not attributed to Stage B alone.
+- **Core memory** rose by about 12 to 17 MiB since EM-006. Phase 4 added the symbol and text indexes, agent sessions and framework intelligence in that time, and the two runs differ by 5 MiB. No Stage B cause was measured, and none is claimed either way. EM-015's resource attribution is where this gets split.
+- **First version control action** is 0.5 ms slower than at EM-001. It now goes through `vcs_bind_providers` (EM-009) and the phase 4 history context.
+
+**App start and idle memory with each bundled extension disabled** (native egui app, one Rust file in a Cargo project, `--perf-startup` three warm runs, median of the usable time; `--perf-idle-memory 10`):
+
+| Disabled | Usable, ms | Idle PSS, MiB |
+|---|---|---|
+| none | 101.3 | 159.2 |
+| `sorite.todo-highlights` | 98.7 | 158.9 |
+| `sorite.solarized` | 97.9 | 158.9 |
+| `sorite.keymap-intellij` | 96.1 | 159.4 |
+| `sorite.rust` | 94.6 | 153.5 |
+| `sorite.csharp` | 94.9 | 159.0 |
+| `sorite.python` | 100.2 | 159.6 |
+| `sorite.java` | 98.6 | 159.5 |
+| `sorite.javascript` | 95.1 | 159.1 |
+| `sorite.cpp` | 97.5 | 158.8 |
+| `sorite.sql` | 102.1 | 159.4 |
+| `sorite.regex` | 96.8 | 159.3 |
+| `sorite.git` | 99.1 | 158.5 |
+| `sorite.ai` | 100.1 | 159.3 |
+| `sorite.openai` / `anthropic` / `openai-compatible` / `local-models` | 100.1 to 100.7 | 158.8 to 159.4 |
+| Rainbow Brackets on / Indents on / both on (off by default) | 102.5 / 100.9 / 101.8 | 158.9 / 159.4 / 159.4 |
+
+- Only `sorite.rust` moves memory measurably (about 5.7 MiB less, with a Rust file open). Its grammar and project model are not loaded when it is off. Every other difference is within about 0.5 MiB of run-to-run variation, as expected: a lazily activated extension costs little until it is used. Start-up spread is about 7 ms with no pattern, so nothing is claimed for it.
+- App idle PSS is 159 MiB now, against 112.8 MiB at EM-006. The branch has taken phase 4 and the native workbench since then. This is the figure P4H-001 tracks, and Stage B is not shown to be its cause.
+
+**Rainbow extensions** (`sorite-perf --decorations --iterations 20`, same workload as the EM-006 amendment; median / p95 ms):
+
+| | neither | brackets | indents | both |
+|---|---|---|---|---|
+| visible-range request while scrolling | — | 0.189 / 0.278 | 0.117 / 0.165 | 0.280 / 0.418 |
+| owner turn while scrolling, max | — | 0.025 | 0.019 | 0.024 |
+| edit above the view, then its request | — | 0.266 / 0.310 | 0.152 / 0.174 | 0.279 / 0.319 |
+| rapid edit frame | 0.025 / 0.030 | 0.272 / 0.300 | 0.152 / 0.172 | 0.414 / 0.455 |
+| go-to-line until drawn | 0.030 / 0.040 | 2.32 / 2.49 | 1.36 / 1.56 | 3.69 / 3.87 |
+| jump to the end with nothing cached, until drawn | — | 29.3 | 16.7 | 31.4 |
+
+Every time is at or below the EM-006 amendment's figures. The memory column is left out: this mode runs the four cases one after another in one process, so its PSS figures add up and cannot be compared per case. The app's idle PSS above with each rainbow extension on is the per-case memory figure.
+
+**Real Git disable regression** (EM-009, owner clarification): `extension_git` (3 tests, real `git`) and `vcs_markers` (3) pass.
+
+### CI {#em-013-ci}
+
+- **First run, [51516676774](https://github.com/rowan-smith/Sorite/actions/runs/51516676774) on `da1bf14`: failed.**
+  - **Rust (Linux)** failed `ai_workbench::the_workbench_activates_on_first_use_only_and_never_with_ai_off`. AI workbench activation took 125.7 ms against the 50 ms limit. This was a real regression from EM-011: waking the model provider kinds went through the full registry rebuild, including languages, themes, appearance and a discovery restart, on the owner thread. Fixed in `6e5efb4`. Extensions whose behaviour is only `sorite.ai.models` bindings now refresh the capability states alone, which takes 0.47 ms instead of 2.4 ms on the VM. `extension_ai` asserts that no appearance rebuild happens. That assertion fails without the fix, which was checked by reverting only the fix. The limit is unchanged.
+  - **Rust (macOS)** failed `indexing::a_killed_session_resumes_without_redoing_committed_work` (P4-004): 254 files redone against a computed minimum of 255. The test counted the first session's calls right after shutdown, which waits for the indexing coordinator only up to its bound, so one more file was indexed after the count. Fixed in `cfc0959`: the count is read once the second session is idle, and both assertions are unchanged.
+  - **Everything else passed:** Rust (Windows), the WebView candidate on three systems, all four WebView and native dev builds, the preview host on three systems, the real toolchains, .NET 10 and 11, the unsafe boundary check, licences and the documentation build.
+- **Second run, [51522927069](https://github.com/rowan-smith/Sorite/actions/runs/51522927069) on `cfc0959`: failed, with no failure from Stage B code.** Rust (Linux) passed, so the activation fix held. The failures:
+  - **Real toolchains (java):** Maven Central returned HTTP 429 (rate limiting) for `exec-maven-plugin` four times. This is infrastructure; the same job passed in the first run.
+  - **Rust (macOS):** `lsp_lifecycle::process_readiness_and_semantic_readiness_are_separate_and_reset_by_restarts_and_context_changes` (P4-027 readiness) timed out. The test helper returns at the first matching event and drops the rest of that poll, so a late *Loading* and the *Ready* after it could arrive together. The test now reads the manager's state between events, and its assertions are unchanged.
+  - **Rust (Windows):** two failures.
+    - `agent_observe::every_request_the_agent_path_causes_is_on_the_allow_list` (AG) ran out of the operations budget. Its read loop re-asked after a fixed 50 ms, and every ask counts. It now waits until the debugger's outstanding requests are answered.
+    - The desktop AI chat scene snapshot was taken while a citation was still *Checking*. Citations are checked on a worker (P4-034), and six frames were not enough there. It now waits until no citation is pending.
+  - All four test fixes are harness races; no limit or assertion was relaxed. They were run locally, also with the CPU saturated by eight busy loops.
+- **Third run** on the head with those fixes: result recorded when it ends.
+
+### Security review of scopes and disable {#em-013-security}
+
+| Area | Finding | State |
+|---|---|---|
+| Workspace preferences come from user settings only | They are kept in `settings.toml` under `workspace_extensions`, never read from the workspace. A hostile `.sorite/settings.toml`, `.sorite/extensions.toml`, `.sorite/workspace.toml` and `sorite.toml` change nothing (test). Settings import skips the key. | Holds |
+| Preferences never override restrictions | The preference sets only `wanted`. The registry still applies invalid, incompatible, conflict, consent and requirement states. Enabling an invalid or incompatible package is refused and not stored. Missing permissions stay *Awaiting permissions*, and the consent prompt is still required. Workspace trust is unchanged (tests). | Holds |
+| Workspace key | The key is the workspace path, the same key grants use. A different checkout at the same path inherits that path's preferences, as it already inherits its grants. A preference can only enable extensions that are already installed, and permissions still need consent. | Accepted residual (low); the same as grants |
+| Bounds | 256 workspaces and 512 ids each. A new entry past either bound is refused, and nothing is evicted silently. Settings schema `maxProperties` and `maxItems`. | Holds |
+| Disable through a preference | It goes through the EM-008 plan and asks first about dependents and running work. Confirmed dependents get the same scope. | Holds |
+| Disable on workspace switch | The switch stops owned work without a prompt, because that work belongs to the workspace being left. It records no preference. | For the owner (decision 2) |
+| Disable contract (EM-008) | Leases and generations drop late results. Teardown has a 10-second bound with *Disable failed*. Grants and configuration are kept. Covered by the EM-008 tests, which pass. | Holds |
+| Model provider kinds (EM-011) | A disabled kind is refused before anything is sent (loopback test). Its keys and settings stay. | Holds |
+| External agents' sharing check (P4-034A) | It read the trust decision outside `access.rs`, and the access lint failed. Fixed in EM-011 (`Ide::sharing_explicitly_granted`). | Fixed |
+| Frontend authority | The native view calls core APIs only. Trust, provenance and grants are derived in the core. No extension code runs (ADR 0055). | Holds |
+
+### Open findings
+
+1. Windows and macOS have no local evidence for EM-010 to EM-012. The only evidence is the CI runners above. No physical hardware was used.
+2. The core and app memory rise since EM-006 (about 12 to 17 MiB core, about 46 MiB app) is not attributed. EM-015 resource attribution and P4H-001 cover it.
+3. EM-011 limits:
+   - disabling a provider kind cancels every running AI request (the service is rebuilt);
+   - the provider kinds show *Missing dependency* while Sorite AI is disabled;
+   - the AI views stay host-registered under the `sorite.ai` ids until P4-035.
+4. Profiles are not switched at runtime, so the profile layer is read at start-up and on each resolve.
+5. P4-035 amendment confirmed: `next-impl/phase-4/035-extension-api-maturity.md` builds on per-workspace enablement and the diagnostics view rather than delivering them. Its 2026-12-23 amendment reuses the EM-012 preference path for contextual profiles.
+
+### For the owner
+
+1. Accept Stage B (EM-007 to EM-012) with the open findings above, and allow EM-014 onward (Stage C, diagnostics) and then P4-035 onward.
+2. A workspace switch that turns an extension off stops that extension's work without a prompt. The alternative is to keep it running until the old workspace's work ends.
+3. Phase 4 memory growth since EM-006 is carried to EM-015 and P4H-001 rather than investigated at this checkpoint.
 
 ## Extension modularisation (ADR 0078) {#modularisation}
 
