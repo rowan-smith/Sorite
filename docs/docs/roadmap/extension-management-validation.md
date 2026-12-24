@@ -31,6 +31,7 @@ Evidence for the [extension management queue](./extension-management.md) (`/next
 | EM-012 | Global and workspace enablement | Done |
 | EM-013 | Checkpoint B | Accepted (see owner decision) |
 | EM-014 | Activation and failure diagnostics | Done |
+| EM-015 | Resource measurement and attribution | Done |
 
 ## EM-001 — Reconciliation and baseline
 
@@ -804,6 +805,70 @@ The owner (Rowan, 2026-12-24 07:58Z) **accepted Stage B with the documented open
 | Grants per workspace | the Permissions section lists the other workspaces with grants (existing `ExtensionDetails.granted`) |
 
 **Limits:** the history is not saved across restarts. Failures of tasks and debug sessions stay in their own views; only language server failures become extension errors. Launch counts cover language servers and version control. Run on a Linux VM; Windows is cross-checked with clippy only, and macOS was not run for this package.
+
+## EM-015 — Resource measurement and attribution {#em-015}
+
+**Result:** an extension's details show the memory and CPU of the processes its features started, measured by the one existing sampler and only while they are shown. The list sorts by them. The memory increase since EM-006 is attributed below, and extension management is not its cause. Design: [Implementation (EM-015)](../architecture/platform/extension-management.md#resources-implementation).
+
+| Requirement | Evidence |
+| --- | --- |
+| Per process: memory and CPU from the system | `extension_disable.rs` `a_shared_server_survives_disabling_one_of_its_owners` |
+| A shared process names its owners and counts for none of them | the same test |
+| In-process memory and CPU stated as not measured, never estimated | workbench `usage_lines`; Extensions scene snapshots |
+| Sampling stops when the view closes | desktop `an_extensions_history_shows_in_its_details` |
+| Sorting by memory and CPU; unmeasured extensions last | `ide-extensions` `query` and `view` tests |
+
+No in-process cache reports its size for each extension today, so none is attributed. Checks: 1,253 core tests, 287 desktop tests, `ide-workbench` and `ide-extensions` pass on Linux; clippy is clean for Linux and for the Windows target. macOS and Windows were not run locally.
+
+### Memory since EM-006 {#em-015-memory}
+
+**Method.** The EM-006 checkpoint (`1f90c9d`), the end of phase 3 (`b2cf944`), AG-012 (`d9334e7`) and the EM-015 code (`ef92b1c`) were built with the same compiler and the same release settings (thin LTO, one codegen unit, line tables). All ran on the same VM (4 vCPUs, Ubuntu 24.04, Mesa 25.2.8 software rendering, Xvfb 1280×800) with the same workspace, a Cargo project with one small Rust file, and an empty configuration. PSS is split by mapping from `/proc/PID/smaps`. Live heap comes from Valgrind massif call trees. Allocator figures come from glibc's `mallinfo2`, read in the running process, and from PSS after `malloc_trim(0)`. Resident code pages are matched to symbols through `/proc/PID/pagemap`. Two or three runs each; advisory; Linux only.
+
+**The recorded 46 MiB was not all growth.** EM-006 recorded 112.8 MiB for the app. The same revision measures 134.7 MiB here, so about 22 MiB of the recorded difference is environment and build settings. The likely part is the software graphics driver, but EM-006's machine image is gone, so that is not proven. The core has no such gap: 47 MiB here, against 46.2 to 47.4 recorded.
+
+| Idle app, PSS in MiB | EM-006 | End of phase 3 | EM-015 | Change since EM-006 |
+|---|---|---|---|---|
+| Graphics driver's libraries (shared, file-backed) | 66.2 | 65.5 | 65.4 | −0.8 |
+| Sorite's program file: code and read-only data (file-backed, can be dropped) | 29.0 | 41.9 | 48.8 | **+19.8** |
+| Heaps, stacks and other anonymous memory | 31.6 | 42.2 | 42.4 | **+10.8** |
+| Other libraries, fonts, files, stack | 8.6 | 9.1 | 9.2 | +0.6 |
+| **Total of the split run** | 135.4 | 158.9 | 165.9 | **+30.5** |
+
+**By the owner's categories** (app, one small file):
+
+| Category | Change | Evidence |
+|---|---|---|
+| Native rendering and presentation | about +10.5 | driver allocations 40.9 to 44.6 (the glow renderer), glyph atlas 2.0, fonts 0.5, resident interface code 6.7 to 10.8 |
+| Editor and document state | about +0.3 | resident code 2.1 to 2.4; live data of a small file is below the profiler's threshold |
+| Symbol and text indexes | about +1.3 | resident code 0 to 1.2, live data under 0.1 |
+| Project, language and framework intelligence | about +3 | resident code 3.5 to 6.4, live data +0.2 |
+| Extension registrations and behaviour | **about +0.3** | resident code 0.8 to 1.1, live data under 0.1; turning every optional extension off saves about 6 MiB, nearly all of it from Rust |
+| AI infrastructure | about +0.4 | resident code 0.5 to 0.9, live data under 0.1; turning Sorite AI off changes nothing measurable |
+| Rest of the session core, and shared Rust library code | about +8 | resident code 3.5 to 7.5 and 11.7 to 15.7 |
+| Allocator retention | +3.2 | free memory held by glibc 3.3 to 6.5 |
+| External processes | 0 | the app runs as one process here |
+
+The categories add up to about 27 of the 30.5 MiB. The remainder is thread stacks, allocations below the profiler's threshold, and the page cache: resident code varied by about 3 MiB between runs of the same build.
+
+**Core** (`sorite-perf --extension-baseline`), 47 MiB at EM-006, 50 at the end of phase 3, 64 to 66 now:
+
+| MiB | EM-006 | End of phase 3 | EM-015 |
+|---|---|---|---|
+| Live heap | 3.1 | 3.2 | 3.6 |
+| Freed memory held by glibc | 14.4 to 15.1 | 13.8 to 14.3 | 20.0 to 22.0 |
+| Resident program file | 30.3 | 33.7 | 38.2 |
+
+- Live data grew by about 0.5 MiB. The workload opens some 80 sessions one after another, and each thread's freed memory stays in its own glibc arena. With one arena (`MALLOC_ARENA_MAX=1`), the same build uses 52.4 MiB instead of 65.1. `malloc_trim` gives back 11 to 14 MiB. This is retention, not a leak: 100 enable and disable cycles add 0.2 MiB.
+
+**Large files behave differently.** With a 900 KB Rust file open, the app uses 204 MiB at EM-006, 233 at the end of phase 3, and 239 to 243 now.
+- Most of the file's cost is its syntax tree (about 35 MiB live), and that has not changed.
+- The symbol index (P4-004) parses the same file again, on its own thread. That second tree lives only while the file is indexed: the peak of live heap in the core workload rises from 42 to 65 MiB.
+- The freed memory stays with the allocator. In `sorite-perf --decorations`, where four sessions open the same file in turn, PSS goes 111, 157, 201, 203 to 241 MiB, against 61, 104, 108, 110 at EM-006. The live heap returns to about 5 MiB between sessions, so nothing leaks. With one arena it stays between 82 and 98.
+- The EM-013 section left this memory column out because the cases add up in one process. That was true, but it hid this change.
+
+**Not changed here.** Nothing was optimised and nothing was removed. For P4H-001 and the Phase 4H allocator work, in order of expected effect: reuse the open document's syntax tree for indexing, or run the index parse on a long-lived thread; evaluate an arena limit or trimming after indexing (ADR 0064 E-05, which needs this evidence and separate approval); then the resident size of the program file.
+
+**Limits:** Linux with software rendering only. On a machine with a GPU the driver's share will differ, and Windows and macOS use other allocators. Categories follow symbol and crate names, so generic Rust code is not assigned to the feature that uses it.
 
 ## Extension modularisation (ADR 0078) {#modularisation}
 

@@ -32,7 +32,6 @@
 ## Order
 
   - **Checkpoint: stop for owner review.**
-- 015 — Resource measurement and attribution (`015-resource-attribution.md`)
 - 016 — Checkpoint C: diagnostics and validation (`016-checkpoint-c.md`)
   - **Checkpoint: stop for owner review.**
 - 017 — Runtime-hosted extensions in the manager (conditional) (`017-runtime-lifecycle.md`)

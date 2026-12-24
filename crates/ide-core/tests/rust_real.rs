@@ -1195,7 +1195,12 @@ fn rust_analyzer_postfix_completion_rewrites_the_receiver() {
     let view = ide.completion().unwrap();
     let at = view.entries.iter().position(|e| e.label == "if").unwrap();
     ide.completion_select(at as isize - view.selected as isize);
+    // The item is inserted once its details are resolved, which may
+    // still be on the way.
     ide.completion_accept().unwrap();
+    poll_for(&mut ide, "the accepted item", |ide| {
+        ide.completion().is_none()
+    });
     let text = ide.document(main).unwrap().text.text();
     assert!(text.contains("    if ready {"), "{text}");
     assert!(!text.contains("ready.if"), "{text}");
