@@ -40,6 +40,9 @@ const MAX_CONTEXT_WORDS: usize = 20_000;
 /// read only when a line is cited; past this budget its lines are reported
 /// as not checked rather than read.
 pub const MAX_READ_BYTES: u64 = 1024 * 1024;
+/// Times the names are looked up when the index or the documents change
+/// during the check.
+const MAX_LOOKUPS: u32 = 3;
 
 /// Words that are never citations.
 const NOT_NAMES: &[&str] = &[
@@ -90,6 +93,10 @@ pub struct Citation {
 pub struct CitationCheck {
     pub citations: Vec<Citation>,
     lookup: Option<SymbolLinkLookup>,
+    /// The names looked up, quoted, to ask again when the folders changed
+    /// meanwhile, and how often they were asked.
+    unknown: String,
+    asked: u32,
     /// Closed files are checked on a worker: the citation's index and its
     /// verdict.
     files: Option<Receiver<Vec<(usize, Verdict)>>>,
@@ -238,12 +245,8 @@ impl Ide {
                 verdict,
             });
         }
-        let lookup = if unknown.is_empty() {
-            None
-        } else {
-            let quoted: String = unknown.iter().map(|n| format!("`{n}` ")).collect();
-            self.request_answer_symbol_links(&quoted)
-        };
+        let unknown: String = unknown.iter().map(|n| format!("`{n}` ")).collect();
+        let lookup = self.request_answer_symbol_links(&unknown);
         let files = (!jobs.is_empty()).then(|| {
             let (tx, rx) = std::sync::mpsc::channel();
             let waker = self.waker_handle();
@@ -258,6 +261,8 @@ impl Ide {
         let mut check = CitationCheck {
             citations,
             lookup,
+            unknown,
+            asked: 1,
             files: files.flatten(),
         };
         if check.files.is_none() {
@@ -314,6 +319,22 @@ impl Ide {
         let links = match self.answer_symbol_links(lookup) {
             SymbolLinks::Pending => return changed,
             SymbolLinks::Ready(links) => Some(links),
+            // Out of date, not unanswered: asked again once the files
+            // being indexed are in, so a declared name is not flagged.
+            SymbolLinks::Stale if check.asked < MAX_LOOKUPS => {
+                let working = self
+                    .indexing_status()
+                    .is_some_and(|s| s.phase == crate::indexing::Phase::Working);
+                if working {
+                    return changed;
+                }
+                check.asked += 1;
+                if let Some(again) = self.request_answer_symbol_links(&check.unknown) {
+                    check.lookup = Some(again);
+                    return changed;
+                }
+                None
+            }
             SymbolLinks::Stale | SymbolLinks::Failed(_) => None,
         };
         check.lookup = None;

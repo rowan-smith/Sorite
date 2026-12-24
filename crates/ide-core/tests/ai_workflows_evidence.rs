@@ -378,3 +378,49 @@ fn review_with_evidence_lists_its_evidence_and_flags_fabricated_citations() {
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&status.stdout), " M src/cart.rs\n");
 }
+
+/// An edit or a re-indexed file while a cited name is looked up makes that
+/// lookup out of date. The name is looked up again; it is not flagged as
+/// if it might be invented (macOS, run 51609785938).
+#[test]
+fn a_cited_name_is_looked_up_again_when_the_folder_moves_during_the_check() {
+    let mut f = fixture(SETTINGS);
+    let doc = f.ide.open_file(&f.root.join("src/cart.rs")).unwrap();
+    let mut check = f.ide.check_citations(
+        "`apply_discount` and `invented_helper`",
+        &context_words(""),
+        &[],
+    );
+    f.ide.edit(
+        doc,
+        ide_core::text::EditCommand::Insert("// moved\n".into()),
+    );
+    until(&mut f.ide, "the citation check", |i| {
+        i.poll_citations(&mut check);
+        !check.pending()
+    });
+    assert_eq!(
+        check.citations[0].verdict,
+        Verdict::Verified("declared at src/cart.rs:11".into())
+    );
+    assert!(
+        matches!(&check.citations[1].verdict, Verdict::Flagged(why) if why.contains("not declared")),
+        "{:?}",
+        check.citations[1]
+    );
+
+    // Bounded: a folder that keeps moving ends the check, and says why.
+    let mut check = f
+        .ide
+        .check_citations("`apply_discount`", &context_words(""), &[]);
+    until(&mut f.ide, "the check to give up", |i| {
+        i.edit(doc, ide_core::text::EditCommand::Insert("\n".into()));
+        i.poll_citations(&mut check);
+        !check.pending()
+    });
+    assert!(
+        matches!(&check.citations[0].verdict, Verdict::Flagged(why) if why.contains("changed during the check")),
+        "{:?}",
+        check.citations[0]
+    );
+}
