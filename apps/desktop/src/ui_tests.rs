@@ -6130,6 +6130,14 @@ fn an_agent_http_request_is_approved_from_the_agents_window() {
         .ide
         .agent_request_charter(run, &request)
         .unwrap();
+    // The plan's arrival adds a line above the session request. A click
+    // aimed before it would land where the button no longer is.
+    wait_until(&mut h, "the run's plan", |app| {
+        matches!(
+            app.agents.rows[0].agent.waiting,
+            ide_workbench::model::ai::Waiting::Plan
+        )
+    });
     // A window takes clicks from its second frame on (egui lays it out
     // invisibly first), so each click waits for its button, then a frame.
     wait_for_label_containing(&mut h, "Review Session Request…");

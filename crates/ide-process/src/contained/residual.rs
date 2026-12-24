@@ -391,12 +391,23 @@ fn remove_tree(fields: &Fields) -> Result<String, String> {
             workload: workload.clone(),
             inode: *inode,
         };
-        if !workload.exists() {
-            return Ok("an agent process tree's cgroup is already gone".into());
-        }
-        // `kill` refuses a cgroup whose inode changed (reused name).
-        cg.kill()?;
         let until = Instant::now() + Duration::from_secs(2);
+        // `kill` refuses a cgroup whose inode changed (reused name). The
+        // system may be removing the cgroup meanwhile, its files before
+        // its folder, and only removes one that holds no process: gone
+        // means settled.
+        if let Err(why) = cg.kill() {
+            loop {
+                let folder = fs::symlink_metadata(workload);
+                if folder.is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+                    return Ok("an agent process tree's cgroup is already gone".into());
+                }
+                if workload.join("cgroup.kill").exists() || Instant::now() >= until {
+                    return Err(why);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
         while Instant::now() < until {
             if cg.empty() {
                 return Ok("an agent process tree left by an earlier session was removed through its cgroup".into());
@@ -560,6 +571,48 @@ mod tests {
         assert!(
             found[0].settled && found[0].what.contains("another process"),
             "{found:?}"
+        );
+    }
+
+    /// The system removes an emptied cgroup on its own, its files first:
+    /// one that goes while it is being recovered is settled, one replaced
+    /// under the same name is never touched.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_cgroup_removed_during_recovery_is_settled_and_a_replaced_one_is_kept() {
+        use std::os::unix::fs::MetadataExt;
+        let cgroups = tempfile::tempdir().unwrap();
+        let recorded = |workload: &Path, inode: u64| Fields {
+            cgroup: Some((workload.to_owned(), inode)),
+            ..fields("ee", State::Agent)
+        };
+        let gone = cgroups.path().join("gone/workload");
+        assert!(remove_tree(&recorded(&gone, 7)).is_ok());
+
+        let going = cgroups.path().join("going/workload");
+        fs::create_dir_all(&going).unwrap();
+        // Refuses to be written, like a cgroup's file once removed.
+        let kill = going.join("cgroup.kill");
+        std::os::unix::fs::symlink(cgroups.path().join("none/file"), &kill).unwrap();
+        let inode = fs::metadata(&going).unwrap().ino();
+        let folder = going.clone();
+        let system = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            fs::remove_dir_all(folder).unwrap();
+        });
+        let result = remove_tree(&recorded(&going, inode));
+        system.join().unwrap();
+        assert!(result.is_ok(), "{result:?}");
+
+        let replaced = cgroups.path().join("replaced/workload");
+        fs::create_dir_all(&replaced).unwrap();
+        fs::write(replaced.join("cgroup.kill"), "").unwrap();
+        let inode = fs::metadata(&replaced).unwrap().ino();
+        let result = remove_tree(&recorded(&replaced, inode + 1));
+        assert!(result.is_err(), "{result:?}");
+        assert_eq!(
+            fs::read_to_string(replaced.join("cgroup.kill")).unwrap(),
+            ""
         );
     }
 
