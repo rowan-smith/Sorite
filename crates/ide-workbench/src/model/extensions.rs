@@ -6,6 +6,7 @@
 //! It is not a second extension manager.
 
 use ide_core::Ide;
+use ide_core::extension_diagnostics::ExtensionDiagnostics;
 use ide_core::extension_scopes::{EnablementScope, ExtensionEnablement};
 use ide_core::extensions::Status;
 use ide_core::extensions::query::{ExtensionQuery, SortKey, StatusFilter, TrustFilter};
@@ -13,8 +14,9 @@ use ide_core::extensions::settings::{
     ExtensionSettingsView, SettingData, SettingError, SettingLayer, SettingView,
 };
 use ide_core::extensions::view::{ExtensionDetails, ExtensionRow, ExtensionsView, ListState};
-use ide_core::extensions::{Trust, categories};
+use ide_core::extensions::{EventKind, ExtensionEvent, Trust, categories};
 use std::collections::BTreeMap;
+use std::time::{Duration, SystemTime};
 
 use super::frames::{Crumb, FrameStack};
 
@@ -314,6 +316,8 @@ pub struct Pane {
     pub details: Option<ExtensionDetails>,
     /// The selection's enablement layers (EM-012).
     pub enablement: Option<ExtensionEnablement>,
+    /// What the selection did and runs now (EM-014).
+    pub diagnostics: Option<ExtensionDiagnostics>,
     /// Authors and publishers over every installed extension, for the
     /// pickers.
     pub authors: Vec<String>,
@@ -327,6 +331,9 @@ pub struct Pane {
     /// The list was shown again: scroll its anchor row to the top once.
     pub scroll_to_anchor: bool,
     stale: bool,
+    /// Only the diagnostics changed (a run, a session or a version control
+    /// operation started or ended).
+    diagnostics_stale: bool,
 }
 
 impl Default for Pane {
@@ -338,6 +345,7 @@ impl Default for Pane {
             view: None,
             details: None,
             enablement: None,
+            diagnostics: None,
             authors: Vec::new(),
             publishers: Vec::new(),
             consent: None,
@@ -345,6 +353,7 @@ impl Default for Pane {
             error: None,
             scroll_to_anchor: false,
             stale: true,
+            diagnostics_stale: false,
         }
     }
 }
@@ -355,10 +364,28 @@ impl Pane {
         self.stale = true;
     }
 
+    /// Read the selection's diagnostics again on the next
+    /// [`Pane::refresh`]: a hidden window reads nothing.
+    pub fn diagnostics_stale(&mut self) {
+        self.diagnostics_stale = true;
+    }
+
+    fn read_diagnostics(&mut self, ide: &Ide) {
+        self.diagnostics_stale = false;
+        self.diagnostics = self
+            .list
+            .selected
+            .as_deref()
+            .and_then(|id| ide.extension_diagnostics(id));
+    }
+
     /// Rebuild what changed (cheap when nothing did): the list for the
     /// query, the selection's details, and the settings page shown.
     pub fn refresh(&mut self, ide: &Ide) {
         if !self.stale {
+            if self.diagnostics_stale {
+                self.read_diagnostics(ide);
+            }
             return;
         }
         self.stale = false;
@@ -394,6 +421,7 @@ impl Pane {
             .selected
             .as_deref()
             .and_then(|id| ide.extension_enablement(id));
+        self.read_diagnostics(ide);
         self.view = Some(view);
         if let Some(Page::Settings { id }) = self.frames.current().cloned() {
             self.read_settings(ide, &id);
@@ -934,6 +962,90 @@ pub fn category_ids() -> &'static [&'static str] {
     categories::CATEGORIES
 }
 
+/// How long something took, with the precision it has.
+fn took_text(took: Duration) -> String {
+    let ms = took.as_secs_f64() * 1000.0;
+    if ms < 0.1 {
+        "less than 0.1 ms".into()
+    } else if ms < 100.0 {
+        format!("{ms:.1} ms")
+    } else {
+        format!("{ms:.0} ms")
+    }
+}
+
+/// One line of an extension's history.
+pub fn event_text(event: &ExtensionEvent, now: SystemTime) -> String {
+    let age = super::notifications::age(event.at, now);
+    // "Just now" reads inside the sentence.
+    let age = if age == "Just now" {
+        "just now"
+    } else {
+        age.as_str()
+    };
+    let mut text = format!("{} {age}", event.kind.label());
+    if event.times > 1 {
+        text.push_str(&format!(" ({} times)", event.times));
+    }
+    if !event.reason.is_empty() {
+        text.push_str(&format!(": {}", event.reason));
+    }
+    if event.kind == EventKind::Activated
+        && let Some(time) = event.activation
+    {
+        let took = took_text(time.took);
+        text.push_str(&match time.together {
+            1 => format!(" (registered in {took})"),
+            2 => format!(" (registered in {took} together with 1 other)"),
+            n => format!(" (registered in {took} together with {} others)", n - 1),
+        });
+    }
+    text
+}
+
+/// What an extension runs now and how its programs fared, as lines (empty
+/// kinds are said once).
+pub fn activity_lines(d: &ExtensionDiagnostics) -> Vec<String> {
+    let mut out = Vec::new();
+    for (kind, n) in &d.operations {
+        out.push(format!(
+            "{n} {}{} running",
+            kind.label(),
+            if *n == 1 { "" } else { "s" }
+        ));
+    }
+    for p in &d.processes {
+        let mut line = format!("Process {}: {} ({})", p.pid, p.label, p.kind.title());
+        if !p.shared_with.is_empty() {
+            line.push_str(&format!(", shared with {}", p.shared_with.join(", ")));
+        }
+        out.push(line);
+    }
+    if d.processes_running > d.processes.len() {
+        out.push(format!(
+            "{} more processes",
+            d.processes_running - d.processes.len()
+        ));
+    }
+    if out.is_empty() {
+        out.push("Nothing is running for it".into());
+    }
+    for (provider, c) in &d.launches {
+        let mut line = match c.launched {
+            1 => format!("{provider} started once"),
+            n => format!("{provider} started {n} times"),
+        };
+        if c.failed_to_start > 0 {
+            line.push_str(&format!(", {} could not start", c.failed_to_start));
+        }
+        if c.failed > 0 {
+            line.push_str(&format!(", {} ended badly or were stopped", c.failed));
+        }
+        out.push(line);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -954,6 +1066,30 @@ mod tests {
         );
         assert!(contrast_note("#101010", black).unwrap().ends_with("(low)"));
         assert!(contrast_note("red", black).is_none());
+    }
+
+    #[test]
+    fn events_say_when_why_and_how_long() {
+        use ide_core::extensions::ExtensionRegistry;
+        let mut registry = ExtensionRegistry::new();
+        registry.add(
+            ide_core::extensions::ExtensionSource::Bundled,
+            "manifest_version = 2\nid = \"a.b\"\nname = \"T\"\nversion = \"0.1.0\"\nengine = \"^0.1\"\n",
+            &Default::default(),
+        );
+        let event = |r: &ExtensionRegistry| {
+            let e = r.get("a.b").unwrap().history.iter().next_back().unwrap();
+            event_text(e, e.at + Duration::from_secs(120))
+        };
+        assert_eq!(event(&registry), "Activated 2 min ago: start-up");
+        registry.time_activations(Duration::from_micros(1240));
+        assert_eq!(
+            event(&registry),
+            "Activated 2 min ago: start-up (registered in 1.2 ms)"
+        );
+        registry.note_error("a.b", "server: gone");
+        registry.note_error("a.b", "server: gone");
+        assert_eq!(event(&registry), "Error 2 min ago (2 times): server: gone");
     }
 
     #[test]

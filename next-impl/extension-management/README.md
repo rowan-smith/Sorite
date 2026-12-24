@@ -32,7 +32,6 @@
 ## Order
 
   - **Checkpoint: stop for owner review.**
-- 014 — Activation and failure diagnostics (`014-activation-diagnostics.md`)
 - 015 — Resource measurement and attribution (`015-resource-attribution.md`)
 - 016 — Checkpoint C: diagnostics and validation (`016-checkpoint-c.md`)
   - **Checkpoint: stop for owner review.**

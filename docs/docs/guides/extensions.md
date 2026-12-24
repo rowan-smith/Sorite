@@ -10,7 +10,7 @@ The **Extensions** tool window lists every installed extension, shows what each 
 
 - Type in the search field to match names, ids, descriptions, authors, publishers, categories and tags. Terms starting with `@` filter: `@bundled`, `@thirdparty`, `@enabled`, `@disabled`, `@category:editor`, `@author:sorite`, `@sort:status` and so on. A term Sorite does not understand is shown below the field and ignored.
 - The chips below the field add or remove those filters for you, with how many extensions each one would list. A chip for a state appears only while something is in it.
-- The filter button holds the sort order and the author and publisher pickers. Sorting by memory, CPU or activation time is listed but not available yet.
+- The filter button holds the sort order and the author and publisher pickers. Sorting by activation time lists the slowest first; extensions that have not activated come last. Sorting by memory or CPU is listed but not available yet.
 - **Clear filters** (the cross) drops every filter and the sort and keeps what you typed.
 - Arrow keys move through the list; the details of the selected extension are shown below it.
 
@@ -51,6 +51,18 @@ An extension that asks for permissions waits until you allow them in this worksp
 :::note
 The reasons come from the extension itself. Turning the extension off withdraws its permissions.
 :::
+
+### Why it runs and what went wrong
+
+The **Diagnostics** section of an extension's details answers three questions:
+
+- **What is it running?** Its runs, debug sessions and version control operations, and the processes its features started. A language server that several extensions use names the others.
+- **How did its programs fare?** How often each language server was started, could not start or ended badly.
+- **What happened to it?** Its last 16 events, newest first: what woke it and how long registering it took, when it was turned on or off, and errors such as a language server that crashed. The same error in a row is shown once, with a count.
+
+![The Rust extension's Diagnostics: its rust-analyzer process, and that a Cargo.toml in the workspace activated it.](/img/docs/guides/extensions/diagnostics-dark.png)
+
+Extensions registered in one go share one time, and the entry says how many there were. The history starts when Sorite starts and is not saved.
 
 ## Settings
 

@@ -141,6 +141,9 @@ pub struct OwnedProcess {
     pub detail: String,
     pub facts: Vec<(String, String)>,
     pub actions: Vec<ResourceAction>,
+    /// The extensions whose features started it (several share it; none
+    /// for Sorite's own programs and the person's), EM-014.
+    pub extensions: Vec<String>,
 }
 
 /// Memory of a row. Each is `None` where unavailable: on platforms that do
@@ -1244,6 +1247,7 @@ impl Ide {
                 .map(|c| vec![("Started".to_owned(), c.launched.to_string())])
                 .unwrap_or_default()
         };
+        let owners = self.extension_owners();
         let mut out = Vec::new();
         for status in self.services.statuses() {
             let Some(pid) = status.pid else { continue };
@@ -1253,6 +1257,7 @@ impl Ide {
                 ("Open documents".to_owned(), status.documents.to_string()),
             ];
             facts.extend(starts(&key.server_id));
+            let extensions = owners.of_server(&key.server_id);
             out.push(OwnedProcess {
                 pid,
                 kind: ResourceKind::LanguageService,
@@ -1264,6 +1269,7 @@ impl Ide {
                     ResourceAction::RestartLanguageService(key.clone()),
                     ResourceAction::UnloadLanguageService(key),
                 ],
+                extensions,
             });
         }
         let runs = self.task_runs();
@@ -1277,6 +1283,10 @@ impl Ide {
                 detail: owner.workspace.display().to_string(),
                 facts: Vec::new(),
                 actions: vec![ResourceAction::CancelTask(RunId(owner.operation))],
+                extensions: run.map_or_else(Vec::new, |r| match &r.provenance {
+                    crate::tasks::Provenance::Provider(p) => owners.of_provider(p.as_str()),
+                    crate::tasks::Provenance::Custom => Vec::new(),
+                }),
             });
         }
         let sessions = self.debug_sessions();
@@ -1296,6 +1306,14 @@ impl Ide {
                 actions: session
                     .map(|s| vec![ResourceAction::StopDebugSession(s.id)])
                     .unwrap_or_default(),
+                extensions: self
+                    .debug
+                    .sessions
+                    .iter()
+                    .find(|a| a.id == owner.operation)
+                    .and_then(|a| a.owner.clone())
+                    .into_iter()
+                    .collect(),
             });
         }
         for (pid, owner) in self.dependency_supervisor().live() {
@@ -1314,6 +1332,11 @@ impl Ide {
                 detail: owner.workspace.display().to_string(),
                 facts: Vec::new(),
                 actions,
+                extensions: owner
+                    .provider
+                    .split_once(':')
+                    .map(|(_, provider)| owners.of_provider(provider))
+                    .unwrap_or_default(),
             });
         }
         let plain = [
@@ -1335,6 +1358,11 @@ impl Ide {
                     detail: owner.workspace.display().to_string(),
                     facts: Vec::new(),
                     actions: Vec::new(),
+                    extensions: if kind == ResourceKind::VersionControl {
+                        owners.of_vcs(&owner.provider)
+                    } else {
+                        Vec::new()
+                    },
                 });
             }
         }
@@ -1353,6 +1381,7 @@ impl Ide {
                     .unwrap_or_default(),
                 facts: Vec::new(),
                 actions: vec![ResourceAction::CloseTerminal(id)],
+                extensions: Vec::new(),
             });
         }
         out
@@ -1524,6 +1553,7 @@ mod tests {
             detail: String::new(),
             facts: Vec::new(),
             actions: Vec::new(),
+            extensions: Vec::new(),
         }
     }
 

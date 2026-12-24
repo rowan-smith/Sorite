@@ -11,6 +11,7 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::time::Instant;
 
 use ide_extensions::{ActivationEvent, ConsentRequest};
 
@@ -87,6 +88,7 @@ impl Ide {
     /// Everything listed or registered from extensions changed: rebuild and
     /// tell frontends.
     pub(crate) fn extensions_changed(&mut self) {
+        let started = Instant::now();
         self.rebuild_contributions();
         // Inspectors and listing providers of disabled modules go, and
         // ecosystems no remaining language uses stop being probed
@@ -139,6 +141,7 @@ impl Ide {
         if self.extensions.active_behaviour() != before {
             self.rebuild_contributions();
         }
+        self.extensions.time_activations(started.elapsed());
         self.mark(Invalidation::Extensions);
         self.mark(Invalidation::Registry {
             registry: RegistryKind::Capabilities,
@@ -153,6 +156,7 @@ impl Ide {
         event: &ActivationEvent,
         only: Option<&str>,
     ) -> bool {
+        let started = Instant::now();
         let before = self.behaviour_snapshot();
         let woke = self.extensions.activate(event, only);
         if woke.is_empty() {
@@ -168,13 +172,14 @@ impl Ide {
             let contributions = self.extensions.active_contributions();
             self.capability_states = self.capability_states_of(&contributions);
             self.ai_bind_model_providers();
+            self.extensions.time_activations(started.elapsed());
             self.mark(Invalidation::Extensions);
             self.mark(Invalidation::Registry {
                 registry: RegistryKind::Capabilities,
             });
             return true;
         }
-        self.extensions_woke(&before);
+        self.extensions_woke(&before, started);
         true
     }
 
@@ -214,10 +219,11 @@ impl Ide {
     /// detection data, already registered while it was inactive, so
     /// waking one only changes its status (EM-007: no start-up work moved
     /// onto the first file).
-    fn extensions_woke(&mut self, before: &[String]) {
+    fn extensions_woke(&mut self, before: &[String], started: Instant) {
         if self.extensions.active_behaviour() != before {
             self.extensions_changed();
         } else {
+            self.extensions.time_activations(started.elapsed());
             self.mark(Invalidation::Extensions);
         }
     }
@@ -232,6 +238,7 @@ impl Ide {
     /// Disabled extensions are never woken. Bounded: one pass over the
     /// records per kind, at most [`MAX_PROJECT_KINDS`] kinds.
     pub(crate) fn extensions_projects_found(&mut self, kinds: &BTreeSet<String>) {
+        let started = Instant::now();
         let before = self.behaviour_snapshot();
         let mut woke = Vec::new();
         for kind in kinds.iter().take(MAX_PROJECT_KINDS) {
@@ -249,7 +256,7 @@ impl Ide {
         }
         if !woke.is_empty() {
             log::info!("activated {} on project discovery", woke.join(", "));
-            self.extensions_woke(&before);
+            self.extensions_woke(&before, started);
         }
     }
 
@@ -302,6 +309,7 @@ impl Ide {
         // The new workspace's enablement preferences (EM-012).
         self.apply_enablement_scopes();
         let regranted = self.extensions.generation() != generation;
+        let started = Instant::now();
         let before = self.behaviour_snapshot();
         let mut changed = false;
         for path in self.extensions.pending_workspace_paths() {
@@ -316,7 +324,7 @@ impl Ide {
         if regranted {
             self.extensions_changed();
         } else if changed {
-            self.extensions_woke(&before);
+            self.extensions_woke(&before, started);
         }
     }
 

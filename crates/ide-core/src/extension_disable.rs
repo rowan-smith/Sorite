@@ -329,7 +329,7 @@ impl Ide {
         })
     }
 
-    fn owned_operations(&self, extension: &str) -> Vec<OwnedOperation> {
+    pub(crate) fn owned_operations(&self, extension: &str) -> Vec<OwnedOperation> {
         let providers = self.owned_providers(extension);
         let mut out: Vec<OwnedOperation> = self
             .task_runs()

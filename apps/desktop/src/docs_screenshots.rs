@@ -869,6 +869,30 @@ fn extension_workspace_enablement(theme: &str) {
     shoot(&mut h, "guides/extensions/workspace-enablement", theme);
 }
 
+/// What an extension did and runs now (EM-014), with its language server
+/// running.
+fn extension_diagnostics(theme: &str) {
+    let ws = example(theme, "rust").settings(&format!("theme = \"builtin.{theme}\"\n"));
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.root.join("src/main.rs"));
+    wait_long(&mut h, "the language server's process", |app| {
+        app.ide
+            .extension_diagnostics("sorite.rust")
+            .is_some_and(|d| !d.processes.is_empty())
+    });
+    command(&mut h, ids::MANAGE_EXTENSIONS);
+    frames(&mut h, 3);
+    {
+        let app = h.state_mut();
+        app.extensions.set_query("rust");
+        app.extensions.select("sorite.rust");
+    }
+    frames(&mut h, 4);
+    h.get_by_label("rust-analyzer started once").scroll_to_me();
+    frames(&mut h, 5);
+    shoot(&mut h, "guides/extensions/diagnostics", theme);
+}
+
 /// The welcome page, with no folder open.
 fn welcome(theme: &str) {
     let ws = themed(theme);
@@ -3090,6 +3114,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         extension_workspace_enablement,
         DARK,
     ),
+    ("guides/extensions/diagnostics", extension_diagnostics, DARK),
 ];
 
 #[test]

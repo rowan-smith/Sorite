@@ -6,6 +6,7 @@
 //! are granted only through the native prompt drawn here.
 
 use eframe::egui::{self, Role, Sense, WidgetInfo};
+use ide_core::extension_diagnostics::ExtensionDiagnostics as Diagnostics;
 use ide_core::extension_scopes::{EnablementScope, ExtensionEnablement as EnablementView};
 use ide_core::extensions::Status;
 use ide_core::extensions::query::SortKey;
@@ -109,7 +110,13 @@ impl SoriteApp {
         extension_list(ui, &mut self.extensions, list_height, &mut acts);
         ui.separator();
         if let Some(details) = &self.extensions.details {
-            details_pane(ui, details, self.extensions.enablement.as_ref(), &mut acts);
+            details_pane(
+                ui,
+                details,
+                self.extensions.enablement.as_ref(),
+                self.extensions.diagnostics.as_ref(),
+                &mut acts,
+            );
         } else {
             ui.weak("No extension is selected.");
         }
@@ -607,6 +614,7 @@ fn details_pane(
     ui: &mut egui::Ui,
     details: &ExtensionDetails,
     enablement: Option<&EnablementView>,
+    diagnostics: Option<&Diagnostics>,
     acts: &mut Vec<Act>,
 ) {
     let t = style::tokens(ui.ctx());
@@ -683,6 +691,14 @@ fn details_pane(
                     ui.label(format!("{permission} ({state})"));
                     ui.weak(format!("Reason given: {reason}"));
                 }
+                for (workspace, permissions) in details.granted.iter().skip(1) {
+                    let place = if workspace.is_empty() {
+                        "with no folder open"
+                    } else {
+                        workspace
+                    };
+                    ui.weak(format!("Granted in {place}: {}", permissions.join(", ")));
+                }
             });
             let deps_empty = details.requires.is_empty()
                 && details.dependents.is_empty()
@@ -714,6 +730,9 @@ fn details_pane(
                     ui.label(event);
                 }
             });
+            if let Some(d) = diagnostics {
+                section(ui, "Diagnostics", false, |ui| diagnostics_section(ui, d));
+            }
             section(ui, "Provenance", false, |ui| {
                 match &details.origin {
                     Origin::BuiltIn => {
@@ -750,6 +769,31 @@ fn details_pane(
                 }
             });
         });
+}
+
+/// What the extension runs now and its bounded history (EM-014).
+fn diagnostics_section(ui: &mut egui::Ui, d: &Diagnostics) {
+    let c = style::colors(ui.ctx());
+    for line in ext::activity_lines(d) {
+        ui.label(line);
+    }
+    let now = std::time::SystemTime::now();
+    ui.weak(if d.history.is_empty() {
+        "Nothing has happened to it since Sorite started."
+    } else {
+        "Newest first, since Sorite started:"
+    });
+    for event in &d.history {
+        let text = ext::event_text(event, now);
+        if event.kind.is_problem() {
+            ui.colored_label(c.warning, text);
+        } else {
+            ui.label(text);
+        }
+    }
+    if d.dropped > 0 {
+        ui.weak(format!("{} older events are no longer kept.", d.dropped));
+    }
 }
 
 /// Where the extension is enabled (EM-012): what decided it, any

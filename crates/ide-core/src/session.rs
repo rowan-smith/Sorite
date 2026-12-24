@@ -177,6 +177,8 @@ pub mod agent_revisions;
 pub mod ai_providers;
 #[path = "declared_adapters.rs"]
 pub(crate) mod declared_adapters;
+#[path = "extension_diagnostics.rs"]
+pub mod extension_diagnostics;
 #[path = "extension_disable.rs"]
 pub mod extension_disable;
 #[path = "extension_host.rs"]
@@ -867,6 +869,7 @@ impl Ide {
                 "could not save extension installations: {err}"
             )));
         }
+        extensions.finish_loading();
         for record in extensions.records() {
             for note in &record.notes {
                 notices.push(Notice::Info(format!("{}: {note}", record.id)));
@@ -1055,7 +1058,9 @@ impl Ide {
             keymap: crate::keybindings::Keymap::default(),
             agent_scans: AgentScans::default(),
         };
+        let registering = Instant::now();
         ide.rebuild_contributions();
+        ide.extensions.time_activations(registering.elapsed());
         // A Git extension disabled in settings leaves its provider out
         // before anything looks for repositories (EM-009).
         ide.vcs_bind_providers();
@@ -3227,6 +3232,11 @@ impl Ide {
                         }
                         _ => None,
                     };
+                    if let ServiceState::Crashed { message } | ServiceState::Failed { message } =
+                        &state
+                    {
+                        self.note_server_error(&key.server_id, message);
+                    }
                     if let Some(notice) = notice {
                         // A service in trouble: its notification opens the
                         // Resources view, where it can be restarted (030).

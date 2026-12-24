@@ -59,6 +59,7 @@ pub enum SortKey {
     /// (EM-015); the result is ordered by name and the query says so.
     Memory,
     Cpu,
+    /// The last measured activation, slowest first (EM-014).
     Activation,
 }
 
@@ -94,7 +95,7 @@ impl SortKey {
 
     /// Whether this build measures what the key sorts by.
     pub fn is_available(self) -> bool {
-        !matches!(self, Self::Memory | Self::Cpu | Self::Activation)
+        !matches!(self, Self::Memory | Self::Cpu)
     }
 }
 
@@ -316,7 +317,9 @@ impl ExtensionQuery {
             (None, None) => Ordering::Equal,
         };
         match self.sort {
-            SortKey::Name | SortKey::Memory | SortKey::Cpu | SortKey::Activation => Ordering::Equal,
+            SortKey::Name | SortKey::Memory | SortKey::Cpu => Ordering::Equal,
+            // Slowest first; one that was never activated goes last.
+            SortKey::Activation => b.activation.cmp(&a.activation),
             SortKey::Author => last(a.authors.first(), b.authors.first()),
             SortKey::Publisher => {
                 let p = |f: &Facts<'_>| (!f.publisher.is_empty()).then(|| f.publisher.clone());
@@ -353,6 +356,7 @@ struct Facts<'a> {
     trust: Trust,
     status: Status,
     version: Option<semver::Version>,
+    activation: Option<std::time::Duration>,
 }
 
 impl<'a> Facts<'a> {
@@ -375,6 +379,7 @@ impl<'a> Facts<'a> {
             trust: record.trust(),
             status: record.status().status,
             version: m.and_then(|m| semver::Version::parse(&m.version).ok()),
+            activation: record.history.activation_time().map(|a| a.took),
         }
     }
 

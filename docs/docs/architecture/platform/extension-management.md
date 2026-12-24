@@ -213,6 +213,14 @@ flowchart LR
 | In-process memory | bounded caches that report their size | otherwise **shared** (core) or **unavailable**; never estimated |
 | In-process CPU | none | **unavailable** until a runtime accounts it |
 
+### Implementation (EM-014) {#diagnostics-implementation}
+
+- **History.** Each registry record has a `History` of at most 16 events (`ide_extensions::history`), written by the registry's own transitions. Reasons are cut at 300 characters. An event repeated in a row is kept once and counted, and dropped events are counted. The history lives in memory only.
+- **Start-up.** `finish_loading` keeps only what each record ended up as, because records are resolved again as each one is added.
+- **Activation time.** The host times the pass that registers behaviour and calls `time_activations`. When a pass registers several extensions, each event carries the whole time and the number registered together; it is never divided.
+- **Errors.** A language server that crashes or cannot run is an error of every extension whose languages use it. The first line of its message is redacted as for logs.
+- **Now.** `Ide::extension_diagnostics(id)` reads owned operations (the disable plan's), processes and launch counts when a details page asks. `OwnedProcess.extensions` names the owners from the core's records: the provider of a run, the languages of a server, the owner of a debug session. Nothing is computed while the view is closed, and there is no new thread.
+
 Resource sampling runs only while the Extensions view or a details page shows it, at most once a second, and stops when it closes.
 
 ## Performance validation

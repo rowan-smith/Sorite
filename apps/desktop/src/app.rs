@@ -2143,6 +2143,12 @@ impl SoriteApp {
         if fx.extensions {
             self.settings_extensions_changed();
             self.extensions.stale();
+        } else if fx.run
+            || ["debug", "vcs", "language"]
+                .iter()
+                .any(|k| fx.kinds.contains(*k))
+        {
+            self.extensions.diagnostics_stale();
         }
         self.follow_contributed(ctx, fx.presentation, &fx.kinds);
         self.follow_contributed_tabs(ctx, fx.presentation);

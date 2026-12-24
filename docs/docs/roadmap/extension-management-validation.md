@@ -30,6 +30,7 @@ Evidence for the [extension management queue](./extension-management.md) (`/next
 | EM-011 | AI provider kinds, toolchain probes, debug and test bindings | Done |
 | EM-012 | Global and workspace enablement | Done |
 | EM-013 | Checkpoint B | Accepted (see owner decision) |
+| EM-014 | Activation and failure diagnostics | Done |
 
 ## EM-001 — Reconciliation and baseline
 
@@ -787,6 +788,22 @@ The owner (Rowan, 2026-12-24 07:58Z) **accepted Stage B with the documented open
 - **Memory.** Attribution is carried into EM-015 and P4H-001. The 12 to 17 MiB core and about 46 MiB app increases since EM-006 are investigated and split into: native rendering and presentation, editor and document state, symbol and text indexes, project and framework intelligence, extension registrations and active behaviour, AI infrastructure, allocator retention, external processes, and environmental and measurement differences. The comparison uses comparable revisions, workloads, builds and environments, and separates retained memory from temporary peaks and shared memory. It assumes no cause, and no useful functionality is removed before the actual contributors are known.
 - **CI and operation budgets.** Investigate the recurring `coverage_runs_and_verifies_an_applied_proposal` failure, where the agent's operation budget runs out while it waits for test results. Prefer shared event-driven completion, cancellable waiting or bounded backoff to repeated polling. Do not raise the budget or weaken assertions.
 - **Verification.** The outstanding Windows, macOS and physical-machine verification requirements stay.
+
+## EM-014 — Activation and failure diagnostics {#em-014}
+
+**Result:** each extension keeps a bounded history of why and when it activated, how long registering took, and what failed. Its details also show the work and processes it owns now. Design: [Diagnostics and resources](../architecture/platform/extension-management.md#diagnostics-and-resources). The activation-time sort works now that it is measured.
+
+| Requirement | Evidence |
+| --- | --- |
+| One event per transition, with its reason; activation time and pass size | `ide-extensions` `transitions_are_recorded_with_their_reason` |
+| Bounds: 16 events, 300 characters, repeats counted, dropped events counted | `ide-extensions` `the_history_is_bounded` |
+| Activation, server failure, disable and enable through the core | `extension_disable.rs` `the_history_follows_activation_errors_and_toggles` |
+| Owned run and process counted; another extension's are not | `extension_disable.rs` `the_plan_comes_first_and_the_apply_stops_owned_work_and_drops_its_late_results` |
+| A shared server is listed for each owner with the others named, until one is disabled | `extension_disable.rs` `a_shared_server_survives_disabling_one_of_its_owners` |
+| Native section; nothing read while the window is hidden | desktop `an_extensions_history_shows_in_its_details`, scene `guides/extensions/diagnostics` (real rust-analyzer) |
+| Grants per workspace | the Permissions section lists the other workspaces with grants (existing `ExtensionDetails.granted`) |
+
+**Limits:** the history is not saved across restarts. Failures of tasks and debug sessions stay in their own views; only language server failures become extension errors. Launch counts cover language servers and version control. Run on a Linux VM; Windows is cross-checked with clippy only, and macOS was not run for this package.
 
 ## Extension modularisation (ADR 0078) {#modularisation}
 

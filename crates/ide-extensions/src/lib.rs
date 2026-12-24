@@ -25,6 +25,7 @@ pub mod adapters;
 pub mod categories;
 pub mod contracts;
 mod diagnostics;
+pub mod history;
 pub mod install;
 mod lifecycle;
 mod manifest;
@@ -38,6 +39,7 @@ pub mod view;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use ide_contracts::wire::AccessClass;
 use ide_contracts::{ExtensionId, InstallId};
@@ -45,6 +47,7 @@ use ide_contracts::{ExtensionId, InstallId};
 pub use activation::ActivationEvent;
 pub use adapters::{AdapterContribution, AdapterKind};
 pub use diagnostics::{Diagnostic, Severity, validate};
+pub use history::{ActivationTime, EventKind, ExtensionEvent, History};
 pub use install::{AdapterApproval, Grants, InstallRecord, Installations, Provenance};
 pub use lifecycle::{Lifecycle, TransitionError};
 pub use manifest::{
@@ -151,6 +154,8 @@ pub struct ExtensionRecord {
     /// The host is still stopping work it owned after a disable, or could
     /// not (EM-008). While set it cannot be enabled again.
     pub teardown: Option<Teardown>,
+    /// What happened to it since Sorite started (EM-014), bounded.
+    pub history: History,
     wanted: bool,
     fixed: Option<ExtensionState>,
 }
@@ -276,6 +281,9 @@ pub struct ExtensionRegistry {
     grants: Grants,
     /// The workspace grants are read for (a stable key the host chooses).
     workspace: String,
+    /// Activations wait for the host to say how long registering them
+    /// took.
+    untimed: bool,
 }
 
 impl ExtensionRegistry {
@@ -385,6 +393,7 @@ impl ExtensionRegistry {
                     notes,
                     generation: 0,
                     teardown: None,
+                    history: History::default(),
                     wanted: false,
                     fixed: Some(ExtensionState::Invalid(reason)),
                 }
@@ -462,6 +471,7 @@ impl ExtensionRegistry {
             notes,
             generation: 0,
             teardown: None,
+            history: History::default(),
             wanted,
             fixed,
         }
@@ -583,6 +593,7 @@ impl ExtensionRegistry {
         let mut changed = false;
         for (slot, record) in target.into_iter().zip(self.records.iter_mut()) {
             let state = slot.unwrap_or(ExtensionState::Enabled);
+            let was_active = record.is_active();
             let lifecycle = match &state {
                 ExtensionState::Enabled => match record.lifecycle {
                     Lifecycle::Active => Lifecycle::Active,
@@ -607,8 +618,13 @@ impl ExtensionRegistry {
                 }
                 record.state = state;
                 changed = true;
+                note_state(record);
             }
             changed |= move_to(record, lifecycle);
+            if record.is_active() && !was_active {
+                self.untimed = true;
+                record.history.push(EventKind::Activated, "start-up");
+            }
         }
         // An active extension's requirements are active too.
         for i in 0..n {
@@ -684,6 +700,7 @@ impl ExtensionRegistry {
     /// Activate the enabled requirements of record `i` (dependency order).
     fn activate_requirements(&mut self, i: usize) -> bool {
         let mut changed = false;
+        let dependent = self.records[i].id.clone();
         let mut stack: Vec<String> = self.records[i]
             .manifest
             .as_ref()
@@ -699,7 +716,13 @@ impl ExtensionRegistry {
                 .iter_mut()
                 .find(|r| r.id == id && r.is_enabled())
             {
-                changed |= move_to(record, Lifecycle::Active);
+                if move_to(record, Lifecycle::Active) {
+                    changed = true;
+                    self.untimed = true;
+                    record
+                        .history
+                        .push(EventKind::Activated, &format!("required by {dependent}"));
+                }
                 if let Some(m) = &record.manifest {
                     stack.extend(m.requires.iter().map(|d| d.id.clone()));
                 }
@@ -749,6 +772,10 @@ impl ExtensionRegistry {
             }
             activated.push(record.id.clone());
             move_to(&mut self.records[i], Lifecycle::Active);
+            self.untimed = true;
+            self.records[i]
+                .history
+                .push(EventKind::Activated, &event.name());
             self.activate_requirements(i);
         }
         if !activated.is_empty() {
@@ -834,6 +861,7 @@ impl ExtensionRegistry {
                         notes: Vec::new(),
                         generation: 0,
                         teardown: None,
+                        history: History::default(),
                         wanted: false,
                         fixed: Some(ExtensionState::Invalid(message)),
                     });
@@ -910,8 +938,61 @@ impl ExtensionRegistry {
     pub fn set_teardown(&mut self, id: &str, teardown: Option<Teardown>) {
         for record in self.records.iter_mut().filter(|r| r.id == id) {
             if record.teardown != teardown {
+                let (kind, reason) = match &teardown {
+                    Some(t) if t.failed => (EventKind::StopFailed, t.reason.as_str()),
+                    Some(t) => (EventKind::Stopping, t.reason.as_str()),
+                    None => (EventKind::Stopped, "the work it owned has ended"),
+                };
+                record.history.push(kind, reason);
                 record.teardown = teardown.clone();
                 self.generation += 1;
+            }
+        }
+    }
+
+    /// The host registered every activation that was waiting, in one pass
+    /// that took `took` (EM-014).
+    pub fn time_activations(&mut self, took: Duration) {
+        if !std::mem::take(&mut self.untimed) {
+            return;
+        }
+        let mut events: Vec<&mut ExtensionEvent> = self
+            .records
+            .iter_mut()
+            .flat_map(|r| r.history.untimed())
+            .collect();
+        let together = events.len();
+        for event in &mut events {
+            event.activation = Some(ActivationTime { took, together });
+        }
+    }
+
+    /// Something `id` provides failed while it ran (the host saw it).
+    pub fn note_error(&mut self, id: &str, reason: &str) {
+        for record in self.records.iter_mut().filter(|r| r.id == id) {
+            record.history.push(EventKind::Error, reason);
+        }
+    }
+
+    /// The extensions found at start-up are resolved again as each one is
+    /// added, so a requirement added later reads as a failure that was
+    /// repaired: keep only what each record ended up as.
+    pub fn finish_loading(&mut self) {
+        for record in &mut self.records {
+            let activated = record
+                .history
+                .iter()
+                .next_back()
+                .filter(|e| e.kind == EventKind::Activated)
+                .map(|e| e.reason.clone());
+            record.history.clear();
+            if let Some(reason) = activated {
+                record.history.push(EventKind::Activated, &reason);
+            } else if !matches!(
+                record.state,
+                ExtensionState::Enabled | ExtensionState::Disabled
+            ) {
+                note_state(record);
             }
         }
     }
@@ -1090,6 +1171,34 @@ impl ExtensionRegistry {
     }
 }
 
+/// Record the state a record was just given.
+fn note_state(record: &mut ExtensionRecord) {
+    let (kind, reason) = match &record.state {
+        // One that starts at once is recorded as activated instead.
+        ExtensionState::Enabled
+            if record
+                .manifest
+                .as_ref()
+                .is_some_and(Manifest::activates_at_startup) =>
+        {
+            return;
+        }
+        ExtensionState::Enabled => (
+            EventKind::Enabled,
+            "waiting for an activation event".to_owned(),
+        ),
+        ExtensionState::Disabled => (EventKind::Disabled, "turned off".to_owned()),
+        ExtensionState::NeedsConsent(missing) => {
+            (EventKind::AwaitingPermissions, missing.join(", "))
+        }
+        ExtensionState::Invalid(why)
+        | ExtensionState::Incompatible(why)
+        | ExtensionState::Conflict(why)
+        | ExtensionState::MissingDependency(why) => (EventKind::Failed, why.clone()),
+    };
+    record.history.push(kind, &reason);
+}
+
 /// Move a record along its lifecycle route; whether it moved.
 fn move_to(record: &mut ExtensionRecord, to: Lifecycle) -> bool {
     let route = record.lifecycle.route(to);
@@ -1266,5 +1375,133 @@ action = {{ insert_text = "hello" }}
         assert!(
             matches!(state, ExtensionState::MissingDependency(ref m) if m.contains("a.nowhere"))
         );
+    }
+
+    fn kinds(registry: &ExtensionRegistry, id: &str) -> Vec<EventKind> {
+        let record = registry.get(id).unwrap();
+        record.history.iter().map(|e| e.kind).collect()
+    }
+
+    /// EM-014: every transition leaves one event saying why.
+    #[test]
+    fn transitions_are_recorded_with_their_reason() {
+        let v5 = |id: &str, more: &str| {
+            format!(
+                "manifest_version = 5\nid = \"{id}\"\nname = \"T\"\nversion = \"0.1.0\"\n{more}\n[host]\napi = \"^0.1\"\n"
+            )
+        };
+        let none = BTreeSet::new();
+        let mut registry = ExtensionRegistry::new();
+        let lazy = "activation = [\"onLanguage:x\"]\nrequires = [\"a.base\"]\n";
+        registry.add(ExtensionSource::Bundled, &v5("a.top", lazy), &none);
+        registry.add(
+            ExtensionSource::Bundled,
+            &v5("a.base", "activation = [\"onLanguage:y\"]\n"),
+            &none,
+        );
+        registry.add(
+            ExtensionSource::Bundled,
+            &v5("a.auto", "activation = [\"onStartup\"]\n"),
+            &none,
+        );
+        registry.add(
+            ExtensionSource::Bundled,
+            &v5("a.lone", "requires = [\"a.nowhere\"]\n"),
+            &none,
+        );
+        registry.finish_loading();
+        // The requirement that was added later is not kept as a failure.
+        assert_eq!(kinds(&registry, "a.top"), []);
+        assert_eq!(kinds(&registry, "a.auto"), [EventKind::Activated]);
+        assert_eq!(kinds(&registry, "a.lone"), [EventKind::Failed]);
+        registry.time_activations(Duration::from_millis(3));
+        let auto = registry
+            .get("a.auto")
+            .unwrap()
+            .history
+            .iter()
+            .next()
+            .unwrap();
+        assert_eq!(auto.reason, "start-up");
+        assert_eq!(auto.activation.unwrap().together, 1);
+
+        registry.activate(&ActivationEvent::Language("x".into()), None);
+        registry.time_activations(Duration::from_millis(5));
+        for (id, reason) in [("a.top", "onLanguage:x"), ("a.base", "required by a.top")] {
+            let record = registry.get(id).unwrap();
+            let event = record.history.iter().next_back().unwrap();
+            assert_eq!(event.kind, EventKind::Activated, "{id}");
+            assert_eq!(event.reason, reason);
+            let time = event.activation.unwrap();
+            assert_eq!((time.took, time.together), (Duration::from_millis(5), 2));
+        }
+        // A later pass changes no earlier time.
+        registry.time_activations(Duration::from_secs(9));
+        let base = registry
+            .get("a.base")
+            .unwrap()
+            .history
+            .iter()
+            .next()
+            .unwrap();
+        assert_eq!(base.activation.unwrap().took, Duration::from_millis(5));
+
+        registry.set_enabled("a.base", false).unwrap();
+        let top = registry.get("a.top").unwrap().history.iter().next_back();
+        assert_eq!(top.unwrap().kind, EventKind::Failed);
+        assert!(top.unwrap().reason.contains("a.base"));
+        let stopping = |failed| {
+            Some(Teardown {
+                reason: "1 run".into(),
+                failed,
+                started: std::time::Instant::now(),
+            })
+        };
+        registry.set_teardown("a.base", stopping(false));
+        registry.set_teardown("a.base", stopping(true));
+        registry.set_teardown("a.base", None);
+        registry.set_enabled("a.base", true).unwrap();
+        assert_eq!(
+            kinds(&registry, "a.base"),
+            [
+                EventKind::Activated,
+                EventKind::Disabled,
+                EventKind::Stopping,
+                EventKind::StopFailed,
+                EventKind::Stopped,
+                EventKind::Enabled,
+            ]
+        );
+    }
+
+    /// EM-014: sixteen events, the rest counted; repeats and long text do
+    /// not grow it.
+    #[test]
+    fn the_history_is_bounded() {
+        let mut registry = ExtensionRegistry::new();
+        registry.add(
+            ExtensionSource::Bundled,
+            &manifest("a.b", "^0.1"),
+            &BTreeSet::new(),
+        );
+        registry.finish_loading();
+        for _ in 0..1000 {
+            registry.note_error("a.b", &"e".repeat(5000));
+        }
+        let history = &registry.get("a.b").unwrap().history;
+        let last = history.iter().next_back().unwrap();
+        assert_eq!(last.times, 1000);
+        assert_eq!(last.reason.len(), history::MAX_REASON);
+        let before = history.len();
+        for i in 0..40 {
+            registry.note_error("a.b", &format!("error {i}"));
+        }
+        let history = &registry.get("a.b").unwrap().history;
+        assert_eq!(history.len(), history::MAX_EVENTS);
+        assert_eq!(
+            history.dropped() as usize,
+            before + 40 - history::MAX_EVENTS
+        );
+        assert_eq!(history.iter().next_back().unwrap().reason, "error 39");
     }
 }

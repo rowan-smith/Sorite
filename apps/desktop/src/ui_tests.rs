@@ -2266,6 +2266,34 @@ api = "^0.1"
     );
 }
 
+/// EM-014: the details page says why an extension activated and what
+/// failed, reads nothing while the window is hidden, and never widens it.
+#[test]
+fn an_extensions_history_shows_in_its_details() {
+    use ide_core::commands::ids;
+    let f = fixture();
+    let mut h = launch(&f);
+    frames(&mut h, 2);
+    let ctx = h.ctx.clone();
+    assert!(
+        h.state().extensions.diagnostics.is_none(),
+        "a hidden window reads nothing"
+    );
+    h.state_mut().run_command(ids::MANAGE_EXTENSIONS, &ctx);
+    frames(&mut h, 3);
+    h.state_mut().extensions.select("sorite.solarized");
+    frames(&mut h, 3);
+    h.get_by_label("Diagnostics");
+    h.get_by_label("Nothing is running for it");
+    h.get_by_label_contains("Activated just now: start-up (registered in");
+    h.state_mut()
+        .ide
+        .set_extension_enabled("sorite.solarized", false)
+        .unwrap();
+    frames(&mut h, 4);
+    h.get_by_label_contains("Disabled just now");
+}
+
 #[test]
 fn an_extension_is_set_for_this_workspace_from_the_extensions_view() {
     use ide_core::commands::ids;

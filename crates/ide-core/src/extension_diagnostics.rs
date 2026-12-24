@@ -1,0 +1,178 @@
+//! What an extension did and what it runs now (EM-014): its bounded
+//! history from the registry, the work and processes it owns, and how
+//! often its programs were started.
+//!
+//! Built when a details page asks and never kept, so nothing is computed
+//! while no page is open. Ownership comes from the core's own records
+//! (which provider a run belongs to, which languages use a server), never
+//! from what a manifest says about itself. A language server several
+//! extensions' languages use is listed for each with the others named:
+//! its cost belongs to none of them alone.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use ide_extensions::ExtensionEvent;
+use ide_process::ProviderCounts;
+
+use super::Ide;
+use crate::extension_disable::OperationKind;
+use crate::invalidations::Invalidation;
+use crate::resource_monitor::{OwnedProcess, ResourceKind};
+
+/// Processes listed for one extension.
+pub const MAX_LISTED_PROCESSES: usize = 32;
+
+/// A program an extension's features started, running now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtensionProcess {
+    pub pid: u32,
+    pub kind: ResourceKind,
+    pub label: String,
+    /// The other extensions that use the same process.
+    pub shared_with: Vec<String>,
+}
+
+/// One extension's diagnostics, read now.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExtensionDiagnostics {
+    pub extension: String,
+    /// Newest first, at most [`ide_extensions::history::MAX_EVENTS`].
+    pub history: Vec<ExtensionEvent>,
+    /// Older events no longer kept.
+    pub dropped: u64,
+    /// Work it owns now, by kind (kinds with none are left out).
+    pub operations: Vec<(OperationKind, usize)>,
+    /// At most [`MAX_LISTED_PROCESSES`].
+    pub processes: Vec<ExtensionProcess>,
+    /// How many run, listed or not.
+    pub processes_running: usize,
+    /// Starts and failures since Sorite started of the language servers
+    /// and version control programs it uses.
+    pub launches: Vec<(String, ProviderCounts)>,
+}
+
+/// Who owns what, from the enabled extensions: built once for a pass over
+/// the processes.
+#[derive(Debug, Default)]
+pub(crate) struct Owners {
+    /// Provider id -> extension.
+    providers: BTreeMap<String, BTreeSet<String>>,
+    /// Language server id -> the extensions whose languages use it.
+    servers: BTreeMap<String, BTreeSet<String>>,
+    /// Version control process owner (`vcs.<provider>`) -> extension.
+    vcs: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl Owners {
+    fn get(map: &BTreeMap<String, BTreeSet<String>>, key: &str) -> Vec<String> {
+        map.get(key)
+            .map(|s| s.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn of_provider(&self, provider: &str) -> Vec<String> {
+        Self::get(&self.providers, provider)
+    }
+
+    pub(crate) fn of_server(&self, server: &str) -> Vec<String> {
+        Self::get(&self.servers, server)
+    }
+
+    pub(crate) fn of_vcs(&self, owner: &str) -> Vec<String> {
+        Self::get(&self.vcs, owner)
+    }
+}
+
+impl Ide {
+    pub(crate) fn extension_owners(&self) -> Owners {
+        let mut owners = Owners::default();
+        for binding in self.extensions.active_contributions().capabilities {
+            owners
+                .providers
+                .entry(binding.item.provider)
+                .or_default()
+                .insert(binding.extension_id);
+        }
+        for language in self.languages.iter() {
+            if let ide_languages::DefinitionSource::Extension(id) = &language.source
+                && let Some(server) = &language.server
+            {
+                owners
+                    .servers
+                    .entry(server.id.clone())
+                    .or_default()
+                    .insert(id.clone());
+            }
+        }
+        for record in self.extensions.records().iter().filter(|r| r.is_enabled()) {
+            for provider in self.vcs_providers_of(&record.id) {
+                owners
+                    .vcs
+                    .entry(format!("vcs.{provider}"))
+                    .or_default()
+                    .insert(record.id.clone());
+            }
+        }
+        owners
+    }
+
+    /// `id`'s diagnostics now, or `None` for an unknown id.
+    pub fn extension_diagnostics(&self, id: &str) -> Option<ExtensionDiagnostics> {
+        let record = self.extensions.get(id)?;
+        let mut operations: Vec<(OperationKind, usize)> = Vec::new();
+        for op in self.owned_operations(id) {
+            match operations.iter_mut().find(|(k, _)| *k == op.kind) {
+                Some((_, n)) => *n += 1,
+                None => operations.push((op.kind, 1)),
+            }
+        }
+        let owned: Vec<OwnedProcess> = self
+            .owned_processes()
+            .into_iter()
+            .filter(|p| p.extensions.iter().any(|e| e == id))
+            .collect();
+        let owners = self.extension_owners();
+        let counts = ide_process::launch_stats().by_provider;
+        let launches = owners
+            .servers
+            .iter()
+            .chain(&owners.vcs)
+            .filter(|(_, extensions)| extensions.contains(id))
+            .filter_map(|(provider, _)| Some((provider.clone(), *counts.get(provider)?)))
+            .collect();
+        Some(ExtensionDiagnostics {
+            extension: id.to_owned(),
+            history: record.history.iter().rev().cloned().collect(),
+            dropped: record.history.dropped(),
+            operations,
+            processes_running: owned.len(),
+            processes: owned
+                .into_iter()
+                .take(MAX_LISTED_PROCESSES)
+                .map(|p| ExtensionProcess {
+                    pid: p.pid,
+                    kind: p.kind,
+                    label: p.label,
+                    shared_with: p.extensions.into_iter().filter(|e| e != id).collect(),
+                })
+                .collect(),
+            launches,
+        })
+    }
+
+    /// A language server crashed or could not run: an error of every
+    /// extension whose languages use it. The message is redacted like any
+    /// other process output Sorite logs.
+    pub(crate) fn note_server_error(&mut self, server: &str, message: &str) {
+        let extensions = self.extension_owners().of_server(server);
+        if extensions.is_empty() {
+            return;
+        }
+        let first = message.lines().next().unwrap_or_default();
+        let reason = format!("{server}: {}", ide_process::redact(first));
+        for id in extensions {
+            self.extensions.note_error(&id, &reason);
+        }
+        self.mark(Invalidation::Extensions);
+    }
+}

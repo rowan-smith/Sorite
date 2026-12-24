@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
 use ide_core::extension_disable::{DisableChoice, DisableError, DisableOutcome, OperationKind};
+use ide_core::extensions::EventKind;
 use ide_core::extensions::{Lifecycle, Status};
 use ide_core::languages::LanguageId;
 use ide_core::languages::provider::{
@@ -234,6 +235,15 @@ fn the_plan_comes_first_and_the_apply_stops_owned_work_and_drops_its_late_result
         !ide.task_run(run).unwrap().problems.is_empty()
     });
 
+    // Its diagnostics name the run and its process (EM-014).
+    let d = ide.extension_diagnostics("test.fake").unwrap();
+    assert_eq!(d.operations, [(OperationKind::Task, 1)]);
+    assert_eq!(d.processes_running, 1, "{d:?}");
+    assert_eq!(d.processes[0].label, "fake build");
+    assert!(d.processes[0].shared_with.is_empty());
+    let other = ide.extension_diagnostics("test.addon").unwrap();
+    assert!(other.operations.is_empty() && other.processes.is_empty());
+
     let plan = ide.extension_disable_plan("test.fake").unwrap();
     assert_eq!(plan.dependents, ["test.addon"]);
     assert_eq!(plan.operations.len(), 1, "{:?}", plan.operations);
@@ -456,6 +466,15 @@ fn a_shared_server_survives_disabling_one_of_its_owners() {
     };
     wait(&mut ide, "the shared server", running);
     let spawned = ide.services_spawned();
+    // Each owner lists the process and names the other (EM-014).
+    for (id, other) in [("test.one", "test.two"), ("test.two", "test.one")] {
+        let d = ide.extension_diagnostics(id).unwrap();
+        assert_eq!(d.processes.len(), 1, "{d:?}");
+        assert_eq!(d.processes[0].label, "shared-lsp");
+        assert_eq!(d.processes[0].shared_with, [other]);
+        assert_eq!(d.launches.len(), 1);
+        assert!(d.launches[0].0 == "shared-lsp" && d.launches[0].1.launched >= 1);
+    }
 
     ide.set_extension_enabled("test.one", false).unwrap();
     for _ in 0..20 {
@@ -464,6 +483,8 @@ fn a_shared_server_survives_disabling_one_of_its_owners() {
     }
     assert!(running(&ide), "still used by lang-b");
     assert_eq!(ide.services_spawned(), spawned, "not restarted either");
+    let d = ide.extension_diagnostics("test.two").unwrap();
+    assert!(d.processes[0].shared_with.is_empty(), "no longer shared");
 
     ide.set_extension_enabled("test.two", false).unwrap();
     wait(&mut ide, "the server to stop", |ide| !running(ide));
@@ -508,6 +529,89 @@ impl LanguageProvider for SharedSemantic {
             capabilities: ide_core::languages::CapabilitySet::empty(),
         })
     }
+}
+
+#[derive(Debug)]
+struct MissingServer(ProviderId);
+
+impl LanguageProvider for MissingServer {
+    fn id(&self) -> &ProviderId {
+        &self.0
+    }
+    fn roles(&self) -> &[ProviderRole] {
+        &[ProviderRole::Semantic]
+    }
+    fn semantic(&self) -> Result<ide_core::languages::provider::SemanticConfig, ProviderError> {
+        let mut config = SharedSemantic(self.0.clone()).semantic()?;
+        config.server.id = "missing-lsp".into();
+        config.server.command = config.server.command.with_file_name("no-such-server");
+        Ok(config)
+    }
+}
+
+/// EM-014: the history says why and when an extension activated, how long
+/// registering it took, that its server failed, and each enable and
+/// disable, newest first.
+#[test]
+fn the_history_follows_activation_errors_and_toggles() {
+    let f = fixture(&[("a.ma", "a\n")]);
+    let mut options = IdeOptions::new(ConfigPaths::at(&f.config));
+    options.extra_extensions = vec![
+        "manifest_version = 5\nid = \"test.missing\"\nname = \"Missing\"\nversion = \"0.1.0\"\n\
+         [host]\napi = \"^0.1\"\n\
+         [[contributes.languages]]\nid = \"lang-m\"\nname = \"M\"\nextensions = [\"ma\"]\n\
+         providers = { semantic = \"test.missing/semantic\" }\n"
+            .into(),
+    ];
+    options.providers = vec![Arc::new(MissingServer(
+        ProviderId::parse("test.missing/semantic").unwrap(),
+    ))];
+    let mut ide = Ide::new(options);
+    // Themes start with Sorite, and their time is recorded too.
+    let theme = ide.extension_diagnostics("sorite.solarized").unwrap();
+    assert_eq!(theme.history.len(), 1, "{theme:?}");
+    assert_eq!(theme.history[0].reason, "start-up");
+    assert!(theme.history[0].activation.unwrap().together > 1);
+    assert!(
+        ide.extension_diagnostics("test.missing")
+            .unwrap()
+            .history
+            .is_empty(),
+        "nothing happened to a waiting extension"
+    );
+    assert!(ide.extension_diagnostics("no.such").is_none());
+
+    ide.open_workspace(&f.root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    ide.open_file(&f.root.join("a.ma")).unwrap();
+    wait(&mut ide, "the server's failure", |ide| {
+        ide.extension_diagnostics("test.missing")
+            .unwrap()
+            .history
+            .iter()
+            .any(|e| e.kind == EventKind::Error)
+    });
+    ide.set_extension_enabled("test.missing", false).unwrap();
+    ide.set_extension_enabled("test.missing", true).unwrap();
+    let d = ide.extension_diagnostics("test.missing").unwrap();
+    let kinds: Vec<EventKind> = d.history.iter().map(|e| e.kind).collect();
+    let first = d.history.last().unwrap();
+    assert_eq!(first.kind, EventKind::Activated, "{d:?}");
+    assert_eq!(first.reason, "onLanguage:lang-m");
+    assert_eq!(first.activation.unwrap().together, 1);
+    let error = d
+        .history
+        .iter()
+        .find(|e| e.kind == EventKind::Error)
+        .unwrap();
+    assert!(error.reason.starts_with("missing-lsp: "), "{error:?}");
+    assert!(kinds.contains(&EventKind::Disabled) && kinds.contains(&EventKind::Enabled));
+    assert!(
+        kinds.iter().position(|k| *k == EventKind::Enabled)
+            < kinds.iter().position(|k| *k == EventKind::Disabled),
+        "newest first: {kinds:?}"
+    );
+    assert!(d.processes.is_empty() && d.operations.is_empty());
 }
 
 /// 100 enable and disable cycles of a language with an open document and
