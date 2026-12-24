@@ -1793,7 +1793,11 @@ fn the_version_control_tool_window_stages_and_commits() {
         .unwrap()
         .click();
     let root = ws.root.clone();
-    wait_until(&mut h, "the commit", move |_| {
+    wait_until(&mut h, "the commit", move |app| {
+        // A refused Run stays in the form with its reason.
+        if let Some(super::super::Dialog::VcsOperation(f)) = &app.dialog {
+            assert_eq!(f.error, None, "Run was refused");
+        }
         std::process::Command::new("git")
             .args(["log", "-1", "--format=%s"])
             .current_dir(&root)
