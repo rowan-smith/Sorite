@@ -1683,11 +1683,16 @@ fn process_readiness_and_semantic_readiness_are_separate_and_reset_by_restarts_a
         .change_document(&key, &ua, version, &changes, || a.text())
         .unwrap();
     let docs = [(ua.clone(), &a)];
+    // Read the manager's state, not only the events: `wait_for` returns at
+    // the first match and drops the rest of that poll's events, so a late
+    // Loading and the Ready that follows it can arrive in one batch (seen
+    // on the macOS runner, run 51522927069).
     let ready = loop {
-        let r = next_readiness(&mut manager, &docs);
+        let r = manager.semantic_readiness(&key).unwrap();
         if r.state.is_ready() {
             break r;
         }
+        next_readiness(&mut manager, &docs);
     };
 
     // A context change relaunches the server: its readiness starts again,
