@@ -25,3 +25,13 @@ Measure whether the same AI agent does identical engineering tasks better with S
 ## Completion
 
 Record the method, every run and its environment in the Phase 4H ledger. Performance numbers are advisory. Commit as `phase4h(018): …`.
+
+## Amendment 2026-12-24: shared trial workspace and preparation (owner)
+
+Source: ledger extension-management-validation.md#em-016-owner.
+
+- Before any model-driven evaluation, the client and Sorite must work on the **same** authorised, disposable trial workspace, not on copies that diverge. Reuse the existing watching, revisions, invalidation and semantic readiness.
+- Test that an agent's edits, renames, deletions and project configuration changes show in the next Sorite queries.
+- Never expose the canonical checkout, the hidden tests or a private workspace.
+- Keep extending the deterministic layer, and prepare token, cost and tool-usage collection for each client, paired statistics and independent verification.
+- Model-driven runs still need authentication, consent and a cost decision. Deterministic tool tests support no productivity claim.

@@ -135,3 +135,13 @@ Exercise P4-037A run identity/exit races, compound ownership, multi-view samplin
 ## Amendment 2026-12-24: external-agent MCP dogfooding pilot
 
 Exercise the development pilot's same-dispatch parity, stale replies, cancellation/disconnect, queue pressure, malformed frames, version mismatch, client/IDE death, extension disable and recovery with no residual owner resources. Reuse existing lifecycle tests and deterministic protocol client; real Claude use is additional dogfooding evidence, not a CI dependency. See /docs/docs/architecture/platform/external-agent-dogfooding.md.
+
+## Amendment 2026-12-24: unresolved intermittent failures (owner)
+
+Source: ledger extension-management-validation.md#em-016-owner. Resolve, or record evidence for the owner on:
+
+- `the_version_control_tool_window_stages_and_commits` timed out once on Windows (run 51578090424). Not explained. The test now prints a refusal reason.
+- `search_targets::results_follow_edits_and_file_changes` failed once on Linux (run 51521567528): folders reported again when watching starts count as changed files.
+- The Linux WebView window check ended with status 1 at the close step once (push run on `bcf9c15`). Not investigated.
+
+For every new failure: class it as product defect, harness race, environmental or unresolved; add a regression test that reproduces it; wait on observable readiness or completion, not sleeps; run the relevant concurrency tests under load with delayed and reordered events. Never weaken an assertion, raise a budget or extend a timeout to pass. Review the timing-dependent tests as a group.

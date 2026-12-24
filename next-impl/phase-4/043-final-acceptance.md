@@ -110,3 +110,7 @@ Independently trace P4-037/037A: discovery-first optional tooling, version compa
 ## Amendment 2026-12-24: external-agent MCP dogfooding pilot
 
 Trace the P4-034A bounded pilot and development adoption to real tool calls, native workflow evidence, shared-dispatch parity, permissions and teardown; verify no normal-product listener/adapter, no second registry/IDE session or unapproved production capability. Review unresolved blockers and findings, record deferred features explicitly. P5-019 still validates shipped artifacts.
+
+## Amendment 2026-12-24: repeated verification (owner)
+
+Source: ledger extension-management-validation.md#em-016-owner. Before acceptance: repeated extended runs on Linux, Windows and macOS with every first-attempt failure listed and classed, and the review of timing-dependent tests from P4-040 complete.

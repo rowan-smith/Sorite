@@ -32,7 +32,7 @@ Evidence for the [extension management queue](./extension-management.md) (`/next
 | EM-013 | Checkpoint B | Accepted (see owner decision) |
 | EM-014 | Activation and failure diagnostics | Done |
 | EM-015 | Resource measurement and attribution | Done |
-| EM-016 | Checkpoint C | Waiting for the owner |
+| EM-016 | Checkpoint C | Accepted 2026-12-24 with open findings |
 
 ## EM-001 — Reconciliation and baseline
 
@@ -964,11 +964,14 @@ No limit, timeout or assertion was relaxed for any of these.
 5. **Limits of the diagnostics.** The history starts with the app and is not saved. Failures of tasks and debug sessions stay in their own views. In-process memory for each extension is not measured.
 6. **Agents cannot wait for a debugger stop.** They can wait for test results in one operation, but must ask again for a stop after resuming, and each ask uses the operations budget. Carried to P4-034B; the budget is not raised.
 
-### For the owner
+### Owner decision, 2026-12-24 {#em-016-owner}
 
-1. Accept Stage C with the open findings above.
-2. The next authorised work after that is P4-034B (open for analysis, and development session limits), then P4-035.
-3. Stage D (EM-017, EM-018) stays blocked until the runtime decision.
+**Stage C (EM-014 to EM-016) accepted with the open findings above.** Work continues with P4-034B, P4-035 and the authorised packages after them.
+
+- **Performance and memory:** the attribution is accepted. The measured regressions become optimisation workloads in Phase 4H (P4H-001, P4H-006, P4H-009), with the matched revisions, configurations and method kept. No allocator is assumed better, no feature is removed and no cache is cut only to improve a figure. Unsafe allocator integrations still need their own approval (ADR 0064).
+- **Test reliability:** each new failure is investigated and classed as a product defect, harness race, environmental failure or unresolved. The unexplained Windows commit failure and the other unresolved intermittent failures go to P4-040. Repeated cross-platform verification and a review of timing-dependent tests come before P4-043 acceptance.
+- **P4-034B, agent waiting, development-session limits and the Agent Effectiveness Benchmark:** requirements recorded in their packages. Production defaults do not change without separate approval, and model-driven runs still need authentication, consent and a cost decision.
+- **Stage D** (EM-017, EM-018) stays blocked until the decision on an executable extension runtime. All other approval gates and checkpoints stay.
 
 ## Extension modularisation (ADR 0078) {#modularisation}
 

@@ -85,3 +85,7 @@ phase-2-5-feasibility.md 004K memory section; memory_cycles.py; host and worker 
 - Candidates in this order: allocate less on the large-document paths; `GLIBC_TUNABLES` set by the Linux launchers and stripped from supervised child environments; a replacement global allocator (mimalloc, normal dependency review); only then `mallopt`/`malloc_trim` as register entry E-05.
 - E-05 is proposed to the owner only with ADR 0064 section 8 evidence: committed reproducible benchmark, safe baseline in the same run, p50/p95, and memory in each platform's own metric (PSS from `smaps_rollup` on Linux, private bytes and peak working set on Windows, physical footprint on macOS), never PSS where it does not exist, no regression in typing latency or startup, and a margin over the safe options that justifies the `unsafe`.
 - Results are advisory and never a CI gate.
+
+## Amendment 2026-12-24: controlled allocator comparison (owner)
+
+Source: ledger extension-management-validation.md#em-016-owner. Compare glibc configurations (arena count, trimming), mimalloc and other justified alternatives under the P4H-001 workloads: throughput, contention with concurrent workers, input latency, peak and retained memory, and reclamation after indexing. Do not assume that one arena or another allocator is better. Known point: `MALLOC_ARENA_MAX=1` took the core from about 65 to 52 MiB; its cost under concurrency is unmeasured. ADR 0064 approval is still needed for unsafe allocator integrations (E-04, E-05).

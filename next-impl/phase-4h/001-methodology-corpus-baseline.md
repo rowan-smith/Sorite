@@ -112,3 +112,11 @@ Owner, 2026-12-23: bisect the ~6 MiB with identical machine images, builds, work
 EM-015 starts the attribution of the memory increase measured at EM-013 (core +12 to 17 MiB, app idle +46 MiB since EM-006; ledger extension-management-validation.md#em-013-owner). This package carries the same breakdown into the post-Phase 4 baseline. That breakdown covers rendering and presentation, documents, indexes, project and framework intelligence, extensions, AI, allocator retention, external processes, and environment. It keeps retained memory, temporary peaks and shared memory apart.
 
 EM-015 results (ledger extension-management-validation.md#em-015-memory): on one machine the app grew about 30 MiB since EM-006, not 46, mostly the resident program file and native rendering. The core grew about 17 MiB, mostly freed memory held in glibc's arenas. Still to do here, in order of expected effect: the second syntax tree that the symbol index builds for a file that is already open; allocator retention after indexing (evidence for ADR 0064 E-05, which needs separate approval); the resident size of the program file; the same split on physical machines with a GPU, and on Windows and macOS.
+
+## Amendment 2026-12-24: Stage C regressions as workloads (owner)
+
+Source: ledger extension-management-validation.md#em-016-owner. Carry the EM-016 regressions as explicit workloads against the same pair of revisions (EM-006 `1f90c9d` and `ef92b1c`), with the same release settings, alternating runs on one machine and the recorded commands: first interface and first frame, session open, workspace switching, first version control action, idle and 900 KB file memory. Attribute the speed regressions before optimising them.
+
+Priorities across Phase 4H: reuse of the open document's syntax tree by the indexer (P4H-009); duplicate parsing and temporary allocations (P4H-009); indexing worker lifetime (P4H-009); allocators, reclamation and contention (P4H-006); native rendering and presentation memory (P4H-016); resident code footprint (P4H-012); start-up (P4H-004), workspace switching and first version control action (here).
+
+Measure throughput, concurrency, input latency, peak memory and retained memory. Keep functionality, semantic correctness and responsiveness: no blanket cache reductions and no feature removal to improve a figure.
