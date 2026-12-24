@@ -58,7 +58,7 @@ The page reads the environment only while it is shown, and again only when somet
 
 ## Extensions
 
-Lists the extensions that have settings. Choosing one opens its settings inside the dialog, as in the Extensions view, with **Extensions** to go back. If the extension is enabled, disabled or removed elsewhere while its page is open, the page follows.
+Lists the extensions that have settings. Whether an extension is on, in all workspaces or only the open one, is set in the Extensions view ([per workspace](./extensions.md#per-workspace)). It is kept in your `settings.toml` (`enabled_extensions`, `disabled_extensions` and `workspace_extensions`), never in the workspace. Choosing one opens its settings inside the dialog, as in the Extensions view, with **Extensions** to go back. If the extension is enabled, disabled or removed elsewhere while its page is open, the page follows.
 
 ## Keymap and Experiments
 

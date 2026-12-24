@@ -6,6 +6,7 @@
 //! It is not a second extension manager.
 
 use ide_core::Ide;
+use ide_core::extension_scopes::{EnablementScope, ExtensionEnablement};
 use ide_core::extensions::Status;
 use ide_core::extensions::query::{ExtensionQuery, SortKey, StatusFilter, TrustFilter};
 use ide_core::extensions::settings::{
@@ -197,6 +198,9 @@ pub struct DisablePrompt {
     /// File names.
     pub unsaved: Vec<String>,
     pub plan: ide_core::extension_disable::DisablePlan,
+    /// The preference change that asked for it (EM-012); `None`: the
+    /// Disable button.
+    pub preference: Option<(EnablementScope, Option<bool>)>,
 }
 
 impl DisablePrompt {
@@ -233,8 +237,33 @@ impl DisablePrompt {
                 })
                 .collect(),
             plan,
+            preference: None,
         }
     }
+}
+
+/// The three choices a scope offers (EM-012).
+pub const PREFERENCE_CHOICES: [Option<bool>; 3] = [None, Some(true), Some(false)];
+
+/// How a preference reads in the view: `default` names what applies
+/// without one.
+pub fn preference_label(value: Option<bool>, default: &str) -> String {
+    match value {
+        None => format!("Not set ({default})"),
+        Some(true) => "Enabled".into(),
+        Some(false) => "Disabled".into(),
+    }
+}
+
+/// One line for what decided the extension's state (EM-012): the layer,
+/// and any restriction that keeps it from running.
+pub fn enablement_summary(e: &ExtensionEnablement) -> String {
+    let state = if e.wanted { "Enabled" } else { "Disabled" };
+    let mut line = format!("{state} by {}", e.decided_by.label());
+    if let Some(restriction) = &e.restriction {
+        line.push_str(&format!("; not running: {restriction}"));
+    }
+    line
 }
 
 /// What reset all asks before it runs.
@@ -283,6 +312,8 @@ pub struct Pane {
     pub settings: SettingsPage,
     pub view: Option<ExtensionsView>,
     pub details: Option<ExtensionDetails>,
+    /// The selection's enablement layers (EM-012).
+    pub enablement: Option<ExtensionEnablement>,
     /// Authors and publishers over every installed extension, for the
     /// pickers.
     pub authors: Vec<String>,
@@ -306,6 +337,7 @@ impl Default for Pane {
             settings: SettingsPage::default(),
             view: None,
             details: None,
+            enablement: None,
             authors: Vec::new(),
             publishers: Vec::new(),
             consent: None,
@@ -357,6 +389,11 @@ impl Pane {
             .selected
             .as_deref()
             .and_then(|id| ide.extension_details(id));
+        self.enablement = self
+            .list
+            .selected
+            .as_deref()
+            .and_then(|id| ide.extension_enablement(id));
         self.view = Some(view);
         if let Some(Page::Settings { id }) = self.frames.current().cloned() {
             self.read_settings(ide, &id);
@@ -791,6 +828,33 @@ impl Pane {
         self.stale = true;
     }
 
+    /// Set or clear the selected extension's preference in `scope`
+    /// (EM-012). When that turns it off and would stop work or disable
+    /// dependents, the disable prompt is shown first.
+    pub fn set_preference(
+        &mut self,
+        ide: &mut Ide,
+        id: &str,
+        scope: EnablementScope,
+        value: Option<bool>,
+    ) {
+        let choice = ide_core::extension_disable::DisableChoice {
+            disable_dependents: false,
+            stop_operations: false,
+        };
+        match ide.set_extension_preference(id, scope, value, choice) {
+            Ok(_) => self.error = None,
+            Err(ide_core::extension_disable::DisableError::NeedsConfirmation(plan)) => {
+                let mut prompt = DisablePrompt::of(ide, *plan);
+                prompt.preference = Some((scope, value));
+                self.disable = Some(prompt);
+                self.error = None;
+            }
+            Err(err) => self.error = Some(err.to_string()),
+        }
+        self.stale = true;
+    }
+
     /// Answer the disable prompt: confirm disables the dependents too and
     /// stops the work listed; cancel changes nothing.
     pub fn answer_disable(&mut self, ide: &mut Ide, confirm: bool) {
@@ -802,8 +866,15 @@ impl Pane {
                 disable_dependents: true,
                 stop_operations: true,
             };
-            match ide.disable_extension(&prompt.plan.extension, choice) {
-                Ok(_) => self.error = None,
+            let id = &prompt.plan.extension;
+            let result = match prompt.preference {
+                Some((scope, value)) => ide
+                    .set_extension_preference(id, scope, value, choice)
+                    .map(|_| ()),
+                None => ide.disable_extension(id, choice).map(|_| ()),
+            };
+            match result {
+                Ok(()) => self.error = None,
                 Err(err) => self.error = Some(err.to_string()),
             }
         }

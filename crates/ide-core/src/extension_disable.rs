@@ -176,16 +176,19 @@ impl Ide {
         {
             return Err(DisableError::NeedsConfirmation(Box::new(plan)));
         }
-        self.apply_disable(&plan, choice.disable_dependents)
+        self.apply_disable(&plan, choice.disable_dependents, true)
             .map_err(DisableError::Refused)
     }
 
     /// The ordered apply. `with_dependents`: disable them too; otherwise
     /// they lose their requirement (Failed) and their work stops as well.
+    /// `record`: keep it as the person's preference (EM-012); a workspace
+    /// switch applies its preferences without recording one.
     pub(crate) fn apply_disable(
         &mut self,
         plan: &DisablePlan,
         with_dependents: bool,
+        record: bool,
     ) -> Result<DisableOutcome, String> {
         let id = plan.extension.as_str();
         let retry = self
@@ -208,7 +211,9 @@ impl Ide {
         let mut changed = false;
         for target in targets.iter().rev() {
             changed |= self.extensions.set_enabled(target, false)?;
-            self.record_enablement(target, false);
+            if record {
+                self.record_enablement(target, false);
+            }
         }
         if !changed && !retry {
             return Ok(DisableOutcome::Unchanged);

@@ -261,6 +261,8 @@ impl Ide {
         let key = self.extension_workspace_key();
         let generation = self.extensions.generation();
         self.extensions.set_workspace(&key);
+        // The new workspace's enablement preferences (EM-012).
+        self.apply_enablement_scopes();
         let regranted = self.extensions.generation() != generation;
         let before = self.behaviour_snapshot();
         let mut changed = false;

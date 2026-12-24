@@ -51,6 +51,13 @@ Label "Disabled"
 Button "Enable Rainbow Brackets"
 Button "Settings of Rainbow Brackets"
 Label "Colours brackets by nesting depth, skipping comments and strings, and marks unmatched closing brackets."
+DisclosureTriangle "Enablement"
+Label "Disabled by default"
+Label "All workspaces"
+ComboBox "All workspaces preference for Rainbow Brackets"
+Label "This workspace"
+ComboBox "This workspace preference for Rainbow Brackets"
+Label "Kept in your settings, never in the workspace. Restrictions such as permissions and compatibility still apply."
 DisclosureTriangle "Contributes"
 Label "settings: 5"
 Label "capabilities: 1"
@@ -86,5 +93,6 @@ Label "Open a file from the Project tool window. Press Ctrl+Shift+A to search fi
 1232 44 48 736 #e8edf3ff
 40 44 264 736 #eef1f5ff
 48 332 248 44 #dce7faff
+60 768 236 24 #d5dbe4ff
 304 44 940 736 #f8f9fbff
 312 52 792 40 #dfdad0ff

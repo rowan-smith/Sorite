@@ -181,6 +181,8 @@ pub(crate) mod declared_adapters;
 pub mod extension_disable;
 #[path = "extension_host.rs"]
 pub(crate) mod extension_host;
+#[path = "extension_scopes.rs"]
+pub mod extension_scopes;
 #[path = "extension_settings.rs"]
 pub(crate) mod extension_settings;
 
@@ -824,8 +826,17 @@ impl Ide {
             }
         }
 
+        // No workspace yet: the default, profile and global layers
+        // (EM-012); a global enable wins over the profile.
         let mut disabled = settings.initially_disabled();
-        disabled.extend(profile.extensions.disabled.iter().cloned());
+        disabled.extend(
+            profile
+                .extensions
+                .disabled
+                .iter()
+                .filter(|id| !settings.enabled_extensions.contains(*id))
+                .cloned(),
+        );
         let (installs, installs_error) =
             ide_extensions::Installations::load(&paths.extension_installs());
         let (grants, grants_error) = ide_extensions::Grants::load(&paths.extension_grants());
@@ -4574,7 +4585,7 @@ impl Ide {
     pub fn set_extension_enabled(&mut self, id: &str, enabled: bool) -> Result<(), String> {
         if !enabled {
             let plan = self.extension_disable_plan(id)?;
-            return self.apply_disable(&plan, false).map(|_| ());
+            return self.apply_disable(&plan, false, true).map(|_| ());
         }
         let id = id.to_owned();
         if self.extensions.set_enabled(&id, enabled)? {
@@ -4583,20 +4594,6 @@ impl Ide {
             self.extensions_changed();
         }
         Ok(())
-    }
-
-    /// Keep the person's choice in their settings (not persisted here).
-    fn record_enablement(&mut self, id: &str, enabled: bool) {
-        let id = id.to_owned();
-        if enabled {
-            self.settings.disabled_extensions.remove(&id);
-            if crate::config::DEFAULT_DISABLED_EXTENSIONS.contains(&id.as_str()) {
-                self.settings.enabled_extensions.insert(id);
-            }
-        } else {
-            self.settings.enabled_extensions.remove(&id);
-            self.settings.disabled_extensions.insert(id);
-        }
     }
 
     fn persist_settings(&mut self) {

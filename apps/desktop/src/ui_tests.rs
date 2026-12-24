@@ -2267,6 +2267,103 @@ api = "^0.1"
 }
 
 #[test]
+fn an_extension_is_set_for_this_workspace_from_the_extensions_view() {
+    use ide_core::commands::ids;
+    use ide_core::extension_scopes::EnablementLayer;
+    let f = fixture();
+    let helper = f.config.join("extensions/helper");
+    fs::create_dir_all(&helper).unwrap();
+    fs::write(
+        helper.join("extension.toml"),
+        "manifest_version = 5\nid = \"acme.helper\"\nname = \"Marker Helper\"\nversion = \"1.0.0\"\nrequires = [\"sorite.todo-highlights\"]\n\n[host]\napi = \"^0.1\"\n",
+    )
+    .unwrap();
+    let mut h = launch(&f);
+    frames(&mut h, 2);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(ids::MANAGE_EXTENSIONS, &ctx);
+    frames(&mut h, 3);
+    let decided = |h: &Harness<'static, SoriteApp>, id: &str| {
+        let e = h.state().ide.extension_enablement(id).unwrap();
+        (e.wanted, e.decided_by)
+    };
+    let pick = |h: &mut Harness<'static, SoriteApp>, combo: &str, choice: &str| {
+        h.get_by_label(combo).scroll_to_me();
+        frames(h, 5);
+        h.get_by_label(combo).click();
+        frames(h, 3);
+        h.get_all_by_label(choice).last().unwrap().click();
+        frames(h, 3);
+    };
+
+    // Off by default; on for this workspace only.
+    h.state_mut().extensions.select("sorite.rainbow-brackets");
+    frames(&mut h, 3);
+    h.get_by_label("Enablement");
+    h.get_by_label("Disabled by default");
+    pick(
+        &mut h,
+        "This workspace preference for Rainbow Brackets",
+        "Enabled",
+    );
+    assert_eq!(
+        decided(&h, "sorite.rainbow-brackets"),
+        (true, EnablementLayer::Workspace)
+    );
+    assert!(
+        h.state()
+            .ide
+            .extensions()
+            .get("sorite.rainbow-brackets")
+            .unwrap()
+            .is_enabled()
+    );
+    h.get_by_label("Enabled by this workspace");
+
+    // Turning a requirement off here asks first, like the Disable button.
+    h.state_mut().extensions.select("sorite.todo-highlights");
+    frames(&mut h, 3);
+    pick(
+        &mut h,
+        "This workspace preference for TODO Highlights",
+        "Disabled",
+    );
+    h.get_by_label("Disable TODO Highlights?");
+    h.get_by_label("Marker Helper");
+    assert_eq!(
+        decided(&h, "sorite.todo-highlights"),
+        (true, EnablementLayer::Default)
+    );
+    h.get_by_label("Disable").click();
+    frames(&mut h, 3);
+    assert_eq!(
+        decided(&h, "sorite.todo-highlights"),
+        (false, EnablementLayer::Workspace)
+    );
+    assert_eq!(
+        decided(&h, "acme.helper"),
+        (false, EnablementLayer::Workspace)
+    );
+    assert!(
+        !h.state()
+            .ide
+            .extensions()
+            .get("acme.helper")
+            .unwrap()
+            .is_enabled()
+    );
+    // Nothing was written to the workspace.
+    assert!(
+        !f.root.join(".sorite").exists()
+            || fs::read_dir(f.root.join(".sorite")).unwrap().all(|e| !e
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains("extension"))
+    );
+}
+
+#[test]
 fn the_extensions_view_filters_configures_and_grants_natively() {
     use egui::accesskit::Role;
     use egui_kittest::kittest::{NodeT, by};

@@ -114,12 +114,13 @@ fn import_skips_what_it_must_not_change_and_what_does_not_validate() {
         .unwrap();
     let report = ide
         .import_settings(
-            "enabled_extensions = [\"acme.evil\"]\nunknown_thing = 1\n\n[editor]\ntab_size = 999\ninsert_spaces = false\n\n[toolchains]\nsources = [\"https://example.com\"]\n\n[keybindings]\n\"no.such.command\" = \"Ctrl+Q\"\n",
+            "enabled_extensions = [\"acme.evil\"]\nunknown_thing = 1\n\n[workspace_extensions.\"/x\"]\nenabled = [\"acme.evil\"]\n\n[editor]\ntab_size = 999\ninsert_spaces = false\n\n[toolchains]\nsources = [\"https://example.com\"]\n\n[keybindings]\n\"no.such.command\" = \"Ctrl+Q\"\n",
         )
         .unwrap();
     let skipped: Vec<&str> = report.skipped.iter().map(|(k, _)| k.as_str()).collect();
     for key in [
         "enabled_extensions",
+        "workspace_extensions./x.enabled",
         "unknown_thing",
         "editor.tab_size",
         "toolchains.sources",

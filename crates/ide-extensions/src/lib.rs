@@ -174,6 +174,12 @@ pub struct Lease {
 }
 
 impl ExtensionRecord {
+    /// Whether the host wants it enabled (the effective preference, before
+    /// restrictions and dependencies decide its state).
+    pub fn wanted(&self) -> bool {
+        self.wanted
+    }
+
     /// Resolved and listed (inactive or active).
     pub fn is_enabled(&self) -> bool {
         self.state == ExtensionState::Enabled

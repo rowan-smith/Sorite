@@ -38,6 +38,14 @@ When disabling would do more than that, Sorite asks first, for example *Disable 
 
 Until the stopped work has ended the extension shows as stopping and cannot be turned on again. If something it started has not ended after 10 seconds it shows **Disable failed** with what is still running; press **Disable** again to retry. Output a stopped run prints afterwards is not kept, so it cannot report problems for an extension that is off.
 
+### Per workspace
+
+An extension can be on in one workspace and off in another. Its details have an **Enablement** section with two choices: **All workspaces** and **This workspace**. Each one is **Not set**, **Enabled** or **Disabled**. The workspace choice wins over the all-workspaces choice. That one wins over the profile's defaults, and those win over Sorite's own defaults. The first line says what decided it, for example *Enabled by this workspace*. When you switch workspaces, the right set applies at once, without a restart. **Enable** and **Disable** change the choice that decides now, so the workspace choice changes if this workspace has one.
+
+![Rainbow Brackets in the Extensions view: enabled by this workspace, not set for all workspaces (disabled by default).](/img/docs/guides/extensions/workspace-enablement-dark.png)
+
+These choices are kept in your own settings under the workspace's path, never in the workspace, so a repository you clone cannot turn anything on. They do not override anything that keeps an extension from running: permissions not allowed in this workspace, an incompatible or broken package, workspace trust, or a required extension that is off. The section then says why it is not running. Turning off an extension that others need, or one with running work, asks first, as **Disable** does. The extensions that need it are then turned off in the same place.
+
 An extension that asks for permissions waits until you allow them in this workspace. Sorite shows its own prompt, for example *Allow Blame Lens?*, with each permission, what it lets the extension do, the reason the extension gives, and any programs it would start. **Allow** grants exactly what the prompt showed; if the extension changed meanwhile, nothing is granted and you are asked again. **Don't Allow** leaves it waiting; **Review Permissions…** in its details asks again.
 
 :::note

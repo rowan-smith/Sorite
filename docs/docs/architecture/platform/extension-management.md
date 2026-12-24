@@ -193,6 +193,14 @@ flowchart LR
 - Dependencies resolve last; an extension whose required extension ends up disabled is Failed with the reason.
 - The view shows the effective state and which layer decided it, and lets the user change the global or the workspace preference.
 
+### Implementation (EM-012) {#scopes-implementation}
+
+- **Layers.** `ide_core::extension_scopes` resolves Default (bundled off-by-default list) < Profile (`[extensions] disabled`) < Global (`enabled_extensions` / `disabled_extensions`) < Workspace (`[workspace_extensions."<key>"] enabled / disabled` in the user's `settings.toml`). The key is `Ide::extension_workspace_key`, the same key grants use (the workspace definition file, else the first folder). A global enable now wins over a profile disable, also at start-up; before, the profile list was added after the global choice.
+- **Bounds.** At most 256 workspaces (`MAX_WORKSPACE_PREFERENCES`) and 512 ids per workspace (`MAX_WORKSPACE_EXTENSION_IDS`). A new entry past either bound is refused with a message, and nothing is evicted. With no workspace open, a workspace preference is refused.
+- **Restrictions.** The preference only sets the registry's `wanted`. `resolve` still applies invalid, incompatible, conflict, consent and dependency states after it. A preference to enable an invalid or incompatible package is refused and not stored. `ExtensionEnablement.restriction` reports why a wanted extension is not running.
+- **Applying.** `Ide::set_extension_preference(id, scope, value, DisableChoice)` turns an extension off through the EM-008 disable plan. It returns `NeedsConfirmation` with the plan when the change would disable dependents or stop work that `choice` does not confirm, and nothing changes. Confirmed dependents get the same preference in the same scope. When the workspace changes, `extensions_roots_changed` calls `apply_enablement_scopes`. That compares each record's `wanted` with the layered preference, disables through `apply_disable` without recording a preference, and enables the rest. The cost is bounded by the number of records. `record_enablement` (the Enable/Disable buttons) writes to the scope that decides now.
+- **Frontend.** The native Extensions details pane has an *Enablement* section with the deciding layer, any restriction, and one choice each for *All workspaces* and *This workspace* (Not set / Enabled / Disabled). A change that would disable dependents or stop work opens the existing disable prompt. `workspace_extensions` is in the settings schema (bounded); settings import skips it as not importable.
+
 ## Diagnostics and resources
 
 | Measure | Source | Honesty rule |

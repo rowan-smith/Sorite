@@ -6,6 +6,7 @@
 //! are granted only through the native prompt drawn here.
 
 use eframe::egui::{self, Role, Sense, WidgetInfo};
+use ide_core::extension_scopes::{EnablementScope, ExtensionEnablement as EnablementView};
 use ide_core::extensions::Status;
 use ide_core::extensions::query::SortKey;
 use ide_core::extensions::settings::{SettingControl, SettingData, SettingView};
@@ -30,6 +31,7 @@ enum Act {
     Select(String),
     Step(isize),
     Enable(String, bool),
+    Preference(String, EnablementScope, Option<bool>),
     Review(String),
     Settings(String),
 }
@@ -107,7 +109,7 @@ impl SoriteApp {
         extension_list(ui, &mut self.extensions, list_height, &mut acts);
         ui.separator();
         if let Some(details) = &self.extensions.details {
-            details_pane(ui, details, &mut acts);
+            details_pane(ui, details, self.extensions.enablement.as_ref(), &mut acts);
         } else {
             ui.weak("No extension is selected.");
         }
@@ -127,6 +129,9 @@ impl SoriteApp {
                 Act::Select(id) => pane.select(&id),
                 Act::Step(step) => pane.step(step),
                 Act::Enable(id, on) => pane.set_enabled(&mut self.ide, &id, on),
+                Act::Preference(id, scope, value) => {
+                    pane.set_preference(&mut self.ide, &id, scope, value)
+                }
                 Act::Review(id) => pane.review_permissions(&self.ide, &id),
                 Act::Settings(id) => pane.open_settings(&self.ide, &id),
             }
@@ -598,7 +603,12 @@ fn extension_list(ui: &mut egui::Ui, pane: &mut Pane, height: f32, acts: &mut Ve
     }
 }
 
-fn details_pane(ui: &mut egui::Ui, details: &ExtensionDetails, acts: &mut Vec<Act>) {
+fn details_pane(
+    ui: &mut egui::Ui,
+    details: &ExtensionDetails,
+    enablement: Option<&EnablementView>,
+    acts: &mut Vec<Act>,
+) {
     let t = style::tokens(ui.ctx());
     let c = style::colors(ui.ctx());
     let row = &details.row;
@@ -652,6 +662,11 @@ fn details_pane(ui: &mut egui::Ui, details: &ExtensionDetails, acts: &mut Vec<Ac
             if !details.description.is_empty() {
                 ui.add_space(t.spacing.s);
                 ui.label(&details.description);
+            }
+            if let Some(e) = enablement {
+                section(ui, "Enablement", false, |ui| {
+                    enablement_section(ui, &row.id, &row.name, e, acts);
+                });
             }
             section(ui, "Permissions", details.permissions.is_empty(), |ui| {
                 let granted: Vec<&String> = details
@@ -735,6 +750,78 @@ fn details_pane(ui: &mut egui::Ui, details: &ExtensionDetails, acts: &mut Vec<Ac
                 }
             });
         });
+}
+
+/// Where the extension is enabled (EM-012): what decided it, any
+/// restriction, and the global and workspace preferences.
+fn enablement_section(
+    ui: &mut egui::Ui,
+    id: &str,
+    name: &str,
+    e: &EnablementView,
+    acts: &mut Vec<Act>,
+) {
+    let c = style::colors(ui.ctx());
+    let summary = ext::enablement_summary(e);
+    if e.restriction.is_some() {
+        ui.colored_label(c.warning, summary);
+    } else {
+        ui.label(summary);
+    }
+    let default = if e.default { "enabled" } else { "disabled" };
+    let global_default = format!("{default} by default");
+    let workspace_default = match e.global {
+        Some(true) => "enabled in all workspaces".to_owned(),
+        Some(false) => "disabled in all workspaces".to_owned(),
+        None => global_default.clone(),
+    };
+    let rows = [
+        (
+            EnablementScope::Global,
+            "All workspaces",
+            e.global,
+            global_default,
+        ),
+        (
+            EnablementScope::Workspace,
+            "This workspace",
+            e.workspace,
+            workspace_default,
+        ),
+    ];
+    // Label above control: the pane never widens the tool window.
+    for (scope, label, value, default) in rows {
+        ui.label(label);
+        let usable = scope == EnablementScope::Global || e.has_workspace;
+        ui.add_enabled_ui(usable, |ui| {
+            let combo = egui::ComboBox::from_id_salt(("extension-scope", id, label))
+                .width(ui.available_width())
+                .truncate()
+                .selected_text(ext::preference_label(value, &default))
+                .show_ui(ui, |ui| {
+                    for choice in ext::PREFERENCE_CHOICES {
+                        if ui
+                            .selectable_label(
+                                choice == value,
+                                ext::preference_label(choice, &default),
+                            )
+                            .clicked()
+                            && choice != value
+                        {
+                            acts.push(Act::Preference(id.to_owned(), scope, choice));
+                        }
+                    }
+                });
+            let a11y = format!("{label} preference for {name}");
+            combo
+                .response
+                .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, &a11y));
+        });
+    }
+    if !e.has_workspace {
+        ui.weak("Open a folder to set a preference for it.");
+    }
+    ui.weak("Kept in your settings, never in the workspace. Restrictions such as permissions and compatibility still apply.");
 }
 
 /// A collapsible section of the details pane (open by default).

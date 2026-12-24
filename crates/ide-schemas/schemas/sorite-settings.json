@@ -38,6 +38,19 @@
     "font_size": {"type": "number", "minimum": 6, "maximum": 72, "description": "Editor font size in points.", "default": 14},
     "disabled_extensions": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "Ids of extensions that are turned off."},
     "enabled_extensions": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "Ids of bundled extensions that are off by default (Rainbow Brackets, Rainbow Indents) and turned on."},
+    "workspace_extensions": {
+      "type": "object",
+      "description": "Extension enablement per workspace (`[workspace_extensions.\"<workspace key>\"]`), set in the Extensions view; wins over the global choice. Kept here, never read from workspace files. At most 256 workspaces and 512 ids each.",
+      "maxProperties": 256,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "maxItems": 512},
+          "disabled": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "maxItems": 512}
+        }
+      }
+    },
     "extensions": {
       "type": "object",
       "description": "Values of extension settings (`[extensions.\"<id>\"]`), by extension id. Workspace and language values are kept here too, keyed by workspace identity and language id; nothing is read from workspace files.",

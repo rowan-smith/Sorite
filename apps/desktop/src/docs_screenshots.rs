@@ -839,6 +839,36 @@ fn extension_ai(theme: &str) {
     shoot(&mut h, "guides/extensions/ai-extensions", theme);
 }
 
+/// Rainbow Brackets turned on for this workspace only (EM-012).
+fn extension_workspace_enablement(theme: &str) {
+    let ws = example(theme, "rust").settings(&format!("theme = \"builtin.{theme}\"\n"));
+    let mut h = launch_trusted(&ws);
+    h.state_mut()
+        .ide
+        .set_extension_preference(
+            "sorite.rainbow-brackets",
+            ide_core::extension_scopes::EnablementScope::Workspace,
+            Some(true),
+            ide_core::extension_disable::DisableChoice {
+                disable_dependents: false,
+                stop_operations: false,
+            },
+        )
+        .unwrap();
+    command(&mut h, ids::MANAGE_EXTENSIONS);
+    frames(&mut h, 3);
+    {
+        let app = h.state_mut();
+        app.extensions.set_query("rainbow");
+        app.extensions.select("sorite.rainbow-brackets");
+    }
+    frames(&mut h, 4);
+    h.get_by_label("This workspace preference for Rainbow Brackets")
+        .scroll_to_me();
+    frames(&mut h, 5);
+    shoot(&mut h, "guides/extensions/workspace-enablement", theme);
+}
+
 /// The welcome page, with no folder open.
 fn welcome(theme: &str) {
     let ws = themed(theme);
@@ -3055,6 +3085,11 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         DARK,
     ),
     ("guides/extensions/ai-extensions", extension_ai, DARK),
+    (
+        "guides/extensions/workspace-enablement",
+        extension_workspace_enablement,
+        DARK,
+    ),
 ];
 
 #[test]

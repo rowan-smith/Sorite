@@ -630,6 +630,26 @@ The first lazy build rebuilt the registries on every wake (first file 2.4 ms in 
 - With Sorite AI disabled the provider kinds show *missing dependency* rather than disabled; their own preference is kept and they return with it.
 - Windows and macOS not run for this package.
 
+## EM-012 — Global and workspace enablement {#em-012}
+
+**Delivered.** Enablement is now layered: Default, then Profile, then Global, then Workspace (`ide_core::extension_scopes`). Workspace preferences live in the person's `settings.toml` under `workspace_extensions`, keyed by the grants' workspace key, and are never read from workspace files. Restrictions are applied by the registry after the preference: invalid or incompatible packages, clashes, permissions not granted, and requirements. `Ide::set_extension_preference` turns an extension off through the EM-008 disable plan, and asks first about dependents and running work. Switching workspaces applies the new set without a restart (`apply_enablement_scopes`) and records no preference. The Enable and Disable buttons change the layer that decides now. The native details pane has an *Enablement* section. A global enable now wins over a profile disable at start-up (previously the profile list was added after the global choice).
+
+**Bounds.** 256 workspaces and 512 ids per workspace. A new entry past either bound is refused, and nothing is evicted. Applying the preferences on a workspace switch is bounded by the number of records. Nothing runs while the view is hidden or when there are no preferences: the check is one comparison per record when the workspace key changes.
+
+**Tests** (`cargo test -p ide-core --features testing --test extension_scopes`, 5 pass, 1 ignored measure):
+- `the_precedence_matrix_is_default_then_profile_then_global_then_workspace`: every layer, the profile beaten by a global enable at start-up, no workspace (refused), switching A to B to A without restart, no preference recorded by switching, buttons acting on the deciding layer, clearing, and a restart.
+- `no_preference_overrides_a_restriction`: missing permissions (stays awaiting, consent still asked); incompatible and invalid packages (refused in both scopes, settings unchanged); workspace trust unchanged.
+- `a_cloned_repository_cannot_enable_anything`: hostile `.sorite/settings.toml`, `.sorite/extensions.toml`, `.sorite/workspace.toml` and `sorite.toml` change nothing.
+- `dependencies_resolve_last_across_scopes`: confirmation needed for dependents; confirmed dependents get the same scope; a wanted dependent with its requirement off reports the missing dependency; a workspace enable overrides a global disable, and the dependent follows per workspace.
+- `workspace_preferences_are_bounded`.
+- Desktop `an_extension_is_set_for_this_workspace_from_the_extensions_view`: the combo boxes, the disable prompt for a requirement, and nothing written to the workspace. Extensions scene snapshots were updated for the new section. Screenshot `guides/extensions/workspace-enablement` (native, Linux VM).
+
+**Measurement** (advisory; Linux VM, 4 vCPU, release build, `measure_workspace_switch`, 20 user extensions, median of 50 switches): `open_workspace` takes 0.32 ms with no preferences. It takes 1.99 ms when each switch toggles all 20 extensions through disable and enable. No baseline from before EM-012 was taken for this path. The 0.32 ms case does the same work as before plus one comparison per record.
+
+**Wider run.** The whole `ide-core` fast tier passes (130 targets, 953 tests), as do `--lib` (288), `ide-extensions`, `ide-workbench`, `sorite-desktop` (286), clippy for Linux and `x86_64-pc-windows-gnu` (with and without `dev-agent-bridge`), and `check-tiers`. `workspace_extensions` was added to `sorite-settings.json` (bounded); settings import skips it.
+
+**Limits.** Profiles are not switched at runtime, so the profile layer is read at start-up and on each resolve. A workspace switch that turns an extension off stops its owned work without a prompt, because the previous workspace's work is ending anyway. Windows and macOS were not run for this package.
+
 ## Extension modularisation (ADR 0078) {#modularisation}
 
 The [modularisation plan](extension-modularisation.md) ran in eight steps, M0 to M7, on `claude/project-thread-yyz7ay`, between Phase 3 026 and 027. Every move commit contains `git mv` plus the path edits needed to build.

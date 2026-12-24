@@ -917,6 +917,11 @@ pub struct Settings {
     /// `disabled_extensions` is an explicit preference.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub enabled_extensions: BTreeSet<String>,
+    /// Per-workspace enablement preferences (EM-012, ADR 0072), keyed by
+    /// the workspace key grants use. User-owned: never read from
+    /// workspace files. At most [`MAX_WORKSPACE_PREFERENCES`] workspaces.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub workspace_extensions: BTreeMap<String, WorkspaceExtensions>,
     pub ai: Option<AiSettings>,
     pub editor: EditorSettings,
     /// Shortcut overrides: command id → key chord such as `"Ctrl+Shift+F"`.
@@ -1141,6 +1146,40 @@ pub const SORITE_AI: &str = "sorite.ai";
 
 /// Bundled extensions that are off until the user enables them
 /// (ADR 0073: both rainbow extensions).
+/// Workspaces with extension preferences kept in settings (EM-012); a
+/// preference for one more is refused until one is cleared.
+pub const MAX_WORKSPACE_PREFERENCES: usize = 256;
+/// Extension ids with a preference in one workspace (EM-012).
+pub const MAX_WORKSPACE_EXTENSION_IDS: usize = 512;
+
+/// One workspace's extension preferences (EM-012): ids turned on or off
+/// there, overriding the global choice.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct WorkspaceExtensions {
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub enabled: BTreeSet<String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub disabled: BTreeSet<String>,
+}
+
+impl WorkspaceExtensions {
+    /// The preference for `id`, if any.
+    pub fn preference(&self, id: &str) -> Option<bool> {
+        if self.enabled.contains(id) {
+            Some(true)
+        } else if self.disabled.contains(id) {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.enabled.is_empty() && self.disabled.is_empty()
+    }
+}
+
 pub const DEFAULT_DISABLED_EXTENSIONS: &[&str] = &[RAINBOW_BRACKETS, "sorite.rainbow-indents"];
 
 /// Typing conveniences; both default to on.
@@ -1256,6 +1295,7 @@ impl Default for Settings {
             disabled_extensions: BTreeSet::new(),
             search: crate::search::SearchSettings::default(),
             enabled_extensions: BTreeSet::new(),
+            workspace_extensions: BTreeMap::new(),
             ai: None,
             editor: EditorSettings::default(),
             keybindings: BTreeMap::new(),
@@ -1313,6 +1353,29 @@ impl Settings {
     /// Whether the user chose to enable or disable `id`.
     pub fn has_extension_preference(&self, id: &str) -> bool {
         self.enabled_extensions.contains(id) || self.disabled_extensions.contains(id)
+    }
+
+    /// The global preference for `id` (EM-012): `Some(true)` enabled,
+    /// `Some(false)` disabled, `None` none.
+    pub fn global_extension_preference(&self, id: &str) -> Option<bool> {
+        if self.enabled_extensions.contains(id) {
+            Some(true)
+        } else if self.disabled_extensions.contains(id) {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// The preference for `id` in `workspace` (EM-012); none with no
+    /// workspace (an empty key).
+    pub fn workspace_extension_preference(&self, workspace: &str, id: &str) -> Option<bool> {
+        if workspace.is_empty() {
+            return None;
+        }
+        self.workspace_extensions
+            .get(workspace)
+            .and_then(|w| w.preference(id))
     }
 
     /// The extensions that start disabled: the user's choices, and the
