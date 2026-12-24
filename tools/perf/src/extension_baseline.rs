@@ -269,7 +269,18 @@ pub fn run(iterations: usize) -> Result<Baseline, String> {
     }
     results.push(summarize("disable_sorite_python", &mut off));
     results.push(summarize("enable_sorite_python", &mut on));
-    notes.push("Git cannot be disabled today (constructed in the session; EM-009)".into());
+    // Git is a bundled extension since EM-009: its disable and enable.
+    let (mut off, mut on) = (Vec::new(), Vec::new());
+    for _ in 0..iterations {
+        let started = Instant::now();
+        ide.set_extension_enabled("sorite.git", false)?;
+        off.push(started.elapsed());
+        let started = Instant::now();
+        ide.set_extension_enabled("sorite.git", true)?;
+        on.push(started.elapsed());
+    }
+    results.push(summarize("disable_sorite_git", &mut off));
+    results.push(summarize("enable_sorite_git", &mut on));
 
     // 100 enable and disable cycles, with memory before and after.
     memory.push(memory_json("before 100 enable and disable cycles"));

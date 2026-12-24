@@ -128,9 +128,18 @@ fn sorite_ai_and_each_model_provider_kind_are_bundled_extensions() {
         assert_eq!(state(&ide, id), ExtensionState::Enabled, "{id}");
     }
     // First use wakes them; each provider kind binds the new contract and
-    // is available.
+    // is available. Waking them refreshes only the capability states: no
+    // language, theme or appearance rebuild (which restarts discovery).
+    ide.take_invalidations();
     ide.activate_ai_workbench(ActivationCause::View(SESSIONS_VIEW.into()))
         .unwrap();
+    let marked = ide.take_invalidations();
+    assert!(
+        !marked
+            .iter()
+            .any(|i| matches!(i, ide_core::invalidations::Invalidation::Appearance { .. })),
+        "{marked:?}"
+    );
     for id in PROVIDERS {
         let states = ide.capability_states();
         let state = states

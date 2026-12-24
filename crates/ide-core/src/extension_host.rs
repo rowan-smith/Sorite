@@ -159,8 +159,46 @@ impl Ide {
             return false;
         }
         log::info!("activated {} on {}", woke.join(", "), event.name());
+        if self.only_model_bindings(&woke) {
+            // Model provider kinds (EM-011) register nothing the full
+            // rebuild owns (no languages, adapters, decorations, commands
+            // or themes): refresh only the capability states, so the AI
+            // workbench's first use restarts no discovery and rebuilds no
+            // registries.
+            let contributions = self.extensions.active_contributions();
+            self.capability_states = self.capability_states_of(&contributions);
+            self.ai_bind_model_providers();
+            self.mark(Invalidation::Extensions);
+            self.mark(Invalidation::Registry {
+                registry: RegistryKind::Capabilities,
+            });
+            return true;
+        }
         self.extensions_woke(&before);
         true
+    }
+
+    /// Every woken extension's behaviour is `sorite.ai.models` bindings
+    /// (or none).
+    fn only_model_bindings(&self, woke: &[String]) -> bool {
+        woke.iter().all(|id| {
+            self.extensions
+                .get(id)
+                .and_then(|r| r.manifest.as_ref())
+                .is_some_and(|m| {
+                    m.contributes.adapters.is_empty()
+                        && m.contributes.decorations.is_empty()
+                        && m.contributes.commands.is_empty()
+                        && m.contributes.languages.is_empty()
+                        && m.contributes.themes.is_empty()
+                        && m.contributes.keymaps.is_empty()
+                        && m.contributes.settings.is_empty()
+                        && m.contributes
+                            .capabilities
+                            .iter()
+                            .all(|c| c.contract == crate::ai_providers::MODELS_CONTRACT)
+                })
+        })
     }
 
     fn behaviour_snapshot(&self) -> Vec<String> {
