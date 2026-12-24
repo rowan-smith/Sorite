@@ -31,7 +31,6 @@
 
 ## Order
 
-- 007 — Status model and lazy activation (`007-status-activation.md`)
 - 008 — Disable contract and deactivation in every owning subsystem (`008-disable-contract.md`)
 - 009 — Git as the bundled extension sorite.git (`009-git-bundled.md`)
 - 010 — Themes, icon packs and keymaps as bundled packs (`010-themes-icons-keymaps.md`)

@@ -689,3 +689,129 @@ fn declared_adapters_are_data_and_refuse_anything_else() {
         "{found:#?}"
     );
 }
+
+/// A format 5 language extension: its language names a compiled-in
+/// project provider (detection data), and it declares a non-language
+/// capability (behaviour).
+fn lazy_language(id: &str, extra: &str) -> String {
+    format!(
+        "manifest_version = 5\nid = \"{id}\"\nname = \"T\"\nversion = \"1.0.0\"\n{extra}\n\n[host]\napi = \"^0.1\"\n\n\
+         [[contributes.languages]]\nid = \"golang\"\nname = \"Go\"\nextensions = [\"go\"]\n\n\
+         [contributes.languages.providers]\nproject = \"{id}/project\"\n\n\
+         [[contributes.capabilities]]\ncontract = \"sorite.decorations\"\nversion = 2\nprovider = \"{id}/marks\"\n"
+    )
+}
+
+#[test]
+fn project_and_service_kind_events_parse_and_print() {
+    for text in ["onProject:rust", "onServiceKind:postgres"] {
+        let event = ActivationEvent::parse(text, "a.b").unwrap();
+        assert_eq!(event.name(), text);
+    }
+    assert_eq!(
+        ActivationEvent::parse("onProject:rust", "a.b").unwrap(),
+        ActivationEvent::Project("rust".into())
+    );
+    assert_eq!(
+        ActivationEvent::parse("onServiceKind:redis", "a.b").unwrap(),
+        ActivationEvent::ServiceKind("redis".into())
+    );
+    for bad in ["onProject:", "onProject:a b", "onServiceKind:../x"] {
+        assert!(ActivationEvent::parse(bad, "a.b").is_err(), "{bad}");
+    }
+}
+
+/// EM-007: an inactive language extension keeps its detection data (the
+/// language and its providers) registered; its behaviour waits for an
+/// event, and `onProject` wakes it. A disabled one is never woken.
+#[test]
+fn detection_data_stays_registered_while_inactive_and_on_project_wakes() {
+    let mut r = ExtensionRegistry::new();
+    r.add(
+        ExtensionSource::Bundled,
+        &lazy_language("a.go", "activation = [\"onProject:golang\"]"),
+        &none(),
+    );
+    assert_eq!(r.get("a.go").unwrap().lifecycle, Lifecycle::Inactive);
+    let c = r.active_contributions();
+    assert!(c.languages.iter().any(|l| l.extension_id == "a.go"));
+    let providers: Vec<&str> = c
+        .capabilities
+        .iter()
+        .map(|b| b.item.provider.as_str())
+        .collect();
+    assert_eq!(providers, ["a.go/project"], "detection only, no behaviour");
+
+    assert!(
+        r.activate(&ActivationEvent::Project("rust".into()), None)
+            .is_empty()
+    );
+    let woke = r.activate(&ActivationEvent::Project("golang".into()), None);
+    assert_eq!(woke, ["a.go"]);
+    let mut providers: Vec<String> = r
+        .active_contributions()
+        .capabilities
+        .iter()
+        .map(|b| b.item.provider.clone())
+        .collect();
+    providers.sort();
+    assert_eq!(providers, ["a.go/marks", "a.go/project"]);
+
+    // Detection alone never starts a disabled extension.
+    let mut r = ExtensionRegistry::new();
+    r.add(
+        ExtensionSource::Bundled,
+        &lazy_language("a.go", "activation = [\"onProject:golang\"]"),
+        &none(),
+    );
+    assert_eq!(r.set_enabled("a.go", false), Ok(true));
+    assert!(
+        r.activate(&ActivationEvent::Project("golang".into()), None)
+            .is_empty()
+    );
+    assert_eq!(r.get("a.go").unwrap().lifecycle, Lifecycle::Disabled);
+    assert!(!r.active_contributions().mentions("a.go"));
+}
+
+/// EM-007: an event caused by activating an extension never activates
+/// that extension or one that requires it (directly or not): it is
+/// refused and reported, and nothing changes.
+#[test]
+fn an_activation_caused_by_its_own_consequence_is_refused() {
+    let mut r = ExtensionRegistry::new();
+    r.add(
+        ExtensionSource::Bundled,
+        &v4("a.base", "1.0.0", "activation = [\"onCommand:hello\"]"),
+        &none(),
+    );
+    r.add(
+        ExtensionSource::Bundled,
+        &v4(
+            "a.top",
+            "1.0.0",
+            "requires = [\"a.base\"]\nactivation = [\"onProject:golang\"]",
+        ),
+        &none(),
+    );
+    r.add(
+        ExtensionSource::Bundled,
+        &v4("a.other", "1.0.0", "activation = [\"onProject:golang\"]"),
+        &none(),
+    );
+    let generation = r.generation();
+    let cause = BTreeSet::from(["a.base".to_owned()]);
+    let (woke, refused) =
+        r.activate_caused(&ActivationEvent::Project("golang".into()), None, &cause);
+    assert_eq!(woke, ["a.other"], "unrelated extensions still wake");
+    assert_eq!(refused, ["a.top"]);
+    assert_eq!(r.get("a.top").unwrap().lifecycle, Lifecycle::Inactive);
+    assert_eq!(r.get("a.base").unwrap().lifecycle, Lifecycle::Inactive);
+    assert!(r.generation() > generation);
+
+    // With no cause the same event wakes it with its requirement.
+    let (woke, refused) =
+        r.activate_caused(&ActivationEvent::Project("golang".into()), None, &none());
+    assert_eq!(woke, ["a.top"]);
+    assert!(refused.is_empty());
+    assert!(r.get("a.base").unwrap().is_active());
+}

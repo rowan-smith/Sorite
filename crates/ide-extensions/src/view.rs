@@ -350,13 +350,7 @@ impl ExtensionDetails {
 }
 
 fn event_text(event: &ActivationEvent) -> String {
-    match event {
-        ActivationEvent::Startup => "onStartup".into(),
-        ActivationEvent::Language(id) => format!("onLanguage:{id}"),
-        ActivationEvent::Command(id) => format!("onCommand:{id}"),
-        ActivationEvent::View(id) => format!("onView:{id}"),
-        ActivationEvent::WorkspaceContains(path) => format!("onWorkspaceContains:{path}"),
-    }
+    event.name()
 }
 
 /// The sort a view applies (for a frontend's sort menu).

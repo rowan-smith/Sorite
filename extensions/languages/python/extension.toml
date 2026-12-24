@@ -12,8 +12,17 @@ license = "AGPL-3.0-or-later"
 repository = "https://github.com/rowan-smith/sorite"
 homepage = "https://sorite.dev"
 
-# Built in: active from start-up, as before format 4. Data only.
-activation = ["onStartup"]
+# Lazy (EM-007): opening one of its files (onLanguage, implied by each
+# language below), a folder with a build marker, or a discovered project
+# activates it. Detection (file types, highlighting, project discovery)
+# works while it is inactive; providers start on first use. Data only.
+activation = [
+    "onWorkspaceContains:pyproject.toml",
+    "onWorkspaceContains:setup.py",
+    "onWorkspaceContains:setup.cfg",
+    "onWorkspaceContains:requirements.txt",
+    "onProject:python",
+]
 
 [[authors]]
 name = "Sorite"

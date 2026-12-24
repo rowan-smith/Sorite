@@ -351,7 +351,14 @@ fn format_4_bundled_manifests_load_like_their_format_5_successors() {
         assert_eq!(old.version, new.version, "{name}");
         assert_eq!(old.publisher, new.publisher, "{name}");
         assert_eq!(old.permissions, new.permissions, "{name}");
-        assert_eq!(old.activation, new.activation, "{name}");
+        // EM-007 made the bundled languages lazy: the format 4 copies
+        // started at start-up.
+        if new.contributes.languages.is_empty() {
+            assert_eq!(old.activation, new.activation, "{name}");
+        } else {
+            assert!(old.activates_at_startup(), "{name}");
+            assert!(!new.activates_at_startup(), "{name}");
+        }
         // EM-005A added the nesting colour roles to the bundled themes
         // after the format 4 copies were taken; everything else matches.
         let mut contributes = new.contributes.clone();

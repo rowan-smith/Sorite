@@ -180,8 +180,14 @@ fn details_show_every_section() {
             .iter()
             .any(|(k, n)| *k == "languages" && *n == 1)
     );
-    assert!(rust.activation.contains(&"onStartup".to_owned()));
+    // Lazy since EM-007: its language, a build marker or a project.
+    assert!(!rust.activation.contains(&"onStartup".to_owned()));
     assert!(rust.activation.contains(&"onLanguage:rust".to_owned()));
+    assert!(
+        rust.activation
+            .contains(&"onWorkspaceContains:Cargo.toml".to_owned())
+    );
+    assert!(rust.activation.contains(&"onProject:rust".to_owned()));
     assert!(ExtensionDetails::build(&r, "nobody.here").is_none());
     // A dependency that is not enabled is reported unsatisfied.
     r.set_enabled("acme.base", false).unwrap();

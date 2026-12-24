@@ -5,7 +5,7 @@ sidebar_label: Extension management validation
 
 # Extension management validation
 
-:::info[Stage A in progress]
+:::info[Stage B in progress]
 
 Evidence for the [extension management queue](./extension-management.md) (`/next-impl/extension-management/`). Stage A was cleared to start by the owner on 2026-12-12, after the Phase 3 025 checkpoint, and stops at EM-006 for review. A package is marked done only with the evidence in its section. Performance figures are advisory and never a CI, merge or release gate.
 
@@ -22,7 +22,8 @@ Evidence for the [extension management queue](./extension-management.md) (`/next
 | EM-005A | Decoration provider contract v2 | Done |
 | EM-005B | Rainbow Brackets and Rainbow Indents | Done (native drawing: native frontend thread) |
 | EM-005C | Provider-neutral VCS change markers | Done |
-| EM-006 | Checkpoint A | Stopped for the owner's review |
+| EM-006 | Checkpoint A | Accepted (see owner review) |
+| EM-007 | Status model and lazy activation | Done |
 
 ## EM-001 — Reconciliation and baseline
 
@@ -487,6 +488,39 @@ Same workload and machine as EM-005B (900 KB Rust file, 37 329 lines, 60-line vi
 - The rapid-edit p95 with both (2.4 ms) is the turn that fills after an edit drops the checkpoints below it; it stays within the turn budget.
 - **Conclusion:** nothing here justifies moving the work off the owner thread. It stays there, as provisionally approved.
 - Native editing latency, scrolling, go-to-line jumps and rapid edits in the native window were measured by the native frontend queue (commit `3e7d775` on the native frontend branch). The results are in the native frontend ledger, section "After checkpoint B: rainbow extensions in the native window (EM-006 owner review)" (`native-frontend-validation.md#native-em006-measurements`), which reaches this branch when the branches are synchronised.
+
+## EM-007 — Status model and lazy activation {#em-007}
+
+**Result:** done on `claude/project-thread-d20nhx` (Phase 4, after AW-012).
+
+### What changed
+
+- **Status** was already derived (EM-004, `ide_extensions::status`); its mapping test is `query.rs::statuses_cover_every_state`. Nothing new is stored.
+- **Detection is data.** Language provider bindings (each language's `providers` and `[[contributes.capabilities]]` with a `sorite.language.*` contract) are registered for every enabled extension, active or not (`Manifest::language_bindings`). Other capabilities, adapters and decorations stay behaviour, registered only while active. The providers are compiled in and start nothing until first used (servers on first document, discovery on request), so file types, highlighting, project discovery and restoration work as before with the extension inactive.
+- **New events** `onProject:<kind>` (a discovery report holds a project of that language id; `Ide::extensions_projects_found`, bounded to 64 kinds) and `onServiceKind:<id>` (parsed and shown; firing is left to DS-002, whose package file now says how). Schema pattern updated.
+- **Bundled language extensions dropped `onStartup`**: each wakes on its languages (implicit), its root build markers (`onWorkspaceContains`, the provider's own markers, `*.csproj`-style patterns for .NET) and `onProject`. Regex and SQL wake on their language only. TODO highlights, rainbow indents, the theme and the keymap keep `onStartup` (they apply from start-up anyway).
+- **No cycles.** `ExtensionRegistry::activate_caused` refuses an extension in the causing set or requiring one, and reports it. In the host the kinds come only from detection-data providers, so an activation cannot change what discovery reports.
+- **No work moved to first use.** Waking an extension rebuilds the registries only when it registers behaviour (`active_behaviour` compared before and after); a language extension's wake only changes its status and marks `Extensions`.
+- **P4-035 facts:** `Ide::extension_activation_facts()` returns the reported project kinds (bounded), service kinds (empty until DS-002) and which extensions declare `onProject` for them with their status. Reading it activates and grants nothing.
+
+### Tests
+
+- `ide-extensions` registry: `project_and_service_kind_events_parse_and_print`, `detection_data_stays_registered_while_inactive_and_on_project_wakes` (also: detection never starts a disabled extension), `an_activation_caused_by_its_own_consequence_is_refused`; view and metadata tests updated for the lazy bundled manifests.
+- `ide-core` `tests/extension_activation.rs` (new, core tier): per bundled language, inactive at start-up with language, grammar and project provider registered, woken by its first file; a root marker wakes only its extension without running discovery; discovery finds a nested project while inactive, `onProject` wakes it, a disabled extension stays disabled and detects nothing, facts activate nothing, re-enabling rediscovers and wakes.
+- Regression suites passed: `ide-extensions` (all), `ide-core` lib (287) and 40 integration suites (languages, extensions, foundations, contracts, lazy_start, decorations, rainbow, declared_adapters, startup, session, workspace_session, project_model, targets, tool_discovery, toolchains, dependencies, frameworks*, run_configs*, test_explorer, indexing, semantics, packages and others), `ide-workbench`, `sorite-desktop` (283; Extensions scene snapshots updated for the Active and Inactive chips), `ide-schemas`, both clippy runs (Linux and `x86_64-pc-windows-gnu`), docs checks.
+
+### Measurements (advisory)
+
+Same VM (4 vCPUs), release `sorite-perf --extension-baseline --iterations 20`, the same build with the bundled manifests eager (`onStartup`, as before) and lazy, three runs each; medians in ms.
+
+| Scenario | Eager | Lazy |
+|---|---|---|
+| New session and open the corpus | 3.96 to 4.09 | 4.04 to 4.19 |
+| First file of a language until its extension is active | 0.28 to 0.38 | 0.30 to 0.43 |
+| Enable / disable `sorite.python` | 0.94 to 0.97 / 0.93 | 0.89 to 0.99 / 0.87 to 0.96 |
+| 100 enable and disable cycles (total) | 211 to 218 | 209 to 212 |
+
+The first lazy build rebuilt the registries on every wake (first file 2.4 ms in a debug build, enable 1.5 ms); the behaviour comparison above removed that, giving the parity shown. Start-up does not get faster either: the bundled language extensions register nothing beyond detection data, so lazy activation is about status, ordering and future behaviour, not a start-up saving. macOS and Windows were not measured.
 
 ## Extension modularisation (ADR 0078) {#modularisation}
 

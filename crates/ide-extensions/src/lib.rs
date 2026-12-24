@@ -672,7 +672,22 @@ impl ExtensionRegistry {
     /// requirements. `only` limits it to one extension (its own command).
     /// Returns the ids activated.
     pub fn activate(&mut self, event: &ActivationEvent, only: Option<&str>) -> Vec<String> {
+        self.activate_caused(event, only, &BTreeSet::new()).0
+    }
+
+    /// [`Self::activate`] for an event that is itself the consequence of
+    /// activating `cause` (the host's cascade): an extension in `cause`,
+    /// or one whose requirements are, would be woken by its own
+    /// consequence, so it is refused and returned second (EM-007, no
+    /// cycles). Returns (woken, refused).
+    pub fn activate_caused(
+        &mut self,
+        event: &ActivationEvent,
+        only: Option<&str>,
+        cause: &BTreeSet<String>,
+    ) -> (Vec<String>, Vec<String>) {
         let mut activated = Vec::new();
+        let mut refused = Vec::new();
         for i in 0..self.records.len() {
             let record = &self.records[i];
             if record.lifecycle != Lifecycle::Inactive
@@ -684,6 +699,14 @@ impl ExtensionRegistry {
             {
                 continue;
             }
+            let requires_cause = record
+                .manifest
+                .as_ref()
+                .is_some_and(|m| m.requires.iter().any(|r| cause.contains(&r.id)));
+            if cause.contains(&record.id) || requires_cause {
+                refused.push(record.id.clone());
+                continue;
+            }
             activated.push(record.id.clone());
             move_to(&mut self.records[i], Lifecycle::Active);
             self.activate_requirements(i);
@@ -691,7 +714,18 @@ impl ExtensionRegistry {
         if !activated.is_empty() {
             self.generation += 1;
         }
-        activated
+        (activated, refused)
+    }
+
+    /// The active extensions that register behaviour (EM-007): when an
+    /// activation leaves this unchanged, the host's registries are
+    /// unchanged too and need no rebuild.
+    pub fn active_behaviour(&self) -> Vec<&str> {
+        self.records
+            .iter()
+            .filter(|r| r.is_active() && r.manifest.as_ref().is_some_and(Manifest::has_behaviour))
+            .map(|r| r.id.as_str())
+            .collect()
     }
 
     /// `onWorkspaceContains` paths that would wake an inactive extension
@@ -912,6 +946,18 @@ impl ExtensionRegistry {
                     extension_id: record.id.clone(),
                     item,
                 }));
+            // Language providers are detection data (EM-007): project
+            // discovery and tasks work before the extension activates.
+            out.capabilities
+                .extend(
+                    manifest
+                        .language_bindings()
+                        .into_iter()
+                        .map(|item| Contributed {
+                            extension_id: record.id.clone(),
+                            item,
+                        }),
+                );
             if record.is_active() {
                 out.adapters
                     .extend(c.adapters.iter().cloned().map(|item| Contributed {
@@ -926,7 +972,7 @@ impl ExtensionRegistry {
                 out.capabilities
                     .extend(
                         manifest
-                            .capability_bindings()
+                            .declared_capability_bindings()
                             .into_iter()
                             .map(|item| Contributed {
                                 extension_id: record.id.clone(),

@@ -61,7 +61,7 @@
       "description": "Format 4: when the extension wakes. Contributed languages and commands are implicit events.",
       "items": {
         "type": "string",
-        "pattern": "^(onStartup|onLanguage:[a-z0-9_-]+|onCommand:([a-z0-9_.-]+/)?[a-z0-9_-]+|onView:[a-z0-9_-]+(\\.[a-z0-9_-]+)+/[a-z0-9_-]+|onWorkspaceContains:[^/\\\\:]+(/[^/\\\\:]+){0,3})$"
+        "pattern": "^(onStartup|onLanguage:[a-z0-9_-]+|onCommand:([a-z0-9_.-]+/)?[a-z0-9_-]+|onView:[a-z0-9_-]+(\\.[a-z0-9_-]+)+/[a-z0-9_-]+|onProject:[a-z0-9_-]+|onServiceKind:[a-z0-9_-]+|onWorkspaceContains:[^/\\\\:]+(/[^/\\\\:]+){0,3})$"
       }
     },
     "limits": {

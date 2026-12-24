@@ -156,7 +156,7 @@ stateDiagram-v2
 |---|---|
 | Discovery | Bundled data, then the user's extension folder. Never the opened workspace (Existing). A workspace may recommend extensions; that is a suggestion shown to the user. |
 | Registration | Descriptors enter the registries: commands, views, settings, bindings. Cost is a manifest parse and table inserts. No extension code runs. |
-| Activation | On a declared event: `onLanguage`, `onCommand`, `onView`, `onContract`, `onDebug`, `onTask`, `onWorkspaceContains` (a bounded check of names, not a scan). `onStartup` is refused for Tier 2. |
+| Activation | On a declared event: `onLanguage`, `onCommand`, `onView`, `onContract`, `onDebug`, `onTask`, `onWorkspaceContains` (a bounded check of names, not a scan), `onProject:<kind>` and `onServiceKind:<id>` (EM-007; the existing Tier 0 set is `onStartup`, `onLanguage`, `onCommand`, `onView`, `onWorkspaceContains`, `onProject`, `onServiceKind`). `onStartup` is refused for Tier 2; bundled language extensions no longer use it. |
 | Deactivation | When idle past the grace period, disabled, a permission is revoked, the workspace loses trust, a budget is breached or it crashes. In-flight calls are cancelled; its registry entries stay listed unless it is disabled. |
 | Dependency resolution | `requires` with version ranges; cycles are refused; activation follows dependency order; `conflicts` blocks enabling both. |
 | Compatibility | Host API range and per-contract ranges are checked at registration. A mismatch is Incompatible with the reason; other extensions still load (Existing behaviour). |

@@ -3430,11 +3430,20 @@ impl Ide {
                         self.toolchains_activate_languages(&languages);
                         self.requirements_reread();
                     }
+                    let kinds: BTreeSet<String> = match &self.projects {
+                        ProjectsState::Ready(report) => report
+                            .projects
+                            .iter()
+                            .map(|p| p.language.as_str().to_owned())
+                            .collect(),
+                        _ => BTreeSet::new(),
+                    };
                     self.apply_toolchain_selections();
                     self.migrate_toolchain_selections();
                     self.project_model_rebuild();
                     self.sync_provider_tasks();
                     self.attach_unattached();
+                    self.extensions_projects_found(&kinds);
                     events.push(IdeEvent::Changed);
                 }
                 (PendingJob::Open { epoch, reveal, .. }, Outcome::Opened(result)) => {

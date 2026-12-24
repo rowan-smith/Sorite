@@ -89,3 +89,7 @@ The owner approved the plan and ADRs 0067 to 0069 with amendments (/docs/docs/ro
 - If Stage A runs before P4-035, built-in registration is enough here and the manifest `[[contributes.services]]` table is delivered by DS-007 after P4-035.
 - Global limits (connections, providers, calls, streams, series, jobs, cached nodes) are implemented and tested with the per-connection bounds.
 - Operation records distinguish cancelled locally, cancel requested from the service, completed, failed and uncertain; uncertain outcomes trigger a reconciliation read. Rollback is never offered.
+
+## Amendment 2026-12-24: `onServiceKind` from EM-007
+
+EM-007 added the `onServiceKind:<id>` activation event (parsed, listed in details) and left firing it to this package. When Services first reports a service of a kind, call the registry's `activate_caused` with that kind (the core's `extensions_projects_found` is the pattern: bounded, rebuild only when behaviour registered, refusals reported) and fill `ActivationFacts::service_kinds` for P4-035. Kinds come from providers' detection data, never from an extension's activation; a disabled extension is never woken.

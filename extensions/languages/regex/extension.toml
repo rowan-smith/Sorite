@@ -14,8 +14,10 @@ license = "AGPL-3.0-or-later"
 repository = "https://github.com/rowan-smith/sorite"
 homepage = "https://sorite.dev"
 
-# Built in: active from start-up, as the other language modules. Data only.
-activation = ["onStartup"]
+# Lazy (EM-007): opening one of its files activates it (onLanguage,
+# implied by the language below). Highlighting works while inactive.
+# Data only.
+activation = []
 
 [[authors]]
 name = "Sorite"

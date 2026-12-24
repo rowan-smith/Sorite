@@ -1253,6 +1253,15 @@ impl Manifest {
         events
     }
 
+    /// Registers anything only while active (adapters, decorations,
+    /// capabilities other than language roles). A language extension
+    /// without any is fully served by its detection data (EM-007).
+    pub fn has_behaviour(&self) -> bool {
+        !self.contributes.adapters.is_empty()
+            || !self.contributes.decorations.is_empty()
+            || !self.declared_capability_bindings().is_empty()
+    }
+
     /// Activates as soon as it is registered.
     pub fn activates_at_startup(&self) -> bool {
         self.activation.contains(&ActivationEvent::Startup)
@@ -2076,6 +2085,16 @@ impl Manifest {
     /// to their `sorite.language.*` contracts (version: the language's
     /// `provider_contract`, 1 when unset).
     pub fn capability_bindings(&self) -> Vec<crate::contracts::CapabilityBinding> {
+        let mut out = self.language_bindings();
+        out.extend(self.declared_capability_bindings());
+        out
+    }
+
+    /// The language providers each contributed language names: detection
+    /// data (EM-007, owner amendment 4). They point at compiled-in
+    /// providers, which start nothing until first used, so they are
+    /// registered for an enabled extension whether or not it is active.
+    pub fn language_bindings(&self) -> Vec<crate::contracts::CapabilityBinding> {
         use crate::contracts::{CapabilityBinding, LANGUAGE_ROLE_CONTRACTS};
         let mut out = Vec::new();
         for language in &self.contributes.languages {
@@ -2093,6 +2112,26 @@ impl Manifest {
                 });
             }
         }
+        out.extend(
+            self.declared_capability_bindings_all()
+                .into_iter()
+                .filter(|b| is_language_role(&b.contract)),
+        );
+        out
+    }
+
+    /// The `[[contributes.capabilities]]` bindings other than language
+    /// roles: behaviour, registered only while the extension is active.
+    pub fn declared_capability_bindings(&self) -> Vec<crate::contracts::CapabilityBinding> {
+        self.declared_capability_bindings_all()
+            .into_iter()
+            .filter(|b| !is_language_role(&b.contract))
+            .collect()
+    }
+
+    fn declared_capability_bindings_all(&self) -> Vec<crate::contracts::CapabilityBinding> {
+        use crate::contracts::CapabilityBinding;
+        let mut out = Vec::new();
         for capability in &self.contributes.capabilities {
             out.push(CapabilityBinding {
                 contract: capability.contract.clone(),
@@ -2103,6 +2142,12 @@ impl Manifest {
         }
         out
     }
+}
+
+fn is_language_role(contract: &str) -> bool {
+    crate::contracts::LANGUAGE_ROLE_CONTRACTS
+        .iter()
+        .any(|(_, c)| *c == contract)
 }
 
 fn valid_provider_id(id: &str) -> bool {

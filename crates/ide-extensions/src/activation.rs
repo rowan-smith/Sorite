@@ -29,6 +29,12 @@ pub enum ActivationEvent {
     /// A workspace root contains this relative path. The last segment may
     /// use `*` (matched against one folder's names, bounded).
     WorkspaceContains(String),
+    /// Project discovery reported a project of this kind (its language
+    /// id, EM-007).
+    Project(String),
+    /// Services reported a service of this kind (ADR 0067; fired once the
+    /// Services subsystem exists, DS-002).
+    ServiceKind(String),
 }
 
 impl ActivationEvent {
@@ -50,6 +56,8 @@ impl ActivationEvent {
         };
         match kind {
             "onLanguage" if local(value) => Ok(Self::Language(value.to_owned())),
+            "onProject" if local(value) => Ok(Self::Project(value.to_owned())),
+            "onServiceKind" if local(value) => Ok(Self::ServiceKind(value.to_owned())),
             "onCommand" => {
                 let name = match value.split_once('/') {
                     Some((owner, name)) if owner == own => name,
@@ -93,7 +101,9 @@ impl ActivationEvent {
                     ))
                 }
             }
-            "onLanguage" | "onView" => Err(format!("`{text}`: invalid id")),
+            "onLanguage" | "onView" | "onProject" | "onServiceKind" => {
+                Err(format!("`{text}`: invalid id"))
+            }
             _ => Err(format!("unknown activation event `{text}`")),
         }
     }
@@ -105,6 +115,8 @@ impl ActivationEvent {
             Self::Command(id) => format!("onCommand:{id}"),
             Self::View(id) => format!("onView:{id}"),
             Self::WorkspaceContains(path) => format!("onWorkspaceContains:{path}"),
+            Self::Project(kind) => format!("onProject:{kind}"),
+            Self::ServiceKind(kind) => format!("onServiceKind:{kind}"),
         }
     }
 }

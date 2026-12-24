@@ -14,7 +14,11 @@ The **Extensions** tool window lists every installed extension, shows what each 
 - **Clear filters** (the cross) drops every filter and the sort and keeps what you typed.
 - Arrow keys move through the list; the details of the selected extension are shown below it.
 
-![The Extensions view with filter chips (Bundled 13, Enabled 11, Languages 8 and others) and the details of the C and C++ extension.](/img/docs/guides/extensions/extensions-view-dark.png)
+![The Extensions view with filter chips (Bundled 13, Enabled 11, Active 4, Inactive 7, Languages 8 and others): Rust is active because a Rust file is open, C and C++ is inactive.](/img/docs/guides/extensions/extensions-view-dark.png)
+
+## Active and inactive
+
+An enabled extension is **Inactive** until something needs it, then **Active**. The bundled language extensions wake when you open one of their files, open a folder with one of their build files at the top (for example `Cargo.toml` or a `.csproj`), or when project discovery finds one of their projects. While inactive, a language extension still recognises and highlights its files and finds its projects, so nothing waits for it. The **Active** and **Inactive** chips list each group; a disabled extension is never woken.
 
 ## Turning an extension on or off
 

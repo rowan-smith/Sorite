@@ -9,6 +9,7 @@
 //! change of workspace folders, invoking an extension's command or asking
 //! for a view's data: never on the typing path.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use ide_extensions::{ActivationEvent, ConsentRequest};
@@ -19,6 +20,29 @@ use crate::invalidations::{Invalidation, RegistryKind};
 
 /// Names a `*` pattern is compared with, per folder.
 const MAX_LISTED: usize = 512;
+
+/// Project kinds one discovery report wakes or reports (EM-007).
+pub const MAX_PROJECT_KINDS: usize = 64;
+
+/// Activation facts for recommendations (EM-007 amendment, read by
+/// P4-035): data only.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ActivationFacts {
+    /// Project kinds (language ids) the last discovery reported.
+    pub project_kinds: BTreeSet<String>,
+    /// Service kinds Services reported: empty until DS-002 lands.
+    pub service_kinds: BTreeSet<String>,
+    /// Extensions that declare an event for one of those kinds.
+    pub declared: Vec<ActivationFact>,
+}
+
+/// One extension declaring an event a present kind fires.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivationFact {
+    pub event: String,
+    pub extension: String,
+    pub status: ide_extensions::Status,
+}
 
 impl Ide {
     /// The Extensions view for `query` (EM-004): rows, chip counts and the
@@ -85,14 +109,14 @@ impl Ide {
             .values()
             .map(|d| d.language.to_string())
             .collect();
-        let mut woke = false;
+        let before = self.behaviour_snapshot();
         for language in open {
-            woke |= !self
-                .extensions
-                .activate(&ActivationEvent::Language(language), None)
-                .is_empty();
+            self.extensions
+                .activate(&ActivationEvent::Language(language), None);
         }
-        if woke {
+        // Only behaviour needs registering again (EM-007): languages and
+        // their providers are already registered from detection data.
+        if self.extensions.active_behaviour() != before {
             self.rebuild_contributions();
         }
         self.mark(Invalidation::Extensions);
@@ -109,13 +133,105 @@ impl Ide {
         event: &ActivationEvent,
         only: Option<&str>,
     ) -> bool {
+        let before = self.behaviour_snapshot();
         let woke = self.extensions.activate(event, only);
         if woke.is_empty() {
             return false;
         }
         log::info!("activated {} on {}", woke.join(", "), event.name());
-        self.extensions_changed();
+        self.extensions_woke(&before);
         true
+    }
+
+    fn behaviour_snapshot(&self) -> Vec<String> {
+        self.extensions
+            .active_behaviour()
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// After an activation: rebuild the registries only when it registered
+    /// behaviour. A language extension's languages and providers are
+    /// detection data, already registered while it was inactive, so
+    /// waking one only changes its status (EM-007: no start-up work moved
+    /// onto the first file).
+    fn extensions_woke(&mut self, before: &[String]) {
+        if self.extensions.active_behaviour() != before {
+            self.extensions_changed();
+        } else {
+            self.mark(Invalidation::Extensions);
+        }
+    }
+
+    /// Project discovery reported projects of these kinds (their language
+    /// ids): wake the enabled, inactive extensions that declare
+    /// `onProject:<kind>` (EM-007). The kinds come from providers that are
+    /// detection data (language bindings, registered whether or not their
+    /// extension is active), so an activation never changes what
+    /// discovery reports and cannot trigger itself; the registry still
+    /// refuses an extension caused by its own requirement's activation.
+    /// Disabled extensions are never woken. Bounded: one pass over the
+    /// records per kind, at most [`MAX_PROJECT_KINDS`] kinds.
+    pub(crate) fn extensions_projects_found(&mut self, kinds: &BTreeSet<String>) {
+        let before = self.behaviour_snapshot();
+        let mut woke = Vec::new();
+        for kind in kinds.iter().take(MAX_PROJECT_KINDS) {
+            let event = ActivationEvent::Project(kind.clone());
+            let (now, refused) = self
+                .extensions
+                .activate_caused(&event, None, &BTreeSet::new());
+            for id in refused {
+                self.notices.push(crate::Notice::Warning(format!(
+                    "{id}: not activated on {}: it would activate itself",
+                    event.name()
+                )));
+            }
+            woke.extend(now);
+        }
+        if !woke.is_empty() {
+            log::info!("activated {} on project discovery", woke.join(", "));
+            self.extensions_woke(&before);
+        }
+    }
+
+    /// The bounded activation facts P4-035 recommendations read (EM-007
+    /// amendment): the project kinds discovery reported and, for each,
+    /// the extensions whose manifests declare `onProject` for it, with
+    /// their status. Reading them activates nothing and grants nothing.
+    pub fn extension_activation_facts(&self) -> ActivationFacts {
+        let mut project_kinds = BTreeSet::new();
+        if let crate::ProjectsState::Ready(report) = &self.projects {
+            project_kinds.extend(
+                report
+                    .projects
+                    .iter()
+                    .map(|p| p.language.as_str().to_owned())
+                    .take(MAX_PROJECT_KINDS),
+            );
+        }
+        let mut declared = Vec::new();
+        for kind in &project_kinds {
+            let event = ActivationEvent::Project(kind.clone());
+            for record in self.extensions.records() {
+                if record
+                    .manifest
+                    .as_ref()
+                    .is_some_and(|m| m.activation.contains(&event))
+                {
+                    declared.push(ActivationFact {
+                        event: event.name(),
+                        extension: record.id.clone(),
+                        status: record.status().status,
+                    });
+                }
+            }
+        }
+        ActivationFacts {
+            project_kinds,
+            service_kinds: BTreeSet::new(),
+            declared,
+        }
     }
 
     /// The workspace folders changed: read grants for the new workspace
@@ -125,7 +241,9 @@ impl Ide {
         let key = self.extension_workspace_key();
         let generation = self.extensions.generation();
         self.extensions.set_workspace(&key);
-        let mut changed = self.extensions.generation() != generation;
+        let regranted = self.extensions.generation() != generation;
+        let before = self.behaviour_snapshot();
+        let mut changed = false;
         for path in self.extensions.pending_workspace_paths() {
             let found = self.roots.iter().any(|r| contains(r.root(), &path));
             if found {
@@ -135,8 +253,10 @@ impl Ide {
                 changed |= !woke.is_empty();
             }
         }
-        if changed {
+        if regranted {
             self.extensions_changed();
+        } else if changed {
+            self.extensions_woke(&before);
         }
     }
 

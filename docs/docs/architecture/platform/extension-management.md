@@ -113,7 +113,7 @@ The display status is derived from the existing `ExtensionState` and `Lifecycle`
 
 ### Activation events
 
-Existing: `onStartup`, `onLanguage`, `onCommand`, `onView`, `onWorkspaceContains`. Added: `onProject:<kind>` (project model kind detected, after P4-007 or the current discovery) and `onServiceKind:<id>` (Services, ADR 0067). Bundled extensions drop `onStartup`.
+Existing: `onStartup`, `onLanguage`, `onCommand`, `onView`, `onWorkspaceContains`, and since EM-007 `onProject:<kind>` (a discovery report holds a project of that language id) and `onServiceKind:<id>` (parsed; Services fires it from DS-002, ADR 0067). The bundled language extensions dropped `onStartup` (EM-007); extensions that decorate every file (TODO highlights, rainbow indents), the theme and the keymap keep it, since their contributions apply from start-up anyway.
 
 Rules (owner amendment 4):
 
