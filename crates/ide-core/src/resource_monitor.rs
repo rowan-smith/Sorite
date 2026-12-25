@@ -1108,6 +1108,18 @@ impl Subsystem for ResourceMonitor {
     }
 }
 
+/// How long a sample says which processes a program has.
+const MEMBERS_VALID: Duration = Duration::from_secs(10);
+
+/// The task or debug session a row is of.
+fn program_of(row: &ResourceRow) -> Option<ProgramId> {
+    row.actions.iter().find_map(|a| match a {
+        ResourceAction::CancelTask(run) => Some(ProgramId::Task(*run)),
+        ResourceAction::StopDebugSession(id) => Some(ProgramId::Debug(*id)),
+        _ => None,
+    })
+}
+
 impl Ide {
     fn resource_sampling(&self) -> Sampling {
         if self.resource_monitor.visible || self.resource_monitor.extensions_visible {
@@ -1247,13 +1259,6 @@ impl Ide {
     /// Keep what a new sample says about each task and debug session, and
     /// note those that ended. Costs nothing while there are none.
     fn programs_tick(&mut self) {
-        let program = |row: &ResourceRow| {
-            row.actions.iter().find_map(|a| match a {
-                ResourceAction::CancelTask(run) => Some(ProgramId::Task(*run)),
-                ResourceAction::StopDebugSession(id) => Some(ProgramId::Debug(*id)),
-                _ => None,
-            })
-        };
         let ResourceMonitor {
             latest, programs, ..
         } = &mut self.resource_monitor;
@@ -1263,23 +1268,48 @@ impl Ide {
             let rows = sample.rows.iter();
             programs.record(
                 sample.taken,
-                rows.filter_map(|r| Some((program(r)?, r.label.as_str(), &r.members[..]))),
+                rows.filter_map(|r| Some((program_of(r)?, r.label.as_str(), &r.members[..]))),
             );
         }
-        if programs.list().iter().all(|p| p.ended.is_some()) {
+        let open = programs.list().iter().filter(|p| p.ended.is_none());
+        let mut running: Vec<ProgramId> = open.map(|p| p.id).collect();
+        if running.is_empty() {
             return;
         }
-        let (tasks, sessions) = (&self.tasks, &self.debug.sessions);
-        let running = |id| match id {
-            ProgramId::Task(run) => tasks.is_active(run),
-            ProgramId::Debug(id) => sessions
-                .iter()
-                .any(|s| s.id == id && s.session.state().is_live()),
-        };
+        running.retain(|id| self.program_running(*id));
         let programs = &mut self.resource_monitor.programs;
-        if programs.settle(Instant::now(), running) {
+        if programs.settle(Instant::now(), |id| running.contains(&id)) {
             self.mark(Invalidation::Resources);
         }
+    }
+
+    /// Whether the task or debug session `id` still runs.
+    pub(crate) fn program_running(&self, id: ProgramId) -> bool {
+        match id {
+            ProgramId::Task(run) => self.tasks.is_active(run),
+            ProgramId::Debug(id) => {
+                (self.debug.sessions.iter()).any(|s| s.id == id && s.session.state().is_live())
+            }
+        }
+    }
+
+    /// Whether the person, not an agent session, answers for `id`.
+    pub(crate) fn program_is_persons(&self, id: ProgramId) -> bool {
+        let holder = match id {
+            ProgramId::Task(run) => self.tasks.run_holder(run),
+            ProgramId::Debug(id) => self.debug_holder(id),
+        };
+        holder == Some(ide_process::Holder::Person)
+    }
+
+    /// The processes of `id` in the latest sample, while that is recent.
+    pub(crate) fn program_members(&self, id: ProgramId) -> &[ProcessFigure] {
+        self.resource_monitor
+            .latest
+            .as_ref()
+            .filter(|s| s.taken.elapsed() < MEMBERS_VALID)
+            .and_then(|s| s.rows.iter().find(|r| program_of(r) == Some(id)))
+            .map_or(&[], |r| &r.members)
     }
 
     /// What each task and debug session has used since the monitor first

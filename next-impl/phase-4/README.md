@@ -58,7 +58,7 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - DS Stages B and C: `../docker-services/` DS-007 to DS-016; checkpoints at DS-010 and DS-016
 - AG-016: Docker Services orchestration (`../agentic/`; after DS-016; deferred with a blocker note otherwise)
 - 037: Toolchain and environment maturity (`037-toolchain-maturity.md`; depends: Phase 3 013A–013E; P4-008, P4-009)
-- 037A: Launched application monitor and profiler integration (`037A-launched-application-monitor.md`; depends: P4-025, P4-026, P4-037; ADRs 0087/0088).
+- 037A: Launched application monitor and profiler integration: done 2026-12-25 (ledger #p4-037a).
 - 038: Containers, development containers and multi-service execution (`038-containers-multi-service.md`; depends: Phase 3 018; P4-037)
 - 039: Remote, SSH and WSL development: contract and assessment (`039-remote-development-assessment.md`; depends: P4-037, P4-038)
 - DS Stages D and E: `../docker-services/` DS-017 to DS-022; checkpoint at DS-022 (DS-023 waits for a runtime decision)

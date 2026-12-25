@@ -52,6 +52,8 @@ use crate::tasks::{EnvOverride, RunId, RunState, TaskCommand, TaskConfig, TaskId
 
 #[path = "profiling/kept.rs"]
 pub mod kept;
+#[path = "profiling/live.rs"]
+mod live;
 
 /// `[profiling]` settings (P4-025).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -97,6 +99,12 @@ pub struct BenchmarkId(pub u64);
 pub enum ProfileSource {
     /// A run configuration started under its profiler.
     Run { configuration: String, run: RunId },
+    /// A program that ran already, recorded without restarting it
+    /// (P4-037A).
+    Attached {
+        program: crate::program_history::ProgramId,
+        pid: u32,
+    },
     /// A capture file the person imported.
     Imported { path: PathBuf },
     /// A profile kept from an earlier session (P4-025); `from` says where
@@ -205,6 +213,8 @@ struct Entry {
     readable: Option<PathBuf>,
     /// The kept copy's folder.
     kept_dir: Option<PathBuf>,
+    /// The recording of a program that ran already, while it lasts.
+    recording: Option<live::Recording>,
 }
 
 impl Drop for Entry {
@@ -761,6 +771,7 @@ impl Ide {
             cancel: CancelToken::new(),
             readable: None,
             kept_dir: None,
+            recording: None,
         });
         self.mark(Invalidation::Profiling);
         self.notify_profile(pid, &format!("Profile {}", config.name));
@@ -850,12 +861,18 @@ impl Ide {
     /// so).
     pub fn stop_profile(&mut self, id: ProfileId) -> Result<(), String> {
         let entry = self.profiling.entry_mut(id).ok_or("no such profile")?;
-        let ProfileSource::Run { run, .. } = entry.view.source else {
-            return Err("an imported profile has nothing running".into());
-        };
         if entry.view.state != ProfileState::Running {
             return Err("the profiled program is not running".into());
         }
+        if let Some(recording) = &mut entry.recording {
+            // The program goes on; the next turn ends the recording.
+            recording.request_stop();
+            (self.waker)();
+            return Ok(());
+        }
+        let ProfileSource::Run { run, .. } = entry.view.source else {
+            return Err("an imported profile has nothing running".into());
+        };
         entry.stopped = true;
         self.cancel_task(run);
         Ok(())
@@ -878,7 +895,10 @@ impl Ide {
         entry.cancel.cancel();
         entry.reading = None;
         entry.profile = None;
-        entry.folder = None; // deletes the capture
+        let folder = entry.folder.take();
+        if let Some(recording) = entry.recording.take() {
+            live::discard(recording, folder);
+        } // else dropping the folder deletes the capture
         entry.capture = None;
         if let Some(run) = run {
             self.cancel_task(run);
@@ -1114,6 +1134,7 @@ impl Ide {
             cancel: CancelToken::new(),
             readable: None,
             kept_dir: None,
+            recording: None,
         });
         self.mark(Invalidation::Profiling);
         let title = format!(
@@ -1368,7 +1389,9 @@ impl Ide {
             .filter(|e| e.view.state == ProfileState::Running)
             .filter_map(|e| match e.view.source {
                 ProfileSource::Run { run, .. } => Some((e.view.id, run)),
-                ProfileSource::Imported { .. } | ProfileSource::Kept { .. } => None,
+                ProfileSource::Attached { .. }
+                | ProfileSource::Imported { .. }
+                | ProfileSource::Kept { .. } => None,
             })
             .collect();
         for (id, run) in running {
@@ -1450,6 +1473,7 @@ impl Ide {
                 (None, None) => entry.view.state = ProfileState::Failed("no capture".into()),
             }
         }
+        changed |= self.recordings_tick();
         for entry in &mut self.profiling.entries {
             let Some(rx) = &entry.reading else { continue };
             let result = match rx.try_recv() {
@@ -1630,6 +1654,7 @@ impl Ide {
                             cancel: CancelToken::new(),
                             readable: Some(dir.join(&meta.capture)),
                             kept_dir: Some(dir),
+                            recording: None,
                         });
                     }
                 }
@@ -1649,6 +1674,7 @@ pub fn source_text(source: &ProfileSource) -> String {
                 .map_or_else(|| path.display().to_string(), |n| n.display().to_string())
         ),
         ProfileSource::Kept { from } => format!("kept, {from}"),
+        ProfileSource::Attached { pid, .. } => format!("recorded while running, process {pid}"),
     }
 }
 

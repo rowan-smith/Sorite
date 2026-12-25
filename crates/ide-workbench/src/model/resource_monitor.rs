@@ -11,6 +11,8 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use ide_core::Ide;
+use ide_core::languages::profiling::ProfileKind;
+use ide_core::profiling::ProfileId;
 use ide_core::program_history::ProgramId;
 use ide_core::resource_monitor::{
     DiskUse, Memory, MemoryMeasure, MonitorCost, ResourceAction, ResourceKind, ResourceRow,
@@ -110,6 +112,20 @@ impl Monitor {
             Some((shown, _)) if *shown == id => None,
             _ => super::program_monitor::launch(ide, id).map(|l| (id, l)),
         };
+    }
+
+    /// Record what a process of a running program does from now on.
+    pub fn record(&mut self, ide: &mut Ide, id: ProgramId, pid: u32, kind: ProfileKind) {
+        self.error = ide.record_process(id, pid, kind).err();
+        self.stale = true;
+    }
+
+    /// End a recording; the program goes on. True when its profile is on
+    /// its way.
+    pub fn stop_recording(&mut self, ide: &mut Ide, id: ProfileId) -> bool {
+        self.error = ide.stop_profile(id).err();
+        self.stale = true;
+        self.error.is_none()
     }
 
     /// Forget the programs that ended.

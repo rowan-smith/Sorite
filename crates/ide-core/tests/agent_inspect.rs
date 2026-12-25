@@ -16,12 +16,14 @@ use ide_core::agent_sessions::{OwnedResource, RouteBinding};
 use ide_core::config::ConfigPaths;
 use ide_core::debug::Holder;
 use ide_core::languages::LanguageId;
+use ide_core::languages::profiling::ProfileKind;
 use ide_core::languages::profiling::{CaptureFormat, ProfilePlan, ProfileRequest};
 use ide_core::languages::provider::{
     CancelToken as ProviderCancel, LanguageProvider, ProjectDescriptor, ProviderError, ProviderId,
     ProviderRole, WorkspaceSnapshot,
 };
-use ide_core::profiling::{ProfileId, ProfileState};
+use ide_core::profiling::{ProfileId, ProfileSource, ProfileState};
+use ide_core::program_history::ProgramId;
 use ide_core::runconfig::{RunConfiguration, RunKind, Scope};
 use ide_core::{Ide, IdeOptions, ProjectsState};
 
@@ -306,6 +308,14 @@ fn a_capture_of_an_agent_launch_is_read_as_evidence() {
         .find(|p| p.id == ProfileId(capture))
         .unwrap();
     assert_eq!(entry.holder, Holder::AgentSession(session.0));
+    // The person's recording of a running program is for their own only.
+    let ProfileSource::Run { run, .. } = entry.source else {
+        panic!("{:?}", entry.source);
+    };
+    let program = ProgramId::Task(run);
+    let why = f.ide.record_process(program, 1, ProfileKind::Cpu);
+    assert!(why.unwrap_err().contains("an agent session answers"));
+    assert!(f.ide.recordable_processes(program).is_empty());
     assert!(
         f.ide
             .agent_session(session)

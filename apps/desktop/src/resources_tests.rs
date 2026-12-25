@@ -130,6 +130,7 @@ fn the_resources_window_samples_only_while_shown() {
 fn a_running_program_is_shown_over_time() {
     use ide_core::languages::provider::TaskAction;
     use ide_core::tasks::{TaskCommand, TaskConfig};
+    use ide_workbench::model::program_monitor::Recordable;
     let (mut h, _ws) = launch();
     h.state_mut().ide.set_workspace_trust(true).unwrap();
     // Something every system has that runs until it is stopped.
@@ -175,6 +176,21 @@ fn a_running_program_is_shown_over_time() {
     frames(&mut h, 3);
     assert!(h.state().resource_monitor.show_inherited);
     assert_every_control_named(h.root().accesskit_node());
+
+    // Recording it while it runs is offered for each process a profiler
+    // knows; a refusal is shown here.
+    let monitor = &mut h.state_mut().resource_monitor;
+    monitor.programs[0].record = vec![Recordable {
+        pid: 1,
+        name: "java, process 1".into(),
+    }];
+    frames(&mut h, 1);
+    assert_every_control_named(h.root().accesskit_node());
+    h.get_by_label("Record CPU of java, process 1").click();
+    wait_until(&mut h, "the refusal", |app| {
+        app.resource_monitor.error.is_some()
+    });
+    assert!(!h.state().shell_view_shown("profiler"));
 
     h.get_by_label("Stop sleeper").click();
     wait_until(&mut h, "the end", |app| {

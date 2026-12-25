@@ -63,7 +63,8 @@ pub enum Format {
     Folded,
     ChromeCpuProfile,
     Speedscope,
-    /// Java Flight Recorder samples printed by `jfr print --json`.
+    /// Java Flight Recorder samples printed by `jfr print`, as text or
+    /// JSON.
     JfrJson,
     /// Linux `perf` samples printed by `perf script`.
     PerfScript,
@@ -461,6 +462,9 @@ pub fn read(bytes: &[u8], name: &str) -> Result<Profile, ReadError> {
     }
     if start.starts_with('[') {
         return err("a JSON array is not a CPU profile (a trace-event file is not supported)");
+    }
+    if jfr::detect_text(start) {
+        return jfr::read_text(text);
     }
     if massif::detect(start) {
         return massif::read(text);

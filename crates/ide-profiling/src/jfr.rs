@@ -1,5 +1,10 @@
 //! Java Flight Recorder events as the JDK's `jfr` tool prints them
-//! (`jfr print --json --events … <file.jfr>`, Phase 3 032, P4-025).
+//! (`jfr print --events … <file.jfr>`, with or without `--json`, Phase 3
+//! 032, P4-025).
+//!
+//! The text is about fifty times smaller than the JSON, so Sorite asks for
+//! it: whole stacks of a long recording fit the size that is read. Its
+//! sizes and times have three digits. The JSON is read when imported.
 //!
 //! - `jdk.ExecutionSample`: one sample of a running Java thread; a
 //!   recording with any is read as a CPU profile (sample counts).
@@ -35,7 +40,7 @@ struct Event {
     values: Values,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct Values {
     #[serde(rename = "stackTrace", default)]
     stack: Option<Stack>,
@@ -118,7 +123,163 @@ pub(crate) fn detect(start: &str) -> bool {
 pub(crate) fn read(text: &str) -> Result<Profile, ReadError> {
     let file: File = serde_json::from_str(text)
         .map_err(|e| ReadError(format!("not `jfr print --json` output: {e}")))?;
-    let events = file.recording.events;
+    build(&file.recording.events)
+}
+
+/// Whether `start` looks like `jfr print` output without `--json`.
+pub(crate) fn detect_text(start: &str) -> bool {
+    start
+        .lines()
+        .next()
+        .is_some_and(|l| l.starts_with("jdk.") && l.ends_with(" {"))
+}
+
+/// Read `jfr print` output: events as `name {`, `field = value` lines and
+/// `}`, a stack as `stackTrace = [`, one frame a line, and `]`.
+pub(crate) fn read_text(text: &str) -> Result<Profile, ReadError> {
+    let mut events: Vec<Event> = Vec::new();
+    let mut open: Option<Event> = None;
+    let mut stack: Option<Stack> = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(trace) = &mut stack {
+            match line {
+                "]" => {
+                    if let Some(event) = &mut open {
+                        event.values.stack = stack.take();
+                    }
+                }
+                // The recorder or the tool cut the stack here.
+                "..." => trace.truncated = true,
+                frame => trace.frames.extend(text_frame(frame)),
+            }
+            continue;
+        }
+        let Some(event) = &mut open else {
+            if let Some(kind) = line.strip_suffix(" {") {
+                open = Some(Event {
+                    kind: kind.to_owned(),
+                    values: Values::default(),
+                });
+            }
+            continue;
+        };
+        if line == "}" {
+            events.extend(open.take());
+            continue;
+        }
+        let Some((name, value)) = line.split_once(" = ") else {
+            continue;
+        };
+        let v = &mut event.values;
+        match name {
+            "stackTrace" if value == "[" => {
+                stack = Some(Stack {
+                    truncated: false,
+                    frames: Vec::new(),
+                });
+            }
+            "startTime" => v.start = text_instant(value),
+            "duration" => v.duration = text_seconds(value).map(|s| format!("PT{s:.9}S")),
+            "sampledThread" => v.sampled_thread = text_thread(value),
+            "eventThread" => v.event_thread = text_thread(value),
+            "weight" => v.weight = text_bytes(value),
+            "objectClass" => v.object_class = text_class(value),
+            "monitorClass" => v.monitor_class = text_class(value),
+            "name" => v.name = quoted(value),
+            "cause" => v.cause = quoted(value),
+            _ => {}
+        }
+    }
+    build(&events)
+}
+
+/// `java.util.HashSet.add(Object) line: 182`, or without a line.
+fn text_frame(text: &str) -> Option<RawFrame> {
+    let (method, rest) = text.split_once('(')?;
+    let (owner, name) = method.rsplit_once('.')?;
+    let line = rest
+        .rsplit_once(" line: ")
+        .and_then(|(_, n)| n.trim().parse().ok());
+    Some(RawFrame {
+        method: Method {
+            owner: Named { name: owner.into() },
+            name: name.into(),
+        },
+        line,
+    })
+}
+
+/// `"main" (javaThreadId = 1)`; the name may have quotes of its own.
+fn text_thread(value: &str) -> Option<Thread> {
+    let name = value.rsplit_once(" (").map_or(value, |(name, _)| name);
+    Some(Thread {
+        java_name: quoted(name),
+        os_name: None,
+    })
+}
+
+fn quoted(value: &str) -> Option<String> {
+    let inner = value.strip_prefix('"')?.strip_suffix('"')?;
+    Some(inner.to_owned())
+}
+
+/// `java.util.HashMap$Node[] (classLoader = bootstrap)`.
+fn text_class(value: &str) -> Option<Named> {
+    let name = value.split(" (").next()?;
+    (name != "N/A").then(|| Named { name: name.into() })
+}
+
+/// `21:18:33.108 (2026-12-25)`, as the JSON writes an instant. Only the
+/// distance between two of them is used, so the zone does not matter.
+fn text_instant(value: &str) -> Option<String> {
+    let (time, date) = value.split_once(" (")?;
+    let time = time.replace(',', ".");
+    Some(format!("{}T{time}Z", date.strip_suffix(')')?))
+}
+
+/// The numbers of `4.82 ms` or `1 m 3 s`, each with its unit's size.
+fn measured(value: &str, unit: impl Fn(&str) -> Option<f64>) -> Option<f64> {
+    let mut words = value.split_whitespace();
+    let mut total = None;
+    while let Some(number) = words.next() {
+        let n: f64 = number.replace(',', ".").parse().ok()?;
+        total = Some(total.unwrap_or(0.0) + n * unit(words.next()?)?);
+    }
+    total.filter(|t: &f64| t.is_finite() && *t >= 0.0)
+}
+
+fn text_seconds(value: &str) -> Option<f64> {
+    measured(value, |unit| {
+        Some(match unit {
+            "ns" => 1e-9,
+            "us" | "µs" | "μs" => 1e-6,
+            "ms" => 1e-3,
+            "s" => 1.0,
+            "m" | "min" => 60.0,
+            "h" => 3600.0,
+            "d" => 86_400.0,
+            _ => return None,
+        })
+    })
+}
+
+fn text_bytes(value: &str) -> Option<u64> {
+    let bytes = measured(value, |unit| {
+        Some(match unit {
+            "byte" | "bytes" => 1.0,
+            "kB" | "KB" => 1024.0,
+            "MB" => 1024.0 * 1024.0,
+            "GB" => 1024.0 * 1024.0 * 1024.0,
+            "TB" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+            _ => return None,
+        })
+    })?;
+    Some(bytes.round() as u64)
+}
+
+/// The profile of the printed events.
+fn build(events: &[Event]) -> Result<Profile, ReadError> {
     let cpu = events.iter().any(|e| e.kind == EXECUTION);
     let allocations = !cpu && events.iter().any(|e| e.kind == ALLOCATION);
     if !cpu && !allocations {
@@ -137,7 +298,7 @@ pub(crate) fn read(text: &str) -> Result<Profile, ReadError> {
         .filter_map(|e| e.values.start.as_deref().and_then(instant_ns))
         .min();
     let mut stack = Vec::new();
-    for event in &events {
+    for event in events {
         let v = &event.values;
         if event.kind == sample_kind {
             let Some(trace) = &v.stack else {
@@ -317,6 +478,55 @@ fn instant_ns(text: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TEXT: &str = r#"jdk.ExecutionSample {
+  startTime = 21:18:33.217 (2026-12-25)
+  sampledThread = "worker "a" (1)" (javaThreadId = 1)
+  state = "STATE_RUNNABLE"
+  stackTrace = [
+    shop.Cart$Line.total(List, int) line: 12
+    shop.Cart.<init>(int)
+    shop.App.main(String[]) line: 4
+  ]
+}
+
+jdk.JavaMonitorEnter {
+  startTime = 21:18:34,217 (2026-12-25)
+  duration = 602 ms
+  monitorClass = java.lang.Object[] (classLoader = bootstrap)
+  eventThread = "main" (javaThreadId = 1)
+  stackTrace = [
+    shop.App.main(String[]) line: 9
+    ...
+  ]
+}
+"#;
+
+    #[test]
+    fn the_printed_text_reads_like_the_json() {
+        let p = crate::read(TEXT.as_bytes(), "recording.txt").unwrap();
+        assert_eq!((p.format, p.unit), (Format::JfrJson, Unit::Samples));
+        let names: Vec<&str> = p.frames.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(
+            names[1..4],
+            ["shop.App.main", "shop.Cart.<init>", "shop.Cart$Line.total"]
+        );
+        assert_eq!(p.frames[3].line, Some(12));
+        assert_eq!(p.threads[0].name, "worker \"a\" (1)");
+        let e = &p.timeline[0];
+        assert_eq!((e.start_ns, e.duration_ns), (1_000_000_000, 602_000_000));
+        assert_eq!(e.detail, "java.lang.Object[]");
+    }
+
+    #[test]
+    fn printed_sizes_and_times_have_their_units() {
+        assert_eq!(text_bytes("20.5 MB"), Some(21_495_808));
+        assert_eq!(text_bytes("16 bytes"), Some(16));
+        assert_eq!(text_bytes("16 crates"), None);
+        assert_eq!(text_seconds("1 m 3 s"), Some(63.0));
+        assert_eq!(text_seconds("4,5 s"), Some(4.5));
+        assert_eq!(text_seconds("N/A"), None);
+    }
 
     #[test]
     fn durations_instants_and_class_names_read_as_written() {

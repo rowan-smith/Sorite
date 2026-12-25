@@ -3755,7 +3755,7 @@ Checks: the prototypes' tests, Clippy and formatting on the Linux VM; the unsafe
 |---|---|---|
 | 1 | CPU, memory, processes and threads of each program over time | Done |
 | 2 | What was started: program, arguments, folder and environment with secrets hidden; exit reason; stop and restart; compound parts; links from Run and Debug | Done |
-| 3 | Profiler controls beside the program, and one real live collector or a recorded blocker | Open |
+| 3 | Profiler controls beside the program, and one real live collector or a recorded blocker | Done |
 
 ### Part 1: a program over time {#p4-037a-history}
 
@@ -3776,6 +3776,23 @@ The Resources window lists each task and debug session with its CPU and memory o
 - **Window:** `a_running_program_is_shown_over_time` now also goes from the output to the charts, unfolds the record, stops the program and runs it again.
 - **Compound configurations:** each component is a program of its own in the list. They are not grouped under the compound.
 - **Not known:** the variables a debugger adds, and what a program changes after its start.
+
+### Part 3: recording a running program {#p4-037a-record}
+
+**Record CPU** and **Record Allocations** beside a running Java program record it without a restart ([guide](../guides/profiling-and-resources.md#record-running), [design](../architecture/profiling.md#running-program), provider contract 3.44).
+
+- **Real program:** `a_running_java_program_is_recorded_with_whole_stacks_and_goes_on` runs a Maven project's class with the JDK 21 of the development machine, records its CPU time and then its allocations, and checks that it still runs after each. The guide's pictures are such a recording. Verified on Linux only; CI's Java slice runs it there.
+- **Core tests with a synthetic tool:** only the program's own processes; one recording at a time; ending at once; the program ending first; cancelling during the start; the tool's own refusal; a capture outside the private folder; a restricted workspace; an agent's program (`a_capture_of_an_agent_launch_is_read_as_evidence`).
+- **Window:** `a_running_program_is_shown_over_time` checks the named buttons and that a refusal is shown.
+- **Three defects found while building it.** The buttons were missing for a Maven project, because the run's folder is not one of its source folders; the guide's screenshot showed it, and the real test now uses that layout. Cancelling during the start cut the start command short and left the recording on in the program. The Profiler's tabs did not wrap, so in a narrow window its table ran past the edge and lost its last column.
+- **Unavailable, recorded:** live recording for .NET, Python, Node.js and native programs ([reasons](../architecture/profiling.md#running-program)), live runtime counters, .NET allocations and GC events, retained heap sizes. A collector that runs for as long as it records needs a further addition to the contract.
+- **Not verified:** recording on Windows and macOS, and what a recording costs the program (P4H-010).
+
+**Sorite used on this change**, session 18 of the [persistent CLI](#persistent-cli), by the development agent: 6 calls, one refused (the file had not been opened), 110.0 s waiting, of which 103.7 s for rust-analyzer to load. The question was which code treats every running profile as a program to stop. The 22 references to `ProfileState::Running` took 6.2 s and named the places to read. Reading `cancel_profile` among them led to the cancelling defect above, which the tests until then had missed. A text search for `ProfileState::Running` finds the same places in this case; no general gain is claimed.
+
+### Java profiles were cut to five calls {#p4-037a-java-stacks}
+
+**Product defect since Phase 3 032:** `jfr print` prints five frames of each stack unless told otherwise. Sorite did not tell it, so every Java profile showed the five innermost calls and nothing above them, and did not say so. A flame graph then has many short towers and `main` has almost no time. Sorite now asks for all recorded frames, and marks stacks that the recorder itself cut (at 64 by default). It reads the tool's text instead of its JSON, which for whole stacks was 24.6 MB instead of 0.49 MB for 277 samples. Imported JSON still works. The real test checks a program that works 40 calls below `main`. Kept Java profiles from before keep their short stacks.
 
 ### Programs with a window on Linux {#p4-037a-xauthority}
 
@@ -4019,8 +4036,9 @@ Extended run 51843651080 on `616198c1`:
 | Debugger acceptance (Linux) | **Failed**: the two tests that [the run before](#p4-037a-join) had found; this commit did not have the fix |
 | JavaScript tools (Linux) | **Failed**: the page test, by [a product defect](#p4-037a-xauthority) |
 | Rust, WebView candidate and preview host on macOS | **Cancelled, not verified** |
-| Rust (Windows) | Still running when this was written |
-| All others | Passed |
+| All others | Passed, Rust on Windows among them |
+
+The push run 51843646000 on `616198c1` passed except for Rust and the preview host on macOS, which were **cancelled, not verified**.
 
 ### Runs on parts 4 and 5 {#p4-037-ci-part-5}
 

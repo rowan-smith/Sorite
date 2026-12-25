@@ -66,7 +66,7 @@ pub enum CaptureFormat {
     ChromeCpuProfile,
     /// speedscope JSON.
     Speedscope,
-    /// Java Flight Recorder execution samples as `jfr print --json`
+    /// Java Flight Recorder samples as `jfr print`, or `jfr print --json`,
     /// writes them (contract 3.9).
     JfrJson,
     /// Linux `perf` samples as `perf script -F comm,tid,ip,sym,srcline`
@@ -123,6 +123,47 @@ pub struct ProfileConversion {
     /// rather than standard output (contract 3.23): inside
     /// [`ProfileRequest::folder`]. `None` reads standard output.
     pub output: Option<PathBuf>,
+}
+
+/// What to record of a program that runs already (contract 3.44).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachRequest {
+    /// A process of a program Sorite started for the person.
+    pub process: u32,
+    pub kind: ProfileKind,
+    /// The host's private folder for the capture.
+    pub folder: PathBuf,
+}
+
+/// A short command of a profiler that attaches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachCommand {
+    pub program: String,
+    /// At most [`MAX_PROFILE_ARGS`].
+    pub args: Vec<String>,
+}
+
+/// How to record a running program (contract 3.44). Both commands end by
+/// themselves; the recording is the program's own work, or that of a
+/// service in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachPlan {
+    /// The profiler, as shown.
+    pub profiler: String,
+    pub start: AttachCommand,
+    /// What `start` prints once the recording runs. Some tools report a
+    /// refusal with a successful exit.
+    pub started: String,
+    /// Ends the recording and writes [`AttachPlan::capture`]. It must leave
+    /// the program running.
+    pub stop: AttachCommand,
+    /// Inside [`AttachRequest::folder`]. A program that ends while it is
+    /// recorded may write it too.
+    pub capture: PathBuf,
+    pub format: CaptureFormat,
+    /// What must be installed, shown when a command cannot start.
+    pub requires: String,
+    pub convert: Option<ProfileConversion>,
 }
 
 /// The placeholder in [`ProfileConversion::args`] for the capture's path.

@@ -146,7 +146,8 @@ fn show(ui: &mut egui::Ui, m: &ProfilerView, labels: &mut Labels, acts: &mut Vec
         );
         ui.separator();
         ui.vertical(|ui| {
-            ui.horizontal(|ui| {
+            // Wrapped: a row wider than the window would widen all below it.
+            ui.horizontal_wrapped(|ui| {
                 for t in Tab::ALL {
                     if ui.selectable_label(m.tab == t, t.title()).clicked() {
                         acts.push(Act::Tab(t));
@@ -181,7 +182,7 @@ fn list(ui: &mut egui::Ui, m: &ProfilerView, acts: &mut Vec<Act>) {
                     acts.push(Act::Select(e.id));
                 }
                 ui.add(egui::Label::new(egui::RichText::new(&text).weak()).wrap());
-                ui.horizontal(|ui| match e.state {
+                ui.horizontal_wrapped(|ui| match e.state {
                     ProfileState::Running => {
                         if ui.button("Stop").clicked() {
                             acts.push(Act::Stop(e.id));

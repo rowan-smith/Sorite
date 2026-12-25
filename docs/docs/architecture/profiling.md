@@ -37,7 +37,7 @@ sequenceDiagram
   | JavaScript, TypeScript | `node --cpu-prof` (built into Node); TypeScript through Node's type stripping (22.6+), nothing compiled | a `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts` script | the capture's file and line |
   | Python | `py-spy` (MIT; installed by the person with `pip install py-spy`), with the project's interpreter | a `.py` script | the capture's file and line |
   | Rust, C, C++ | Linux `perf` (DWARF unwinding at 499 Hz, `--max-size 256M`), printed by `perf script` with source lines | a built binary: its path, a Cargo binary in `target/debug` or `target/release`, or an executable under `build`, `builddir`, `out` or `cmake-build-debug` | the binary's debug line tables, read by `perf script` |
-  | Java | Java Flight Recorder (built into the JDK 11+), converted by the JDK's `jfr print --json` | a `.java` file, a `.jar`, or a built main class (`target/classes`, `build/classes/java/main`) | class to `package/Outer.java` in the project's source roots, at the sample's line |
+  | Java | Java Flight Recorder (built into the JDK 11+), printed by the JDK's `jfr print` with the whole stacks | a `.java` file, a `.jar`, or a built main class (`target/classes`, `build/classes/java/main`) | class to `package/Outer.java` in the project's source roots, at the sample's line |
   | C# (.NET) | `dotnet-trace` (Microsoft, MIT; installed by the person with `dotnet tool install --global dotnet-trace`) | the built `.dll`, or the project's newest build output | the assembly's portable PDB (embedded or beside it): the method's first line |
 
   Other languages refuse with a reason. Nothing is built for the person: a target that has not been built is refused with what to do.
@@ -48,7 +48,7 @@ sequenceDiagram
 - The run is an ordinary supervised task, so a restricted workspace refuses it, and its output appears in Tasks.
 - **Stop** keeps what the profiler wrote. Every profiler here writes when the program ends by itself, so a stopped run usually has no capture, and the profile then says so. **Cancel** stops the run (and any conversion) and deletes the capture.
 
-A capture file can also be imported: folded stacks (`perf script | stackcollapse`, py-spy `--format raw`), Chrome `.cpuprofile`, speedscope JSON (every thread, each under a frame named after it), `jfr print --json` output, or `perf script` output with the fields `comm,tid,ip,sym,srcline` (Rust names are demangled).
+A capture file can also be imported: folded stacks (`perf script | stackcollapse`, py-spy `--format raw`), Chrome `.cpuprofile`, speedscope JSON (every thread, each under a frame named after it), `jfr print` output (text or `--json`), or `perf script` output with the fields `comm,tid,ip,sym,srcline` (Rust names are demangled).
 
 V8 sampling heap profiles (`.heapprofile` from Node `--heap-prof` or DevTools allocation sampling) import the same way (Phase 3 037): the weights are bytes of sampled allocations still live when the profile was taken, the flame graph and hotspots show bytes, and a heap profile is never compared with a CPU profile. Since P4-025 a profile configuration can ask for allocations (`profile_kind = "allocations"`, contract 3.23 `ProfileRequest::kind`): Node `--heap-prof`, Flight Recorder `jdk.ObjectAllocationSample`, Valgrind Massif (the shared `massif_plan`, Linux) and memray (its speedscope conversion, written to a file named by `ProfileConversion::output`). Each format's bytes mean something different (live at exit, sampled allocations, the largest heap snapshot, peak heap), so allocation profiles of different formats are not compared. Flight Recorder GC pauses and lock waits are read into the profile's timeline, and captures that name threads give per-thread weights ([ledger](../roadmap/phase-4-validation.md#p4-025)).
 
@@ -108,12 +108,30 @@ A capture holds function names, file paths and sometimes arguments of the person
 | Subsystem | `ide-core/src/profiling.rs` (`ProfilingState`) |
 | View | `profiler`, bottom dock; flame graphs and comparisons as editor tabs (native workbench) |
 
+## Recording a program that runs already {#running-program}
+
+`Ide::record_process` records one process of a program the person runs or debugs, without restarting it (P4-037A, provider contract 3.44, `ide-core/src/profiling/live.rs`). The provider names a short command that starts the recording, one that ends it, and the text that says it started: some tools report a refusal with a successful exit. Everything after that is an ordinary profile.
+
+- **Which process.** It must be in the resource monitor's latest sample (at most 10 s old) below a task or debug session that still runs and that the person answers for. An agent's programs are not offered, and agents have no tool for this. Before the start the process is read again: it must be the person's own, not elevated, and of the kind the provider named. Before the end it must still be the same process, by its start time.
+- **The program goes on.** Ending, cancelling or losing a recording never signals it. A cancelled recording is ended in the program first, then its folder is deleted. When the program ends first, the file it left is read; without one the profile fails and says so.
+- **Limits.** One recording per program, 30 s per command, the capture only inside the private folder.
+
+Java is the only language with this today, through the JDK's `jcmd`: the virtual machine records itself with Flight Recorder's `profile` settings and keeps the latest 10 minutes, at most 100 MB. The recording has a name of its own, so ending it ends no other.
+
+| Tool | Why it is not offered for a running program |
+|---|---|
+| `dotnet-trace`, `perf` | They run for as long as they record; the plan knows only commands that end by themselves |
+| `py-spy` | The same, and Linux by default lets a program inspect only its own children |
+| Node.js | Its profiler is reached through the inspector, which must be on from the start |
+| Valgrind, memray | They must start the program |
+
+The window then says that a profile configuration records the program from its start. Live runtime counters (`dotnet-counters`) are not read.
+
 ## Not built yet
 
-- Attaching to a running process.
+- Recording a running program of a language other than Java ([why](#running-program)), and any program Sorite did not start.
 - Heap snapshots with retained sizes (V8 `.heapsnapshot`, `hprof`, `.gcdump`), .NET allocation and GC events, `dotnet-counters` and live runtime counters are not read (P4-025 limits); no view claims them.
 - Native profiling on macOS and Windows (perf is Linux-only; samply, Instruments and ETW were not adopted yet).
-- Keeping profiles across sessions.
 
 ## Amendment 2026-12-23: launched application monitoring and profiler integration
 

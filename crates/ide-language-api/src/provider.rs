@@ -114,7 +114,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// about blocked threads and tasks ([`LanguageProvider::thread_waits`],
 /// [`LanguageProvider::task_query`], [`LanguageProvider::read_tasks`]),
 /// P4-037. 3.43 added debugging a page in a browser
-/// ([`DebugRequest::Page`]), P4-037.
+/// ([`DebugRequest::Page`]), P4-037. 3.44 added recording a program that
+/// runs already ([`LanguageProvider::records_running`],
+/// [`LanguageProvider::attach_profile`]), P4-037A.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -1233,6 +1235,29 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
         _project: &ProjectDescriptor,
         _request: &crate::profiling::ProfileRequest,
     ) -> Result<crate::profiling::ProfilePlan, ProviderError> {
+        Err(ProviderError::unsupported(
+            self.id(),
+            ProviderRole::Profiling,
+        ))
+    }
+
+    /// Whether a process with the program name `program` (such as `java` or
+    /// `java.exe`) is a runtime [`LanguageProvider::attach_profile`] can
+    /// record (contract 3.44). The host has checked whose process it is;
+    /// this says only which kind of program the tool understands.
+    fn records_running(&self, _program: &str) -> bool {
+        false
+    }
+
+    /// How to record a program that runs already, and how to end the
+    /// recording while the program goes on (contract 3.44). The commands
+    /// name the process of `request`, which the host has checked, and no
+    /// other.
+    fn attach_profile(
+        &self,
+        _project: &ProjectDescriptor,
+        _request: &crate::profiling::AttachRequest,
+    ) -> Result<crate::profiling::AttachPlan, ProviderError> {
         Err(ProviderError::unsupported(
             self.id(),
             ProviderRole::Profiling,

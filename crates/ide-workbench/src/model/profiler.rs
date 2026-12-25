@@ -198,6 +198,12 @@ impl ProfilerView {
         }
     }
 
+    /// Show `id` as soon as it is read.
+    pub fn show_when_read(&mut self, id: ProfileId) {
+        self.opening = Some(id);
+        self.stale();
+    }
+
     /// Start naming `id` to keep it (or rename it when it is kept).
     pub fn start_naming(&mut self, id: ProfileId) {
         let name = self

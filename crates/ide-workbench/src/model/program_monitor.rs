@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use ide_core::Ide;
 use ide_core::launch_record::{LaunchRecord, LaunchVariable, VariableSource};
+use ide_core::profiling::ProfileId;
 use ide_core::program_history::{Figures, Point, ProgramHistory, ProgramId, is_gap};
 use ide_core::resource_monitor::{MemoryMeasure, ProcessFigure, ResourceAction, SAMPLE_INTERVAL};
 use ide_core::tasks::TaskId;
@@ -49,6 +50,18 @@ pub struct ProgramView {
     pub stop: Option<ResourceAction>,
     /// The task that runs it again, once it ended.
     pub again: Option<TaskId>,
+    /// Its processes that can be recorded while they run.
+    pub record: Vec<Recordable>,
+    /// The recording in progress.
+    pub recording: Option<ProfileId>,
+}
+
+/// A process a profiler can record without restarting it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recordable {
+    pub pid: u32,
+    /// `java, process 4321`.
+    pub name: String,
 }
 
 /// How a program was started, as the window lists it.
@@ -151,6 +164,18 @@ pub fn programs(ide: &Ide, now: Instant) -> Vec<ProgramView> {
                 view.again = (ide.task_run(run))
                     .map(|r| r.task)
                     .filter(|task| ide.task_config(task).is_some());
+            }
+            view.recording = ide.recording_of(p.id);
+            view.record = (ide.recordable_processes(p.id).into_iter())
+                .map(|(pid, name)| Recordable {
+                    pid,
+                    name: format!("{name}, process {pid}"),
+                })
+                .collect();
+            if ide.profiled_only_from_start(p.id) {
+                view.notes.push(
+                    "This program can't be recorded while it runs. Start it with a profile configuration instead.".to_owned(),
+                );
             }
             view
         })
@@ -283,6 +308,8 @@ fn program(
             ProgramId::Task(run) => ResourceAction::CancelTask(run),
             ProgramId::Debug(id) => ResourceAction::StopDebugSession(id),
         }),
+        record: Vec::new(),
+        recording: None,
         again: None,
     }
 }

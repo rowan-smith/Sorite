@@ -2716,6 +2716,71 @@ fn program_over_time(theme: &str) {
     h.state_mut().ide.cancel_task(run);
 }
 
+/// A running Java program recorded without restarting it.
+fn record_running(theme: &str) {
+    use ide_core::languages::provider::TaskAction;
+    use ide_core::tasks::{TaskCommand, TaskConfig};
+    let ws = example(theme, "java");
+    std::fs::write(
+        ws.path("ImportOrders.java"),
+        "import java.util.*;\n\n\
+         public class ImportOrders {\n  \
+           static double price(int[] basket) {\n    \
+             double sum = 0;\n    \
+             for (int n : basket) sum += Math.sqrt(n) * 1.2;\n    \
+             return sum;\n  \
+           }\n\n  \
+           static int[] read(Random orders) {\n    \
+             return orders.ints(20_000, 1, 500).toArray();\n  \
+           }\n\n  \
+           public static void main(String[] args) {\n    \
+             Random orders = new Random(7);\n    \
+             double total = 0;\n    \
+             while (total >= 0) {\n      \
+               int[] basket = read(orders);\n      \
+               for (int i = 0; i < 10; i++) total += price(basket);\n    \
+             }\n  \
+           }\n\
+         }\n",
+    )
+    .unwrap();
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("ImportOrders.java"));
+    let mut config = TaskConfig::custom("Import orders", TaskAction::Run, "java");
+    if let TaskCommand::Custom { args, .. } = &mut config.command {
+        *args = vec!["ImportOrders.java".into()];
+    }
+    let ide = &mut h.state_mut().ide;
+    let task = ide.add_custom_task(config).unwrap();
+    let run = ide.run_task(&task).unwrap();
+    h.state_mut().show_view("resources");
+    for samples in 1..=12 {
+        wait_long(&mut h, "samples of the program", |app| {
+            (app.ide.program_histories().first()).is_some_and(|p| p.points().len() >= samples)
+        });
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        h.state_mut().ide.refresh_resources();
+    }
+    settle(&mut h);
+    shoot(&mut h, "guides/profiling-and-resources/record", theme);
+    let record = h.get_all_by_label_contains("Record CPU of java").next();
+    record.unwrap().click();
+    let program = ide_core::program_history::ProgramId::Task(run);
+    wait_long(&mut h, "the recording", |app| {
+        (app.ide.recording_of(program)).is_some_and(|id| app.ide.profile_records(id))
+    });
+    for _ in 0..5 {
+        settle(&mut h);
+        h.state_mut().ide.refresh_resources();
+    }
+    settle(&mut h);
+    h.get_by_label("Stop recording Import orders").click();
+    wait_long(&mut h, "the profile", |app| app.profiler.selected.is_some());
+    settle(&mut h);
+    shoot(&mut h, "guides/profiling-and-resources/recorded", theme);
+    h.state_mut().ide.cancel_task(run);
+}
+
 fn dependencies_view(theme: &str) {
     // The .NET example: a test project with three NuGet packages.
     tool_window_expanded(
@@ -4305,6 +4370,11 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     (
         "guides/profiling-and-resources/program",
         program_over_time,
+        DARK,
+    ),
+    (
+        "guides/profiling-and-resources/record",
+        record_running,
         DARK,
     ),
     (

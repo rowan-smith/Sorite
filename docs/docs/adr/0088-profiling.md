@@ -22,7 +22,7 @@ Phase 3 031 asks for CPU profiles of a person's program (start, stop, cancel; ho
 
 - Each further profiler (py-spy, `perf`, async-profiler) is a provider plan plus, at most, a reader for its format, a conversion step and frame locations (see the addendum); the core does not change.
 - Node writes its capture only when the program exits by itself; a stopped Node profile says so instead of showing nothing.
-- Attaching to a running process, and memory, allocation, GC and contention profiles, are not built (P2).
+- Attaching to a running process (since 2026-12-25 for [Java programs Sorite started](../architecture/profiling.md#running-program)), and memory, allocation, GC and contention profiles, are not built (P2).
 - Captures are not kept across sessions; history is the session's list.
 
 ## Addendum: conversion and frame locations (Phase 3 032 and 033, accepted 2026-12-15)
@@ -46,4 +46,4 @@ Rejected: reading `.nettrace` or `.jfr` in Sorite (two large binary formats for 
 
 ## Amendment 2026-12-23: launched application monitoring and profiler integration
 
-Owner requests P4-037A live attachment and optional counters through the existing profiling role and launched Application Monitor. Preserve launch-only plans and one shared bounded reader/state, explicit user consent, verified local owned identity, trust, tool/version compatibility and cleanup. Attached collector stop does not stop target. Only reviewed provider plans; no arbitrary process attachment, privilege escalation, raw live environment reads or new agent/remote authority. Core contracts extended minimally and reviewed before rollout; first real supported slice, other unavailable collectors labelled. Existing capture privacy/retention stays. See [profiling](../architecture/profiling.md#amendment-2026-12-23-launched-application-monitoring-and-profiler-integration).
+Owner requests P4-037A live attachment and optional counters through the existing profiling role and launched Application Monitor. Preserve launch-only plans and one shared bounded reader/state, explicit user consent, verified local owned identity, trust, tool/version compatibility and cleanup. Attached collector stop does not stop target. Only reviewed provider plans; no arbitrary process attachment, privilege escalation, raw live environment reads or new agent/remote authority. Core contracts extended minimally and reviewed before rollout; first real supported slice, other unavailable collectors labelled. Existing capture privacy/retention stays. Built for Java on 2026-12-25 ([how it works](../architecture/profiling.md#running-program)); no other tool here can yet. See [profiling](../architecture/profiling.md#amendment-2026-12-23-launched-application-monitoring-and-profiler-integration).

@@ -288,7 +288,7 @@ const SUBSYSTEMS: &[(&str, &[&str])] = &[
         ],
     ),
     ("output", &["output.rs"]),
-    ("profiling", &["profiling.rs"]),
+    ("profiling", &["profiling.rs", "profiling/live.rs"]),
     (
         "project_model",
         &["project_model.rs", "project_model/evaluation.rs"],
@@ -343,6 +343,12 @@ const SUBSYSTEMS: &[(&str, &[&str])] = &[
 /// Moving them to a neutral module is in P4-040's findings register
 /// (`next-impl/phase-4/040`); a new entry needs a reason of the same kind.
 const ALLOWED: &[(&str, &str, &[&str], &str)] = &[
+    (
+        "profiling",
+        "resource_monitor",
+        &["ProgramId"],
+        "a recording names the measured program whose process it is of (P4-037A)",
+    ),
     (
         "coverage",
         "tasks",

@@ -315,6 +315,87 @@ fn a_java_program_is_recorded_converted_and_its_hot_method_opens_at_its_line() {
     assert!(!folder.exists());
 }
 
+/// Works sixty calls deep until it is stopped.
+const DEEP_JAVA: &str = "public class Deep {
+  static double sink;
+  static double down(int n) {
+    if (n > 0) return down(n - 1) + 1;
+    double x = 0;
+    for (int i = 0; i < 200000; i++) x += Math.sqrt(i);
+    return x;
+  }
+  static Object[] keep = new Object[64];
+  public static void main(String[] args) {
+    for (int i = 0; ; i++) {
+      sink += down(40);
+      keep[i % 64] = new byte[100000];
+    }
+  }
+}
+";
+
+#[test]
+#[ignore = "needs a JDK; run with --ignored"]
+fn a_running_java_program_is_recorded_with_whole_stacks_and_goes_on() {
+    use ide_core::program_history::ProgramId;
+    use ide_core::tasks::{TaskCommand, TaskConfig};
+    use ide_languages::profiling::ProfileKind;
+    if !have_jdk() {
+        return;
+    }
+    // Run in the project's folder, which is not one of its source folders.
+    let pom = "<project><modelVersion>4.0.0</modelVersion><groupId>x</groupId>\
+               <artifactId>deep</artifactId><version>1</version></project>";
+    let source = "src/main/java/Deep.java";
+    let files = [("pom.xml", pom), (source, DEEP_JAVA)];
+    let (f, mut ide) = open_project(&files, "java", "", &[]);
+    let action = ide_languages::provider::TaskAction::Run;
+    let mut config = TaskConfig::custom("deep", action, "java");
+    if let TaskCommand::Custom { args, .. } = &mut config.command {
+        *args = vec![source.into()];
+    }
+    let task = ide.add_custom_task(config).unwrap();
+    let run = ide.run_task(&task).unwrap();
+    let program = ProgramId::Task(run);
+    ide.set_resource_monitor_visible(true);
+    wait(&mut ide, "the program", 60, |ide| {
+        !ide.recordable_processes(program).is_empty()
+    });
+    for kind in [ProfileKind::Cpu, ProfileKind::Allocations] {
+        let (pid, _) = ide.recordable_processes(program)[0].clone();
+        let id = ide.record_process(program, pid, kind).unwrap();
+        wait(&mut ide, "the recording", 60, |ide| {
+            ide.profile_records(id) || state(ide, id).is_finished()
+        });
+        // What is recorded is work over time, so some has to pass.
+        let until = Instant::now() + Duration::from_secs(4);
+        wait(&mut ide, "some work", 10, |_| Instant::now() > until);
+        ide.stop_profile(id).unwrap();
+        wait(&mut ide, "the profile", 120, |ide| {
+            state(ide, id).is_finished()
+        });
+        let entries = ide.performance_profiles();
+        assert_eq!(state(&ide, id), ProfileState::Ready, "{entries:?}");
+        assert!(ide.task_run(run).unwrap().state.is_active(), "it goes on");
+        let profile = ide.performance_profile(id).unwrap();
+        let top = profile.hotspots(20);
+        let main = (top.iter())
+            .find(|h| profile.frame(h.frame).name == "Deep.main")
+            .unwrap_or_else(|| panic!("no Deep.main: {top:?}"));
+        assert!(main.total_weight * 2 > profile.total(), "{top:?}");
+        if kind == ProfileKind::Cpu {
+            // `main` is forty calls above the work: `jfr print` alone
+            // would have cut it off.
+            let (rects, _) = profile.flame(0.01);
+            let deepest = rects.iter().map(|r| r.depth).max();
+            assert!(deepest > Some(40), "{deepest:?}");
+            let (path, _) = ide.profile_frame_location(id, main.frame).unwrap();
+            assert_eq!(path, f.root.join(source));
+        }
+    }
+    ide.cancel_task(run);
+}
+
 #[test]
 #[ignore = "needs a JDK; run with --ignored"]
 fn an_unbuilt_java_class_is_refused_and_a_cancelled_recording_leaves_nothing() {
@@ -952,7 +1033,9 @@ fn allocation_profile(ide: &mut Ide, seconds: u64) -> (ProfileId, PathBuf) {
         ProfileSource::Run { run, .. } => {
             ide.task_output(run, ide_languages::provider::OutputStream::Stderr)
         }
-        ProfileSource::Imported { .. } | ProfileSource::Kept { .. } => None,
+        ProfileSource::Attached { .. }
+        | ProfileSource::Imported { .. }
+        | ProfileSource::Kept { .. } => None,
     };
     assert_eq!(
         state(ide, id),

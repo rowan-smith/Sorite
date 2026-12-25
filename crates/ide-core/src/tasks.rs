@@ -677,6 +677,11 @@ impl TaskState {
         })
     }
 
+    /// Who answers for a run.
+    pub(crate) fn run_holder(&self, id: RunId) -> Option<ide_process::Holder> {
+        self.run(id).map(|shared| shared.holder)
+    }
+
     pub(crate) fn run_project(&self, id: RunId) -> Option<String> {
         self.run(id)
             .and_then(|shared| shared.config.project.clone())

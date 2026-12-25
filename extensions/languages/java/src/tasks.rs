@@ -91,6 +91,16 @@ impl LanguageProvider for JavaTasks {
     ) -> Result<ide_language_api::profiling::ProfilePlan, ProviderError> {
         crate::profiling::plan(project, request)
     }
+    fn records_running(&self, program: &str) -> bool {
+        crate::profiling::is_java(program)
+    }
+    fn attach_profile(
+        &self,
+        _project: &ProjectDescriptor,
+        request: &ide_language_api::profiling::AttachRequest,
+    ) -> Result<ide_language_api::profiling::AttachPlan, ProviderError> {
+        Ok(crate::profiling::attach(request))
+    }
     fn locate_profile_frames(
         &self,
         project: &ProjectDescriptor,

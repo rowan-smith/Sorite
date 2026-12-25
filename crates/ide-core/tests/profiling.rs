@@ -292,13 +292,15 @@ use std::sync::Arc;
 use ide_core::ProjectsState;
 use ide_core::languages::LanguageId;
 use ide_core::languages::profiling::{
-    CAPTURE_PLACEHOLDER, CaptureFormat, FrameQuery, FrameSource, ProfileConversion, ProfilePlan,
-    ProfileRequest,
+    AttachCommand, AttachPlan, AttachRequest, CAPTURE_PLACEHOLDER, CaptureFormat, FrameQuery,
+    FrameSource, ProfileConversion, ProfileKind, ProfilePlan, ProfileRequest,
 };
 use ide_core::languages::provider::{
     CancelToken, LanguageProvider, ProjectDescriptor, ProviderError, ProviderId, ProviderRole,
-    WorkspaceSnapshot,
+    TaskAction, WorkspaceSnapshot,
 };
+use ide_core::program_history::ProgramId;
+use ide_core::tasks::{RunId, TaskCommand, TaskConfig};
 
 fn built(package: &str, bin: &str) -> PathBuf {
     let exe = std::env::current_exe().unwrap();
@@ -415,6 +417,59 @@ impl LanguageProvider for Prof {
             capture_on_stop: false,
             requires: "nothing".into(),
             convert,
+        })
+    }
+    fn records_running(&self, program: &str) -> bool {
+        self.lang != "profc" && program.starts_with("ide-fake-proc")
+    }
+    fn attach_profile(
+        &self,
+        project: &ProjectDescriptor,
+        request: &AttachRequest,
+    ) -> Result<AttachPlan, ProviderError> {
+        let folder = if self.lang == "profb" {
+            &project.root
+        } else {
+            &request.folder
+        };
+        let capture = folder.join("live.folded");
+        let command = |steps: &[String]| AttachCommand {
+            program: self.proc.display().to_string(),
+            args: std::iter::once("script".to_owned())
+                .chain(steps.iter().cloned())
+                .collect(),
+        };
+        let said = fs::read_to_string(project.root.join(".refuse"));
+        let write = format!(
+            "copy:{}=>{}",
+            project.root.join("known.folded").display(),
+            capture.display()
+        );
+        let log = project.root.join("stopped");
+        let stopped = format!(
+            "copy:{}=>{}",
+            project.root.join("known.folded").display(),
+            log.display()
+        );
+        Ok(AttachPlan {
+            profiler: "live sampler".into(),
+            start: command(&[
+                format!(
+                    "sleep:{}",
+                    if project.root.join(".slow").exists() {
+                        1000
+                    } else {
+                        0
+                    }
+                ),
+                format!("out:{}", said.as_deref().unwrap_or("Recording on")),
+            ]),
+            started: "Recording on".into(),
+            stop: command(&[write, stopped]),
+            capture,
+            format: CaptureFormat::Folded,
+            requires: "nothing".into(),
+            convert: None,
         })
     }
     fn locate_profile_frames(
@@ -832,5 +887,133 @@ fn allocation_profiles_compare_only_within_one_format_and_differences_are_noted(
     assert!(
         notes.iter().any(|n| n.contains("different profilers")),
         "{notes:?}"
+    );
+}
+
+// ---- a program that runs already (P4-037A) ----------------------------------------
+
+/// Run the fake process in `folder` until it is stopped, and wait for the
+/// monitor to have measured it.
+fn running(ide: &mut Ide, folder: &str) -> (RunId, u32) {
+    let program = built("ide-process", "ide-fake-proc");
+    let mut config = TaskConfig::custom(folder, TaskAction::Run, program.display().to_string());
+    if let TaskCommand::Custom { args, .. } = &mut config.command {
+        *args = vec!["sleep".into()];
+    }
+    config.cwd = Some(folder.into());
+    let task = ide.add_custom_task(config).unwrap();
+    let run = ide.run_task(&task).unwrap();
+    ide.set_resource_monitor_visible(true);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        ide.poll(Instant::now());
+        let measured = ide.program_histories();
+        let program = measured.iter().find(|h| h.id == ProgramId::Task(run));
+        if let Some(root) = program.and_then(|p| p.processes.first()) {
+            return (run, root.pid);
+        }
+        assert!(Instant::now() < deadline, "the program is not measured");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Poll until the start of a recording is through.
+fn recording_started(ide: &mut Ide, id: ProfileId) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !ide.profile_records(id) {
+        assert!(
+            Instant::now() < deadline,
+            "{:?}",
+            ide.performance_profiles()
+        );
+        ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_running_program_is_recorded_and_goes_on() {
+    let (_f, mut ide) = synthetic(true);
+    let (run, pid) = running(&mut ide, "a");
+    let program = ProgramId::Task(run);
+    let listed = ide.recordable_processes(program);
+    assert_eq!(listed.iter().map(|p| p.0).collect::<Vec<_>>(), [pid]);
+    assert!(!ide.profiled_only_from_start(program));
+    // Only a process of that program: neither this test nor its parent.
+    let own = std::process::id();
+    let why = ide.record_process(program, own, ProfileKind::Cpu);
+    assert!(why.unwrap_err().contains("not one of the program's"));
+
+    let id = ide.record_process(program, pid, ProfileKind::Cpu).unwrap();
+    assert_eq!(ide.recording_of(program), Some(id));
+    let again = ide.record_process(program, pid, ProfileKind::Cpu);
+    assert!(again.unwrap_err().contains("being recorded already"));
+    let folder = ide.profile_capture_folder(id).unwrap();
+    // Asked for at once: it waits for the start, then ends the recording.
+    ide.stop_profile(id).unwrap();
+    assert_eq!(read(&mut ide, id), ProfileState::Ready);
+    assert_eq!(ide.performance_profile(id).unwrap().total(), 10);
+    assert_eq!(ide.recording_of(program), None);
+    assert!(ide.task_run(run).unwrap().state.is_active(), "it goes on");
+    ide.delete_profile(id).unwrap();
+    assert!(!folder.exists());
+
+    // Ended with the program: nothing was written, and it says so.
+    let id = ide.record_process(program, pid, ProfileKind::Cpu).unwrap();
+    recording_started(&mut ide, id);
+    ide.cancel_task(run);
+    let ProfileState::Failed(why) = read(&mut ide, id) else {
+        panic!("a recording without a file was read");
+    };
+    assert!(why.contains("ended before the recording"), "{why}");
+    let ended = ide.record_process(program, pid, ProfileKind::Cpu);
+    assert!(ended.unwrap_err().contains("no longer running"));
+}
+
+#[test]
+fn a_cancelled_recording_is_ended_in_the_program_and_its_file_deleted() {
+    let (f, mut ide) = synthetic(true);
+    // Cancelled while the start is still on its way.
+    fs::write(f.root.join("a/.slow"), "").unwrap();
+    let (run, pid) = running(&mut ide, "a");
+    let program = ProgramId::Task(run);
+    let id = ide.record_process(program, pid, ProfileKind::Cpu).unwrap();
+    let folder = ide.profile_capture_folder(id).unwrap();
+    ide.cancel_profile(id).unwrap();
+    assert_eq!(ide.recording_of(program), None);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while folder.exists() {
+        assert!(Instant::now() < deadline, "the capture folder stays");
+        ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(f.root.join("a/stopped").exists(), "it was ended first");
+    assert!(ide.task_run(run).unwrap().state.is_active(), "it goes on");
+}
+
+#[test]
+fn a_recording_is_refused_with_the_tools_reason_and_never_leaves_its_folder() {
+    let (f, mut ide) = synthetic(true);
+    let (run, pid) = running(&mut ide, "a");
+    fs::write(f.root.join("a/.refuse"), "Sampling is not possible here").unwrap();
+    let id = ide.record_process(ProgramId::Task(run), pid, ProfileKind::Cpu);
+    let ProfileState::Failed(why) = read(&mut ide, id.unwrap()) else {
+        panic!("a refused recording was read");
+    };
+    assert_eq!(why, "Sampling is not possible here");
+
+    let (run, pid) = running(&mut ide, "b");
+    let why = ide.record_process(ProgramId::Task(run), pid, ProfileKind::Cpu);
+    assert!(why.unwrap_err().contains("outside the private folder"));
+
+    // A profiler that only starts programs offers nothing here.
+    let (run, _) = running(&mut ide, "c");
+    assert!(ide.recordable_processes(ProgramId::Task(run)).is_empty());
+    assert!(ide.profiled_only_from_start(ProgramId::Task(run)));
+
+    ide.set_workspace_trust(false).unwrap();
+    assert!(
+        ide.record_process(ProgramId::Task(run), pid, ProfileKind::Cpu)
+            .is_err()
     );
 }

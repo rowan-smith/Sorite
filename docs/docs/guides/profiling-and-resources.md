@@ -64,7 +64,7 @@ Allocation profiles are compared only with other allocation profiles. Node and J
 
 **Stop Profiling** keeps what the profiler wrote; most profilers write only when the program ends, so a stopped run usually has no profile and says so.
 
-**Import Profile…** opens a capture made elsewhere: folded stacks, Chrome `.cpuprofile`, speedscope JSON (including memray's), `jfr print --json`, `perf script` output, V8 heap profiles and Massif files. **Export Profile…** saves one.
+**Import Profile…** opens a capture made elsewhere: folded stacks, Chrome `.cpuprofile`, speedscope JSON (including memray's), `jfr print` (text or JSON), `perf script` output, V8 heap profiles and Massif files. **Export Profile…** saves one.
 
 ### Compare and keep profiles
 
@@ -74,7 +74,7 @@ Allocation profiles are compared only with other allocation profiles. Node and J
 
 :::note[Nothing is raised]
 
-Sorite never runs `sudo`, never changes `kernel.perf_event_paranoid` and never attaches to other processes. Native profiling with `perf` is refused off Linux, and with the reason when the system does not allow it. py-spy needs root on macOS, so it fails there with py-spy's own message.
+Sorite never runs `sudo`, never changes `kernel.perf_event_paranoid` and never records a program it did not start. Native profiling with `perf` is refused off Linux, and with the reason when the system does not allow it. py-spy needs root on macOS, so it fails there with py-spy's own message.
 
 :::
 
@@ -106,6 +106,22 @@ While you run or debug something, **Your programs** at the top of the **Resource
 - These are the values at the start. Sorite does not look into the running program, which may have changed them.
 - For a debugged program the list has only what you and the project set, because the debugger passes on its own variables too.
 
+#### Record a running Java program {#record-running}
+
+When something is slow right now, you don't have to start again under a profiler. Under the charts of a running Java program, choose **Record CPU** or **Record Allocations**.
+
+![The Resources window beside a running Java program: its CPU and memory over time, its one process, and the buttons Record CPU and Record Allocations.](/img/docs/guides/profiling-and-resources/record-dark.png)
+
+Let it work for a while, then choose **Stop Recording**. The program goes on, and the Profiler opens with what took the time.
+
+![The Profiler with the recording: half of the time in the random number generator and half in ImportOrders.price, while the program is still running.](/img/docs/guides/profiling-and-resources/recorded-dark.png)
+
+- It needs a JDK 11 or later (`jcmd` and `jfr`), and the program must run as you.
+- The recording keeps the last 10 minutes, at most 100 MB. A program that ends first writes its recording as it closes, and Sorite shows that.
+- **Cancel** in the Profiler ends the recording and deletes it.
+- With several Java processes, for example Maven and the program it starts, each has its own buttons.
+- For other languages, start the program with a [profile configuration](#profile-a-program) instead.
+
 ### Everything Sorite started
 
 The **Resources** window (**View → Resources**, right dock) lists Sorite and everything it started, grouped by owner: language servers, builds and tests, debug sessions, terminals and package operations.
@@ -119,6 +135,6 @@ The **Resources** window (**View → Resources**, right dock) lists Sorite and e
 ## Limits
 
 - Allocation profiles for .NET, heap snapshots (retained sizes) and live runtime counters are not available yet.
-- No attaching to a running process. Only profiles you keep last beyond the session.
+- Only Java programs can be recorded while they run, and only those Sorite started. Only profiles you keep last beyond the session.
 
 Detail: [Profiling](../architecture/profiling.md), [Resource monitor](../architecture/resource-monitor.md).

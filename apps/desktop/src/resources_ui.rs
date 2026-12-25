@@ -5,10 +5,12 @@
 //! Controls go to the row's owner through the core, never to a process.
 
 use eframe::egui::{self, Role, WidgetInfo};
+use ide_core::languages::profiling::ProfileKind;
+use ide_core::profiling::ProfileId;
 use ide_core::program_history::ProgramId;
 use ide_core::resource_monitor::{MemoryMeasure, ResourceAction, ResourceRow, Sampling};
 use ide_core::tasks::TaskId;
-use ide_workbench::model::program_monitor::LaunchView;
+use ide_workbench::model::program_monitor::{LaunchView, ProgramView};
 use ide_workbench::model::resource_monitor::{self as model, Monitor};
 
 use ide_workbench::model::icons::Icon;
@@ -30,6 +32,8 @@ enum Act {
     ToggleLaunch(ProgramId),
     ToggleInherited,
     RunAgain(TaskId),
+    Record(ProgramId, u32, ProfileKind),
+    StopRecording(ProfileId),
 }
 
 impl SoriteApp {
@@ -60,6 +64,7 @@ impl SoriteApp {
         );
         let mut open = None;
         let mut again = None;
+        let mut recorded = None;
         let m = &mut self.resource_monitor;
         for act in acts {
             match act {
@@ -73,7 +78,17 @@ impl SoriteApp {
                 Act::ToggleLaunch(id) => m.toggle_launch(&self.ide, id),
                 Act::ToggleInherited => m.show_inherited = !m.show_inherited,
                 Act::RunAgain(task) => again = Some(task),
+                Act::Record(id, pid, kind) => m.record(&mut self.ide, id, pid, kind),
+                Act::StopRecording(id) => {
+                    if m.stop_recording(&mut self.ide, id) {
+                        recorded = Some(id);
+                    }
+                }
             }
+        }
+        if let Some(id) = recorded {
+            self.profiler.show_when_read(id);
+            self.show_view("profiler");
         }
         if let Some(task) = again {
             // Stays here: the new run's charts open by themselves.
@@ -255,6 +270,7 @@ fn programs(ui: &mut egui::Ui, m: &Monitor, labels: &mut Labels, acts: &mut Vec<
             for note in &p.notes {
                 ui.weak(note);
             }
+            record(ui, p, acts);
             let launch = (m.launch.as_ref()).and_then(|(id, l)| (*id == p.id).then_some(l));
             let name = format!("How {} was started", p.label);
             if fold(ui, launch.is_some(), "How it was started", &name) {
@@ -266,6 +282,39 @@ fn programs(ui: &mut egui::Ui, m: &Monitor, labels: &mut Labels, acts: &mut Vec<
         });
     }
     ui.add_space(sp.m);
+}
+
+/// The controls that record a running program.
+fn record(ui: &mut egui::Ui, p: &ProgramView, acts: &mut Vec<Act>) {
+    let mut button = |ui: &mut egui::Ui, text: &str, name: &str, act: Act| {
+        let b = ui.button(text);
+        b.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+        if b.clicked() {
+            acts.push(act);
+        }
+    };
+    if let Some(id) = p.recording {
+        ui.horizontal_wrapped(|ui| {
+            let name = format!("Stop recording {}", p.label);
+            button(ui, "Stop Recording", &name, Act::StopRecording(id));
+            ui.label("Recording. The program goes on when you stop.");
+        });
+        return;
+    }
+    for process in &p.record {
+        ui.horizontal_wrapped(|ui| {
+            for (text, kind) in [
+                ("Record CPU", ProfileKind::Cpu),
+                ("Record Allocations", ProfileKind::Allocations),
+            ] {
+                let name = format!("{text} of {}", process.name);
+                button(ui, text, &name, Act::Record(p.id, process.pid, kind));
+            }
+            if p.record.len() > 1 {
+                ui.weak(&process.name);
+            }
+        });
+    }
 }
 
 /// A folding heading; true when it is clicked.

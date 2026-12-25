@@ -1,7 +1,7 @@
 //! CPU profiling with Java Flight Recorder, built into the JDK (Phase 3
 //! 032). The program runs with `-XX:StartFlightRecording`, which writes a
 //! recording when the JVM exits; the JDK's own `jfr` tool then prints its
-//! execution samples as JSON for the host to read (contract 3.9). Frames
+//! execution samples for the host to read (contract 3.9). Frames
 //! carry a class, a method and a line; they are located in the project's
 //! sources by package and file name, as stack traces are.
 //!
@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 
 use ide_language_api::prelude::*;
 use ide_language_api::profiling::{
-    CAPTURE_PLACEHOLDER, CaptureFormat, FrameQuery, FrameSource, ProfileConversion, ProfileKind,
-    ProfilePlan, ProfileRequest,
+    AttachCommand, AttachPlan, AttachRequest, CAPTURE_PLACEHOLDER, CaptureFormat, FrameQuery,
+    FrameSource, ProfileConversion, ProfileKind, ProfilePlan, ProfileRequest,
 };
 
 /// The recording's file name inside the host's folder.
@@ -96,27 +96,89 @@ pub(crate) fn plan(
         // that is killed writes none.
         capture_on_stop: false,
         requires: "a JDK 11 or later (java and jfr)".into(),
-        convert: Some(ProfileConversion {
-            program: "jfr".into(),
-            args: vec![
-                "print".into(),
-                "--json".into(),
-                "--events".into(),
-                match request.kind {
-                    ProfileKind::Cpu => {
-                        "jdk.ExecutionSample,jdk.GarbageCollection,jdk.JavaMonitorEnter"
-                    }
-                    ProfileKind::Allocations => {
-                        "jdk.ObjectAllocationSample,jdk.GarbageCollection,jdk.JavaMonitorEnter"
-                    }
-                }
-                .into(),
-                CAPTURE_PLACEHOLDER.into(),
-            ],
-            requires: "the JDK's jfr tool (JDK 11 or later) on the PATH".into(),
-            output: None,
-        }),
+        convert: Some(conversion(request.kind)),
     })
+}
+
+/// Prints the recording for the host to read, with the stacks as they
+/// were recorded: `jfr` prints five frames unless told otherwise, and no
+/// recorder keeps more than 2048. As text, because the JSON of deep stacks
+/// is some fifty times larger and soon more than is read. In English, so that numbers have a point.
+fn conversion(kind: ProfileKind) -> ProfileConversion {
+    let events = match kind {
+        ProfileKind::Cpu => "jdk.ExecutionSample,jdk.GarbageCollection,jdk.JavaMonitorEnter",
+        ProfileKind::Allocations => {
+            "jdk.ObjectAllocationSample,jdk.GarbageCollection,jdk.JavaMonitorEnter"
+        }
+    };
+    ProfileConversion {
+        program: "jfr".into(),
+        args: [
+            "-J-Duser.language=en",
+            "print",
+            "--stack-depth",
+            "2048",
+            "--events",
+            events,
+            CAPTURE_PLACEHOLDER,
+        ]
+        .map(String::from)
+        .into(),
+        requires: "the JDK's jfr tool (JDK 11 or later) on the PATH".into(),
+        output: None,
+    }
+}
+
+/// The recording's name in the program, so that ending it ends no other.
+const RECORDING: &str = "sorite";
+
+/// Whether `program` is a Java virtual machine.
+pub(crate) fn is_java(program: &str) -> bool {
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    matches!(name, "java" | "java.exe" | "javaw.exe")
+}
+
+/// Record a running Java program through the JDK's `jcmd`, which asks the
+/// virtual machine to start and end a Flight Recorder recording. The
+/// virtual machine accepts its own user only, records itself, and writes
+/// the file; it goes on running, and writes the file too when it exits
+/// first. The recording keeps its latest ten minutes, at most 100 MB.
+pub(crate) fn attach(request: &AttachRequest) -> AttachPlan {
+    let capture = request.folder.join(CAPTURE);
+    let command = |args: &[String]| AttachCommand {
+        program: "jcmd".into(),
+        args: std::iter::once(request.process.to_string())
+            .chain(args.iter().cloned())
+            .collect(),
+    };
+    let name = format!("name={RECORDING}");
+    // The virtual machine splits what `jcmd` sends it at spaces.
+    let file = match capture.display().to_string() {
+        path if path.contains(' ') => format!("filename=\"{path}\""),
+        path => format!("filename={path}"),
+    };
+    AttachPlan {
+        profiler: match request.kind {
+            ProfileKind::Cpu => "Java Flight Recorder",
+            ProfileKind::Allocations => "Java Flight Recorder (allocations)",
+        }
+        .into(),
+        start: command(&[
+            "JFR.start".into(),
+            name.clone(),
+            "settings=profile".into(),
+            "maxage=10m".into(),
+            "maxsize=100M".into(),
+            "dumponexit=true".into(),
+            file.clone(),
+        ]),
+        started: "Started recording".into(),
+        stop: command(&["JFR.stop".into(), name, file]),
+        capture,
+        format: CaptureFormat::JfrJson,
+        requires: "a JDK 11 or later (jcmd and jfr)".into(),
+        convert: Some(conversion(request.kind)),
+    }
 }
 
 /// `shop.App`, `App`: Java identifiers joined by dots.
@@ -222,6 +284,34 @@ mod tests {
     }
 
     #[test]
+    fn a_running_program_is_recorded_through_its_own_virtual_machine() {
+        let p = attach(&AttachRequest {
+            process: 4321,
+            kind: ProfileKind::Cpu,
+            folder: "/private".into(),
+        });
+        for command in [&p.start, &p.stop] {
+            assert_eq!(command.program, "jcmd");
+            assert_eq!(command.args[0], "4321");
+            assert_eq!(command.args[2], "name=sorite", "never another recording");
+        }
+        assert_eq!(p.start.args[1], "JFR.start");
+        assert_eq!(p.stop.args[1], "JFR.stop");
+        assert!(p.capture.starts_with("/private"));
+        let spaced = attach(&AttachRequest {
+            process: 1,
+            kind: ProfileKind::Cpu,
+            folder: "/a b".into(),
+        });
+        let file = spaced.stop.args.last().unwrap();
+        assert!(file.starts_with("filename=\"/a b") && file.ends_with('"'));
+        let whole = p.convert.unwrap().args.join(" ");
+        assert!(whole.contains("--stack-depth 2048"), "{whole}");
+        assert!(is_java("java") && is_java("/opt/jdk/bin/java") && is_java("java.exe"));
+        assert!(!is_java("javac") && !is_java("node"));
+    }
+
+    #[test]
     fn files_jars_and_built_classes_run_under_the_flight_recorder() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -245,7 +335,7 @@ mod tests {
         let mut alloc = request(root, Some("Hot.java"));
         alloc.kind = ProfileKind::Allocations;
         let p = plan(&project(root), &alloc).unwrap();
-        let events = &p.convert.unwrap().args[3];
+        let events = &p.convert.unwrap().args[5];
         assert!(events.starts_with("jdk.ObjectAllocationSample"), "{events}");
 
         let p = plan(&project(root), &request(root, Some("app.jar"))).unwrap();
