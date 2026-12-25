@@ -126,6 +126,12 @@ fn main() {
                         let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut read);
                         println!("read {} bytes", read.len());
                     }
+                    // `line:`: one line, as a program that asks does.
+                    "line" => {
+                        let mut line = String::new();
+                        let _ = std::io::stdin().read_line(&mut line);
+                        println!("line [{}]", line.trim_end());
+                    }
                     "sleep" => std::thread::sleep(Duration::from_millis(rest.parse().unwrap_or(0))),
                     "exit" => std::process::exit(rest.parse().unwrap_or(0)),
                     // `copy:FROM=>TO`: a tool writing a report file.

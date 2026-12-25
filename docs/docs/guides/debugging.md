@@ -35,7 +35,7 @@ Evaluating a watch runs code in your program and can change it. Opening a value 
 
 :::
 
-![The Run/Debug Configurations dialog for "cargo run --bin shop": name, where it is stored, project, target, program, module, arguments, working folder, environment, runtime, launch profile and steps before launch.](/img/docs/guides/debugging/run-configurations-dark.png)
+![The Run/Debug Configurations dialog for "cargo run --bin shop": name, where it is stored, project, target, program, module, arguments, working folder, environment, runtime, build configuration, launch profile, console, page and steps before launch.](/img/docs/guides/debugging/run-configurations-dark.png)
 
 ## Predictions
 

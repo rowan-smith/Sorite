@@ -287,3 +287,60 @@ fn a_failing_dotnet_api_leaves_the_frontend_unstarted_and_says_why() {
     );
     ide.stop_run_session(&again).unwrap();
 }
+
+/// The build configuration of a run configuration reaches Cargo and
+/// MSBuild, and Debug finds what that build made (P4-037).
+#[test]
+#[ignore = "requires Cargo and the .NET SDK"]
+fn a_release_configuration_builds_and_runs_release() {
+    let f = fixture();
+    for (rel, text) in [
+        (
+            "tool/Cargo.toml",
+            "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\n",
+        ),
+        (
+            "tool/src/main.rs",
+            "fn main() { println!(\"rust debug={}\", cfg!(debug_assertions)); }\n",
+        ),
+        (
+            "api/Program.cs",
+            "#if DEBUG\nSystem.Console.WriteLine(\"dotnet debug=true\");\n#else\nSystem.Console.WriteLine(\"dotnet debug=false\");\n#endif\n",
+        ),
+    ] {
+        let path = f.root.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let mut ide = ide(&f);
+    for (language, target, name, chosen, debug) in [
+        ("rust", "tool/tool", "rust", None, "true"),
+        ("rust", "tool/tool", "rust", Some("release"), "false"),
+        ("csharp", "Api", "dotnet", None, "true"),
+        ("csharp", "Api", "dotnet", Some("Release"), "false"),
+    ] {
+        let id = format!("{name}-{debug}");
+        let mut config = RunConfiguration::new(&id, &id, RunKind::Launch);
+        // A build writes files that make the last discovery out of date.
+        ide.request_projects().unwrap();
+        wait(&mut ide, "projects", Duration::from_secs(60), |ide| {
+            matches!(ide.projects(), ProjectsState::Ready(_))
+        });
+        config.project = Some(project(&ide, language));
+        config.target = Some(target.into());
+        config.build_configuration = chosen.map(str::to_owned);
+        ide.save_run_configuration(config, Scope::Private, None)
+            .unwrap();
+        let session = ide.start_run_configuration(&id, RunMode::Run).unwrap();
+        wait(&mut ide, &id, Duration::from_secs(300), |ide| {
+            ide.run_session(&session).unwrap().is_finished()
+        });
+        let out = output(&ide, &session, 0);
+        assert!(
+            out.contains(&format!("{name} debug={debug}")),
+            "{id}: {out}"
+        );
+    }
+    assert!(f.root.join("tool/target/release").is_dir());
+    assert!(f.root.join("api/bin/Release").is_dir());
+}

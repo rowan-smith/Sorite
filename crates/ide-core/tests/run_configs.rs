@@ -872,3 +872,186 @@ fn a_session_of_several_steps_shows_them_on_its_notification() {
         ide.run_session(&solo).unwrap().is_finished()
     });
 }
+
+// ---- the terminal and the page (P4-037) ---------------------------------------
+
+use ide_core::runconfig::Console;
+
+fn screen(ide: &Ide, terminal: ide_core::terminals::TerminalId) -> String {
+    ide.terminal(terminal)
+        .map(|t| t.snapshot().rows.join("\n"))
+        .unwrap_or_default()
+}
+
+fn terminal_of(ide: &Ide, id: &RunSessionId) -> Option<ide_core::terminals::TerminalId> {
+    let run = *ide.run_session(id)?.components[0].runs.last()?;
+    ide.task_run(run)?.terminal
+}
+
+#[test]
+fn a_program_that_reads_input_runs_in_a_terminal() {
+    let f = fixture(None);
+    let mut ide = trusted(&f);
+    let mut config = fake(
+        "ask",
+        &["script", "out:name?", "line:", "env:WHO", "exit:3"],
+    );
+    config.console = Console::Terminal;
+    config.env = vec![ide_core::runconfig::EnvEntry::text("WHO", "me")];
+    ide.save_run_configuration(config, Scope::Private, None)
+        .unwrap();
+    let session = ide.start_run_configuration("ask", RunMode::Run).unwrap();
+    wait_until(&mut ide, "the question", |ide| {
+        terminal_of(ide, &session).is_some_and(|t| screen(ide, t).contains("name?"))
+    });
+    let terminal = terminal_of(&ide, &session).unwrap();
+    // The window shows it by itself, once.
+    assert_eq!(ide.take_opened_terminal(), Some(terminal));
+    assert_eq!(ide.take_opened_terminal(), None);
+    assert_eq!(states(&ide, &session), [ComponentState::Ready]);
+
+    ide.terminal(terminal).unwrap().write(b"Ada\r").unwrap();
+    wait_until(&mut ide, "the end", |ide| {
+        ide.run_session(&session).unwrap().is_finished()
+    });
+    assert_eq!(
+        states(&ide, &session),
+        [ComponentState::Failed("exit code 3".into())]
+    );
+    // What it wrote stays to be read, in the terminal only.
+    let text = screen(&ide, terminal);
+    assert!(
+        text.contains("line [Ada]") && text.contains("WHO=me"),
+        "{text}"
+    );
+    let run = ide.run_session(&session).unwrap().components[0].runs[0];
+    let out = ide
+        .task_output(run, ide_core::languages::provider::OutputStream::Stdout)
+        .unwrap();
+    assert_eq!(out, "");
+}
+
+#[test]
+fn stopping_closing_and_revoking_end_a_run_in_a_terminal() {
+    let f = fixture(None);
+    let mut ide = trusted(&f);
+    let mut config = fake("wait", &["script", "out:up", "sleep:60000"]);
+    config.console = Console::Terminal;
+    ide.save_run_configuration(config, Scope::Private, None)
+        .unwrap();
+    for how in ["stop", "close", "revoke"] {
+        let session = ide.start_run_configuration("wait", RunMode::Run).unwrap();
+        wait_until(&mut ide, "the program", |ide| {
+            terminal_of(ide, &session).is_some_and(|t| screen(ide, t).contains("up"))
+        });
+        let terminal = terminal_of(&ide, &session).unwrap();
+        let run = ide.run_session(&session).unwrap().components[0].runs[0];
+        match how {
+            "stop" => ide.stop_run_session(&session).unwrap(),
+            "close" => ide.close_terminal(terminal),
+            _ => ide.set_workspace_trust(false).unwrap(),
+        }
+        wait_until(&mut ide, how, |ide| {
+            ide.task_run(run).unwrap().state.is_finished()
+        });
+        // A stopped program's terminal stays to be read.
+        assert_eq!(ide.terminal(terminal).is_some(), how == "stop", "{how}");
+        if how == "stop" {
+            assert!(ide.terminal(terminal).unwrap().exit().is_some());
+            ide.close_terminal(terminal);
+        }
+    }
+    assert!(ide.start_run_configuration("wait", RunMode::Run).is_err());
+}
+
+#[test]
+fn a_terminal_cannot_be_ready_by_output_sorite_does_not_read() {
+    let f = fixture(None);
+    let mut ide = trusted(&f);
+    let mut config = fake("up", &["script", "out:up"]);
+    config.console = Console::Terminal;
+    ide.save_run_configuration(config, Scope::Private, None)
+        .unwrap();
+    let mut both = RunConfiguration::new("both", "Both", RunKind::Compound);
+    both.components = vec![Component {
+        configuration: "up".into(),
+        after: Vec::new(),
+        ready: Readiness::Output("up".into()),
+        timeout: None,
+    }];
+    ide.save_run_configuration(both, Scope::Private, None)
+        .unwrap();
+    let err = ide
+        .start_run_configuration("both", RunMode::Run)
+        .unwrap_err();
+    assert!(err.contains("does not read"), "{err}");
+}
+
+#[test]
+fn a_page_opens_once_the_program_listens_and_only_while_it_runs() {
+    let f = fixture(None);
+    let mut ide = trusted(&f);
+    // A port nothing listens on yet.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let page = format!("http://127.0.0.1:{port}/shop");
+    let mut config = fake("site", &["script", "sleep:60000"]);
+    config.browser = Some(page.clone());
+    ide.save_run_configuration(config, Scope::Private, None)
+        .unwrap();
+
+    let session = ide.start_run_configuration("site", RunMode::Run).unwrap();
+    wait_until(&mut ide, "the program", |ide| {
+        states(ide, &session) == [ComponentState::Ready]
+    });
+    let until = Instant::now() + Duration::from_millis(600);
+    while Instant::now() < until {
+        ide.poll(Instant::now());
+        assert!(ide.take_run_pages().is_empty(), "nothing listens yet");
+        ide.wait_for_background(Duration::from_millis(20));
+    }
+    let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    let mut opened = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while opened.is_empty() {
+        assert!(Instant::now() < deadline, "the page");
+        ide.poll(Instant::now());
+        opened = ide.take_run_pages();
+        ide.wait_for_background(Duration::from_millis(20));
+    }
+    assert_eq!(opened, [page]);
+    ide.stop_run_session(&session).unwrap();
+
+    // Stopped before anything listened: no page, whatever listens later.
+    drop(listener);
+    let session = ide.start_run_configuration("site", RunMode::Run).unwrap();
+    wait_until(&mut ide, "the program", |ide| {
+        states(ide, &session) == [ComponentState::Ready]
+    });
+    ide.stop_run_session(&session).unwrap();
+    let _listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    let until = Instant::now() + Duration::from_millis(600);
+    while Instant::now() < until {
+        ide.poll(Instant::now());
+        assert!(ide.take_run_pages().is_empty());
+        ide.wait_for_background(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_page_must_be_a_plain_web_address() {
+    for bad in ["file:///etc/passwd", "http://me:pw@localhost/"] {
+        let mut config = custom("c", "tool");
+        config.browser = Some(bad.into());
+        let issues = ide_core::runconfig::check(&config, Scope::Private);
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.severity == ide_core::runconfig::Severity::Error),
+            "{bad}"
+        );
+    }
+}

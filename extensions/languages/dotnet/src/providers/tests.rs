@@ -429,6 +429,28 @@ fn tasks_name_discovered_files_and_frameworks_only() {
             .resolve_task(&project, task)
             .map(|plan| plan.invocation)
     };
+    // A run configuration's build configuration (P4-037).
+    let release = TaskOptions {
+        configuration: Some("Release".into()),
+        terminal: false,
+    };
+    let in_release = |id: &str| {
+        let task = tasks.iter().find(|t| t.id == id).unwrap();
+        provider
+            .resolve_task_with(&project, task, &release)
+            .map(|plan| plan.invocation.args)
+    };
+    assert_eq!(
+        in_release("run:src/Shop.App/Shop.App.csproj").unwrap(),
+        [
+            "run",
+            "--project",
+            "src/Shop.App/Shop.App.csproj",
+            "--configuration",
+            "Release"
+        ]
+    );
+    assert!(in_release("restore").is_err());
     let build = argv("build").unwrap();
     assert_eq!(build.program, PathBuf::from("dotnet"));
     assert_eq!(build.args, ["build", "Shop.sln", "-nologo"]);
@@ -660,6 +682,7 @@ fn debug_plans_need_a_built_assembly() {
             program: dir.path().join("App.dll"),
             args: Vec::new(),
         },
+        adapter: None,
     };
     let err = DotnetDebug::new()
         .debug_plan(&missing)

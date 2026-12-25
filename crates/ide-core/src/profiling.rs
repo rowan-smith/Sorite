@@ -720,6 +720,8 @@ impl Ide {
                     .to_path_buf(),
             ),
             env,
+            configuration: None,
+            terminal: false,
         };
         self.profiling.make_room()?;
         let started = SystemTime::now();

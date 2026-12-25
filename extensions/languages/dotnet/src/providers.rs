@@ -25,8 +25,8 @@ use ide_language_api::prelude::{
     BuildArtifact, CancelToken, DebugConfig, DebugRequest, Invocation, LanguageId,
     LanguageProvider, LaunchPlan, LaunchProfile, OutputParser, OutputStream, ParsedItem,
     ProjectDescriptor, ProjectTarget, ProviderError, ProviderId, ProviderRole, RootMarker,
-    TargetKind, TaskAction, TaskDescriptor, TaskDiagnostic, TaskPlan, TaskSeverity, TestOutcome,
-    TestResult, ToolchainRequest, ToolchainStatus, WorkspaceSnapshot,
+    TargetKind, TaskAction, TaskDescriptor, TaskDiagnostic, TaskOptions, TaskPlan, TaskSeverity,
+    TestOutcome, TestResult, ToolchainRequest, ToolchainStatus, WorkspaceSnapshot,
 };
 
 /// Largest solution or project file read.
@@ -1458,6 +1458,35 @@ impl LanguageProvider for DotnetTasks {
             invocation: invocation(args),
             parser: parser(results),
         })
+    }
+
+    fn builds_configurations(&self, _project: &ProjectDescriptor) -> bool {
+        true
+    }
+
+    /// `--configuration`, before the program's own arguments.
+    fn resolve_task_with(
+        &self,
+        project: &ProjectDescriptor,
+        task: &TaskDescriptor,
+        options: &TaskOptions,
+    ) -> Result<TaskPlan, ProviderError> {
+        let mut plan = self.resolve_task(project, task)?;
+        if let Some(configuration) = &options.configuration {
+            let args = &mut plan.invocation.args;
+            if !matches!(
+                args.first().map(String::as_str),
+                Some("build" | "run" | "test")
+            ) {
+                return Err(options.refuse_configuration(configuration));
+            }
+            let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+            args.splice(
+                end..end,
+                ["--configuration".to_owned(), configuration.clone()],
+            );
+        }
+        Ok(plan)
     }
 }
 

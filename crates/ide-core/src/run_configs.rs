@@ -48,6 +48,7 @@ pub(crate) struct RunConfigState {
     loaded: bool,
     pub(crate) sessions: Vec<crate::run_sessions::RunSession>,
     pub(crate) next_session: u64,
+    pub(crate) pages: crate::run_pages::RunPages,
     /// The most recent start, for Rerun.
     pub(crate) last: Option<(String, crate::run_sessions::RunMode)>,
     /// Endpoints from shared files the person confirmed this session
@@ -61,6 +62,7 @@ pub(crate) struct RunConfigState {
 impl RunConfigState {
     pub(crate) fn new(paths: &crate::config::ConfigPaths) -> Self {
         Self {
+            pages: Default::default(),
             private_path: paths.run_configurations(),
             shared: Vec::new(),
             private: PrivateFile::default(),

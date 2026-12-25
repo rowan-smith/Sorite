@@ -2400,6 +2400,81 @@ fn run_configurations(theme: &str) {
     shoot(&mut h, "guides/debugging/run-configurations", theme);
 }
 
+/// How a configuration builds and where its program runs: the form's
+/// settings, and a program that asks for something in a terminal.
+fn run_settings(theme: &str) {
+    use ide_core::run_sessions::RunMode;
+    use ide_core::runconfig::{Console, RunConfiguration, RunKind, Scope};
+    let ws = example(theme, "rust");
+    let main = ws.path("src/main.rs");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &main);
+    wait_until(&mut h, "the project", |app| {
+        matches!(app.ide.projects(), ide_core::ProjectsState::Ready(_))
+    });
+    command(&mut h, ids::EDIT_CONFIGURATIONS);
+    frames(&mut h, 3);
+    h.get_by_label("Add Configuration").click();
+    frames(&mut h, 3);
+    h.get_by_label("From Your Projects").click();
+    frames(&mut h, 3);
+    h.get_all_by_label_contains("·  Launch")
+        .next()
+        .unwrap()
+        .click();
+    frames(&mut h, 3);
+    if let Some(crate::app::Dialog::RunConfigurations(editor)) = &mut h.state_mut().dialog {
+        let draft = editor.draft.as_mut().unwrap();
+        draft.build_configuration = "release".into();
+        draft.console = Console::Terminal;
+    }
+    frames(&mut h, 3);
+    h.get_by_label("Open in browser").scroll_to_me();
+    settle(&mut h);
+    shoot(&mut h, "guides/tasks/run-settings", theme);
+    h.state_mut().dialog = None;
+
+    let python = example(theme, "python");
+    std::fs::write(
+        python.path("ask.py"),
+        "from shop.prices import Item, basket_total\n\n\
+         name = input(\"Customer: \")\n\
+         count = int(input(\"Boxes of tea: \"))\n\
+         total = basket_total([Item(\"tea\", 1250)] * count)\n\
+         print(f\"{name} pays {total / 100:.2f}\")\n",
+    )
+    .unwrap();
+    let mut h = launch_trusted(&python);
+    open_file(&mut h, &python.path("ask.py"));
+    let mut config = RunConfiguration::new("ask", "Take an order", RunKind::Custom);
+    config.program = Some("python3".into());
+    config.args = vec!["ask.py".into()];
+    config.console = Console::Terminal;
+    let ide = &mut h.state_mut().ide;
+    ide.save_run_configuration(config, Scope::Private, None)
+        .unwrap();
+    ide.select_run_configuration("ask").unwrap();
+    ide.start_run_configuration("ask", RunMode::Run).unwrap();
+    let shows = |h: &mut Harness<'static, SoriteApp>, text: &'static str| {
+        wait_until(h, text, move |app| {
+            app.ide
+                .terminals()
+                .first()
+                .and_then(|(t, _)| app.ide.terminal(*t))
+                .is_some_and(|t| t.contents().contains(text))
+        });
+    };
+    for (question, answer) in [("Customer:", "Ada\r"), ("Boxes of tea:", "3\r")] {
+        shows(&mut h, question);
+        let id = h.state().ide.terminals()[0].0;
+        let terminal = h.state().ide.terminal(id).unwrap();
+        terminal.write(answer.as_bytes()).unwrap();
+    }
+    shows(&mut h, "Ada pays");
+    settle(&mut h);
+    shoot(&mut h, "guides/tasks/run-in-terminal", theme);
+}
+
 /// A run configuration with two steps before it: its notification card
 /// lists the plan while the steps run (AW-003).
 fn run_plan(theme: &str) {
@@ -3705,6 +3780,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         run_configurations,
         DARK,
     ),
+    ("guides/tasks/run-settings", run_settings, DARK),
     ("guides/local-history/local-history", local_history, DARK),
     ("guides/editor-appearance/appearance", appearance, BOTH),
     ("guides/keyboard/keymap", keyboard, DARK),

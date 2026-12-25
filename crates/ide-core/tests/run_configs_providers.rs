@@ -17,7 +17,7 @@ use ide_core::languages::provider::{
     BuildArtifact, CancelToken, DebugConfig, DebugRequest, Invocation, LanguageProvider,
     LaunchPlan, LaunchProfile, OutputParser, OutputStream, ParsedItem, ProjectDescriptor,
     ProjectTarget, ProviderError, ProviderId, ProviderRole, TargetKind, TaskAction, TaskDescriptor,
-    TaskPlan, WorkspaceSnapshot,
+    TaskOptions, TaskPlan, WorkspaceSnapshot,
 };
 use ide_core::run_sessions::{ComponentState, RunMode};
 use ide_core::runconfig::{RunConfiguration, RunKind, Scope};
@@ -82,6 +82,10 @@ impl LanguageProvider for FakeLang {
                     ..Default::default()
                 }],
             })
+            .map(|mut project| {
+                project.model.configurations = vec!["Debug".into(), "Release".into()];
+                project
+            })
             .collect())
     }
     fn tasks(&self, project: &ProjectDescriptor) -> Result<Vec<TaskDescriptor>, ProviderError> {
@@ -120,6 +124,28 @@ impl LanguageProvider for FakeLang {
             },
             parser: Box::new(Artifacts(project.root.join("app.txt"))),
         })
+    }
+    fn builds_configurations(&self, _: &ProjectDescriptor) -> bool {
+        self.lang == "apia"
+    }
+    fn resolve_task_with(
+        &self,
+        project: &ProjectDescriptor,
+        task: &TaskDescriptor,
+        options: &TaskOptions,
+    ) -> Result<TaskPlan, ProviderError> {
+        let mut plan = self.resolve_task(project, task)?;
+        if let Some(c) = &options.configuration {
+            plan.invocation.args.push(format!("out:as {c}"));
+        }
+        Ok(plan)
+    }
+    fn debug_adapters(&self) -> &'static [&'static str] {
+        if self.lang == "apia" {
+            &["one", "two"]
+        } else {
+            &[]
+        }
     }
     fn contract(&self) -> ide_contracts::ContractVersion {
         if self.lang == "olda" {
@@ -169,6 +195,10 @@ impl LanguageProvider for FakeLang {
             DebugRequest::Connect { .. } => return Err(DebugRequest::connect_refused("Fake")),
         };
         let _ = program;
+        let mut arguments = arguments;
+        if let Some(adapter) = &config.adapter {
+            arguments["env"]["ADAPTER"] = serde_json::json!(adapter);
+        }
         Ok(LaunchPlan {
             adapter: Invocation {
                 program: self.dap.clone(),
@@ -1031,30 +1061,108 @@ fn two_variants_of_one_target_keep_their_own_arguments() {
     }
 }
 
-/// A launch profile used to be kept in the form and ignored. Run and
-/// Debug both start with its values; the configuration's own win.
 #[test]
-fn a_preview_names_settings_that_do_nothing_yet() {
+fn a_build_configuration_reaches_run_and_the_build_before_debug() {
     let mut f = fixture();
     let mut config = RunConfiguration::new("release", "Release", RunKind::Launch);
     config.project = Some(project_of(&f.ide, "apia"));
     config.target = Some("app".into());
     config.build_configuration = Some("Release".into());
     f.ide
-        .save_run_configuration(config, Scope::Private, None)
+        .save_run_configuration(config.clone(), Scope::Private, None)
+        .unwrap();
+    let session = f
+        .ide
+        .start_run_configuration("release", RunMode::Run)
+        .unwrap();
+    wait(&mut f.ide, "the run", |ide| {
+        ide.run_session(&session).unwrap().is_finished()
+    });
+    let out = stdout(&f.ide, &session);
+    assert!(out.contains("arg:out:as Release"), "{out}");
+
+    let session = f
+        .ide
+        .start_run_configuration("release", RunMode::Debug)
+        .unwrap();
+    wait(&mut f.ide, "the debugger", |ide| {
+        ide.run_session(&session).unwrap().components[0]
+            .debug
+            .is_some()
+    });
+    let out = stdout(&f.ide, &session);
+    assert!(out.contains("as Release"), "the build before: {out}");
+    f.ide.stop_run_session(&session).unwrap();
+
+    // One the project does not have, and a project that has none to
+    // choose, are refused with what there is; nothing starts.
+    config.build_configuration = Some("Profile".into());
+    f.ide
+        .save_run_configuration(config.clone(), Scope::Private, Some("release"))
         .unwrap();
     for mode in [RunMode::Run, RunMode::Debug] {
+        let err = f.ide.start_run_configuration("release", mode).unwrap_err();
+        assert!(err.contains("it has Debug, Release"), "{err}");
         let preview = f.ide.run_configuration_preview("release", mode).unwrap();
-        let notes = &preview.components[0].notes;
         assert!(
-            notes
-                .iter()
-                .any(|n| n.contains("do not use the build configuration yet")),
-            "{notes:?}"
+            preview.components[0].notes.iter().any(|n| err.contains(n)),
+            "{preview:?}"
         );
     }
+    config.project = Some(project_of(&f.ide, "webb"));
+    f.ide
+        .save_run_configuration(config, Scope::Private, Some("release"))
+        .unwrap();
+    let err = f
+        .ide
+        .start_run_configuration("release", RunMode::Run)
+        .unwrap_err();
+    assert!(err.contains("offers no build configuration"), "{err}");
 }
 
+#[test]
+fn a_named_debug_adapter_is_used_or_refused() {
+    let mut f = fixture();
+    let project = project_of(&f.ide, "apia");
+    assert_eq!(f.ide.run_debug_adapters(&project), ["one", "two"]);
+    let mut config = RunConfiguration::new("api", "API", RunKind::Launch);
+    config.project = Some(project);
+    config.target = Some("app".into());
+    config.adapter = Some("two".into());
+    f.ide
+        .save_run_configuration(config.clone(), Scope::Private, None)
+        .unwrap();
+    let session = f
+        .ide
+        .start_run_configuration("api", RunMode::Debug)
+        .unwrap();
+    wait(&mut f.ide, "the debugger", |ide| {
+        ide.run_session(&session).unwrap().components[0]
+            .debug
+            .is_some()
+    });
+    let id = debug_id(&f.ide, &session, 0);
+    wait_console(&mut f.ide, id, "ENV ADAPTER=two");
+    f.ide.stop_run_session(&session).unwrap();
+
+    config.adapter = Some("three".into());
+    f.ide
+        .save_run_configuration(config, Scope::Private, Some("api"))
+        .unwrap();
+    let err = f
+        .ide
+        .start_run_configuration("api", RunMode::Debug)
+        .unwrap_err();
+    assert!(err.contains("it has one, two"), "{err}");
+    // Run uses no debugger.
+    let session = f.ide.start_run_configuration("api", RunMode::Run).unwrap();
+    wait(&mut f.ide, "the run", |ide| {
+        ide.run_session(&session).unwrap().is_finished()
+    });
+}
+
+/// A launch profile used to be kept in the form and ignored. Run and
+/// Debug both start with its values; the configuration's own win.
 #[test]
 fn a_launch_profile_reaches_run_and_debug_alike() {
     let mut f = fixture();

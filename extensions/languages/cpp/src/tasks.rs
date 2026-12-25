@@ -23,7 +23,7 @@ use crate::read_small;
 use ide_language_api::prelude::{
     BuildArtifact, Invocation, LanguageProvider, OutputParser, OutputStream, ParsedItem,
     ProjectDescriptor, ProviderError, ProviderId, ProviderRole, TargetKind, TaskAction,
-    TaskDescriptor, TaskDiagnostic, TaskPlan, TaskSeverity, TestOutcome, TestResult,
+    TaskDescriptor, TaskDiagnostic, TaskOptions, TaskPlan, TaskSeverity, TestOutcome, TestResult,
 };
 
 /// Largest test report read.
@@ -287,6 +287,47 @@ impl LanguageProvider for CppTasks {
         Ok(tasks)
     }
 
+    /// CMake, in the build folders Sorite sets up.
+    fn builds_configurations(&self, project: &ProjectDescriptor) -> bool {
+        System::of(project) == Some(System::Cmake)
+            && project
+                .model
+                .configurations
+                .iter()
+                .any(|c| build_dir(c).is_some())
+    }
+
+    fn resolve_task_with(
+        &self,
+        project: &ProjectDescriptor,
+        task: &TaskDescriptor,
+        options: &TaskOptions,
+    ) -> Result<TaskPlan, ProviderError> {
+        let Some(config) = &options.configuration else {
+            return self.resolve_task(project, task);
+        };
+        if build_dir(config).is_none() {
+            return Err(ProviderError::Invalid(format!(
+                "`{config}` is a CMake preset: use the preset's own task and clear the build configuration"
+            )));
+        }
+        let mut wanted = task.clone();
+        let mut parts = task.id.splitn(4, ':');
+        wanted.id = match (parts.next(), parts.next(), parts.next(), parts.next()) {
+            (Some("cmake"), Some(verb @ ("configure" | "build" | "test")), Some(_), None) => {
+                format!("cmake:{verb}:{config}")
+            }
+            (Some("cmake"), Some("target"), Some(_), Some(name)) => {
+                format!("cmake:target:{config}:{name}")
+            }
+            (Some("cmake"), Some("run"), Some(_), _) => {
+                format!("cmake:run:@{config}:{}", &task.id["cmake:run:".len()..])
+            }
+            _ => return Err(options.refuse_configuration(config)),
+        };
+        self.resolve_task(project, &wanted)
+    }
+
     fn resolve_task(
         &self,
         project: &ProjectDescriptor,
@@ -444,15 +485,20 @@ impl LanguageProvider for CppTasks {
                 ],
                 root.clone(),
             )
-        } else if let Some(name) = task.id.strip_prefix("cmake:run:") {
+        } else if let Some(rest) = task.id.strip_prefix("cmake:run:") {
+            // `@<configuration>:` comes from `resolve_task_with` only.
+            let (config, name) = rest
+                .strip_prefix('@')
+                .and_then(|r| r.split_once(':'))
+                .unwrap_or(("Debug", rest));
             if !targets_of(project, &[TargetKind::Binary, TargetKind::Test])
                 .iter()
                 .any(|t| t == name)
             {
                 return Err(unknown());
             }
-            let build = configured(&root, "Debug")?;
-            let program = model::read_codemodel(&build, Some("Debug"))
+            let build = configured(&root, config)?;
+            let program = model::read_codemodel(&build, Some(cmake_build_type(config)))
                 .ok()
                 .and_then(|targets| {
                     targets
@@ -462,7 +508,7 @@ impl LanguageProvider for CppTasks {
                 .and_then(|t| t.artifacts.into_iter().find(|a| a.is_file()))
                 .ok_or_else(|| {
                     ProviderError::Failed(format!(
-                        "{name} has not been built: run “CMake: build Debug” first"
+                        "{name} has not been built: run “CMake: build {config}” first"
                     ))
                 })?;
             parser.tests_from_output = tests.iter().any(|t| t == name);

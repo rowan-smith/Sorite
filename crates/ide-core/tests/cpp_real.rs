@@ -327,6 +327,39 @@ fn a_cmake_project_configures_builds_tests_and_runs() {
     let main = ok(&mut ide, "cmake:run:calc");
     assert!(output(&ide, main).contains("calc 5"));
 
+    // The same target in the release folder, chosen by a run
+    // configuration's build configuration (P4-037).
+    ok(&mut ide, "cmake:configure:Release");
+    configured(&mut ide, PROJECT);
+    {
+        use ide_core::run_sessions::{ComponentState, RunMode};
+        use ide_core::runconfig::{RunConfiguration, RunKind, Scope};
+        let mut build = RunConfiguration::new("release", "Release", RunKind::Build);
+        build.project = Some(PROJECT.into());
+        build.build_configuration = Some("Release".into());
+        let mut launch = RunConfiguration::new("calc", "Calc", RunKind::Launch);
+        launch.project = Some(PROJECT.into());
+        launch.target = Some("calc".into());
+        launch.build_configuration = Some("Release".into());
+        launch.before = vec!["release".into()];
+        for config in [build, launch] {
+            ide.save_run_configuration(config, Scope::Private, None)
+                .unwrap();
+        }
+        let session = ide.start_run_configuration("calc", RunMode::Run).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(300);
+        while !ide.run_session(&session).unwrap().is_finished() {
+            assert!(Instant::now() < deadline, "the release run");
+            ide.poll(Instant::now());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let component = ide.run_session(&session).unwrap().components[0].clone();
+        assert_eq!(component.state, ComponentState::Exited, "{component:?}");
+        let run = *component.runs.last().unwrap();
+        assert!(output(&ide, run).contains("calc 5"));
+        assert!(f.root.join("build-release/CMakeCache.txt").is_file());
+    }
+
     // A compile error is a problem at its line and column.
     f.write(
         "src/main.cpp",

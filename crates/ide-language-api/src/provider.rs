@@ -96,7 +96,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// ([`crate::relations::RelationProvider::key_prompt`]) and run
 /// configurations ([`crate::frameworks::FrameworkModule::run`]), P4-035. 3.36 added
 /// what a server lacks to run ([`crate::ServerConfig::runtime_gap`]),
-/// P4-037.
+/// and 3.37 how a run configuration wants its task and its debugger
+/// ([`LanguageProvider::resolve_task_with`],
+/// [`LanguageProvider::debug_adapters`]), P4-037.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -105,7 +107,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 36);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 37);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -567,6 +569,10 @@ pub struct DebugConfig {
     /// The debuggee's working folder (contract 3.1, same rule); `None`
     /// keeps the provider's choice.
     pub cwd: Option<PathBuf>,
+    /// The adapter to use, one of [`LanguageProvider::debug_adapters`]
+    /// (contract 3.37; the host checks the name). `None` leaves the
+    /// choice to the provider, which never falls back from a named one.
+    pub adapter: Option<String>,
 }
 
 impl DebugConfig {
@@ -1005,6 +1011,34 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
         _task: &TaskDescriptor,
     ) -> Result<TaskPlan, ProviderError> {
         Err(ProviderError::unsupported(self.id(), ProviderRole::Tasks))
+    }
+
+    /// Whether [`LanguageProvider::resolve_task_with`] can build `project`
+    /// in the configurations its model lists. Contract 3.37.
+    fn builds_configurations(&self, _project: &ProjectDescriptor) -> bool {
+        false
+    }
+
+    /// [`LanguageProvider::resolve_task`] the way a run configuration
+    /// wants it. A provider that cannot follow an option refuses it, as
+    /// this default does for a build configuration; it never drops one.
+    /// Contract 3.37.
+    fn resolve_task_with(
+        &self,
+        project: &ProjectDescriptor,
+        task: &TaskDescriptor,
+        options: &crate::task::TaskOptions,
+    ) -> Result<TaskPlan, ProviderError> {
+        match &options.configuration {
+            Some(configuration) => Err(options.refuse_configuration(configuration)),
+            None => self.resolve_task(project, task),
+        }
+    }
+
+    /// The names of the debug adapters a person can choose between, when
+    /// this provider works with several. Contract 3.37.
+    fn debug_adapters(&self) -> &'static [&'static str] {
+        &[]
     }
 
     fn debug_plan(&self, _config: &DebugConfig) -> Result<LaunchPlan, ProviderError> {

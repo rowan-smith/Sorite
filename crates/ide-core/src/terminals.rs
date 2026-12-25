@@ -110,6 +110,69 @@ impl TerminalState {
         Ok(id)
     }
 
+    /// Start a run configuration's program, checked as every task is, with
+    /// the variables a task gets. The terminal belongs to `root`.
+    fn open_run(
+        &mut self,
+        cx: &mut Cx<'_>,
+        root: &std::path::Path,
+        title: &str,
+        run: ide_process::ProcessSpec,
+    ) -> Result<TerminalId, String> {
+        if self.open.len() >= MAX_TERMINALS {
+            return Err(format!(
+                "at most {MAX_TERMINALS} terminals can be open; close one"
+            ));
+        }
+        // Windows starts a batch file through its shell, which would read
+        // these characters as its own.
+        let batch = run
+            .program
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+        let args: Vec<String> = run
+            .args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        if batch
+            && args
+                .iter()
+                .any(|a| a.contains(['"', '&', '|', '<', '>', '^', '%', '!', '\r', '\n']))
+        {
+            return Err(format!(
+                "{} is a batch file: its arguments cannot contain \" & | < > ^ % or ! in a terminal",
+                run.program.display()
+            ));
+        }
+        let mut spec = TerminalSpec::shell(&run.cwd);
+        spec.program = Some(run.program);
+        spec.args = args;
+        // The variables of `env_policy`, then the task's own.
+        spec.clean = true;
+        spec.env = ide_process::inherited_environment(run.env_policy)
+            .into_iter()
+            .chain(run.env)
+            .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+            .collect();
+        let terminal =
+            Terminal::spawn(spec, std::sync::Arc::clone(cx.waker)).map_err(|e| e.to_string())?;
+        self.next += 1;
+        let id = TerminalId(self.next);
+        self.open.push((id, title.to_owned(), terminal));
+        self.roots.push((id, root.to_path_buf()));
+        self.opened = Some(id);
+        cx.mark(Invalidation::Terminals);
+        Ok(id)
+    }
+
+    /// Kill a terminal's program; the terminal stays to be read.
+    pub(crate) fn end(&mut self, id: TerminalId) {
+        if let Some((.., terminal)) = self.open.iter_mut().find(|(t, ..)| *t == id) {
+            terminal.kill();
+        }
+    }
+
     /// Terminals inside services that still run, and whose they are.
     pub(crate) fn of_services(&self) -> Vec<(TerminalId, ide_contracts::ServiceConnectionId)> {
         self.services.clone()
@@ -276,6 +339,19 @@ impl Ide {
         terminals.open(&mut cx, authorization.root, &folder, rows, cols)
     }
 
+    /// A terminal for a run configuration's program.
+    pub(crate) fn open_run_terminal(
+        &mut self,
+        root: &std::path::Path,
+        title: &str,
+        spec: ide_process::ProcessSpec,
+    ) -> Result<TerminalId, String> {
+        self.authorize_scope(Permission::WorkspaceExecution, &spec.cwd)?;
+        let parts = self.parts(std::time::Instant::now());
+        let (mut cx, terminals) = (parts.cx, parts.terminals);
+        terminals.open_run(&mut cx, root, title, spec)
+    }
+
     /// Open terminals: id and display name.
     pub fn terminals(&self) -> Vec<(TerminalId, String)> {
         self.terminals.list()
@@ -292,9 +368,10 @@ impl Ide {
         terminals.close(&mut cx, id);
     }
 
-    /// The terminal inside a service that opened since the last time this
-    /// was asked: the person agreed to it a moment ago, so show it.
-    pub fn take_service_terminal(&mut self) -> Option<TerminalId> {
+    /// The terminal that opened by itself since the last time this was
+    /// asked, for a service or a run the person started a moment ago: show
+    /// it.
+    pub fn take_opened_terminal(&mut self) -> Option<TerminalId> {
         let id = self.terminals.opened.take()?;
         self.terminal(id).map(|_| id)
     }

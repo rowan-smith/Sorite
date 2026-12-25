@@ -176,3 +176,22 @@ pub struct TaskPlan {
     pub invocation: Invocation,
     pub parser: Box<dyn OutputParser>,
 }
+
+/// How a run configuration wants a task resolved (contract 3.37).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskOptions {
+    /// Build in this configuration, one the project's model lists.
+    pub configuration: Option<String>,
+    /// The program runs in a terminal: its output is for the person, not
+    /// for the parser, so a tool is not asked for a machine format.
+    pub terminal: bool,
+}
+
+impl TaskOptions {
+    /// The refusal of a task that has no build configurations.
+    pub fn refuse_configuration(&self, configuration: &str) -> crate::provider::ProviderError {
+        crate::provider::ProviderError::Invalid(format!(
+            "this task cannot be built in the configuration `{configuration}`; clear the build configuration"
+        ))
+    }
+}

@@ -19,7 +19,20 @@ A **run configuration** is a named, saved way to run or debug something: an API 
 
 Every configuration also takes a description, folder, project, target, toolchain requirement, build configuration, arguments, working folder, environment, steps before (task ids or other configurations), adapter, launch profile, console, browser and per-platform overrides (`[configuration.platform.windows]` and so on).
 
-**Not used yet:** build configuration, adapter, console and browser are kept and checked, but Run and Debug start as if they were not set. A configuration that sets one says so in its checks and in the preview (`RunConfiguration::unused_settings`), and the form shows these fields only where a file already sets them. P4-037 makes them work.
+## Build, debugger, terminal and page {#settings}
+
+| Setting | Used by | What it does |
+|---|---|---|
+| `build_configuration` | `launch`, `test`, `benchmark`, `build` | Reaches the build system through the provider (`resolve_task_with`, contract 3.37): Cargo's `--profile`, `dotnet`'s `--configuration`, the CMake build folder. Debug builds with it too, and debugs what that build made |
+| `adapter` | `launch` and `attach` under Debug | The debug adapter, where a language works with several: `lldb-dap` or `gdb` for C and C++. One that is not installed is refused, not replaced |
+| `console` | `launch`, `custom`, under Run | `terminal` runs the program in a terminal of its own, so it can read input |
+| `browser` | `launch`, `custom`, `service` | Opens the page in the person's browser once the program listens |
+
+- **Never ignored.** A build system without build configurations refuses one. A setting that a type does not use is a warning in the checks (`unused_settings`), and the form does not offer it.
+- **CMake presets** already name their configuration, so they refuse another.
+- **In a terminal** the run is still a task: the same trust, limits, environment and masked preview, and **Stop** ends it. Its output stays in the terminal: it is not kept in the Run window or read for problems, secrets are not masked in it, and readiness by output is refused. An agent cannot start one. The debugger keeps using the Debug console, and the preview says so.
+- **The page** must be an `http` or `https` address without a user name. For an address on this computer Sorite waits up to a minute until something accepts a connection on that port, so a program that already used the port is taken for yours. Other addresses open when the program starts. Only a start by the person opens a page.
+- `console = "none"` of older files reads as `integrated`, which is how it always ran.
 
 ## Files and precedence
 

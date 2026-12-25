@@ -916,6 +916,8 @@ impl Ide {
             extra_args: Vec::new(),
             cwd: None,
             env: self.resolved_env(config)?,
+            configuration: None,
+            terminal: false,
         };
         let folder = folder.clone();
         let run = self.run_task_config_in(task, Some(&folder))?;

@@ -64,6 +64,7 @@ pub mod presentation;
 pub mod profile;
 pub mod proposals;
 pub mod run_configs;
+pub(crate) mod run_pages;
 pub mod run_sessions;
 pub mod runconfig;
 mod session;

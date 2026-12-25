@@ -22,8 +22,9 @@ use ide_language_api::prelude::{
     BuildArtifact, CancelToken, DebugConfig, DebugRequest, Invocation, LanguageId,
     LanguageProvider, LaunchPlan, OutputParser, OutputStream, ParsedItem, ProjectDescriptor,
     ProjectTarget, ProviderError, ProviderId, ProviderRole, RootMarker, TargetKind, TaskAction,
-    TaskDescriptor, TaskDiagnostic, TaskPlan, TaskSeverity, TestDebug, TestItem, TestOutcome,
-    TestRequest, TestResult, TestSelection, ToolchainRequest, ToolchainStatus, WorkspaceSnapshot,
+    TaskDescriptor, TaskDiagnostic, TaskOptions, TaskPlan, TaskSeverity, TestDebug, TestItem,
+    TestOutcome, TestRequest, TestResult, TestSelection, ToolchainRequest, ToolchainStatus,
+    WorkspaceSnapshot,
 };
 
 /// Tasks offered per project at most.
@@ -983,6 +984,36 @@ impl LanguageProvider for CargoTasks {
             parser: Box::new(CargoParser::default()),
         })
     }
+
+    fn builds_configurations(&self, _project: &ProjectDescriptor) -> bool {
+        true
+    }
+
+    /// A Cargo profile, and Cargo's own words in a terminal.
+    fn resolve_task_with(
+        &self,
+        project: &ProjectDescriptor,
+        task: &TaskDescriptor,
+        options: &TaskOptions,
+    ) -> Result<TaskPlan, ProviderError> {
+        let mut plan = self.resolve_task(project, task)?;
+        let args = &mut plan.invocation.args;
+        if options.terminal {
+            args.retain(|a| !a.starts_with("--message-format"));
+        }
+        if let Some(profile) = &options.configuration {
+            if args.first().is_some_and(|a| a == "fetch") {
+                return Err(options.refuse_configuration(profile));
+            }
+            // `dev` is Cargo's default for each of these commands (`test`
+            // for tests, which inherits it).
+            if profile != "dev" {
+                let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+                args.splice(end..end, ["--profile".to_owned(), profile.clone()]);
+            }
+        }
+        Ok(plan)
+    }
 }
 
 // ---- output parsing ---------------------------------------------------------------------
@@ -1454,6 +1485,26 @@ mod tests {
             plan.invocation.args,
             ["run", "-p", "app", "--bin", "tool", "--message-format=json"]
         );
+        // A run configuration's build configuration and terminal (P4-037).
+        let with = |id: &str, configuration: Option<&str>, terminal| {
+            let task = tasks.iter().find(|t| t.id == id).unwrap();
+            let options = TaskOptions {
+                configuration: configuration.map(str::to_owned),
+                terminal,
+            };
+            CargoTasks::new()
+                .resolve_task_with(&project[0], task, &options)
+                .map(|plan| plan.invocation.args)
+        };
+        assert_eq!(
+            with("run:app/tool", Some("release"), true).unwrap(),
+            ["run", "-p", "app", "--bin", "tool", "--profile", "release"]
+        );
+        assert_eq!(
+            with("build:my-core", Some("dev"), false).unwrap(),
+            ["build", "-p", "my-core", "--message-format=json"]
+        );
+        assert!(with("restore", Some("release"), false).is_err());
         assert_eq!(
             plan.invocation
                 .env
@@ -1839,6 +1890,7 @@ log = { version = "0.4", optional = true }
                 program: PathBuf::from("target/debug/guessed"),
                 args: Vec::new(),
             },
+            adapter: None,
         });
         // No adapter was resolved.
         assert!(plan.is_err());

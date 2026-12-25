@@ -25,8 +25,8 @@ use std::time::{Duration, Instant};
 use ide_languages::provider::{
     BuildArtifact, CancelToken, DebugConfig, DebugRequest, LanguageProvider, LaunchPlan,
     OutputParser, OutputStream, ParsedItem, ProjectDescriptor, ProviderId, ProviderRole, RawOutput,
-    TaskAction, TaskDescriptor, TaskDiagnostic, TaskPlan, TaskSeverity, TestOutcome, TestResult,
-    ToolchainRequest, ToolchainStatus,
+    TaskAction, TaskDescriptor, TaskDiagnostic, TaskOptions, TaskPlan, TaskSeverity, TestOutcome,
+    TestResult, ToolchainRequest, ToolchainStatus,
 };
 use ide_process::{ErrorMode, ExitReason, Input, OutputMode, Owner, ProcessSpec, Supervisor};
 
@@ -175,6 +175,12 @@ pub struct TaskConfig {
     /// provider's (or the root, for custom tasks).
     pub cwd: Option<PathBuf>,
     pub env: Vec<EnvOverride>,
+    /// The build configuration (provider tasks only); one the project's
+    /// model lists.
+    pub configuration: Option<String>,
+    /// Run in a terminal, where the program can read input. Its output is
+    /// the terminal's: the run keeps none and reads no problems from it.
+    pub terminal: bool,
 }
 
 impl TaskConfig {
@@ -197,6 +203,8 @@ impl TaskConfig {
             extra_args: Vec::new(),
             cwd: None,
             env: Vec::new(),
+            configuration: None,
+            terminal: false,
         }
     }
 
@@ -224,6 +232,8 @@ impl TaskConfig {
             extra_args: Vec::new(),
             cwd: None,
             env: Vec::new(),
+            configuration: None,
+            terminal: false,
         }
     }
 }
@@ -417,6 +427,7 @@ struct RunInner {
     handle: Option<ide_process::ProcessHandle>,
     program: Option<PathBuf>,
     cwd: Option<PathBuf>,
+    terminal: Option<TaskTerminal>,
     started: Option<Instant>,
     finished: Option<Instant>,
 }
@@ -506,6 +517,8 @@ pub struct RunView {
     pub stdout_dropped: u64,
     pub stderr_dropped: u64,
     pub duration: Option<Duration>,
+    /// The terminal the program runs in (its output is there).
+    pub terminal: Option<crate::terminals::TerminalId>,
 }
 
 /// A read-only result for the AI host, with where it came from.
@@ -873,6 +886,8 @@ impl Ide {
             extra_args: Vec::new(),
             cwd: None,
             env: Vec::new(),
+            configuration: None,
+            terminal: false,
         };
         self.queue_task(config, None, Some(request), holder)
     }
@@ -968,6 +983,7 @@ impl Ide {
                 handle: None,
                 program: None,
                 cwd: None,
+                terminal: None,
                 started: None,
                 finished: None,
             }),
@@ -1382,6 +1398,7 @@ impl Ide {
             },
             env: options.env,
             cwd: options.cwd,
+            adapter: options.adapter,
         };
         provider.debug_plan(&config).map_err(|e| e.to_string())
     }
@@ -1472,6 +1489,7 @@ impl Ide {
             },
             env: options.env,
             cwd: options.cwd,
+            adapter: options.adapter,
         };
         provider.debug_plan(&config).map_err(|e| e.to_string())
     }
@@ -1525,6 +1543,7 @@ impl Ide {
             },
             env: options.env,
             cwd: options.cwd,
+            adapter: options.adapter,
         };
         provider.debug_plan(&config).map_err(|e| e.to_string())
     }
@@ -1537,6 +1556,15 @@ impl Ide {
     /// A debugger plan to attach to process `process` with the debug
     /// provider of `project`. Needs workspace execution trust.
     pub fn debug_attach_plan(&self, project: &str, process: u32) -> Result<LaunchPlan, String> {
+        self.debug_attach_plan_with(project, process, None)
+    }
+
+    pub(crate) fn debug_attach_plan_with(
+        &self,
+        project: &str,
+        process: u32,
+        adapter: Option<String>,
+    ) -> Result<LaunchPlan, String> {
         if self.project_model().projects.is_empty() && self.current_or_stale_projects().is_none() {
             return Err("projects have not been discovered yet".into());
         }
@@ -1564,6 +1592,7 @@ impl Ide {
             },
             env: Default::default(),
             cwd: None,
+            adapter,
         };
         provider.debug_plan(&config).map_err(|e| e.to_string())
     }
@@ -1606,6 +1635,7 @@ impl Ide {
             request: DebugRequest::Connect { host, port },
             env: Default::default(),
             cwd: None,
+            adapter: None,
         };
         provider.debug_plan(&config).map_err(|e| e.to_string())
     }
@@ -1741,6 +1771,69 @@ impl Ide {
         }
         if self.tasks.has_queued() {
             self.start_queued_tasks();
+        }
+        self.sync_task_terminals();
+    }
+
+    /// Open the terminals that runs wait for, and end the runs whose
+    /// program or terminal ended.
+    fn sync_task_terminals(&mut self) {
+        let runs: Vec<Arc<RunShared>> = (self.tasks.runs.iter())
+            .filter(|r| r.config.terminal && lock(&r.inner).state.is_active())
+            .cloned()
+            .collect();
+        for run in runs {
+            let (wanted, open) = match &mut lock(&run.inner).terminal {
+                Some(TaskTerminal::Open(id)) => (None, Some(*id)),
+                other @ Some(_) => (other.take(), None),
+                None => continue,
+            };
+            let revoked = run.revoked.load(Ordering::SeqCst);
+            let cancelled = run.cancel.load(Ordering::SeqCst);
+            if let Some(TaskTerminal::Wanted(spec)) = wanted {
+                let state = if revoked {
+                    Err(RunState::Failed("trust was revoked".into()))
+                } else if cancelled {
+                    Err(RunState::Cancelled)
+                } else {
+                    self.open_run_terminal(&run.root, &run.config.label, *spec)
+                        .map_err(RunState::Failed)
+                };
+                match state {
+                    Ok(id) => {
+                        let mut inner = lock(&run.inner);
+                        inner.terminal = Some(TaskTerminal::Open(id));
+                        inner.started = Some(Instant::now());
+                        inner.state = RunState::Running;
+                    }
+                    Err(state) => finish(&run, state),
+                }
+                self.mark(Invalidation::Tasks);
+                continue;
+            }
+            let Some(id) = open else { continue };
+            let exit = self.terminal(id).map(|t| t.exit());
+            let state = match exit {
+                // The person closed the terminal, or its folder left.
+                None if revoked => RunState::Failed("stopped because trust was revoked".into()),
+                None => RunState::Cancelled,
+                Some(None) if revoked || cancelled => {
+                    self.terminals.end(id);
+                    continue;
+                }
+                Some(None) => continue,
+                Some(Some(_)) if revoked => {
+                    RunState::Failed("stopped because trust was revoked".into())
+                }
+                Some(Some(exit)) if exit.killed || cancelled => RunState::Cancelled,
+                Some(Some(exit)) => RunState::Exited {
+                    code: i32::try_from(exit.code).ok(),
+                    success: exit.success,
+                    status: format!("exit code {}", exit.code),
+                },
+            };
+            finish(&run, state);
+            self.mark(Invalidation::Tasks);
         }
     }
 
@@ -1916,6 +2009,10 @@ fn view(run: &RunShared) -> RunView {
                 .unwrap_or_else(Instant::now)
                 .saturating_duration_since(s)
         }),
+        terminal: match inner.terminal {
+            Some(TaskTerminal::Open(id)) => Some(id),
+            _ => None,
+        },
     }
 }
 
@@ -2048,7 +2145,14 @@ fn prepare(
             let plan =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &run.tests {
                     Some(request) => provider.resolve_tests(&project, request),
-                    None => provider.resolve_task(&project, &descriptor),
+                    None => provider.resolve_task_with(
+                        &project,
+                        &descriptor,
+                        &TaskOptions {
+                            configuration: config.configuration.clone(),
+                            terminal: config.terminal,
+                        },
+                    ),
                 }))
                 .map_err(|_| "the task provider panicked".to_string())?
                 .map_err(|e| e.to_string())?;
@@ -2205,6 +2309,14 @@ fn finish(run: &RunShared, state: RunState) {
     notify(run);
 }
 
+/// Where a run with [`TaskConfig::terminal`] is.
+#[derive(Debug)]
+enum TaskTerminal {
+    /// Checked and ready to start.
+    Wanted(Box<ProcessSpec>),
+    Open(crate::terminals::TerminalId),
+}
+
 /// Runs on its own thread: prepare, start, read output, wait.
 fn launch(
     run: &Arc<RunShared>,
@@ -2241,6 +2353,16 @@ fn launch(
     }
     let program = spec.program.clone();
     let cwd = spec.cwd.clone();
+    // The owner opens the terminal ([`Ide::sync_task_terminals`]).
+    if run.config.terminal {
+        {
+            let mut inner = lock(&run.inner);
+            inner.program = Some(program);
+            inner.cwd = Some(cwd);
+            inner.terminal = Some(TaskTerminal::Wanted(Box::new(spec)));
+        }
+        return notify(run);
+    }
     let mut handle = match supervisor.spawn(spec, None) {
         Ok(handle) => handle,
         Err(err) => return finish(run, RunState::Failed(err.to_string())),

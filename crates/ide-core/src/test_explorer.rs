@@ -1850,6 +1850,8 @@ impl crate::Ide {
                     extra_args: Vec::new(),
                     cwd: None,
                     env: Vec::new(),
+                    configuration: None,
+                    terminal: false,
                 };
                 let build = self.run_task_config(config)?;
                 let run = self.test_run_started(project, kind, Some(build));
@@ -1913,6 +1915,7 @@ impl crate::Ide {
             },
             env: Default::default(),
             cwd: Some(project.root.clone()),
+            adapter: None,
         };
         let mut plan = provider
             .debug_module_plan(&config, module, &args)

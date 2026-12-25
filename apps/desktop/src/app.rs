@@ -2066,10 +2066,13 @@ impl SoriteApp {
 
     fn process_events(&mut self, ctx: &egui::Context) {
         let events = self.ide.poll(Instant::now());
-        if let Some(terminal) = self.ide.take_service_terminal() {
+        if let Some(terminal) = self.ide.take_opened_terminal() {
             self.show_view("terminal");
             self.terminal.model.active = Some(terminal);
             self.terminal.model.error = None;
+        }
+        for page in self.ide.take_run_pages() {
+            ctx.open_url(egui::OpenUrl::new_tab(page));
         }
         self.history_context_frame();
         // A saved workspace opened in place of the folders: its own layout.

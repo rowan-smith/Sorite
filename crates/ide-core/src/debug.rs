@@ -61,6 +61,8 @@ pub struct LaunchOptions {
     /// Values among `env` to mask in the debug console (secrets).
     pub secret_values: Vec<String>,
     pub cwd: Option<PathBuf>,
+    /// The debug adapter to use, when the provider offers several.
+    pub adapter: Option<String>,
 }
 
 /// One session as listed for a session chooser.
@@ -1290,7 +1292,17 @@ impl Ide {
     /// policy in [`crate::attach`] applies); detaching leaves the process
     /// running.
     pub fn debug_attach(&mut self, project: &str, process: u32) -> Result<u64, String> {
-        let mut plan = self.debug_attach_plan(project, process)?;
+        self.debug_attach_with(project, process, None)
+    }
+
+    /// [`Ide::debug_attach`] with the debug adapter named `adapter`.
+    pub(crate) fn debug_attach_with(
+        &mut self,
+        project: &str,
+        process: u32,
+        adapter: Option<String>,
+    ) -> Result<u64, String> {
+        let mut plan = self.debug_attach_plan_with(project, process, adapter)?;
         if let Some(provider) = self.debug_provider_of(project) {
             self.approve_declared_plan(&provider, &mut plan)?;
         }

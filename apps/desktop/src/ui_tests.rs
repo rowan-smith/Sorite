@@ -2793,6 +2793,67 @@ fn a_suggested_extension_is_turned_on_from_the_profiles_page() {
     assert!(enabled(&h));
 }
 
+/// P4-037: the form offers the build configurations of the project's
+/// language and says which console and page a configuration uses; what is
+/// chosen is saved, and nothing is offered for a project without any.
+#[test]
+fn a_build_configuration_is_chosen_from_what_the_project_offers() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    use ide_core::commands::ids;
+    use ide_core::runconfig::{RunConfiguration, RunKind, Scope};
+    let f = fixture();
+    fs::write(
+        f.root.join("Cargo.toml"),
+        "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    fs::create_dir_all(f.root.join("src")).unwrap();
+    fs::write(f.root.join("src/main.rs"), "fn main() {}\n").unwrap();
+    let mut h = launch(&f);
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h.state_mut().ide.request_projects().unwrap();
+    let rust = |app: &SoriteApp| {
+        let ide_core::ProjectsState::Ready(report) = app.ide.projects() else {
+            return None;
+        };
+        let found = report
+            .projects
+            .iter()
+            .find(|p| p.language.as_str() == "rust");
+        found.map(|p| p.id.clone())
+    };
+    wait_until(&mut h, "the project", |app| rust(app).is_some());
+    let project = rust(h.state()).unwrap();
+    let mut config = RunConfiguration::new("tool", "Tool", RunKind::Launch);
+    config.project = Some(project);
+    config.target = Some("tool/tool".into());
+    h.state_mut()
+        .ide
+        .save_run_configuration(config, Scope::Private, None)
+        .unwrap();
+    h.state_mut().ide.select_run_configuration("tool").unwrap();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(ids::EDIT_CONFIGURATIONS, &ctx);
+    frames(&mut h, 3);
+    let choice = by().label("Build configuration").role(Role::ComboBox);
+    h.get(choice).scroll_to_me();
+    frames(&mut h, 3);
+    h.get(by().label("Build configuration").role(Role::ComboBox))
+        .click();
+    frames(&mut h, 3);
+    h.get_by_label("release").click();
+    frames(&mut h, 3);
+    // Cargo's debugger is the one found: there is nothing to choose.
+    h.get_by_label("Console");
+    h.get_by_label("Open in browser");
+    h.get_by_label("OK").click();
+    frames(&mut h, 3);
+    let saved = &h.state().ide.run_configuration("tool").unwrap().config;
+    assert_eq!(saved.build_configuration.as_deref(), Some("release"));
+    assert_eq!(saved.adapter, None);
+}
+
 /// Native run configurations (U15, after NF-018): the editor creates
 /// one through the core, the toolbar selector and status item show it,
 /// Run starts it as a core session whose output is in the Run tool

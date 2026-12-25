@@ -493,6 +493,7 @@ mod tests {
             tools: Default::default(),
             env: BTreeMap::from([("MODE".to_owned(), "test".to_owned())]),
             cwd: None,
+            adapter: None,
         }
     }
 

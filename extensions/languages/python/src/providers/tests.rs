@@ -485,6 +485,7 @@ fn debug_plans_need_a_python_file_and_debugpy() {
     let config = |program: PathBuf| DebugConfig {
         env: Default::default(),
         cwd: None,
+        adapter: None,
         name: "app".into(),
         project: None,
         request: DebugRequest::Launch {

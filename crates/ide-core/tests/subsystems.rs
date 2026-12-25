@@ -384,6 +384,12 @@ const ALLOWED: &[(&str, &str, &[&str], &str)] = &[
         "attribution names the terminal that owns a process",
     ),
     (
+        "tasks",
+        "terminals",
+        &["TerminalId"],
+        "a run in a terminal names the terminal the root opened for it",
+    ),
+    (
         "test_explorer",
         "tasks",
         &["FinishedTests", "RunId", "RunState"],

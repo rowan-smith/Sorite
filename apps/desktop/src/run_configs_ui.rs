@@ -139,6 +139,11 @@ impl SoriteApp {
             .filter(|d| d.kind == RunKind::Service)
             .map(|d| service_runs::form(&self.ide, &d.service))
             .unwrap_or_default();
+        let project = editor.draft.as_ref().map_or("", |d| d.project.trim());
+        let build_configurations = self.ide.run_build_configurations(project);
+        let adapters: Vec<String> = (self.ide.run_debug_adapters(project).iter())
+            .map(|a| (*a).to_owned())
+            .collect();
         let issues = editor
             .draft
             .as_ref()
@@ -193,6 +198,8 @@ impl SoriteApp {
                                             in_services: &services,
                                             secrets: &secrets,
                                             service: &service,
+                                            build_configurations: &build_configurations,
+                                            adapters: &adapters,
                                         },
                                     );
                                     ui.add_space(spacing.m);
@@ -464,6 +471,35 @@ struct Choices<'a> {
     in_services: &'a [String],
     secrets: &'a [String],
     service: &'a service_runs::ServiceForm,
+    /// Of the draft's project; empty when its language follows none.
+    build_configurations: &'a [String],
+    /// Of the draft's project; empty when there is nothing to choose.
+    adapters: &'a [String],
+}
+
+/// A choice between the values the project offers. It is left out when
+/// there are none, unless a value is set, which can then be cleared.
+fn one_of(ui: &mut egui::Ui, label: &str, value: &mut String, unset: &str, offered: &[String]) {
+    if offered.is_empty() && value.is_empty() {
+        return;
+    }
+    let mut options = vec![unset.to_owned()];
+    options.extend(offered.iter().cloned());
+    if !value.is_empty() && !offered.contains(value) {
+        options.push(format!("{value} (not offered here)"));
+    }
+    let mut i = match offered.iter().position(|o| o == value) {
+        Some(i) => i + 1,
+        None if value.is_empty() => 0,
+        None => options.len() - 1,
+    };
+    let shown: Vec<&str> = options.iter().map(String::as_str).collect();
+    if components::setting_select(ui, label, &mut i, &shown).changed() {
+        *value = match i {
+            0 => String::new(),
+            i => offered.get(i - 1).cloned().unwrap_or_else(|| value.clone()),
+        };
+    }
 }
 
 /// The form of one configuration: name, id, type, where it is kept, and
@@ -508,11 +544,15 @@ fn form(ui: &mut egui::Ui, d: &mut model::Draft, from: &Choices<'_>) {
             Field::Module => hinted(ui, label, &mut d.module, field.hint(&kind)),
             Field::Folder => hinted(ui, label, &mut d.cwd, field.hint(&kind)),
             Field::Toolchain => hinted(ui, label, &mut d.toolchain, field.hint(&kind)),
-            Field::BuildConfiguration => {
-                hinted(ui, label, &mut d.build_configuration, field.hint(&kind))
-            }
+            Field::BuildConfiguration => one_of(
+                ui,
+                label,
+                &mut d.build_configuration,
+                "The project's default",
+                from.build_configurations,
+            ),
             Field::LaunchProfile => hinted(ui, label, &mut d.launch_profile, field.hint(&kind)),
-            Field::Adapter => hinted(ui, label, &mut d.adapter, field.hint(&kind)),
+            Field::Adapter => one_of(ui, label, &mut d.adapter, "The one found", from.adapters),
             Field::Browser => hinted(ui, label, &mut d.browser, field.hint(&kind)),
             Field::Process => hinted(ui, label, &mut d.process, field.hint(&kind)),
             Field::Endpoint => hinted(ui, label, &mut d.endpoint, field.hint(&kind)),
@@ -531,18 +571,10 @@ fn form(ui: &mut egui::Ui, d: &mut model::Draft, from: &Choices<'_>) {
                 });
             }
             Field::Console => {
-                let options = [
-                    "Run tool window",
-                    "Terminal (reads input)",
-                    "None (output discarded)",
-                ];
-                let mut i = match d.console {
-                    Console::Integrated => 0,
-                    Console::Terminal => 1,
-                    Console::None => 2,
-                };
+                let options = ["Run tool window", "Terminal (reads input)"];
+                let mut i = usize::from(d.console == Console::Terminal);
                 if components::setting_select(ui, label, &mut i, &options).changed() {
-                    d.console = [Console::Integrated, Console::Terminal, Console::None][i];
+                    d.console = [Console::Integrated, Console::Terminal][i];
                 }
             }
             Field::Measure => {

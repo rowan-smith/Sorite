@@ -96,6 +96,7 @@ fn absent_capabilities_are_explicit() {
         name: "run".into(),
         project: None,
         request: DebugRequest::Attach { process_id: 1 },
+        adapter: None,
     };
     assert!(matches!(
         project.debug_plan(&config),

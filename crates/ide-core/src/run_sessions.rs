@@ -20,7 +20,9 @@ use ide_languages::provider::TaskAction;
 
 use crate::Ide;
 use crate::invalidations::Invalidation;
-use crate::runconfig::{EnvEntry, EnvEntryValue, Readiness, RunConfiguration, RunKind, Until};
+use crate::runconfig::{
+    Console, EnvEntry, EnvEntryValue, Readiness, RunConfiguration, RunKind, Until,
+};
 use crate::services::ServiceRunState;
 use crate::tasks::{EnvOverride, RunId, RunState, TaskCommand, TaskConfig, TaskId};
 
@@ -146,6 +148,8 @@ pub struct ComponentRun {
     /// What it started in services, oldest first.
     pub services: Vec<u64>,
     started: Option<Instant>,
+    /// The page to open, until it was asked for.
+    page: Option<String>,
     /// When the step before that runs in a service began.
     step_started: Option<Instant>,
     /// Steps before it that were started.
@@ -306,6 +310,19 @@ impl Ide {
                 ));
             }
             notes.extend(config.unused_settings());
+            if let Err(e) = self.settings_supported(&config, debugger) {
+                notes.push(e);
+            }
+            if config.console == Console::Terminal && debugger {
+                notes.push(
+                    "Under the debugger its output goes to the debug console, and it cannot read input. Run it to use the terminal.".to_owned(),
+                );
+            }
+            if let Some(page) = &config.browser {
+                notes.push(format!(
+                    "Opens {page} in your browser once the program listens there."
+                ));
+            }
             let toolchain = match &config.toolchain {
                 Some(req) => match self.run_toolchain(req) {
                     Ok((described, _)) => Some(described),
@@ -465,6 +482,24 @@ impl Ide {
         for c in &mut components {
             c.config = self.with_launch_profile(c.config.clone(), c.debugger)?;
         }
+        for c in &components {
+            self.settings_supported(&c.config, c.debugger)
+                .map_err(|e| format!("{}: {e}", c.config.name))?;
+            if c.config.console == Console::Terminal && !c.debugger {
+                if holder != ide_process::Holder::Person {
+                    return Err(format!(
+                        "{} runs in a terminal, which only you can use",
+                        c.config.name
+                    ));
+                }
+                if matches!(c.ready, Readiness::Output(_)) {
+                    return Err(format!(
+                        "{} runs in a terminal, whose output Sorite does not read: choose another readiness rule",
+                        c.config.name
+                    ));
+                }
+            }
+        }
         // Nothing starts when a debugger cannot take what a configuration
         // sets (the preview lists the same reasons).
         for c in components.iter().filter(|c| c.debugger) {
@@ -514,6 +549,7 @@ impl Ide {
                     step_started: None,
                     reached: 0,
                     launched: false,
+                    page: p.config.browser.clone(),
                     config: p.config,
                     holder,
                 })
@@ -706,6 +742,14 @@ impl Ide {
             let before: Vec<ComponentState> =
                 session.components.iter().map(|c| c.state.clone()).collect();
             self.advance_session(session);
+            for c in &mut session.components {
+                if matches!(c.state, ComponentState::Started | ComponentState::Ready)
+                    && c.holder == ide_process::Holder::Person
+                    && let Some(page) = c.page.take()
+                {
+                    self.page_wanted(&session.id, &c.configuration, &page);
+                }
+            }
             let moved = session
                 .components
                 .iter()
@@ -719,6 +763,7 @@ impl Ide {
         // Sessions started meanwhile (none: this runs on the owner thread).
         sessions.append(&mut self.run_configs.sessions);
         self.run_configs.sessions = sessions;
+        self.sync_run_pages();
         if changed {
             self.mark(Invalidation::RunConfigurations);
         }
@@ -882,6 +927,72 @@ impl Ide {
         }
     }
 
+    /// The build configurations a run configuration of `project` can
+    /// choose; none when its language's tasks follow none.
+    pub fn run_build_configurations(&self, project: &str) -> Vec<String> {
+        let Some(project) = self.project(project) else {
+            return Vec::new();
+        };
+        self.tasks_provider_id_of(&project.id)
+            .and_then(|id| self.providers().get(&id))
+            .filter(|p| p.builds_configurations(project))
+            .map(|_| project.model.configurations.clone())
+            .unwrap_or_default()
+    }
+
+    /// The debug adapters a run configuration of `project` can choose
+    /// between; none when there is only one.
+    pub fn run_debug_adapters(&self, project: &str) -> &'static [&'static str] {
+        self.debug_provider_of(project)
+            .and_then(|id| self.providers().get(&id))
+            .map_or(&[], |p| p.debug_adapters())
+    }
+
+    /// Whether the project's language can follow the build configuration
+    /// and the debug adapter `config` names. Neither is ever dropped.
+    fn settings_supported(&self, config: &RunConfiguration, debugger: bool) -> Result<(), String> {
+        let not_one_of = |what: &str, wanted: &str, known: &[String]| {
+            if known.is_empty() {
+                format!("this project offers no {what} to choose; clear `{wanted}`")
+            } else {
+                format!(
+                    "this project has no {what} `{wanted}` (it has {})",
+                    known.join(", ")
+                )
+            }
+        };
+        // Without its project nothing starts, which is said elsewhere.
+        let Some(project) = config
+            .project
+            .as_deref()
+            .filter(|id| self.project(id).is_some())
+        else {
+            return Ok(());
+        };
+        if config.unused_settings().is_none()
+            && let Some(wanted) = &config.build_configuration
+        {
+            if config.module.is_some() || (debugger && config.program.is_some()) {
+                return Err(format!(
+                    "nothing is built here, so the build configuration `{wanted}` cannot be used; clear it"
+                ));
+            }
+            let known = self.run_build_configurations(project);
+            if !known.contains(wanted) {
+                return Err(not_one_of("build configuration", wanted, &known));
+            }
+        }
+        if debugger && let Some(wanted) = &config.adapter {
+            let known: Vec<String> = (self.run_debug_adapters(project).iter())
+                .map(|a| (*a).to_owned())
+                .collect();
+            if !known.contains(wanted) {
+                return Err(not_one_of("debug adapter", wanted, &known));
+            }
+        }
+        Ok(())
+    }
+
     /// `config` with the values its launch profile sets, read from the
     /// project's files now: variables the configuration does not set
     /// itself, and arguments when it has none. Run and Debug start with
@@ -1009,6 +1120,7 @@ impl Ide {
                 .collect(),
             env: env.into_iter().map(|e| (e.name, e.value)).collect(),
             cwd,
+            adapter: config.adapter.clone(),
         })
     }
 
@@ -1034,6 +1146,8 @@ impl Ide {
         let cwd = config.cwd.clone().map(PathBuf::from);
         let label = format!("{} ({})", config.name, config.id);
         let id = TaskId(format!("run:{}", config.id));
+        let terminal = config.console == Console::Terminal
+            && matches!(config.kind, RunKind::Launch | RunKind::Custom);
         if config.kind == RunKind::Custom {
             // Runs in `folder` (the configuration's own folder, or the one
             // its `root` names): see `run_task_config_in`.
@@ -1052,6 +1166,8 @@ impl Ide {
                 extra_args: Vec::new(),
                 cwd,
                 env,
+                configuration: None,
+                terminal,
             });
         }
         let project = config
@@ -1080,6 +1196,8 @@ impl Ide {
                 extra_args: config.args.clone(),
                 cwd,
                 env,
+                configuration: config.build_configuration.clone(),
+                terminal,
             });
         }
         let report = self
@@ -1126,6 +1244,8 @@ impl Ide {
             extra_args: config.args.clone(),
             cwd,
             env,
+            configuration: config.build_configuration.clone(),
+            terminal,
         })
     }
 
@@ -1348,7 +1468,8 @@ impl Ide {
                 (RunKind::Attach, _, Some(pid)) => {
                     let project = project.ok_or("an attach needs a project (its debugger)")?;
                     attach_takes_nothing(&c.config)?;
-                    c.debug = Some(self.debug_attach(&project, pid)?);
+                    c.debug =
+                        Some(self.debug_attach_with(&project, pid, c.config.adapter.clone())?);
                 }
                 (RunKind::Launch, _, _) if c.config.module.is_some() => {
                     let project = project.ok_or("debugging a module needs its project")?;
@@ -1690,4 +1811,55 @@ fn program_path(
             .components()
             .collect::<std::path::PathBuf>(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runconfig::Scope;
+
+    /// A terminal and a page are for the person: an agent's start of a
+    /// configuration in a terminal is refused, and one with a page opens
+    /// none.
+    #[test]
+    fn an_agent_gets_no_terminal_and_opens_no_page() {
+        let agent = ide_process::Holder::AgentSession(1);
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::workspace::canonicalize(dir.path())
+            .unwrap()
+            .join("work");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut ide = Ide::new(crate::IdeOptions::new(crate::config::ConfigPaths::at(
+            dir.path().join("config"),
+        )));
+        ide.open_workspace(&root).unwrap();
+        ide.set_workspace_trust(true).unwrap();
+        let mut config = RunConfiguration::new("tool", "Tool", RunKind::Custom);
+        config.program = Some("rustc".into());
+        config.args = vec!["--version".into()];
+        // Not on this computer, so it would open at once.
+        config.browser = Some("https://sorite.invalid/".into());
+        ide.save_run_configuration(config.clone(), Scope::Private, None)
+            .unwrap();
+        for (holder, pages) in [(agent, 0), (ide_process::Holder::Person, 1)] {
+            let session = ide
+                .start_run_configuration_held("tool", RunMode::Run, holder)
+                .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !ide.run_session(&session).unwrap().is_finished() {
+                assert!(Instant::now() < deadline);
+                ide.poll(Instant::now());
+                ide.wait_for_background(Duration::from_millis(10));
+            }
+            assert_eq!(ide.take_run_pages().len(), pages, "{holder:?}");
+        }
+        config.console = Console::Terminal;
+        ide.save_run_configuration(config, Scope::Private, Some("tool"))
+            .unwrap();
+        let why = ide
+            .start_run_configuration_held("tool", RunMode::Run, agent)
+            .unwrap_err();
+        assert!(why.contains("only you"), "{why}");
+        assert!(ide.terminals().is_empty());
+    }
 }

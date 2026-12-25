@@ -53,20 +53,39 @@ impl LanguageProvider for NativeDebug {
         &[ProviderRole::Debug]
     }
 
+    fn debug_adapters(&self) -> &'static [&'static str] {
+        &["lldb-dap", "gdb"]
+    }
+
     fn debug_plan(&self, config: &DebugConfig) -> Result<LaunchPlan, ProviderError> {
         let gdb = config
             .tools
             .all("gdb")
             .iter()
             .find(|t| major(&t.label).is_some_and(|m| m >= GDB_DAP_MAJOR));
-        let adapter_version = match (config.tools.get("lldb-dap"), gdb) {
+        // A named adapter is used or refused, never replaced.
+        let named = config.adapter.as_deref();
+        let lldb = config
+            .tools
+            .get("lldb-dap")
+            .filter(|_| named != Some("gdb"));
+        let gdb = gdb.filter(|_| named != Some("lldb-dap"));
+        let adapter_version = match (lldb, gdb) {
             (Some(_), _) => config.tools.version("lldb-dap").map(str::to_owned),
             (None, Some(t)) => t.version.clone(),
             (None, None) => None,
         };
-        let adapter = match (config.tools.get("lldb-dap"), gdb) {
+        let adapter = match (lldb, gdb) {
             (Some(path), _) => Adapter::Lldb(path.to_path_buf()),
             (None, Some(t)) => Adapter::Gdb(t.path.clone()),
+            (None, None) if named == Some("lldb-dap") => {
+                return Err(ProviderError::Failed("lldb-dap was not found: install LLDB (LLVM 18 or newer), or clear the debug adapter to use another".into()));
+            }
+            (None, None) if named == Some("gdb") => {
+                return Err(ProviderError::Failed(format!(
+                    "GDB {GDB_DAP_MAJOR} or newer was not found: install it, or clear the debug adapter to use another"
+                )));
+            }
             (None, None) => {
                 let old = config.tools.all("gdb").first().map(|t| t.label.clone());
                 return Err(ProviderError::Failed(match old {
@@ -177,6 +196,7 @@ mod tests {
             },
             toolchain: None,
             tools,
+            adapter: None,
         }
     }
 
@@ -201,7 +221,18 @@ mod tests {
         assert_eq!(plan.adapter.args, ["-i=dap", "-q"]);
         assert_eq!(plan.arguments["args"][0], "--x");
 
+        // A named adapter that is missing is refused, not replaced.
+        let named = |tools: &ResolvedTools, name: &str| {
+            NativeDebug::new().debug_plan(&DebugConfig {
+                adapter: Some(name.into()),
+                ..config(tools.clone(), program.clone())
+            })
+        };
+        let err = named(&tools, "lldb-dap").unwrap_err();
+        assert!(err.to_string().contains("lldb-dap was not found"), "{err}");
         tools.push("lldb-dap", PathBuf::from("/usr/bin/lldb-dap"), "18, system");
+        assert_eq!(named(&tools, "gdb").unwrap().adapter_id, "gdb");
+        assert_eq!(named(&tools, "lldb-dap").unwrap().adapter_id, "lldb-dap");
         let plan = NativeDebug::new()
             .debug_plan(&config(tools, program))
             .unwrap();

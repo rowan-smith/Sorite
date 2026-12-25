@@ -3757,7 +3757,7 @@ In progress since 2026-12-25; delivered in parts. The package file stays until t
 |---|---|
 | 1. Build and Test ask once when several tasks fit | Done |
 | 2. Health checks: components, tools that fail, a server's missing runtime | Done |
-| 3. Run configuration settings that did nothing; environment per project | Open |
+| 3. Run configuration settings that did nothing; environment per project | The four settings done; environment per project open |
 | 4. Runtime selection applied by every consumer, Python first | Open |
 | 5. One summary for an unfamiliar repository, against expectation files | Open |
 | 6. Managed store, dependency and licence inventory, debugger items | Open |
@@ -3776,6 +3776,22 @@ Evidence: `build_asks_once_when_several_tasks_fit_and_remembers_the_answer` (cor
 - JDT LS on Java 21 writes a warning where a message belongs (carried from P4-001). Sorite already chose a Java 25 for it when there is one. Without one, the failure now says so (`a_server_that_fails_without_its_runtime_says_which_one_it_needs`; provider contract 3.36, `ServerConfig::runtime_gap`). The output is not filtered: this server cannot run there anyway.
 - **Not verified:** .NET workloads, the MSVC libraries and the Windows SDK against real installations. Only their paths' logic is tested.
 
+### Part 3: the four settings that did nothing {#p4-037-run-settings}
+
+`build_configuration`, `adapter`, `console` and `browser` were kept and checked but had no effect. They work now ([what each does](../architecture/run-configurations.md#settings)); provider contract 3.37 (`resolve_task_with`, `builds_configurations`, `debug_adapters`, `DebugConfig::adapter`).
+
+| Setting | Evidence |
+|---|---|
+| Build configuration | With real tools on the Linux VM: `a_release_configuration_builds_and_runs_release` (Cargo and .NET: the program itself reports whether it is a debug build), `a_cmake_project_configures_builds_tests_and_runs` (CMake's Release folder). With a fake language: `a_build_configuration_reaches_run_and_the_build_before_debug`. Native form: `a_build_configuration_is_chosen_from_what_the_project_offers` |
+| Debug adapter | `a_named_debug_adapter_is_used_or_refused`, and the C++ provider's own test: a missing `lldb-dap` is refused although `gdb` is there |
+| Terminal | Core tests with a real terminal: input reaches the program, Stop and closing end it, revoking trust ends it, output readiness is refused |
+| Page | Opens only once something listens; an agent's start opens none and gets no terminal (`an_agent_gets_no_terminal_and_opens_no_page`) |
+
+- `console = "none"` never discarded anything. It is no longer offered, and older files read it as the Run window.
+- **Known limit:** when another program already listens on the page's port, the page opens at once.
+- **Not verified:** a Release run on Windows and macOS with real tools, and Debug of a Release build in a real debugger.
+- **Sorite used for this** (persistent CLI, session 16; figures kept apart from any MCP session): 8 calls, 1 refused because my call lacked its path, 105 s of waiting (mostly rust-analyzer getting ready), 4 KiB of answers. It answered who reads the four fields: only the form and the checker, without the name collisions of a text search (`adapter` is also a field elsewhere), and it found a use in a test that my own text search had left out. The first useful answer came after about 100 s; a text search takes under a second. No token or cost figures: this session does not show them.
+
 ### CI: Maven Central {#p4-037-ci}
 
 The slice `dependencies-packages` failed twice on its four tests that download from Maven Central. Its cache of downloads was shared by all Java slices, and its first entry (12 MB) always matched exactly, so it was never saved again and these tests fetched everything each time. Each slice now has its own cache, saved after a failed run too. Whether refused downloads were the only cause is not proven yet: the next run's messages carry Maven's own reason (`d0d14e66`).
@@ -3783,6 +3799,8 @@ The slice `dependencies-packages` failed twice on its four tests that download f
 The third failure (run 51792948407, before the separate caches) says "could not be resolved from the configured repositories" for Maven and "Gradle could not resolve it" for Gradle. That still does not name the HTTP answer.
 
 Asked from the development machine on 25 December, Maven Central (behind Cloudflare) answered some requests for `commons-text-1.12.0.pom`, a file that exists, with **404** and `Retry-After: 10562` (about three hours); the others got 200. Over 20 requests to both host names, 5 were answered so, apparently by the address the request left from. A build tool cannot tell this 404 from a missing artefact, which fits the messages above. That the CI runners got the same answer is not proven: the job now prints how both host names answer it before the tests. Maven and Gradle remember "not found", so those records are removed before a failed run's downloads are cached.
+
+Run 51803266062 (on `9a3eb34d`): both host names answered 200 on the runner, and the slice passed with the separate caches. That fits the explanation; it does not prove what the earlier runners were told.
 
 ### CI: Windows findings of run 51792948407 {#p4-037-windows}
 
@@ -3793,3 +3811,7 @@ Asked from the development machine on 25 December, Maven Central (behind Cloudfl
 | `the_ai_window_is_named_works_from_the_keyboard_and_idles_while_hidden` | The folder's file list arrived after the bounded settling. | Harness | Waits for the file list first; the check that nothing rebuilds the view is unchanged. |
 
 In that run the Linux and macOS Rust jobs passed. Both native macOS builds were cancelled before they ended, so they are not verified by it.
+
+### CI: macOS finding of run 51803266062 {#p4-037-macos}
+
+`installed_fonts_are_found_and_measured` failed on macOS: a font family in the list was not found when it was asked for by name. The system scan lists font files in an order that differs each time. When two files hold a family's regular face and one of them has no letters, that order decided which one was looked at. **Product defect:** a font offered in the settings could then be reported as not installed. The faces are now looked at in a fixed order and the first with letters is taken. `a_family_with_two_regular_faces_does_not_depend_on_their_order` fails without the fix (on Linux, with two fonts under one name); the macOS test itself waits for the next run.

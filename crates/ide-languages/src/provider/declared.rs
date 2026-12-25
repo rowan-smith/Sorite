@@ -260,6 +260,7 @@ mod tests {
                 request: DebugRequest::Attach { process_id: 1 },
                 toolchain: None,
                 tools: Default::default(),
+                adapter: None,
             })
             .is_err()
         );
@@ -290,6 +291,7 @@ mod tests {
                 },
                 toolchain: None,
                 tools: Default::default(),
+                adapter: None,
             })
             .unwrap();
         assert_eq!(plan.adapter_id, "fake");

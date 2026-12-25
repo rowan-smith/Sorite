@@ -189,13 +189,13 @@ impl EnvEntry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Console {
-    /// The task's output view (input not connected).
+    /// The task's output view (input not connected). `none` was once a
+    /// value of its own that did nothing; it reads as this one.
     #[default]
+    #[serde(alias = "none")]
     Integrated,
     /// A terminal, for programs that read input.
     Terminal,
-    /// Output discarded.
-    None,
 }
 
 /// Per-platform replacements (`windows`, `macos`, `linux`).
@@ -448,24 +448,40 @@ impl RunConfiguration {
         }
     }
 
-    /// What this configuration sets that Run and Debug do not use yet, as
-    /// a sentence for the person; `None` when it sets nothing of the kind.
+    /// What this configuration sets that its type does not use, as a
+    /// sentence for the person; `None` when it sets nothing of the kind.
     pub fn unused_settings(&self) -> Option<String> {
+        use RunKind as K;
+        let builds = matches!(
+            self.kind,
+            K::Launch | K::Build | K::Test | K::Benchmark | K::Provider(_)
+        );
+        let starts = matches!(self.kind, K::Launch | K::Custom);
         let set: Vec<&str> = [
             (
-                self.build_configuration.is_some(),
+                self.build_configuration.is_some() && !builds,
                 "the build configuration",
             ),
-            (self.adapter.is_some(), "the debug adapter"),
-            (self.console != Console::default(), "the console"),
-            (self.browser.is_some(), "the browser page"),
+            (
+                self.adapter.is_some() && (self.kind == K::Compound || !self.kind.debuggable()),
+                "the debug adapter",
+            ),
+            (
+                self.console != Console::default() && !starts,
+                "the terminal",
+            ),
+            (
+                self.browser.is_some() && !starts && self.kind != K::Service,
+                "the browser page",
+            ),
         ]
         .into_iter()
         .filter_map(|(set, what)| set.then_some(what))
         .collect();
         (!set.is_empty()).then(|| {
             format!(
-                "Run and Debug do not use {} yet: it starts as if not set.",
+                "A `{}` configuration does not use {}: it starts as if not set.",
+                self.kind,
                 set.join(", ")
             )
         })
@@ -1140,12 +1156,9 @@ pub fn check(config: &RunConfiguration, scope: Scope) -> Vec<Issue> {
         issues.push(Issue::warning(Some(id), unused));
     }
     if let Some(browser) = &config.browser
-        && !(browser.starts_with("http://") || browser.starts_with("https://"))
+        && let Err(why) = crate::run_pages::page_address(browser)
     {
-        issues.push(Issue::error(
-            Some(id),
-            "the browser page must be an http or https address",
-        ));
+        issues.push(Issue::error(Some(id), why));
     }
     check_env(id, &config.env, scope, &mut issues);
     if config.before.len() > MAX_BEFORE {
@@ -1492,36 +1505,39 @@ components = [
 "#;
 
     #[test]
-    fn a_setting_that_does_nothing_yet_is_reported() {
+    fn a_setting_its_type_does_not_use_is_reported() {
         let mut c = RunConfiguration::new("api", "API", RunKind::Launch);
         c.program = Some("main.py".into());
-        assert_eq!(check(&c, Scope::Shared), []);
         c.build_configuration = Some("Release".into());
         c.console = Console::Terminal;
+        c.adapter = Some("other".into());
+        c.browser = Some("http://localhost:5000".into());
+        assert_eq!(check(&c, Scope::Shared), []);
+        c.kind = RunKind::Build;
+        c.program = None;
+        c.project = Some("api".into());
         assert_eq!(
             check(&c, Scope::Shared),
             [Issue::warning(
                 Some("api"),
-                "Run and Debug do not use the build configuration, the console yet: \
-                 it starts as if not set."
+                "A `build` configuration does not use the debug adapter, the terminal, \
+                 the browser page: it starts as if not set."
             )]
         );
-        c.adapter = Some("other".into());
-        c.browser = Some("http://localhost:5000".into());
-        let said = c.unused_settings().unwrap();
-        assert!(said.contains("the debug adapter, the console, the browser page"));
+    }
+
+    #[test]
+    fn a_console_of_none_reads_as_the_one_it_always_was() {
+        let text = "version = 1\n[[configuration]]\nid = \"a\"\nname = \"A\"\n\
+                    type = \"custom\"\nprogram = \"tool\"\nconsole = \"none\"\n";
+        let parsed = parse_shared(text);
+        assert_eq!(parsed.configurations[0].console, Console::Integrated);
     }
 
     #[test]
     fn a_shared_file_parses_and_round_trips() {
         let file = parse_shared(SHARED);
-        assert_eq!(
-            file.issues,
-            [Issue::warning(
-                Some("web"),
-                "Run and Debug do not use the browser page yet: it starts as if not set."
-            )]
-        );
+        assert_eq!(file.issues, []);
         assert!(!file.read_only);
         assert_eq!(file.configurations.len(), 3);
         let api = &file.configurations[0];

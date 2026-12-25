@@ -44,6 +44,21 @@ Each project's interpreter, SDK, JDK, Node.js or compiler is chosen in the [Deve
 
 **+ Command…** in the Tasks panel (**New Command…** in the native Run window) adds a program with arguments (one per line, no shell), a folder and environment variables. See [tasks and terminal](../architecture/tasks.md) for the safety rules and limits.
 
+## Build in release, read input, open a page {#run-settings}
+
+Open **Run/Debug Configurations** (**Edit Configurations…** in the toolbar's selector) and pick a configuration.
+
+![A configuration's settings: build configuration "release", console "Terminal (reads input)" and the page to open.](/img/docs/guides/tasks/run-settings-dark.png)
+
+- **Build configuration** lists what the project's build system offers, such as `release` for Cargo or `Release` for .NET and CMake. Run and Debug both build with it.
+- **Debug adapter** appears for C and C++, where you can choose `lldb-dap` or `gdb`.
+- **Console → Terminal** runs the program in its own terminal, so you can type into it. Close the terminal or press **Stop** to end it.
+- **Open in browser** opens a web address in your browser once your program listens there. Sorite waits up to a minute.
+
+![A Python program running in a terminal. It asked for a customer and a number of boxes, and printed the total.](/img/docs/guides/tasks/run-in-terminal-dark.png)
+
+Output in a terminal is not searched for problems, and passwords your program prints are not hidden there.
+
 ## Something in a service {#services}
 
 When an extension offers a service, a run configuration can use it. In **Run/Debug Configurations**, press **+** and choose **Service**. Pick the connection and what it does, and fill in the fields the service asks for.
