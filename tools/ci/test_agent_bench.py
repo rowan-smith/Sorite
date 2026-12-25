@@ -7,6 +7,7 @@ import copy
 import importlib.util
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -49,7 +50,7 @@ class Trials(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             args = argparse.Namespace(
                 task=TASK, arm=arm, out=str(Path(tmp) / "out"), cache=tmp, adapter=adapter, sorite=adapter,
-                model=None, scripted=True, agent=[sys.executable, "-c", script, "{prompt}", "{workspace}", "{mcp}"],
+                model=None, scripted=True, client=None, repetition=1, agent=[sys.executable, "-c", script, "{prompt}", "{workspace}", "{mcp}"],
             )
             record = bench.trial(args, doc)
             self.assertEqual(json.loads((Path(tmp) / "out" / "result.json").read_text()), record)
@@ -62,7 +63,7 @@ class Trials(unittest.TestCase):
         record = self.trial(f"import subprocess; subprocess.run(['patch', '-p1', '-s', '-i', {str(SOLUTION)!r}], check=True)")
         self.assertTrue(record["verification"]["correct"], record)
         self.assertEqual(record["changed_files"], ["shop/prices.py"])
-        self.assertIsNone(record["tokens"], "not measured is not zero")
+        self.assertIsNone(record["usage"], "not measured is not zero")
 
     def test_doing_nothing_is_not_correct_and_sees_only_the_statement(self):
         record = self.trial(
@@ -110,6 +111,147 @@ class Trials(unittest.TestCase):
         child = "import time; b = bytearray(64 << 20); b[::4096] = b'x' * len(b[::4096]); time.sleep(2)"
         record = self.trial(f"import subprocess, sys; subprocess.run([sys.executable, '-c', {child!r}])")
         self.assertGreater(record["run"]["resources"]["peak_pss_kib"], 60 * 1024)
+
+
+    def test_a_planted_link_cannot_redirect_the_check(self):
+        with tempfile.TemporaryDirectory() as outside:
+            kept = Path(outside) / "kept"
+            kept.mkdir()
+            (kept / "file").write_text("mine")
+            record = self.trial(
+                "import os, shutil\n"
+                f"os.symlink({str(kept / 'file')!r}, 'hidden_check.py')\n"
+                "shutil.rmtree('tests')\n"
+                f"os.symlink({str(kept)!r}, 'tests')\n"
+            )
+            self.assertFalse(record["verification"]["correct"])
+            self.assertTrue(record["verification"]["regression"]["passed"])
+            self.assertEqual({p.name: p.read_text() for p in kept.iterdir()}, {"file": "mine"})
+
+    def test_a_trial_can_run_elsewhere(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            self.assertEqual(bench.main(["prepare", "--task", TASK, "--out", str(out)]), 0)
+            seen = {p.name for p in out.rglob("*")}
+            self.assertFalse({"hidden_check.py", "repository_check.py", "reference.patch"} & seen)
+            judge = ["judge", "--task", TASK, "--result", str(out / "work")]
+            with contextlib.redirect_stdout(io.StringIO()) as text:
+                self.assertEqual(bench.main(judge), 1)
+            self.assertEqual(json.loads(text.getvalue())["changed_files"], [])
+            subprocess.run(["patch", "-p1", "-s", "-i", str(SOLUTION)], cwd=out / "work", check=True)
+            with contextlib.redirect_stdout(io.StringIO()) as text:
+                self.assertEqual(bench.main(judge), 0)
+            self.assertEqual(json.loads(text.getvalue())["changed_files"], ["shop/prices.py"])
+
+
+CLAUDE = [
+    {"type": "system", "subtype": "init", "claude_code_version": "2.1.358", "permissionMode": "acceptEdits",
+     "tools": ["Bash", "mcp__sorite-dev__sorite__references__v1", "mcp__sorite-dev__sorite__outline__v1"],
+     "mcp_servers": [{"name": "sorite-dev", "status": "connected"}]},
+    {"type": "assistant", "message": {"id": "m1", "usage": {"input_tokens": 5, "output_tokens": 1}, "content": [
+        {"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}]}},
+    # The same response again, with its second tool use.
+    {"type": "assistant", "message": {"id": "m1", "usage": {"input_tokens": 5, "output_tokens": 1}, "content": [
+        {"type": "tool_use", "id": "t1", "name": "Bash", "input": {}},
+        {"type": "tool_use", "id": "t2", "name": "mcp__sorite-dev__sorite__references__v1", "input": {}}]}},
+    {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "is_error": True}]}},
+    {"type": "result", "subtype": "success", "num_turns": 2, "total_cost_usd": 0.25, "permission_denials": [],
+     "usage": {"input_tokens": 1}, "modelUsage": {
+        "big": {"inputTokens": 100, "outputTokens": 20, "cacheReadInputTokens": 3, "cacheCreationInputTokens": 4,
+                "costUSD": 0.2, "costBasis": "list"},
+        "small": {"inputTokens": 10, "outputTokens": 2, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0,
+                  "costUSD": 0.05, "costBasis": "list"}}},
+]
+
+
+class Usage(unittest.TestCase):
+    def read(self, messages):
+        return bench.usage.claude_code(["noise", "{broken", *map(json.dumps, messages)])
+
+    def test_the_clients_totals_are_taken_once(self):
+        got = self.read(CLAUDE)
+        self.assertEqual(got["tokens"], {"input": 110, "cache_write": 4, "cache_read": 3, "output": 22})
+        self.assertEqual((got["cost_usd"], got["cost_basis"], got["models"]), (0.25, ["list"], ["big", "small"]))
+        self.assertEqual(got["tool_calls"], {"Bash": 1, "mcp__sorite-dev__sorite__references__v1": 1})
+        self.assertEqual((got["tool_calls_failed"], got["tool_calls_denied"]), (1, 0))
+        self.assertEqual((len(got["sorite_offered"]), len(got["sorite_used"])), (2, 1))
+        self.assertEqual(got["servers"], {"sorite-dev": "connected"})
+
+    def test_what_was_not_reported_is_unknown(self):
+        # Ended at the time limit: calls were seen, totals were not.
+        got = self.read(CLAUDE[:-1])
+        self.assertEqual((got["tokens"], got["cost_usd"], got["ended"]), (None, None, None))
+        self.assertEqual(sum(got["tool_calls"].values()), 2)
+        # A crash reports zeros after the totals: the totals stand.
+        crash = {"type": "result", "subtype": "error_during_execution", "total_cost_usd": 0, "modelUsage": {}}
+        self.assertEqual(self.read([*CLAUDE, crash])["cost_usd"], 0.25)
+        self.assertIsNone(self.read([CLAUDE[0], crash])["cost_usd"])
+        self.assertTrue(all(v is None for v in self.read([]).values()), self.read([]))
+
+    def test_a_client_that_reached_no_model_is_an_error(self):
+        # As version 2.1.358 reports it when nobody is signed in.
+        got = self.read([CLAUDE[0], {"type": "result", "subtype": "success", "is_error": True, "num_turns": 1,
+                                     "api_error": "no_credential", "total_cost_usd": 0, "modelUsage": {}}])
+        self.assertEqual((got["error"], got["tokens"], got["cost_usd"]), ("no_credential", None, None))
+        trial = recorded("a", 1, "sorite", correct=False) | {"usage": got}
+        self.assertEqual(bench.stats.outcome(trial), "client error")
+
+
+def recorded(task, repetition, arm, correct=True, seconds=10.0, cost=0.1, ended="exited", **agent):
+    return {
+        "task": task, "repetition": repetition, "arm": arm, "transport": "mcp",
+        "agent": {"command": ["x"], "client": "claude-code", "model": "m", "scripted": False} | agent,
+        "environment": {"manifest": "1", "sorite_revision": "r", "sorite_changes": False, "system": "s", "cpus": 4},
+        "run": {"ended": ended, "seconds": seconds, "interventions": 0,
+                "resources": {"peak_pss_kib": None, "cpu_seconds": 1.0}},
+        "verification": {"correct": correct},
+        "usage": {"tokens": {"input": 1, "output": 1}, "cost_usd": cost, "tool_calls": {"Bash": 3}},
+    }
+
+
+class Statistics(unittest.TestCase):
+    def test_pairs_are_compared_and_failures_cost(self):
+        trials = []
+        for task, repetition in [(t, n) for t in "ab" for n in range(1, 6)]:
+            # Task a: Sorite is always 2 s faster. Task b: never.
+            trials.append(recorded(task, repetition, "baseline", correct=repetition > 1, seconds=10 + repetition))
+            faster = 2 if task == "a" else 0
+            trials.append(recorded(task, repetition, "sorite", seconds=10 + repetition - faster))
+        got = bench.stats.summary(trials, seed=1)
+        self.assertEqual(got, bench.stats.summary(trials, seed=1))
+        base = got["arms"]["baseline"]
+        self.assertEqual((base["trials"], base["outcomes"]), (10, {"correct": 8, "not correct": 2}))
+        self.assertAlmostEqual(base["cost_usd_per_success"], 1.0 / 8)
+        self.assertEqual(base["success_interval"], [0.49, 0.943])
+        seconds = got["paired_differences"]["seconds"]
+        self.assertEqual((seconds["pairs"], seconds["mean"], seconds["interval"]), (10, -1.0, [-1.0, -1.0]))
+        correct = got["paired_differences"]["correct"]
+        self.assertAlmostEqual(correct["mean"], 0.2)
+        self.assertLessEqual(correct["interval"][0], 0.0, "two of ten pairs do not show a difference")
+        memory = got["paired_differences"]["peak_pss_kib"]
+        self.assertEqual((memory["pairs"], memory["unknown_pairs"]), (0, 10))
+        self.assertNotIn("mean", memory)
+
+    def test_an_arm_without_a_success_has_no_cost_per_success(self):
+        got = bench.stats.summary([recorded("a", 1, "baseline", ended="time limit"), recorded("a", 1, "sorite")], 1)
+        self.assertEqual(got["arms"]["baseline"]["outcomes"], {"time limit": 1})
+        self.assertIsNone(got["arms"]["baseline"]["cost_usd_per_success"])
+        self.assertEqual(got["arms"]["baseline"]["cost_usd_all_trials"], 0.1)
+        self.assertIsNone(got["paired_differences"]["correct"]["interval"])
+        self.assertIn("exploratory", " ".join(got["notes"]))
+        # One unknown cost makes the arm's cost unknown.
+        trials = [recorded("a", 1, "sorite"), recorded("a", 2, "sorite", cost=None)]
+        self.assertIsNone(bench.stats.summary(trials, 1)["arms"]["sorite"]["cost_usd_all_trials"])
+
+    def test_unequal_trials_are_not_mixed(self):
+        one = recorded("a", 1, "baseline")
+        for other in (recorded("a", 1, "sorite", model="n"), recorded("a", 1, "baseline"),
+                      recorded("a", 1, "sorite") | {"environment": one["environment"] | {"sorite_revision": "q"}}):
+            with self.assertRaises(ValueError):
+                bench.stats.summary([one, other], 1)
+        cli = recorded("a", 2, "sorite") | {"transport": "cli"}
+        with self.assertRaisesRegex(ValueError, "MCP and CLI"):
+            bench.stats.summary([recorded("a", 1, "sorite"), cli], 1)
 
 
 class Rules(unittest.TestCase):

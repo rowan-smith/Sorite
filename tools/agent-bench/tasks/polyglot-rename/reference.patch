@@ -1,0 +1,67 @@
+--- a/python/src/shop/__main__.py
++++ b/python/src/shop/__main__.py
+@@ -1,6 +1,6 @@
+ from shop import pricing
+ 
+-r = pricing.classify(9, 2)
++r = pricing.score(9, 2)
+ print(f"r={r}")
+ print(pricing.label(r))
+ s = pricing.divide(r, r - 5)
+--- a/python/src/shop/pricing.py
++++ b/python/src/shop/pricing.py
+@@ -3,7 +3,7 @@
+     return net * 1.2
+ 
+ 
+-def classify(a, b):
++def score(a, b):
+     c = a * 2 - b
+     if c > 10:
+         return c // 3
+--- a/python/tests/test_pricing.py
++++ b/python/tests/test_pricing.py
+@@ -1,6 +1,6 @@
+ import unittest
+ 
+-from shop.pricing import classify, with_vat
++from shop.pricing import score, with_vat
+ 
+ 
+ class PricingTests(unittest.TestCase):
+@@ -8,4 +8,4 @@
+         self.assertEqual(round(with_vat(10), 1), 12.0)
+ 
+     def test_classifies(self):
+-        self.assertEqual(classify(9, 2), 5)
++        self.assertEqual(score(9, 2), 5)
+--- a/rust/app/src/main.rs
++++ b/rust/app/src/main.rs
+@@ -1,5 +1,5 @@
+ fn main() {
+-    let r = calc::classify(9, 2);
++    let r = calc::score(9, 2);
+     println!("r={r}");
+     println!("{}", calc::label(r));
+     let s = calc::divide(r, r - 5);
+--- a/rust/calc/src/lib.rs
++++ b/rust/calc/src/lib.rs
+@@ -4,7 +4,7 @@
+ }
+ 
+ /// Classifies two scores.
+-pub fn classify(a: i32, b: i32) -> i32 {
++pub fn score(a: i32, b: i32) -> i32 {
+     let c = a * 2 - b;
+     if c > 10 {
+         return c / 3;
+--- a/rust/calc/tests/math.rs
++++ b/rust/calc/tests/math.rs
+@@ -1,5 +1,5 @@
+ #[test]
+ fn classifies() {
+-    assert_eq!(calc::classify(9, 2), 5);
+-    assert_eq!(calc::classify(3, 1), 1);
++    assert_eq!(calc::score(9, 2), 5);
++    assert_eq!(calc::score(3, 1), 1);
+ }

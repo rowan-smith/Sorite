@@ -58,12 +58,15 @@ No productivity improvement is claimed without comparative evidence from layer 2
 
 | Part | What exists |
 |---|---|
-| Tasks | `tasks.toml`: statement, pinned source (a repository fixture or a corpus entry at its commit), hidden check, the repository's own tests, protected paths and time limit. Two starter tasks: a Python bug fix and a Rust signature change |
-| Hidden checks | `tasks/<id>/hidden/`, copied only into the checking copy after the agent has ended, over anything of the same name. Protected paths are put back first, so a weakened test does not count |
+| Tasks | `tasks.toml`: statement, pinned source (a repository fixture or a corpus entry at its commit), hidden check, the repository's own tests, protected paths and time limit. Five small tasks, one of each kind: a Python bug fix, a Rust signature change, a new Python module, a failing Rust test to explain and fix, and a rename across Rust and Python |
+| Hidden checks | `tasks/<id>/hidden/`, copied only into the checking copy after the agent has ended, over anything of the same name. Protected paths are put back first, so a weakened test does not count. A link the agent left in the way is removed, not written through |
 | Proof of a task | `bench.py check --run`: the hidden check must fail on the start state and pass with `reference.patch`, and the repository's tests must pass both times |
 | Trial order | `bench.py plan --trials N --seed S`: pairs of both arms, each in an order drawn from the seed |
 | One trial | `bench.py trial`: a fresh start state, the agent's command, process-tree memory and CPU, its output, the files it changed, then the separate check |
 | Shared folder | In the Sorite arm the adapter opens the agent's own trial folder ([how](../architecture/platform/external-agent-dogfooding.md#p4-034b)). Edits, renames, deletions and project changes are tested end to end with rust-analyzer ([evidence](./phase-4-validation.md#p4-034b-safeguards)). Both arms start from the same files, the marker included |
+| Usage | `--client claude-code` reads tokens (new, cached and written to the cache, output), cost, turns, tool calls, denied and failed calls, the Sorite tools offered and used, and the client's version from its own `stream-json` output. The fields follow the [client's documentation](https://code.claude.com/docs/en/agent-sdk/cost-tracking). What it did not report is recorded as unknown, never as zero. The cost is the client's estimate, not a bill |
+| Agent elsewhere | `bench.py prepare` writes only the workspace and the statement, for a container without this repository. `bench.py judge` checks the folder that comes back |
+| Comparison | `bench.py summary`: success rates with intervals, medians and quartiles, cost of all trials for each success, and Sorite-minus-baseline differences within pairs with resampled intervals. Failed, timed-out and assisted trials count. It refuses to mix models, client versions, revisions, machines, or MCP with CLI. With fewer than 6 pairs, or a task with a single pair, it gives no interval and says so |
 | Layer 1 | `bench.py layer1`: four scripted cases with known answers, one of them a refusal, through the development adapter's CLI |
 
 Checks that call no model run with the other tool tests (`tools/ci/test_agent_bench.py`).
@@ -74,11 +77,12 @@ First layer 1 run (2026-12-24, debug build, Linux VM with other builds running, 
 
 ### Not ready yet
 
-- **Tokens, cost, tool calls and capability use.** A trial records them as absent, because they come from the agent client's own records and no client is signed in here. Each client needs a reader.
+- **Usage from a real run.** The reader was checked against the documented fields and against what version 2.1.358 prints when nobody is signed in. No model has answered, so the totals of a real run are untested. Other clients have no reader yet.
+- **Whether a result was used.** The transcript shows which Sorite tools were called, not whether the answer mattered.
+- **Warm starts.** Every Sorite trial starts a new instance with an empty index, and that is recorded. A warm variant does not exist.
 - **Memory of the arms.** The sampler reads the tree twice a second from `/proc`, so it runs on Linux only and misses shorter peaks and processes that detach.
-- **Isolation.** The agent's folder is separate from the hidden files, but this is not a sandbox. Model trials need a disposable container without this repository in it.
-- **Coverage.** Two small tasks and four cases are enough to test the infrastructure, not to compare agents. Corpus tasks for diagnosis, features and multi-language changes are still to be written.
-- **Statistics.** Pairs are planned and recorded, but the summary with medians and confidence intervals is not written.
+- **Isolation.** The two ends of a trial can run apart from the agent, but the disposable container for it, with pinned toolchains and network rules, is not built.
+- **Coverage.** Five small tasks and four cases test the infrastructure. They are too easy and too few to compare agents. Tasks from the larger corpus repositories are still to be written.
 
 ### Readiness for model-driven comparisons (EM-016 follow-up, 2026-12-25)
 

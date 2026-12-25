@@ -15,6 +15,8 @@ Measure whether the same AI agent does identical engineering tasks better with S
 
 `tools/agent-bench/` holds the task manifest, hidden-check format, trial runner and scripted layer 1. What is missing is listed under "Not ready yet" in the specification.
 
+Extended 2026-12-25: the shared trial folder (P4-034B), a usage reader for one client, paired statistics, separate `prepare` and `judge` steps, and five tasks. Still missing: see the same list.
+
 ## Requirements
 
 - Use pinned models, repository revisions and toolchains, equivalent starting conditions, independent sessions, repeated trials and randomised arm order. Do not restrict the baseline artificially.

@@ -1,0 +1,12 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -13,8 +13,7 @@
+ 
+ /// A discount in percent, applied to a total.
+ pub fn discounted(total: i64, percent: i64) -> i64 {
+-    let rounding = 50;
+-    total - total * percent / 100
++    total * (100 - percent) / 100
+ }
+ 
+ #[cfg(test)]

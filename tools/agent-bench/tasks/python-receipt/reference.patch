@@ -1,0 +1,30 @@
+--- a/shop/__main__.py
++++ b/shop/__main__.py
+@@ -1,4 +1,5 @@
+-from shop.prices import Item, basket_total
++from shop.prices import Item
++from shop.receipt import receipt
+ 
+ basket = [Item("tea", 1250), Item("biscuits", 2034)]
+-print(f"Total: {basket_total(basket) / 100:.2f}")
++print(receipt(basket, 0))
+--- a/shop/receipt.py
++++ b/shop/receipt.py
+@@ -0,0 +1,17 @@
++"""Receipts for the shop."""
++
++from shop.prices import Item, basket_total, discounted, with_vat
++
++
++def line(name: str, cents: int) -> str:
++    return f"{name:<8}{cents / 100:>8.2f}"
++
++
++def receipt(items: list[Item], percent: int) -> str:
++    """One line an item, the discount if there is one, and the total."""
++    total = basket_total(items)
++    left = discounted(total, percent)
++    lines = [line(item.name, with_vat(item.net)) for item in items]
++    if percent > 0:
++        lines.append(line("Discount", left - total))
++    return "\n".join([*lines, line("Total", left)])

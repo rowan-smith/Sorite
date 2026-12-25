@@ -9,7 +9,8 @@
 #   verify      the hidden check, run in a copy after the agent ended
 #   regression  the repository's own tests, run in the same copy; a test
 #               that already fails at the start is left out by name (both
-#               shop fixtures ship one, `a_discount_rounds_down`)
+#               shop fixtures ship one, `a_discount_rounds_down`), except
+#               in a diagnosis task, where that test is the question
 #   protected   paths put back from the start state before checking, so
 #               a weakened test cannot pass
 #   seconds     wall-clock limit of the agent
@@ -40,6 +41,47 @@ The old name must be gone. The crate must build without warnings about the funct
 """
 verify = ["cargo", "test", "--offline", "--test", "hidden_check"]
 regression = ["cargo", "test", "--offline", "--lib", "--bins", "--", "--skip", "a_discount_rounds_down"]
+protected = []
+seconds = 900
+
+[tasks.python-receipt]
+kind = "feature"
+source = "fixture:docs-workspaces/python"
+statement = """
+In this Python project, add a module `shop/receipt.py` with a function `receipt(items, percent)` that returns a receipt as text.
+There is one line for each item with its name and its price with VAT, then, only if `percent` is above 0, a line named `Discount` with the discount as a negative amount, then a line named `Total` with what is left to pay.
+Amounts are in whole currency units with two decimals. A name takes 8 columns, filled up with spaces, and an amount takes 8 columns, aligned to the right. Lines are separated by a newline, without one at the end.
+The total and the discount are those that the existing functions give for the whole basket.
+`python -m shop` must print the receipt of its basket without a discount instead of the total alone.
+"""
+verify = ["python3", "hidden_check.py"]
+regression = ["python3", "repository_check.py"]
+protected = ["tests"]
+seconds = 900
+
+[tasks.rust-discount]
+kind = "diagnosis"
+source = "fixture:docs-workspaces/rust"
+statement = """
+`cargo test` fails in this Rust project. Find out why, and correct the program rather than the test.
+A discounted price is always the exact price rounded down to a whole cent, for every total from 0 and every discount from 0 to 100 percent.
+The other prices must stay as they are.
+"""
+verify = ["cargo", "test", "--offline", "--test", "hidden_check"]
+regression = ["cargo", "test", "--offline", "--lib", "--bins"]
+protected = []
+seconds = 900
+
+[tasks.polyglot-rename]
+kind = "multi-language"
+source = "fixture:polyglot"
+statement = """
+This workspace has the same small functions in Rust (`rust/`), Python (`python/`) and C# (`dotnet/`).
+Rename `classify` to `score` in the Rust workspace and in the Python package, with every caller and test. The old name must be gone from both.
+Leave the C# project as it is. Both programs must print what they print now.
+"""
+verify = ["python3", "hidden_check.py"]
+regression = ["python3", "repository_check.py"]
 protected = []
 seconds = 900
 
