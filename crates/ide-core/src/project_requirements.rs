@@ -23,12 +23,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use ide_languages::provider::ProviderRole;
 use ide_languages::provider::requirements::{
-    ProjectRequirements, is_requirement_file, read_project,
+    ProjectRequirements, is_requirement_file, read_project_with,
 };
 use ide_toolchains::requirements::{Requirement, Resolution, resolve, service_environment};
 use ide_toolchains::{Installation, Snapshot};
 
+use super::project_setup::ProjectTasks;
 use super::{Ide, IdeEvent, ProjectsState};
 
 /// Projects whose files are read in one run.
@@ -57,7 +59,7 @@ pub struct RequirementsView {
 enum Message {
     Done {
         generation: u64,
-        read: Vec<(String, ProjectRequirements)>,
+        read: Vec<(String, ProjectRequirements, ProjectTasks)>,
     },
     Effective(Vec<(EffectiveKey, Effective)>),
 }
@@ -92,6 +94,10 @@ const MAX_EFFECTIVE: usize = 256;
 
 pub(crate) struct RequirementState {
     read: HashMap<String, Arc<ProjectRequirements>>,
+    /// What each project's tasks need (P4-037).
+    tasks: HashMap<String, ProjectTasks>,
+    /// The set of open folders whose missing tools were said.
+    announced: Option<u64>,
     wanted: bool,
     running: bool,
     again: bool,
@@ -108,6 +114,8 @@ impl Default for RequirementState {
         let (tx, rx) = channel();
         Self {
             read: HashMap::new(),
+            tasks: HashMap::new(),
+            announced: None,
             wanted: false,
             running: false,
             again: false,
@@ -141,6 +149,12 @@ impl Ide {
         if matches!(self.projects, ProjectsState::NotRequested) {
             let _ = self.request_projects();
         }
+        self.effective_start();
+        self.requirements_view()
+    }
+
+    /// The requirements as they were read last; starts nothing.
+    pub(crate) fn requirements_view(&self) -> RequirementsView {
         let snapshot = self.toolchains();
         let mut projects = Vec::new();
         if let ProjectsState::Ready(report) = &self.projects {
@@ -176,7 +190,6 @@ impl Ide {
                 });
             }
         }
-        self.effective_start();
         RequirementsView {
             reading: self.requirements.running
                 || self.requirements.effective_running
@@ -217,6 +230,26 @@ impl Ide {
                 used.display()
             ));
         }
+    }
+
+    /// What `project`'s tasks need, once it was read.
+    pub(crate) fn setup_tasks(&self, project: &str) -> Option<&ProjectTasks> {
+        self.requirements.tasks.get(project)
+    }
+
+    pub(crate) fn setup_announced(&self, folders: u64) -> bool {
+        self.requirements.announced == Some(folders)
+    }
+
+    pub(crate) fn set_setup_announced(&mut self, folders: u64) {
+        self.requirements.announced = Some(folders);
+    }
+
+    /// Projects were found: their files are read now, so what the folder
+    /// lacks can be said without anyone opening a page.
+    pub(crate) fn requirements_projects_found(&mut self) {
+        self.requirements.wanted = true;
+        self.requirements_reread();
     }
 
     /// The requirements read for `project`, if they have been read.
@@ -345,18 +378,53 @@ impl Ide {
             return;
         };
         let probes = super::tool_discovery::all_probes();
-        let jobs: Vec<(String, PathBuf, PathBuf, Vec<String>)> = report
+        let jobs: Vec<_> = report
             .projects
             .iter()
             .take(MAX_PROJECTS)
             .filter_map(|p| {
                 let boundary = self.owner_root(&p.root)?.root().to_path_buf();
-                let ecosystems =
+                let ecosystems: Vec<String> =
                     ide_toolchains::discover::ecosystems_for(probes, &[p.language.as_str()])
                         .iter()
                         .map(|e| e.ecosystem().to_owned())
                         .collect();
-                Some((p.id.clone(), p.root.clone(), boundary, ecosystems))
+                // A choice of toolchain changes no program's name.
+                let provider = self.language_provider(&p.language, ProviderRole::Tasks);
+                let projects = self.language_provider(&p.language, ProviderRole::Project);
+                let tasks = provider.map(|provider| {
+                    let own = report.tasks.iter().filter(|t| t.project == p.id);
+                    (
+                        provider,
+                        projects,
+                        p.clone(),
+                        own.cloned().collect::<Vec<_>>(),
+                    )
+                });
+                // The folders of its members, where they name one.
+                let mut members: Vec<PathBuf> = Vec::new();
+                for package in p.targets.iter().filter_map(|t| t.package.as_deref()) {
+                    let at = p.root.join(package);
+                    let folder = match at.is_file() {
+                        true => at.parent().map(Path::to_path_buf),
+                        false => at.is_dir().then_some(at),
+                    };
+                    if let Some(folder) = folder
+                        && folder.starts_with(&boundary)
+                        && folder != p.root
+                        && !members.contains(&folder)
+                    {
+                        members.push(folder);
+                    }
+                }
+                Some((
+                    p.id.clone(),
+                    p.root.clone(),
+                    boundary,
+                    ecosystems,
+                    members,
+                    tasks,
+                ))
             })
             .collect();
         let languages: Vec<String> = report
@@ -377,9 +445,21 @@ impl Ide {
             .spawn(move || {
                 let read = jobs
                     .into_iter()
-                    .map(|(id, root, boundary, ecosystems)| {
+                    .map(|(id, root, boundary, ecosystems, members, tasks)| {
                         let e: Vec<&str> = ecosystems.iter().map(String::as_str).collect();
-                        (id, read_project(&root, &boundary, &e))
+                        let tasks = tasks.map(|(provider, projects, project, tasks)| {
+                            ProjectTasks::read(
+                                provider.as_ref(),
+                                projects.as_deref(),
+                                &project,
+                                &tasks,
+                            )
+                        });
+                        (
+                            id,
+                            read_project_with(&root, &boundary, &e, &members),
+                            tasks.unwrap_or_default(),
+                        )
                     })
                     .collect();
                 let _ = tx.send(Message::Done { generation, read });
@@ -401,8 +481,12 @@ impl Ide {
                     if generation != self.requirements.generation {
                         continue;
                     }
-                    self.requirements.read =
-                        read.into_iter().map(|(id, r)| (id, Arc::new(r))).collect();
+                    self.requirements.read.clear();
+                    self.requirements.tasks.clear();
+                    for (id, r, tasks) in read {
+                        self.requirements.tasks.insert(id.clone(), tasks);
+                        self.requirements.read.insert(id, Arc::new(r));
+                    }
                     changed = true;
                 }
                 Message::Effective(answers) => {
@@ -421,6 +505,8 @@ impl Ide {
         }
         if !self.requirements.running && std::mem::take(&mut self.requirements.again) {
             self.requirements_reread();
+        } else if changed {
+            self.setup_announce();
         }
     }
 
@@ -760,6 +846,14 @@ fn running_host(tool: &str, snapshot: &Snapshot) -> Option<PathBuf> {
         .map(|i| i.executable.clone())
 }
 
+/// Several versions of `tool` serve one project at once: the runtimes one
+/// .NET host starts. Each version asked for is a need of its own.
+pub(crate) fn side_by_side(tool: &str) -> bool {
+    let probes = super::tool_discovery::all_probes().iter();
+    let mut tools = probes.flat_map(|p| p.set.tools.iter());
+    tools.any(|t| t.id == tool && t.kind == ide_toolchains::ToolKind::Runtime && t.host.is_some())
+}
+
 /// The deciding requirement of each tool and role resolved; the others
 /// checked against its choice.
 fn resolve_project(
@@ -772,10 +866,11 @@ fn resolve_project(
     let mut deciding: Vec<Resolution> = Vec::new();
     let mut others: Vec<Resolution> = Vec::new();
     for r in requirements {
-        match deciding
-            .iter()
-            .find(|d| d.requirement.tool == r.tool && d.requirement.role == r.role)
-        {
+        match deciding.iter().find(|d| {
+            d.requirement.tool == r.tool
+                && d.requirement.role == r.role
+                && (d.requirement.constraint == r.constraint || !side_by_side(&r.tool))
+        }) {
             None => deciding.push(resolve(r, snapshot, selection(&r.tool).as_deref())),
             Some(d) => {
                 let by = d

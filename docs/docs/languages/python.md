@@ -19,7 +19,7 @@ Edit, run, test and debug Python with Pyright, Ruff and debugpy, using the inter
 
 ## Work with a project
 
-1. Open the project folder and trust it. Packages, tests, the build backend, lock files and dependencies are read from `pyproject.toml` and the layout; backends are never run. **Evaluate Project Model** in the command palette runs the project's interpreter once to read its version and import path, which adds editable installs' source folders.
+1. Open the project folder and trust it. Packages, tests, the build backend, lock files and dependencies are read from `pyproject.toml` and the layout; backends are never run. A folder with only `setup.py`, `Pipfile`, Django's `manage.py`, or a top-level `requirements.txt` beside Python files is a project too. **Evaluate Project Model** in the command palette runs the project's interpreter once to read its version and import path, which adds editable installs' source folders.
 2. [Choose the interpreter](#interpreter), or keep the project's own environment. `requires-python` and `.python-version` are checked against it.
 3. **Run** the current file or a configured entry with **Ctrl+F5**.
 4. **Test** from the Testing view: pytest results come from its JUnit report, unittest results from its output.

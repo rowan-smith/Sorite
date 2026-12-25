@@ -1084,6 +1084,13 @@ jobs:
           perf=target/release/sorite-perf
           [ "$RUNNER_OS" = Windows ] && perf=target/release/sorite-perf.exe
           python tools/perf/corpus.py run --perf "$perf" --machine ci-runner --cache "$RUNNER_TEMP/corpus" --out corpus-${{ matrix.os }}.json
+      - name: Compare what each repository needs with what was written by hand
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          perf=target/release/sorite-perf
+          [ "$RUNNER_OS" = Windows ] && perf=target/release/sorite-perf.exe
+          PYTHONUTF8=1 python tools/perf/corpus.py setup --perf "$perf" --cache "$RUNNER_TEMP/corpus"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

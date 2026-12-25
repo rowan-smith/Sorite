@@ -66,6 +66,16 @@ pub(crate) fn manager(project: &ProjectDescriptor) -> Manager {
     Manager::decide(field.as_deref(), |f| project.root.join(f).is_file()).0
 }
 
+/// The file that says the workspace uses Bun, which Sorite does not run.
+fn bun(project: &ProjectDescriptor) -> Option<&'static str> {
+    let field = read_package(&project.root).and_then(|p| p.package_manager);
+    if field.is_some_and(|f| f.split('@').next() == Some("bun")) {
+        return Some("packageManager in package.json");
+    }
+    let mut locks = ["bun.lock", "bun.lockb"].into_iter();
+    locks.find(|f| project.root.join(f).is_file())
+}
+
 /// What a script does, for grouping: test, build, check or run.
 pub(crate) fn script_action(name: &str) -> TaskAction {
     let base = name.split(':').next().unwrap_or(name);
@@ -234,6 +244,18 @@ impl LanguageProvider for JsTasks {
             ));
         }
         Ok(tasks)
+    }
+
+    fn build_limits(&self, project: &ProjectDescriptor) -> Vec<String> {
+        let used = manager(project).program();
+        bun(project)
+            .map(|file| {
+                format!(
+                    "This workspace uses Bun ({file}). Sorite does not run Bun: its scripts are started with {used}."
+                )
+            })
+            .into_iter()
+            .collect()
     }
 
     fn resolve_task(

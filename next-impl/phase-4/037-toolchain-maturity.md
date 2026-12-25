@@ -132,3 +132,7 @@ Placed here by the owner at the 023–027 checkpoint, beside debugger provisioni
 - **Environment files as configuration.** `.env` files and `process.env` names are not configuration keys in Sorite, because `.env` files usually hold secrets. Decide with this package's environment work whether their names (never values) may be read, and under which consent. **Decided 2026-12-25: neither names nor values are read** ([record](../../docs/docs/architecture/run-configurations.md#project-variables)).
 - **Typed settings of a provider** with a preview, for example an analyser's own options.
 - **Run configuration settings that do nothing.** `build_configuration`, `adapter`, `console` and `browser` are saved and checked, but Run and Debug ignore them (found 2026-12-25). Make each work, or remove it from the format with a migration: the build configuration through the provider's tasks and debug plans; the adapter from those a provider offers; a terminal for programs that read input, with `runInTerminal` still refused; the page opened in the person's browser by their own start only, never by an agent. Then drop the setting from `RunConfiguration::unused_settings` and offer it in the form again.
+
+## Amendment 2026-12-25: part 5 done
+
+The summary of what an unfamiliar repository needs, its notice and the expectation files are delivered ([evidence](../../docs/docs/roadmap/phase-4-validation.md#p4-037-folder)). Part 6 remains: the managed store, the dependency and licence inventory, the plan for `Sorite.Roslyn` and the debugger items above.

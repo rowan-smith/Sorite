@@ -15,10 +15,12 @@ use std::path::{Path, PathBuf};
 use ide_core::Ide;
 use ide_core::project_env::{EnvSource, PreviewVariable};
 use ide_core::project_requirements::RequirementsView;
+pub use ide_core::project_setup::{NeedState as State, requirement_state};
+use ide_core::project_setup::{SetupLanguage, SetupNeed, WorkspaceSetup};
 use ide_core::toolchain_install::{CatalogueEntry, JobAction, JobView, ManagedView, PlanView};
 use ide_core::toolchains::install::catalogue::Class;
 use ide_core::toolchains::model::{Health, Installation};
-use ide_core::toolchains::requirements::{Outcome, Resolution};
+use ide_core::toolchains::requirements::Resolution;
 
 use super::run_configs::EnvRow;
 
@@ -26,6 +28,8 @@ use super::run_configs::EnvRow;
 pub const MAX_ROWS: usize = 200;
 /// Bound on the choices offered for one requirement.
 pub const MAX_CHOICES: usize = 32;
+/// Projects named beside a need.
+const MAX_PLACES: usize = 3;
 
 /// What a catalogued tool offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,38 +100,71 @@ pub fn job_text(job: &JobView) -> String {
     }
 }
 
-/// How a requirement stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum State {
-    Ok,
-    Missing,
-    Ambiguous,
-    Problem,
+/// One tool of the summary of what the folder needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NeedLine {
+    pub state: State,
+    /// "node ≥ 18.0.0 · toolchain".
+    pub title: String,
+    /// How it stands, and where it is needed when not everywhere.
+    pub text: String,
+    /// What Sorite can do about a missing tool, with the tool's id.
+    pub offer: Option<(String, Offer)>,
 }
 
-/// How a requirement stands, and the sentence shown for it (the same text
-/// the core gives notifications and the Problems view).
-pub fn requirement_status(r: &Resolution) -> (State, String) {
-    let tool = &r.requirement.tool;
-    let wanted = r.requirement.constraint.describe();
-    match &r.outcome {
-        Outcome::None => (
-            State::Missing,
-            format!("{tool} {wanted} was not found. {}", r.explanation)
-                .trim()
-                .to_owned(),
-        ),
-        Outcome::Ambiguous(_) => (
-            State::Ambiguous,
-            format!(
-                "Several {tool} installations fit {wanted}; choose one. {}",
-                r.explanation
-            )
-            .trim()
-            .to_owned(),
-        ),
-        Outcome::Chosen(_) if !r.problems.is_empty() => (State::Problem, r.problems.join("\n")),
-        Outcome::Chosen(_) => (State::Ok, r.explanation.clone()),
+/// The lines of `language` in the summary of the folder.
+pub fn need_lines(
+    language: &SetupLanguage,
+    roots: &[PathBuf],
+    managed: Option<&ManagedView>,
+) -> Vec<NeedLine> {
+    let line = |n: &SetupNeed| {
+        let mut title = n.tool.clone();
+        if !n.wanted.is_empty() {
+            title = format!("{title} {}", n.wanted);
+        }
+        // The line starts with the tool: the sentence need not repeat it.
+        let mut text = match n.text.strip_prefix(&format!("{title} was not found.")) {
+            Some(rest) => format!("Not found.{rest}"),
+            None => n.text.clone(),
+        };
+        for root in roots {
+            let inside = root.join("").display().to_string();
+            text = text.replace(&inside, "");
+        }
+        if n.count < language.projects {
+            let named: Vec<String> = (n.projects.iter().take(MAX_PLACES))
+                .map(|p| place(p, roots))
+                .collect();
+            let more = match n.count - named.len() {
+                0 => String::new(),
+                more => format!(" and {more} more"),
+            };
+            text = format!("{text} Needed in {}{more}.", named.join(", "));
+        }
+        let offer = managed.filter(|_| n.state == State::Missing).and_then(|m| {
+            let entry = m.catalogue.iter().find(|e| e.tool == n.tool)?;
+            let offer = offer_for(entry, &m.enabled);
+            (offer != Offer::DiscoverOnly).then(|| (n.tool.clone(), offer))
+        });
+        NeedLine {
+            state: n.state,
+            title: format!("{title} · {}", n.purpose.label()),
+            text: text.trim().to_owned(),
+            offer,
+        }
+    };
+    language.needs.iter().map(line).collect()
+}
+
+/// A project folder as the person knows it: inside the open folder, or
+/// that folder's name.
+fn place(project: &Path, roots: &[PathBuf]) -> String {
+    let inside = roots.iter().find_map(|r| project.strip_prefix(r).ok());
+    match inside {
+        Some(p) if p.as_os_str().is_empty() => "the top folder".to_owned(),
+        Some(p) => p.display().to_string(),
+        None => project.display().to_string(),
     }
 }
 
@@ -262,6 +299,9 @@ pub struct Toolchains {
     managed_version: Option<u64>,
     pub managed: Option<ManagedView>,
     pub requirements: RequirementsView,
+    /// What the open folder needs, and its folders.
+    pub setup: WorkspaceSetup,
+    pub roots: Vec<PathBuf>,
     /// What each listed project's tasks get, by project id.
     pub environments: BTreeMap<String, Vec<PreviewVariable>>,
     /// The project whose variables are being edited.
@@ -284,6 +324,15 @@ impl Toolchains {
         if self.version != Some(v) {
             self.version = Some(v);
             self.requirements = ide.project_toolchains();
+            let roots: Vec<PathBuf> = ide.roots().iter().map(|r| r.root().to_path_buf()).collect();
+            let setup = ide.workspace_setup();
+            // While files are read or tools looked for, what was listed
+            // stays: lines that come and go would move the controls below
+            // them away from the pointer.
+            if !setup.reading || self.roots != roots {
+                self.setup = setup;
+                self.roots = roots;
+            }
             self.environments = (self.requirements.projects.iter())
                 .map(|p| {
                     let shown = ide.project_environment_preview(&p.project);
@@ -479,7 +528,9 @@ pub fn remove_text(dir: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ide_core::toolchains::requirements::{Constraint, Requirement, RequirementSource, Role};
+    use ide_core::toolchains::requirements::{
+        Constraint, Outcome, Requirement, RequirementSource, Role,
+    };
 
     fn entry(class: Class, source: Option<&str>, guide: Option<&str>) -> CatalogueEntry {
         CatalogueEntry {
@@ -587,12 +638,54 @@ mod tests {
 
     #[test]
     fn states_each_requirement_with_the_shared_text() {
-        let (state, text) = requirement_status(&resolution(Outcome::None, &[]));
+        let (state, text) = requirement_state(&resolution(Outcome::None, &[]));
         assert_eq!(state, State::Missing);
         assert!(text.starts_with("node ") && text.contains("was not found. because"));
-        let (state, text) = requirement_status(&resolution(Outcome::Ambiguous(vec![]), &[]));
+        let (state, text) = requirement_state(&resolution(Outcome::Ambiguous(vec![]), &[]));
         assert_eq!(state, State::Ambiguous);
         assert!(text.contains("choose one"));
+    }
+
+    #[test]
+    fn a_need_says_where_it_is_needed_and_what_can_be_done() {
+        let need = |state, projects: &[&str]| SetupNeed {
+            purpose: ide_core::project_setup::Purpose::Toolchain,
+            tool: "node".into(),
+            wanted: "≥ 22".into(),
+            state,
+            text: "Not here.".into(),
+            projects: projects.iter().map(PathBuf::from).collect(),
+            count: projects.len(),
+        };
+        let mut language = SetupLanguage {
+            language: "javascript".into(),
+            name: "JavaScript".into(),
+            projects: 5,
+            needs: vec![need(State::Missing, &["/ws", "/ws/a", "/ws/b", "/ws/c"])],
+        };
+        let managed = ManagedView {
+            root: PathBuf::new(),
+            installed: Vec::new(),
+            jobs: Vec::new(),
+            consent: Vec::new(),
+            enabled: vec!["nodejs".into()],
+            catalogue: vec![entry(Class::Download, Some("nodejs"), None)],
+        };
+        let roots = [PathBuf::from("/ws")];
+        let line = &need_lines(&language, &roots, Some(&managed))[0];
+        assert_eq!(line.title, "node ≥ 22 · toolchain");
+        assert!(
+            line.text
+                .starts_with("Not here. Needed in the top folder, ")
+        );
+        assert!(line.text.ends_with(" and 1 more."), "{}", line.text);
+        assert!(matches!(&line.offer, Some((t, Offer::Install { .. })) if t == "node"));
+        // A tool that is there is not offered, and one every project
+        // needs names none.
+        language.projects = 4;
+        language.needs = vec![need(State::Ready, &["/ws", "/ws/a", "/ws/b", "/ws/c"])];
+        let line = &need_lines(&language, &roots, Some(&managed))[0];
+        assert_eq!((line.text.as_str(), &line.offer), ("Not here.", &None));
     }
 
     #[test]

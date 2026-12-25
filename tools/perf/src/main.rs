@@ -28,6 +28,7 @@ mod decoration_workload;
 mod extension_baseline;
 mod guidance_workload;
 mod polyglot;
+mod setup_summary;
 
 struct Options {
     iterations: usize,
@@ -45,6 +46,8 @@ struct Options {
     /// Agent and skill files of this repository (P4-035A,
     /// `guidance_workload.rs`).
     guidance: Option<PathBuf>,
+    /// Print what this repository needs (P4-037, `setup_summary.rs`).
+    setup: Option<PathBuf>,
     /// Run the dogfooding corpus workflows on this repository instead
     /// (P4-001, `corpus.rs`).
     corpus: Option<corpus::Plan>,
@@ -60,6 +63,7 @@ fn parse_options() -> Result<Options, String> {
         extension_baseline: false,
         decorations: false,
         guidance: None,
+        setup: None,
         corpus: None,
     };
     let mut args = std::env::args().skip(1);
@@ -81,6 +85,10 @@ fn parse_options() -> Result<Options, String> {
                         .map(PathBuf::from)
                         .ok_or("--guidance needs a repository folder")?,
                 );
+            }
+            "--setup" => {
+                let folder = args.next().ok_or("--setup needs a repository folder")?;
+                options.setup = Some(PathBuf::from(folder));
             }
             "--rust-analyzer" => options.rust_analyzer = true,
             "--polyglot" => {
@@ -365,6 +373,10 @@ fn main() -> Result<(), String> {
     if options.extension_baseline {
         let (results, memory, notes) = extension_baseline::run(n)?;
         return report(&options, results, memory, notes);
+    }
+    if let Some(repository) = &options.setup {
+        println!("{}", setup_summary::run(repository)?);
+        return Ok(());
     }
     if let Some(plan) = &options.corpus {
         let config = tempfile::tempdir().map_err(|e| e.to_string())?;

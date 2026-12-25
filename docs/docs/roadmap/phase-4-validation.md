@@ -3759,7 +3759,7 @@ In progress since 2026-12-25; delivered in parts. The package file stays until t
 | 2. Health checks: components, tools that fail, a server's missing runtime | Done |
 | 3. Run configuration settings that did nothing; environment per project | Done |
 | 4. Runtime selection applied by every consumer, Python first | Done |
-| 5. One summary for an unfamiliar repository, against expectation files | Open |
+| 5. One summary for an unfamiliar repository, against expectation files | Done |
 | 6. Managed store, dependency and licence inventory, debugger items | Open |
 
 ### Part 1: which task Build and Test start {#p4-037-tasks}
@@ -3862,6 +3862,29 @@ Each language was measured first: choose another compiler or runtime, then look 
 - Gradle 8.14.3 refuses to run on JDK 25 and says so; Sorite does not pick another JDK for it.
 - `cargo test` sets `LD_LIBRARY_PATH`, which changes what `rustc --print sysroot` answers. The Rust test runs itself again without it.
 - Not verified: two Rust versions (the VM has one), MSVC beside Clang on Windows, JDT LS with a chosen JDK. The C++ test runs on Linux only, because `gcc` is Clang on macOS.
+
+### Part 5: what an unfamiliar folder needs {#p4-037-folder}
+
+Opening a folder now says what it needs ([how it works](../architecture/toolchains.md#folder-needs), [guide](../guides/setup-and-capabilities.md#folder-needs)); provider contract 3.40. The guide had claimed a notice for missing tools that did not exist. There is one now, and its other claim, an entry in Problems, is removed.
+
+**Real repositories.** What 20 repositories need was written down by hand from their own files (`tools/perf/corpus-setup.toml`): 14 of the corpus and 6 framework samples. `corpus.py setup` opens each one restricted. All 20 agree, 0.5 s or less each (debug build, Linux VM). They did not at first:
+
+| Repository | What was wrong | Now |
+|---|---|---|
+| Express | `"node": ">= 18"` was not understood because of the space | Read |
+| MediatR, other solutions | The projects of a solution were not read; one runtime stood for all | Members are read, each runtime is a need |
+| gson, PetClinic | The enforcer rule and `java.version` were not read; a Gradle toolchain counted in a Maven build | Read; only the build in use counts |
+| Django sample | Not found: it has `manage.py` and `requirements.txt` only | A Python project |
+| Angular and FastAPI samples | Bun was not mentioned | A note |
+| Arrow | `python_requires` in `setup.py` was not read | Read as text |
+| Newtonsoft.Json, eShop | Computed versions were called missing | Undecided |
+| axum, fmt, json | Scripts beside pages asked for Node.js | Single files, no notice |
+
+The hand-written list and the fixes were made in one session, so this shows that the readers handle these repositories, not how often they are right on others. The comparison runs in the manual corpus job on three systems; **so far only on Linux**.
+
+**Tests.** `crates/ide-core/tests/project_setup.rs` uses a made-up machine: six ecosystems with nothing installed, tools that do not fit, a solution's runtimes, computed versions, loose scripts, the notice once. Its wrapper scripts record being started, and none was. `the_notice_about_missing_tools_opens_what_the_folder_needs` covers the way from the notice to the page.
+
+**Limits.** Projects deeper than four folders are not found (Rust benchmarks in nlohmann/json). A Makefile that belongs to an R package counts as a C++ build (Arrow). `CMakePresets.json` naming Clang is a need beside the default compiler.
 
 ### A variable lost while typing {#p4-037-typing}
 

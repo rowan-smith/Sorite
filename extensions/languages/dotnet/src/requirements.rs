@@ -20,11 +20,11 @@ pub const REQUIREMENT_FILES: &[RootMarker] = &[
 /// files in the project folder.
 pub fn read_version_files(reader: &mut ProjectReader) {
     reader.nearest(&["global.json"], global_json);
-    project_files(reader);
+    read_project_files(reader);
 }
 
 /// `TargetFramework(s)` of the project files in the project folder.
-fn project_files(reader: &mut ProjectReader) {
+pub fn read_project_files(reader: &mut ProjectReader) {
     let Ok(entries) = std::fs::read_dir(reader.project()) else {
         return;
     };

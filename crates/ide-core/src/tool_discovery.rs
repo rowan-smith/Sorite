@@ -494,6 +494,7 @@ impl Ide {
             if std::mem::take(&mut self.tools.again) {
                 self.toolchains_rediscover();
             }
+            self.setup_announce();
         }
     }
 

@@ -39,7 +39,10 @@ python3 tools/perf/corpus.py run --perf target/release/sorite-perf \
     --machine virtual --out corpus.json                  # restricted
 python3 tools/perf/corpus.py run --perf target/release/sorite-perf \
     --machine virtual --trust --only rust-small --out trusted.json
+python3 tools/perf/corpus.py setup --perf target/release/sorite-perf  # what each one needs
 ```
+
+`setup` compares [what Sorite says a repository needs](../guides/setup-and-capabilities.md#folder-needs) with `tools/perf/corpus-setup.toml`. That file was written by hand from each repository's own files. When the two differ, find out which one is wrong; do not copy Sorite's answer into the file. It opens the repositories restricted, uses no network and does not depend on what the machine has installed.
 
 `--only` takes entry names; `--tier` picks `ci`, `manual` or `all`.
 

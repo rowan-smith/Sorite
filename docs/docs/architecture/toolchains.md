@@ -70,7 +70,7 @@ flowchart LR
 - **Readers.** These files are read on a worker, at most 256 KiB each:
   - Rust: `rust-toolchain(.toml)`.
   - .NET: `global.json`, and `TargetFramework(s)`, `PlatformTarget` and `RuntimeIdentifier` as declared.
-  - Python: `.python-version`, `requires-python`, `.venv/pyvenv.cfg`, conda `environment.yml`.
+  - Python: `.python-version`, `requires-python`, a literal `python_requires` in `setup.py` (never run), `.venv/pyvenv.cfg`, conda `environment.yml`.
   - Node: `.nvmrc`, `.node-version`, `package.json` `engines` and `packageManager`.
   - Java: `.java-version`, `.sdkmanrc`, Maven `maven.compiler.release` and the toolchains `<jdk><version>` range, Gradle `JavaLanguageVersion.of(…)` as written.
   - Shared and C/C++: `.tool-versions`, `mise.toml`, and the `CMakePresets.json` compiler names.
@@ -150,6 +150,26 @@ Built in P4-037. A language whose toolchain provider has a `selection_tool` (`py
 - **Tools of one installation.** `LanguageProvider::toolchain_tools` (contract 3.39) names the tools that come with a chosen toolchain. For Rust these are `cargo` and `rustfmt`: they are taken from the chosen compiler's folder, unless the person chose them separately.
 - **A change** marks the evaluated model and a resolved dependency graph out of date, stops an evaluation in progress, drops previewed package plans, and restarts only that project's language service when its launch differs.
 - **States** (`toolchain_use`): not used, from the next start, out of date, applied (the process was started with it), verified (the tool itself reported it, `REPORTED_TOOLCHAIN`). Whether a language service follows the toolchain is asked of its launch, not assumed: Node.js for the TypeScript service is the service's own.
+
+### What a folder needs {#folder-needs}
+
+Built in P4-037. `Ide::workspace_setup` summarises the open folders by language: toolchain, build tools, language service and debugger, each with a state (missing, a problem, ambiguous, undecided, ready). `project_setup.rs` knows no ecosystem; it combines what others already answer:
+
+| Need | From |
+|---|---|
+| Toolchain | The projects' requirement files; without any, the language's toolchain provider |
+| Build tools | The programs the project's own tasks would start, resolved but never run |
+| Language service, debugger | The language's server and debug provider, with the probes |
+| Notes | Files that could not be read, and `LanguageProvider::build_limits` (contract 3.40), such as Bun |
+
+- **When files are read.** Once projects are found, on a worker, without a page being open. Discovery then looks only for these projects' ecosystems. Asking for the summary starts no program of the folder and downloads nothing; the notice asks no tool for its version.
+- **Projects with members.** The manifests of a solution's projects or a build's modules are read too (at most 256). Of several minimum versions the highest decides. .NET runtimes install side by side, so each one is a need of its own.
+- **Undecided is not missing.** A version the files compute is reported as unknown and causes no notice.
+- **Loose files.** A project without a manifest or a task asks for nothing.
+- **One notice** for each set of open folders, and only for toolchains and build tools.
+- **While files are read again** the page keeps what it listed, so the controls below do not move.
+
+`tools/perf/corpus.py setup` compares the summary with expectations written by hand ([corpus](../development/dogfooding.md#running-it)).
 
 ## Provisioning classes
 

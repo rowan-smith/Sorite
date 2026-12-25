@@ -16,7 +16,7 @@
 //! readers and the shared `.tool-versions` and mise files stay here until
 //! tasks 014 to 016 give those ecosystems crates.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ide_language_api::prelude::RootMarker;
 use ide_toolchains::requirements::Constraint;
@@ -78,6 +78,17 @@ pub fn is_requirement_file(name: &str) -> bool {
 /// folder is `project`, looking for version files up to `boundary` (its
 /// workspace folder).
 pub fn read_project(project: &Path, boundary: &Path, ecosystems: &[&str]) -> ProjectRequirements {
+    read_project_with(project, boundary, ecosystems, &[])
+}
+
+/// [`read_project`], with the manifests in the folders of its `members`
+/// (a solution's projects, a build's modules).
+pub fn read_project_with(
+    project: &Path,
+    boundary: &Path,
+    ecosystems: &[&str],
+    members: &[PathBuf],
+) -> ProjectRequirements {
     let has = |e: &str| ecosystems.contains(&e);
     let mut reader = ProjectReader::new(project, boundary);
     #[cfg(feature = "rust")]
@@ -109,24 +120,42 @@ pub fn read_project(project: &Path, boundary: &Path, ecosystems: &[&str]) -> Pro
         reader.nearest(&[".tool-versions"], |f, t| tool_versions(f, t, &tools));
         reader.nearest(&["mise.toml", ".mise.toml"], |f, t| mise(f, t, &tools));
     }
-    #[cfg(feature = "python")]
-    if has("python") {
-        ide_lang_python::read_manifests(&mut reader);
+    let manifests = |reader: &mut ProjectReader| {
+        // A build with none of these languages reads nothing here.
+        let _ = &*reader;
+        #[cfg(feature = "python")]
+        if has("python") {
+            ide_lang_python::read_manifests(reader);
+        }
+        #[cfg(feature = "javascript")]
+        if has("javascript") {
+            ide_lang_javascript::read_manifests(reader);
+        }
+        #[cfg(feature = "java")]
+        if has("java") {
+            ide_lang_java::read_manifests(reader);
+        }
+        #[cfg(feature = "cpp")]
+        if has("cpp") {
+            ide_lang_cpp::read_manifests(reader);
+        }
+    };
+    manifests(&mut reader);
+    for member in members.iter().take(MAX_MEMBERS) {
+        reader.member(member, |reader| {
+            #[cfg(feature = "dotnet")]
+            if has("dotnet") {
+                ide_lang_dotnet::read_project_files(reader);
+            }
+            manifests(reader);
+        });
     }
-    #[cfg(feature = "javascript")]
-    if has("javascript") {
-        ide_lang_javascript::read_manifests(&mut reader);
-    }
-    #[cfg(feature = "java")]
-    if has("java") {
-        ide_lang_java::read_manifests(&mut reader);
-    }
-    #[cfg(feature = "cpp")]
-    if has("cpp") {
-        ide_lang_cpp::read_manifests(&mut reader);
-    }
+    reader.highest_minimum_first();
     reader.finish(MAX_REQUIREMENTS)
 }
+
+/// Member folders read in one project.
+const MAX_MEMBERS: usize = 256;
 
 // --- Shared version files ---------------------------------------------------
 

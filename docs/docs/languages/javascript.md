@@ -11,7 +11,7 @@ Edit, build, run, test and debug Node.js projects with typescript-language-serve
 | Tool | Needed for | How Sorite finds it |
 |---|---|---|
 | Node.js | everything | nvm, fnm, Volta, asdf, mise and PATH; `.nvmrc`, `.node-version` and `engines` say which version |
-| npm, pnpm or Yarn | installs and scripts | `packageManager` in `package.json`, then the lock file |
+| npm, pnpm or Yarn | installs and scripts | `packageManager` in `package.json`, then the lock file. Bun is recognised but not run: [the folder's summary](../guides/setup-and-capabilities.md#folder-needs) says what is used instead |
 | typescript-language-server and TypeScript | completion, diagnostics, navigation | PATH and npm prefixes; the workspace's own TypeScript is used when it has one |
 | js-debug (VS Code's JavaScript debugger, standalone build) | debugging Node.js | `JS_DEBUG_HOME` |
 | Vitest or Jest | tests | the project's `node_modules` |

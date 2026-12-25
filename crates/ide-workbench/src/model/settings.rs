@@ -468,7 +468,7 @@ pub fn section(category: Category) -> Option<(&'static str, &'static str)> {
         )),
         Category::Build => Some((
             "Project requirements",
-            "project requirements toolchain version tools missing ambiguous choose",
+            "project requirements toolchain version tools missing ambiguous choose folder needs setup",
         )),
         _ => None,
     }

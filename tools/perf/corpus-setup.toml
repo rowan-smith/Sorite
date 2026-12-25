@@ -1,0 +1,150 @@
+# What each corpus repository needs, written by hand from its own files
+# (P4-037, 2026-12-25), for `corpus.py setup`. Not a copy of Sorite's
+# answer: where the two differ, find out which one is wrong.
+#
+# One table per entry of corpus.toml. A key is a language id; its list is
+# what is needed to build and run that code, as "tool" or "tool versions".
+# `compiler` stands for whichever C or C++ compiler the machine has.
+# `loose` lists languages with files that belong to no build, which must
+# not be reported as a need. `notes` lists words a note has to contain.
+# Language servers and debuggers are not listed: they depend on the
+# language alone.
+#
+# Projects deeper than four folders are not looked for (SnapshotLimits),
+# so some test and example projects are missing on purpose, with a comment.
+
+[rust-small]
+rust = ["cargo"]
+
+[rust-medium]
+rust = ["cargo"]
+
+[dotnet-small]
+# MediatR.csproj: netstandard2.0;net10.0;net11.0. The Windsor sample:
+# net6.0, in no solution. net462 and net472 only on Windows, conditional.
+csharp = [
+  "dotnet-sdk ≥ 11.0.100",
+  "dotnet-sdk ≥ 6.0.100",
+  "dotnet-runtime 11.0.x",
+  "dotnet-runtime 10.0.x",
+  "dotnet-runtime 6.0.x",
+  "dotnet-runtime undecided",
+  "dotnet",
+]
+
+[dotnet-medium]
+# Src/global.json. The library's and the tests' frameworks are conditional.
+csharp = [
+  "dotnet-sdk 10.0.300 or later by rollForward latestFeature, releases only",
+  "dotnet-runtime 10.0.x",
+  "dotnet-runtime 6.0.x",
+  "dotnet-runtime undecided",
+  "dotnet",
+]
+
+[java-small]
+# The enforcer rule: [17,26). Compiled for release 8.
+java = ["java ≥ 17 and < 26", "maven"]
+
+[java-medium]
+java = ["java ≥ 8", "maven"]
+
+[js-small]
+typescript = ["node ≥ 22.0.0", "npm"]
+
+[js-medium]
+# "node": ">= 18", with a space.
+javascript = ["node ≥ 18.0.0", "npm"]
+
+[python-small]
+python = ["python ≥ 3.10"]
+
+[python-medium]
+# The root, and three examples that name no version.
+python = ["python ≥ 3.11", "python"]
+
+[cpp-small]
+cpp = ["compiler", "cmake"]
+# support/build.gradle, for Android.
+java = ["java", "gradle"]
+loose = ["javascript"]
+
+[cpp-medium]
+# CMakeLists.txt, meson.build and a Makefile that calls CMake: CMake is
+# the one used. One test project is C. The Rust benchmark is too deep.
+cpp = ["compiler", "cmake"]
+c = ["compiler", "cmake"]
+# docs/mkdocs/scripts/mermaid; the other script belongs to the pages.
+javascript = ["node", "npm"]
+loose = ["javascript"]
+
+[polyglot-monorepo]
+# cpp/CMakePresets.json names clang; c_glib is Meson, r/ has a Makefile.
+cpp = ["compiler", "clang any version", "cmake", "meson", "make"]
+# matlab/ and python/ have CMake projects that declare C.
+c = ["compiler", "cmake"]
+# python/pyproject.toml, and dev/archery/setup.py (python_requires).
+python = ["python ≥ 3.11"]
+loose = ["javascript", "cpp"]
+
+[sorite]
+rust = ["rustc exactly 1.97.0", "cargo"]
+# docs/ (engines) and apps/desktop-web; crates/ide-schemas/schemas has a
+# schema called package.json.
+javascript = ["node ≥ 20.0.0", "npm"]
+typescript = ["node", "npm"]
+# The example workspaces of the documentation and the polyglot fixture.
+csharp = [
+  "dotnet-sdk 10.0.100 or later by rollForward latestFeature",
+  "dotnet-sdk ≥ 10.0.100",
+  "dotnet-runtime 10.0.x",
+  "dotnet",
+]
+java = ["java ≥ 21", "maven"]
+python = ["python ≥ 3.10"]
+cpp = ["compiler", "cmake"]
+loose = ["javascript"]
+
+# Framework samples: not in corpus.toml, compared where they were cloned
+# at this commit.
+
+[spring-petclinic]
+url = "https://github.com/spring-projects/spring-petclinic.git"
+commit = "3be767b4d6ebde5e331302c546d31a3e6884737c"
+# java.version 17 with a Maven wrapper. It has a Gradle build too; Maven
+# is the one used.
+java = ["java ≥ 17", "mvnw"]
+
+[angular-realworld]
+url = "https://github.com/gothinkster/angular-realworld-example-app.git"
+commit = "a7a19c511b0b25aab1d929a4c0fe6ba55aaeff5c"
+typescript = ["node ≥ 20.11.1", "npm"]
+notes = ["Bun"]
+
+[fastapi-template]
+url = "https://github.com/fastapi/full-stack-fastapi-template"
+commit = "7578e890e346fad139e34ce8900fd6b72ef7ccb1"
+# .python-version 3.14 decides before requires-python.
+python = ["python 3.14.x"]
+typescript = ["node", "npm"]
+notes = ["Bun"]
+
+[django-realworld]
+url = "https://github.com/gothinkster/django-realworld-example-app"
+commit = "29c9d42831fa0cfc5a4aa7561f674396eacf20a2"
+python = ["python"]
+
+[aspnet-eshop]
+url = "https://github.com/dotnet/eShop.git"
+commit = "f75cb1d7f56b6a65dbe0eb578a3e8317a542d6bd"
+csharp = ["dotnet-sdk 11.0.100 or later by rollForward latestFeature, releases only", "dotnet-runtime 11.0.x", "dotnet-runtime undecided", "dotnet"]
+javascript = ["node", "npm"]
+
+[axum]
+url = "https://github.com/tokio-rs/axum"
+commit = "6627d33b94464b7393b243dc6ed6d928e4a2e4e7"
+# axum-macros/rust-toolchain (nightly) counts only for commands started in
+# that folder; the workspace has none.
+rust = ["cargo"]
+# Scripts beside example pages.
+loose = ["javascript"]

@@ -1768,7 +1768,7 @@ impl SoriteApp {
                 self.open_settings(Some(ide_workbench::model::settings::Category::Appearance))
             }
             "view.toolchains" => {
-                self.open_settings(Some(ide_workbench::model::settings::Category::Languages))
+                self.open_settings(Some(ide_workbench::model::settings::Category::Build))
             }
             "run.selectTarget" => self.toolbar_open = Some(Slot::Target),
             "app.openSettings" => {

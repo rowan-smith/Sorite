@@ -107,6 +107,8 @@ use crate::task::{TaskAction, TaskPlan};
 /// for one build of a file that several compile
 /// ([`crate::DocumentContexts`]), P4-037. 3.39 added the tools that belong
 /// to a chosen toolchain ([`LanguageProvider::toolchain_tools`]), P4-037.
+/// 3.40 added what a project asks of its build that a provider does not do
+/// ([`LanguageProvider::build_limits`]), P4-037.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -115,7 +117,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 38);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 40);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1041,6 +1043,14 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
         Err(ProviderError::Invalid(format!(
             "the launch profile `{profile}` cannot be used: this language has no launch profiles"
         )))
+    }
+
+    /// What the project's files ask of its build that this provider does
+    /// not do, each as a sentence: a package manager it cannot run, and
+    /// what it runs instead. Shown with what the folder needs. Reads
+    /// files; runs nothing. Contract 3.40.
+    fn build_limits(&self, _project: &ProjectDescriptor) -> Vec<String> {
+        Vec::new()
     }
 
     /// The command for `task` and the parser for its output. The host still

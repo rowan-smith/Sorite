@@ -6,9 +6,25 @@ title: Language setup and capabilities
 
 Sorite edits any text file. For Rust, C#, Python, Java, JavaScript and TypeScript, and C and C++ it also uses tools that run as separate processes: a language server, the build tool and a debug adapter. They start only in a [trusted folder](../architecture/security.md), when a file of that language is open.
 
+## What a folder needs {#folder-needs}
+
+When you open a folder you don't know, Sorite reads its project files and works out what it needs. Run **Show Development Environment** from the command palette, or open the settings under **Build, Execution and Deployment**.
+
+![What this folder needs: a missing Node.js version with the file that asks for it, and the tools of a Python and a Rust project that were found.](/img/docs/guides/setup/folder-needs-dark.png)
+
+- Each language lists its toolchain, the build tools its tasks start, its language service and its debugger, with what was found or why it does not fit.
+- If something cannot be built or run, one notice says so in **Notifications**. **Show What It Needs** opens this page. A missing language service or debugger is only listed here.
+- Tools Sorite can download show **Install…** once their source is on; you confirm every download.
+- A version the files compute, such as a property from another file, is shown as not known. Sorite does not run the build to find out.
+- Scripts that belong to no build, for example beside a web page, are listed as single files and never cause a notice.
+- A Maven or Gradle wrapper counts as coming with the project.
+- **Bun** is recognised but not run: the page says which package manager is used instead.
+
+This works offline and in Restricted Mode. Nothing of the folder is run and nothing is downloaded. Projects deeper than four folders are not looked for.
+
 ## The Development Environment view
 
-Open it from the command palette (**Show Development Environment**) or the activity rail. It is the one place where tools are set up, for every language:
+The settings pages **Build, Execution and Deployment** (projects) and **Languages and Frameworks** (installations) are the place where tools are set up, for every language:
 
 - **Projects.** For each project, the tools its files ask for (`rust-toolchain.toml`, `global.json`, `.python-version`, `requires-python` and the others), what each resolves to (version, where it was found, architecture) and why. A tool that is missing or does not fit is marked, with the fix next to it: choose another installation for this project, **Install…** (when Sorite can download it), or **Override…**.
 - **Task environment.** Each project lists what its builds, tests, runs and debug launches get (in the WebView workbench under **Show task environment**): exactly the `PATH` a build, test, run or debug launch of that project gets: the resolved tools' folders first, then the environment Sorite was started with. Nothing runs to compute it.
@@ -16,7 +32,7 @@ Open it from the command palette (**Show Development Environment**) or the activ
 - **Overrides.** An override names the executable (or its folder) to use for a tool, before anything discovery finds. **Set override…** opens your system's file picker; the choice is kept in your own configuration (`toolchains.toml` in the config folder), never in the workspace. Overrides written by hand in `settings.toml` (`[[toolchains.override]]`) are listed too and win. A path inside an open folder needs that folder's permission to run programs.
 - **Installed by Sorite.** Tools Sorite can download (Node.js, the .NET SDK) and the ones it installed. Every download needs your confirmation in a native dialog, and every download source is off until enabled in `settings.toml`; see [toolchains](../architecture/toolchains.md) for how discovery, resolution and installation work.
 
-A missing or incompatible tool also appears in the **Problems** view and as a notice, with the same text and the same actions.
+The same text appears wherever a tool's state is shown.
 
 ### Variables of a project {#project-variables}
 

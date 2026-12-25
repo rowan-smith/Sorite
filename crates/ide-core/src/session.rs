@@ -210,6 +210,8 @@ pub mod feature_owners;
 pub(crate) mod linefiles;
 #[path = "project_requirements.rs"]
 pub mod project_requirements;
+#[path = "project_setup.rs"]
+pub mod project_setup;
 #[path = "resolved_tools.rs"]
 pub mod resolved_tools;
 #[path = "tool_discovery.rs"]
@@ -3684,7 +3686,7 @@ impl Ide {
                             .collect();
                         let languages: Vec<&str> = languages.iter().map(String::as_str).collect();
                         self.toolchains_activate_languages(&languages);
-                        self.requirements_reread();
+                        self.requirements_projects_found();
                     }
                     let kinds: BTreeSet<String> = match &self.projects {
                         ProjectsState::Ready(report) => report

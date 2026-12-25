@@ -11,11 +11,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ide_core::toolchains::model::Snapshot;
+use ide_workbench::model::icons::Icon;
 use ide_workbench::model::run_configs::EnvRow;
 use ide_workbench::model::settings::{self as model, Category, Field, Set, Settings, Value};
 use ide_workbench::model::toolchains::{self as tc, Offer, State};
 
 use super::SoriteApp;
+use crate::icons;
 use crate::{components, style};
 
 /// What the dialog's controls asked for this frame.
@@ -337,6 +339,11 @@ fn page_body(
         );
     }
     ui.add_space(t.spacing.s);
+    // First: a notice about missing tools leads here.
+    if s.category == Category::Build && env.is_some() {
+        // In one scope: what is below keeps its ids when lines are added.
+        ui.push_id("folder-needs", |ui| setup_summary(ui, &s.toolchains, acts));
+    }
     for field in page {
         field_row(ui, field, acts);
         ui.add_space(t.spacing.m);
@@ -712,7 +719,6 @@ fn overrides(ui: &mut egui::Ui, env: &Env, acts: &mut Vec<Act>) {
 /// The installations Sorite manages, and their jobs.
 fn managed_section(ui: &mut egui::Ui, t: &tc::Toolchains, acts: &mut Vec<Act>) {
     let sp = style::spacing(ui.ctx());
-    let c = style::colors(ui.ctx());
     let Some(m) = &t.managed else {
         return;
     };
@@ -748,7 +754,22 @@ fn managed_section(ui: &mut egui::Ui, t: &tc::Toolchains, acts: &mut Vec<Act>) {
             });
         });
     }
-    for job in &m.jobs {
+    installing(ui, t, acts);
+    ui.add_space(sp.m);
+    subheading(ui, "Available to install");
+    for tool in &m.catalogue {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(&tool.tool);
+            offered(ui, &tool.tool, tc::offer_for(tool, &m.enabled), acts);
+        });
+    }
+}
+
+/// Installations under way, and the question before one starts.
+fn installing(ui: &mut egui::Ui, t: &tc::Toolchains, acts: &mut Vec<Act>) {
+    let c = style::colors(ui.ctx());
+    let sp = style::spacing(ui.ctx());
+    for job in t.managed.iter().flat_map(|m| &m.jobs) {
         ui.horizontal_wrapped(|ui| {
             match &job.result {
                 Some(Err(_)) => ui.colored_label(c.error, tc::job_text(job)),
@@ -787,34 +808,79 @@ fn managed_section(ui: &mut egui::Ui, t: &tc::Toolchains, acts: &mut Vec<Act>) {
             });
         });
     }
-    ui.add_space(sp.m);
-    subheading(ui, "Available to install");
-    for tool in &m.catalogue {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(&tool.tool);
-            match tc::offer_for(tool, &m.enabled) {
-                Offer::Install { version } => {
-                    let r = ui.button(format!("Install {version}…"));
-                    let name = format!("Install {} {version}", tool.tool);
-                    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
-                    if r.clicked() {
-                        acts.push(Act::Install(tool.tool.clone(), version));
-                    }
-                }
-                Offer::SourceOff { source } => {
-                    ui.weak(format!(
-                        "its source {source} is off ([toolchains] sources in settings.toml)"
-                    ));
-                }
-                Offer::Guided { url } => {
-                    ui.hyperlink_to("Vendor's installer", url);
-                }
-                Offer::DiscoverOnly => {
-                    ui.weak("found when installed; Sorite does not download it");
-                }
+}
+
+/// What Sorite can do about a tool, as a button, a link or a sentence.
+fn offered(ui: &mut egui::Ui, tool: &str, offer: Offer, acts: &mut Vec<Act>) {
+    match offer {
+        Offer::Install { version } => {
+            let r = ui.button(format!("Install {version}…"));
+            let name = format!("Install {tool} {version}");
+            r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+            if r.clicked() {
+                acts.push(Act::Install(tool.to_owned(), version));
             }
-        });
+        }
+        Offer::SourceOff { source } => {
+            ui.weak(format!(
+                "Sorite can download it once its source {source} is on ([toolchains] sources in settings.toml)."
+            ));
+        }
+        Offer::Guided { url } => {
+            ui.hyperlink_to("Vendor's installer", url);
+        }
+        Offer::DiscoverOnly => {
+            ui.weak("Found when installed; Sorite does not download it.");
+        }
     }
+}
+
+/// What the open folder needs, one line for each tool.
+fn setup_summary(ui: &mut egui::Ui, t: &tc::Toolchains, acts: &mut Vec<Act>) {
+    let c = style::colors(ui.ctx());
+    let sp = style::spacing(ui.ctx());
+    // Beside the heading: a line of its own would move the buttons below
+    // it away from the pointer each time files are read again.
+    ui.horizontal(|ui| {
+        subheading(ui, "What this folder needs");
+        if t.requirements.reading {
+            ui.weak("Reading project files…");
+        }
+    });
+    error_line(ui, t);
+    for language in &t.setup.languages {
+        ui.add_space(sp.s);
+        let projects = match language.projects {
+            1 => "1 project".to_owned(),
+            n => format!("{n} projects"),
+        };
+        ui.label(egui::RichText::new(format!("{} · {projects}", language.name)).strong());
+        for line in tc::need_lines(language, &t.roots, t.managed.as_ref()) {
+            ui.horizontal_wrapped(|ui| {
+                let (icon, color) = match line.state {
+                    State::Ready => (Icon::Check, c.success),
+                    _ => (Icon::Alert, c.warning),
+                };
+                let side = ui.text_style_height(&egui::TextStyle::Body);
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::hover());
+                icons::paint(ui.painter(), rect, icon, color);
+                ui.label(&line.title);
+                match line.state {
+                    State::Ready => ui.weak(&line.text),
+                    _ => ui.colored_label(c.warning, &line.text),
+                };
+                if let Some((tool, offer)) = line.offer {
+                    offered(ui, &tool, offer, acts);
+                }
+            });
+        }
+    }
+    for (path, note) in &t.setup.notes {
+        ui.weak(format!("{}: {note}", path.display()));
+    }
+    installing(ui, t, acts);
+    ui.add_space(sp.m);
 }
 
 /// Build, Execution and Deployment: what each project needs and what
@@ -823,15 +889,7 @@ fn requirements_page(ui: &mut egui::Ui, t: &tc::Toolchains, env: &Env, acts: &mu
     let c = style::colors(ui.ctx());
     let sizes = style::sizes(ui.ctx());
     let view = &t.requirements;
-    // Beside the heading: a line of its own would move the buttons below
-    // it away from the pointer each time files are read again.
-    ui.horizontal(|ui| {
-        subheading(ui, model::section(Category::Build).map_or("", |s| s.0));
-        if view.reading {
-            ui.weak("Reading project files…");
-        }
-    });
-    error_line(ui, t);
+    subheading(ui, model::section(Category::Build).map_or("", |s| s.0));
     if view.projects.is_empty() && !view.reading {
         ui.weak("No projects found.");
     }
@@ -849,10 +907,12 @@ fn requirements_page(ui: &mut egui::Ui, t: &tc::Toolchains, env: &Env, acts: &mu
             ui.weak("Its files name no tools or versions: the preferred installations are used.");
         }
         for r in &project.resolutions {
-            let (state, text) = tc::requirement_status(r);
+            let (state, text) = tc::requirement_state(r);
             let tool = &r.requirement.tool;
             ui.horizontal_wrapped(|ui| {
-                ui.label(format!("{tool} {}", r.requirement.constraint.describe()));
+                // Runtimes installed side by side are listed once each.
+                let wanted = r.requirement.constraint.describe();
+                ui.label(format!("{tool} {wanted}"));
                 let choices = tc::choices(r, installations);
                 let selected = r
                     .chosen()
@@ -864,7 +924,7 @@ fn requirements_page(ui: &mut egui::Ui, t: &tc::Toolchains, env: &Env, acts: &mu
                     .find(|(v, _)| *v == selected)
                     .map_or("Automatic", |(_, l)| l.as_str())
                     .to_owned();
-                let combo = egui::ComboBox::from_id_salt(("tool", &project.project, tool))
+                let combo = egui::ComboBox::from_id_salt(("tool", &project.project, tool, &wanted))
                     .selected_text(&shown)
                     .width(sizes.field_wide)
                     .show_ui(ui, |ui| {
@@ -884,7 +944,7 @@ fn requirements_page(ui: &mut egui::Ui, t: &tc::Toolchains, env: &Env, acts: &mu
                     .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, &name));
             });
             match state {
-                State::Ok => ui.weak(text),
+                State::Ready => ui.weak(text),
                 _ => ui.colored_label(c.warning, text),
             };
         }

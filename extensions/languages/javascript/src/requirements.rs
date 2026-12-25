@@ -84,12 +84,19 @@ pub fn semver_range(range: &str) -> Option<Constraint> {
     let mut alternatives = Vec::new();
     for alt in range.split("||").map(str::trim) {
         let mut all = Vec::new();
-        let tokens: Vec<&str> = alt.split_whitespace().collect();
+        // `>= 18` is `>=18`.
+        let mut tokens: Vec<String> = Vec::new();
+        for token in alt.split_whitespace() {
+            match tokens.last_mut() {
+                Some(last) if last.ends_with(['<', '>', '=', '^', '~']) => last.push_str(token),
+                _ => tokens.push(token.to_owned()),
+            }
+        }
         let mut k = 0;
         while k < tokens.len() {
-            if tokens.get(k + 1) == Some(&"-") && k + 2 < tokens.len() {
-                all.push(Comparator::new(Op::Ge, partial(tokens[k])?.0));
-                let (upper, given) = partial(tokens[k + 2])?;
+            if tokens.get(k + 1).is_some_and(|t| t == "-") && k + 2 < tokens.len() {
+                all.push(Comparator::new(Op::Ge, partial(&tokens[k])?.0));
+                let (upper, given) = partial(&tokens[k + 2])?;
                 all.push(if given < 3 {
                     Comparator::new(Op::Lt, bump(&upper, given)?)
                 } else {
@@ -98,7 +105,7 @@ pub fn semver_range(range: &str) -> Option<Constraint> {
                 k += 3;
                 continue;
             }
-            all.extend(semver_token(tokens[k])?);
+            all.extend(semver_token(&tokens[k])?);
             k += 1;
         }
         if all.is_empty() {
@@ -198,6 +205,10 @@ mod tests {
     #[test]
     fn ranges_parse_like_npm() {
         let admits = |c: &Constraint, v: &str| c.admits(Some(v));
+        // Express writes the operator apart.
+        let c = semver_range(">= 18 < 25").unwrap();
+        assert!(admits(&c, "18.0.0") && admits(&c, "22.1.0"));
+        assert!(!admits(&c, "17.9.0") && !admits(&c, "25.0.0"));
         let caret0 = semver_range("^0.2.3").unwrap();
         assert!(admits(&caret0, "0.2.9") && !admits(&caret0, "0.3.0"));
         let tilde = semver_range("~1.2").unwrap();

@@ -807,7 +807,9 @@ fn settings(theme: &str) {
 }
 
 fn put(ws: &Workspace, file: &str, text: &str) {
-    std::fs::write(ws.path(file), text).unwrap();
+    let path = ws.path(file);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
 }
 
 /// Build in a CMake project with three presets: which one it starts.
@@ -863,6 +865,37 @@ fn missing_components(theme: &str) {
     });
     settle(&mut h);
     shoot(&mut h, "guides/setup/missing-components", theme);
+}
+
+/// A folder with three ecosystems, some of whose tools this machine has.
+fn folder_needs(theme: &str) {
+    let ws = example(theme, "rust");
+    put(
+        &ws,
+        "web/package.json",
+        "{\"name\":\"shop-web\",\"engines\":{\"node\":\">=26\"},\"scripts\":{\"build\":\"vite build\"}}\n",
+    );
+    put(&ws, "web/src/main.ts", "export const shop = 1;\n");
+    put(
+        &ws,
+        "reports/pyproject.toml",
+        "[project]\nname = \"reports\"\nversion = \"0.1.0\"\nrequires-python = \">=3.11\"\n",
+    );
+    put(&ws, "reports/reports.py", "TOTAL = 0\n");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    h.state_mut()
+        .open_settings(Some(ide_workbench::model::settings::Category::Build));
+    wait_long(&mut h, "the summary", |app| match &app.dialog {
+        Some(Dialog::Settings(s)) => {
+            s.toolchains.setup.languages.len() == 3
+                && !s.toolchains.setup.reading
+                && !app.ide.toolchains_discovering()
+        }
+        _ => false,
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/setup/folder-needs", theme);
 }
 
 /// A Python project with two environments: the chosen one, and where it is
@@ -956,8 +989,12 @@ fn project_variables(theme: &str) {
     h.state_mut()
         .open_settings(Some(ide_workbench::model::settings::Category::Build));
     settle(&mut h);
+    h.get_by_label_contains("Edit variables of").scroll_to_me();
+    settle(&mut h);
     shoot(&mut h, "guides/setup/project-variables", theme);
     h.get_by_label_contains("Edit variables of").click();
+    settle(&mut h);
+    h.get_by_label("Save Variables").scroll_to_me();
     settle(&mut h);
     shoot(&mut h, "guides/setup/project-variables-edit", theme);
 }
@@ -3885,6 +3922,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/editor/completion", rust_completion, BOTH),
     ("guides/tasks/tasks", tasks_view, DARK),
     ("guides/tasks/choose-build-task", choose_build_task, DARK),
+    ("guides/setup/folder-needs", folder_needs, DARK),
     ("guides/setup/missing-components", missing_components, DARK),
     ("guides/setup/project-variables", project_variables, DARK),
     ("guides/notifications/plan", run_plan, BOTH),

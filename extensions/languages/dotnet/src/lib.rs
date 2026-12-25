@@ -30,7 +30,7 @@ pub mod roslyn;
 pub mod templates;
 mod testing;
 
-pub use requirements::{REQUIREMENT_FILES, read_version_files};
+pub use requirements::{REQUIREMENT_FILES, read_project_files, read_version_files};
 
 /// Where .NET SDKs, csharp-ls and netcoredbg live (data for the shared
 /// toolchain service).

@@ -3,10 +3,12 @@
 //! parsing helpers. The ecosystem crates hold the readers of their own
 //! files; this module knows no ecosystem.
 
+use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
-use super::{Constraint, Requirement, RequirementSource, Role};
+use super::{Constraint, Op, Requirement, RequirementSource, Role};
 use crate::Arch;
+use crate::model::compare_versions;
 
 /// Largest file read.
 pub const MAX_FILE_BYTES: u64 = 256 * 1024;
@@ -19,6 +21,19 @@ pub struct ProjectRequirements {
     pub requirements: Vec<Requirement>,
     /// Malformed or refused files, with the reason.
     pub problems: Vec<(PathBuf, String)>,
+}
+
+/// The lower end of a single range.
+fn minimum(constraint: &Constraint) -> Option<&str> {
+    let Constraint::Range(alternatives) = constraint else {
+        return None;
+    };
+    let [all] = alternatives.as_slice() else {
+        return None;
+    };
+    all.iter()
+        .find(|c| matches!(c.op, Op::Ge | Op::Gt))
+        .map(|c| c.version.as_str())
 }
 
 /// What a reader of one file returns: requirements, or why the file is
@@ -43,6 +58,51 @@ impl<'a> ProjectReader<'a> {
             project,
             boundary,
             out: ProjectRequirements::default(),
+        }
+    }
+
+    /// Read further files from `member`, a package or module of the same
+    /// project; what was read already is not listed again.
+    pub fn member(&mut self, member: &'a Path, read: impl Fn(&mut Self)) {
+        let own = std::mem::replace(&mut self.project, member);
+        let known = self.out.requirements.len();
+        read(self);
+        self.project = own;
+        let mut i = known;
+        while i < self.out.requirements.len() {
+            let r = &self.out.requirements[i];
+            let same = |o: &Requirement| {
+                (&o.tool, &o.constraint, o.architecture, &o.components)
+                    == (&r.tool, &r.constraint, r.architecture, &r.components)
+            };
+            if self.out.requirements[..i].iter().any(same) {
+                self.out.requirements.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    /// Of several minimum versions of one tool, let the highest decide:
+    /// it fits the others too. Anything else stays in the order read.
+    pub fn highest_minimum_first(&mut self) {
+        let list = &mut self.out.requirements;
+        for i in 0..list.len() {
+            let Some(mut low) = minimum(&list[i].constraint).map(str::to_owned) else {
+                continue;
+            };
+            if list[..i].iter().any(|r| r.tool == list[i].tool) {
+                continue;
+            }
+            for k in i + 1..list.len() {
+                if list[k].tool == list[i].tool
+                    && let Some(other) = minimum(&list[k].constraint)
+                    && compare_versions(Some(other), Some(&low)) == Ordering::Greater
+                {
+                    low = other.to_owned();
+                    list.swap(i, k);
+                }
+            }
         }
     }
 

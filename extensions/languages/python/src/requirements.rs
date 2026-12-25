@@ -14,6 +14,7 @@ use ide_toolchains::requirements::{Comparator, Constraint, Op};
 pub const REQUIREMENT_FILES: &[RootMarker] = &[
     RootMarker::File(".python-version"),
     RootMarker::File("pyproject.toml"),
+    RootMarker::File("setup.py"),
     RootMarker::File("pyvenv.cfg"),
     RootMarker::File("environment.yml"),
 ];
@@ -26,6 +27,7 @@ pub fn read_version_files(reader: &mut ProjectReader) {
 /// `requires-python`, the project's `.venv` and its conda environment.
 pub fn read_manifests(reader: &mut ProjectReader) {
     reader.here("pyproject.toml", pyproject);
+    reader.here("setup.py", setup_py);
     reader.here(".venv/pyvenv.cfg", pyvenv);
     reader.here("environment.yml", conda_environment);
 }
@@ -53,6 +55,24 @@ fn pyproject(file: &Path, text: &str) -> Parsed {
     };
     let constraint = pep440(spec).ok_or_else(|| format!("`{spec}` is not a version specifier"))?;
     Ok(vec![project("python", constraint, file, text, spec)])
+}
+
+/// `python_requires="…"` in `setup.py`, when it is written as text; the
+/// script is never run.
+fn setup_py(file: &Path, text: &str) -> Parsed {
+    let code = |l: &&str| !l.trim_start().starts_with('#');
+    let spec = text.lines().filter(code).find_map(|line| {
+        let (_, after) = line.split_once("python_requires")?;
+        let value = after.trim_start().strip_prefix('=')?.trim_start();
+        let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        value[1..].split_once(quote).map(|(spec, _)| spec)
+    });
+    // A specifier this cannot read is no reason to refuse the file.
+    let constraint = spec.and_then(|s| Some((s, pep440(s)?)));
+    Ok(constraint
+        .map(|(spec, c)| project("python", c, file, text, spec))
+        .into_iter()
+        .collect())
 }
 
 /// A `.venv` made by `python -m venv`: the version it was made with.

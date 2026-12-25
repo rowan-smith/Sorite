@@ -265,6 +265,8 @@ impl LanguageProvider for PythonProjects {
             RootMarker::File("setup.py"),
             RootMarker::File("setup.cfg"),
             RootMarker::File("requirements.txt"),
+            RootMarker::File("Pipfile"),
+            RootMarker::File("manage.py"),
         ]
     }
     fn evaluation_consent(&self, project: &ProjectDescriptor) -> Option<String> {
@@ -295,6 +297,31 @@ impl LanguageProvider for PythonProjects {
             cancel.check()?;
             if PYTHON_MARKERS.iter().any(|m| m.matches(entry.file_name())) {
                 dirs.insert(entry.folder().to_owned());
+            }
+        }
+        // Django's `manage.py` and pipenv's file mark a project where no
+        // folder above it is one already.
+        let inside = |dir: &str, d: &String| {
+            d.is_empty()
+                || dir
+                    .strip_prefix(d.as_str())
+                    .is_some_and(|r| r.is_empty() || r.starts_with('/'))
+        };
+        let mut more = BTreeSet::new();
+        for entry in snapshot.files() {
+            if matches!(entry.file_name(), "manage.py" | "Pipfile") {
+                more.insert(entry.folder().to_owned());
+            }
+        }
+        // Packages alone say little in a subfolder (documentation has them
+        // too): only beside the workspace's own Python files.
+        let code = |f: &&str| f.ends_with(".py") && f.matches('/').count() <= 1;
+        if files.contains("requirements.txt") && files.iter().any(code) {
+            more.insert(String::new());
+        }
+        for dir in more {
+            if !dirs.iter().any(|d| inside(&dir, d)) {
+                dirs.insert(dir);
             }
         }
         Ok(dirs

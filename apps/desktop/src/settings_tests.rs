@@ -251,6 +251,23 @@ fn the_development_environment_pages_read_only_while_shown() {
     assert!(h.query_by_label("Project requirements").is_some());
 }
 
+/// The page is longer than the dialog: scroll to a control and wait until
+/// it stands still, or a click goes to where it was. A scroll starts some
+/// frames after it was asked for.
+fn into_view(h: &mut Harness<'static, SoriteApp>, control: egui_kittest::kittest::By<'_>) {
+    h.get(control.clone()).scroll_to_me();
+    let mut at = h.get(control.clone()).rect();
+    for _ in 0..50 {
+        frames(h, 8);
+        let now = h.get(control.clone()).rect();
+        if now == at {
+            return;
+        }
+        at = now;
+    }
+    panic!("the page keeps scrolling");
+}
+
 /// P4-037: the variables of a project are set on the Build page. The
 /// secret goes to the credential store, is masked, and is forgotten with
 /// its variable.
@@ -268,38 +285,44 @@ fn a_projects_variables_are_set_in_the_settings() {
     h.state_mut().ide.request_projects().unwrap();
     h.state_mut()
         .open_settings(Some(ide_workbench::model::settings::Category::Build));
-    wait_until(&mut h, "the project", |app| match &app.dialog {
-        Some(Dialog::Settings(s)) => !s.toolchains.environments.is_empty(),
+    // The summary above the button is there: nothing moves any more.
+    wait_until(&mut h, "discovery to settle", |app| match &app.dialog {
+        Some(Dialog::Settings(s)) => {
+            let t = &s.toolchains;
+            !t.environments.is_empty() && !t.setup.languages.is_empty() && !t.setup.reading
+        }
         _ => false,
     });
     frames(&mut h, 2);
     let edit = |h: &mut Harness<'static, SoriteApp>| {
+        into_view(h, by().label_contains("Edit variables of"));
         h.get_by_label_contains("Edit variables of").click();
         frames(h, 3);
     };
+    let press = |h: &mut Harness<'static, SoriteApp>, label: &str| {
+        into_view(h, by().label(label));
+        h.get_by_label(label).click();
+        frames(h, 3);
+    };
     let fill = |h: &mut Harness<'static, SoriteApp>, label: &str, text: &str| {
+        into_view(h, by().label(label).role(Role::TextInput));
         h.get(by().label(label).role(Role::TextInput)).click();
         frames(h, 2);
         h.event(eframe::egui::Event::Text(text.into()));
         frames(h, 2);
     };
     edit(&mut h);
-    h.get_by_label("Add variable").click();
-    frames(&mut h, 2);
+    press(&mut h, "Add variable");
     fill(&mut h, "Variable 1 name", "REGION");
     fill(&mut h, "Variable 1 value", "north");
-    h.get_by_label("Add variable").click();
-    frames(&mut h, 2);
+    press(&mut h, "Add variable");
     fill(&mut h, "Variable 2 name", "TOKEN");
-    h.get_by_label("Variable 2 is a secret").click();
-    frames(&mut h, 2);
+    press(&mut h, "Variable 2 is a secret");
     // A secret without a value is not kept as if it had one.
-    h.get_by_label("Save Variables").click();
-    frames(&mut h, 3);
+    press(&mut h, "Save Variables");
     h.get_by_label("TOKEN needs a value");
     fill(&mut h, "Variable 2 value", "t0ken-value");
-    h.get_by_label("Save Variables").click();
-    frames(&mut h, 3);
+    press(&mut h, "Save Variables");
     h.get_by_label("REGION = north (set for this project)");
     h.get_by_label("TOKEN = •••••• (set for this project)");
     let project = h.state_mut().ide.project_toolchains().projects[0]
@@ -311,13 +334,46 @@ fn a_projects_variables_are_set_in_the_settings() {
     // Removed again, with its secret; OK keeps an open edit too.
     edit(&mut h);
     assert_every_control_named(h.root().accesskit_node());
-    h.get_by_label("Remove variable 2").click();
-    frames(&mut h, 2);
+    press(&mut h, "Remove variable 2");
     h.get_by_label("OK").click();
     frames(&mut h, 3);
     assert!(!is_open(h.state()));
     assert_eq!(h.state().ide.project_environment(&project).len(), 1);
     assert!(h.state().ide.run_secret_names().is_empty());
+}
+
+/// What the folder cannot be built without is said once, and the notice
+/// leads to the page that lists every need.
+#[test]
+fn the_notice_about_missing_tools_opens_what_the_folder_needs() {
+    let ws = Workspace::new()
+        .file(
+            "package.json",
+            r#"{"name":"shop","engines":{"node":">=9999"}}"#,
+        )
+        .file("index.js", "");
+    let mut h = ws.open();
+    h.state_mut().ide.request_projects().unwrap();
+    let notice = |app: &SoriteApp| {
+        let page = app.ide.notifications_since(0);
+        page.changed
+            .iter()
+            .find(|n| n.key.as_deref() == Some("workspace-setup"))
+            .map(|n| n.text.clone())
+    };
+    wait_until(&mut h, "the notice", |app| notice(app).is_some());
+    let text = notice(h.state()).unwrap();
+    assert!(text.contains("node ≥ 9999"), "{text}");
+    // A warning waits in the list of notifications; it covers nothing.
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("view.toggleNotifications", &ctx);
+    frames(&mut h, 2);
+    h.get_by_label("Show What It Needs").click();
+    frames(&mut h, 3);
+    h.get_by_label("What this folder needs");
+    h.get_by_label_contains("node ≥ 9999.0.0 · toolchain");
+    h.get_by_label_contains("Not found. package.json:1 asks for node");
+    assert_every_control_named(h.root().accesskit_node());
 }
 
 /// Reading the project files again says so without moving the buttons
@@ -379,6 +435,7 @@ fn a_variable_being_typed_survives_a_change_above_it() {
         }
         _ => false,
     });
+    h.get_by_label_contains("Edit variables of").scroll_to_me();
     frames(&mut h, 3);
     h.get_by_label_contains("Edit variables of").click();
     frames(&mut h, 3);
