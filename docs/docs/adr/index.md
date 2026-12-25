@@ -126,6 +126,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0111](./0111-semantic-readiness.md) | Semantic readiness before refactoring plans: providers declare how a server says its index is complete, the manager tracks it per process with an epoch, project-wide refactorings are refused unless the server is ready when asked and answered, unknown readiness refuses | Proposed |
 | [0112](./0112-external-agent-mcp-dogfooding.md) | Optional development MCP adapter through existing external-agent seam, one registry and charter; no production host approval | Proposed |
 | [0113](./0113-local-extension-packages.md) | Local extension packages: listed and hashed ZIP, person-confirmed install and removal after the disable contract, crash-safe files, no permissions inherited by name; versioning policy for manifest, API and package formats | Proposed |
+| [0114](./0114-extension-profiles.md) | Extension profiles: a bounded data catalogue matched against project facts, suggestions a person applies as ordinary preferences, repository advice that only names extensions | Proposed |
 
 ## Template
 

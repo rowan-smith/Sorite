@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
 use super::extension_packages::{self, PackagePrompt};
+use super::extension_profiles::{self, ProfilesPage};
 use super::frames::{Crumb, FrameStack};
 
 /// The tool window's root title (the first crumb).
@@ -29,6 +30,8 @@ pub const TITLE: &str = "Extensions";
 pub enum Page {
     /// One extension's settings.
     Settings { id: String },
+    /// The extension profiles and what suits the workspace (P4-035).
+    Profiles,
 }
 
 /// What a chip filters by.
@@ -329,6 +332,10 @@ pub struct Pane {
     pub disable: Option<DisablePrompt>,
     /// The extension a remove prompt asks about, and what it says (P4-035).
     pub remove: Option<(String, PackagePrompt)>,
+    /// The Profiles page, read while it is shown.
+    pub profiles: ProfilesPage,
+    /// What suits the workspace and is not on, over the list.
+    pub banner: Option<String>,
     /// The last refusal, to show at the top of the pane.
     pub error: Option<String>,
     /// The list was shown again: scroll its anchor row to the top once.
@@ -356,6 +363,8 @@ impl Default for Pane {
             consent: None,
             disable: None,
             remove: None,
+            profiles: ProfilesPage::default(),
+            banner: None,
             error: None,
             scroll_to_anchor: false,
             stale: true,
@@ -382,7 +391,7 @@ impl Pane {
     /// processes or a list sorted by memory or CPU.
     pub fn follow_resources(&mut self, ide: &mut Ide, shown: bool) {
         let wanted = shown
-            && self.settings_extension().is_none()
+            && self.frames.current().is_none()
             && (self.sort().is_measured()
                 || self
                     .diagnostics
@@ -456,6 +465,10 @@ impl Pane {
             .and_then(|id| ide.extension_enablement(id));
         self.read_diagnostics(ide);
         self.view = Some(view);
+        self.banner = extension_profiles::banner(ide);
+        if self.shows_profiles() {
+            self.profiles.refresh(ide);
+        }
         if let Some(Page::Settings { id }) = self.frames.current().cloned() {
             self.read_settings(ide, &id);
             if self.settings.view.is_none() {
@@ -693,6 +706,33 @@ impl Pane {
         self.read_settings(ide, id);
     }
 
+    /// Show the Profiles page in place of the list.
+    pub fn open_profiles(&mut self, ide: &mut Ide) {
+        if !self.shows_profiles() {
+            self.frames.back_to(0);
+            self.profiles = ProfilesPage::default();
+            self.frames
+                .push(Page::Profiles, vec![extension_profiles::TITLE.into()]);
+        }
+        if !ide.extension_suggestions().ready {
+            ide.request_extension_suggestions();
+        }
+        self.stale = true;
+    }
+
+    pub fn shows_profiles(&self) -> bool {
+        matches!(self.frames.current(), Some(Page::Profiles))
+    }
+
+    /// Turn on what is ticked on the Profiles page; the consent prompt
+    /// follows for the first extension that asks for permissions.
+    pub fn turn_on_profiles(&mut self, ide: &mut Ide) {
+        if let Some(waiting) = self.profiles.turn_on(ide) {
+            self.review_permissions(ide, &waiting);
+        }
+        self.stale = true;
+    }
+
     /// The header's crumbs (`Extensions > Name > Settings`).
     pub fn breadcrumb(&self) -> Vec<Crumb> {
         self.frames.breadcrumb()
@@ -712,7 +752,7 @@ impl Pane {
     pub fn settings_extension(&self) -> Option<&str> {
         match self.frames.current() {
             Some(Page::Settings { id }) => Some(id),
-            None => None,
+            Some(Page::Profiles) | None => None,
         }
     }
 

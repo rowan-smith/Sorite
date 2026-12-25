@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 379 working, 0 partial, 0 missing.
+Totals: 380 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -99,6 +99,7 @@ Totals: 379 working, 0 partial, 0 missing.
 |---|---|---|---|---|---|---|
 | Install Extension from File | `extensions.installPackage` | palette, Extensions tool window toolbar (plus) | none (native shell only) | working | Left dock: Extensions tool window; native file picker, then the install prompt | P4-035 |
 | Manage Extensions | `extensions.manage` | palette, application menu, toolbar settings menu | palette, main menu | working | Extensions tool window (left dock) | EM-005 |
+| Show Extension Profiles | `extensions.showProfiles` | palette, Extensions tool window toolbar and the line over the list | none (native shell only) | working | Left dock: Extensions tool window, Profiles page | P4-035 |
 
 ### File
 

@@ -3257,7 +3257,7 @@ In progress. The package is delivered in parts; its file in `next-impl/phase-4/`
 |---|---|
 | A. Local packages, author commands, authoring guide, versioning policy | delivered below |
 | B. Cancelling one model provider's requests; workspace switch lifecycle | delivered below |
-| C. Extension profiles and recommendations | open |
+| C. Extension profiles and recommendations | delivered below |
 | D. Appearance and icon packs | open |
 | E. Remaining contribution points | open |
 
@@ -3314,3 +3314,30 @@ Found on the way:
 **Limits.** Opening another folder still ends every AI request of the previous workspace, whichever provider it uses, because its context may be sent only from there. Registering an adapter's provider kind no longer disturbs running requests.
 
 **Verification (Linux, 2026-12-25).** `ide-core` 1,294 tests in all its targets, `ide-ai` service tests, `ide-workbench` and the desktop tests with the bridge feature pass; clippy with `-D warnings` for Linux and `x86_64-pc-windows-gnu` is clean. Two tests that expected a bare *cancelled* after a permission or workspace change now expect the reason as well. Windows and macOS runs come from CI and are not claimed here.
+### Part C: extension profiles and suggestions {#p4-035-profiles}
+
+Decisions: [ADR 0114](../adr/0114-extension-profiles.md) (proposed). Code: `/extensions/profiles.toml`, `ide-extensions::profiles`, `ide-core` `extension_suggestions.rs`, `ide-workbench` `model/extension_profiles.rs`, `extension_profiles_ui.rs`, schema `sorite-extensions`. No new dependency, process, listener or permission. The manifest format does not change.
+
+| Requirement | Evidence |
+|---|---|
+| Bounded, strict, acyclic, deterministic catalogue | `ide-extensions` `tests/profiles.rs` (7 tests: composition, cycles, sizes, unknown keys, versions, partial facts) |
+| Only delivered extensions are named; published table is current | `tools/docs/reference.py --check` in CI, `test_a_profile_names_only_bundled_extensions` |
+| EF Core and Minecraft (Paper in Maven, Fabric in Gradle) from package facts, polyglot folder | `extension_suggestions::a_package_fact_suggests_an_extension_once_and_a_person_turns_it_on` |
+| Detection does not need the suggested extension; file names are weak | `…a_language_that_is_off_is_found_by_file_names_only` |
+| Follows manifest changes; disables nothing | `…suggestions_follow_the_manifest_and_disable_nothing` |
+| Dismiss, never here, reset; kept over a restart and per workspace | `…putting_a_suggestion_away_lasts_as_long_as_the_person_said` |
+| Repository advice changes no setting; other keys refuse the file | `…a_repositorys_advice_changes_nothing_by_itself` |
+| One notice per workspace, none for weak matches | the first two tests above |
+| Review, turn on selected in a scope, import with a preview, export | `ide-workbench` `tests/extension_profiles.rs`; native `a_suggested_extension_is_turned_on_from_the_profiles_page` |
+
+Found on the way:
+
+- The Entity Framework module reported `PackageReference Microsoft.EntityFrameworkCore` when a project referenced only a package of that family. It now says `Microsoft.EntityFrameworkCore*`.
+- When a folder is polled, a project file edited before the first round of polling was finished is not noticed as an edit. That is the documented baseline rule. The status now counts rounds (`WatchStatus::polls`), so a test waits for the round and not for a time.
+
+**Unified UI.** The page replaces the list inside the Extensions tool window with the shared breadcrumb, dialogs, tokens and icons. Command `extensions.showProfiles` is in the shared table, the palette and the inventory. The WebView frontend is frozen and unchanged.
+
+**Verification (Linux, 2026-12-25).** `ide-core` 1,303 tests in all its targets: 1,302 passed at once. `writers_are_enumerated_and_agents_only_propose` failed because the new module writes the person's profile files; it was reviewed, listed and re-run. Only a person's action reaches those writes. `ide-extensions`, `ide-workbench`, `ide-schemas` and `ide-lang-dotnet` pass; desktop 293. Clippy with `-D warnings` for Linux and `x86_64-pc-windows-gnu`. Documentation build without broken links.
+
+**Not delivered or not verified.** Profiles in third-party manifests; advice on unused extensions; detection results kept over a restart; measurements of the time to a suggestion and of idle use (Phase 4H, P4H-001). NeoForge is matched by its library dependency only, not by its Gradle plugin. Version ranges are supported by the format, and no bundled profile uses one yet. Not yet run on Windows or macOS.
+

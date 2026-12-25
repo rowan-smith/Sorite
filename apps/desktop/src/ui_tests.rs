@@ -2658,6 +2658,60 @@ fn an_extension_package_is_installed_and_removed_through_native_prompts() {
     assert!(!listed(&h));
 }
 
+/// The Profiles page (P4-035): the line over the list leads to it, a
+/// suggestion is turned on only by ticking it and pressing the button, and
+/// one that is put away can be brought back.
+#[test]
+fn a_suggested_extension_is_turned_on_from_the_profiles_page() {
+    use egui_kittest::kittest::NodeT;
+    let f = fixture();
+    fs::create_dir_all(&f.config).unwrap();
+    fs::write(
+        f.config.join("settings.toml"),
+        "disabled_extensions = [\"sorite.sql\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("Shop.csproj"),
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.EntityFrameworkCore\" Version=\"10.0.0\" />\n  </ItemGroup>\n</Project>\n",
+    )
+    .unwrap();
+    let mut h = launch(&f);
+    h.state_mut().show_view("extensions");
+    let _ = h.state_mut().ide.request_projects();
+    wait_for_label_containing(&mut h, "SQL suits this workspace");
+    frames(&mut h, 3);
+    h.get_by_label("Review suggested extensions").click();
+    frames(&mut h, 4);
+    kit::assert_every_control_named(h.root().accesskit_node());
+    let row = "Select SQL, Off \u{00b7} Recommended";
+    h.get_by_label("More for SQL").click();
+    frames(&mut h, 3);
+    h.get_by_label("Dismiss").click();
+    frames(&mut h, 3);
+    assert!(h.query_by_label(row).is_none());
+    h.get_by_label("Put away (1)").click();
+    frames(&mut h, 3);
+    // Its row is reachable there as well.
+    h.get_by_label("Suggest Them Again").click();
+    frames(&mut h, 4);
+    let enabled = |h: &Harness<'static, SoriteApp>| {
+        h.state()
+            .ide
+            .extensions()
+            .get("sorite.sql")
+            .unwrap()
+            .is_enabled()
+    };
+    assert!(!enabled(&h), "looking changes nothing");
+    h.get_by_label(row).click();
+    frames(&mut h, 3);
+    h.get_by_label("Turn On Selected (1)").click();
+    frames(&mut h, 4);
+    h.get_by_label("Turned on in this workspace: SQL.");
+    assert!(enabled(&h));
+}
+
 /// Native run configurations (U15, after NF-018): the editor creates
 /// one through the core, the toolbar selector and status item show it,
 /// Run starts it as a core session whose output is in the Run tool

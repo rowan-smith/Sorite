@@ -90,6 +90,16 @@ impl ConfigPaths {
         self.dir.join("extension-installs.toml")
     }
 
+    /// The person's own extension profiles (P4-035, ADR 0114).
+    pub fn extension_profiles(&self) -> PathBuf {
+        self.dir.join("extension-profiles")
+    }
+
+    /// Which suggestions the person put away, per workspace.
+    pub fn extension_suggestions(&self) -> PathBuf {
+        self.dir.join("extension-suggestions.toml")
+    }
+
     /// Extension files being written or moved (P4-035).
     pub fn extension_work(&self) -> PathBuf {
         self.dir.join("extension-work")

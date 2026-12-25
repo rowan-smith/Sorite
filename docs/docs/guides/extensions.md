@@ -67,6 +67,38 @@ Extensions registered in one go share one time, and the entry says how many ther
 
 An extension's data and work inside Sorite share Sorite's own memory and CPU. Those are not measured for each extension, and the section says so instead of giving an estimate.
 
+## Extension profiles {#profiles}
+
+A profile is a named set of extensions for a kind of project, such as Python, Spring Boot or a Minecraft plugin. When you open a folder, Sorite looks at which profiles fit it. If one names an extension that is off, you get one quiet notice, and a line above the extension list says so.
+
+Press **Review** on that line, the **Extension profiles** button beside the search field, or run **Show Extension Profiles** from the command palette.
+
+![The Profiles page: SQL is suggested because the project uses Entity Framework Core, with what was found and the list of all profiles.](/img/docs/guides/extensions/profiles-dark.png)
+
+- **For this workspace** lists what is worth turning on and why. **What was found** shows which project matched and what in it said so. **Not known** says what Sorite could not read, for example a Gradle script that computes its dependencies.
+- Tick what you want, choose **This workspace** or **All workspaces**, and press **Turn On Selected**. Nothing is ticked or turned on for you. If an extension asks for permissions, its usual prompt follows.
+- The **More** button of a suggestion has two choices. **Dismiss** puts it away until another profile names it. **Don't Suggest Here Again** puts it away for this workspace. Both are under **Put away**, where you can bring them back.
+- When a project no longer uses what a suggestion was for, the suggestion goes. An extension you turned on stays on.
+
+Below that is every profile, with how many of its extensions are on. The [profile reference](../reference/extension-profiles.md) lists them too.
+
+Sorite reads the project's own files for this. It runs nothing and uses no network. A match by file name alone, such as a `pyproject.toml` while the Python extension is off, is marked as such and gives no notice.
+
+### Share a profile
+
+**Export…** writes the names of the extensions you turned on to a file. It holds no settings and no permissions. **Import…** reads such a file, shows what it names, and adds it under **Your profile** when you press **Add**. Importing turns nothing on and downloads nothing.
+
+A repository can name what suits it in `.sorite/extensions.toml`:
+
+```toml
+format = 1
+profiles = ["sorite.efcore"]          # profiles that fit this repository
+recommend = ["sorite.todo-highlights"] # extensions its authors recommend
+exclude = ["sorite.rainbow-indents"]  # do not suggest these here
+```
+
+Sorite shows these as the repository's advice. The file cannot turn anything on, and a file with anything else in it is not used at all.
+
 ## Installing from a file
 
 Extensions made by others come as a file that ends in `.sorite-extension`. Press **Install extension from file** (the plus) beside the search field, or run **Install Extension from File** from the command palette, and choose the file.

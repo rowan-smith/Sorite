@@ -1,0 +1,225 @@
+# Extension profiles: which extensions go with a kind of project, and what
+# in the project says so. Data only. Suggestions made from it change
+# nothing until a person applies them (ADR 0114).
+#
+# An extension belongs here once it is part of Sorite. Planned extensions
+# are not listed. `docs/docs/reference/extension-profiles.md` is generated
+# from this file.
+format = 1
+
+# ---- languages --------------------------------------------------------------
+# The file names are for a project whose language extension is off: Sorite
+# then has no project model to ask, and says the match is by name only.
+
+[[profile]]
+id = "sorite.rust"
+name = "Rust"
+kind = "language"
+purpose = "Cargo packages and workspaces."
+when = { any = [
+    { language = "rust" },
+    { file = "Cargo.toml" },
+] }
+baseline = [{ id = "sorite.rust", reason = "Rust editing, Cargo tasks, tests and debugging" }]
+optional = [{ id = "sorite.rainbow-brackets", reason = "tells nested generics and macros apart" }]
+
+[[profile]]
+id = "sorite.dotnet"
+name = "C# and .NET"
+kind = "language"
+purpose = ".NET solutions and projects."
+when = { any = [
+    { language = "csharp" },
+    { file = "*.sln" }, { file = "*.slnx" }, { file = "*.csproj" },
+] }
+baseline = [{ id = "sorite.csharp", reason = "C# editing, .NET tasks, tests and debugging" }]
+
+[[profile]]
+id = "sorite.java"
+name = "Java"
+kind = "language"
+purpose = "Maven and Gradle projects."
+when = { any = [
+    { language = "java" },
+    { file = "pom.xml" }, { file = "build.gradle" }, { file = "build.gradle.kts" }, { file = "settings.gradle" }, { file = "settings.gradle.kts" },
+] }
+baseline = [{ id = "sorite.java", reason = "Java editing, Maven and Gradle tasks, tests and debugging" }]
+
+[[profile]]
+id = "sorite.javascript"
+name = "JavaScript and TypeScript"
+kind = "language"
+purpose = "npm, pnpm, Yarn and Bun packages."
+when = { any = [
+    { language = "javascript" },
+    { language = "typescript" },
+    { file = "package.json" }, { file = "tsconfig.json" },
+] }
+baseline = [{ id = "sorite.javascript", reason = "JavaScript and TypeScript editing, scripts, tests and debugging" }]
+optional = [{ id = "sorite.rainbow-brackets", reason = "tells nested callbacks and JSX expressions apart" }]
+
+[[profile]]
+id = "sorite.python"
+name = "Python"
+kind = "language"
+purpose = "Python packages and applications."
+when = { any = [
+    { language = "python" },
+    { file = "pyproject.toml" }, { file = "setup.py" }, { file = "requirements.txt" },
+] }
+baseline = [{ id = "sorite.python", reason = "Python editing, tests and debugging" }]
+optional = [{ id = "sorite.rainbow-indents", reason = "shows which block a line belongs to" }]
+
+[[profile]]
+id = "sorite.cpp"
+name = "C and C++"
+kind = "language"
+purpose = "CMake, Meson and Make projects."
+when = { any = [
+    { language = "cpp" },
+    { language = "c" },
+    { file = "CMakeLists.txt" }, { file = "meson.build" },
+] }
+baseline = [{ id = "sorite.cpp", reason = "C and C++ editing, builds, tests and debugging" }]
+optional = [{ id = "sorite.rainbow-brackets", reason = "tells nested templates and initialisers apart" }]
+
+# ---- frameworks -------------------------------------------------------------
+
+[[profile]]
+id = "sorite.aspnetcore"
+name = "ASP.NET Core"
+kind = "framework"
+purpose = "Web applications and APIs."
+includes = ["sorite.dotnet"]
+when = { any = [{ framework = "sorite.dotnet.aspnetcore" }] }
+baseline = [{ id = "sorite.csharp", reason = "lists endpoints, services and configuration" }]
+
+[[profile]]
+id = "sorite.blazor"
+name = "Blazor and Razor"
+kind = "framework"
+purpose = "Razor components and pages."
+includes = ["sorite.dotnet"]
+when = { any = [{ framework = "sorite.dotnet.razor" }] }
+baseline = [{ id = "sorite.csharp", reason = "reads Razor components and pages" }]
+
+[[profile]]
+id = "sorite.efcore"
+name = "Entity Framework Core"
+kind = "dependency"
+purpose = "Database contexts, entities and migrations."
+includes = ["sorite.dotnet"]
+when = { any = [{ framework = "sorite.dotnet.efcore" }, { dependency = "Microsoft.EntityFrameworkCore*", in = "csharp" }] }
+baseline = [{ id = "sorite.csharp", reason = "lists contexts, entities and migrations" }]
+recommended = [{ id = "sorite.sql", reason = "highlights SQL files and SQL inside C# strings" }]
+
+[[profile]]
+id = "sorite.spring"
+name = "Spring Boot"
+kind = "framework"
+purpose = "Spring Boot applications."
+includes = ["sorite.java"]
+when = { any = [{ framework = "sorite.java.spring" }] }
+baseline = [{ id = "sorite.java", reason = "lists endpoints, beans and configuration" }]
+
+[[profile]]
+id = "sorite.jpa"
+name = "Jakarta Persistence"
+kind = "dependency"
+purpose = "JPA entities and repositories."
+includes = ["sorite.java"]
+when = { any = [{ framework = "sorite.java.jpa" }] }
+baseline = [{ id = "sorite.java", reason = "lists entities and their relations" }]
+recommended = [{ id = "sorite.sql", reason = "highlights SQL files and SQL inside Java strings" }]
+
+[[profile]]
+id = "sorite.react"
+name = "React"
+kind = "framework"
+purpose = "React applications."
+includes = ["sorite.javascript"]
+when = { any = [{ framework = "sorite.javascript.react" }] }
+baseline = [{ id = "sorite.javascript", reason = "lists components and routes" }]
+
+[[profile]]
+id = "sorite.angular"
+name = "Angular"
+kind = "framework"
+purpose = "Angular applications."
+includes = ["sorite.javascript"]
+when = { any = [{ framework = "sorite.javascript.angular" }] }
+baseline = [{ id = "sorite.javascript", reason = "lists components, services and routes" }]
+
+[[profile]]
+id = "sorite.vue"
+name = "Vue"
+kind = "framework"
+purpose = "Vue applications."
+includes = ["sorite.javascript"]
+when = { any = [{ framework = "sorite.javascript.vue" }] }
+baseline = [{ id = "sorite.javascript", reason = "lists components and routes" }]
+
+[[profile]]
+id = "sorite.django"
+name = "Django"
+kind = "framework"
+purpose = "Django sites."
+includes = ["sorite.python"]
+when = { any = [{ framework = "sorite.python.django" }] }
+baseline = [{ id = "sorite.python", reason = "lists URLs, views and models" }]
+
+[[profile]]
+id = "sorite.python-web"
+name = "Flask and FastAPI"
+kind = "framework"
+purpose = "Python web services."
+includes = ["sorite.python"]
+when = { any = [{ framework = "sorite.python.flask" }, { framework = "sorite.python.fastapi" }] }
+baseline = [{ id = "sorite.python", reason = "lists endpoints" }]
+
+[[profile]]
+id = "sorite.axum"
+name = "Axum"
+kind = "framework"
+purpose = "Rust web services."
+includes = ["sorite.rust"]
+when = { any = [{ framework = "sorite.rust.axum" }] }
+baseline = [{ id = "sorite.rust", reason = "lists routes" }]
+
+# ---- ecosystems -------------------------------------------------------------
+
+[[profile]]
+id = "sorite.minecraft"
+name = "Minecraft plugins and mods"
+kind = "ecosystem"
+purpose = "Paper, Spigot and Bukkit plugins, Fabric and NeoForge mods."
+includes = ["sorite.java"]
+when = { any = [
+    { dependency = "io.papermc.paper:paper-api", in = "java" },
+    { dependency = "org.spigotmc:spigot-api", in = "java" },
+    { dependency = "org.bukkit:bukkit", in = "java" },
+    { dependency = "net.fabricmc:fabric-loader", in = "java" },
+    { dependency = "net.neoforged:neoforge", in = "java" },
+] }
+baseline = [{ id = "sorite.java", reason = "builds, runs and debugs the plugin's Java project" }]
+
+# ---- workflows --------------------------------------------------------------
+
+[[profile]]
+id = "sorite.git"
+name = "Git"
+kind = "workflow"
+purpose = "Folders under Git."
+when = { any = [{ file = ".git" }] }
+baseline = [{ id = "sorite.git", reason = "changes, history, branches and merges" }]
+
+[[profile]]
+id = "sorite.reading"
+name = "Reading aids"
+kind = "workflow"
+purpose = "Colours that help follow nesting. Chosen by hand, never suggested."
+optional = [
+    { id = "sorite.rainbow-brackets", reason = "colours brackets by nesting depth" },
+    { id = "sorite.rainbow-indents", reason = "colours indentation guides by depth" },
+    { id = "sorite.todo-highlights", reason = "marks TODO and FIXME comments" },
+]

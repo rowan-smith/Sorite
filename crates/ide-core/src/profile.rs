@@ -101,6 +101,10 @@ pub struct ExtensionDefaults {
     /// Extension ids disabled unless the user enables them.
     #[serde(default)]
     pub disabled: Vec<String>,
+    /// Extension profiles (P4-035) whose extensions are suggested in every
+    /// workspace. Suggested only: nothing is turned on.
+    #[serde(default)]
+    pub suggest: Vec<String>,
 }
 
 #[derive(Debug, thiserror::Error)]

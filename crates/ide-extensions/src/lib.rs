@@ -32,6 +32,7 @@ mod manifest;
 pub mod metadata;
 pub mod package;
 pub mod permissions;
+pub mod profiles;
 pub mod query;
 pub mod settings;
 mod status;

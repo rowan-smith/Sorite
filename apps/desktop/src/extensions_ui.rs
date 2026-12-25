@@ -37,6 +37,7 @@ enum Act {
     Review(String),
     Settings(String),
     Install,
+    Profiles,
     Remove(String),
 }
 
@@ -97,6 +98,8 @@ impl SoriteApp {
         }
         if self.extensions.settings_extension().is_some() {
             self.extension_settings_page(ui);
+        } else if self.extensions.shows_profiles() {
+            self.extension_profiles_page(ui);
         } else {
             self.extensions_list_page(ui);
         }
@@ -140,6 +143,14 @@ impl SoriteApp {
         {
             self.extensions.answer_remove(&mut self.ide, confirm);
         }
+        if let Some((_, prompt)) = self.extensions.profiles.import.clone()
+            && let Some(confirm) = package_prompt(ctx, "extension-profile-import", &prompt)
+        {
+            self.extensions
+                .profiles
+                .answer_import(&mut self.ide, confirm);
+            self.extensions.stale();
+        }
     }
 
     fn extensions_list_page(&mut self, ui: &mut egui::Ui) {
@@ -147,6 +158,18 @@ impl SoriteApp {
         let pane = &self.extensions;
         list_toolbar(ui, pane, &mut acts);
         chip_row(ui, pane, &mut acts);
+        if let Some(text) = &pane.banner {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(text);
+                let r = ui.button("Review");
+                r.widget_info(|| {
+                    WidgetInfo::labeled(Role::Button, true, "Review suggested extensions")
+                });
+                if r.clicked() {
+                    acts.push(Act::Profiles);
+                }
+            });
+        }
         if let Some(view) = &pane.view {
             let c = style::colors(ui.ctx());
             for problem in &view.problems {
@@ -197,6 +220,7 @@ impl SoriteApp {
                 Act::Review(id) => pane.review_permissions(&self.ide, &id),
                 Act::Settings(id) => pane.open_settings(&self.ide, &id),
                 Act::Install => install = true,
+                Act::Profiles => pane.open_profiles(&mut self.ide),
                 Act::Remove(id) => pane.ask_remove(&self.ide, &id),
             }
         }
@@ -529,14 +553,15 @@ fn package_prompt(ctx: &egui::Context, id: &str, prompt: &PackagePrompt) -> Opti
 fn list_toolbar(ui: &mut egui::Ui, pane: &Pane, acts: &mut Vec<Act>) {
     let t = style::tokens(ui.ctx());
     ui.horizontal(|ui| {
-        let buttons = 3.0; // not a size: how many buttons follow the field
+        let buttons = 4.0; // not a size: how many buttons follow the field
         let tools = buttons * (t.sizes.icon_button + ui.spacing().item_spacing.x);
         let mut query = pane.list.query.clone();
         let field = ui.add(
             egui::TextEdit::singleline(&mut query)
-                .hint_text("Search or @filter")
-                .desired_width((ui.available_width() - tools).max(t.sizes.field_narrow)),
+                .hint_text("Search")
+                .desired_width((ui.available_width() - tools).max(t.sizes.field_narrow / 2.0)),
         );
+        let field = field.on_hover_text("Type @ to filter, such as @enabled");
         field.widget_info(|| WidgetInfo::labeled(Role::SearchInput, true, "Search extensions"));
         if field.changed() {
             acts.push(Act::Query(query));
@@ -574,6 +599,9 @@ fn list_toolbar(ui: &mut egui::Ui, pane: &Pane, acts: &mut Vec<Act>) {
         });
         if icons::button_enabled(ui, Icon::Close, "Clear filters", pane.filtered()).clicked() {
             acts.push(Act::Clear);
+        }
+        if icons::button(ui, Icon::Layers, "Extension profiles").clicked() {
+            acts.push(Act::Profiles);
         }
         if icons::button(ui, Icon::Plus, "Install extension from file").clicked() {
             acts.push(Act::Install);

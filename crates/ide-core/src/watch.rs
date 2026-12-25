@@ -80,6 +80,9 @@ pub struct WatchStatus {
     /// Batches applied, and how many of them were rescans.
     pub batches: u64,
     pub rescans: u64,
+    /// Rounds of polling finished: each compares every polled folder with
+    /// the round before.
+    pub polls: u64,
     /// Bumped when version control metadata changed (Git: `HEAD`, the
     /// index, refs).
     pub vcs_version: u64,
@@ -497,6 +500,7 @@ impl Ide {
 
     /// Check polled folders for changes by modification time.
     fn poll_folders(&mut self) {
+        self.watch.status.polls += 1;
         let docs: Vec<PathBuf> = self.documents.values().map(|d| d.path.clone()).collect();
         let dirs: Vec<PathBuf> = self.watch.polled.keys().cloned().collect();
         // Project roots: a manifest edited in place changes no folder time,
@@ -649,6 +653,7 @@ impl Ide {
         self.run_configs_paths_changed(&changed, rescan);
         self.inspection_paths_changed(&changed, rescan);
         self.architecture_paths_changed(&changed, rescan);
+        self.suggestions_paths_changed(&changed, rescan);
         self.workspace_analysis_paths_changed(&changed);
         self.project_model_paths_changed(&changed);
         self.search_paths_changed(&changed, rescan);

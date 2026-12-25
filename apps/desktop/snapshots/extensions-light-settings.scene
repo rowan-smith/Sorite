@@ -96,8 +96,8 @@ Label "Open a file from the Project tool window. Press Ctrl+Shift+A to search fi
 0 44 48 736 #e8edf3ff
 4 164 tab 36 #0000000a
 1232 44 48 736 #e8edf3ff
-40 44 300 736 #eef1f5ff
-48 160 284 24 #ffffffff
+40 44 260 736 #eef1f5ff
+48 160 244 24 #ffffffff
 48 240 384 116 #f8f9fbff
-336 44 904 736 #f8f9fbff
-344 52 792 40 #dfdad0ff
+300 44 944 736 #f8f9fbff
+308 52 792 40 #dfdad0ff

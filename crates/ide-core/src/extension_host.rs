@@ -311,6 +311,7 @@ impl Ide {
         let key = self.extension_workspace_key();
         let generation = self.extensions.generation();
         self.extensions.set_workspace(&key);
+        self.suggestions_roots_changed();
         // The new workspace's enablement preferences (EM-012).
         self.apply_enablement_scopes();
         let regranted = self.extensions.generation() != generation;
@@ -438,7 +439,7 @@ impl Ide {
 }
 
 /// Whether `root` contains `path` (its last segment may use `*`).
-fn contains(root: &Path, path: &str) -> bool {
+pub(crate) fn contains(root: &Path, path: &str) -> bool {
     let (parent, name) = match path.rsplit_once('/') {
         Some((parent, name)) => (root.join(parent), name),
         None => (root.to_path_buf(), path),

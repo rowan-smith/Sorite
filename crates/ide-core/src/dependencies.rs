@@ -163,18 +163,9 @@ impl DependencyView {
     /// Ids of the packages the project's own members depend on directly
     /// (for the workspace dependency graph, P4-007).
     pub fn direct_package_ids(&self) -> Vec<String> {
-        let members: Vec<bool> = self
-            .graph
-            .packages
-            .iter()
-            .map(|p| p.origin == ide_languages::dependencies::Origin::Member)
-            .collect();
-        let mut ids: Vec<String> = self
-            .graph
-            .edges
-            .iter()
-            .filter(|e| !e.indirect && members[e.from] && !members[e.to])
-            .map(|e| self.graph.packages[e.to].id.clone())
+        let mut ids: Vec<String> = direct_of(&self.graph)
+            .into_iter()
+            .map(|i| self.graph.packages[i].id.clone())
             .collect();
         ids.sort();
         ids.dedup();
@@ -444,6 +435,11 @@ impl DependencyState {
         reread
     }
 
+    /// What reads `project`'s manifests and lockfiles.
+    pub(crate) fn provider_of(&self, project: &str) -> Option<Arc<dyn LanguageProvider>> {
+        self.projects.get(project).map(|p| Arc::clone(&p.provider))
+    }
+
     fn view(&self, project: &str) -> Option<Arc<DependencyView>> {
         let p = self.projects.get(project)?;
         p.resolved.clone().or_else(|| p.read.clone())
@@ -564,6 +560,28 @@ fn inside_relative(path: &str) -> bool {
         && path
             .split('/')
             .all(|s| !s.is_empty() && s != "." && s != "..")
+}
+
+/// The graph `project`'s manifests and lockfiles say, without places in
+/// them, and the files read. For a worker that only needs the packages.
+pub(crate) fn declared_graph(
+    project: &ProjectDescriptor,
+    provider: &dyn LanguageProvider,
+    limits: &SnapshotLimits,
+) -> Result<(DependencyGraph, Vec<PathBuf>), String> {
+    let files = list_files(project, provider, limits)?;
+    let paths = files.iter().map(|f| project.root.join(&f.path)).collect();
+    let texts = read_files(&project.root, &files)?;
+    let sources: Vec<DependencySource<'_>> = texts
+        .iter()
+        .map(|(f, text)| DependencySource {
+            path: &f.path,
+            role: f.role,
+            text,
+        })
+        .collect();
+    let graph = guarded(|| provider.read_dependencies(project, &sources))?;
+    Ok((graph, paths))
 }
 
 /// The project's dependency files with their text (none when listing
@@ -778,6 +796,17 @@ fn key_range(analysis: &structured::Analysis, keys: &[KeySegment]) -> Option<Ran
         (Some(key), Some(KeySegment::Name(_))) => key.range.start..n.range.end.max(key.range.end),
         _ => n.range.clone(),
     })
+}
+
+/// The packages the project's own members depend on directly.
+pub(crate) fn direct_of(graph: &DependencyGraph) -> std::collections::BTreeSet<usize> {
+    let member = |i: usize| graph.packages[i].origin == Origin::Member;
+    graph
+        .edges
+        .iter()
+        .filter(|e| !e.indirect && member(e.from) && !member(e.to))
+        .map(|e| e.to)
+        .collect()
 }
 
 /// Depth, duplicates and cycles of `graph`.

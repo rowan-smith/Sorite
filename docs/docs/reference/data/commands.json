@@ -980,6 +980,14 @@
     "when": []
   },
   {
+    "category": "Extensions",
+    "id": "extensions.showProfiles",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Show Extension Profiles",
+    "when": []
+  },
+  {
     "category": "File",
     "id": "file.close",
     "shortcut": {

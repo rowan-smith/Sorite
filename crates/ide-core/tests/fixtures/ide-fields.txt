@@ -164,3 +164,6 @@ analysis_leases
 # Subsystem: the one extension package being reviewed, installed or removed
 # (P4-035). The registry in `extensions` stays the record of what is there.
 extension_packages
+# Subsystem: which extensions suit the workspace, and which suggestions the
+# person put away (P4-035). It decides nothing about any extension.
+extension_suggestions

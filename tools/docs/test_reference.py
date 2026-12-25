@@ -16,6 +16,12 @@ class Reference(unittest.TestCase):
         self.assertTrue(any("appears twice" in x for x in e), e)
         self.assertTrue(any("unknown fields" in x for x in e), e)
 
+    def test_a_profile_names_only_bundled_extensions(self):
+        profiles = [{"id": "p", "recommended": [{"id": "sorite.planned"}]}]
+        e = r.validate_profiles(profiles, {"sorite.git": "Git"})
+        self.assertEqual(len(e), 1)
+        self.assertIn("sorite.planned", e[0])
+
     def test_unknown_conditions_fail(self):
         c = [{"id": "a", "title": "A", "category": "X", "when": ["nowhere"]}]
         s = [{"key": "k", "title": "K", "type": "boolean"}]

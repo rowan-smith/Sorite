@@ -191,6 +191,8 @@ pub mod extension_packages;
 pub mod extension_scopes;
 #[path = "extension_settings.rs"]
 pub(crate) mod extension_settings;
+#[path = "extension_suggestions.rs"]
+pub mod extension_suggestions;
 
 #[path = "linefiles.rs"]
 pub(crate) mod linefiles;
@@ -734,6 +736,7 @@ pub struct Ide {
     /// Files open for analysis without a tab (P4-034B).
     analysis_leases: analysis_leases::AnalysisLeases,
     extension_packages: extension_packages::ExtensionPackages,
+    extension_suggestions: extension_suggestions::SuggestionState,
     next_tag: u64,
     pub(crate) notices: Vec<Notice>,
     /// EditorConfig properties per open document (read on open, again on
@@ -1068,6 +1071,7 @@ impl Ide {
             workspace_epoch: 0,
             analysis_leases: Default::default(),
             extension_packages: Default::default(),
+            extension_suggestions: Default::default(),
             next_tag: 0,
             notices,
             editorconfigs: std::sync::Mutex::default(),
@@ -3286,6 +3290,7 @@ impl Ide {
         self.debug_tick(now, &mut events);
         self.extensions_teardown_tick(now);
         self.extension_packages_tick();
+        self.extension_suggestions_tick();
         self.agent_cleanup_tick(now);
         self.flush_structured();
         self.analysis_tick(now);
@@ -3603,6 +3608,7 @@ impl Ide {
                     self.sync_provider_tasks();
                     self.attach_unattached();
                     self.extensions_projects_found(&kinds);
+                    self.request_extension_suggestions();
                     events.push(IdeEvent::Changed);
                 }
                 (PendingJob::Open { epoch, reveal, .. }, Outcome::Opened(result)) => {

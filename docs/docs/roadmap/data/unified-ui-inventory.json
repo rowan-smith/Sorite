@@ -2136,6 +2136,13 @@
    "package": "P4-035",
    "note": "Removing is the Remove button in the details; model::extension_packages"
   },
+  "extensions.showProfiles": {
+   "native": "working",
+   "native_entry": "palette, Extensions tool window toolbar and the line over the list",
+   "place": "Left dock: Extensions tool window, Profiles page",
+   "package": "P4-035",
+   "note": "Suggestions with reasons, every profile, import and export; model::extension_profiles"
+  },
   "vcs.symbolHistory": {
    "native": "working",
    "native_entry": "palette, editor context menu, History section button",

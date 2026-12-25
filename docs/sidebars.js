@@ -77,7 +77,7 @@ module.exports = {
     {
       type: 'category',
       label: 'Reference',
-      items: ['reference/commands', 'reference/settings'],
+      items: ['reference/commands', 'reference/settings', 'reference/extension-profiles'],
     },
     {
       type: 'category',

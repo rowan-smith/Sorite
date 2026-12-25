@@ -33,6 +33,7 @@ pub mod documentation_view;
 pub mod events;
 pub mod explorer;
 pub mod extension_packages;
+pub mod extension_profiles;
 pub mod extensions;
 pub mod file_icons;
 pub mod files;

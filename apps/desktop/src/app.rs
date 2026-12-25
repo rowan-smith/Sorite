@@ -1666,6 +1666,7 @@ impl SoriteApp {
             }
             "vcs.annotate" => self.toggle_annotations(),
             "extensions.installPackage" => self.pick_extension_package(),
+            "extensions.showProfiles" => self.show_extension_profiles(),
             "vcs.symbolHistory" => self.show_symbol_history(),
             "vcs.merge" => {
                 if let Some(path) = self
@@ -4938,6 +4939,8 @@ mod toolbar_ui;
 #[path = "run_configs_ui.rs"]
 mod run_configs_ui;
 
+#[path = "extension_profiles_ui.rs"]
+mod extension_profiles_ui;
 #[path = "extensions_ui.rs"]
 mod extensions_ui;
 

@@ -330,6 +330,26 @@ struct Active {
     units: Vec<PathBuf>,
 }
 
+/// The frameworks `project`'s files as written show, without reading its
+/// sources, and whether only a scan of them could confirm it. Runs on a
+/// worker (P4-035).
+pub(crate) fn detected_in(
+    project: &ide_languages::provider::ProjectDescriptor,
+    modules: &[Arc<dyn FrameworkModule>],
+) -> Vec<(DetectedFramework, bool)> {
+    let mut out: Vec<(DetectedFramework, bool)> = Vec::new();
+    for active in detect(project, modules) {
+        match out
+            .iter_mut()
+            .find(|(d, _)| d.module == active.detected.module)
+        {
+            Some((_, needs_facts)) => *needs_facts &= active.needs_facts,
+            None => out.push((active.detected, active.needs_facts)),
+        }
+    }
+    out
+}
+
 /// The folders of the project's project files (its targets' packages),
 /// deepest first: a file belongs to the first that contains it. A
 /// workspace-level project (a solution with many project files) is so

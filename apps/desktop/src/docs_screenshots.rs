@@ -854,6 +854,31 @@ fn extension_ai(theme: &str) {
     shoot(&mut h, "guides/extensions/ai-extensions", theme);
 }
 
+/// The Profiles page for a .NET project that uses Entity Framework Core,
+/// with SQL turned off (P4-035).
+fn extension_profiles(theme: &str) {
+    let ws = example(theme, "dotnet").settings(&format!(
+        "theme = \"builtin.{theme}\"\ndisabled_extensions = [\"sorite.sql\"]\n"
+    ));
+    let project = ws.path("Shop/Shop.csproj");
+    let text = std::fs::read_to_string(&project).unwrap();
+    let packages = "  <ItemGroup>\n    <PackageReference Include=\"Microsoft.EntityFrameworkCore.Sqlite\" Version=\"10.0.0\" />\n  </ItemGroup>\n</Project>";
+    std::fs::write(&project, text.replace("</Project>", packages)).unwrap();
+    let mut h = launch_trusted(&ws);
+    command(&mut h, "extensions.showProfiles");
+    wait_long(&mut h, "the suggestions", |app| {
+        let now = app.ide.extension_suggestions();
+        now.open().any(|e| e.id == "sorite.sql") && !now.reading
+    });
+    frames(&mut h, 4);
+    h.get_by_label("What was found (2)").click();
+    frames(&mut h, 3);
+    h.get_by_label("Select SQL, Off \u{00b7} Recommended")
+        .click();
+    settle(&mut h);
+    shoot(&mut h, "guides/extensions/profiles", theme);
+}
+
 /// Rainbow Brackets turned on for this workspace only (EM-012).
 fn extension_workspace_enablement(theme: &str) {
     let ws = example(theme, "rust").settings(&format!("theme = \"builtin.{theme}\"\n"));
@@ -3138,6 +3163,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         extension_workspace_enablement,
         DARK,
     ),
+    ("guides/extensions/profiles", extension_profiles, DARK),
     ("guides/extensions/diagnostics", extension_diagnostics, DARK),
 ];
 

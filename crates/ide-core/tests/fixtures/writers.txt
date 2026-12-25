@@ -40,6 +40,7 @@ coverage.rs disk
 # old run-secrets.toml once moved into the store (036); it is not an agent or
 # extension operation.
 credentials.rs disk
+extension_suggestions.rs disk
 fileops.rs disk
 fsio.rs disk
 history.rs disk

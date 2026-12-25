@@ -53,7 +53,7 @@ impl FrameworkModule for EfCore {
         let version = package_version(project, "Microsoft.EntityFrameworkCore")?;
         Some(Detected {
             evidence: format!(
-                "PackageReference Microsoft.EntityFrameworkCore{}",
+                "PackageReference Microsoft.EntityFrameworkCore*{}",
                 version
                     .as_deref()
                     .map(|v| format!(" {v}"))

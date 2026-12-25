@@ -227,6 +227,13 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
             "Extensions",
             &[],
         ),
+        // P4-035: what suits the workspace, and every profile.
+        (
+            "extensions.showProfiles",
+            "Show Extension Profiles",
+            "Extensions",
+            &[],
+        ),
         // P4-032: the revisions that changed the symbol at the caret.
         (
             "vcs.symbolHistory",

@@ -341,7 +341,18 @@ The gutter marks for added, modified and deleted lines are named **VCS change ma
 
 ## Amendment 2026-12-23: contextual extension profiles and recommendations
 
-**Planned, owner-requested 2026-12-23.** Provide documented extension sets for every supported language and contextual suggestions for frameworks, dependencies and ecosystems (Minecraft plugins, EF Core). P4-035 owns the shared mechanism after EM-016; Phase 4E populates it. The detailed design is proposed, not implemented.
+**Planned, owner-requested 2026-12-23.** Provide documented extension sets for every supported language and contextual suggestions for frameworks, dependencies and ecosystems (Minecraft plugins, EF Core). P4-035 owns the shared mechanism after EM-016; Phase 4E populates it. What exists is under [Implementation](#profiles-implementation).
+
+### Implementation (P4-035) {#profiles-implementation}
+
+**Existing** since P4-035 ([ADR 0114](../../adr/0114-extension-profiles.md), proposed). The rest of this section is the plan it was built from.
+
+- **Catalogue.** `/extensions/profiles.toml`, read by `ide_extensions::profiles` (strict, bounded: 256 KiB, 256 profiles, 64 extensions and 32 conditions a list, includes 8 deep and acyclic). It names only extensions that are part of Sorite; CI checks that and that the [published table](../../reference/extension-profiles.md) is current.
+- **Facts.** `ide_core::extension_suggestions` reads on its own thread after project discovery, and again when discovery, a manifest, a lockfile or a profile file changes. It uses the project model, the framework modules' detection and the providers' manifest readers. It runs no tool, uses no network and does not poll. At most 64 projects; the page says when there were more.
+- **Unknown is not absent.** Each source is *all*, *partial* or *unknown*. A profile that could not be decided is listed with why.
+- **Choice.** `Ide::turn_on_extensions` records ordinary preferences through `set_extension_preference`, one by one. Needs, conflicts, permissions, trust and compatibility decide as always.
+- **Kept.** What was put away and announced is in `extension-suggestions.toml`, by workspace key, in the person's configuration.
+- **Not delivered.** Profiles in third-party manifests (ADR 0114, decision 7), advice about unused extensions, a page in the WebView frontend (frozen; it lists and toggles extensions as before), and persisted detection results: they are read again at each open.
 
 ### Catalogue and profile composition
 
