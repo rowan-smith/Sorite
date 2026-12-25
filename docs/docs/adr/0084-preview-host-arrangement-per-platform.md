@@ -73,7 +73,7 @@ On both systems the memory comes back within the 15 MiB limit the Linux task set
 The owner accepted the completed work, the automated validation and this amended record:
 
 - The isolated, on-demand preview host is accepted on Linux, Windows and macOS, with separate windows where required.
-- Refusing third-party extension panels on Windows and macOS is accepted as a **deliberate security limitation**. They stay disabled until a properly reviewed containment mechanism passes the hostile-content tests. That work is scheduled with the Phase 4 executable extension runtime (P4-036, `next-impl/phase-4/036-executable-extension-runtime-evaluation.md`, amended). PV-13 stays an outstanding requirement and is not marked verified.
+- Refusing third-party extension panels on Windows and macOS is accepted as a **deliberate security limitation**. They stay disabled until a properly reviewed containment mechanism passes the hostile-content tests. That work is scheduled with the Phase 4 executable extension runtime (P4-036; it proposed no containment for panels, [ledger](../roadmap/phase-4-validation.md#p4-036)). PV-13 stays an outstanding requirement and is not marked verified.
 - **The dead proxy is not a general-purpose security boundary.** It closes the one observed leak (a refused navigation requested before the refusal) for a page that runs no script; nothing else may rely on it.
 - Preview start-up optimisation is a Phase 4H follow-up (P4H-004). No permanently warm preview processes.
 

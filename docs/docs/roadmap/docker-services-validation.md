@@ -368,7 +368,9 @@ Linux, with the project tree fix included: 1,014 core tests in the library and 9
 
 Extended run [51788909698](https://github.com/rowan-smith/Sorite/actions/runs/51788909698) on `dec17106`. The Rust jobs passed on Linux and macOS. The jobs that had not ended when this was written are listed in the result of [DS-006](#ds-006-ci).
 
-One job failed, `Real toolchains (dependencies-packages)`: the Maven and the Gradle test of `dependencies_real`, which both download from Maven Central. The nine others in the file passed, npm, .NET, Python and C++ among them. Both pass on the Linux VM with the same code. **Unresolved, probably Maven Central**: the log does not hold the reason, because Sorite said "no message". Maven writes its errors to standard output, and only the error output was read. That is a defect of its own and is corrected, so the next failure names its cause.
+Windows passed as well. Not verified on macOS: the native build for Intel Macs and the preview host, whose jobs were cancelled without a runner.
+
+One job failed, `Real toolchains (dependencies-packages)`: the four tests that make Maven or Gradle download from Maven Central, two of `dependencies_real` and two of `packages_real`. npm, .NET, Python and C++ passed in the same job. The job passed two hours earlier on `39527165`, and nothing that starts these tools changed since. On the Linux VM, Maven with an empty repository of its own downloads and resolves the same project. The other jobs that use Maven keep its downloads between runs, and passed. **Unresolved, probably Maven Central refusing the runners**: the log does not hold the reason. Sorite said "no message", because Maven writes its errors to standard output and only the error output was read. That is a defect of its own and is corrected, so that the next failure names its cause.
 
 ## DS-006: checkpoint A, the Services foundations {#ds-006}
 
@@ -444,7 +446,7 @@ Linux, with the correction: 1,014 core tests in the library and 94 test files, 7
 
 ### CI {#ds-006-ci}
 
-On `dec17106`, see [DS-005](#ds-005-ci). A run on the checkpoint commit follows and is recorded here. All of it is on hosted runners; no physical machine was used.
+On `dec17106`, see [DS-005](#ds-005-ci). The run on the checkpoint commit `6772b550` is [51792948407](https://github.com/rowan-smith/Sorite/actions/runs/51792948407). The four Maven Central tests failed there again; the corrected message showed only that the build failed, and now skips that line. The rest is recorded here when the run has ended. All of it is on hosted runners; no physical machine was used.
 
 ### Open findings
 

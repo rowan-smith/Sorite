@@ -71,7 +71,11 @@ fn main() {
 fn answer(link: &mut Link, call: Call) -> Result<Answer, String> {
     Ok(match call {
         Call::Contract => Answer::Contract {
-            major: ert_contract::CONTRACT.0,
+            // A third argument makes it one for another contract (a test).
+            major: std::env::args()
+                .nth(3)
+                .and_then(|m| m.parse().ok())
+                .unwrap_or(ert_contract::CONTRACT.0),
             minor: ert_contract::CONTRACT.1,
         },
         Call::Symbols { path } => Answer::Symbols {

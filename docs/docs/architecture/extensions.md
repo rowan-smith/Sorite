@@ -373,4 +373,4 @@ Each first-party extension lives under `extensions/<category>/<name>`, with its 
 
 ## Code-executing extensions (proposed)
 
-Manifests cannot run code. The direction ([ADR 0055](../adr/0055-extension-platform.md), [extension platform](./platform/extension-platform.md)) keeps tiers: declared adapters for tools the user installed, then an executable runtime that is not chosen yet. A separate process gives fault isolation, **not** a security sandbox. Native dynamic libraries loaded into the IDE process are rejected (ADR 0042).
+Manifests cannot run code. The direction ([ADR 0055](../adr/0055-extension-platform.md), [extension platform](./platform/extension-platform.md)) keeps tiers: declared adapters for tools the user installed, then an executable runtime that is not chosen yet ([measured prototypes](../roadmap/extension-runtime-prototypes.md), proposed [ADR 0116](../adr/0116-executable-extension-runtime.md)). A separate process gives fault isolation, **not** a security sandbox. Native dynamic libraries loaded into the IDE process are rejected (ADR 0042).

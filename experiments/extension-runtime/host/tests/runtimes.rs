@@ -387,3 +387,26 @@ fn an_unused_one_goes_and_comes_back() {
         c.works();
     }
 }
+
+#[test]
+fn one_for_another_contract_is_refused_before_it_is_used() {
+    let supervisor = Supervisor::new();
+    let carrier = Process {
+        supervisor: supervisor.clone(),
+        program: ert_host::built("ert-guest"),
+        args: vec![String::new(), String::new(), "7".into()],
+        confined: None,
+    };
+    let mut extension = Extension::new(
+        Box::new(carrier),
+        Limits::default(),
+        Grants::default(),
+        IDLE,
+    );
+    let echo = Call::Echo { data: "x".into() };
+    assert_eq!(
+        extension.call(echo, SOON),
+        Err(Failure::Incompatible { wants: (7, 1) })
+    );
+    assert!(supervisor.live().is_empty());
+}

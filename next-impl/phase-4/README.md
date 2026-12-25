@@ -55,7 +55,6 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - 035A: Agent, skill and capability management: done 2026-12-25 (ledger #p4-035a).
 - 035B: Framework templates and further inspectors (`035B-framework-language-intelligence.md`; **proposed, not placed**: carried from P4-035, skipped until the owner places it).
 - DS Stage A (if it did not run before 028): `../docker-services/` DS-001 to DS-006; checkpoint at DS-006
-- 036: Executable extension runtime: evaluation and isolated prototype (`036-executable-extension-runtime-evaluation.md`; depends: P4-035)
 - DS Stages B and C: `../docker-services/` DS-007 to DS-016; checkpoints at DS-010 and DS-016
 - AG-016: Docker Services orchestration (`../agentic/`; after DS-016; deferred with a blocker note otherwise)
 - 037: Toolchain and environment maturity (`037-toolchain-maturity.md`; depends: Phase 3 013A–013E; P4-008, P4-009)

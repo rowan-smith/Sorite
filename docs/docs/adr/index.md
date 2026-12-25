@@ -128,6 +128,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0113](./0113-local-extension-packages.md) | Local extension packages: listed and hashed ZIP, person-confirmed install and removal after the disable contract, crash-safe files, no permissions inherited by name; versioning policy for manifest, API and package formats | Proposed |
 | [0114](./0114-extension-profiles.md) | Extension profiles: a bounded data catalogue matched against project facts, suggestions a person applies as ordinary preferences, repository advice that only names extensions | Proposed |
 | [0115](./0115-agent-skill-capability-management.md) | Agent, skill and capability management: scoped data catalogue, reviewed selection and truthful capability/connection projections; no new authority | Proposed |
+| [0116](./0116-executable-extension-runtime.md) | Executable extension runtime: a WebAssembly component in a process of its own is recommended from measured prototypes; nothing selected | Proposed |
 
 ## Template
 

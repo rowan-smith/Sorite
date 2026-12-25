@@ -203,6 +203,7 @@ module.exports = {
         'roadmap/phase-3a',
         'roadmap/phase-3a-validation',
         'roadmap/extension-runtime-evaluation',
+        'roadmap/extension-runtime-prototypes',
         'roadmap/phase-4',
         'roadmap/phase-4-validation',
         'roadmap/docker-services',

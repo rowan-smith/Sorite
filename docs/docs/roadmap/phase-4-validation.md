@@ -3713,3 +3713,38 @@ In session 10 rust-analyzer was ready only at the third wait, about four minutes
 - Where instructions disagree, the page suggests the nearest file. Other tools have their own rules, and Sorite never says that another client loaded a file.
 - No model was asked anything. Whether chosen files improve answers is not known.
 - Not verified: a real screen reader, and hardware rendering (ADR 0098).
+
+## P4-036: executable extension runtime, prototypes {#p4-036}
+
+Done on 2026-12-25. An evaluation: nothing in the product changed and nothing is selected. Results: [measured prototypes](./extension-runtime-prototypes.md). Proposal: [ADR 0116](../adr/0116-executable-extension-runtime.md).
+
+### What was built
+
+- `experiments/extension-runtime/`, a workspace of its own: one extension as a process, as a WebAssembly component and in JavaScript; one host interface; a program that gives up files and network before it starts another (Linux); 13 tests and a measuring program.
+- A manual CI job, `Extension runtime prototypes`, for Linux, Windows and macOS. It is not part of the CI result.
+
+### Requirements
+
+| Requirement | Evidence |
+|---|---|
+| Command and decoration provider | `every_carrier_does_the_work` |
+| Files only through host calls, by grant | `the_host_reads_only_what_was_granted`, `what_the_carrier_itself_keeps_away` |
+| Limits, bounded messages | `growing_memory_is_stopped`, `a_flood_of_host_calls_is_stopped`, `what_is_not_the_protocol_ends_it`, `asking_never_waits_and_the_queue_is_bounded` |
+| Crash isolation | `a_crash_is_an_error_and_three_are_enough` |
+| Cancellation, late results, real unload (ADR 0072) | `a_loop_ends_with_its_deadline`, `turning_it_off_ends_it_and_drops_what_was_on_its_way`, `one_that_does_not_read_holds_nobody`; memory after turning off is measured |
+| Nothing when unused | `an_unused_one_goes_and_comes_back`; at most 48 KiB for an installed one |
+| Version check when loading | `one_for_another_contract_is_refused_before_it_is_used` |
+| Measurements M-1 to M-7 | [Measurements](./extension-runtime-prototypes.md#measurements) |
+
+### Decisions
+
+- **No `unsafe` in the prototypes.** Generated component bindings need it in the extension's crate, so the extension is an ordinary program instead. What that leaves unmeasured is stated.
+- **PF-003's component runtime version** (51) stays, because 52 needs a newer Rust.
+
+### Carried
+
+- Web panels on Windows and macOS (PV-13) stay refused. No containment is proposed.
+- The F-2 rule for real AI adapters is unchanged. The prototype host has the properties it asks for, but no adapter was built.
+- EM Stage D and DS-023 stay blocked until the owner decides.
+
+Checks: the prototypes' tests, Clippy and formatting on the Linux VM; the unsafe boundary check covers the new workspace; docs build. The language matrices do not change.
