@@ -4952,6 +4952,7 @@ mod tests {
     }
 }
 
+#[cfg(feature = "dev-agent-bridge")]
 #[path = "agent_bridge.rs"]
 pub(crate) mod agent_bridge;
 #[path = "agent_session_ui.rs"]
@@ -4960,7 +4961,6 @@ mod agent_session_ui;
 mod ai_ui;
 #[path = "ai_workbench_ui.rs"]
 mod ai_workbench_ui;
-#[cfg(feature = "dev-agent-bridge")]
 #[path = "fonts_ui.rs"]
 pub(crate) mod fonts_ui;
 
