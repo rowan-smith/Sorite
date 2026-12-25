@@ -1753,8 +1753,11 @@ fn reason(errors: &[String], output: &[u8]) -> String {
         .map(str::trim)
         .find(|l| {
             let bare = l.trim_start_matches('[');
+            // That it failed is known; the line that says why comes later.
             bare.get(..5)
                 .is_some_and(|w| w.eq_ignore_ascii_case("error"))
+                && bare[5..].contains(char::is_alphanumeric)
+                && !bare.ends_with("BUILD FAILURE")
         })
         .map_or_else(
             || first_line(&[]),
@@ -1792,7 +1795,7 @@ mod tests {
 
     #[test]
     fn a_reason_on_standard_output_is_not_lost() {
-        let maven = b"[INFO] Scanning for projects...\n[ERROR] Failed to execute goal: status code: 429\n[ERROR] \n";
+        let maven = b"[INFO] Scanning for projects...\n[ERROR] BUILD FAILURE\n[ERROR] ------\n[ERROR] Failed to execute goal: status code: 429\n[ERROR] \n";
         assert_eq!(
             reason(&[], maven),
             "[ERROR] Failed to execute goal: status code: 429"
