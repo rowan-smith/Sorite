@@ -25,6 +25,7 @@ Button "Extensions view actions"
 SearchInput "Search extensions"
 Button "Sort and filter by author or publisher"
 Button "Clear filters"
+Button "Install extension from file"
 Button "Filter: Bundled, 19 extensions"
 Button "Filter: Official, 19 extensions"
 Button "Filter: Third party, 0 extensions"
@@ -95,8 +96,9 @@ Label "Open a file from the Project tool window. Press Ctrl+Shift+A to search fi
 0 44 48 736 #e8edf3ff
 4 164 tab 36 #0000000a
 1232 44 48 736 #e8edf3ff
-40 44 264 736 #eef1f5ff
-48 332 248 44 #dce7faff
-60 768 236 24 #d5dbe4ff
-304 44 940 736 #f8f9fbff
-312 52 792 40 #dfdad0ff
+40 44 300 736 #eef1f5ff
+48 308 284 44 #dce7faff
+60 740 272 24 #d5dbe4ff
+60 784 272 16 #d5dbe4ff
+336 44 904 736 #f8f9fbff
+344 52 792 40 #dfdad0ff

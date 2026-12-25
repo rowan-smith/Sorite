@@ -67,6 +67,26 @@ Extensions registered in one go share one time, and the entry says how many ther
 
 An extension's data and work inside Sorite share Sorite's own memory and CPU. Those are not measured for each extension, and the section says so instead of giving an estimate.
 
+## Installing from a file
+
+Extensions made by others come as a file that ends in `.sorite-extension`. Press **Install extension from file** (the plus) beside the search field, or run **Install Extension from File** from the command palette, and choose the file.
+
+![The Install Release Notes? prompt: what the package adds, and that it is not signed.](/img/docs/guides/extensions/install-package-dark.png)
+
+Sorite reads the file first and shows what it would add, the permissions it will ask for, programs it would start and extensions it needs. Nothing is installed until you press **Install**, and no restart is needed. A file that is damaged, too large or made for another version of Sorite is refused with the reason.
+
+:::note
+Sorite checks that the file is complete. It cannot tell who made it, because extensions are not signed. Install files only from people you trust.
+:::
+
+If the extension is installed already, the button reads **Replace** and the prompt names the version you have. Its running work stops first, as with **Disable**. A replacement asks for its permissions again, even for the same ones, because Sorite cannot know that it comes from the same author.
+
+### Removing an extension
+
+Select it and press **Remove…**. The prompt lists what stops and which extensions need it. Its files and permissions go; your settings for it stay for the next time. If you made the extension's folder yourself, or changed files in it, Sorite moves the folder to `removed-extensions` in its configuration instead of deleting it. Extensions that are part of Sorite cannot be removed, only disabled.
+
+To make one yourself, see [Write an extension](./extension-authoring.md).
+
 ## Settings
 
 An extension that has settings shows a settings button (the cog) beside **Enable** or **Disable**, also while it is off. The settings replace the list in the same tool window, and the header reads *Extensions > Name > Settings*. Choose **Extensions** in the header to go back: the search, filters, selection and scroll position are as you left them.

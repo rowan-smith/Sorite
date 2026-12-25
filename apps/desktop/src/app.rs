@@ -1665,6 +1665,7 @@ impl SoriteApp {
                 }
             }
             "vcs.annotate" => self.toggle_annotations(),
+            "extensions.installPackage" => self.pick_extension_package(),
             "vcs.symbolHistory" => self.show_symbol_history(),
             "vcs.merge" => {
                 if let Some(path) = self

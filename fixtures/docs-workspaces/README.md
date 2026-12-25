@@ -25,6 +25,10 @@ total and a percentage discount), so pages can compare languages directly:
 boundary rules in `.sorite/architecture.toml`; `web` uses `storage`, which
 the rules forbid (the Architecture guide).
 
+`extension` is the example of the extension authoring guide: one
+`extension.toml` and a sample file. `crates/ide-core/tests/extension_packages.rs`
+packs and installs it.
+
 The breakpoint line is the call to the VAT function inside the basket total.
 The mixed workspace is not stored separately: the generator puts `rust`,
 `python` and `sql` side by side in one folder.

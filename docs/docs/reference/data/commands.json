@@ -965,6 +965,14 @@
   },
   {
     "category": "Extensions",
+    "id": "extensions.installPackage",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Install Extension from File",
+    "when": []
+  },
+  {
+    "category": "Extensions",
     "id": "extensions.manage",
     "shortcut": {},
     "source": "built-in",

@@ -112,6 +112,8 @@ pub(crate) enum Job {
     History(crate::session::history::HistoryJob),
     /// Run a resource transaction (or undo one), step by step.
     Resources(crate::session::resources::ResourceJob),
+    /// Check, install or remove an extension package (P4-035).
+    ExtensionPackage(crate::session::extension_packages::PackageJob),
     /// Write a transaction's documents as one journalled change, or
     /// resolve an interrupted one.
     SaveSet(crate::session::transaction_save::SaveSetJob),
@@ -190,6 +192,7 @@ pub(crate) enum Outcome {
     AgentScanned(Result<ide_ai::tools::ToolOutput, ide_ai::tools::ToolError>),
     History(crate::session::history::HistoryOutcome),
     Resources(crate::session::resources::ResourceOutcome),
+    ExtensionPackage(crate::session::extension_packages::PackageOutcome),
     SaveSet(crate::session::transaction_save::SaveSetOutcome),
     /// Cancelled before it started.
     Skipped,
@@ -513,6 +516,7 @@ fn run(job: Job) -> Outcome {
         Job::Recovery(job) => Outcome::FileOpDone(job.run()),
         Job::History(job) => Outcome::History(job.run()),
         Job::Resources(job) => Outcome::Resources(job.run()),
+        Job::ExtensionPackage(job) => Outcome::ExtensionPackage(job.run()),
         Job::SaveSet(job) => Outcome::SaveSet(job.run()),
         Job::DeleteWithHistory(op, capture) => {
             if let crate::session::fileops::FileOp::Delete(target) = &op {

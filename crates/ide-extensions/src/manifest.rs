@@ -931,7 +931,19 @@ pub fn check(source: &str) -> (Option<Manifest>, Vec<Problem>) {
             problems.error("", ManifestError::TooDeep);
             return (None, problems.0);
         }
-        Ok(_) => {}
+        // A newer format may have another shape: name the format, not the
+        // first key this build cannot read.
+        Ok(value) => {
+            if let Some(format) = value.get("manifest_version").and_then(|v| v.as_integer())
+                && !(i64::from(MIN_MANIFEST_FORMAT)..=i64::from(MANIFEST_FORMAT)).contains(&format)
+            {
+                problems.error(
+                    "manifest_version",
+                    ManifestError::UnsupportedFormat(u32::try_from(format).unwrap_or(0)),
+                );
+                return (None, problems.0);
+            }
+        }
     }
     let raw: RawManifest = match toml::from_str(source) {
         Ok(raw) => raw,

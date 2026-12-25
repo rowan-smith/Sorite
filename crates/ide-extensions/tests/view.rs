@@ -154,10 +154,12 @@ fn details_show_every_section() {
             digest,
             first_seen,
             last_changed,
+            package,
         } => {
             assert!(location.ends_with("acme.base"));
             assert!(digest.starts_with("sha256:"));
             assert!(first_seen.is_some() && last_changed.is_some());
+            assert_eq!(*package, None);
         }
         other => panic!("{other:?}"),
     }

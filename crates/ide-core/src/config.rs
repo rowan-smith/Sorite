@@ -90,6 +90,16 @@ impl ConfigPaths {
         self.dir.join("extension-installs.toml")
     }
 
+    /// Extension files being written or moved (P4-035).
+    pub fn extension_work(&self) -> PathBuf {
+        self.dir.join("extension-work")
+    }
+
+    /// Extension folders taken out that no package can bring back.
+    pub fn removed_extensions(&self) -> PathBuf {
+        self.dir.join("removed-extensions")
+    }
+
     /// Permissions the user granted extensions, per workspace (PF-013).
     pub fn extension_grants(&self) -> PathBuf {
         self.dir.join("extension-grants.toml")

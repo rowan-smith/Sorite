@@ -20,6 +20,9 @@ log.workspace = true
 sha2.workspace = true
 spdx.workspace = true
 toml_edit.workspace = true
+zip.workspace = true
+# Selects the pure-Rust deflate backend that `zip` compresses with.
+flate2.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

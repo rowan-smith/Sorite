@@ -118,6 +118,8 @@ Options:
                             steady with software rendering, blink otherwise
   --window-size <W>x<H>     Initial window size in points (default 1280x800)
   --gallery                 Show the component gallery (debug builds only)
+  --check-extension <PATH>  Check an extension's folder or package, print what it holds, exit
+  --pack-extension <FOLDER> Check an extension's folder and pack it into the current folder, exit
   -h, --help                Show this help
   -V, --version             Show the version
 
@@ -143,6 +145,19 @@ fn parse_args() -> Result<Args, String> {
                 // What a tester unpacked, without a window or a session.
                 println!("Sorite {}", ide_core::startup::build_info().summary());
                 std::process::exit(0);
+            }
+            // What extension authors run (P4-035): no window, no session,
+            // and nothing from the extension runs.
+            Some(flag @ ("--check-extension" | "--pack-extension")) => {
+                let path = PathBuf::from(iter.next().ok_or(format!("{flag} needs a path"))?);
+                let (report, passed) = if flag == "--check-extension" {
+                    ide_core::extension_packages::check_report(&path)
+                } else {
+                    let here = std::env::current_dir().map_err(|e| e.to_string())?;
+                    ide_core::extension_packages::pack_report(&path, &here)
+                };
+                print!("{report}");
+                std::process::exit(i32::from(!passed));
             }
             Some("--profile") => {
                 let value = iter.next().ok_or("--profile needs a value")?;

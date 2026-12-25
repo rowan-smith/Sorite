@@ -50,6 +50,18 @@ pub fn digest(content: &[u8]) -> String {
     out
 }
 
+/// The package an installation came from (P4-035).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackageOrigin {
+    /// The package file's name when it was installed.
+    pub file: String,
+    /// [`crate::package::Package::digest`]: covers every file.
+    pub digest: String,
+    /// The manifest's digest then; another one now means the installed
+    /// files were edited.
+    pub manifest: String,
+}
+
 /// One installation the host recorded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstallRecord {
@@ -71,6 +83,10 @@ pub struct InstallRecord {
     /// When its content (digest) or requested permissions last changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_changed: Option<u64>,
+    /// The package it was installed from; `None` for a folder a person
+    /// put there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<PackageOrigin>,
 }
 
 fn now() -> Option<u64> {
@@ -170,6 +186,7 @@ impl Installations {
             signer: None,
             first_seen: now(),
             last_changed: now(),
+            package: None,
         });
         if self.records.len() > MAX_INSTALLATIONS {
             self.records.remove(0);
@@ -180,6 +197,29 @@ impl Installations {
             new: true,
             content_changed: false,
             added_permissions: permissions.clone(),
+        }
+    }
+
+    /// Forget every installation at `location`: whatever is put there next
+    /// is a new installation. Returns the keys forgotten.
+    pub fn forget(&mut self, location: &Path) -> Vec<String> {
+        let mut keys = Vec::new();
+        self.records.retain(|r| {
+            let gone = r.location == location;
+            if gone {
+                keys.push(r.key.clone());
+            }
+            !gone
+        });
+        self.changed |= !keys.is_empty();
+        keys
+    }
+
+    /// Record the package the installation `key` came from.
+    pub fn set_package(&mut self, key: &str, package: PackageOrigin) {
+        if let Some(record) = self.records.iter_mut().find(|r| r.key == key) {
+            record.package = Some(package);
+            self.changed = true;
         }
     }
 
@@ -321,6 +361,15 @@ impl Grants {
             self.order.retain(|k| *k != key);
             self.changed = true;
         }
+    }
+
+    /// Withdraw every grant and approval of `install`, in every workspace.
+    pub fn forget(&mut self, install: &str) {
+        let before = self.order.len();
+        self.order.retain(|(key, _)| key != install);
+        self.entries.retain(|(key, _), _| key != install);
+        self.approvals.retain(|(key, _), _| key != install);
+        self.changed |= self.order.len() != before;
     }
 
     /// The programs approved for `install`'s adapters in `workspace`.

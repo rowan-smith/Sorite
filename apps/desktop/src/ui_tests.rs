@@ -2596,6 +2596,68 @@ api = "^0.1"
     }
 }
 
+/// Installing and removing a package (P4-035): each has its own native
+/// prompt, Cancel changes nothing, and neither needs a restart.
+#[test]
+fn an_extension_package_is_installed_and_removed_through_native_prompts() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT, by};
+    let f = fixture();
+    let mut h = launch(&f);
+    let example =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/docs-workspaces/extension");
+    let out = tempfile::tempdir().unwrap();
+    let (package, _) = ide_core::extensions::package::build(&example, out.path()).unwrap();
+    let id = "example.release-notes";
+    let listed = |h: &Harness<'static, SoriteApp>| h.state().ide.extensions().get(id).is_some();
+
+    h.state_mut().open_extension_package(&package);
+    wait_until(&mut h, "the package", |app| {
+        !app.ide.extension_package().is_busy()
+    });
+    frames(&mut h, 4);
+    h.get_by_label("Install Release Notes?");
+    h.get_by_label("Languages: Release Notes");
+    h.get_by_label("Commands: Insert Breaking Change");
+    kit::assert_every_control_named(h.root().accesskit_node());
+    h.get_by_label("Cancel").click();
+    frames(&mut h, 3);
+    assert!(h.query_by_label("Install Release Notes?").is_none() && !listed(&h));
+
+    h.state_mut().open_extension_package(&package);
+    wait_until(&mut h, "the package", |app| {
+        !app.ide.extension_package().is_busy()
+    });
+    frames(&mut h, 4);
+    h.get(by().label("Install").role(Role::Button)).click();
+    frames(&mut h, 2);
+    wait_until(&mut h, "the package", |app| {
+        !app.ide.extension_package().is_busy()
+    });
+    frames(&mut h, 3);
+    h.get_by_label("Release Notes 1.0.0 was installed.");
+    assert!(listed(&h));
+
+    h.state_mut().extensions.set_query("release");
+    frames(&mut h, 4);
+    h.get_by_label("Remove Release Notes").click();
+    frames(&mut h, 4);
+    h.get_by_label("Remove Release Notes?");
+    h.get_by_label("Cancel").click();
+    frames(&mut h, 3);
+    assert!(listed(&h));
+    h.get_by_label("Remove Release Notes").click();
+    frames(&mut h, 4);
+    h.get(by().label("Remove").role(Role::Button)).click();
+    frames(&mut h, 2);
+    wait_until(&mut h, "the package", |app| {
+        !app.ide.extension_package().is_busy()
+    });
+    frames(&mut h, 3);
+    h.get_by_label("Release Notes was removed.");
+    assert!(!listed(&h));
+}
+
 /// Native run configurations (U15, after NF-018): the editor creates
 /// one through the core, the toolbar selector and status item show it,
 /// Run starts it as a core session whose output is in the Run tool

@@ -11,7 +11,8 @@ use crate::metadata::{Author, Platform};
 use crate::query::{ExtensionQuery, SortKey};
 use crate::status::{DisplayStatus, Status};
 use crate::{
-    ActivationEvent, ExtensionRecord, ExtensionRegistry, ExtensionSource, Provenance, Trust,
+    ActivationEvent, ExtensionRecord, ExtensionRegistry, ExtensionSource, Manifest, PackageOrigin,
+    Provenance, Trust,
 };
 
 /// One row of the list.
@@ -200,6 +201,8 @@ pub enum Origin {
         /// Unix seconds; `None` for records older than EM-002.
         first_seen: Option<u64>,
         last_changed: Option<u64>,
+        /// The package it was installed from (P4-035).
+        package: Option<PackageOrigin>,
     },
     /// Found, but its manifest could not be read.
     Unreadable {
@@ -273,20 +276,10 @@ impl ExtensionDetails {
         dependents.sort();
         dependents.dedup();
         let contributions = manifest.map_or_else(Vec::new, |m| {
-            let c = &m.contributes;
-            [
-                ("languages", c.languages.len()),
-                ("themes", c.themes.len()),
-                ("commands", c.commands.len()),
-                ("settings", c.settings.len()),
-                ("decorations", c.decorations.len()),
-                ("keymaps", c.keymaps.len()),
-                ("capabilities", m.capability_bindings().len()),
-                ("adapters", c.adapters.len()),
-            ]
-            .into_iter()
-            .filter(|(_, n)| *n > 0)
-            .collect()
+            contributed(m)
+                .into_iter()
+                .map(|(kind, names)| (kind, names.len()))
+                .collect()
         });
         let permissions = manifest.map_or_else(Vec::new, |m| {
             m.permissions
@@ -325,6 +318,7 @@ impl ExtensionDetails {
                     digest: digest.clone(),
                     first_seen: times.and_then(|r| r.first_seen),
                     last_changed: times.and_then(|r| r.last_changed),
+                    package: times.and_then(|r| r.package.clone()),
                 }
             }
             (None, ExtensionSource::User(path)) => Origin::Unreadable {
@@ -358,6 +352,31 @@ impl ExtensionDetails {
             notes: record.notes.clone(),
         })
     }
+}
+
+/// `(kind, names)` for each contribution kind a manifest has, in the
+/// details' order: what installing it would add.
+pub fn contributed(m: &Manifest) -> Vec<(&'static str, Vec<String>)> {
+    let c = &m.contributes;
+    fn names<T>(items: &[T], name: impl Fn(&T) -> &str) -> Vec<String> {
+        items.iter().map(|i| name(i).to_owned()).collect()
+    }
+    [
+        ("languages", names(&c.languages, |l| &l.name)),
+        ("themes", names(&c.themes, |t| &t.label)),
+        ("commands", names(&c.commands, |t| &t.title)),
+        ("settings", names(&c.settings, |s| &s.id)),
+        ("decorations", names(&c.decorations, |d| &d.id)),
+        ("keymaps", names(&c.keymaps, |k| &k.id)),
+        (
+            "capabilities",
+            names(&m.capability_bindings(), |b| &b.contract),
+        ),
+        ("adapters", names(&c.adapters, |a| &a.id)),
+    ]
+    .into_iter()
+    .filter(|(_, names)| !names.is_empty())
+    .collect()
 }
 
 fn event_text(event: &ActivationEvent) -> String {

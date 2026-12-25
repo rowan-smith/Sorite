@@ -66,6 +66,7 @@ module.exports = {
         'guides/editor-appearance',
         'guides/keyboard',
         'guides/extensions',
+        'guides/extension-authoring',
       ],
     },
     {

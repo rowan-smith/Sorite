@@ -2129,6 +2129,13 @@
    "package": "P4-031",
    "note": "Rules in .sorite/architecture.toml (schema sorite-architecture)"
   },
+  "extensions.installPackage": {
+   "native": "working",
+   "native_entry": "palette, Extensions tool window toolbar (plus)",
+   "place": "Left dock: Extensions tool window; native file picker, then the install prompt",
+   "package": "P4-035",
+   "note": "Removing is the Remove button in the details; model::extension_packages"
+  },
   "vcs.symbolHistory": {
    "native": "working",
    "native_entry": "palette, editor context menu, History section button",

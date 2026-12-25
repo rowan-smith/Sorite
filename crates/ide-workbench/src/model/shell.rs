@@ -220,6 +220,13 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
             "Version Control",
             &[Editor],
         ),
+        // P4-035: a native file picker, then the install prompt.
+        (
+            "extensions.installPackage",
+            "Install Extension from File",
+            "Extensions",
+            &[],
+        ),
         // P4-032: the revisions that changed the symbol at the caret.
         (
             "vcs.symbolHistory",

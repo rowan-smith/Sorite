@@ -1,0 +1,39 @@
+# The extension the authoring guide builds (docs/docs/guides/extension-authoring.md).
+manifest_version = 5
+id = "example.release-notes"
+name = "Release Notes"
+version = "1.0.0"
+publisher = "Example"
+description = "Highlights release note files and marks breaking changes."
+categories = ["languages", "editor"]
+tags = ["notes", "release"]
+license = "MIT"
+
+[[authors]]
+name = "Example Ltd"
+kind = "organisation"
+
+[host]
+api = "^0.1"
+
+[[contributes.languages]]
+id = "release-notes"
+name = "Release Notes"
+extensions = ["notes"]
+comments = { line = "#" }
+icon = { badge = "RN", tone = "teal" }
+
+[[contributes.decorations]]
+id = "breaking"
+pattern = "\\bBREAKING\\b"
+style = "warning"
+languages = ["release-notes"]
+
+[[contributes.commands]]
+id = "insert-breaking"
+title = "Insert Breaking Change"
+description = "Start a line that describes a breaking change"
+category = "Edit"
+action = { insert_text = "BREAKING: " }
+when = ["editor"]
+menus = ["palette", "editorContext"]

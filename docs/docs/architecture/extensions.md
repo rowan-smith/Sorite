@@ -189,7 +189,39 @@ Unknown fields are rejected, so a manifest written for a future runtime (for exa
 
 ### Validation and the schema
 
-`ide_extensions::validate(text)` returns **every** problem with its key path, line and column (the entry point for a future `sorite-ext validate`). The editor also checks `extension.toml` against the bundled JSON Schema `sorite-extension` (completion and hover included).
+`ide_extensions::validate(text)` returns **every** problem with its key path, line and column. Authors run it with `sorite --check-extension <folder or package>`, which also checks what a package may hold ([authoring guide](../guides/extension-authoring.md)). The editor also checks `extension.toml` against the bundled JSON Schema `sorite-extension` (completion and hover included).
+
+### Packages
+
+A package ([ADR 0113](../adr/0113-local-extension-packages.md)) is a ZIP file with the extension's files and a listing of their sizes and SHA-256 digests. `ide_extensions::package` reads, checks and builds packages and changes files; `Ide::check_extension_package`, `install_extension_package` and `remove_extension` run it for the person.
+
+```mermaid
+sequenceDiagram
+  participant P as Person
+  participant F as Frontend (native prompt)
+  participant C as Core (session thread)
+  participant W as Worker
+  P->>F: Choose a package
+  F->>C: check_extension_package
+  C->>W: Read and check, nothing written
+  W-->>C: Contents, digest
+  C-->>F: Review: adds, asks for, needs, replaces
+  P->>F: Install
+  F->>C: install_extension_package
+  C->>C: Disable contract on the old version, wait for its work to end
+  C->>W: Read again (same digest), write beside, rename in
+  W-->>C: Installed; old files deleted or kept
+  C->>C: New installation, no permissions; contributions register
+```
+
+| Rule | Detail |
+|---|---|
+| Bounds | 16 MiB a package and its content, 4 MiB a file, 512 files, 8 folders deep; sizes in headers are not trusted |
+| Names | Portable ASCII only; no parent folders, hidden files, device names, streams, or names that differ only in case. Links are refused |
+| Identity | Another package is a new installation without permissions, whatever id it declares. The identical package keeps them. Removing forgets them |
+| Failure | Before the files change, nothing is lost and the old version is turned on again. After a crash the next start puts back the old files or keeps the new ones |
+| Kept | A folder that is not exactly what its package held is moved to `<config>/removed-extensions`, never deleted; a linked folder loses only the link |
+| One at a time | One package per session, and a lock file in `<config>/extension-work` between sessions |
 
 ### Providers
 

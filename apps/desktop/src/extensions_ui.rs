@@ -12,6 +12,7 @@ use ide_core::extensions::Status;
 use ide_core::extensions::query::SortKey;
 use ide_core::extensions::settings::{SettingControl, SettingData, SettingView};
 use ide_core::extensions::view::{ExtensionDetails, Origin};
+use ide_workbench::model::extension_packages::{self as packages, PackagePrompt};
 use ide_workbench::model::extensions::{
     self as ext, ChipKind, Pane, contrast_note, layer_label, row_detail, sort_label, trust_label,
 };
@@ -35,6 +36,8 @@ enum Act {
     Preference(String, EnablementScope, Option<bool>),
     Review(String),
     Settings(String),
+    Install,
+    Remove(String),
 }
 
 /// What a frame of the settings page asks for.
@@ -79,6 +82,19 @@ impl SoriteApp {
                 }
             });
         }
+        if let Some((text, problem, dismiss)) = packages::progress(&self.ide) {
+            let c = style::colors(ui.ctx());
+            ui.horizontal_wrapped(|ui| {
+                if problem {
+                    ui.colored_label(c.error, text);
+                } else {
+                    ui.label(text);
+                }
+                if dismiss && icons::button(ui, Icon::Close, "Dismiss").clicked() {
+                    self.ide.dismiss_extension_package();
+                }
+            });
+        }
         if self.extensions.settings_extension().is_some() {
             self.extension_settings_page(ui);
         } else {
@@ -86,6 +102,44 @@ impl SoriteApp {
         }
         self.consent_prompt(ui.ctx());
         self.disable_prompt(ui.ctx());
+        self.package_prompts(ui.ctx());
+    }
+
+    /// Choose a package to install (P4-035); the prompt follows once it is
+    /// checked.
+    pub(super) fn pick_extension_package(&mut self) {
+        let Some(file) = rfd::FileDialog::new()
+            .set_title("Install Extension from File")
+            .add_filter(
+                "Sorite extension",
+                &[ide_core::extensions::package::PACKAGE_EXTENSION],
+            )
+            .pick_file()
+        else {
+            return;
+        };
+        self.open_extension_package(&file);
+    }
+
+    pub(super) fn open_extension_package(&mut self, file: &std::path::Path) {
+        self.show_view("extensions");
+        if let Err(err) = self.ide.check_extension_package(file) {
+            self.extensions.error = Some(err);
+        }
+    }
+
+    /// The native prompts before installing and removing (P4-035).
+    fn package_prompts(&mut self, ctx: &egui::Context) {
+        if let Some(prompt) = packages::install_prompt(&self.ide)
+            && let Some(confirm) = package_prompt(ctx, "extension-install", &prompt)
+        {
+            self.extensions.answer_install(&mut self.ide, confirm);
+        }
+        if let Some((_, prompt)) = self.extensions.remove.clone()
+            && let Some(confirm) = package_prompt(ctx, "extension-remove", &prompt)
+        {
+            self.extensions.answer_remove(&mut self.ide, confirm);
+        }
     }
 
     fn extensions_list_page(&mut self, ui: &mut egui::Ui) {
@@ -124,6 +178,7 @@ impl SoriteApp {
     }
 
     fn apply_list(&mut self, acts: Vec<Act>) {
+        let mut install = false;
         let pane = &mut self.extensions;
         for act in acts {
             match act {
@@ -141,9 +196,14 @@ impl SoriteApp {
                 }
                 Act::Review(id) => pane.review_permissions(&self.ide, &id),
                 Act::Settings(id) => pane.open_settings(&self.ide, &id),
+                Act::Install => install = true,
+                Act::Remove(id) => pane.ask_remove(&self.ide, &id),
             }
         }
         pane.refresh(&self.ide);
+        if install {
+            self.pick_extension_package();
+        }
     }
 
     pub(super) fn extension_settings_page(&mut self, ui: &mut egui::Ui) {
@@ -414,10 +474,63 @@ impl SoriteApp {
     }
 }
 
+/// Draw one prompt; the answer, once given. A refusal offers only Close.
+fn package_prompt(ctx: &egui::Context, id: &str, prompt: &PackagePrompt) -> Option<bool> {
+    let mut answer = None;
+    let shown = components::dialog(
+        ctx,
+        egui::Id::unique(id),
+        &prompt.title,
+        |ui| {
+            let t = style::tokens(ui.ctx());
+            let c = style::colors(ui.ctx());
+            if let Some(reason) = &prompt.refused {
+                ui.colored_label(c.error, reason);
+                ui.add_space(t.spacing.s);
+            }
+            ui.label(&prompt.intro);
+            ui.add_space(t.spacing.s);
+            egui::ScrollArea::vertical()
+                .max_height(t.sizes.list_short * 2.0)
+                .show(ui, |ui| {
+                    for (heading, lines) in &prompt.sections {
+                        ui.strong(heading);
+                        for line in lines {
+                            ui.label(line);
+                        }
+                        ui.add_space(t.spacing.s);
+                    }
+                });
+            for note in &prompt.notes {
+                ui.weak(note);
+            }
+        },
+        |ui| {
+            if prompt.refused.is_some() {
+                if components::safe_button(ui, "Close").clicked() {
+                    answer = Some(false);
+                }
+                return;
+            }
+            if ui.button(prompt.confirm).clicked() {
+                answer = Some(true);
+            }
+            if components::safe_button(ui, "Cancel").clicked() {
+                answer = Some(false);
+            }
+        },
+    );
+    if shown.escape {
+        answer = Some(false);
+    }
+    answer
+}
+
 fn list_toolbar(ui: &mut egui::Ui, pane: &Pane, acts: &mut Vec<Act>) {
     let t = style::tokens(ui.ctx());
     ui.horizontal(|ui| {
-        let tools = 2.0 * (t.sizes.icon_button + ui.spacing().item_spacing.x);
+        let buttons = 3.0; // not a size: how many buttons follow the field
+        let tools = buttons * (t.sizes.icon_button + ui.spacing().item_spacing.x);
         let mut query = pane.list.query.clone();
         let field = ui.add(
             egui::TextEdit::singleline(&mut query)
@@ -461,6 +574,9 @@ fn list_toolbar(ui: &mut egui::Ui, pane: &Pane, acts: &mut Vec<Act>) {
         });
         if icons::button_enabled(ui, Icon::Close, "Clear filters", pane.filtered()).clicked() {
             acts.push(Act::Clear);
+        }
+        if icons::button(ui, Icon::Plus, "Install extension from file").clicked() {
+            acts.push(Act::Install);
         }
     });
 }
@@ -658,6 +774,14 @@ fn details_pane(
                 {
                     acts.push(Act::Review(row.id.clone()));
                 }
+                if !matches!(details.origin, Origin::BuiltIn) {
+                    let r = ui.button("Remove…");
+                    let name = format!("Remove {}", row.name);
+                    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+                    if r.clicked() {
+                        acts.push(Act::Remove(row.id.clone()));
+                    }
+                }
             });
             if !details.description.is_empty() {
                 ui.add_space(t.spacing.s);
@@ -731,9 +855,19 @@ fn details_pane(
                         ui.label("Compiled into this build");
                     }
                     Origin::Folder {
-                        location, digest, ..
+                        location,
+                        digest,
+                        package,
+                        ..
                     } => {
                         ui.label(format!("Folder {}", location.display()));
+                        if let Some(p) = package {
+                            ui.label(format!("Installed from {}", p.file));
+                            ui.weak(format!("Package digest {}", p.digest));
+                            if p.manifest != *digest {
+                                ui.colored_label(c.warning, "Changed since it was installed");
+                            }
+                        }
                         ui.weak(format!("Manifest digest {digest}"));
                     }
                     Origin::Unreadable { location } => {

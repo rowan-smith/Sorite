@@ -3241,3 +3241,42 @@ Linux, 2026-12-25, with the safeguards: `ide-core` 1,282 tests in all its target
 - `cargo check` progress carries no save number. If a check that was started before a save reports its beginning just after it, that check is taken for the new one. rust-analyzer restarts the check on every save, so the answer could miss problems only in the moment between the two.
 - With `checkOnSave` switched off in rust-analyzer, a waiting `diagnostics` takes the full 45 s and then says that `cargo check` has not finished.
 - Without `wait`, a change in a file that is not open is not known to make the last check outdated.
+
+## P4-035: extension API maturity {#p4-035}
+
+In progress. The package is delivered in parts; its file in `next-impl/phase-4/` stays until the last one.
+
+| Part | State |
+|---|---|
+| A. Local packages, author commands, authoring guide, versioning policy | delivered below |
+| B. Cancelling one model provider's requests; workspace switch lifecycle | open |
+| C. Extension profiles and recommendations | open |
+| D. Appearance and icon packs | open |
+| E. Remaining contribution points | open |
+
+### Part A: local packages {#p4-035-packages}
+
+Decisions: [ADR 0113](../adr/0113-local-extension-packages.md) (proposed). Code: `ide-extensions::package`, `ide-core` `extension_packages.rs`, `ide-workbench` `model/extension_packages.rs`, the Extensions tool window. No new dependency, process, listener or permission.
+
+| Requirement | Evidence |
+|---|---|
+| Install from a local file, person-confirmed, listing what it adds | `extension_packages::a_package_is_reviewed_installed_replaced_and_removed_without_a_restart`; native `an_extension_package_is_installed_and_removed_through_native_prompts` |
+| Integrity | `package::content_that_is_not_what_the_listing_says_is_damaged`, `…a_package_that_changed_after_the_check_is_not_installed` |
+| Hostile packages: traversal, names, links, oversized, cyclic | `package::names_that_escape_or_differ_between_platforms_are_refused`, `…links_are_refused`, `…oversized_packages_are_refused_by_what_comes_out`, `…packages_that_require_each_other_fail_without_affecting_others`; 3,000 mutated archives in `…damaged_archives_are_refused_without_a_trace` |
+| No inherited permissions | `extension_packages::permissions_are_never_inherited_by_name_and_kept_by_the_same_package`, `package::a_removed_installation_leaves_no_grants_for_the_next_one` |
+| Deactivation first; dependents named and brought back | `extension_packages::dependents_are_named_first_and_come_back_with_a_version_that_suits_them` |
+| Failure and crash | `extension_packages::a_package_that_changed_since_the_review_leaves_everything_as_it_was`, `package::a_crash_leaves_the_old_files_or_the_new_ones`, `…another_running_change_is_neither_disturbed_nor_joined` |
+| A person's own files are kept | `extension_packages::a_folder_a_person_made_is_kept_when_it_is_removed_or_replaced`, `package::removing_a_linked_folder_leaves_what_it_points_to` |
+| Manifest compatibility matrix | `extension_packages::every_supported_manifest_format_installs` (formats 0 to 6) |
+| Validation command and guide | `sorite --check-extension`, `--pack-extension`; [Write an extension](../guides/extension-authoring.md), whose example is tested by `…the_guides_example_packs_installs_and_works` |
+
+Found on the way:
+
+- A manifest of a newer format was reported by the first key this build could not read, not by its format. The format is now checked first.
+- The review kept no memory of why a package was refused once the person pressed Install; a package for another extension API would have been installed as Incompatible. It is refused now, before anything is written.
+
+**Unified UI.** Built on the shared dialog, tokens and Extensions tool window; one command (`extensions.installPackage`) with the toolbar button; the state shown is the core's; progress and errors appear in the tool window. Editor state is kept through install and removal. The WebView workbench is unchanged.
+
+**Limits.** Packages are not signed, so replacing an extension asks for its permissions again. Work of an extension's dependents is asked to stop but not waited for before the files move. Another open Sorite window sees the change at its next start. No file type is registered with the operating system. The crash test recreates the folder states a crash leaves; no process was killed in the middle of a rename.
+
+**Verification (Linux, 2026-12-25).** `ide-core` 1,292 tests in all its targets: one failed at first, the list of the session's fields, where the package state is now recorded with its reason; that test passes since. `ide-extensions` and `ide-workbench` pass. Desktop 292 with the bridge feature: one failed at first (a number without a token or a reason in the toolbar) and passes since. Clippy with `-D warnings` for Linux and `x86_64-pc-windows-gnu`, the docs build, the reference check and the test tiers pass. Windows and macOS runs come from CI and are not claimed here.

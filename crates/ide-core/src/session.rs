@@ -185,6 +185,8 @@ pub mod extension_diagnostics;
 pub mod extension_disable;
 #[path = "extension_host.rs"]
 pub(crate) mod extension_host;
+#[path = "extension_packages.rs"]
+pub mod extension_packages;
 #[path = "extension_scopes.rs"]
 pub mod extension_scopes;
 #[path = "extension_settings.rs"]
@@ -547,6 +549,8 @@ enum PendingJob {
         mode: resources::Mode,
         epoch: u64,
     },
+    /// An extension package being checked, installed or removed (P4-035).
+    ExtensionPackage,
     /// A journalled save of a transaction (or the resolution of an
     /// interrupted one).
     SaveSet(transaction_save::SavePending),
@@ -569,6 +573,7 @@ impl PendingJob {
             | PendingJob::Analyse { .. }
             | PendingJob::History { .. }
             | PendingJob::Resources { .. }
+            | PendingJob::ExtensionPackage
             | PendingJob::SaveSet(_) => None,
         }
     }
@@ -728,6 +733,7 @@ pub struct Ide {
     workspace_epoch: u64,
     /// Files open for analysis without a tab (P4-034B).
     analysis_leases: analysis_leases::AnalysisLeases,
+    extension_packages: extension_packages::ExtensionPackages,
     next_tag: u64,
     pub(crate) notices: Vec<Notice>,
     /// EditorConfig properties per open document (read on open, again on
@@ -865,6 +871,8 @@ impl Ide {
         for manifest in &options.extra_extensions {
             extensions.add(ExtensionSource::Bundled, manifest, &disabled);
         }
+        // Before reading them: finish what a crash left half done.
+        ide_extensions::package::recover(&extension_packages::folders(&paths));
         if let Err(err) = extensions.discover(&paths.extensions(), &disabled) {
             notices.push(Notice::Warning(format!(
                 "could not read extensions from {}: {err}",
@@ -1059,6 +1067,7 @@ impl Ide {
             permission_epoch: 0,
             workspace_epoch: 0,
             analysis_leases: Default::default(),
+            extension_packages: Default::default(),
             next_tag: 0,
             notices,
             editorconfigs: std::sync::Mutex::default(),
@@ -3270,6 +3279,7 @@ impl Ide {
         self.query_tick();
         self.debug_tick(now, &mut events);
         self.extensions_teardown_tick(now);
+        self.extension_packages_tick();
         self.agent_cleanup_tick(now);
         self.flush_structured();
         self.analysis_tick(now);
@@ -3705,6 +3715,10 @@ impl Ide {
                 }
                 (PendingJob::Resources { id, mode, epoch }, Outcome::Resources(outcome)) => {
                     self.finish_resources(id, mode, epoch, outcome, events);
+                }
+                (PendingJob::ExtensionPackage, outcome) => {
+                    self.finish_extension_package(outcome);
+                    events.push(IdeEvent::Changed);
                 }
                 (PendingJob::SaveSet(pending), Outcome::SaveSet(outcome)) => {
                     self.finish_save_set(pending, outcome, events);

@@ -790,6 +790,21 @@ fn extension_disable(theme: &str) {
     shoot(&mut h, "guides/extensions/disable-prompt", theme);
 }
 
+/// The install prompt (P4-035) for the authoring guide's example.
+fn extension_install(theme: &str) {
+    let ws = example(theme, "extension");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("extension.toml"));
+    let out = tempfile::tempdir().unwrap();
+    let (package, _) = ide_core::extensions::package::build(&ws.path(""), out.path()).unwrap();
+    h.state_mut().open_extension_package(&package);
+    wait_long(&mut h, "the package check", |app| {
+        !app.ide.extension_package().is_busy()
+    });
+    frames(&mut h, 4);
+    shoot(&mut h, "guides/extensions/install-package", theme);
+}
+
 /// A disabled theme pack (EM-010): Solarized was the selected theme; with
 /// its pack disabled the workbench uses the core theme and the choice is
 /// kept for when the pack is enabled again.
@@ -3110,6 +3125,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/settings/settings-dialog", settings, DARK),
     ("guides/extensions/extensions-view", extensions, DARK),
     ("guides/extensions/disable-prompt", extension_disable, DARK),
+    ("guides/extensions/install-package", extension_install, DARK),
     ("guides/extensions/git-extension", extension_git, DARK),
     (
         "guides/extensions/theme-pack-disabled",

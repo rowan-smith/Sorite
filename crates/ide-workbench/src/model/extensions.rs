@@ -18,6 +18,7 @@ use ide_core::extensions::{EventKind, ExtensionEvent, Trust, categories};
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
+use super::extension_packages::{self, PackagePrompt};
 use super::frames::{Crumb, FrameStack};
 
 /// The tool window's root title (the first crumb).
@@ -326,6 +327,8 @@ pub struct Pane {
     pub consent: Option<ConsentPrompt>,
     /// A disable plan waiting for the person's answer (EM-008).
     pub disable: Option<DisablePrompt>,
+    /// The extension a remove prompt asks about, and what it says (P4-035).
+    pub remove: Option<(String, PackagePrompt)>,
     /// The last refusal, to show at the top of the pane.
     pub error: Option<String>,
     /// The list was shown again: scroll its anchor row to the top once.
@@ -352,6 +355,7 @@ impl Default for Pane {
             publishers: Vec::new(),
             consent: None,
             disable: None,
+            remove: None,
             error: None,
             scroll_to_anchor: false,
             stale: true,
@@ -934,6 +938,38 @@ impl Pane {
                 Ok(()) => self.error = None,
                 Err(err) => self.error = Some(err.to_string()),
             }
+        }
+        self.stale = true;
+    }
+
+    /// Ask before removing an installed extension (P4-035).
+    pub fn ask_remove(&mut self, ide: &Ide, id: &str) {
+        match extension_packages::remove_prompt(ide, id) {
+            Ok(prompt) => {
+                self.remove = Some((id.to_owned(), prompt));
+                self.error = None;
+            }
+            Err(err) => self.error = Some(err),
+        }
+    }
+
+    /// Answer the remove prompt; cancel changes nothing.
+    pub fn answer_remove(&mut self, ide: &mut Ide, confirm: bool) {
+        let Some((id, _)) = self.remove.take() else {
+            return;
+        };
+        if confirm && let Err(err) = ide.remove_extension(&id, extension_packages::CONFIRMED) {
+            self.error = Some(err.to_string());
+        }
+        self.stale = true;
+    }
+
+    /// Answer the install prompt; cancel forgets the package.
+    pub fn answer_install(&mut self, ide: &mut Ide, confirm: bool) {
+        if !confirm {
+            ide.dismiss_extension_package();
+        } else if let Err(err) = ide.install_extension_package(extension_packages::CONFIRMED) {
+            self.error = Some(err.to_string());
         }
         self.stale = true;
     }

@@ -30,6 +30,7 @@ pub mod install;
 mod lifecycle;
 mod manifest;
 pub mod metadata;
+pub mod package;
 pub mod permissions;
 pub mod query;
 pub mod settings;
@@ -48,7 +49,9 @@ pub use activation::ActivationEvent;
 pub use adapters::{AdapterContribution, AdapterKind};
 pub use diagnostics::{Diagnostic, Severity, validate};
 pub use history::{ActivationTime, EventKind, ExtensionEvent, History};
-pub use install::{AdapterApproval, Grants, InstallRecord, Installations, Provenance};
+pub use install::{
+    AdapterApproval, Grants, InstallRecord, Installations, PackageOrigin, Provenance,
+};
 pub use lifecycle::{Lifecycle, TransitionError};
 pub use manifest::{
     COMMAND_ICONS, CapabilityContribution, CommandAction, CommandContext, CommandContribution,
@@ -827,49 +830,77 @@ impl ExtensionRegistry {
         paths.sort();
         let mut count = 0;
         for path in paths {
-            let manifest_path = path.join(MANIFEST_FILE);
-            if !manifest_path.is_file() {
-                continue;
+            if self.add_folder(path, disabled) {
+                count += 1;
             }
-            let text = match fs::metadata(&manifest_path) {
-                Ok(meta) if meta.len() as usize > manifest::MAX_MANIFEST_BYTES => {
-                    Err(ManifestError::TooLarge.to_string())
-                }
-                _ => fs::read_to_string(&manifest_path).map_err(|e| e.to_string()),
-            };
-            match text {
-                Ok(text) => {
-                    self.add(ExtensionSource::User(path), &text, disabled);
-                }
-                Err(message) => {
-                    self.generation += 1;
-                    let install = self.installs.at(&path).and_then(|r| {
-                        ExtensionId::parse(&r.extension)
-                            .ok()
-                            .map(|id| InstallId::new(r.key.clone(), id))
-                    });
-                    self.records.push(ExtensionRecord {
-                        id: path
-                            .file_name()
-                            .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-                        manifest: None,
-                        source: ExtensionSource::User(path),
-                        install,
-                        provenance: None,
-                        state: ExtensionState::Invalid(message.clone()),
-                        lifecycle: Lifecycle::Failed,
-                        notes: Vec::new(),
-                        generation: 0,
-                        teardown: None,
-                        history: History::default(),
-                        wanted: false,
-                        fixed: Some(ExtensionState::Invalid(message)),
-                    });
-                }
-            }
-            count += 1;
         }
         Ok(count)
+    }
+
+    /// Add the extension in the folder `path`, or a record that says why it
+    /// cannot be read. Whether the folder holds a manifest at all.
+    pub fn add_folder(&mut self, path: PathBuf, disabled: &BTreeSet<String>) -> bool {
+        let manifest_path = path.join(MANIFEST_FILE);
+        if !manifest_path.is_file() {
+            return false;
+        }
+        let text = match fs::metadata(&manifest_path) {
+            Ok(meta) if meta.len() as usize > manifest::MAX_MANIFEST_BYTES => {
+                Err(ManifestError::TooLarge.to_string())
+            }
+            _ => fs::read_to_string(&manifest_path).map_err(|e| e.to_string()),
+        };
+        match text {
+            Ok(text) => {
+                self.add(ExtensionSource::User(path), &text, disabled);
+            }
+            Err(message) => {
+                self.generation += 1;
+                let install = self.installs.at(&path).and_then(|r| {
+                    ExtensionId::parse(&r.extension)
+                        .ok()
+                        .map(|id| InstallId::new(r.key.clone(), id))
+                });
+                self.records.push(ExtensionRecord {
+                    id: path
+                        .file_name()
+                        .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+                    manifest: None,
+                    source: ExtensionSource::User(path),
+                    install,
+                    provenance: None,
+                    state: ExtensionState::Invalid(message.clone()),
+                    lifecycle: Lifecycle::Failed,
+                    notes: Vec::new(),
+                    generation: 0,
+                    teardown: None,
+                    history: History::default(),
+                    wanted: false,
+                    fixed: Some(ExtensionState::Invalid(message)),
+                });
+            }
+        }
+        true
+    }
+
+    /// Take the record of the folder `location` out of the registry. With
+    /// `forget`, its installation and every grant go too, so whatever is
+    /// installed there next starts with none.
+    pub fn remove_folder(&mut self, location: &Path, forget: bool) -> bool {
+        let before = self.records.len();
+        self.records
+            .retain(|r| !matches!(&r.source, ExtensionSource::User(path) if path == location));
+        if forget {
+            for key in self.installs.forget(location) {
+                self.grants.forget(&key);
+            }
+        }
+        let removed = self.records.len() != before;
+        if removed {
+            self.generation += 1;
+            self.resolve();
+        }
+        removed
     }
 
     /// Enable or disable an extension (every installation declaring `id`).

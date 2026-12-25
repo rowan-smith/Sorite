@@ -161,3 +161,6 @@ server_extensions
 # Subsystem: files open for analysis without a tab: who asked, limits and
 # expiry (P4-034B). It owns no text: the documents stay in `documents`.
 analysis_leases
+# Subsystem: the one extension package being reviewed, installed or removed
+# (P4-035). The registry in `extensions` stays the record of what is there.
+extension_packages
