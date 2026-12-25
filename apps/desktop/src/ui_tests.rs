@@ -6029,6 +6029,18 @@ fn agent_sessions_are_chartered_shown_and_controlled_natively() {
     // The audit, by kind, and its export (a new file only).
     command(&mut h, "sorite.ai.showAgents");
     frames(&mut h, 2);
+    // The debugger's tabs once ran past the dock and under this panel.
+    let edge = h.get_by_label("Resize Agents").rect().left();
+    for tab in ide_workbench::model::debug::Tab::ALL {
+        for shown in h.get_all_by_label_contains(tab.title()) {
+            let rect = shown.rect();
+            assert!(
+                rect.left() > edge || rect.right() <= edge,
+                "{} runs under the Agents panel: {rect:?}",
+                tab.title()
+            );
+        }
+    }
     h.get_by_label_contains("Audit (").click();
     frames(&mut h, 2);
     assert!(h.get_all_by_label("Audit").count() > 0);

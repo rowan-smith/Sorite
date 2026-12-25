@@ -918,7 +918,12 @@ fn a_program_that_reads_input_runs_in_a_terminal() {
         states(&ide, &session),
         [ComponentState::Failed("exit code 3".into())]
     );
-    // What it wrote stays to be read, in the terminal only.
+    // What it wrote stays to be read, in the terminal only. The end of the
+    // program and its last output come on two threads, and Windows' own
+    // console passes the output on after the program is gone.
+    wait_until(&mut ide, "its last line", |ide| {
+        screen(ide, terminal).contains("WHO=")
+    });
     let text = screen(&ide, terminal);
     assert!(
         text.contains("line [Ada]") && text.contains("WHO=me"),

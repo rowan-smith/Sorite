@@ -1283,7 +1283,8 @@ fn a_projects_own_variables_reach_what_is_started_for_it() {
     // The debugger launches with them, also without a configuration.
     let script = project_root(&f.ide, "apia").join("script.apia");
     let id = f.ide.debug_program(&project, &script).unwrap();
-    let out = wait_console(&mut f.ide, id, "ENV REGION=north");
+    let out = wait_console(&mut f.ide, id, "ENV TOKEN=");
+    assert!(out.contains("ENV REGION=north"), "{out}");
     assert!(out.contains("ENV TOKEN=******"), "{out}");
     assert!(!out.contains("t0ken-value"), "{out}");
     f.ide.debug_stop();

@@ -630,6 +630,74 @@ fn the_dock_offers_what_the_debugger_can_do() {
     assert!(!view.controls.live);
 }
 
+/// P4-037: a list of objects as a table. The fake debugger does not say
+/// that listing runs no code, so its rows wait for the person.
+#[test]
+fn a_list_of_objects_is_a_table_whose_rows_are_read_when_asked() {
+    use ide_workbench::model::debug_value::{ROWS_AT_ONCE, Shape};
+    let mut r = rig();
+    let p = r.program.clone();
+    r.ide.toggle_breakpoint(&p, 2).unwrap();
+    let mut dock = Debugger::default();
+    start_with(&mut r, &["--orders", "50"]);
+    wait(&mut r, "the stop", |ide| {
+        ide.debug_session().is_some_and(|s| !s.scopes().is_empty())
+    });
+    dock.view(&r.ide, Vec::new());
+    dock.apply(&mut r.ide, Intent::Expand(100)).unwrap();
+    let read = |r: &mut Rig, reference: i64| {
+        wait(r, "the parts", |ide| {
+            matches!(
+                ide.debug_session().unwrap().children(reference),
+                Some(ide_core::debug::Children::Loaded { .. })
+            )
+        });
+    };
+    read(&mut r, 100);
+    let gone = Intent::ViewValue {
+        container: 100,
+        name: "nothing".into(),
+    };
+    assert!(dock.apply(&mut r.ide, gone).is_err());
+    let orders = Intent::ViewValue {
+        container: 100,
+        name: "orders".into(),
+    };
+    dock.apply(&mut r.ide, orders).unwrap();
+    assert_eq!(dock.tab, Tab::Value);
+    read(&mut r, 110);
+    // Nothing more is read on its own.
+    assert_eq!(wanted_now(&mut dock, &r), None);
+    let value = dock.view(&r.ide, Vec::new()).value.unwrap();
+    assert!(value.ask);
+    assert_eq!(value.unread.len(), ROWS_AT_ONCE);
+    let last = *value.unread.last().unwrap();
+    dock.apply(&mut r.ide, Intent::ReadRows(value.unread))
+        .unwrap();
+    read(&mut r, last);
+    let value = dock.view(&r.ide, Vec::new()).value.unwrap();
+    let Shape::Table { columns, rows } = &value.shape else {
+        panic!("{value:?}")
+    };
+    assert_eq!(columns, &["#", "Value", "id", "total"]);
+    assert_eq!(rows.len(), 50);
+    assert_eq!(rows[7], ["7", "Order", "7", "(reading it runs code)"]);
+    assert_eq!(rows[49], ["49", "Order", "", ""]);
+    // The rest is offered next; the getter was never opened.
+    assert!(value.ask);
+    assert_eq!(value.unread.len(), 50 - ROWS_AT_ONCE);
+    assert!(r.ide.debug_session().unwrap().children(102).is_none());
+
+    // The next stop has other values: the view closes.
+    dock.apply(&mut r.ide, Intent::StepOver).unwrap();
+    wait(&mut r, "the step", |ide| {
+        ide.debug_position().is_some_and(|(_, l)| l == 3)
+    });
+    assert!(dock.view(&r.ide, Vec::new()).value.is_none());
+    dock.apply(&mut r.ide, Intent::Stop).unwrap();
+    wait(&mut r, "the end", |ide| !debug::live(ide));
+}
+
 /// A debugger without the 019 kinds: nothing is offered or fetched.
 #[test]
 fn a_basic_debugger_offers_none_of_them() {

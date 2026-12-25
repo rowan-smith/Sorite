@@ -414,6 +414,84 @@ fn debug_at(theme: &str, line: u32, page: &str) {
     frames(&mut h, 10);
 }
 
+/// Python (debugpy): a list of orders as a table in the Value tab.
+fn python_value_table(theme: &str) {
+    use ide_workbench::model::debug::{DebugTarget, Intent, Tab};
+    let ws = example(theme, "python");
+    let file = ws.path("shop/orders.py");
+    std::fs::write(
+        &file,
+        "class Order:\n    def __init__(self, number, customer, total, paid):\n        self.number = number\n        self.customer = customer\n        self.total = total\n        self.paid = paid\n\n    def __repr__(self):\n        return f\"Order {self.number}\"\n\n\norders = [\n    Order(1041, \"Amara\", 42.5, True),\n    Order(1042, \"Jonas\", 18.0, False),\n    Order(1043, \"Mei\", 96.25, True),\n    Order(1044, \"Tomas\", 7.75, True),\n]\ndue = [o for o in orders if not o.paid]\nprint(len(due))\n",
+    )
+    .unwrap();
+    let mut h = launch_trusted_sized(&ws, egui::vec2(1280.0, 1000.0));
+    open_file(&mut h, &file);
+    wait_for_server(&mut h);
+    h.state_mut().ide.toggle_breakpoint(&file, 19).unwrap();
+    let is_file = |t: &DebugTarget| matches!(t, DebugTarget::Program { path, .. } if *path == file);
+    wait_long(&mut h, "the debug target", |app| {
+        app.debug_targets().iter().any(is_file)
+    });
+    let target = h.state().debug_targets().into_iter().find(is_file);
+    h.state_mut().debug.model.target = target;
+    h.state_mut().toasts.clear();
+    h.key_press(Key::F5);
+    wait_long(&mut h, "the breakpoint", |app| {
+        app.ide.debug_position() == Some((file.as_path(), 19))
+            && app
+                .ide
+                .debug_session()
+                .is_some_and(|s| !s.scopes().is_empty())
+    });
+    h.get_by_label("Locals").focus();
+    frames(&mut h, 2);
+    h.key_press(Key::ArrowRight);
+    let locals = |app: &SoriteApp| {
+        let s = app.ide.debug_session().unwrap();
+        s.scopes()[0].reference
+    };
+    wait_long(&mut h, "the locals", |app| {
+        matches!(
+            app.ide.debug_session().unwrap().children(locals(app)),
+            Some(ide_core::debug::Children::Loaded { .. })
+        )
+    });
+    let app = h.state_mut();
+    let container = locals(app);
+    let view = Intent::ViewValue {
+        container,
+        name: "orders".into(),
+    };
+    app.debug.model.apply(&mut app.ide, view).unwrap();
+    assert_eq!(h.state().debug.model.tab, Tab::Value);
+    // debugpy calls `repr`, so the rows wait for the person.
+    wait_for_label_containing(&mut h, "Read 4 Rows");
+    // The prediction's lines above move the button when they arrive.
+    wait_for_label_containing(&mut h, "Prediction details");
+    frames(&mut h, 10);
+    h.get_by_label("Read 4 Rows").click();
+    wait_long(&mut h, "the rows", |app| {
+        let s = app.ide.debug_session().unwrap();
+        let loaded = |reference| match s.children(reference) {
+            Some(ide_core::debug::Children::Loaded { items, .. }) => Some(items),
+            _ => None,
+        };
+        let orders = loaded(container)
+            .and_then(|l| l.iter().find(|v| v.name == "orders"))
+            .and_then(|v| loaded(v.reference));
+        orders.is_some_and(|o| {
+            o.iter()
+                .filter(|v| v.name.bytes().all(|b| b.is_ascii_digit()))
+                .all(|v| loaded(v.reference).is_some())
+        })
+    });
+    frames(&mut h, 10);
+    h.state_mut().toasts.clear();
+    shoot(&mut h, "guides/debugging/value-table", theme);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F5);
+    frames(&mut h, 10);
+}
+
 /// Python (debugpy and Pyright): paused before a `None` is dereferenced.
 /// The prediction joins Pyright's optional-member warning with the
 /// observed `None`, explains its inputs and suggests a breakpoint.
@@ -3917,6 +3995,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         python_prediction_hazard,
         DARK,
     ),
+    ("guides/debugging/value-table", python_value_table, DARK),
     ("guides/version-control/merge", vcs_merge, DARK),
     ("guides/editor/multi-caret", multi_caret, DARK),
     ("guides/editor-appearance/rainbow", rainbow, BOTH),

@@ -16,6 +16,7 @@ use ide_workbench::model::debug::{
     self as model, BreakpointKind, DebugTarget, DebugView, Debugger, Intent, Tab, TextPanel,
     VarKind,
 };
+use ide_workbench::model::debug_value::Shape;
 use ide_workbench::model::icons::Icon;
 
 use crate::components::{self, ToolItem, TreeKey};
@@ -185,8 +186,8 @@ pub fn show(
     }
     prediction(ui, &view, &mut intents);
 
-    // Tabs.
-    ui.horizontal(|ui| {
+    // Tabs; on two lines where the dock is narrow, never past its edge.
+    ui.horizontal_wrapped(|ui| {
         for tab in Tab::ALL {
             let title = match tab {
                 Tab::Watches if !view.watches.is_empty() => {
@@ -213,6 +214,7 @@ pub fn show(
     ui.separator();
     match panel.model.tab {
         Tab::Variables => variables_tab(ui, panel, labels, &view, &mut intents),
+        Tab::Value => value_tab(ui, panel, &view, &mut intents),
         Tab::Watches => watches_tab(ui, panel, labels, &view, &mut intents),
         Tab::Console => console_tab(ui, ide, panel, host, font_size, &view, &mut intents),
         Tab::Breakpoints => breakpoints_tab(ui, panel, labels, &view, &mut intents),
@@ -372,7 +374,23 @@ fn variables_tab(
             });
 
         let ui = &mut columns[1];
-        ui.strong("Variables");
+        ui.scope(|ui| {
+            // As tall as the heading alone, so the dock keeps its height.
+            ui.spacing_mut().interact_size.y = 0.0;
+            ui.horizontal(|ui| {
+                ui.strong("Variables");
+                let chosen = view
+                    .variables
+                    .get(panel.model.selected_row)
+                    .and_then(|row| row.variable.clone());
+                let button = ui
+                    .add_enabled(chosen.is_some(), egui::Button::new("View Value").small())
+                    .on_hover_text("Show the selected value as a table or as laid-out text");
+                if let Some((container, name)) = chosen.filter(|_| button.clicked()) {
+                    intents.push(Intent::ViewValue { container, name });
+                }
+            });
+        });
         egui::ScrollArea::vertical()
             .id_salt("debug-variables")
             .auto_shrink(false)
@@ -739,6 +757,14 @@ fn variable_menu(
         return;
     };
     response.context_menu(|ui| {
+        if ui.button("View Value").clicked() {
+            intents.push(Intent::ViewValue {
+                container: *container,
+                name: name.clone(),
+            });
+            ui.close();
+        }
+        ui.separator();
         let data = view.features.data_breakpoints && view.controls.paused;
         for (label, access) in [
             ("Break When Value Changes", DataAccess::Write),
@@ -770,6 +796,92 @@ fn variable_menu(
             ui.close();
         }
     });
+}
+
+/// One value laid out: a table, or text by lines.
+fn value_tab(
+    ui: &mut egui::Ui,
+    panel: &mut DebugPanel,
+    view: &DebugView,
+    intents: &mut Vec<Intent>,
+) {
+    let Some(value) = &view.value else {
+        ui.weak(if view.controls.paused {
+            "Select a variable in Variables and choose View Value."
+        } else {
+            "Shown while paused."
+        });
+        return;
+    };
+    ui.horizontal(|ui| {
+        ui.strong(&value.title);
+        ui.add(egui::Label::new(&value.value).truncate());
+    });
+    if value.ask {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                "This debugger may run your program's code to show the fields of each element.",
+            );
+            if ui
+                .button(format!("Read {} Rows", value.unread.len()))
+                .clicked()
+            {
+                intents.push(Intent::ReadRows(value.unread.clone()));
+            }
+        });
+    }
+    for note in &value.notes {
+        ui.weak(note);
+    }
+    match &value.shape {
+        Shape::Loading => {
+            ui.weak("Loading…");
+        }
+        Shape::Failed(why) => {
+            ui.weak(format!("Not available: {why}"));
+        }
+        Shape::Single => {}
+        Shape::Text { format, lines } => text_panel(
+            ui,
+            "debug-value-text",
+            &TextPanel {
+                title: (*format).to_owned(),
+                lines: lines.clone(),
+                ..TextPanel::default()
+            },
+        ),
+        Shape::Table { columns, rows } => {
+            let widths = column_widths(ui, columns, rows);
+            let columns: Vec<(&str, f32)> =
+                columns.iter().map(String::as_str).zip(widths).collect();
+            components::grid(
+                ui,
+                "Value",
+                &columns,
+                rows.len(),
+                &mut panel.model.value_cell,
+                |r, c| rows[r][c].clone(),
+            );
+        }
+    }
+}
+
+/// Wide enough for a column's heading and its longest value, within limits.
+fn column_widths(ui: &egui::Ui, columns: &[String], rows: &[Vec<String>]) -> Vec<f32> {
+    let t = style::tokens(ui.ctx());
+    let letter = ui.text_style_height(&egui::TextStyle::Body) / 2.0;
+    (0..columns.len())
+        .map(|c| {
+            let longest = rows
+                .iter()
+                .map(|r| r[c].chars().count())
+                .chain([columns[c].chars().count()])
+                .max()
+                .unwrap_or(0);
+            (longest as f32 * letter + t.spacing.l * 2.0)
+                .clamp(t.sizes.row * 2.0, t.sizes.row * 16.0) // not a size: rows
+        })
+        .collect()
 }
 
 fn sources_tab(

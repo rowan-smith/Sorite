@@ -1618,6 +1618,14 @@ impl Ide {
         let at = self.focused_target()?;
         Ok(self.debug_load_more_frames_at(at)?)
     }
+    /// Whether the focused session's debugger lists a value's parts without
+    /// running the program's code (its provider says so).
+    pub fn debug_lists_values_without_code(&self) -> bool {
+        self.debug
+            .focused()
+            .is_some_and(|a| a.locals_without_side_effects)
+    }
+
     pub fn debug_expand(&mut self, reference: i64) -> Result<(), String> {
         let at = self.focused_target()?;
         Ok(self.debug_expand_at(at, reference)?)

@@ -462,9 +462,10 @@ impl Run<'_> {
                 }
             }
             Some(Locator::Command { program, args }) => {
-                let Some(program) = expand_vars(self.host, program).map(PathBuf::from) else {
+                let Some(expanded) = expand_vars(self.host, program) else {
                     return out;
                 };
+                let program = PathBuf::from(self.on_system(program, expanded));
                 searched.push(program.clone());
                 if !is_absolute(self.host.os, &program) || !program.is_file() {
                     return out;

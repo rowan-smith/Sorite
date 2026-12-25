@@ -484,13 +484,29 @@ fn another_compiler_starts_a_build_folder_over_with_its_settings() {
     let cache = "CMAKE_CXX_COMPILER:STRING=/usr/bin/g++\nCMAKE_C_COMPILER:STRING=/usr/bin/gcc\n";
     write("build-release/CMakeCache.txt", cache);
     write("build-asan/CMakeCache.txt", cache);
-    assert!(configure("/usr/bin/gcc", "Release").env.is_empty(), "same");
+    // A machine's own additions may be there (the macOS SDK, MSVC's
+    // environment); settings for a folder that starts over may not.
+    let settings = |env: std::collections::BTreeMap<String, String>| -> Vec<String> {
+        env.into_keys()
+            .filter(|k| k.starts_with("CMAKE_") || k.ends_with("FLAGS"))
+            .collect()
+    };
+    let none: [String; 0] = [];
+    assert_eq!(
+        settings(configure("/usr/bin/gcc", "Release").env),
+        none,
+        "same"
+    );
     let env = configure("/usr/bin/clang", "Release").env;
     assert_eq!(env["CMAKE_BUILD_TYPE"], "Release");
     assert_eq!(env["CMAKE_EXPORT_COMPILE_COMMANDS"], "ON");
     let env = configure("/usr/bin/clang", "ASan").env;
     assert!(env["CXXFLAGS"].contains(SANITIZE) && env["LDFLAGS"].contains(SANITIZE));
-    assert!(configure("/usr/bin/clang", "Debug").env.is_empty(), "fresh");
+    assert_eq!(
+        settings(configure("/usr/bin/clang", "Debug").env),
+        none,
+        "fresh"
+    );
 
     let mut meson = project(root, vec![package(System::Meson)]);
     let mut setup = |toolchain: &str| {

@@ -53,7 +53,10 @@
 //! `evaluate` with context `repl` answers like a watch, and `obj` has
 //! children (reference 101). `loadedSources` lists the program and
 //! `gen.js` (reference 7); a line containing `load` sends a `loadedSource`
-//! event for `late.js` (reference 8). `source` serves references 7 and 8
+//! event for `late.js` (reference 8). `--orders <n>` adds a local `orders`
+//! (reference 110) of n elements, each with an `id` and a `total`
+//! (references from 1000), and records what lists them as `LIST
+//! <reference>`. `source` serves references 7 and 8
 //! and refuses others. `--basic` advertises no loaded sources.
 //!
 //! Native (019): `--native` adds a `Registers` scope (300: `rip`), a
@@ -798,6 +801,7 @@ fn serve(args: &[String], input: Box<dyn io::Read + Send>, out: Box<dyn Write + 
             }
             "variables" => {
                 let reference = arguments["variablesReference"].as_i64().unwrap_or(0);
+                let orders: i64 = value("--orders").and_then(|n| n.parse().ok()).unwrap_or(0);
                 let mut variables = match reference {
                     100 => json!([
                         { "name": "line", "value": adapter.line.to_string(), "type": "int", "variablesReference": 0 },
@@ -811,8 +815,21 @@ fn serve(args: &[String], input: Box<dyn io::Read + Send>, out: Box<dyn Write + 
                     ),
                     200 => json!([{ "name": "G", "value": "1", "variablesReference": 0 }]),
                     300 => json!([{ "name": "rip", "value": "0x1000", "variablesReference": 0 }]),
+                    110 => (0..orders)
+                        .map(|i| json!({ "name": format!("[{i}]"), "value": "Order", "variablesReference": 1000 + i }))
+                        .collect(),
+                    1000.. => json!([
+                        { "name": "id", "value": (reference - 1000).to_string(), "variablesReference": 0 },
+                        { "name": "total", "value": "", "variablesReference": 102, "presentationHint": { "lazy": true } }
+                    ]),
                     _ => json!([]),
                 };
+                adapter.note(&format!("LIST {reference}"));
+                if reference == 100 && orders > 0 {
+                    variables.as_array_mut().expect("an array").push(
+                        json!({ "name": "orders", "value": "[…]", "variablesReference": 110 }),
+                    );
+                }
                 if reference == 100
                     && let Some(note) = std::env::args().skip_while(|a| a != "--note").nth(1)
                 {

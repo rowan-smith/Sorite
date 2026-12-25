@@ -26,6 +26,8 @@ use ide_core::tasks::RunId;
 use ide_core::{Ide, IdeEvent};
 use ide_editor_view::{LineDeco, Rgba, Source};
 
+use super::debug_value::{self, ValueView};
+
 /// Prediction notes drawn per document, at most (`MAX_NOTES`).
 pub const MAX_NOTES: usize = 200;
 /// Rows of the variables tree, at most; deeper or longer trees end in a
@@ -505,6 +507,8 @@ pub fn targets(ide: &Ide, active_file: Option<&Path>) -> Vec<DebugTarget> {
 pub enum Tab {
     #[default]
     Variables,
+    /// One value laid out for reading (P4-037).
+    Value,
     Watches,
     Console,
     Breakpoints,
@@ -518,8 +522,9 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 8] = [
+    pub const ALL: [Tab; 9] = [
         Tab::Variables,
+        Tab::Value,
         Tab::Watches,
         Tab::Console,
         Tab::Breakpoints,
@@ -532,6 +537,7 @@ impl Tab {
     pub fn title(self) -> &'static str {
         match self {
             Tab::Variables => "Variables",
+            Tab::Value => "Value",
             Tab::Watches => "Watches",
             Tab::Console => "Console",
             Tab::Breakpoints => "Breakpoints",
@@ -566,6 +572,13 @@ pub enum Intent {
     MoreFrames,
     Expand(i64),
     Collapse(i64),
+    /// Lay out a variable (by its container and name) in the Value tab.
+    ViewValue {
+        container: i64,
+        name: String,
+    },
+    /// Read the fields of these rows of the value shown.
+    ReadRows(Vec<i64>),
     AddWatch(String),
     EvaluateWatch(u64),
     RemoveWatch(u64),
@@ -882,6 +895,8 @@ pub struct DebugView {
     /// The selected frame has an instruction to disassemble around.
     pub can_disassemble: bool,
     pub memory: Option<TextPanel>,
+    /// The value the person chose to view, at this stop.
+    pub value: Option<ValueView>,
 }
 
 /// What the dock keeps between frames.
@@ -896,6 +911,12 @@ pub struct Debugger {
     pub console_input: String,
     /// Variable references the person opened, for this stop.
     expanded: BTreeSet<i64>,
+    /// The value in the Value tab: its container's reference and its name.
+    viewed: Option<(i64, String)>,
+    /// Parts asked for to show it; one that failed is not asked again.
+    value_read: BTreeSet<i64>,
+    /// The current cell of the Value tab's table.
+    pub value_cell: (usize, usize),
     stop: Option<(u64, u64)>,
     /// The selected row of the variables tree.
     pub selected_row: usize,
@@ -928,6 +949,8 @@ impl Debugger {
             .map(|((id, _), g)| (id, g));
         if stop != self.stop {
             self.expanded.clear();
+            self.viewed = None;
+            self.value_read.clear();
             self.selected_row = 0;
             self.stop = stop;
         }
@@ -1075,6 +1098,9 @@ impl Debugger {
         self.selected_row = self
             .selected_row
             .min(view.variables.len().saturating_sub(1));
+        if paused {
+            view.value = self.value_view(session, ide.debug_lists_values_without_code());
+        }
         view.watches = session
             .watches()
             .iter()
@@ -1100,6 +1126,23 @@ impl Debugger {
             .collect();
         view.console_dropped = session.console_dropped();
         view
+    }
+
+    fn value_view(&self, session: &DebugSession, pure: bool) -> Option<ValueView> {
+        let (container, name) = self.viewed.as_ref()?;
+        let Some(Children::Loaded { items, .. }) = session.children(*container) else {
+            return None;
+        };
+        let variable = items.iter().find(|v| v.name == *name)?;
+        let mut value = debug_value::layout(
+            variable,
+            session.children(variable.reference),
+            |reference| session.children(reference),
+            pure,
+        );
+        value.unread.retain(|r| !self.value_read.contains(r));
+        value.ask &= !value.unread.is_empty();
+        Some(value)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1266,6 +1309,28 @@ impl Debugger {
                 ide.debug_collapse(reference);
                 Ok(Vec::new())
             }
+            Intent::ViewValue { container, name } => {
+                let reference = match ide.debug_session().and_then(|s| s.children(container)) {
+                    Some(Children::Loaded { items, .. }) => items
+                        .iter()
+                        .find(|v| v.name == name)
+                        .map(|v| if v.lazy { 0 } else { v.reference }),
+                    _ => None,
+                }
+                .ok_or("that value is gone")?;
+                self.viewed = Some((container, name));
+                self.value_read.clear();
+                self.value_cell = (0, 0);
+                self.tab = Tab::Value;
+                none(ide.debug_expand(reference))
+            }
+            Intent::ReadRows(references) => {
+                for reference in references {
+                    self.value_read.insert(reference);
+                    ide.debug_expand(reference)?;
+                }
+                Ok(Vec::new())
+            }
             Intent::AddWatch(expression) => {
                 let expression = bounded_expression(&expression)?;
                 none(ide.debug_add_watch(&expression).map(|_| ()))
@@ -1424,6 +1489,12 @@ impl Debugger {
     /// program's code.
     pub fn wanted(&self, ide: &Ide, view: &DebugView) -> Option<Intent> {
         match self.tab {
+            // On its own only from a debugger that runs no code for it.
+            Tab::Value => {
+                let value = view.value.as_ref()?;
+                (!value.ask && !value.unread.is_empty())
+                    .then(|| Intent::ReadRows(value.unread.clone()))
+            }
             Tab::Sources if view.features.loaded_sources => {
                 let id = ide.debug_label().map(|(id, _)| id)?;
                 (self.sources_asked != Some(id)).then_some(Intent::RefreshSources)

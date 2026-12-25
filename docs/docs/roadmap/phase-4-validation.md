@@ -3925,6 +3925,15 @@ A program started with `node --inspect` is attached to by its address, under the
 - **Stopping detaches.** js-debug debugs the program in a child session, which could have asked to end it. The core now decides: a child of an attached session never sends `terminate` and always asks to leave the program running (`a_child_of_an_attached_program_never_ends_it`, with the fake adapter).
 - **With js-debug itself:** `js_debug_attaches_to_a_listening_program_and_detaching_leaves_it_running`, in CI only. js-debug is not on the development machine, so it had not run when this was written.
 
+### Part 6: the value view {#p4-037-values}
+
+A paused value is laid out as a table, fields, JSON or XML ([guide](../guides/debugging.md#value-view), [design](../architecture/debugging.md)).
+
+- **Nothing runs program code on its own.** Rows are read automatically only for C, C++ and Rust, whose adapters read memory. debugpy calls `repr()`, so with it the person presses **Read Rows** first. `a_list_of_objects_is_a_table_whose_rows_are_read_when_asked` counts the requests the fake adapter gets; four unit tests cover the layouts and lazy values.
+- **With real debugpy 1.8.22:** the guide's picture is a paused Python program with four orders.
+- **A defect found on the way:** the debugger's tabs ran past the dock and under the Agents panel in a narrow window. They now take two lines; the native agent session test checks every tab.
+- **Not done:** layouts contributed by extensions. The table with a real C++, Rust, C# or JavaScript debugger was not looked at.
+
 ### Runs on parts 4 and 5 {#p4-037-ci-part-5}
 
 Extended run 51823669446 on `ab69c7cf`:
@@ -3935,7 +3944,18 @@ Extended run 51823669446 on `ab69c7cf`:
 | Rust (macOS), WebView candidate (macOS), three macOS development builds | **Cancelled, not verified** |
 | All others | Passed |
 
-Extended run 51828644694 on `208deed0`, read while macOS and Windows still ran: five Linux jobs failed (.NET SDK 10.0 and 11.0, C++, dependencies, tests and coverage) in [the defect above](#p4-037-opening-writes); in the last one the stray `build` folder counted as a second Git change. The .NET, CMake and multi-root tests pass on the fix locally; Conan and vcpkg wait for CI. The corpus comparison passed on Linux.
+Extended run 51828644694 on `208deed0`: five Linux jobs failed (.NET SDK 10.0 and 11.0, C++, dependencies, tests and coverage) in [the defect above](#p4-037-opening-writes); in the last one the stray `build` folder counted as a second Git change. The .NET, CMake and multi-root tests pass on the fix locally; Conan and vcpkg wait for CI. The corpus comparison passed on Linux, Windows and macOS.
+
+Its other failures were not that defect:
+
+| System | Test | Cause |
+|---|---|---|
+| macOS | `a_bare_machine_is_told_what_six_ecosystems_need_and_nothing_starts` | **Discovery defect, test hosts only:** a described machine's system root applied to folders but not to locator programs, so the Mac's own `/usr/libexec/java_home` was asked. Fixed; `a_locator_program_is_the_described_machines_own` checks it |
+| macOS | `make_and_standalone_tasks`, `another_compiler_starts_a_build_folder_over_with_its_settings` | Test defect: they expected no variables, but macOS names its SDK. They now check for build settings |
+| Windows | the same two C++ tests | Test defects, as in the run above |
+| Windows | `a_program_that_reads_input_runs_in_a_terminal`, `a_projects_own_variables_reach_what_is_started_for_it` | Harness races: each read the output right after an earlier event. They now wait for the line they check |
+
+**Cancelled, not verified:** WebView candidate (macOS), WebView build for Apple silicon, native build for Intel Macs.
 
 ### A variable lost while typing {#p4-037-typing}
 

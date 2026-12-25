@@ -76,6 +76,18 @@ In the native workbench the Debugger sits in the bottom dock (bug icon in the le
 
 Closing the dock does not end a session.
 
+### See a value as a table {#value-view}
+
+While paused, select a variable and choose **View Value** beside **Variables**, or in the variable's right-click menu. The **Value** tab lays it out:
+
+- A list of objects is a table with a column for each field (up to 20 columns).
+- A list of plain values is a table of positions and values, and one object is a table of its fields.
+- Text that holds JSON or XML is indented; other text is shown by lines.
+
+![Paused in a Python program with the Value tab open: a table of four orders with the columns customer, number, paid and total.](/img/docs/guides/debugging/value-table-dark.png)
+
+Rows are read 40 at a time. A debugger may run your program's code to show an object, for example Python's `__repr__`, so Sorite reads the rows only after you press **Read Rows**. For C, C++ and Rust they are read at once, because those debuggers read memory only. A value the debugger marks as lazy is never opened here. The tab shows the current stop only and closes when the program continues.
+
 ## Tracepoints, modules and attaching to a listening program
 
 - **Tracepoints.** A logpoint writes its message to the Console without stopping. When the debugger says which line wrote the message, **Breakpoints** also counts the logpoint's hits ("set, logged 3 times") and shows its latest three messages under it; the last 50 are kept for the session. debugpy (1.8) does not say which line wrote a message, so Python logpoints show no count.

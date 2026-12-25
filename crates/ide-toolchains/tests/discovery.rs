@@ -582,6 +582,33 @@ fn vendor_locators_use_the_registry_and_fixed_programs() {
     assert_eq!(java[0].origin, Origin::Vendor("java_home".into()));
 }
 
+/// A made-up machine on a Mac still got the Mac's own JDK: the folders
+/// went through its system root, the locator program did not.
+#[cfg(unix)]
+#[test]
+fn a_locator_program_is_the_described_machines_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let real = base.join("real/java_home");
+    tool(&real);
+    let probes = Probes::parse(&PROBES.replace("$FAKE_JAVA_HOME_TOOL", real.to_str().unwrap()));
+    let probes = probes.unwrap();
+    let host = host(&base.join("home"), &[]);
+    let recorder = Recorder::default();
+    let options = Options {
+        runner: Some(&recorder),
+        ..Options::default()
+    };
+    let snap = discover(&[&probes], &host, &options);
+    assert!(snap.of("java").is_empty(), "{snap:#?}");
+    assert!(recorder.ran.lock().unwrap().is_empty(), "the real one ran");
+    // The machine's own, at the same place below its root, is asked.
+    let own = (host.system_root.as_ref().unwrap()).join(real.strip_prefix("/").unwrap());
+    tool(&own);
+    discover(&[&probes], &host, &options);
+    assert_eq!(*recorder.ran.lock().unwrap(), [own]);
+}
+
 #[test]
 fn cancellation_stops_between_tools() {
     let dir = tempfile::tempdir().unwrap();
