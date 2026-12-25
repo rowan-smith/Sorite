@@ -67,6 +67,9 @@ pub struct TerminalSpec {
     pub cwd: PathBuf,
     /// Set on top of the inherited environment.
     pub env: Vec<(String, String)>,
+    /// Inherit only what every program may have
+    /// ([`ide_process::EnvPolicy::Minimal`]).
+    pub clean: bool,
     pub rows: u16,
     pub cols: u16,
     pub limits: TerminalLimits,
@@ -79,6 +82,7 @@ impl TerminalSpec {
             args: Vec::new(),
             cwd: cwd.into(),
             env: Vec::new(),
+            clean: false,
             rows: 24,
             cols: 80,
             limits: TerminalLimits::default(),
@@ -381,6 +385,12 @@ impl Terminal {
         let mut command = CommandBuilder::new(&program);
         command.args(&spec.args);
         command.cwd(&spec.cwd);
+        if spec.clean {
+            command.env_clear();
+            for (name, value) in ide_process::clean_environment() {
+                command.env(name, value);
+            }
+        }
         command.env("TERM", "xterm-256color");
         for (name, value) in &spec.env {
             command.env(name, value);

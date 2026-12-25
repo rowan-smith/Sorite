@@ -62,13 +62,16 @@ pub use resource::{
 };
 pub use service::{
     ActionNeeds, ActionPlacement, Cell, ChildrenPage, ChildrenRequest, ConnectionFieldKind, Detail,
-    DetailField, DetailSection, LineLevel, MAX_ACTION_NODES, MAX_CHANGED_NODES,
-    MAX_CONNECTION_FIELDS, MAX_DETAIL_BYTES, MAX_DETAIL_ROWS, MAX_DETAIL_SECTIONS, MAX_FILTER_TEXT,
-    MAX_KIND_ENTRIES, MAX_METRICS, MAX_NODE_ID, MAX_SERVICE_CELLS, MAX_SERVICE_CURSOR,
-    MAX_SERVICE_PAGE, MAX_SERVICE_TEXT, MetricUnit, NodeId, OperationEnd, ResourceNode,
-    SERVICES_CONTRACT, SERVICES_VERSION, Sample, ServiceAction, ServiceChange, ServiceClass,
-    ServiceConnectionField, ServiceConnectionId, ServiceConnectionKind, ServiceFacet,
-    ServiceFacetValue, ServiceFilter, ServiceKindDescriptor, ServiceMetric, ServiceResourceKind,
-    ServiceStream, Status, Tone, bound_nodes, reorders_text, service_line, valid_service_local_id,
+    DetailField, DetailSection, ENDPOINT_PLACE, LineLevel, MAX_ACTION_NODES, MAX_CHANGED_NODES,
+    MAX_COMMAND_ARGS, MAX_COMMAND_BYTES, MAX_CONNECTION_FIELDS, MAX_DETAIL_BYTES, MAX_DETAIL_ROWS,
+    MAX_DETAIL_SECTIONS, MAX_FILTER_TEXT, MAX_KIND_ENTRIES, MAX_METRICS, MAX_NODE_ID,
+    MAX_RUN_FIELDS, MAX_RUN_VALUE, MAX_SERVICE_CELLS, MAX_SERVICE_CURSOR, MAX_SERVICE_PAGE,
+    MAX_SERVICE_TEXT, MetricUnit, NodeId, OperationEnd, ProgramCall, ResourceNode, RunFieldKind,
+    RunPlan, RunRequest, SERVICES_CONTRACT, SERVICES_VERSION, Sample, ServiceAction, ServiceChange,
+    ServiceClass, ServiceCommand, ServiceConnectionField, ServiceConnectionId,
+    ServiceConnectionKind, ServiceFacet, ServiceFacetValue, ServiceFilter, ServiceKindDescriptor,
+    ServiceMetric, ServiceProgram, ServiceResourceKind, ServiceRunField, ServiceRunType,
+    ServiceStream, Status, TerminalPlan, Tone, bound_nodes, reorders_text, service_line,
+    valid_service_local_id,
 };
 pub use version::{ContractVersion, Origin, ProviderHeader, VersionRange};

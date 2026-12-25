@@ -308,11 +308,13 @@ Consent and supervision are not a sandbox. An approved program runs with your fu
 | `id`, `title`, `icon` | The full id is `<extension>/<id>`. Icons are names from Sorite's own set |
 | `connection_kinds` | At least one: how a service is reached (`id`, `title`, up to 16 `fields`). A field has `id`, `title`, `kind` (`text`, `choice` with `values`, or `secret`), `required` and `hint`. `remote = true` marks one that leaves this computer; those are refused for now |
 | `resource_kinds` | What there is (`id`, `title`, `icon`) |
-| `actions` | `id`, `title`, `icon`, the `kinds` it applies to, its `classes` (`inspect`, `operate`, `destroy`, `execute`), its `placement` (`toolbar`, `context_menu`, `inline`), an optional `confirm` sentence, and `max_nodes`. `destroy` and `execute` are always asked about. `may_need` lists classes that depend on the resource; the service is then asked before the action |
+| `actions` | `id`, `title`, `icon`, the `kinds` it applies to, its `classes` (`inspect`, `operate`, `destroy`, `execute`), its `placement` (`toolbar`, `context_menu`, `inline`), an optional `confirm` sentence, and `max_nodes`. `terminal = true` marks one that opens a terminal in one resource (`execute` only). `destroy` and `execute` are always asked about. `may_need` lists classes that depend on the resource; the service is then asked before the action |
 | `streams` | Text of a resource that is read live (`id`, `title`, `kinds`) |
 | `metrics` | What is measured (`id`, `title`, `kinds`, `unit`: `count`, `percent`, `bytes`, `bytes_per_second` or `milliseconds`) |
 | `facets` | Choices that narrow the tree (`id`, `title`, `values`) |
 | `filters_text` | The service filters by text itself |
+| `program` | The one program the service may run: `tool` (a name the toolchain service finds), `endpoint_args` (put in front; `{endpoint}` is the address the person allowed), `refuse_env` (variables a run may not set; `PREFIX_*` works) and `commands`, each with `id`, `words`, `classes` and the options to `refuse`. See [programs](./platform/services.md#programs) |
+| `run_types` | What a run configuration can start: `id`, `title`, `classes` and up to 32 `fields` (`id`, `title`, `kind`: `text`, `lines`, `choice`, `flag` or `path`, `values`, `required`, `hint`) |
 | `access_note` | One sentence, quoted when the person is asked to allow the service: what somebody with access can do |
 
 ### Schemas and run templates {#project-data}

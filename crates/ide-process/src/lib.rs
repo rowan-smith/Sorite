@@ -90,6 +90,11 @@ pub enum EnvPolicy {
     InheritWithoutSecrets,
 }
 
+/// What this process passes on under [`EnvPolicy::Minimal`].
+pub fn clean_environment() -> Vec<(OsString, OsString)> {
+    output::filtered_env(EnvPolicy::Minimal, &[], std::env::vars_os())
+}
+
 /// Standard input of the child.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Input {

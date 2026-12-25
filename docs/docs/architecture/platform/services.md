@@ -7,7 +7,7 @@ sidebar_label: Services
 
 :::info[Status]
 
-**Partly built.** DS-002 built resources, actions, filters, details and the tool window ([as built](#as-built)), and DS-003 streams and measurements ([below](#streams)). DS-004 stored the connections and built the [permission for each](#access). Provider terminals (DS-005) and the brokered execution interface, which comes with the first real provider, are still sketches. No product extension declares a service yet. The owner accepted [ADR 0067](../../adr/0067-services-contribution-contracts.md) (Services contracts), [ADR 0068](../../adr/0068-service-connections-and-privileged-service-permissions.md) (connections and permissions) and [ADR 0069](../../adr/0069-hosting-first-party-executable-providers.md) (interim hosting) on 2026-12-11 with amendments, which this page includes. Plan and gap assessment: [Docker services extension](../../roadmap/docker-services.md).
+**Partly built.** DS-002 built resources, actions, filters, details and the tool window ([as built](#as-built)), and DS-003 streams and measurements ([below](#streams)). DS-004 stored the connections and built the [permission for each](#access). DS-005 added the [one way a provider runs a program](#programs), [terminals](#terminals) and [run configurations](#runs). No product extension declares a service yet. The owner accepted [ADR 0067](../../adr/0067-services-contribution-contracts.md) (Services contracts), [ADR 0068](../../adr/0068-service-connections-and-privileged-service-permissions.md) (connections and permissions) and [ADR 0069](../../adr/0069-hosting-first-party-executable-providers.md) (interim hosting) on 2026-12-11 with amendments, which this page includes. Plan and gap assessment: [Docker services extension](../../roadmap/docker-services.md).
 
 :::
 
@@ -55,7 +55,7 @@ flowchart TD
 | **Stream** | A bounded, line-oriented output tied to a node: logs, build output, progress. |
 | **Metric series** | A bounded ring of numeric samples tied to a node: CPU, memory, network. |
 
-## Contract `sorite.services.resources` 1.2
+## Contract `sorite.services.resources` 1.3
 
 Data shapes live in `ide_contracts::wire::service`; the provider trait is a runtime type in `ide_contracts::services`, so a provider crate depends on contract crates only (ADR 0069).
 
@@ -104,6 +104,11 @@ pub trait ServiceProvider: Send + Sync {
     // 1.2, optional: without `endpoint` a connection can only be read
     fn endpoint(&self, cx: &CallContext, c: &ConnectionContext) -> Result<String, ContractError>;
     fn needs(&self, cx: &CallContext, c: &ConnectionContext, action: &str, nodes: &[NodeId]) -> Result<ActionNeeds, ContractError>;
+    // 1.3, optional: for a kind that declares terminals or run types
+    fn terminal(&self, cx: &CallContext, c: &ConnectionContext, action: &str, node: &NodeId) -> Result<TerminalPlan, ContractError>;
+    fn plan_run(&self, cx: &CallContext, c: &ConnectionContext, r: &RunRequest) -> Result<RunPlan, ContractError>;
+    fn created_by(&self, cx: &CallContext, c: &ConnectionContext, mark: &str) -> Result<Vec<ResourceNode>, ContractError>;
+    fn clean_up(&self, cx: &CallContext, c: &ConnectionContext, mark: &str, nodes: &[NodeId]) -> Result<OperationEnd, ContractError>;
     // 1.1, optional: a provider that declares none is never asked
     fn stream(&self, cx: &CallContext, c: &ConnectionContext, node: &NodeId, stream: &str, lines: &LineSink) -> Result<(), ContractError>;
     fn sample(&self, cx: &CallContext, c: &ConnectionContext, nodes: &[NodeId], samples: &SampleSink) -> Result<(), ContractError>;
@@ -140,7 +145,7 @@ Before something is removed or run, Sorite asks. The title, the list of what is 
 
 ![Sorite asks before removing two workers. It lists both, says they are removed for good, quotes the service, and Cancel has the focus.](/img/docs/architecture/services/confirm-dark.png)
 
-`ConnectionContext` is built by the core: the connection id, how it is reached, the non-secret settings, the endpoint the person allowed, and a way to obtain a named secret **for this call only**. A provider that keeps the context gets nothing from it once the call has ended.
+`ConnectionContext` is built by the core: the connection id, how it is reached, the non-secret settings, the endpoint the person allowed, and ways to obtain a named secret and to run the declared program **for this call only**. A provider that keeps the context gets nothing from it once the call has ended.
 
 ![The log of a worker: times, lines, and one in red that was written as error output. Above it are buttons to follow, pause, show times, keep reading and copy, and a search field.](/img/docs/architecture/services/log-dark.png)
 
@@ -148,19 +153,71 @@ A log follows its newest line until the person scrolls up. **Pause** stops takin
 
 ![Two charts of a worker, processor and memory. Each has a sentence above it with the value now and the range.](/img/docs/architecture/services/measurements-dark.png)
 
-### Execution interface (brokered)
+### The one way to run a program {#programs}
+
+A provider starts nothing itself. Its extension declares one program and the commands it needs; a call then names a command and adds arguments.
 
 ```rust
-pub struct ExecRequest {
-    pub operation: String,              // a declared operation id; decides the classes checked
-    pub args: Vec<String>,              // structured; the host adds the endpoint and refuses endpoint overrides
-    pub stdin: Option<SecretRef>,       // for example a registry password, fetched by the host
-    pub stream: Option<StreamSpec>,     // where output goes, with its bounds
-}
-// ConnectionContext::exec(&self, cx: &CallContext, req: ExecRequest) -> Result<ExecHandle, ContractError>
+pub struct ProgramCall { pub command: String, pub args: Vec<String> }
+pub struct ExecRequest { pub call: ProgramCall, pub input: Option<String>, pub output: ExecOutput }
+// connection.program.run(request) -> Result<ExecEnd, ContractError>
 ```
 
-The provider names a declared operation and its arguments; the host resolves the program through the toolchain service, pins the connection's endpoint, applies a clean environment, checks the grant for the operation's effects and runs it under supervision. The same interface can be served by a brokered extension runtime later (ADR 0069), so the provider never needs arbitrary process or engine access.
+```mermaid
+flowchart LR
+  P[Provider<br/>command + arguments] --> L{Declared?<br/>Allowed for this call?<br/>No other address?}
+  L -- no --> R[Refused, nothing runs]
+  L -- yes --> A[Program found by Sorite<br/>+ allowed address<br/>+ command + arguments] --> X[ide-process]
+  C[Call cancelled or<br/>permission ended] --> X
+```
+
+- **The program** is found by the [toolchain service](../toolchains.md), never in a workspace. It runs beside itself, so no folder of a project can influence it.
+- **The address** the person allowed goes in front, as the declaration's `endpoint_args` say. Arguments that would name another one (`refuse`) are refused in every spelling: apart, with `=`, or attached to a short option.
+- **Effects.** Each command declares its classes. A call may only use a command whose classes it was made for: reading a list cannot run a command that changes something.
+- **The environment** is a clean one: only what programs need to start. Nothing Sorite was started with is passed on, so a variable cannot redirect the program.
+- **Secrets** go to the program's input. The provider names the field and never puts the value in an argument.
+- **Bounds.** 512 arguments, 24 KiB in all; 8 MiB of kept output, beyond which the call fails rather than answer with half; 4 programs for one call. A program ends with its call: asked first, stopped after 5 seconds.
+- **There is no shell**, and a program that ends with an error is an answer for the provider to read.
+
+The same interface can be served by another extension runtime later (ADR 0069).
+
+### Terminals {#terminals}
+
+![A terminal inside a worker of the test service. Its tab says "mailer · Build farm".](/img/docs/architecture/services/terminal-dark.png)
+
+An action declared with `terminal = true` opens a terminal in one resource. It needs Execute, so Sorite asks each time.
+
+![Sorite asks before it opens the terminal: which resource, that it runs code in the service, and where the connection leads. Cancel has the focus.](/img/docs/architecture/services/terminal-question-dark.png)
+
+- The provider names the command; Sorite runs it by the rules above and names the tab after the resource and the connection.
+- It closes when the permission ends, the connection is removed or the extension is turned off. It belongs to no folder, so closing a folder leaves it open.
+- **Ctrl+click** on a file does nothing but say why: the file is in the service, and one here with the same path is another file.
+
+### Run configurations {#runs}
+
+A [run configuration](../run-configurations.md#services) can start something in a service, or carry out one of its actions. The extension declares **run types** with typed fields; the provider turns the fields into a command, and the task runner runs it.
+
+```mermaid
+sequenceDiagram
+  participant S as Run session
+  participant C as Core
+  participant P as Provider
+  S->>C: start
+  C->>C: folder trusted, permission, fields
+  C->>P: plan_run(fields, mark)
+  P-->>C: declared command
+  C->>C: run it as a task
+  loop once a second, until well
+    C->>P: created_by(mark)
+  end
+  Note over S,C: Stop, or it ends
+  C->>P: created_by(mark), then clean_up(those)
+```
+
+- **The mark** is random and made for each run. The provider puts it on everything the run creates. Afterwards the core asks which resources carry it and has exactly those removed. Whatever existed before does not carry it.
+- **More than usual.** When the provider says that a run can do more than usual, it starts only once the person agreed to those words in the preview. The agreement ends with Sorite, or when the configuration, the address or the words change.
+- **When cleaning up is not possible**, because the permission ended or the service does not answer, a notification says that something may be left.
+- **Agents** cannot start one, nor a configuration with such a step before it.
 
 ### What the core does with each call
 
@@ -245,6 +302,8 @@ Hiding secrets is not a guarantee. A program can print a password in a form that
 | A stream | 2,000 lines, 512 KiB, 2,000 bytes a line | Oldest lines dropped, long lines cut |
 | Series | 32 per connection, 120 samples each | Further series ignored, oldest samples dropped |
 | Operation history | 100 per connection | Oldest finished dropped |
+| Runs in services | 32 at once, 16 previews kept | Refused; the first preview dropped |
+| Fields of a run type | 32, 4 KiB each | Refused |
 
 Global limits apply on top, across every connection and provider: at most 8 connected connections, 32 concurrent calls, 32 open streams (the core has 64 output channels for everything), 256 metric series, 128 pending jobs and 100,000 cached nodes. When a global limit is reached, the least recently shown work is released first, and new requests beyond it are refused with a typed error rather than queued without bound.
 

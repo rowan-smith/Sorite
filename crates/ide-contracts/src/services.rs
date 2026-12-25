@@ -5,7 +5,8 @@
 //! owns the session, and may block. It must return soon after
 //! `cx.cancel()` is cancelled; the host stops waiting at the deadline and
 //! drops what arrives later. A provider keeps nothing the host needs to
-//! stay correct, and it starts no programs itself.
+//! stay correct, and it starts no programs itself: it asks
+//! for a declared one through [`CallProgram`].
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -14,8 +15,8 @@ use std::time::SystemTime;
 use crate::runtime::CallContext;
 use crate::wire::{
     ActionNeeds, ChildrenPage, ChildrenRequest, ContractError, Detail, LineLevel,
-    MAX_CHANGED_NODES, NodeId, OperationEnd, ResourceNode, Sample, ServiceChange,
-    ServiceConnectionId, service_line,
+    MAX_CHANGED_NODES, NodeId, OperationEnd, ProgramCall, ResourceNode, RunPlan, RunRequest,
+    Sample, ServiceChange, ServiceConnectionId, TerminalPlan, service_line,
 };
 
 /// The connection a call is for, built by the host for that call.
@@ -33,6 +34,90 @@ pub struct ConnectionContext {
     pub endpoint: Arc<str>,
     /// Since 1.2.
     pub secrets: CallSecrets,
+    /// Runs the declared program, for this call only. Since 1.3.
+    pub program: CallProgram,
+}
+
+/// Most of a program's output one call keeps. With more, the call fails:
+/// half an answer is not an answer.
+pub const MAX_EXEC_OUTPUT: usize = 8 * 1024 * 1024;
+
+/// Where a program's output goes.
+#[derive(Debug, Clone)]
+pub enum ExecOutput {
+    /// Into [`ExecEnd::output`], at most [`MAX_EXEC_OUTPUT`].
+    Collect,
+    /// Line by line, both outputs, for as long as it runs.
+    Lines(LineSink),
+}
+
+/// Run a declared command for this call.
+#[derive(Debug, Clone)]
+pub struct ExecRequest {
+    pub call: ProgramCall,
+    /// A secret field of the connection whose value the program reads from
+    /// its input. The provider never sees it in an argument.
+    pub input: Option<String>,
+    pub output: ExecOutput,
+}
+
+impl ExecRequest {
+    pub fn new(call: ProgramCall) -> Self {
+        Self {
+            call,
+            input: None,
+            output: ExecOutput::Collect,
+        }
+    }
+}
+
+/// How the program ended.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExecEnd {
+    pub code: Option<i32>,
+    pub output: Vec<u8>,
+    /// The end of its error output, without secrets.
+    pub errors: Vec<String>,
+}
+
+type Runner = dyn Fn(ExecRequest) -> Result<ExecEnd, ContractError> + Send + Sync;
+
+/// The one way a provider runs anything: through the host, for one call.
+/// The host finds the program, says where the service is, gives it a clean
+/// environment, checks that the call was allowed for what the command does
+/// and stops it when the call is cancelled.
+#[derive(Clone, Default)]
+pub struct CallProgram(Arc<Mutex<Option<Arc<Runner>>>>);
+
+impl CallProgram {
+    pub fn new(
+        run: impl Fn(ExecRequest) -> Result<ExecEnd, ContractError> + Send + Sync + 'static,
+    ) -> Self {
+        Self(Arc::new(Mutex::new(Some(Arc::new(run)))))
+    }
+
+    /// Waits until the program has ended. A program that ended with an
+    /// error is an answer, not an error.
+    pub fn run(&self, request: ExecRequest) -> Result<ExecEnd, ContractError> {
+        let run = self
+            .0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+            .ok_or(ContractError::Unsupported)?;
+        run(request)
+    }
+
+    /// The host calls this when the call has ended.
+    pub fn end(&self) {
+        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+}
+
+impl std::fmt::Debug for CallProgram {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CallProgram")
+    }
 }
 
 type Lookup = dyn Fn(&str) -> Option<String> + Send + Sync;
@@ -182,6 +267,53 @@ pub trait ServiceProvider: Send + Sync {
         _nodes: &[NodeId],
         _samples: &SampleSink,
     ) -> Result<(), ContractError> {
+        Err(ContractError::Unsupported)
+    }
+
+    /// The declared command that opens a terminal in this resource, for an
+    /// action declared with `terminal`. The person has agreed. Since 1.3.
+    fn terminal(
+        &self,
+        _cx: &CallContext,
+        _connection: &ConnectionContext,
+        _action: &str,
+        _node: &NodeId,
+    ) -> Result<TerminalPlan, ContractError> {
+        Err(ContractError::Unsupported)
+    }
+
+    /// How a run configuration of a declared type starts. Changes nothing:
+    /// it is asked for the preview too. Since 1.3.
+    fn plan_run(
+        &self,
+        _cx: &CallContext,
+        _connection: &ConnectionContext,
+        _request: &RunRequest,
+    ) -> Result<RunPlan, ContractError> {
+        Err(ContractError::Unsupported)
+    }
+
+    /// The resources that carry the mark of a run, and no others. Since
+    /// 1.3.
+    fn created_by(
+        &self,
+        _cx: &CallContext,
+        _connection: &ConnectionContext,
+        _mark: &str,
+    ) -> Result<Vec<ResourceNode>, ContractError> {
+        Err(ContractError::Unsupported)
+    }
+
+    /// The run has ended: stop and remove these, which
+    /// [`Self::created_by`] named just before. Nothing else is touched,
+    /// whatever it is called. Since 1.3.
+    fn clean_up(
+        &self,
+        _cx: &CallContext,
+        _connection: &ConnectionContext,
+        _mark: &str,
+        _nodes: &[NodeId],
+    ) -> Result<OperationEnd, ContractError> {
         Err(ContractError::Unsupported)
     }
 }

@@ -304,6 +304,8 @@ const SUBSYSTEMS: &[(&str, &[&str])] = &[
         &[
             "services/mod.rs",
             "services/connections.rs",
+            "services/exec.rs",
+            "services/runs.rs",
             "services/streams.rs",
             "services/synthetic.rs",
             "services/workers.rs",
@@ -386,6 +388,12 @@ const ALLOWED: &[(&str, &str, &[&str], &str)] = &[
         "tasks",
         &["FinishedTests", "RunId", "RunState"],
         "a test run is a task run the root started; its results come back as values",
+    ),
+    (
+        "services",
+        "tasks",
+        &["RunId"],
+        "a run in a service is keyed by the task run the root started for it",
     ),
 ];
 

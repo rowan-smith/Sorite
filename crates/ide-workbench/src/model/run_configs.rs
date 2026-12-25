@@ -20,7 +20,7 @@ use ide_core::Ide;
 use ide_core::run_sessions::{RunMode, RunPreview};
 use ide_core::runconfig::{
     self, Component, Console, Entry, EnvEntry, EnvEntryValue, Issue, PlatformOverride,
-    ProfileMeasure, Readiness, RunConfiguration, RunKind, Scope, Severity,
+    ProfileMeasure, Readiness, RunConfiguration, RunKind, Scope, ServiceRun, Severity,
 };
 
 /// A form field; which appear depends on the type ([`fields`]).
@@ -47,6 +47,8 @@ pub enum Field {
     Endpoint,
     Before,
     Components,
+    /// What it does in a service (DS-005), drawn as one group.
+    Service,
 }
 
 impl Field {
@@ -81,6 +83,7 @@ impl Field {
             Field::Endpoint => "Or endpoint",
             Field::Before => "Before launch",
             Field::Components => "Configurations",
+            Field::Service => "Service",
         }
     }
 
@@ -139,6 +142,7 @@ pub fn fields(kind: &RunKind) -> &'static [Field] {
             Before,
         ],
         RunKind::Compound => &[Components],
+        RunKind::Service => &[Service, Environment, Before],
         RunKind::Profile => &[
             Project,
             Target,
@@ -174,13 +178,14 @@ pub fn kind_label(kind: &RunKind) -> String {
         RunKind::Profile => "Profile".into(),
         RunKind::Custom => "Command".into(),
         RunKind::Compound => "Compound".into(),
+        RunKind::Service => "Service".into(),
         RunKind::Provider(name) => format!("Provider: {name}"),
     }
 }
 
 /// The types a new configuration can have (provider types arrive with
 /// suggestions and files: only their provider knows their fields).
-pub const NEW_KINDS: [RunKind; 8] = [
+pub const NEW_KINDS: [RunKind; 9] = [
     RunKind::Launch,
     RunKind::Test,
     RunKind::Build,
@@ -189,7 +194,16 @@ pub const NEW_KINDS: [RunKind; 8] = [
     RunKind::Custom,
     RunKind::Attach,
     RunKind::Compound,
+    RunKind::Service,
 ];
+
+/// The types offered now: one in a service only when there is a service.
+pub fn new_kinds(ide: &Ide) -> Vec<RunKind> {
+    NEW_KINDS
+        .into_iter()
+        .filter(|k| *k != RunKind::Service || !ide.service_kinds().is_empty())
+        .collect()
+}
 
 /// Where a configuration is kept, for people.
 pub fn scope_label(scope: Scope) -> &'static str {
@@ -318,10 +332,18 @@ pub enum ReadyChoice {
     Exited,
     Output,
     Delay,
+    /// Something in a service only.
+    Healthy,
 }
 
 impl ReadyChoice {
-    pub const ALL: [ReadyChoice; 4] = [Self::Started, Self::Exited, Self::Output, Self::Delay];
+    pub const ALL: [ReadyChoice; 5] = [
+        Self::Started,
+        Self::Exited,
+        Self::Output,
+        Self::Delay,
+        Self::Healthy,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -329,6 +351,7 @@ impl ReadyChoice {
             Self::Exited => "once it exits successfully",
             Self::Output => "once its output contains",
             Self::Delay => "after a delay (ms)",
+            Self::Healthy => "once its service says it is well",
         }
     }
 }
@@ -377,6 +400,7 @@ pub struct Draft {
     pub endpoint: String,
     pub before: Vec<String>,
     pub components: Vec<ComponentRow>,
+    pub service: ServiceRun,
     /// Kept as they were: the folder label, the provider and the
     /// per-platform values (edited in the file).
     pub root: Option<String>,
@@ -492,6 +516,7 @@ impl Draft {
                         Readiness::Exited => (ReadyChoice::Exited, String::new()),
                         Readiness::Output(t) => (ReadyChoice::Output, t.clone()),
                         Readiness::Delay(ms) => (ReadyChoice::Delay, ms.to_string()),
+                        Readiness::Healthy => (ReadyChoice::Healthy, String::new()),
                     };
                     ComponentRow {
                         configuration: c.configuration.clone(),
@@ -502,6 +527,7 @@ impl Draft {
                     }
                 })
                 .collect(),
+            service: config.service.clone().unwrap_or_default(),
             root: config.root.clone(),
             provider: config.provider.clone(),
             platform: config.platform.clone(),
@@ -523,6 +549,10 @@ impl Draft {
     /// Whether the form shows `field`. One that Run and Debug do not use
     /// yet is not offered, only shown where a file already sets it.
     pub fn shows(&self, field: Field) -> bool {
+        // An action has no program that could read a variable.
+        if self.kind == RunKind::Service && field == Field::Environment {
+            return self.service.action.is_none();
+        }
         !field.unused() || self.set_unused.contains(&field)
     }
 
@@ -553,6 +583,9 @@ impl Draft {
         c.platform = self.platform.clone();
         let shown = fields(&self.kind);
         let has = |f: Field| shown.contains(&f);
+        if has(Field::Service) {
+            c.service = Some(self.service.clone());
+        }
         if has(Field::Project) {
             c.project = optional(&self.project);
         }
@@ -571,7 +604,7 @@ impl Draft {
         if has(Field::Folder) {
             c.cwd = optional(&self.cwd);
         }
-        if has(Field::Environment) {
+        if has(Field::Environment) && self.shows(Field::Environment) {
             c.env = self
                 .env
                 .iter()
@@ -640,6 +673,7 @@ impl Draft {
                 let ready = match row.ready {
                     ReadyChoice::Started => Readiness::Started,
                     ReadyChoice::Exited => Readiness::Exited,
+                    ReadyChoice::Healthy => Readiness::Healthy,
                     ReadyChoice::Output => Readiness::Output(row.ready_value.clone()),
                     ReadyChoice::Delay => match row.ready_value.trim().parse::<u64>() {
                         Ok(ms) => Readiness::Delay(ms),
@@ -678,6 +712,15 @@ impl Draft {
         } else {
             Err(errors)
         }
+    }
+
+    /// [`Self::issues`], and what the service of the configuration says.
+    pub fn all_issues(&self, ide: &Ide) -> Vec<Issue> {
+        let mut out = self.issues();
+        if let Ok(config) = self.to_config() {
+            out.extend(super::service_runs::issues(ide, &config));
+        }
+        out
     }
 
     /// Everything wrong with the form now: its own errors, then the
@@ -918,6 +961,24 @@ impl Editor {
         }
     }
 
+    /// Ask the services of the shown configuration how it would start, for
+    /// [`Self::preview`]. Asking again costs nothing.
+    pub fn prepare(&self, ide: &mut Ide) {
+        let Some(entry) = self.shown().and_then(|id| ide.run_configuration(id)) else {
+            return;
+        };
+        if self.changed() {
+            return;
+        }
+        let ids: Vec<String> = std::iter::once(&entry.config.id)
+            .chain(entry.config.components.iter().map(|c| &c.configuration))
+            .cloned()
+            .collect();
+        for id in ids {
+            ide.prepare_run_preview(&id);
+        }
+    }
+
     /// What Run or Debug of the shown configuration would start, when it
     /// is saved as shown (a changed form is previewed after Apply).
     pub fn preview(&self, ide: &Ide, mode: RunMode) -> Option<Result<RunPreview, String>> {
@@ -935,6 +996,15 @@ pub fn other_configurations(ide: &Ide, except: &str) -> Vec<(String, String)> {
         .iter()
         .filter(|e| e.config.id != except)
         .map(|e| (e.config.id.clone(), e.config.name.clone()))
+        .collect()
+}
+
+/// The configurations that are in a service.
+pub fn in_services(ide: &Ide) -> Vec<String> {
+    ide.run_configurations()
+        .iter()
+        .filter(|e| e.config.kind == RunKind::Service)
+        .map(|e| e.config.id.clone())
         .collect()
 }
 
@@ -1173,6 +1243,7 @@ mod tests {
                 RunKind::Compound => assert_eq!(f, [Field::Components]),
                 RunKind::Attach => assert!(f.contains(&Field::Process)),
                 RunKind::Custom => assert!(f.contains(&Field::Program)),
+                RunKind::Service => assert!(f.contains(&Field::Service)),
                 _ => assert!(f.contains(&Field::Project)),
             }
         }

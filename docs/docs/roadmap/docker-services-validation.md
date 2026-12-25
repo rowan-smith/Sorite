@@ -218,6 +218,10 @@ Linux: 814 core tests in the library and 63 test files, 786 tests of the contrac
 - Text cannot be selected inside a line; **Copy Line** and **Copy All** are there instead.
 - Not verified: a real screen reader, hardware rendering, and Windows and macOS until the next CI run.
 
+### CI {#ds-003-ci}
+
+Extended run [51777872890](https://github.com/rowan-smith/Sorite/actions/runs/51777872890) on `39527165`, final state: every job that ran passed, the Rust tests on Linux, Windows and macOS included. Not verified, because the jobs were cancelled before they got a machine: the preview host on macOS, and the WebView and native development builds for both macOS architectures.
+
 ## DS-004: connections and what they may be used for {#ds-004}
 
 Done on 2026-12-25 on Linux. Behaviour is in [Connections](../architecture/platform/services.md#connections) and [What a person allows](../architecture/platform/services.md#access).
@@ -284,3 +288,78 @@ Linux: 834 core tests in the library and 64 test files, 788 tests of the contrac
 - An operation that reached the service may finish there after the permission ended.
 - The list of files that write to disk (`writers.txt`) does not scan modules in folders, `services/connections.rs` among them. It is noted there by hand.
 - Not verified: a real screen reader, the operating systems' credential stores with a service, and Windows and macOS until the next CI run.
+
+### CI {#ds-004-ci}
+
+Push run [51782558259](https://github.com/rowan-smith/Sorite/actions/runs/51782558259) on `95ac2627` failed in one window test on Linux, `duplicate_and_move_to_show_the_steps_before_running`. **Product defect**, older than this queue: after a file operation the core dropped every listing of the project tree before it read them again, so the tree was empty for a moment and open folders were read anew. The test met that moment when the file watcher had already shown the copy. Now what was read stays until the new listing is there. `the_tree_never_goes_empty_while_it_is_read_again` checks it at each step, and fails with the old code.
+
+## DS-005: programs, terminals and run configurations {#ds-005}
+
+Done on 2026-12-25 on Linux. Behaviour is in [programs](../architecture/platform/services.md#programs), [terminals](../architecture/platform/services.md#terminals), [run configurations](../architecture/run-configurations.md#services) and the [guide](../guides/tasks.md#services).
+
+![The configuration editor in the light theme: a worker in a test service, its fields, and what Run starts with a sentence to agree to.](/img/docs/guides/tasks/service-configuration-light.png)
+
+### What changed
+
+| Where | What |
+|---|---|
+| `crates/ide-contracts` | Contract 1.3: a declared program with commands, `terminal` actions, run types with fields; `CallProgram`; the provider methods `terminal`, `plan_run`, `created_by`, `clean_up`; `tests/service_program.rs` (5 tests) |
+| `crates/ide-core` | `services/exec.rs` (the one way to run a program), `services/runs.rs`, a service task and a service terminal in the existing runner and terminal list, `RunKind::Service`, the rule `healthy`; `tests/service_runs.rs` (13 tests) |
+| `crates/ide-process`, `crates/ide-terminal` | A clean environment for a terminal |
+| `crates/ide-extensions` | `program` and `run_types` in `[[contributes.services]]` |
+| `crates/ide-workbench` | `model/service_runs.rs`: what the form offers |
+| `apps/desktop` | The form, the agreement, showing the new terminal; two window tests, three new pictures |
+
+### Decisions
+
+- **The extension declares commands, not only a program.** A provider that could pass any arguments could turn a permitted read into a removal. Each command has its classes, and options that name another address are refused.
+- **The task runner runs what a configuration starts.** The provider only plans. No second runner, and limits, masking and output are the same as for every program.
+- **What a run created is found by a random mark, not by name.** A name can be used by something that was there before.
+- **An action in a configuration cannot be one that asks.** Nobody is there to answer in the middle of a compound, and an agreement in advance would be a standing permission to remove things.
+- **"More than usual" is agreed to in the preview**, in the provider's exact words, and forgotten when Sorite ends.
+- **Agents are refused** for the type and for steps before of this type.
+- **A terminal in a service belongs to no folder.** Closing the folder leaves it; ending the permission closes it.
+- **Files named in such a terminal are not opened**, because a file here with the same path is another one.
+
+### Requirements
+
+| Requirement | Evidence |
+|---|---|
+| Provider names a declared operation; address, program and environment are the host's | `a_provider_runs_only_what_it_declares_and_only_where_the_person_allowed`, `the_allowed_place_comes_first_whatever_it_looks_like`, `an_argument_cannot_name_another_place`, `variables_that_redirect_a_program_are_refused_in_any_case` |
+| Effect check | `a_command_needs_every_class_it_declares` |
+| Ends with its call | `a_program_ends_with_its_call_and_its_output_is_bounded` |
+| Terminal: arguments, title, revocation | `a_terminal_runs_the_declared_command_and_says_where_it_is`, `a_terminal_ends_when_its_permission_does` (the process is gone, not only the tab), `a_terminal_cannot_be_another_command_than_an_interactive_one` |
+| Run types checked at edit and run time | `a_configuration_is_checked_against_what_its_service_declares`, `fields_are_checked_by_what_they_hold`, `nothing_starts_without_permission_or_trust` |
+| Preview with secrets masked, agreement | `the_preview_shows_the_command_and_what_the_person_must_agree_to` |
+| A failed step before cancels dependants | `a_step_in_a_service_that_fails_stops_what_depends_on_it` |
+| Acceptance: a compound starts, reports readiness and stops only what it owns | `a_compound_waits_until_its_service_is_well_and_stops_only_what_it_created` |
+| Waiting until resources are well | `an_action_can_wait_until_what_it_was_for_is_well` |
+| What may be left is said | `what_could_not_be_removed_is_said`, `a_run_ends_when_its_permission_does_and_says_what_may_be_left` |
+| Agents | `an_agent_starts_nothing_in_a_service` |
+| In the window | `a_terminal_in_a_service_opens_in_the_terminal_window_and_ends_with_its_permission`, `something_in_a_service_is_set_up_in_the_run_configuration_editor` |
+
+R7 is met for the generic part, and R10 (security) for programs, terminals and runs. Nothing here names a product.
+
+### Found while testing
+
+- **The rule that keeps subsystems apart did not look at the two new files**, because its list of files is kept by hand. They are listed now, and three uses of another subsystem's types moved into the code that may use them. One identifier is allowed, with a reason.
+- Two of the new tests looked for the clean-up in the moment between the end of the program and the start of the clean-up: **harness race** in the new tests, not in the product. They wait for the clean-up itself.
+
+### Sorite used for this work {#ds-005-sorite}
+
+Session 14 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by the development agent: 15 calls, 3 refused (two files had not been opened, one ran past its 10 s limit). rust-analyzer was ready after three waits, 125 s in all, beside other work. Four references answered in 0.1 to 3.8 s.
+
+The question was whether any path starts a service's program without the check of the declared command. References of the function that builds the command line gave its four callers. References of the program's path gave the only three places that hand it to a process: the provider's interface, the task and the terminal. References of the task type and of the terminal function gave one place that makes each, both after the check. This confirmed the design and changed nothing. The refused call, about who runs programs through the contract, was not repeated.
+
+### Checks {#ds-005-checks}
+
+Linux, with the project tree fix included: 1,014 core tests in the library and 94 test files, 794 tests of the contracts, extensions, workbench, schemas, AI and editor view crates, desktop 314 with the bridge and 310 without, CI's own commands, Clippy for Linux and Windows, docs build. Two of the 794 failed first: they list every type of the form and every action of the test service, and both lists are longer now. One of them showed the sentence "takes 1 to 1 at once", which reads "is for one at a time" now. After that change only the affected tests and Clippy for the two crates ran again. The whole core suite is left to the extended run.
+
+### Limits
+
+- The test service's program is a stand-in. No real service has run anything.
+- The address is passed as text. What proves the identity of a remote service, such as a certificate, comes with remote connections (P4-039).
+- If Sorite itself ends while something runs in a service, what it created is not removed afterwards. It carries a mark that starts with `sorite-`.
+- When the person takes the permission back, Sorite may no longer remove what a run created either. A notification says so.
+- An option that a program accepts in shortened form has to be listed in that form too.
+- Not verified: a real screen reader, and Windows and macOS until the next CI run.

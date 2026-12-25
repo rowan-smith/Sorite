@@ -2,7 +2,9 @@
 //!
 //! A terminal runs the user's shell in the workspace folder. It is opened
 //! only on request, needs workspace execution trust, and is closed when
-//! trust is revoked, another folder opens or the IDE exits. The terminal
+//! trust is revoked, another folder opens or the IDE exits. A terminal
+//! inside a service (DS-005) runs the service's declared program instead
+//! and lives as long as its connection may be used for that. The terminal
 //! itself (pseudo-terminal, emulator, bounds) is `ide-terminal`.
 
 use std::fmt;
@@ -28,6 +30,11 @@ pub(crate) struct TerminalState {
     open: Vec<(TerminalId, String, Terminal)>,
     /// The root folder each terminal runs in.
     roots: Vec<(TerminalId, std::path::PathBuf)>,
+    /// The service connection a terminal belongs to, for those that run
+    /// no shell of a folder. They have no root.
+    services: Vec<(TerminalId, ide_contracts::ServiceConnectionId)>,
+    /// The last of them that opened, for the window to show.
+    opened: Option<TerminalId>,
     next: u64,
     /// Screen version and whether it had exited, as last announced.
     seen: Vec<(TerminalId, u64, bool)>,
@@ -74,6 +81,40 @@ impl TerminalState {
         Ok(id)
     }
 
+    /// Start the program of a service the person agreed to, in a clean
+    /// environment. The connection's permission decides how long it lives.
+    pub(crate) fn open_service(
+        &mut self,
+        cx: &mut Cx<'_>,
+        connection: ide_contracts::ServiceConnectionId,
+        title: String,
+        tool: &crate::services::Tool,
+        args: Vec<String>,
+    ) -> Result<TerminalId, String> {
+        if self.open.len() >= MAX_TERMINALS {
+            return Err(format!("at most {MAX_TERMINALS} terminals can be open"));
+        }
+        let mut spec = TerminalSpec::shell(tool.folder());
+        spec.program = Some(tool.program.clone());
+        spec.args = args;
+        spec.env = tool.env.clone();
+        spec.clean = true;
+        let terminal =
+            Terminal::spawn(spec, std::sync::Arc::clone(cx.waker)).map_err(|e| e.to_string())?;
+        self.next += 1;
+        let id = TerminalId(self.next);
+        self.open.push((id, title, terminal));
+        self.services.push((id, connection));
+        self.opened = Some(id);
+        cx.mark(Invalidation::Terminals);
+        Ok(id)
+    }
+
+    /// Terminals inside services that still run, and whose they are.
+    pub(crate) fn of_services(&self) -> Vec<(TerminalId, ide_contracts::ServiceConnectionId)> {
+        self.services.clone()
+    }
+
     /// Open terminals: id and display name.
     pub(crate) fn list(&self) -> Vec<(TerminalId, String)> {
         self.open
@@ -93,18 +134,15 @@ impl TerminalState {
     pub(crate) fn close(&mut self, cx: &mut Cx<'_>, id: TerminalId) {
         self.open.retain(|(t, ..)| *t != id);
         self.roots.retain(|(t, _)| *t != id);
+        self.services.retain(|(t, _)| *t != id);
         self.seen.retain(|(t, ..)| *t != id);
         cx.mark(Invalidation::Terminals);
     }
 
-    fn close_all(&mut self, cx: Option<&mut Cx<'_>>) {
-        if let Some(cx) = cx
-            && !self.open.is_empty()
-        {
-            cx.mark(Invalidation::Terminals);
-        }
+    fn close_all(&mut self) {
         self.open.clear();
         self.roots.clear();
+        self.services.clear();
         self.seen.clear();
     }
 
@@ -170,15 +208,11 @@ impl Subsystem for TerminalState {
     /// Close terminals of folders that left the workspace.
     fn roots_changed(&mut self, cx: &mut Cx<'_>) {
         let roots = cx.root_paths();
-        if roots.is_empty() {
-            self.close_all(Some(cx));
-        } else {
-            self.close_where(cx, |r| roots.iter().any(|root| root == r));
-        }
+        self.close_where(cx, |r| roots.iter().any(|root| root == r));
     }
 
     fn shutdown(&mut self) {
-        self.close_all(None);
+        self.close_all();
     }
 }
 
@@ -256,6 +290,22 @@ impl Ide {
         let parts = self.parts(std::time::Instant::now());
         let (mut cx, terminals) = (parts.cx, parts.terminals);
         terminals.close(&mut cx, id);
+    }
+
+    /// The terminal inside a service that opened since the last time this
+    /// was asked: the person agreed to it a moment ago, so show it.
+    pub fn take_service_terminal(&mut self) -> Option<TerminalId> {
+        let id = self.terminals.opened.take()?;
+        self.terminal(id).map(|_| id)
+    }
+
+    /// The service connection a terminal belongs to, if it is inside one.
+    pub fn terminal_service(&self, id: TerminalId) -> Option<ide_contracts::ServiceConnectionId> {
+        self.terminals
+            .services
+            .iter()
+            .find(|(t, _)| *t == id)
+            .map(|(_, c)| *c)
     }
 
     /// The root folder of a terminal.

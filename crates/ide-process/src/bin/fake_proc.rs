@@ -14,7 +14,7 @@
 //! - `getenv <NAME>...`: print `<NAME>=<value>` (or `<NAME> unset`).
 //! - `script <step>...`: steps `out:<line>`, `err:<line>`, `sleep:<ms>`,
 //!   `exit:<code>`, `copy:<from>=><to>` and `cat:<file>` (the file to
-//!   stdout), in order.
+//!   stdout), `env:<NAME>` and `input:`, in order.
 //! - `flood <bytes>`: write `<bytes>` of 80-byte lines to stdout and stderr.
 //! - `escape` (Unix): start a grandchild that leaves the process group
 //!   with `setsid`, print `pids <self> <grandchild>`, sleep.
@@ -116,6 +116,16 @@ fn main() {
                         let _ = std::io::stdout().flush();
                     }
                     "err" => eprintln!("{rest}"),
+                    "env" => {
+                        let value = std::env::var(rest).unwrap_or_else(|_| "unset".into());
+                        println!("{rest}={value}");
+                    }
+                    // `input:`: how many bytes there were to read.
+                    "input" => {
+                        let mut read = Vec::new();
+                        let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut read);
+                        println!("read {} bytes", read.len());
+                    }
                     "sleep" => std::thread::sleep(Duration::from_millis(rest.parse().unwrap_or(0))),
                     "exit" => std::process::exit(rest.parse().unwrap_or(0)),
                     // `copy:FROM=>TO`: a tool writing a report file.

@@ -29,7 +29,6 @@
 
 ## Order
 
-- 005 — Provider terminals and provider run-configuration types (`005-execution-hooks.md`)
 - 006 — Checkpoint A: Services foundations (`006-checkpoint-a.md`)
   - **Checkpoint: stop for owner review.**
 - 007 — The `sorite.docker` package, provider crate and local connections (`007-docker-package-local.md`)

@@ -631,6 +631,8 @@ impl Owner {
             TaskCommand::Provider { provider, .. } => {
                 (None, Some(provider.to_string()), config.extra_args.clone())
             }
+            // Never in the task list: a run configuration of the person's.
+            TaskCommand::Service { service, .. } => (None, Some(service.clone()), Vec::new()),
         };
         Ok(WireTaskDraft {
             id: Some(config.id.0.clone()),

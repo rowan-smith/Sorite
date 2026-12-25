@@ -17,7 +17,7 @@ use super::{ContractError, ContractVersion, ExtensionId, QualifiedId};
 /// The Services contract.
 pub const SERVICES_CONTRACT: &str = "sorite.services.resources";
 /// Its version in this build.
-pub const SERVICES_VERSION: ContractVersion = ContractVersion::new(1, 2);
+pub const SERVICES_VERSION: ContractVersion = ContractVersion::new(1, 3);
 
 /// Longest node id, in bytes.
 pub const MAX_NODE_ID: usize = 256;
@@ -47,6 +47,16 @@ pub const MAX_DETAIL_SECTIONS: usize = 64;
 pub const MAX_DETAIL_ROWS: usize = 1_000;
 /// Most entries of each list a service kind declares.
 pub const MAX_KIND_ENTRIES: usize = 64;
+/// Fields a run type has.
+pub const MAX_RUN_FIELDS: usize = 32;
+/// Longest value of a run type's field, in bytes.
+pub const MAX_RUN_VALUE: usize = 4096;
+/// Most arguments of one command, and the bytes of all of them.
+pub const MAX_COMMAND_ARGS: usize = 512;
+pub const MAX_COMMAND_BYTES: usize = 24 * 1024;
+/// Where the place the person allowed goes in
+/// [`ServiceProgram::endpoint_args`].
+pub const ENDPOINT_PLACE: &str = "{endpoint}";
 /// Most nodes one action may take at once.
 pub const MAX_ACTION_NODES: u32 = 100;
 
@@ -287,6 +297,10 @@ pub struct ServiceAction {
     /// How many resources it takes at once.
     #[serde(default = "one")]
     pub max_nodes: u32,
+    /// It opens a terminal in the resource: the provider says which of its
+    /// declared commands, and the host runs it. Needs Execute. Since 1.3.
+    #[serde(default)]
+    pub terminal: bool,
 }
 
 fn one() -> u32 {
@@ -481,6 +495,334 @@ pub struct Sample {
     pub value: f64,
 }
 
+/// The program the host runs for a provider. A provider starts nothing
+/// itself: it names one of these commands and its arguments, and the host
+/// finds the program, tells it where the service is and refuses the rest.
+/// Since 1.3.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceProgram {
+    /// A tool the toolchain service finds. Never a path.
+    pub tool: String,
+    /// Put before every command. One of them holds [`ENDPOINT_PLACE`],
+    /// which becomes the place the person allowed.
+    pub endpoint_args: Vec<String>,
+    /// Environment variables that change where the program goes or what it
+    /// loads: nobody can set them on a run. A name, or a start with `*`.
+    #[serde(default)]
+    pub refuse_env: Vec<String>,
+    pub commands: Vec<ServiceCommand>,
+}
+
+/// One thing the program is run for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceCommand {
+    pub id: String,
+    /// The fixed words before the provider's arguments.
+    #[serde(default)]
+    pub words: Vec<String>,
+    /// What it may do.
+    pub classes: Vec<ServiceClass>,
+    /// Options it does not take from the provider, because they would lead
+    /// it elsewhere: `--context` also stands for `--context=…`.
+    #[serde(default)]
+    pub refuse: Vec<String>,
+}
+
+/// A declared command with a provider's arguments.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramCall {
+    pub command: String,
+    pub args: Vec<String>,
+}
+
+impl ProgramCall {
+    pub fn new(
+        command: impl Into<String>,
+        args: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        Self {
+            command: command.into(),
+            args: args.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl ServiceProgram {
+    pub fn command(&self, id: &str) -> Option<&ServiceCommand> {
+        self.commands.iter().find(|c| c.id == id)
+    }
+
+    /// The whole argument list for `call`: where the service is, the
+    /// command's own words, then the provider's arguments. Refused when it
+    /// does more than `allowed`, or names a place itself.
+    pub fn arguments(
+        &self,
+        endpoint: &str,
+        call: &ProgramCall,
+        allowed: &[ServiceClass],
+    ) -> Result<Vec<String>, ContractError> {
+        let command = self
+            .command(&call.command)
+            .ok_or(ContractError::Unsupported)?;
+        let denied = |reason: String| ContractError::Denied {
+            reason,
+            needs: None,
+        };
+        if let Some(class) = command
+            .classes
+            .iter()
+            .find(|c| **c != ServiceClass::Inspect && !allowed.contains(c))
+        {
+            return Err(denied(format!(
+                "`{}` can {}, which this was not asked for",
+                command.id,
+                class.label()
+            )));
+        }
+        // An empty place would leave the choice to the program.
+        if endpoint.trim().is_empty() {
+            return Err(denied("nobody allowed a place for it yet".into()));
+        }
+        for arg in &call.args {
+            if arg.contains('\0') {
+                return Err(ContractError::invalid("argument", "it holds a NUL"));
+            }
+            let refused = command.refuse.iter().find(|r| {
+                // `-H` takes its value without a space too.
+                let short = r.len() == 2 && r.starts_with('-');
+                arg.strip_prefix(r.as_str())
+                    .is_some_and(|rest| rest.is_empty() || short || rest.starts_with('='))
+            });
+            if let Some(option) = refused {
+                return Err(denied(format!("`{option}` would lead it elsewhere")));
+            }
+        }
+        let line: Vec<String> = self
+            .endpoint_args
+            .iter()
+            .map(|a| a.replace(ENDPOINT_PLACE, endpoint))
+            .chain(command.words.iter().cloned())
+            .chain(call.args.iter().cloned())
+            .collect();
+        if line.len() > MAX_COMMAND_ARGS
+            || line.iter().map(String::len).sum::<usize>() > MAX_COMMAND_BYTES
+        {
+            return Err(ContractError::limit("arguments of one command"));
+        }
+        Ok(line)
+    }
+
+    /// Whether a person may set this variable for the program.
+    pub fn takes_variable(&self, name: &str) -> bool {
+        const NEVER: [&str; 6] = ["PATH", "HOME", "USERPROFILE", "LD_*", "DYLD_*", "PATHEXT"];
+        !NEVER
+            .into_iter()
+            .chain(self.refuse_env.iter().map(String::as_str))
+            .any(|rule| match rule.strip_suffix('*') {
+                Some(start) => name
+                    .get(..start.len())
+                    .is_some_and(|n| n.eq_ignore_ascii_case(start)),
+                None => name.eq_ignore_ascii_case(rule),
+            })
+    }
+
+    fn problems(&self, out: &mut Vec<(String, String)>) {
+        let mut say = |at: &str, what: String| out.push((format!("program.{at}"), what));
+        if !valid_service_local_id(&self.tool) {
+            say(
+                "tool",
+                "the name of a tool the toolchain service knows, not a path".into(),
+            );
+        }
+        if !self
+            .endpoint_args
+            .iter()
+            .any(|a| a.contains(ENDPOINT_PLACE))
+        {
+            say(
+                "endpoint_args",
+                format!(
+                    "one of them holds `{ENDPOINT_PLACE}`, so that nothing else decides where it goes"
+                ),
+            );
+        }
+        let words = |list: &[String]| {
+            list.len() <= MAX_KIND_ENTRIES && list.iter().all(|w| one_line(w, MAX_SERVICE_TEXT))
+        };
+        let wrong = || format!("at most {MAX_KIND_ENTRIES} single lines");
+        if !words(&self.endpoint_args) {
+            say("endpoint_args", wrong());
+        }
+        if !words(&self.refuse_env) {
+            say("refuse_env", wrong());
+        }
+        if self.commands.is_empty() || self.commands.len() > MAX_KIND_ENTRIES {
+            say("commands", format!("1 to {MAX_KIND_ENTRIES} commands"));
+        }
+        let mut seen = BTreeSet::new();
+        for (i, c) in self.commands.iter().take(MAX_KIND_ENTRIES).enumerate() {
+            if !valid_service_local_id(&c.id) || !seen.insert(&c.id) {
+                say(
+                    &format!("commands.{i}.id"),
+                    "each has an id of its own: lowercase letters, digits, `-` and `_`".into(),
+                );
+            }
+            if !words(&c.words) {
+                say(&format!("commands.{i}.words"), wrong());
+            }
+            if !words(&c.refuse) {
+                say(&format!("commands.{i}.refuse"), wrong());
+            }
+            if c.classes.is_empty() || c.classes.len() > ServiceClass::ALL.len() {
+                say(
+                    &format!("commands.{i}.classes"),
+                    "name what it does: inspect, operate, destroy or execute".into(),
+                );
+            }
+        }
+    }
+}
+
+/// What a field of a run type holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunFieldKind {
+    /// One line.
+    #[default]
+    Text,
+    /// Several values, one on each line.
+    Lines,
+    /// One of its `values`.
+    Choice,
+    /// `true` or `false`.
+    Flag,
+    /// A file or folder inside the workspace folder, relative to it.
+    Path,
+}
+
+/// One thing a person fills in for a run. Secrets have no field: they are
+/// environment variables of the run configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceRunField {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub kind: RunFieldKind,
+    #[serde(default)]
+    pub values: Vec<ServiceFacetValue>,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub hint: Option<String>,
+}
+
+/// Something a run configuration can start in a service: the provider says
+/// how, the task runner runs it. Since 1.3.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceRunType {
+    pub id: String,
+    pub title: String,
+    /// Everything starting it, and removing what it created, may do.
+    pub classes: Vec<ServiceClass>,
+    #[serde(default)]
+    pub fields: Vec<ServiceRunField>,
+}
+
+impl ServiceRunType {
+    pub fn field(&self, id: &str) -> Option<&ServiceRunField> {
+        self.fields.iter().find(|f| f.id == id)
+    }
+
+    /// Everything wrong with what was filled in, for the person.
+    pub fn check(&self, settings: &BTreeMap<String, String>) -> Vec<String> {
+        let mut out = Vec::new();
+        for (id, value) in settings {
+            let Some(field) = self.field(id) else {
+                out.push(format!("{} has no field `{}`", self.title, one_word(id)));
+                continue;
+            };
+            let title = &field.title;
+            if value.trim().is_empty() {
+                continue;
+            }
+            if value.len() > MAX_RUN_VALUE {
+                out.push(format!("{title} is longer than {MAX_RUN_VALUE} bytes"));
+                continue;
+            }
+            let lines = field.kind == RunFieldKind::Lines;
+            if value
+                .chars()
+                .any(|c| reorders(c) || (c.is_control() && !(lines && c == '\n')))
+            {
+                out.push(format!("{title} holds characters that cannot be shown"));
+                continue;
+            }
+            let wrong = match field.kind {
+                RunFieldKind::Text | RunFieldKind::Lines => None,
+                RunFieldKind::Choice => (!field.values.iter().any(|v| v.id == *value))
+                    .then_some("is not one of its choices"),
+                RunFieldKind::Flag => {
+                    (!matches!(value.as_str(), "true" | "false")).then_some("is true or false")
+                }
+                RunFieldKind::Path => {
+                    (!inside_folder(value)).then_some("is a path inside the folder, relative to it")
+                }
+            };
+            out.extend(wrong.map(|w| format!("{title} {w}")));
+        }
+        for field in self.fields.iter().filter(|f| f.required) {
+            if settings.get(&field.id).is_none_or(|v| v.trim().is_empty()) {
+                out.push(format!("{} is missing", field.title));
+            }
+        }
+        out
+    }
+}
+
+/// Relative, with no way out of its folder, on every system.
+fn inside_folder(path: &str) -> bool {
+    !path.starts_with(['/', '\\'])
+        && path.as_bytes().get(1) != Some(&b':')
+        && !path.split(['/', '\\']).any(|part| part == "..")
+}
+
+/// What a provider is asked to start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunRequest {
+    /// The id of the run type.
+    pub run: String,
+    /// Checked against its fields; nothing empty.
+    pub settings: BTreeMap<String, String>,
+    /// The names of the variables the program is given. Values, which may
+    /// be secret, are never told.
+    pub variables: Vec<String>,
+    /// The workspace folder. The person trusts it to run programs.
+    pub folder: std::path::PathBuf,
+    /// Unique to this run. The provider puts it on everything the run
+    /// creates, and finds those by it again.
+    pub mark: String,
+}
+
+/// How to start it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunPlan {
+    /// Runs in the workspace folder for as long as the run lasts.
+    pub call: ProgramCall,
+    /// Why it can do more than usual. The person has to agree to these
+    /// words first.
+    pub elevated: Option<String>,
+}
+
+/// A terminal inside a resource.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalPlan {
+    pub call: ProgramCall,
+}
+
 /// Everything a service kind declares, as data.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -510,9 +852,19 @@ pub struct ServiceKindDescriptor {
     /// runs on. Shown when access is asked for. Since 1.2.
     #[serde(default)]
     pub access_note: Option<String>,
+    /// Since 1.3.
+    #[serde(default)]
+    pub program: Option<ServiceProgram>,
+    /// Since 1.3.
+    #[serde(default)]
+    pub run_types: Vec<ServiceRunType>,
 }
 
 impl ServiceKindDescriptor {
+    pub fn run_type(&self, id: &str) -> Option<&ServiceRunType> {
+        self.run_types.iter().find(|r| r.id == id)
+    }
+
     pub fn connection_kind(&self, id: &str) -> Option<&ServiceConnectionKind> {
         self.connection_kinds.iter().find(|k| k.id == id)
     }
@@ -591,6 +943,19 @@ impl ServiceKindDescriptor {
         for (i, m) in self.metrics.iter().enumerate() {
             title(format!("metrics.{i}.title"), &m.title);
         }
+        for (i, r) in self.run_types.iter().enumerate() {
+            title(format!("run_types.{i}.title"), &r.title);
+            for (j, f) in r.fields.iter().enumerate() {
+                let at = format!("run_types.{i}.fields.{j}");
+                title(format!("{at}.title"), &f.title);
+                if let Some(hint) = &f.hint {
+                    title(format!("{at}.hint"), hint);
+                }
+                for (n, v) in f.values.iter().enumerate() {
+                    title(format!("{at}.values.{n}.title"), &v.title);
+                }
+            }
+        }
         fn ids<'a>(
             out: &mut Vec<(String, String)>,
             field: &str,
@@ -668,6 +1033,52 @@ impl ServiceKindDescriptor {
                 );
             }
         }
+        ids(
+            &mut out,
+            "run_types",
+            self.run_types.iter().map(|r| r.id.as_str()),
+        );
+        for (i, r) in self.run_types.iter().take(MAX_KIND_ENTRIES).enumerate() {
+            let at = format!("run_types.{i}");
+            if r.fields.len() > MAX_RUN_FIELDS {
+                out.push((format!("{at}.fields"), format!("at most {MAX_RUN_FIELDS}")));
+            }
+            ids(
+                &mut out,
+                &format!("{at}.fields"),
+                r.fields.iter().map(|f| f.id.as_str()),
+            );
+            for (j, f) in r.fields.iter().take(MAX_RUN_FIELDS).enumerate() {
+                if (f.kind == RunFieldKind::Choice) == f.values.is_empty() {
+                    out.push((
+                        format!("{at}.fields.{j}.values"),
+                        "a choice has values, other fields have none".into(),
+                    ));
+                }
+                ids(
+                    &mut out,
+                    &format!("{at}.fields.{j}.values"),
+                    f.values.iter().map(|v| v.id.as_str()),
+                );
+            }
+            // It runs a program somebody chose in a file.
+            if !r.classes.contains(&ServiceClass::Execute)
+                || r.classes.len() > ServiceClass::ALL.len()
+            {
+                out.push((
+                    format!("{at}.classes"),
+                    "starting something runs code: name execute, and whatever else it does".into(),
+                ));
+            }
+        }
+        if let Some(program) = &self.program {
+            program.problems(&mut out);
+        } else if !self.run_types.is_empty() || self.actions.iter().any(|a| a.terminal) {
+            out.push((
+                "program".into(),
+                "terminals and run types need the program they run".into(),
+            ));
+        }
         if self.metrics.len() > MAX_METRICS {
             out.push(("metrics".into(), format!("at most {MAX_METRICS}")));
         }
@@ -716,6 +1127,12 @@ impl ServiceKindDescriptor {
                 out.push((
                     format!("actions.{i}.may_need"),
                     format!("it always needs to {}", c.label()),
+                ));
+            }
+            if a.terminal && (!a.classes.contains(&ServiceClass::Execute) || a.max_nodes != 1) {
+                out.push((
+                    format!("actions.{i}.terminal"),
+                    "a terminal needs execute and opens in one resource at a time".into(),
                 ));
             }
             if a.placement.len() > 3 {

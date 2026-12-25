@@ -19,6 +19,10 @@ Hiding the Terminal tool window never stops a shell.
 
 ![The Terminal tab with a bash session after cargo run, showing a compiler warning and the program output "Total: 39.41".](/img/docs/guides/terminal/terminal-dark.png)
 
+## Inside a service
+
+A terminal can also open inside something a [service](../architecture/platform/services.md#terminals) runs. Sorite asks first. The tab names the resource and the connection, and it closes when you no longer allow the connection to run code.
+
 ## Native workbench
 
 The native workbench draws the terminal with the editor's renderer, font and colours:

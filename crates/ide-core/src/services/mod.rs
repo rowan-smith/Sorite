@@ -20,6 +20,9 @@
 //! only two places that reach a provider.
 
 mod connections;
+mod exec;
+pub(crate) use exec::Tool;
+mod runs;
 mod streams;
 #[cfg(any(test, feature = "testing"))]
 pub mod synthetic;
@@ -32,14 +35,14 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use ide_contracts::services::{
-    CallSecrets, ChangeSink, ConnectionContext, ConnectionInfo, OperationProgress, OperationSink,
-    ServiceProvider,
+    CallProgram, CallSecrets, ChangeSink, ConnectionContext, ConnectionInfo, OperationProgress,
+    OperationSink, ServiceProvider,
 };
 use ide_contracts::{
     ActionNeeds, CallContext, Caller, CancelToken, ChildrenRequest, ContractError, Deadline,
-    Detail, DetailSection, MAX_CHANGED_NODES, MAX_SERVICE_PAGE, NodeId, OperationEnd, ResourceNode,
-    ServiceClass, ServiceConnectionId, ServiceFilter, ServiceKindDescriptor, bound_nodes,
-    service_line,
+    Detail, DetailSection, MAX_CHANGED_NODES, MAX_SERVICE_PAGE, NodeId, OperationEnd, ProgramCall,
+    ResourceNode, RunPlan, RunRequest, ServiceAction, ServiceClass, ServiceConnectionId,
+    ServiceFilter, ServiceKindDescriptor, bound_nodes, service_line,
 };
 
 use crate::Ide;
@@ -49,6 +52,8 @@ pub use connections::{
     Access, AccessAsk, AccessRequest, ConnectionDraft, MAX_SUGGESTIONS, REMOTE_REFUSED,
     RETRY_FIRST, RETRY_MOST, SUGGESTIONS_FILE, ServiceSuggestion,
 };
+pub(crate) use runs::ServicePreview;
+pub use runs::{MAX_SERVICE_RUNS, ServiceRunState, ServiceRunView};
 pub use streams::{
     MAX_SAMPLES, MAX_SERIES, MAX_STREAMS, MAX_STREAMS_ALL, MeasuredView, STREAM_GRACE,
     STREAM_INTERVAL, SeriesView, StreamState, StreamView,
@@ -266,6 +271,8 @@ struct PendingConfirmation {
     asks: bool,
     /// The provider has to say what it really does.
     prepares: bool,
+    /// It opens a terminal.
+    terminal: bool,
 }
 
 /// What asking for an action led to.
@@ -335,6 +342,14 @@ struct Connection {
 }
 
 impl Connection {
+    /// Where the person allowed it to lead, or nothing.
+    fn allowed_place(&self) -> &str {
+        self.access
+            .as_ref()
+            .and_then(|a| a.endpoint.as_deref())
+            .unwrap_or_default()
+    }
+
     fn cached(&self) -> usize {
         self.lists.values().map(|l| l.view.nodes.len()).sum()
     }
@@ -425,15 +440,50 @@ enum Call {
         sink: OperationSink,
         plan: Box<PendingConfirmation>,
     },
+    /// How a run configuration starts, or would.
+    PlanRun {
+        run: runs::Asked,
+        request: Box<RunRequest>,
+        classes: Vec<ServiceClass>,
+    },
+    /// How what a run waits for is doing: what carries its mark, or these.
+    Look {
+        run: u64,
+        mark: Option<String>,
+        ids: Vec<NodeId>,
+    },
+    /// Remove what carries the mark of a run that has ended.
+    CleanUp {
+        operation: u64,
+        mark: String,
+        classes: Vec<ServiceClass>,
+    },
 }
 
 impl Call {
+    /// It goes on when nobody looks at the service any more.
+    fn outlives_views(&self) -> bool {
+        matches!(
+            self,
+            Self::Invoke { .. } | Self::PlanRun { .. } | Self::Look { .. } | Self::CleanUp { .. }
+        )
+    }
+
+    /// The operation it carries out, which has no deadline.
+    fn operation(&self) -> Option<u64> {
+        match self {
+            Self::Invoke { operation, .. } | Self::CleanUp { operation, .. } => Some(*operation),
+            _ => None,
+        }
+    }
+
     /// What the connection must be allowed for. `None`: nothing in the
     /// service is reached.
     fn classes(&self) -> Option<&[ServiceClass]> {
         match self {
             Self::Endpoint { .. } => None,
             Self::Invoke { plan, .. } => Some(&plan.view.classes),
+            Self::PlanRun { classes, .. } | Self::CleanUp { classes, .. } => Some(classes),
             _ => Some(&[ServiceClass::Inspect]),
         }
     }
@@ -466,6 +516,12 @@ enum Reply {
     ),
     Detail(NodeId, Result<Detail, ContractError>),
     Invoke(u64, Result<OperationEnd, ContractError>),
+    /// The command of the terminal an operation opens.
+    Terminal(u64, Result<ProgramCall, ContractError>),
+    PlanRun(runs::Asked, Result<RunPlan, ContractError>),
+    Look(u64, Result<Vec<ResourceNode>, ContractError>),
+    /// What was there to remove, and how that went.
+    CleanUp(u64, Vec<ResourceNode>, Result<OperationEnd, ContractError>),
     FollowEnded(Follows, Result<(), ContractError>),
 }
 
@@ -490,6 +546,8 @@ struct Running {
     connection: ServiceConnectionId,
     cancel: CancelToken,
     operation: bool,
+    /// It is not given up when nobody looks at the service any more.
+    outlives: bool,
     /// When a read is given up; its thread is still counted until it
     /// returns.
     deadline: Option<Instant>,
@@ -526,6 +584,19 @@ pub(crate) struct ServicesState {
     /// Operations that started, for their notification.
     started: Vec<u64>,
     calls: u64,
+    tools: exec::Tools,
+    supervisor: ide_process::Supervisor,
+    /// Terminals the owner of the session opens next.
+    opening: Vec<Opening>,
+    runs: runs::Runs,
+}
+
+/// A terminal somebody agreed to, ready to open.
+struct Opening {
+    operation: u64,
+    connection: ServiceConnectionId,
+    line: exec::Line,
+    title: String,
 }
 
 impl Default for ServicesState {
@@ -554,6 +625,10 @@ impl Default for ServicesState {
             newly_reported: Vec::new(),
             started: Vec::new(),
             calls: 0,
+            tools: exec::Tools::default(),
+            supervisor: ide_process::Supervisor::new(),
+            opening: Vec::new(),
+            runs: runs::Runs::default(),
         }
     }
 }
@@ -571,6 +646,9 @@ fn given_up(what: &Call) -> Reply {
         Call::Nodes { ids, operation } => Reply::Nodes(ids.clone(), *operation, Err(late)),
         Call::Detail { node } => Reply::Detail(node.clone(), Err(late)),
         Call::Invoke { operation, .. } => Reply::Invoke(*operation, Err(late)),
+        Call::PlanRun { run, .. } => Reply::PlanRun(run.clone(), Err(late)),
+        Call::Look { run, .. } => Reply::Look(*run, Err(late)),
+        Call::CleanUp { operation, .. } => Reply::CleanUp(*operation, Vec::new(), Err(late)),
     }
 }
 
@@ -636,7 +714,12 @@ fn carry_out(
     call: Call,
 ) -> Carried {
     let check = match &call {
-        Call::Connect | Call::Test | Call::Needs { .. } => still_there(provider, cx, to),
+        Call::Connect
+        | Call::Test
+        | Call::Needs { .. }
+        | Call::PlanRun { .. }
+        | Call::Look { .. }
+        | Call::CleanUp { .. } => still_there(provider, cx, to),
         Call::Invoke { plan, .. } => checked_again(provider, kind, cx, to, plan),
         _ => Ok(None),
     };
@@ -746,29 +829,75 @@ fn answer(
             action,
             nodes,
             sink,
-            plan: _,
-        } => Reply::Invoke(operation, provider.invoke(cx, to, &action, &nodes, &sink)),
+            plan,
+        } => match nodes.first().filter(|_| plan.terminal) {
+            Some(node) => Reply::Terminal(
+                operation,
+                provider.terminal(cx, to, &action, node).map(|t| t.call),
+            ),
+            None => Reply::Invoke(operation, provider.invoke(cx, to, &action, &nodes, &sink)),
+        },
+        Call::PlanRun { run, request, .. } => {
+            Reply::PlanRun(run, provider.plan_run(cx, to, &request))
+        }
+        Call::Look { run, mark, ids } => {
+            let mut found = match mark {
+                Some(mark) => provider.created_by(cx, to, &mark),
+                None => provider.nodes(cx, to, &ids),
+            };
+            if let Ok(nodes) = &mut found {
+                bound_nodes(nodes, kind);
+            }
+            Reply::Look(run, found)
+        }
+        Call::CleanUp {
+            operation, mark, ..
+        } => match provider.created_by(cx, to, &mark) {
+            Err(err) => Reply::CleanUp(operation, Vec::new(), Err(err)),
+            Ok(mut made) => {
+                let cut = bound_nodes(&mut made, kind);
+                let ids: Vec<NodeId> = made.iter().map(|n| n.id.clone()).collect();
+                let end = if ids.is_empty() {
+                    Ok(OperationEnd::Completed {
+                        message: String::new(),
+                    })
+                } else {
+                    provider.clean_up(cx, to, &mark, &ids)
+                };
+                let end = match end {
+                    Ok(OperationEnd::Completed { .. }) if cut => Ok(OperationEnd::Uncertain {
+                        reason: "it created more than Sorite could list".into(),
+                    }),
+                    end => end,
+                };
+                Reply::CleanUp(operation, made, end)
+            }
+        },
     }
 }
 
-/// What a provider is told about a connection, for one call.
-fn context_for(
-    secrets: &Option<connections::SecretLookup>,
-    id: ServiceConnectionId,
-    c: &Connection,
-) -> ConnectionContext {
-    let names = c.secrets.clone();
-    ConnectionContext {
-        connection: id,
-        connection_kind: c.connection_kind.clone(),
-        settings: Arc::clone(&c.settings),
-        endpoint: c
-            .access
-            .as_ref()
-            .and_then(|a| a.endpoint.as_deref())
-            .unwrap_or_default()
-            .into(),
-        secrets: match secrets {
+/// What a connection is reached with.
+struct Reach<'a> {
+    secrets: &'a Option<connections::SecretLookup>,
+    kinds: &'a BTreeMap<String, Kind>,
+    tools: &'a exec::Tools,
+    supervisor: &'a ide_process::Supervisor,
+}
+
+impl Reach<'_> {
+    /// What a provider is told about a connection, for one call. It can
+    /// run its program for `classes`; without them, not at all.
+    fn context(
+        &self,
+        id: ServiceConnectionId,
+        c: &Connection,
+        classes: Option<&[ServiceClass]>,
+        cancel: &CancelToken,
+        deadline: Option<Instant>,
+    ) -> ConnectionContext {
+        let names = c.secrets.clone();
+        let endpoint: Arc<str> = c.allowed_place().into();
+        let secrets = match self.secrets {
             Some(lookup) if !names.is_empty() => {
                 let lookup = Arc::clone(lookup);
                 CallSecrets::new(move |field| {
@@ -779,7 +908,30 @@ fn context_for(
                 })
             }
             _ => CallSecrets::default(),
-        },
+        };
+        let program = match (classes, self.kinds.get(&c.kind)) {
+            (Some(classes), Some(kind)) => exec::Broker {
+                supervisor: self.supervisor.clone(),
+                kind: Arc::clone(&kind.descriptor),
+                tool: self.tools.get(&c.kind),
+                connection: id,
+                endpoint: Arc::clone(&endpoint),
+                classes: classes.to_vec(),
+                secrets: secrets.clone(),
+                cancel: cancel.clone(),
+                deadline,
+            }
+            .into_program(),
+            _ => CallProgram::default(),
+        };
+        ConnectionContext {
+            connection: id,
+            connection_kind: c.connection_kind.clone(),
+            settings: Arc::clone(&c.settings),
+            endpoint,
+            secrets,
+            program,
+        }
     }
 }
 
@@ -813,6 +965,13 @@ impl ServicesState {
             return Err("this build of Sorite has no provider for it".into());
         }
         Ok(())
+    }
+
+    /// Whether something that runs in a service may go on.
+    fn may_go_on(&self, id: ServiceConnectionId) -> bool {
+        self.connections.get(&id).is_some_and(|c| {
+            self.usable(&c.kind).is_ok() && c.may(&[ServiceClass::Execute]).is_ok()
+        })
     }
 
     fn changed(cx: &mut Cx<'_>, connection: ServiceConnectionId, nodes: Vec<NodeId>) {
@@ -852,7 +1011,7 @@ impl ServicesState {
         let mut at = 0;
         while self.running.len() < MAX_CALLS_ALL && at < self.pending.len() {
             let p = &self.pending[at];
-            let operation = matches!(p.call, Call::Invoke { .. });
+            let operation = p.call.operation().is_some();
             let (mut calls, mut operations) = (0, 0);
             for r in self.running.values() {
                 if r.connection == p.connection {
@@ -893,10 +1052,8 @@ impl ServicesState {
             return;
         }
         let cancel = CancelToken::new();
-        let operation = match &p.call {
-            Call::Invoke { operation, .. } => Some(*operation),
-            _ => None,
-        };
+        let operation = p.call.operation();
+        let outlives = p.call.outlives_views();
         // An operation has no deadline: only the person, or the service,
         // ends it.
         let deadline = operation.is_none().then(|| cx.now + READ_TIME);
@@ -905,7 +1062,19 @@ impl ServicesState {
             cancel.clone(),
             deadline.map_or(Deadline::NONE, Deadline::at),
         );
-        let to = context_for(&self.secrets, p.connection, connection);
+        let to = Reach {
+            secrets: &self.secrets,
+            kinds: &self.kinds,
+            tools: &self.tools,
+            supervisor: &self.supervisor,
+        }
+        .context(
+            p.connection,
+            connection,
+            p.call.classes(),
+            &cancel,
+            deadline,
+        );
         if let Some(op) = operation
             && let Some(op) = connection.operations.iter_mut().find(|o| o.view.id == op)
         {
@@ -927,6 +1096,7 @@ impl ServicesState {
                 moved: None,
             });
             to.secrets.end();
+            to.program.end();
             let _ = answers.send(Answer {
                 ticket,
                 connection: id,
@@ -943,6 +1113,7 @@ impl ServicesState {
                 connection: id,
                 cancel,
                 operation: operation.is_some(),
+                outlives,
                 deadline,
                 what: Some(what),
             },
@@ -959,11 +1130,10 @@ impl ServicesState {
 
     /// Cancel the reads of a connection, and its operations when asked.
     fn cancel_calls(&mut self, connection: ServiceConnectionId, operations: bool) {
-        self.pending.retain(|p| {
-            p.connection != connection || (!operations && matches!(p.call, Call::Invoke { .. }))
-        });
+        self.pending
+            .retain(|p| p.connection != connection || (!operations && p.call.outlives_views()));
         for r in self.running.values_mut() {
-            if r.connection == connection && (operations || !r.operation) {
+            if r.connection == connection && (operations || !r.outlives) {
                 if !r.operation {
                     r.what = None;
                 }
@@ -1050,8 +1220,19 @@ impl ServicesState {
         Self::changed(cx, id, Vec::new());
     }
 
-    fn context(&self, id: ServiceConnectionId, c: &Connection) -> ConnectionContext {
-        context_for(&self.secrets, id, c)
+    fn context(
+        &self,
+        id: ServiceConnectionId,
+        c: &Connection,
+        cancel: &CancelToken,
+    ) -> ConnectionContext {
+        Reach {
+            secrets: &self.secrets,
+            kinds: &self.kinds,
+            tools: &self.tools,
+            supervisor: &self.supervisor,
+        }
+        .context(id, c, Some(&[ServiceClass::Inspect]), cancel, None)
     }
 
     /// Connect what is shown and not connected.
@@ -1089,7 +1270,7 @@ impl ServicesState {
         );
         let cancel = CancelToken::new();
         let context = CallContext::new(Caller::User, cancel.clone(), Deadline::NONE);
-        let to = self.context(id, c);
+        let to = self.context(id, c, &cancel);
         let (answers, waker, epoch) = (self.answers.0.clone(), Arc::clone(cx.waker), c.epoch);
         std::thread::Builder::new()
             .name("services-follow".into())
@@ -1097,6 +1278,7 @@ impl ServicesState {
                 let result = catch_unwind(AssertUnwindSafe(|| body(&*provider, &context, &to)))
                     .unwrap_or_else(|_| Err(stopped()));
                 to.secrets.end();
+                to.program.end();
                 let _ = answers.send(Answer {
                     ticket,
                     connection: id,
@@ -1150,10 +1332,20 @@ impl ServicesState {
     ) {
         // An operation's end is recorded whatever happened to the
         // connection meanwhile.
-        if let Reply::Invoke(operation, result) = reply {
-            self.operation_ended(cx, id, operation, result);
-            return;
-        }
+        let reply = match reply {
+            Reply::Invoke(operation, result) => {
+                return self.operation_ended(cx, id, operation, result);
+            }
+            Reply::Terminal(operation, result) => {
+                return self.open_terminal(cx, id, operation, result);
+            }
+            Reply::PlanRun(run, result) => return self.run_planned(cx, id, run, result),
+            Reply::Look(run, result) => return self.run_looked(cx, run, result),
+            Reply::CleanUp(operation, made, result) => {
+                return self.cleaned_up(cx, id, operation, made, result);
+            }
+            other => other,
+        };
         if let Reply::Nodes(_, Some(operation), result) = &reply
             && let Some(c) = self.connections.get_mut(&id)
             && let Some(op) = c.operations.iter_mut().find(|o| o.view.id == *operation)
@@ -1164,7 +1356,12 @@ impl ServicesState {
             return;
         };
         match reply {
-            Reply::Invoke(..) => {}
+            // Taken above: they count whoever looks.
+            Reply::Invoke(..)
+            | Reply::Terminal(..)
+            | Reply::PlanRun(..)
+            | Reply::Look(..)
+            | Reply::CleanUp(..) => {}
             Reply::Endpoint(ask, result) => self.take_endpoint(cx, id, ask, result),
             Reply::Needs(plan, result) => self.prepared(cx, *plan, result),
             Reply::Test(result) => {
@@ -1723,17 +1920,34 @@ impl ServicesState {
         let unique: BTreeSet<&NodeId> = nodes.iter().collect();
         if unique.is_empty() || unique.len() > action.max_nodes as usize {
             return Err(ContractError::Limit {
-                what: format!("{} takes 1 to {} at once", action.title, action.max_nodes),
+                what: match action.max_nodes {
+                    1 => format!("{} is for one at a time", action.title),
+                    n => format!("{} takes 1 to {n} at once", action.title),
+                },
             });
         }
         let mut known = Vec::new();
         for node in unique {
-            let n = c.node(node).ok_or(ContractError::Stale)?;
-            if !action.kinds.contains(&n.kind) {
-                return Err(ContractError::Unsupported);
-            }
-            known.push((n.id.clone(), n.kind.clone(), n.label.clone()));
+            known.push(c.node(node).ok_or(ContractError::Stale)?);
         }
+        Self::planned(id, c, kind, action, &known)
+    }
+
+    /// What `action` on these resources would be, if it is allowed.
+    fn planned(
+        id: ServiceConnectionId,
+        c: &Connection,
+        kind: &ServiceKindDescriptor,
+        action: &ServiceAction,
+        nodes: &[&ResourceNode],
+    ) -> Result<PendingConfirmation, ContractError> {
+        if nodes.iter().any(|n| !action.kinds.contains(&n.kind)) {
+            return Err(ContractError::Unsupported);
+        }
+        let known: Vec<_> = nodes
+            .iter()
+            .map(|n| (n.id.clone(), n.kind.clone(), n.label.clone()))
+            .collect();
         c.may(&action.classes)?;
         Ok(PendingConfirmation {
             view: ServiceConfirmation {
@@ -1762,6 +1976,7 @@ impl ServicesState {
             nodes: known,
             asks: action.needs_confirmation(),
             prepares: !action.may_need.is_empty(),
+            terminal: action.terminal,
         })
     }
 
@@ -2000,6 +2215,44 @@ impl ServicesState {
         Self::changed(cx, id, Vec::new());
     }
 
+    /// The provider named the command of a terminal: check it and hand it
+    /// to the owner of the session, unless the person has turned back.
+    fn open_terminal(
+        &mut self,
+        cx: &mut Cx<'_>,
+        id: ServiceConnectionId,
+        operation: u64,
+        call: Result<ProgramCall, ContractError>,
+    ) {
+        let line = call.and_then(|call| {
+            let c = self.connections.get(&id).ok_or(ContractError::Stale)?;
+            let op = self.operation(operation).ok_or(ContractError::Stale)?;
+            if op.view.state != OperationState::Running {
+                return Err(ContractError::Cancelled);
+            }
+            c.may(&[ServiceClass::Execute])?;
+            let kind = self.descriptor(&c.kind).ok_or(ContractError::Unsupported)?;
+            let line = exec::line(
+                kind,
+                &self.tools.get(&c.kind),
+                c.allowed_place(),
+                &call,
+                &[ServiceClass::Execute],
+            )?;
+            let target = op.view.targets.first().map_or("", String::as_str);
+            Ok((line, format!("{target} · {}", c.name)))
+        });
+        match line {
+            Ok((line, title)) => self.opening.push(Opening {
+                operation,
+                connection: id,
+                line,
+                title,
+            }),
+            Err(err) => self.operation_ended(cx, id, operation, Err(err)),
+        }
+    }
+
     fn operation_ended(
         &mut self,
         cx: &mut Cx<'_>,
@@ -2078,6 +2331,7 @@ impl ServicesState {
                     .filter_map(|c| c.retry_at),
             )
             .chain(self.streams.next_deadline())
+            .chain(self.runs.next_deadline())
             .min()
     }
 }
@@ -2093,6 +2347,10 @@ fn with_error(reply: Reply, err: ContractError) -> Reply {
         Reply::Nodes(ids, op, _) => Reply::Nodes(ids, op, Err(err)),
         Reply::Detail(n, _) => Reply::Detail(n, Err(err)),
         Reply::Invoke(op, _) => Reply::Invoke(op, Err(err)),
+        Reply::Terminal(op, _) => Reply::Terminal(op, Err(err)),
+        Reply::PlanRun(run, _) => Reply::PlanRun(run, Err(err)),
+        Reply::Look(run, _) => Reply::Look(run, Err(err)),
+        Reply::CleanUp(op, made, _) => Reply::CleanUp(op, made, Err(err)),
         Reply::FollowEnded(f, _) => Reply::FollowEnded(f, Err(err)),
     }
 }
@@ -2197,6 +2455,7 @@ impl Subsystem for ServicesState {
         for w in self.watches.values() {
             w.cancel.cancel();
         }
+        self.supervisor.shutdown(Duration::from_secs(2));
     }
 }
 
@@ -2224,10 +2483,59 @@ pub struct ServiceCounts {
 }
 
 impl Ide {
+    /// Whatever runs under a permission that no longer counts ends now:
+    /// terminals and runs, whoever took the permission back.
+    fn services_end_unallowed(&mut self) {
+        let terminals = self.terminals.of_services();
+        let runs = self.tasks.of_services();
+        if terminals.is_empty() && runs.is_empty() {
+            return;
+        }
+        let state = &self.service_connections;
+        let ended = |id: &ServiceConnectionId| !state.may_go_on(*id);
+        let terminals: Vec<_> = terminals.into_iter().filter(|(_, c)| ended(c)).collect();
+        let runs: BTreeSet<_> = runs.into_iter().filter(ended).collect();
+        for (terminal, _) in terminals {
+            self.close_terminal(terminal);
+        }
+        if !runs.is_empty() {
+            let crate::session::Parts { mut cx, tasks, .. } = self.parts(Instant::now());
+            tasks.end_services(&mut cx, &runs, "the service may no longer be used");
+        }
+    }
+
+    /// Open the terminals the person agreed to.
+    fn services_open_terminals(&mut self) {
+        for o in std::mem::take(&mut self.service_connections.opening) {
+            let allowed = self.service_connections.may_go_on(o.connection);
+            let opened = if allowed {
+                let crate::session::Parts {
+                    mut cx, terminals, ..
+                } = self.parts(Instant::now());
+                terminals
+                    .open_service(&mut cx, o.connection, o.title, &o.line.tool, o.line.args)
+                    .map_err(|reason| ContractError::Failed { reason })
+            } else {
+                Err(ContractError::Cancelled)
+            };
+            let end = opened.map(|_| OperationEnd::Completed {
+                message: "The terminal is open".into(),
+            });
+            self.with_services(|state, cx| {
+                state.operation_ended(cx, o.connection, o.operation, end);
+            });
+        }
+    }
+
+    pub(crate) fn service_supervisor(&self) -> ide_process::Supervisor {
+        self.service_connections.supervisor.clone()
+    }
+
     pub(crate) fn with_services<R>(
         &mut self,
         step: impl FnOnce(&mut ServicesState, &mut Cx<'_>) -> R,
     ) -> R {
+        self.services_follow_tools();
         let crate::session::Parts {
             mut cx,
             service_connections,
@@ -2235,6 +2543,7 @@ impl Ide {
         } = self.parts(Instant::now());
         let out = step(service_connections, &mut cx);
         self.services_forget_output();
+        self.services_end_unallowed();
         out
     }
 
@@ -2373,8 +2682,12 @@ impl Ide {
     /// Tell extensions about service kinds that answered for the first
     /// time (`onServiceKind`), and people about operations. Once per turn.
     pub(crate) fn services_tick(&mut self) {
+        self.services_follow_tools();
         self.services_follow_session();
         self.services_stream_output();
+        self.services_end_unallowed();
+        self.services_open_terminals();
+        self.services_runs_tick();
         let reported = std::mem::take(&mut self.service_connections.newly_reported);
         if !reported.is_empty() {
             self.extensions_services_found(&reported);

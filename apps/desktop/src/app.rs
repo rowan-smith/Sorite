@@ -2036,6 +2036,11 @@ impl SoriteApp {
 
     fn process_events(&mut self, ctx: &egui::Context) {
         let events = self.ide.poll(Instant::now());
+        if let Some(terminal) = self.ide.take_service_terminal() {
+            self.show_view("terminal");
+            self.terminal.model.active = Some(terminal);
+            self.terminal.model.error = None;
+        }
         self.history_context_frame();
         // A saved workspace opened in place of the folders: its own layout.
         if self.ide.workspace_epoch() != self.workspace_epoch {
@@ -2756,6 +2761,14 @@ impl SoriteApp {
         id: ide_workbench::term::TerminalId,
         target: ide_workbench::model::terminal::LinkTarget,
     ) {
+        // A file named inside a service is not one of this computer, even
+        // when one here has the same path.
+        if self.ide.terminal_service(id).is_some() {
+            self.notify(Notice::Info(
+                "That file is inside the service, not on this computer.".into(),
+            ));
+            return;
+        }
         let root = self.ide.terminal_root(id).map(Path::to_path_buf);
         self.open_link_under(root.as_deref(), target);
     }

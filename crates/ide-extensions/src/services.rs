@@ -6,7 +6,7 @@
 
 use ide_contracts::{
     QualifiedId, ServiceAction, ServiceConnectionKind, ServiceFacet, ServiceKindDescriptor,
-    ServiceMetric, ServiceResourceKind, ServiceStream,
+    ServiceMetric, ServiceProgram, ServiceResourceKind, ServiceRunType, ServiceStream,
 };
 use serde::Deserialize;
 
@@ -43,6 +43,12 @@ pub struct ServiceContribution {
     /// What somebody who may use it can do to the computer it runs on.
     #[serde(default)]
     pub access_note: Option<String>,
+    /// The program Sorite runs for the service, and what for.
+    #[serde(default)]
+    pub program: Option<ServiceProgram>,
+    /// What a run configuration can start in it.
+    #[serde(default)]
+    pub run_types: Vec<ServiceRunType>,
 }
 
 impl ServiceContribution {
@@ -61,6 +67,8 @@ impl ServiceContribution {
             streams: self.streams.clone(),
             metrics: self.metrics.clone(),
             access_note: self.access_note.clone(),
+            program: self.program.clone(),
+            run_types: self.run_types.clone(),
         })
     }
 }

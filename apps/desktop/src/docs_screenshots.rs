@@ -2948,6 +2948,121 @@ fn service_connections(theme: &str) {
     shoot(&mut h, "architecture/services/moved", theme);
 }
 
+/// A terminal inside a service, and a run configuration that starts
+/// something there. (The test service again; its program is a stand-in.)
+fn service_runs(theme: &str) {
+    use ide_core::commands::ids;
+    use ide_core::contracts::{ProgramCall, ServiceClass};
+    use ide_workbench::model::services::{Pick, SERVICES_VIEW};
+    let program = format!("farm{}", std::env::consts::EXE_SUFFIX);
+    let ws = example(theme, "rust").file(
+        ".sorite/run.toml",
+        r#"version = 1
+
+[[configuration]]
+id = "worker"
+name = "Mail worker"
+type = "service"
+env = [{ name = "MAIL_PASSWORD", secret = "mail" }]
+
+[configuration.service]
+service = "sorite.example/farm"
+connection = "Build farm"
+run = "worker"
+settings = { queue = "queue-1", size = "large", retry = "true", labels = "team=mail" }
+
+[[configuration]]
+id = "api"
+name = "API"
+type = "custom"
+program = "cargo"
+args = ["run"]
+
+[[configuration]]
+id = "shop"
+name = "Shop"
+type = "compound"
+components = [
+  { configuration = "worker", ready = "healthy" },
+  { configuration = "api", after = ["worker"] },
+]
+"#,
+    );
+    let tools = tempfile::tempdir().unwrap();
+    let program = tools.path().join(program);
+    std::fs::copy(super::fake_proc(), &program).unwrap();
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    let ide = &mut h.state_mut().ide;
+    let control = ide.register_synthetic_service();
+    ide.service_program_for_test(ide_core::services::synthetic::KIND, program);
+    let id = ide.connect_synthetic_service("Build farm");
+    for class in [ServiceClass::Operate, ServiceClass::Execute] {
+        ide.service_allow_for_test(id, class);
+    }
+    *control.command.lock().unwrap() = Some(ProgramCall::new(
+        "console",
+        [
+            "out:mailer:/work$ ls",
+            "out:config.toml  mail  queue-1",
+            "out:mailer:/work$ tail -n 2 mail/today.log",
+            "out:09:41:07 sent 7 messages",
+            "out:09:41:12 waiting for queue-1",
+            "sleep:600000",
+        ],
+    ));
+    h.state_mut().shell.change_layout(|l| l.panel_height = 420);
+    h.state_mut().show_view(SERVICES_VIEW);
+    let row = |app: &SoriteApp, label: &str| {
+        app.services
+            .view
+            .built()
+            .iter()
+            .position(|r| r.label == label)
+    };
+    wait_until(&mut h, "the groups", |app| row(app, "Workers").is_some());
+    let key = h.state().services.view.built()[row(h.state(), "Workers").unwrap()]
+        .key
+        .clone();
+    h.state_mut().services.view.toggle(&key);
+    wait_until(&mut h, "the workers", |app| row(app, "mailer").is_some());
+    let at = row(h.state(), "mailer").unwrap();
+    h.state_mut().services.view.pick(at, Pick::Only);
+    let app = h.state_mut();
+    app.services.view.act(&mut app.ide, "terminal");
+    settle(&mut h);
+    shoot(&mut h, "architecture/services/terminal-question", theme);
+    let question = h.state().ide.service_confirmation().unwrap().id;
+    h.state_mut().ide.service_confirm(question).unwrap();
+    wait_until(&mut h, "the terminal", |app| {
+        app.ide
+            .terminals()
+            .first()
+            .and_then(|(t, _)| app.ide.terminal(*t))
+            .is_some_and(|t| t.contents().contains("waiting for"))
+    });
+    settle(&mut h);
+    shoot(&mut h, "architecture/services/terminal", theme);
+
+    *control.command.lock().unwrap() = None;
+    *control.elevated.lock().unwrap() =
+        Some("It mounts a folder of this computer, and can change its files".into());
+    let app = h.state_mut();
+    app.ide
+        .set_run_secret("mail", Some("example-only".into()))
+        .unwrap();
+    app.ide.select_run_configuration("worker").unwrap();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(ids::EDIT_CONFIGURATIONS, &ctx);
+    wait_until(&mut h, "the preview", |app| {
+        app.ide
+            .run_configuration_preview("worker", ide_core::run_sessions::RunMode::Run)
+            .is_ok_and(|p| p.components[0].agree.is_some())
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/tasks/service-configuration", theme);
+}
+
 const FASTAPI_MAIN: &str = r#""""Orders of the shop."""
 
 from fastapi import APIRouter, Depends, FastAPI
@@ -3555,6 +3670,11 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/ai/agents", ai_agents, BOTH),
     ("architecture/services/services", services, BOTH),
     ("architecture/services/suggested", service_connections, BOTH),
+    (
+        "architecture/services/terminal-question",
+        service_runs,
+        BOTH,
+    ),
     ("guides/ai/agent-definition", ai_management, BOTH),
     ("guides/ai/agent-freshness", ai_agent_freshness, BOTH),
     ("guides/ai/external-agent", ai_external_agent, BOTH),

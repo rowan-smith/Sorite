@@ -117,6 +117,17 @@ pub enum TaskCommand {
     /// A command the user configured: a program (a name looked up on
     /// `PATH`, or a path) and its arguments.
     Custom { program: String, args: Vec<String> },
+    /// A service provider's declared command for a run configuration
+    /// (DS-005), checked and complete: nothing is looked up or inherited.
+    Service {
+        connection: ide_contracts::ServiceConnectionId,
+        /// The full id of the service kind.
+        service: String,
+        program: PathBuf,
+        args: Vec<String>,
+        /// What the program's installation needs.
+        env: Vec<(String, String)>,
+    },
 }
 
 /// An environment variable set for a task. Values marked secret are masked
@@ -182,6 +193,11 @@ impl TaskConfig {
 
     pub fn is_custom(&self) -> bool {
         matches!(self.command, TaskCommand::Custom { .. })
+    }
+
+    /// It belongs to a folder, not to a project.
+    fn is_of_folder(&self) -> bool {
+        !matches!(self.command, TaskCommand::Provider { .. })
     }
 
     fn from_descriptor(task: &TaskDescriptor) -> Self {
@@ -448,6 +464,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub enum Provenance {
     Provider(ProviderId),
     Custom,
+    /// A service, by the full id of its kind.
+    Service(String),
 }
 
 impl fmt::Display for Provenance {
@@ -455,6 +473,7 @@ impl fmt::Display for Provenance {
         match self {
             Provenance::Provider(id) => write!(f, "provider {id}"),
             Provenance::Custom => f.write_str("custom command"),
+            Provenance::Service(id) => write!(f, "service {id}"),
         }
     }
 }
@@ -880,7 +899,7 @@ impl Ide {
         // the project; a custom task is relative to the folder it was given,
         // else the primary root.
         let home = match folder {
-            Some(folder) if config.is_custom() => self
+            Some(folder) if config.is_of_folder() => self
                 .owner_root(folder)
                 .filter(|r| r.root() == folder)
                 .map(|r| r.root().to_path_buf())
@@ -916,6 +935,7 @@ impl Ide {
         let provenance = match &config.command {
             TaskCommand::Provider { provider, .. } => Provenance::Provider(provider.clone()),
             TaskCommand::Custom { .. } => Provenance::Custom,
+            TaskCommand::Service { service, .. } => Provenance::Service(service.clone()),
         };
         let id = RunId(self.tasks.next_run);
         self.tasks.next_run += 1;
@@ -1148,7 +1168,7 @@ impl Ide {
                         }
                     }
                 }
-                TaskCommand::Custom { .. } => None,
+                TaskCommand::Custom { .. } | TaskCommand::Service { .. } => None,
             };
             lock(&run.inner).state = RunState::Starting;
             let supervisor = self.tasks.supervisor.clone();
@@ -1649,6 +1669,36 @@ impl TaskState {
     }
 
     /// Kill runs (and drop queued ones) that `matches` selects.
+    /// The service connections something is running under.
+    pub(crate) fn of_services(&self) -> Vec<ide_contracts::ServiceConnectionId> {
+        self.runs
+            .iter()
+            .filter_map(|r| match &r.config.command {
+                TaskCommand::Service { connection, .. } => {
+                    lock(&r.inner).state.is_active().then_some(*connection)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Kill what runs under these connections, now.
+    pub(crate) fn end_services(
+        &mut self,
+        cx: &mut Cx<'_>,
+        ended: &BTreeSet<ide_contracts::ServiceConnectionId>,
+        reason: &str,
+    ) {
+        self.cancel_where(
+            cx,
+            |run| {
+                matches!(&run.config.command,
+                    TaskCommand::Service { connection, .. } if ended.contains(connection))
+            },
+            reason,
+        );
+    }
+
     fn cancel_where(
         &mut self,
         cx: &mut Cx<'_>,
@@ -1924,6 +1974,7 @@ fn prepare(
                 parser,
             )
         }
+        (TaskCommand::Service { .. }, _) => return prepare_service(run),
         (TaskCommand::Provider { .. }, None) => {
             return Err("the task's provider is not available".into());
         }
@@ -2017,6 +2068,44 @@ fn prepare(
         ErrorMode::Piped
     };
     Ok((spec, parser))
+}
+
+/// A service's command: every part was decided before. The environment is
+/// a clean one, so that nothing Sorite was started with leads the program
+/// anywhere else.
+fn prepare_service(run: &RunShared) -> Result<(ProcessSpec, Box<dyn OutputParser>), String> {
+    let TaskCommand::Service {
+        program, args, env, ..
+    } = &run.config.command
+    else {
+        return Err("not a service's command".into());
+    };
+    check_args(args.iter())?;
+    if !program.is_file() {
+        return Err(format!("`{}` does not exist", program.display()));
+    }
+    let owner = Owner {
+        workspace: run.root.clone(),
+        provider: format!("task:{}", run.config.id),
+        operation: run.id.0,
+    };
+    let mut spec = ProcessSpec::new(program, &run.root, owner)
+        .args(args)
+        .held_by(run.holder);
+    for var in &run.config.env {
+        check_env_name(&var.name)?;
+    }
+    spec.env = env
+        .iter()
+        .map(|(k, v)| (k, v))
+        .chain(run.config.env.iter().map(|v| (&v.name, &v.value)))
+        .map(|(k, v)| (OsString::from(k), OsString::from(v)))
+        .collect();
+    spec.env_policy = ide_process::EnvPolicy::Minimal;
+    spec.stdin = Input::Null;
+    spec.stdout = OutputMode::Piped;
+    spec.stderr = ErrorMode::Piped;
+    Ok((spec, Box::new(RawOutput)))
 }
 
 fn finish(run: &RunShared, state: RunState) {

@@ -50,6 +50,8 @@ A connection to a service, such as a container engine, can be as powerful as an 
 - The permission is for one installation of the extension, one computer and one endpoint. When the connection leads somewhere else, Sorite stops using it and asks again.
 - A project can suggest a connection and nothing more.
 - Secrets are in the credential store and reach the provider for one call.
+- An extension can run only the commands it declares, with the address the person allowed and a clean environment. Terminals and runs in a service end with the permission.
+- A shared run configuration can name a connection and what to do there. It runs only in a trusted folder, and only as far as the person allowed that connection.
 
 How each part works and its limits: [services](./platform/services.md#access).
 

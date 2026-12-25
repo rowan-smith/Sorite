@@ -72,6 +72,7 @@ pub mod semantics;
 pub mod service;
 pub mod service_connections;
 pub mod service_log;
+pub mod service_runs;
 pub mod services;
 pub mod session;
 pub mod sessions;

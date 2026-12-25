@@ -569,6 +569,10 @@ impl TaskDraft {
                 format!("provided by {provider}"),
                 config.extra_args.join("\n"),
             ),
+            // Never in the task list: a run configuration of the person's.
+            TaskCommand::Service { service, .. } => {
+                (true, format!("in the service {service}"), String::new())
+            }
         };
         Self {
             id: Some(config.id.clone()),

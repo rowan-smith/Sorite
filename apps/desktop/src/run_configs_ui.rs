@@ -11,13 +11,17 @@
 
 use eframe::egui::{self, Role, Sense, WidgetInfo};
 use ide_core::Ide;
+use ide_core::contracts::RunFieldKind;
 use ide_core::run_configs::RunSelection;
 use ide_core::run_sessions::{RunMode, RunPreview};
-use ide_core::runconfig::{Console, ProfileMeasure, Readiness, RunKind, Scope, Severity};
+use ide_core::runconfig::{
+    Console, ProfileMeasure, Readiness, RunKind, Scope, ServiceRun, Severity, Until,
+};
 use ide_workbench::model::icons::Icon;
 use ide_workbench::model::run_configs::{
     self as model, ComponentRow, Confirm, Editor, EnvRow, Field, ReadyChoice, Row, StatusItem,
 };
+use ide_workbench::model::service_runs;
 
 use super::SoriteApp;
 use crate::{components, icons, style};
@@ -61,6 +65,9 @@ enum Act {
     Favourite(String, bool),
     /// Confirm a shared configuration's debugger endpoint (P4-026).
     ConfirmEndpoint(String),
+    /// Agree to what a run can do more than usual in its service, in the
+    /// words that were shown (DS-005).
+    Agree(String, String),
     Discard,
     KeepEditing,
     Apply,
@@ -125,6 +132,19 @@ impl SoriteApp {
         // The secret store opens when its editor is shown (it is lazy).
         self.ide.open_credentials();
         let credentials = model::credential_text(&self.ide.credential_status());
+        let services = model::in_services(&self.ide);
+        let service = editor
+            .draft
+            .as_ref()
+            .filter(|d| d.kind == RunKind::Service)
+            .map(|d| service_runs::form(&self.ide, &d.service))
+            .unwrap_or_default();
+        let issues = editor
+            .draft
+            .as_ref()
+            .map(|d| d.all_issues(&self.ide))
+            .unwrap_or_default();
+        editor.prepare(&mut self.ide);
         let preview = (
             editor.preview(&self.ide, RunMode::Run),
             editor.preview(&self.ide, RunMode::Debug),
@@ -166,13 +186,17 @@ impl SoriteApp {
                                     form(
                                         ui,
                                         draft,
-                                        &taken,
-                                        &before_choices,
-                                        &components,
-                                        &secrets,
+                                        &Choices {
+                                            taken: &taken,
+                                            before: &before_choices,
+                                            configurations: &components,
+                                            in_services: &services,
+                                            secrets: &secrets,
+                                            service: &service,
+                                        },
                                     );
                                     ui.add_space(spacing.m);
-                                    problems(ui, &draft.issues(), &editor.errors);
+                                    problems(ui, &issues, &editor.errors);
                                     previews(ui, &preview, &mut acts.borrow_mut());
                                     if !secrets.is_empty() || credentials.1 {
                                         let c = style::colors(ui.ctx());
@@ -235,6 +259,11 @@ impl SoriteApp {
                         editor.errors = vec![e];
                     }
                 }
+                Act::Agree(id, words) => {
+                    if let Err(e) = self.ide.agree_to_service_run(&id, &words) {
+                        editor.errors = vec![e];
+                    }
+                }
                 Act::KeepEditing => editor.confirm = None,
                 Act::Apply => {
                     editor.apply(&mut self.ide);
@@ -263,7 +292,7 @@ fn list_toolbar(ui: &mut egui::Ui, ide: &Ide, editor: &Editor, rows: &[Row], act
     ui.horizontal(|ui| {
         let add = icons::button(ui, Icon::Plus, "Add Configuration");
         egui::Popup::menu(&add).show(|ui| {
-            for kind in model::NEW_KINDS {
+            for kind in model::new_kinds(ide) {
                 if ui.button(model::kind_label(&kind)).clicked() {
                     acts.push(Act::Create(kind));
                     ui.close();
@@ -427,19 +456,22 @@ fn painter_label(ui: &egui::Ui, rect: egui::Rect, text: &str) {
     );
 }
 
+/// What the form offers to choose from.
+struct Choices<'a> {
+    taken: &'a [String],
+    before: &'a [(String, String)],
+    configurations: &'a [(String, String)],
+    in_services: &'a [String],
+    secrets: &'a [String],
+    service: &'a service_runs::ServiceForm,
+}
+
 /// The form of one configuration: name, id, type, where it is kept, and
 /// the fields its type uses.
-fn form(
-    ui: &mut egui::Ui,
-    d: &mut model::Draft,
-    taken: &[String],
-    before_choices: &[(String, String)],
-    configurations: &[(String, String)],
-    secrets: &[String],
-) {
+fn form(ui: &mut egui::Ui, d: &mut model::Draft, from: &Choices<'_>) {
     let mut name = d.name.clone();
     if components::setting_text(ui, "Name", &mut name).changed() {
-        d.set_name(name, taken);
+        d.set_name(name, from.taken);
     }
     if components::setting_text(ui, "Id", &mut d.id).changed() {
         d.id_edited = true;
@@ -521,9 +553,12 @@ fn form(
                     d.profile_kind = [ProfileMeasure::Cpu, ProfileMeasure::Allocations][i];
                 }
             }
-            Field::Environment => environment(ui, &mut d.env, secrets),
-            Field::Before => before(ui, &mut d.before, before_choices),
-            Field::Components => compound(ui, &mut d.components, configurations),
+            Field::Environment => environment(ui, &mut d.env, from.secrets),
+            Field::Before => before(ui, &mut d.before, from.before),
+            Field::Components => {
+                compound(ui, &mut d.components, from.configurations, from.in_services);
+            }
+            Field::Service => service_form(ui, &mut d.service, from.service),
         }
     }
     if !d.platform.is_empty() {
@@ -647,6 +682,99 @@ fn choice(
     r.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, &name));
 }
 
+/// What a configuration does in a service: every field comes from what
+/// the service declares.
+fn service_form(ui: &mut egui::Ui, s: &mut ServiceRun, from: &service_runs::ServiceForm) {
+    let pick = |ui: &mut egui::Ui, label: &str, value: &str, choices: &[(String, String)]| {
+        let mut now = value.to_owned();
+        labelled(ui, label, |ui| {
+            choice(ui, ("service", label), label, &mut now, choices);
+        });
+        now
+    };
+    let id = pick(ui, "Service", &s.service, &from.services);
+    service_runs::set_service(s, &id);
+    if from.connections.is_empty() {
+        return;
+    }
+    let connection = s.connection.clone().unwrap_or_default();
+    let connection = pick(ui, "Connection", &connection, &from.connections);
+    s.connection = (!connection.is_empty()).then_some(connection);
+    let does = pick(ui, "What it does", &service_runs::does(s), &from.does);
+    service_runs::set_does(s, &does);
+    for field in &from.fields {
+        let mut value = s.settings.get(&field.id).cloned().unwrap_or_default();
+        let hint = field.hint.as_deref().unwrap_or_default();
+        match field.kind {
+            RunFieldKind::Text | RunFieldKind::Path => {
+                hinted(ui, &field.title, &mut value, hint);
+            }
+            RunFieldKind::Lines => lines(ui, &field.title, &mut value, hint),
+            RunFieldKind::Choice => {
+                let mut choices = vec![(String::new(), format!("Not set ({hint})"))];
+                if hint.is_empty() {
+                    choices[0].1 = "Not set".into();
+                }
+                choices.extend(field.values.iter().map(|v| (v.id.clone(), v.title.clone())));
+                value = pick(ui, &field.title, &value, &choices);
+            }
+            RunFieldKind::Flag => {
+                let mut on = service_runs::is_on(s, field);
+                if components::setting_toggle(ui, &field.title, &mut on).changed() {
+                    value = if on { "true".into() } else { String::new() };
+                }
+            }
+        }
+        service_runs::set_field(s, &field.id, &value);
+    }
+    if s.action.is_none() {
+        return;
+    }
+    let mut text = s.resources.join("\n");
+    lines(ui, "For", &mut text, "the ids of resources, one per line");
+    s.resources = text.lines().map(str::to_owned).collect();
+    if !from.resources.is_empty() {
+        labelled(ui, "", |ui| {
+            ui.menu_button("Add From Services", |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(style::sizes(ui.ctx()).list)
+                    .show(ui, |ui| {
+                        for (id, name) in &from.resources {
+                            if ui.button(format!("{name}  ·  {id}")).clicked() {
+                                s.resources.push(id.clone());
+                                ui.close();
+                            }
+                        }
+                    });
+            });
+        });
+    }
+    let mut until = usize::from(s.until == Until::Healthy);
+    let options = [
+        "once it was carried out",
+        "once its service says they are well",
+    ];
+    if components::setting_select(ui, "It is done", &mut until, &options).changed() {
+        s.until = [Until::Done, Until::Healthy][until];
+    }
+}
+
+/// Several lines of text.
+fn lines(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str) {
+    labelled(ui, label, |ui| {
+        named(
+            ui.add(
+                egui::TextEdit::multiline(value)
+                    .desired_rows(2)
+                    .hint_text(hint)
+                    .desired_width(style::sizes(ui.ctx()).field)
+                    .font(egui::TextStyle::Monospace),
+            ),
+            label,
+        );
+    });
+}
+
 /// Tasks or configurations run in order before this one.
 fn before(ui: &mut egui::Ui, steps: &mut Vec<String>, choices: &[(String, String)]) {
     labelled(ui, "Before launch", |ui| {
@@ -684,7 +812,12 @@ fn before(ui: &mut egui::Ui, steps: &mut Vec<String>, choices: &[(String, String
 }
 
 /// A compound's configurations, what each waits for and when it is ready.
-fn compound(ui: &mut egui::Ui, rows: &mut Vec<ComponentRow>, choices: &[(String, String)]) {
+fn compound(
+    ui: &mut egui::Ui,
+    rows: &mut Vec<ComponentRow>,
+    choices: &[(String, String)],
+    in_services: &[String],
+) {
     let others: Vec<String> = rows.iter().map(|r| r.configuration.clone()).collect();
     labelled(ui, "Configurations", |ui| {
         ui.vertical(|ui| {
@@ -698,17 +831,23 @@ fn compound(ui: &mut egui::Ui, rows: &mut Vec<ComponentRow>, choices: &[(String,
                         &mut row.configuration,
                         choices,
                     );
-                    let mut ready = ReadyChoice::ALL
-                        .iter()
-                        .position(|r| *r == row.ready)
-                        .unwrap_or(0);
-                    let labels: Vec<&str> = ReadyChoice::ALL.iter().map(|r| r.label()).collect();
+                    // Only a service says how something is.
+                    let rules: Vec<ReadyChoice> = ReadyChoice::ALL
+                        .into_iter()
+                        .filter(|r| {
+                            *r != ReadyChoice::Healthy
+                                || *r == row.ready
+                                || in_services.contains(&row.configuration)
+                        })
+                        .collect();
+                    let mut ready = rules.iter().position(|r| *r == row.ready).unwrap_or(0);
+                    let labels: Vec<&str> = rules.iter().map(|r| r.label()).collect();
                     let r = egui::ComboBox::from_id_salt(("ready", i))
                         .selected_text(labels[ready])
                         .show_index(ui, &mut ready, labels.len(), |k| labels[k]);
                     let name = format!("Component {} is ready", i + 1);
                     r.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, &name));
-                    row.ready = ReadyChoice::ALL[ready];
+                    row.ready = rules[ready];
                     if matches!(row.ready, ReadyChoice::Output | ReadyChoice::Delay) {
                         named(
                             ui.add(
@@ -831,6 +970,9 @@ fn previews(ui: &mut egui::Ui, preview: &Previews, acts: &mut Vec<Act>) {
                                 Some(format!("ready once its output contains “{t}”"))
                             }
                             Readiness::Delay(ms) => Some(format!("ready {ms} ms after it starts")),
+                            Readiness::Healthy => {
+                                Some("ready once its service says that it is well".into())
+                            }
                         };
                         if let Some(ready) = ready {
                             ui.weak(ready);
@@ -840,6 +982,12 @@ fn previews(ui: &mut egui::Ui, preview: &Previews, acts: &mut Vec<Act>) {
                         }
                         for n in &c.notes {
                             ui.colored_label(style::colors(ui.ctx()).warning, n);
+                        }
+                        if let Some(words) = &c.agree {
+                            ui.colored_label(style::colors(ui.ctx()).warning, words);
+                            if ui.button(format!("Agree for {}", c.name)).clicked() {
+                                acts.push(Act::Agree(c.configuration.clone(), words.clone()));
+                            }
                         }
                         if let Some(endpoint) = &c.confirm_endpoint
                             && ui

@@ -882,3 +882,55 @@ fn generations_leases_and_teardown_state() {
     assert!(r.lease_live(&renewed));
     assert!(r.get("a.top").unwrap().is_enabled());
 }
+
+/// DS-005: a service can declare the one program that may be run for it,
+/// terminals and run types. A declaration that leaves open where the
+/// program goes, or names a path, is refused.
+#[test]
+fn a_service_declares_its_program_and_run_types() {
+    let text = |program: &str, action: &str| {
+        format!(
+            "manifest_version = 6\nid = \"a.farm\"\nname = \"Farm\"\nversion = \"1.0.0\"\n\
+             publisher = \"a\"\ndescription = \"A farm.\"\nlicense = \"MIT\"\n\
+             categories = [\"services\"]\nactivation = [\"onServiceKind:a.farm/farm\"]\n\n\
+             [host]\napi = \"^0.1\"\n\n\
+             [[contributes.services]]\nid = \"farm\"\ntitle = \"Farm\"\n\
+             connection_kinds = [{{ id = \"local\", title = \"This computer\" }}]\n\
+             resource_kinds = [{{ id = \"worker\", title = \"Worker\" }}]\n\
+             [[contributes.services.actions]]\nid = \"shell\"\ntitle = \"Open Terminal\"\n\
+             kinds = [\"worker\"]\nterminal = true\n{action}\n\
+             [contributes.services.program]\n{program}\n\
+             [[contributes.services.program.commands]]\nid = \"run\"\nwords = [\"run\"]\n\
+             classes = [\"execute\"]\nrefuse = [\"--at\"]\n\
+             [[contributes.services.run_types]]\nid = \"worker\"\ntitle = \"Worker\"\n\
+             classes = [\"execute\"]\n\
+             fields = [{{ id = \"queue\", title = \"Queue\", required = true }}]\n"
+        )
+    };
+    let good = "tool = \"farm\"\nendpoint_args = [\"--at\", \"{endpoint}\"]";
+    let execute = "classes = [\"execute\"]\nmax_nodes = 1";
+    let manifest = Manifest::parse(&text(good, execute)).unwrap();
+    let service = &manifest.contributes.services[0];
+    assert_eq!(service.program.as_ref().unwrap().tool, "farm");
+    assert_eq!(service.run_types[0].fields[0].id, "queue");
+    assert!(service.actions[0].terminal);
+    for (program, action, why) in [
+        (
+            "tool = \"../farm\"\nendpoint_args = [\"{endpoint}\"]",
+            execute,
+            "a path",
+        ),
+        (
+            "tool = \"farm\"\nendpoint_args = [\"--at\"]",
+            execute,
+            "no place",
+        ),
+        (
+            good,
+            "classes = [\"operate\"]\nmax_nodes = 1",
+            "a terminal that does not run code",
+        ),
+    ] {
+        assert!(Manifest::parse(&text(program, action)).is_err(), "{why}");
+    }
+}

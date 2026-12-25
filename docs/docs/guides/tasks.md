@@ -39,3 +39,15 @@ Each project's interpreter, SDK, JDK, Node.js or compiler is chosen in the [Deve
 ## Your own commands
 
 **+ Command…** in the Tasks panel (**New Command…** in the native Run window) adds a program with arguments (one per line, no shell), a folder and environment variables. See [tasks and terminal](../architecture/tasks.md) for the safety rules and limits.
+
+## Something in a service {#services}
+
+When an extension offers a service, a run configuration can use it. In **Run/Debug Configurations**, press **+** and choose **Service**. Pick the connection and what it does, and fill in the fields the service asks for.
+
+![The configuration editor with a worker of a test service: service, connection, what it does, and the fields of the service. Below, what Run starts, a password shown as dots, and a sentence to agree to.](/img/docs/guides/tasks/service-configuration-dark.png)
+
+- **What Run starts** shows the exact command. If the service says that it can do more than usual, read that sentence and agree to it first.
+- **Stop** also removes what this run created. Whatever was there before stays.
+- To start something before your program, add the configuration under **Before launch** of the other one, or combine both in a compound and choose **once its service says it is well**.
+
+No extension of Sorite offers a service yet; the picture shows a test service. More: [run configurations](../architecture/run-configurations.md#services).

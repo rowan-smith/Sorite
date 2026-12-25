@@ -1018,6 +1018,7 @@ mod tests {
                 ("start", Some("Farm may not be used to operate")),
                 ("stop", Some("Farm may not be used to operate")),
                 ("remove", Some("Farm may not be used to destroy")),
+                ("terminal", Some("Open Terminal is for one at a time")),
             ]
         );
         // A group has no actions.

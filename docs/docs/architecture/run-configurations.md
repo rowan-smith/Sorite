@@ -61,6 +61,48 @@ stateDiagram-v2
 - **Secrets** reach the program's environment only. Every value, whatever its length, is masked as `******` in kept task output and in the lines output parsers see, so it never reaches problems, notifications or logs; a long line kept in parts never cuts a value in two. A very short value may mask ordinary text too.
 - **Folders.** A custom command runs in its configuration's folder: the folder its `root` label names, else the folder whose `.sorite/run.toml` holds it, with that folder's trust.
 
+## In a service {#services}
+
+A configuration of type `service` uses a [service connection](./platform/services.md#runs). It starts something the service declares, or carries out an action on resources that are there:
+
+```toml
+[[configuration]]
+id = "worker"
+name = "Mail worker"
+type = "service"
+env = [{ name = "MAIL_PASSWORD", secret = "mail" }]
+
+[configuration.service]
+service = "example.farm/farm"
+connection = "Build farm"      # a name; without one, the only connection
+run = "worker"
+settings = { queue = "queue-1", size = "large" }
+
+[[configuration]]
+id = "store"
+name = "Start the store"
+type = "service"
+
+[configuration.service]
+service = "example.farm/farm"
+action = "start"
+resources = ["stores/1"]
+until = "healthy"              # or "done", the default
+```
+
+| | Starts something (`run`) | Carries out an action (`action`) |
+|---|---|---|
+| Runs as | A task: output, limits and masking as for every other | An operation, listed in Services |
+| Ready | By its component's rule. `ready = "healthy"` waits until the service says that what it created is well | Once it is done, or once its resources are well |
+| Stop | Ends the task, then removes what this run created | Cancels what is still going on. What was done stays |
+| Cannot be used | Without Execute, unless its type needs less | When it asks each time (removing, running code) |
+
+- **Before launch.** Another configuration can name one in `before`. For an action that is a step which has to succeed; when it fails, what depends on it never starts. A step gets at most 300 seconds.
+- **Checked twice:** in the editor against what the service declares, and again when it starts, together with the folder's trust and the connection's permission.
+- **A shared file names a connection, never defines one.** On a computer without that connection the configuration says so.
+- **Values stay here.** The provider learns the names of the variables, not what they hold.
+- **What a run leaves** when Sorite itself ends while it runs is not removed afterwards. It carries a mark that starts with `sorite-`.
+
 ## Commands and presentation
 
 All six are in the Run category, in the palette, main menu and toolbar. Every one has access class `Command`.

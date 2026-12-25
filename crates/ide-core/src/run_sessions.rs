@@ -20,11 +20,14 @@ use ide_languages::provider::TaskAction;
 
 use crate::Ide;
 use crate::invalidations::Invalidation;
-use crate::runconfig::{EnvEntry, EnvEntryValue, Readiness, RunConfiguration, RunKind};
+use crate::runconfig::{EnvEntry, EnvEntryValue, Readiness, RunConfiguration, RunKind, Until};
+use crate::services::ServiceRunState;
 use crate::tasks::{EnvOverride, RunId, RunState, TaskCommand, TaskConfig, TaskId};
 
 /// Sessions kept (running ones plus the most recent finished).
 pub const MAX_SESSIONS: usize = 16;
+/// How long something in a service is waited for when nothing else says.
+const LONGEST_STEP: Duration = Duration::from_secs(crate::runconfig::DEFAULT_READY_TIMEOUT_SECS);
 
 /// Run without the debugger, or debug.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +80,9 @@ pub struct PreviewComponent {
     /// An endpoint from a shared file the person must confirm before a
     /// debugger attaches to it (P4-026).
     pub confirm_endpoint: Option<String>,
+    /// What it can do more than usual in its service, in the service's
+    /// words, which the person has to agree to first (DS-005).
+    pub agree: Option<String>,
 }
 
 /// What a person reads before a debugger attaches to an endpoint.
@@ -137,7 +143,11 @@ pub struct ComponentRun {
     pub runs: Vec<RunId>,
     /// The debug session it owns.
     pub debug: Option<u64>,
+    /// What it started in services, oldest first.
+    pub services: Vec<u64>,
     started: Option<Instant>,
+    /// When the step before that runs in a service began.
+    step_started: Option<Instant>,
     /// Steps before it that were started.
     reached: usize,
     /// It got past its steps before (the program, build or debugger was
@@ -251,7 +261,16 @@ fn ready_rule(ready: &Readiness) -> String {
         Readiness::Exited => "waiting for it to exit".into(),
         Readiness::Output(text) => format!("waiting for output `{text}`"),
         Readiness::Delay(ms) => format!("{ms} ms after it started"),
+        Readiness::Healthy => "waiting for the service to say that it is well".into(),
     }
+}
+
+fn not_ready(within: Duration, rule: &Readiness) -> String {
+    format!(
+        "not ready within {} s ({})",
+        within.as_secs(),
+        ready_rule(rule)
+    )
 }
 
 /// One component as planned: the configuration (platform applied), what
@@ -308,7 +327,27 @@ impl Ide {
                     (e.name.clone(), value)
                 })
                 .collect();
-            let (program, args, cwd) = match self.preview_command(&config, debugger) {
+            let mut agree = None;
+            let command = if config.kind == RunKind::Service {
+                match self.service_run_preview(&config) {
+                    Ok(crate::services::ServicePreview::Asking) => {
+                        notes.push("The service is asked for the command.".to_owned());
+                        Ok((String::new(), Vec::new(), None))
+                    }
+                    Ok(crate::services::ServicePreview::Line {
+                        program,
+                        args,
+                        agree: words,
+                    }) => {
+                        agree = words;
+                        Ok((program, args, None))
+                    }
+                    Err(e) => Err(e),
+                }
+            } else {
+                self.preview_command(&config, debugger)
+            };
+            let (program, args, cwd) = match command {
                 Ok(found) => found,
                 Err(e) => {
                     notes.push(e);
@@ -347,6 +386,7 @@ impl Ide {
                 ready_within,
                 notes,
                 confirm_endpoint,
+                agree,
             });
         }
         Ok(RunPreview {
@@ -391,6 +431,9 @@ impl Ide {
             TaskCommand::Custom { program, args } => (program.clone(), args.clone()),
             TaskCommand::Provider { task: name, .. } => {
                 (format!("{} task `{name}`", config.kind), Vec::new())
+            }
+            TaskCommand::Service { program, args, .. } => {
+                (program.display().to_string(), args.clone())
             }
         };
         args.extend(task.extra_args.iter().cloned());
@@ -439,6 +482,12 @@ impl Ide {
                 }
             }
         }
+        if holder != ide_process::Holder::Person
+            && components.iter().any(|c| self.uses_a_service(&c.config))
+        {
+            // The permission to use a service is the person's (ADR 0068).
+            return Err("only you can use a service".into());
+        }
         let entry = self.run_configuration(id).ok_or("no such configuration")?;
         let name = entry.config.name.clone();
         let session_id = RunSessionId(self.run_configs.next_session);
@@ -460,7 +509,9 @@ impl Ide {
                     ready_within: p.ready_within,
                     runs: Vec::new(),
                     debug: None,
+                    services: Vec::new(),
                     started: None,
+                    step_started: None,
                     reached: 0,
                     launched: false,
                     config: p.config,
@@ -603,6 +654,29 @@ impl Ide {
 
     /// When a component's readiness delay ends.
     pub(crate) fn run_sessions_deadline(&self) -> Option<Instant> {
+        self.run_configs
+            .sessions
+            .iter()
+            .flat_map(|s| &s.components)
+            .filter(|c| c.state == ComponentState::Started && c.config.kind == RunKind::Service)
+            .filter_map(|c| Some(c.started? + c.ready_within.unwrap_or(LONGEST_STEP)))
+            .chain(self.steps_deadline())
+            .chain(self.starts_deadline())
+            .min()
+    }
+
+    /// When the step before that runs in a service has taken too long.
+    fn steps_deadline(&self) -> Option<Instant> {
+        self.run_configs
+            .sessions
+            .iter()
+            .flat_map(|s| &s.components)
+            .filter(|c| matches!(c.state, ComponentState::Before(_)) && !c.services.is_empty())
+            .filter_map(|c| Some(c.step_started? + LONGEST_STEP))
+            .min()
+    }
+
+    fn starts_deadline(&self) -> Option<Instant> {
         self.run_configs
             .sessions
             .iter()
@@ -1117,22 +1191,141 @@ impl Ide {
     }
 
     fn start_before(&mut self, c: &mut ComponentRun, step: usize) {
+        c.reached = step + 1;
+        if let Some(config) = self.before_service(&c.config.before[step]) {
+            c.state = match self.start_service(c, &config) {
+                Ok(()) => ComponentState::Before(step),
+                Err(e) => ComponentState::Failed(format!("{}: {e}", c.config.before[step])),
+            };
+            return;
+        }
         let result = self
             .before_task(&c.config.before[step])
             .and_then(|(task, folder)| self.run_task_config_in(task, folder.as_deref()));
         match result {
             Ok(run) => {
                 c.runs.push(run);
-                c.reached = step + 1;
                 c.state = ComponentState::Before(step);
             }
             Err(e) => c.state = ComponentState::Failed(format!("{}: {e}", c.config.before[step])),
         }
     }
 
+    /// A step before that is a service configuration.
+    fn before_service(&self, step: &str) -> Option<RunConfiguration> {
+        if self.task_configs().iter().any(|t| t.id.0 == step) {
+            return None;
+        }
+        let config = &self.run_configuration(step)?.config;
+        (config.kind == RunKind::Service)
+            .then(|| config.for_platform(crate::runconfig::current_platform()))
+    }
+
+    /// Whether it, or a step before it, uses a service.
+    fn uses_a_service(&self, config: &RunConfiguration) -> bool {
+        config.kind == RunKind::Service
+            || config
+                .before
+                .iter()
+                .any(|step| self.before_service(step).is_some())
+    }
+
+    fn start_service(
+        &mut self,
+        c: &mut ComponentRun,
+        config: &RunConfiguration,
+    ) -> Result<(), String> {
+        let folder = self.configuration_folder(config)?;
+        c.step_started = Some(Instant::now());
+        c.services.push(self.service_run_start(config, &folder)?);
+        Ok(())
+    }
+
+    /// Follow a component in a service.
+    fn check_service_component(&mut self, c: &mut ComponentRun, run: u64) {
+        let Some(view) = self.service_run(run) else {
+            c.state = ComponentState::Failed("the run was lost".into());
+            return;
+        };
+        if let Some(task) = view.task.filter(|t| !c.runs.contains(t)) {
+            c.runs.push(task);
+            // Delays count from its start, not from the question before.
+            c.started = Some(Instant::now());
+        }
+        let acts = c
+            .config
+            .service
+            .as_ref()
+            .is_some_and(|s| s.action.is_some());
+        match view.state {
+            ServiceRunState::Done => c.state = ComponentState::Exited,
+            ServiceRunState::Stopped => c.state = ComponentState::Cancelled,
+            ServiceRunState::Failed(why) => c.state = ComponentState::Failed(why),
+            ServiceRunState::Running if acts || c.state != ComponentState::Started => {}
+            ServiceRunState::Running => {
+                let ready = match &c.ready {
+                    Readiness::Healthy => {
+                        self.service_run_watch_health(run);
+                        view.healthy
+                    }
+                    rule => view
+                        .task
+                        .is_some_and(|t| self.task_ready(t, rule, c.started)),
+                };
+                if ready {
+                    c.state = ComponentState::Ready;
+                }
+            }
+            ServiceRunState::Preparing => {}
+        }
+        // An action that waits for health is bounded too.
+        let healthy =
+            acts && (c.config.service.as_ref()).is_some_and(|s| s.until == Until::Healthy);
+        let within = c.ready_within.or_else(|| healthy.then_some(LONGEST_STEP));
+        if c.state == ComponentState::Started
+            && let (Some(within), Some(started)) = (within, c.started)
+            && started.elapsed() >= within
+        {
+            self.service_run_stop(run);
+            let rule = if healthy {
+                &Readiness::Healthy
+            } else {
+                &c.ready
+            };
+            c.state = ComponentState::Failed(not_ready(within, rule));
+        }
+    }
+
+    /// Whether a running task counts as ready by `rule`.
+    fn task_ready(&self, run: RunId, rule: &Readiness, started: Option<Instant>) -> bool {
+        match rule {
+            Readiness::Started => true,
+            Readiness::Exited | Readiness::Healthy => false,
+            Readiness::Delay(ms) => {
+                started.is_some_and(|t| t.elapsed() >= Duration::from_millis(*ms))
+            }
+            Readiness::Output(text) => [
+                ide_languages::provider::OutputStream::Stdout,
+                ide_languages::provider::OutputStream::Stderr,
+            ]
+            .iter()
+            .any(|s| {
+                self.task_output(run, *s)
+                    .is_some_and(|o| o.contains(text.as_str()))
+            }),
+        }
+    }
+
     fn launch_component(&mut self, c: &mut ComponentRun) {
         c.launched = true;
         let result: Result<(), String> = (|| {
+            if c.config.kind == RunKind::Service {
+                let config = c.config.clone();
+                self.start_service(c, &config)?;
+                c.state = ComponentState::Started;
+                c.started = Some(Instant::now());
+                return Ok(());
+            }
             let folder = self.configuration_folder(&c.config)?;
             if !c.debugger {
                 let task = self.task_for(&c.config, &folder)?;
@@ -1253,7 +1446,40 @@ impl Ide {
             .last()
             .and_then(|r| self.task_run(*r))
             .map(|v| v.state);
+        let service = c.services.last().copied();
         match c.state.clone() {
+            ComponentState::Before(step)
+                if self.before_service(&c.config.before[step]).is_some() =>
+            {
+                match service.and_then(|s| self.service_run(s)).map(|v| v.state) {
+                    Some(ServiceRunState::Done) => {
+                        if step + 1 < c.config.before.len() {
+                            self.start_before(c, step + 1);
+                        } else {
+                            self.launch_component(c);
+                        }
+                    }
+                    Some(ServiceRunState::Failed(why)) => {
+                        c.state =
+                            ComponentState::Failed(format!("{}: {why}", c.config.before[step]));
+                    }
+                    Some(ServiceRunState::Stopped) | None => {
+                        c.state =
+                            ComponentState::Failed(format!("{} stopped", c.config.before[step]));
+                    }
+                    Some(_) if c.step_started.is_some_and(|t| t.elapsed() >= LONGEST_STEP) => {
+                        if let Some(run) = service {
+                            self.service_run_stop(run);
+                        }
+                        c.state = ComponentState::Failed(format!(
+                            "{} did not finish within {} s",
+                            c.config.before[step],
+                            LONGEST_STEP.as_secs()
+                        ));
+                    }
+                    Some(_) => {}
+                }
+            }
             ComponentState::Before(step) => match last {
                 Some(RunState::Exited { success: true, .. }) => {
                     if step + 1 < c.config.before.len() {
@@ -1295,6 +1521,14 @@ impl Ide {
                 None => c.state = ComponentState::Failed("the build run was lost".into()),
                 _ => {}
             },
+            ComponentState::Started | ComponentState::Ready
+                if c.config.kind == RunKind::Service =>
+            {
+                match service {
+                    Some(run) => self.check_service_component(c, run),
+                    None => c.state = ComponentState::Failed("nothing was started".into()),
+                }
+            }
             ComponentState::Started | ComponentState::Ready => {
                 if let Some(id) = c.debug {
                     match self.debug_session_by_id(id).map(|s| s.state().clone()) {
@@ -1322,22 +1556,7 @@ impl Ide {
                     }
                     None => c.state = ComponentState::Failed("the run was lost".into()),
                     Some(RunState::Running) if c.state == ComponentState::Started => {
-                        let ready = match &c.ready {
-                            Readiness::Started => true,
-                            Readiness::Exited => false,
-                            Readiness::Delay(ms) => c
-                                .started
-                                .is_some_and(|t| t.elapsed() >= Duration::from_millis(*ms)),
-                            Readiness::Output(text) => [
-                                ide_languages::provider::OutputStream::Stdout,
-                                ide_languages::provider::OutputStream::Stderr,
-                            ]
-                            .iter()
-                            .any(|s| {
-                                self.task_output(run, *s)
-                                    .is_some_and(|o| o.contains(text.as_str()))
-                            }),
-                        };
+                        let ready = self.task_ready(run, &c.ready, c.started);
                         if ready {
                             c.state = ComponentState::Ready;
                         } else if let (Some(within), Some(started)) = (c.ready_within, c.started)
@@ -1345,11 +1564,7 @@ impl Ide {
                         {
                             // Bounded: stop what it started and say why.
                             self.cancel_task(run);
-                            c.state = ComponentState::Failed(format!(
-                                "not ready within {} s ({})",
-                                within.as_secs(),
-                                ready_rule(&c.ready)
-                            ));
+                            c.state = ComponentState::Failed(not_ready(within, &c.ready));
                         }
                     }
                     _ => {}
@@ -1365,6 +1580,10 @@ impl Ide {
                 if self.task_run(run).is_some_and(|v| v.state.is_active()) {
                     self.cancel_task(run);
                 }
+            }
+            // Each removes what it created, and nothing else.
+            for run in c.services.clone() {
+                self.service_run_stop(run);
             }
             if let Some(id) = c.debug {
                 // Only this session's own debug session; others keep going.
@@ -1384,6 +1603,14 @@ impl Ide {
         if let Some(req) = &config.toolchain {
             self.run_toolchain(req)
                 .map_err(|e| format!("{}: toolchain `{req}`: {e}", config.name))?;
+        }
+        if config.kind == RunKind::Service {
+            self.service_run_ready(config)
+                .map_err(|e| format!("{}: {e}", config.name))?;
+        }
+        for step in config.before.iter().filter_map(|s| self.before_service(s)) {
+            self.service_run_ready(&step)
+                .map_err(|e| format!("{}: {e}", step.name))?;
         }
         Ok(())
     }

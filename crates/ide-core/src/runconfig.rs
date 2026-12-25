@@ -67,6 +67,9 @@ pub enum RunKind {
     Custom,
     /// Other configurations together.
     Compound,
+    /// Something in a service: start it, or do something with what is there
+    /// ([`ServiceRun`], DS-005).
+    Service,
     /// A type only its provider understands (`provider:<name>`).
     Provider(String),
 }
@@ -82,6 +85,7 @@ impl RunKind {
             "profile" => Self::Profile,
             "custom" => Self::Custom,
             "compound" => Self::Compound,
+            "service" => Self::Service,
             other => {
                 let name = other.strip_prefix("provider:")?;
                 if !is_id(name) {
@@ -102,6 +106,7 @@ impl RunKind {
             Self::Profile => "profile".into(),
             Self::Custom => "custom".into(),
             Self::Compound => "compound".into(),
+            Self::Service => "service".into(),
             Self::Provider(name) => format!("provider:{name}"),
         }
     }
@@ -220,6 +225,54 @@ pub enum Readiness {
     Output(String),
     /// This many milliseconds after it started (at most a minute).
     Delay(u64),
+    /// Once the service says that everything the run created is well
+    /// (configurations of type `service` only).
+    Healthy,
+}
+
+/// When an action in a service has done what the ones after it need.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Until {
+    /// Once the service has carried it out.
+    #[default]
+    Done,
+    /// Once every resource it names is well, too.
+    Healthy,
+}
+
+impl Until {
+    fn is_done(&self) -> bool {
+        *self == Self::Done
+    }
+}
+
+/// What a configuration of type `service` does: starts something
+/// (`run`), or does something with resources that are there (`action`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceRun {
+    /// The full id of the service (`publisher.extension/service`).
+    pub service: String,
+    /// The connection's name; without one, the only connection of the
+    /// service. Connections are the person's own, so a shared file can
+    /// name one but never define it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<String>,
+    /// A run type the service declares.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    /// An action the service declares, one that asks nothing first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    /// The ids of the resources the action is for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resources: Vec<String>,
+    #[serde(default, skip_serializing_if = "Until::is_done")]
+    pub until: Until,
+    /// What the run type's fields hold.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub settings: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -249,9 +302,9 @@ impl Component {
     /// wait (started, delay).
     pub fn ready_within(&self) -> Option<std::time::Duration> {
         match self.ready {
-            Readiness::Output(_) | Readiness::Exited => Some(std::time::Duration::from_secs(
-                self.timeout.unwrap_or(DEFAULT_READY_TIMEOUT_SECS),
-            )),
+            Readiness::Output(_) | Readiness::Exited | Readiness::Healthy => Some(
+                std::time::Duration::from_secs(self.timeout.unwrap_or(DEFAULT_READY_TIMEOUT_SECS)),
+            ),
             Readiness::Started | Readiness::Delay(_) => None,
         }
     }
@@ -355,6 +408,9 @@ pub struct RunConfiguration {
     pub endpoint: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub platform: BTreeMap<String, PlatformOverride>,
+    /// Service: what it does there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<ServiceRun>,
     /// Compound: the configurations it starts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub components: Vec<Component>,
@@ -387,6 +443,7 @@ impl RunConfiguration {
             process: None,
             endpoint: None,
             platform: BTreeMap::new(),
+            service: None,
             components: Vec::new(),
         }
     }
@@ -1245,6 +1302,13 @@ pub fn check(config: &RunConfiguration, scope: Scope) -> Vec<Issue> {
                 }
             }
         }
+        RunKind::Service => match &config.service {
+            None => issues.push(Issue::error(
+                Some(id),
+                "a service configuration names its service",
+            )),
+            Some(service) => check_service(id, service, &mut issues),
+        },
         RunKind::Build
         | RunKind::Test
         | RunKind::Benchmark
@@ -1259,6 +1323,52 @@ pub fn check(config: &RunConfiguration, scope: Scope) -> Vec<Issue> {
         }
     }
     issues
+}
+
+/// The parts of a service configuration that can be checked without the
+/// service: what it declares is checked where it is known
+/// ([`crate::Ide::service_run_problems`]).
+fn check_service(id: &str, service: &ServiceRun, issues: &mut Vec<Issue>) {
+    let mut error = |message: String| issues.push(Issue::error(Some(id), message));
+    if ide_contracts::QualifiedId::parse(&service.service).is_err() {
+        error(format!("`{}` is not the id of a service", service.service));
+    }
+    match (&service.run, &service.action) {
+        (Some(_), None) => {
+            if !service.resources.is_empty() || service.until != Until::Done {
+                error("resources and `until` belong to an action".into());
+            }
+        }
+        (None, Some(_)) => {
+            if !service.settings.is_empty() {
+                error("settings belong to a run type".into());
+            }
+            let most = ide_contracts::MAX_ACTION_NODES as usize;
+            if service.resources.is_empty() || service.resources.len() > most {
+                error(format!("an action is for 1 to {most} resources"));
+            }
+            for resource in &service.resources {
+                if ide_contracts::NodeId::parse(resource).is_err() {
+                    error("a resource is named by the id its service gives it".into());
+                }
+            }
+        }
+        _ => error("a service configuration starts something or carries out an action".into()),
+    }
+    if service.settings.len() > ide_contracts::MAX_RUN_FIELDS {
+        error(format!(
+            "more than {} settings",
+            ide_contracts::MAX_RUN_FIELDS
+        ));
+    }
+    for value in service.settings.values() {
+        if value.len() > ide_contracts::MAX_RUN_VALUE {
+            error(format!(
+                "a setting is longer than {} bytes",
+                ide_contracts::MAX_RUN_VALUE
+            ));
+        }
+    }
 }
 
 /// Compound components and `before` steps that name configurations: they
@@ -1292,6 +1402,15 @@ fn check_references(
             issues.push(Issue::error(
                 Some(id),
                 format!("component `{}` is itself a compound", c.configuration),
+            ));
+        }
+        if c.ready == Readiness::Healthy && kinds.get(&c.configuration) != Some(&RunKind::Service) {
+            issues.push(Issue::error(
+                Some(id),
+                format!(
+                    "`{}` is not in a service, so nothing says when it is well",
+                    c.configuration
+                ),
             ));
         }
         for after in &c.after {

@@ -1,0 +1,176 @@
+//! What a service's extension declares to run, and what of a call the
+//! host accepts (DS-005, ADR 0069).
+
+use std::collections::BTreeMap;
+
+use ide_contracts::{
+    ContractError, MAX_COMMAND_ARGS, MAX_COMMAND_BYTES, MAX_RUN_VALUE, ProgramCall, RunFieldKind,
+    ServiceClass, ServiceCommand, ServiceFacetValue, ServiceProgram, ServiceRunField,
+    ServiceRunType,
+};
+
+fn program() -> ServiceProgram {
+    ServiceProgram {
+        tool: "farm".into(),
+        endpoint_args: vec!["--at".into(), "{endpoint}".into()],
+        refuse_env: vec!["FARM_*".into(), "AT".into()],
+        commands: vec![
+            ServiceCommand {
+                id: "list".into(),
+                words: vec!["worker".into(), "list".into()],
+                classes: vec![ServiceClass::Inspect],
+                refuse: vec!["--at".into(), "-A".into()],
+            },
+            ServiceCommand {
+                id: "replace".into(),
+                words: vec!["replace".into()],
+                classes: vec![ServiceClass::Operate, ServiceClass::Destroy],
+                refuse: Vec::new(),
+            },
+        ],
+    }
+}
+
+#[test]
+fn the_allowed_place_comes_first_whatever_it_looks_like() {
+    let call = ProgramCall::new("list", ["--all", "a b;c $(d)"]);
+    for place in ["farm.example", "--at=evil; rm", "{endpoint}"] {
+        assert_eq!(
+            program().arguments(place, &call, &[]).unwrap(),
+            ["--at", place, "worker", "list", "--all", "a b;c $(d)"],
+            "one argument stays one argument"
+        );
+    }
+    for nowhere in ["", "  "] {
+        assert!(matches!(
+            program().arguments(nowhere, &call, &ServiceClass::ALL),
+            Err(ContractError::Denied { .. })
+        ));
+    }
+}
+
+#[test]
+fn a_command_needs_every_class_it_declares() {
+    let call = ProgramCall::new("replace", ["x"]);
+    for (allowed, ok) in [
+        (vec![], false),
+        (vec![ServiceClass::Operate], false),
+        (vec![ServiceClass::Execute, ServiceClass::Destroy], false),
+        (vec![ServiceClass::Operate, ServiceClass::Destroy], true),
+    ] {
+        assert_eq!(
+            program().arguments("here", &call, &allowed).is_ok(),
+            ok,
+            "{allowed:?}"
+        );
+    }
+    assert_eq!(
+        program().arguments("here", &ProgramCall::new("rm", ["x"]), &ServiceClass::ALL),
+        Err(ContractError::Unsupported)
+    );
+}
+
+#[test]
+fn an_argument_cannot_name_another_place() {
+    let refused = |arg: &str| {
+        program()
+            .arguments("here", &ProgramCall::new("list", [arg]), &[])
+            .is_err()
+    };
+    for arg in ["--at", "--at=x", "-A", "-Ax", "-A=x", "a\0b"] {
+        assert!(refused(arg), "{arg}");
+    }
+    for arg in ["--attach", "at", "x--at", "--all"] {
+        assert!(!refused(arg), "{arg}");
+    }
+    let many = ProgramCall::new("list", vec!["x"; MAX_COMMAND_ARGS]);
+    assert!(program().arguments("here", &many, &[]).is_err());
+    let long = ProgramCall::new("list", ["x".repeat(MAX_COMMAND_BYTES)]);
+    assert!(program().arguments("here", &long, &[]).is_err());
+}
+
+#[test]
+fn variables_that_redirect_a_program_are_refused_in_any_case() {
+    let p = program();
+    for name in [
+        "PATH",
+        "Path",
+        "HOME",
+        "LD_PRELOAD",
+        "dyld_insert_libraries",
+        "farm_host",
+        "at",
+    ] {
+        assert!(!p.takes_variable(name), "{name}");
+    }
+    for name in ["PASSWORD", "LD", "ATTACH", "FARM", "é"] {
+        assert!(p.takes_variable(name), "{name}");
+    }
+}
+
+#[test]
+fn fields_are_checked_by_what_they_hold() {
+    let field = |id: &str, kind, required| ServiceRunField {
+        id: id.into(),
+        title: id.to_uppercase(),
+        kind,
+        values: vec![ServiceFacetValue {
+            id: "small".into(),
+            title: "Small".into(),
+        }],
+        required,
+        hint: None,
+    };
+    let run = ServiceRunType {
+        id: "worker".into(),
+        title: "Worker".into(),
+        classes: vec![ServiceClass::Execute],
+        fields: vec![
+            field("name", RunFieldKind::Text, true),
+            field("size", RunFieldKind::Choice, false),
+            field("file", RunFieldKind::Path, false),
+            field("on", RunFieldKind::Flag, false),
+            field("lines", RunFieldKind::Lines, false),
+        ],
+    };
+    let check = |pairs: &[(&str, &str)]| {
+        let settings: BTreeMap<_, _> = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        run.check(&settings)
+    };
+    assert_eq!(check(&[]), ["NAME is missing"]);
+    assert_eq!(check(&[("name", " ")]), ["NAME is missing"]);
+    assert!(
+        check(&[
+            ("name", "a"),
+            ("size", "small"),
+            ("file", "conf/a.toml"),
+            ("on", "true"),
+            ("lines", "a\nb"),
+        ])
+        .is_empty()
+    );
+    for (id, value) in [
+        ("size", "huge"),
+        ("on", "yes"),
+        ("name", "a\nb"),
+        ("name", "a\u{202e}b"),
+        ("lines", "a\tb"),
+        ("other", "x"),
+        ("file", "/etc/passwd"),
+        ("file", "a/../../b"),
+        ("file", "a\\..\\..\\b"),
+        ("file", "C:\\x"),
+        ("file", "\\\\host\\share"),
+    ] {
+        let mut all = vec![("name", "a")];
+        all.retain(|(k, _)| *k != id);
+        all.push((id, value));
+        let problems = check(&all);
+        assert!(!problems.is_empty(), "{id} = {value:?}");
+    }
+    let long = "x".repeat(MAX_RUN_VALUE + 1);
+    assert_eq!(check(&[("name", &long)]).len(), 1);
+}

@@ -911,6 +911,10 @@ fn describe(config: &TaskConfig) -> Vec<String> {
         TaskCommand::Custom { program, args } => {
             details.push(format!("custom command: {program} {}", args.join(" ")));
         }
+        // Never in the task list: a run configuration of the person's.
+        TaskCommand::Service { service, .. } => {
+            details.push(format!("a command of the service {service}"));
+        }
     }
     if !config.extra_args.is_empty() {
         details.push(format!("extra arguments: {}", config.extra_args.join(" ")));

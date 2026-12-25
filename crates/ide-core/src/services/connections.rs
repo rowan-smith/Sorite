@@ -1124,7 +1124,9 @@ impl Ide {
             self.with_services(|state, cx| state.follow_targets(cx, offline));
         }
         let state = &self.service_connections;
-        if state.shown && state.connections.values().any(|c| !c.secrets.is_empty()) {
+        if (state.shown || state.runs.active())
+            && state.connections.values().any(|c| !c.secrets.is_empty())
+        {
             self.credentials.ensure_started();
             let ready = self.credentials.status().loaded;
             if ready && !self.service_connections.secrets_ready {
@@ -1166,7 +1168,8 @@ impl Ide {
             let install = state.install_of(&c.kind);
             let endpoint = state.providers.get(&c.kind).and_then(|p| {
                 let call = CallContext::new(Caller::User, CancelToken::new(), Deadline::NONE);
-                clean_endpoint(p.endpoint(&call, &state.context(id, c))).ok()?
+                let to = state.context(id, c, call.cancel());
+                clean_endpoint(p.endpoint(&call, &to)).ok()?
             });
             let c = state.connections.get_mut(&id).expect("looked up above");
             let target = c.target.clone();

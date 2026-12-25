@@ -43,6 +43,7 @@ Button "Add service"
 Button "Build farm may not be used to operate"
 Button "Build farm may not be used to operate"
 Button "Build farm may not be used to destroy"
+Button "Build farm may not be used to execute"
 ComboBox "Filter by Status"
 SearchInput "Filter services"
 Tab "Details"
@@ -107,7 +108,7 @@ Label "Open a file from the Project tool window. Press Ctrl+Shift+A to search fi
 40 44 260 736 #eef1f5ff
 300 360 944 420 #eef1f5ff
 792 372 tab 20 #dce7faff
-584 416 648 24 #ffffffff
+620 416 616 24 #ffffffff
 676 448 556 332 #eef1f5ff
 684 448 tab 24 #dce7faff
 308 500 372 24 #dce7faff

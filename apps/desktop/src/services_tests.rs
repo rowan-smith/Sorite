@@ -708,3 +708,148 @@ fn frame_time_with_a_flooded_log() {
         );
     }
 }
+
+/// Open the workers and take `action` on the first, which asks.
+fn ask_terminal(h: &mut Harness<'static, SoriteApp>, id: ServiceConnectionId) {
+    h.state_mut()
+        .ide
+        .service_allow_for_test(id, ServiceClass::Execute);
+    h.state_mut()
+        .ide
+        .service_program_for_test(ide_core::services::synthetic::KIND, super::fake_proc());
+    open_workers(h);
+    let at = row(h, "mailer").center();
+    click(h, at, egui::PointerButton::Primary);
+    let app = h.state_mut();
+    app.services.view.act(&mut app.ide, "terminal");
+    frames(h, 4);
+}
+
+#[test]
+fn a_terminal_in_a_service_opens_in_the_terminal_window_and_ends_with_its_permission() {
+    let ws = Workspace::new().file("a.txt", "a\n");
+    let mut h = ws.open();
+    let (_control, id) = connect(&mut h);
+    ask_terminal(&mut h, id);
+    assert!(
+        h.query_by_label("Open Terminal on Build farm?").is_some(),
+        "running something is asked about first"
+    );
+    assert!(h.get_by_label("Cancel").is_focused());
+    let confirm = h.state().ide.service_confirmation().unwrap().id;
+    h.state_mut().ide.service_confirm(confirm).unwrap();
+    wait_until(&mut h, "the terminal", |app| {
+        app.shell_view_shown("terminal") && app.terminal.model.active.is_some()
+    });
+    let terminal = h.state().terminal.model.active.unwrap();
+    assert_eq!(h.state().ide.terminal_service(terminal), Some(id));
+    wait_until(&mut h, "its text", |app| {
+        app.ide
+            .terminal(terminal)
+            .is_some_and(|t| t.contents().contains("workers/0 $"))
+    });
+    frames(&mut h, 3);
+    assert!(h.query_all_by_label_contains("mailer · Build farm").count() > 0);
+
+    // A file it names is one of the service, not of this computer.
+    h.state_mut().open_terminal_link(
+        terminal,
+        ide_workbench::model::terminal::LinkTarget::File {
+            path: "a.txt".into(),
+            line: None,
+            column: None,
+        },
+    );
+    frames(&mut h, 2);
+    assert!(h.state().active().is_none(), "the local file stays closed");
+
+    h.state_mut().ide.service_withdraw_access(id);
+    frames(&mut h, 3);
+    assert!(h.state().ide.terminals().is_empty());
+}
+
+#[test]
+fn something_in_a_service_is_set_up_in_the_run_configuration_editor() {
+    use super::Dialog;
+    use ide_core::commands::ids;
+    use ide_core::runconfig::RunKind;
+    let ws = Workspace::new().file("a.txt", "a\n");
+    let mut h = ws.open();
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(ids::EDIT_CONFIGURATIONS, &ctx);
+    frames(&mut h, 2);
+    h.get_by_label("Add Configuration").click();
+    frames(&mut h, 2);
+    assert!(
+        h.query_by_label("Service").is_none(),
+        "nothing declares a service yet"
+    );
+    h.key_press(egui::Key::Escape);
+    frames(&mut h, 2);
+
+    let (control, id) = connect(&mut h);
+    for class in [ServiceClass::Operate, ServiceClass::Execute] {
+        h.state_mut().ide.service_allow_for_test(id, class);
+    }
+    h.state_mut()
+        .ide
+        .service_program_for_test(ide_core::services::synthetic::KIND, super::fake_proc());
+    *control.elevated.lock().unwrap() = Some("It can change files of this computer".into());
+    if h.state().dialog.is_none() {
+        h.state_mut().run_command(ids::EDIT_CONFIGURATIONS, &ctx);
+        frames(&mut h, 2);
+    }
+    h.get_by_label("Add Configuration").click();
+    frames(&mut h, 2);
+    h.get_by_label("Service").click();
+    frames(&mut h, 3);
+    let choose = |h: &mut Harness<'static, SoriteApp>, what: &str, option: &str| {
+        h.get_by_role_and_label(egui::accesskit::Role::ComboBox, what)
+            .click();
+        frames(h, 3);
+        h.get_by_label(option).click();
+        frames(h, 3);
+    };
+    choose(&mut h, "Service", "Example farm");
+    choose(&mut h, "Connection", "Build farm");
+    choose(&mut h, "What it does", "Start: Temporary worker");
+    assert_every_control_named(h.root().accesskit_node());
+    assert!(
+        h.query_all_by_label_contains("Queue").count() > 1,
+        "the field, and that it is missing"
+    );
+    enter(&mut h, egui::accesskit::Role::TextInput, "Queue", "queue-1");
+    choose(&mut h, "Size", "Large");
+    h.get_by_label("Apply").click();
+    frames(&mut h, 3);
+    let saved = h.state().ide.run_configurations()[0].config.clone();
+    assert_eq!(saved.kind, RunKind::Service);
+    let service = saved.service.clone().unwrap();
+    assert_eq!(service.connection.as_deref(), Some("Build farm"));
+    assert_eq!(service.run.as_deref(), Some("worker"));
+    assert_eq!(service.settings["queue"], "queue-1");
+    assert_eq!(service.settings["size"], "large");
+
+    // The preview: what would run, and what to agree to.
+    let agree = format!("Agree for {}", saved.name);
+    let begun = std::time::Instant::now();
+    while h.query_by_label(&agree).is_none() {
+        assert!(begun.elapsed().as_secs() < 20, "no preview");
+        h.step();
+    }
+    assert!(
+        h.query_by_label("It can change files of this computer")
+            .is_some()
+    );
+    assert_every_control_named(h.root().accesskit_node());
+    if let Some(Dialog::RunConfigurations(e)) = &h.state().dialog {
+        assert!(!e.changed());
+    }
+    let app = h.state_mut();
+    app.ide
+        .agree_to_service_run(&saved.id, "It can change files of this computer")
+        .unwrap();
+    frames(&mut h, 3);
+    assert!(h.query_by_label(&agree).is_none());
+}

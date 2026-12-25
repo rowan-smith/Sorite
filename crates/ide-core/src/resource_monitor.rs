@@ -1322,6 +1322,7 @@ impl Ide {
                 extensions: run.map_or_else(Vec::new, |r| match &r.provenance {
                     crate::tasks::Provenance::Provider(p) => owners.of_provider(p.as_str()),
                     crate::tasks::Provenance::Custom => Vec::new(),
+                    crate::tasks::Provenance::Service(kind) => extension_of(kind),
                 }),
             });
         }
@@ -1384,6 +1385,24 @@ impl Ide {
             ),
             (ResourceKind::Toolchains, self.probe_supervisor().live()),
         ];
+        // What service providers run (DS-005), each for one call.
+        for (pid, owner) in self.service_supervisor().live() {
+            let kind = owner.provider.strip_prefix("service:").unwrap_or_default();
+            out.push(OwnedProcess {
+                pid,
+                kind: ResourceKind::Extension,
+                owner: format!("{}:{pid}", owner.provider),
+                label: self
+                    .service_kinds()
+                    .iter()
+                    .find(|k| k.descriptor.id.as_str() == kind)
+                    .map_or_else(|| kind.to_owned(), |k| k.descriptor.title.clone()),
+                detail: owner.workspace.display().to_string(),
+                facts: Vec::new(),
+                actions: Vec::new(),
+                extensions: extension_of(kind),
+            });
+        }
         for (kind, live) in plain {
             for (pid, owner) in live {
                 out.push(OwnedProcess {
@@ -1434,6 +1453,7 @@ impl Ide {
             self.artifact_supervisor(),
             self.requirement_supervisor(),
             self.probe_supervisor(),
+            self.service_supervisor(),
         ]
     }
 
@@ -1556,6 +1576,14 @@ fn state_text(state: &ServiceState) -> String {
         #[allow(unreachable_patterns)]
         _ => "Unknown".into(),
     }
+}
+
+/// The extension that declares a service, from the service's full id.
+fn extension_of(service: &str) -> Vec<String> {
+    service
+        .split_once('/')
+        .map(|(extension, _)| vec![extension.to_owned()])
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

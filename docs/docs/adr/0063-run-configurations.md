@@ -52,3 +52,12 @@ How 1, 3 and 4 were met:
 - **Masking.** Every non-empty secret value is masked as `******` in kept output and in parsed lines, longest value first, in one pass. A long line kept in parts holds back enough bytes that a value is never cut in two, and a line is cut to its limit only after masking. A very short value may mask ordinary text too; that is the safe side.
 - **Folders.** A custom command, and a configuration used as a step before, run in and relative to their configuration's folder, with that folder's trust.
 - **Readiness timeouts.** A component that waits for output or for its exit has `timeout` seconds (default 300, 1 to 3600) to become ready; then it fails with "not ready within N s", its run is stopped and what waits for it is cancelled. The preview shows the time.
+
+## Consequence note 2026-12-25 (DS-005)
+
+Services joined as one more type, `service`, without a second way to run anything:
+
+- What starts in a service is a task of the shared runner. Its command comes from the service's provider and is limited to what the extension declares ([ADR 0069](./0069-hosting-first-party-executable-providers.md)).
+- "Stop ends only what the session owns" now covers what a run created in a service. Each run has a random mark, and only resources that carry it are removed.
+- A new readiness rule, `healthy`, is answered by the service.
+- The type needs the person's permission for the connection as well as the folder's trust. The first is not in any file, so a shared configuration cannot bring it along.

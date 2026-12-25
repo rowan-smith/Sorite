@@ -9,15 +9,17 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use ide_contracts::services::{
-    CallSecrets, ChangeSink, ConnectionContext, ConnectionInfo, LineSink, OperationSink,
-    SampleSink, ServiceProvider,
+    CallProgram, CallSecrets, ChangeSink, ConnectionContext, ConnectionInfo, ExecEnd, ExecRequest,
+    LineSink, OperationSink, SampleSink, ServiceProvider,
 };
 use ide_contracts::{
     ActionNeeds, ActionPlacement, CallContext, Cell, ChildrenPage, ChildrenRequest,
     ConnectionFieldKind, ContractError, Detail, DetailField, DetailSection, LineLevel, MetricUnit,
-    NodeId, OperationEnd, QualifiedId, ResourceNode, Sample, ServiceAction, ServiceChange,
-    ServiceClass, ServiceConnectionField, ServiceConnectionKind, ServiceFacet, ServiceFacetValue,
-    ServiceKindDescriptor, ServiceMetric, ServiceResourceKind, ServiceStream, Status, Tone,
+    NodeId, OperationEnd, ProgramCall, QualifiedId, ResourceNode, RunFieldKind, RunPlan,
+    RunRequest, Sample, ServiceAction, ServiceChange, ServiceClass, ServiceCommand,
+    ServiceConnectionField, ServiceConnectionKind, ServiceFacet, ServiceFacetValue,
+    ServiceKindDescriptor, ServiceMetric, ServiceProgram, ServiceResourceKind, ServiceRunField,
+    ServiceRunType, ServiceStream, Status, TerminalPlan, Tone,
 };
 
 /// The kind the synthetic service is registered under.
@@ -40,6 +42,23 @@ pub struct Control {
     pub reached: Mutex<Vec<(String, Option<String>)>>,
     /// The secrets a call got, kept beyond it as a bad provider would.
     pub kept_secrets: Mutex<Option<CallSecrets>>,
+    /// Run this while the next detail is read, and how that went.
+    pub exec: Mutex<Option<ExecRequest>>,
+    pub exec_end: Mutex<Option<Result<ExecEnd, ContractError>>>,
+    /// The program a call got, kept beyond it as a bad provider would.
+    pub kept_program: Mutex<Option<CallProgram>>,
+    /// The command a terminal or a run asks for, when not the usual one.
+    pub command: Mutex<Option<ProgramCall>>,
+    /// Why a run can do more than usual.
+    pub elevated: Mutex<Option<String>>,
+    /// What the provider was asked to start.
+    pub planned: Mutex<Vec<RunRequest>>,
+    /// The marks whose resources were asked to be removed, and which.
+    pub cleaned: Mutex<Vec<(String, Vec<String>)>>,
+    /// Things made by runs are well.
+    pub well: AtomicBool,
+    /// They are broken.
+    pub ill: AtomicBool,
     /// Items that were removed.
     pub removed: Mutex<BTreeSet<String>>,
     /// Items that are stopped.
@@ -223,6 +242,23 @@ impl Synthetic {
                 ..plain("group", (*label).into())
             });
         }
+        if let Some(mark) = text.strip_prefix("made/") {
+            let tone = if self.0.ill.load(Ordering::SeqCst) {
+                ("Broken", Tone::Error)
+            } else if self.0.well.load(Ordering::SeqCst) {
+                ("Running", Tone::Success)
+            } else {
+                ("Starting", Tone::Busy)
+            };
+            return (!lock(&self.0.removed).contains(text)).then(|| ResourceNode {
+                description: Some(mark.to_owned()),
+                status: Some(Status {
+                    label: tone.0.into(),
+                    tone: tone.1,
+                }),
+                ..plain("worker", "temporary worker".into())
+            });
+        }
         let (group, n) = text.split_once('/')?;
         let n: u64 = n.parse().ok().filter(|n| *n < self.count(group))?;
         if lock(&self.0.removed).contains(text) {
@@ -376,9 +412,14 @@ impl ServiceProvider for Synthetic {
     fn detail(
         &self,
         cx: &CallContext,
-        _: &ConnectionContext,
+        to: &ConnectionContext,
         node: &NodeId,
     ) -> Result<Detail, ContractError> {
+        if let Some(request) = lock(&self.0.exec).take() {
+            *lock(&self.0.kept_program) = Some(to.program.clone());
+            let end = to.program.run(request);
+            *lock(&self.0.exec_end) = Some(end);
+        }
         self.0.detail_calls.fetch_add(1, Ordering::SeqCst);
         let _counted = Counted::new(&self.0);
         self.0.wait(cx)?;
@@ -529,6 +570,65 @@ impl ServiceProvider for Synthetic {
         Ok(())
     }
 
+    fn terminal(
+        &self,
+        _: &CallContext,
+        _: &ConnectionContext,
+        _: &str,
+        node: &NodeId,
+    ) -> Result<TerminalPlan, ContractError> {
+        let call = lock(&self.0.command).clone().unwrap_or_else(|| {
+            let inside = format!("out:{node} $ ");
+            ProgramCall::new("console", [inside.as_str(), "sleep:600000"])
+        });
+        Ok(TerminalPlan { call })
+    }
+
+    fn plan_run(
+        &self,
+        _: &CallContext,
+        _: &ConnectionContext,
+        request: &RunRequest,
+    ) -> Result<RunPlan, ContractError> {
+        lock(&self.0.planned).push(request.clone());
+        let call = lock(&self.0.command).clone().unwrap_or_else(|| {
+            let queue = request.settings.get("queue").map_or("", String::as_str);
+            let up = format!("out:worker for {queue} is up ({})", request.mark);
+            ProgramCall::new("run", [up.as_str(), "sleep:600000"])
+        });
+        Ok(RunPlan {
+            call,
+            elevated: lock(&self.0.elevated).clone(),
+        })
+    }
+
+    fn created_by(
+        &self,
+        _: &CallContext,
+        _: &ConnectionContext,
+        mark: &str,
+    ) -> Result<Vec<ResourceNode>, ContractError> {
+        Ok(self.node(&format!("made/{mark}")).into_iter().collect())
+    }
+
+    fn clean_up(
+        &self,
+        _: &CallContext,
+        _: &ConnectionContext,
+        mark: &str,
+        nodes: &[NodeId],
+    ) -> Result<OperationEnd, ContractError> {
+        let names: Vec<String> = nodes.iter().map(|n| n.as_str().to_owned()).collect();
+        lock(&self.0.cleaned).push((mark.to_owned(), names.clone()));
+        if let Some(outcome) = lock(&self.0.outcome).take() {
+            return outcome;
+        }
+        lock(&self.0.removed).extend(names);
+        Ok(OperationEnd::Completed {
+            message: "Removed".into(),
+        })
+    }
+
     fn sample(
         &self,
         cx: &CallContext,
@@ -544,6 +644,10 @@ impl ServiceProvider for Synthetic {
         Ok(())
     }
 }
+
+/// What the program of this service does: `ide-fake-proc script`, whose
+/// steps are the arguments.
+const SCRIPT: [&str; 2] = ["script", "out:at {endpoint}"];
 
 /// Wait until `cx` is cancelled.
 fn until_cancelled(cx: &CallContext) {
@@ -569,6 +673,7 @@ pub fn descriptor() -> ServiceKindDescriptor {
         placement: vec![ActionPlacement::Toolbar, ActionPlacement::ContextMenu],
         confirm: None,
         max_nodes,
+        terminal: false,
     };
     let field = |id: &str, title: &str, kind, required| ServiceConnectionField {
         id: id.into(),
@@ -578,7 +683,61 @@ pub fn descriptor() -> ServiceKindDescriptor {
         required,
         hint: (id == "address").then(|| "For example farm.example:7000".into()),
     };
+    let run_field = |id: &str, title: &str, kind, hint: &str| ServiceRunField {
+        id: id.into(),
+        title: title.into(),
+        kind,
+        values: Vec::new(),
+        required: false,
+        hint: Some(hint.into()),
+    };
+    let command = |id: &str, class| ServiceCommand {
+        id: id.into(),
+        words: vec![format!("out:{id}")],
+        classes: vec![class],
+        refuse: vec!["--at".into(), "-A".into()],
+    };
     ServiceKindDescriptor {
+        program: Some(ServiceProgram {
+            tool: "git".into(),
+            endpoint_args: SCRIPT.map(str::to_owned).to_vec(),
+            refuse_env: vec!["FARM_*".into()],
+            commands: vec![
+                command("look", ServiceClass::Inspect),
+                command("change", ServiceClass::Operate),
+                command("console", ServiceClass::Execute),
+                command("run", ServiceClass::Execute),
+            ],
+        }),
+        run_types: vec![ServiceRunType {
+            id: "worker".into(),
+            title: "Temporary worker".into(),
+            classes: vec![ServiceClass::Operate, ServiceClass::Execute],
+            fields: vec![
+                ServiceRunField {
+                    required: true,
+                    ..run_field("queue", "Queue", RunFieldKind::Text, "For example queue-1")
+                },
+                ServiceRunField {
+                    values: ["small", "large"]
+                        .into_iter()
+                        .map(|v| ServiceFacetValue {
+                            id: v.into(),
+                            title: format!("{}{}", v[..1].to_uppercase(), &v[1..]),
+                        })
+                        .collect(),
+                    ..run_field("size", "Size", RunFieldKind::Choice, "Small")
+                },
+                run_field("retry", "Retry failed jobs", RunFieldKind::Flag, "No"),
+                run_field(
+                    "definition",
+                    "Definition",
+                    RunFieldKind::Path,
+                    "A file in the folder",
+                ),
+                run_field("labels", "Labels", RunFieldKind::Lines, "One on each line"),
+            ],
+        }],
         access_note: Some(
             "Somebody who can use the farm can read the files its workers can read.".into(),
         ),
@@ -642,6 +801,17 @@ pub fn descriptor() -> ServiceKindDescriptor {
                 placement: Vec::new(),
                 may_need: vec![ServiceClass::Destroy, ServiceClass::Execute],
                 ..action("clean", "Clean Up", "refresh", ServiceClass::Operate, 5)
+            },
+            ServiceAction {
+                kinds: vec!["worker".into()],
+                terminal: true,
+                ..action(
+                    "terminal",
+                    "Open Terminal",
+                    "terminal",
+                    ServiceClass::Execute,
+                    1,
+                )
             },
         ],
         facets: vec![ServiceFacet {
