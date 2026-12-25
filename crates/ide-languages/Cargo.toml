@@ -81,4 +81,4 @@ workspace = true
 
 [[example]]
 name = "embedded_cost"
-required-features = ["rust"]
+required-features = ["rust", "sql"]

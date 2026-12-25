@@ -196,7 +196,7 @@ jobs:
       - name: Language ecosystems build one at a time (ADR 0042)
         if: contains(format(' {0} ', env.PACKAGES), ' ide-languages ')
         run: |
-          for f in "" rust dotnet python java javascript cpp; do
+          for f in "" rust dotnet python java javascript cpp sql regex; do
             echo "features: [$f]"
             cargo clippy --locked -p ide-languages --no-default-features --features "$f" --all-targets -- -D warnings
           done
