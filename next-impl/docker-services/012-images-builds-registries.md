@@ -76,3 +76,8 @@ The owner approved the plan and ADRs 0067 to 0069 with amendments (/docs/docs/ro
 
 - Reuse the shared credential store and Docker's credential helpers; no separate secrets subsystem; credentials never on an argument list.
 - Build output and image metadata are potentially sensitive.
+
+## Amendment 2026-12-25: found at checkpoint A (DS-006, /docs/docs/roadmap/docker-services-validation.md#ds-006)
+
+- **Actions have no input yet.** A tag or a pull by name needs one. Add typed fields to `ServiceAction` in the shared contract, with the same field types and checks as a run type's, and show the values in the confirmation. The first package that needs it builds it; P4-028 uses the same.
+- Credential helpers are programs outside the CLI's folder and are not on the `PATH` a call gets; see the same amendment in DS-007.

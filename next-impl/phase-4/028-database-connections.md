@@ -96,12 +96,18 @@ Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundati
 
 Owner decision 2026-12-11: the database interface is built here, with the feature. Until this package is delivered, database tooling appears only on the settings Experiments page as not implemented; when it is delivered, this package removes that entry or turns it into the feature's experimental switch.
 
-<<<<<<< HEAD
 ## Amendment 2026-12-11: Docker services and Services foundations
 
 Approved by the owner on 2026-12-11 (/docs/docs/roadmap/docker-services.md; ADRs 0067, 0068, 0069; queue /next-impl/docker-services/). Database connections build on the Services foundations (DS-001 to DS-006), which run immediately before this package when database tooling is approved: connections are Services connections (identity, storage, states, execution target, grants), schemas and objects are Services resource trees, query output and logs are Services streams, credentials use the shared credential store, and permissions use the effect classes of ADR 0068 (Inspect reads, Operate changes data, Destroy drops or truncates, Execute runs arbitrary statements; an operation may need several). Do not build a second connection manager, resource tree, stream mechanism, permission system or secrets store. Database semantics stay in the database provider. The Database tool window uses the Services components.
-=======
+
 ## Amendment 2026-12-11: appearance and icon packs
 
 Requested by the owner on 2026-12-11; ADR 0065 accepted with conditions the same day (/docs/docs/adr/0065-appearance-packs-and-semantic-icons.md). Specification /docs/docs/architecture/appearance-packs.md; order of work /docs/docs/roadmap/appearance-packs.md#4-order-of-work-in-the-queues. If this package is approved, database objects publish the `db.*` keys so packs can map them.
->>>>>>> 53db976
+
+## Amendment 2026-12-25: what the Services foundations still lack for databases (DS-006)
+
+Found while reviewing Stage A against this package (/docs/docs/roadmap/docker-services-validation.md#ds-006). Add these to the shared contract here, unless a Docker package needed them first:
+
+- **An action has no input of its own.** A statement, a new name or a limit has nowhere to go. Extend `ServiceAction` with typed fields like those of a run type, shown in the confirmation; do not pass them through a side channel.
+- **A stream carries lines only.** A result set needs columns, types and paging. Reuse the page bounds of resource lists; do not put a table into log lines.
+- **The declared program is optional**, so a driver compiled into Sorite fits the provider interface. A driver that opens its own network connection needs the single outbound policy (PF-012); the program broker's address check does not cover it.

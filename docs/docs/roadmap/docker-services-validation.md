@@ -362,4 +362,96 @@ Linux, with the project tree fix included: 1,014 core tests in the library and 9
 - If Sorite itself ends while something runs in a service, what it created is not removed afterwards. It carries a mark that starts with `sorite-`.
 - When the person takes the permission back, Sorite may no longer remove what a run created either. A notification says so.
 - An option that a program accepts in shortened form has to be listed in that form too.
-- Not verified: a real screen reader, and Windows and macOS until the next CI run.
+- Not verified: a real screen reader. Windows and macOS: see [CI](#ds-005-ci).
+
+### CI {#ds-005-ci}
+
+Extended run [51788909698](https://github.com/rowan-smith/Sorite/actions/runs/51788909698) on `dec17106`. The Rust jobs passed on Linux and macOS. The jobs that had not ended when this was written are listed in the result of [DS-006](#ds-006-ci).
+
+One job failed, `Real toolchains (dependencies-packages)`: the Maven and the Gradle test of `dependencies_real`, which both download from Maven Central. The nine others in the file passed, npm, .NET, Python and C++ among them. Both pass on the Linux VM with the same code. **Unresolved, probably Maven Central**: the log does not hold the reason, because Sorite said "no message". Maven writes its errors to standard output, and only the error output was read. That is a defect of its own and is corrected, so the next failure names its cause.
+
+## DS-006: checkpoint A, the Services foundations {#ds-006}
+
+Done on 2026-12-25. This is the review of DS-002 to DS-005 before any Docker code is written. It adds no feature.
+
+### Result
+
+Stage A does what the plan asked of it, with a test service. The review found one gap in security, which is closed, and two shapes the contract lacks for later consumers, which are written into the packages that need them. Nothing in the shared crates names a product.
+
+### Contract review
+
+| Question | Answer |
+|---|---|
+| Does a shared crate name a product? | No. The test `no_shared_layer_names_a_product` reads the contracts, core, workbench and desktop sources, comments included |
+| Would a database fit? | Mostly. Connections, permission classes, secrets, trees, details, logs and runs carry over. A driver compiled into Sorite fits, because the declared program is optional |
+| What does it lack? | **An action takes no input**: a statement, a new name. **A stream carries lines only**, not a table of results. Both are added with their first consumer: DS-012 or DS-013 for the first, P4-028 for the second |
+| Could another runtime serve the provider? | Yes. Every call carries data, a deadline, a cancellation and typed errors; the program and the secrets are asked for through the call, never handed over |
+| Is it ready for P4-036 to measure? | Yes: the contract at 1.3 and the test service, with streams, cancellation, bounded output and a broken-provider mode. A reduced Docker provider can only follow after DS-007 |
+
+### Security review {#ds-006-security}
+
+Against ADR 0068 and the owner's amendments of 2026-12-11:
+
+| Amendment | State |
+|---|---|
+| Classes follow effects | Held. An action declares its classes and what it may need as well; the provider's answer for the actual request counts only within that; each command of the program has its own classes. Destroy and Execute always ask |
+| The effective address is checked | Held for what a test service can show: a changed address withdraws the permission, and the address asked about is compared again before the start. How a real engine's address is resolved is DS-007 |
+| No redirection | **One gap, closed.** See below. The environment is clean, `PATH` holds only the program's own folder, and arguments naming another address are refused |
+| Confirmations are bound | Held. The resources, their state, the address and the words are compared again after the answer; a difference asks again |
+| Third parties never get the engine | Held. A manifest is data; only a provider compiled into Sorite answers for a service |
+| AI has no execution access | Held. No tool offers a service, and an agent cannot start a configuration that uses one |
+| Permissions add to the others | Held. A run that uses a folder needs that folder's trust as well |
+| Taking back is immediate | Held. Calls, streams, terminals and runs end, and what was read is forgotten |
+| Remote kinds stay closed | Held. They are declared and refused |
+
+**The gap.** The program of a service was looked up like any other tool. A trusted folder can name its own tools in `.sorite/toolchains.toml`, and its folders can be on the launch `PATH`. Trusting a folder says that its code may run. It does not say that the folder may act with the permission of a connection, but a service would have run the program that folder named, with the allowed address. Now a program inside an open folder is passed over, by its own name or through a link, and so is one that a folder's file names. The person's own override counts as before. Test: `a_folder_never_supplies_the_program_of_a_service`.
+
+It was not reachable in a build: no bundled extension declares a service yet.
+
+**Left for DS-007**, and written there: the Docker CLI also reads configuration, plugins and the current context from the person's home, which a clean environment does not cover.
+
+### Cancellation and limits
+
+- **Cancelling** ends the local program, asked first and stopped after 5 s. Whether the service itself stopped is only said when it says so; otherwise the operation is listed as uncertain and read again. Nothing promises to undo.
+- **Limits over all connections**, as approved and as in the code: 8 connected, 32 calls, 128 waiting, 32 streams, 256 series, 100,000 cached resources, 32 runs. Beyond them the least recently shown work goes first, then new work is refused.
+- **Finding:** a call may run 4 programs, so 32 calls allow 128 at once in the worst case. The test service never gets near it. DS-010 measures what a real one does and proposes one limit for all if needed.
+
+### Measurements {#ds-006-measurements}
+
+Linux VM, optimised builds of `48fa6332` (before the services work) and `dec17106`, run in turns on an otherwise idle machine. Same commands, project and window size as the [baseline](#ds-001-baseline). Memory is PSS of the whole process tree.
+
+| Measurement | Runs of each | Before | Now |
+|---|---|---|---|
+| Usable after start | 5, after one to warm up | Median 97.1 ms (96.4 to 97.8) | Median 97.5 ms (96.0 to 97.9) |
+| Memory when usable | the same 5 | Median 160.5 MiB (160.0 to 160.7) | Median 161.2 MiB (159.0 to 161.5) |
+| Memory after 10 s idle | 3 | 160.8, 161.2, 161.2 MiB | 162.4, 162.9, 163.0 MiB |
+| Processes after 10 s idle | 3 | 1 | 1 |
+| Program code and data (`size`) | | 87.9 MiB | 89.7 MiB |
+
+Starting takes the same time. Idle memory grew by about 1.7 MiB with no service in use, and the program by 1.8 MiB. The difference is not only services: the project tree fix and everything else between the two commits is in it. Both builds are about 7 MiB and 14 ms below the figures of this morning, which again shows why only builds measured together are compared. The build of `dec17106` is without the correction above, which adds nothing at start.
+
+Frame times with 20,000 resources and with a flooded stream are in [DS-002](#ds-002-measurements) and [DS-003](#ds-003-measurements).
+
+### Sorite used for this work {#ds-006-sorite}
+
+Session 15 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by the development agent: 11 calls, 2 refused (wrong field names, my mistake). rust-analyzer was ready after four waits, 136 s in all, beside an optimised build; nothing else took longer than 0.9 s.
+
+The question was whether the gap exists anywhere else. References of the function that looks up a tool gave its three other callers. Reading each showed that they run in a folder and check that folder's trust first, so what the folder names is theirs to use. The gap itself was found by reading the code before the session, not with Sorite.
+
+### Checks {#ds-006-checks}
+
+Linux, with the correction: 1,014 core tests in the library and 94 test files, 794 tests of the smaller crates, desktop 314 with the bridge and 310 without, Clippy for Linux and Windows. After the better Maven message, the five unit tests of its module and the Maven and Gradle tests against the real tools.
+
+### CI {#ds-006-ci}
+
+On `dec17106`, see [DS-005](#ds-005-ci). A run on the checkpoint commit follows and is recorded here. All of it is on hosted runners; no physical machine was used.
+
+### Open findings
+
+- No real service has been used. Everything above is shown with a test service and a stand-in program.
+- An action without input, and streams without tables (above).
+- 128 programs in the worst case (above).
+- What a run created stays behind if Sorite itself ends, or when the permission ends first. The second is said in a notification.
+- Not verified: a screen reader, and any physical machine.
+
+The language matrices do not change: no language was touched.

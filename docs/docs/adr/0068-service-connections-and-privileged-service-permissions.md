@@ -1,6 +1,6 @@
 # 0068: Service connections and privileged service permissions
 
-- Status: Accepted by the owner on 2026-12-11 with the amendments below. Before: Proposed (2026-12-11). Built by DS-004 (2026-12-25) with a test service: storage, permission, endpoint check, withdrawal and consent. Open until a provider needs them: workspace-triggered work (item 4), brokered engine access (item 6) and terminals (DS-005).
+- Status: Accepted by the owner on 2026-12-11 with the amendments below. Before: Proposed (2026-12-11). Built by DS-004 (2026-12-25) with a test service: storage, permission, endpoint check, withdrawal and consent. DS-005 added brokered programs (item 6), terminals and runs, which need the folder's trust as well (item 4). Reviewed at [checkpoint A](../roadmap/docker-services-validation.md#ds-006) (DS-006, 2026-12-25).
 - Date: 2026-12-11
 - Builds on [0053](./0053-caller-identity-and-access-classes.md) (caller identity and access classes), [0055](./0055-extension-platform.md) (permissions, installation identity), [0057](./0057-execution-targets-and-remote-boundaries.md) (execution targets) and [0067](./0067-services-contribution-contracts.md) (Services contracts); specification: [Services and service connections](../architecture/platform/services.md)
 

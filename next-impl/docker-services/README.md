@@ -29,8 +29,6 @@
 
 ## Order
 
-- 006 — Checkpoint A: Services foundations (`006-checkpoint-a.md`)
-  - **Checkpoint: stop for owner review.**
 - 007 — The `sorite.docker` package, provider crate and local connections (`007-docker-package-local.md`)
 - 008 — Docker resource discovery and the live tree (`008-docker-inventory.md`)
 - 009 — Container lifecycle, inspection, logs and terminals (`009-container-lifecycle-inspect-logs-terminal.md`)

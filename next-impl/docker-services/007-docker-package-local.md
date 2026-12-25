@@ -90,3 +90,8 @@ The owner approved the plan and ADRs 0067 to 0069 with amendments (/docs/docs/ro
 - The CLI, Compose and Buildx plugins are resolved by the toolchain service; `DOCKER_*` variables and CLI configuration cannot redirect a call; each call names its endpoint.
 - Deliver manifest `[[contributes.services]]` here if Stage A ran before P4-035.
 - Dockerfile grammar and language server go through the normal dependency, licence and security review (DS-014).
+
+## Amendment 2026-12-25: found at checkpoint A (DS-006, /docs/docs/roadmap/docker-services-validation.md#ds-006)
+
+- A service's program gets a clean environment, but the CLI still reads its own configuration under the person's home: plugins in `cli-plugins`, the current context, proxies and credential stores. Give each call a configuration folder of Sorite's own, or show with a test that nothing in the person's folder can change what an allowed call reaches or runs. Compose and Buildx are named by the toolchain service and never searched for by the CLI.
+- The program is passed only its own folder on `PATH`. If the CLI needs another program (a credential helper, for example), declare it so that the toolchain service finds it; do not pass the launch `PATH` on.
