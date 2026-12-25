@@ -29,7 +29,6 @@
 
 ## Order
 
-- 001 — Reconcile the plan with the repository and record a baseline (`001-reconcile-baseline.md`)
 - 002 — Services contracts: lazy resource trees, actions, filters and details (`002-services-view-contracts.md`)
 - 003 — Services streams and metric series (`003-streams-metrics.md`)
 - 004 — Service connections and service permission classes (`004-connections-permissions.md`)

@@ -4,7 +4,7 @@ title: Docker services extension
 
 # Docker services extension: gap assessment and plan
 
-Status: **plan, decisions D1 to D9 and ADRs 0067 to 0069 approved by the owner on 2026-12-11 with amendments ([owner decision](#owner-decision-2026-12-11)). This approves the plan and the architectural direction only; nothing is implemented, and no package starts before its approved prerequisites are met.** Requested by the owner on 2026-12-11 ("Proposal: Docker Services Extension"), which asked for a repository-based gap assessment, the minimum reusable Services contracts, the ADRs and contracts that need owner approval, and the placement of Stages A to E.
+Status: **plan, decisions D1 to D9 and ADRs 0067 to 0069 approved by the owner on 2026-12-11 with amendments ([owner decision](#owner-decision-2026-12-11)). This approves the plan and the architectural direction only, and no package starts before its approved prerequisites are met.** Stage A started on 2026-12-25; the gap table below is the one of 2026-12-11, [checked again](./docker-services-validation.md#ds-001) at that point. Requested by the owner on 2026-12-11 ("Proposal: Docker Services Extension"), which asked for a repository-based gap assessment, the minimum reusable Services contracts, the ADRs and contracts that need owner approval, and the placement of Stages A to E.
 
 Deliverables of this plan:
 
@@ -13,7 +13,7 @@ Deliverables of this plan:
 | Gap assessment (this page) | [Gap assessment](#gap-assessment) |
 | Minimum Services contracts | [Services and service connections](../architecture/platform/services.md) (proposed specification) |
 | Records (accepted with amendments) | [ADR 0067](../adr/0067-services-contribution-contracts.md) Services contracts, [ADR 0068](../adr/0068-service-connections-and-privileged-service-permissions.md) connections and permission classes, [ADR 0069](../adr/0069-hosting-first-party-executable-providers.md) hosting of the Docker provider before a runtime exists |
-| Queue | `next-impl/docker-services/` DS-001 to DS-023, worked inside Phase 4 ([placement](#placement-in-the-programme)); validation ledger `docker-services-validation.md` (created by DS-001) |
+| Queue | `next-impl/docker-services/` DS-001 to DS-023, worked inside Phase 4 ([placement](#placement-in-the-programme)); [evidence](./docker-services-validation.md) |
 | Owner decisions | [Decisions needed](#decisions-approved-2026-12-11) |
 
 :::info[The one fact that shapes the plan]
