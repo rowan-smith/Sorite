@@ -298,14 +298,11 @@ impl NodeDebug {
         if matches!(config.request, DebugRequest::Module { .. }) {
             return Err(DebugRequest::module_refused("JavaScript"));
         }
-        if matches!(config.request, DebugRequest::Connect { .. }) {
-            return Err(DebugRequest::connect_refused("JavaScript"));
+        if let DebugRequest::Connect { host, port } = &config.request {
+            return self.attach_with(config, server, host, *port);
         }
         let DebugRequest::Launch { program, args } = &config.request else {
-            return Err(ProviderError::Failed(
-                "Attaching to a running Node.js process is not supported yet; start it from Sorite instead."
-                    .into(),
-            ));
+            return Err(ProviderError::Invalid(ATTACH_NEEDS_INSPECTOR.into()));
         };
         if !program.is_absolute() || !program.is_file() || !runnable(program) {
             return Err(ProviderError::Invalid(format!(
@@ -313,13 +310,7 @@ impl NodeDebug {
                 program.display()
             )));
         }
-        // Run and Debug use the same Node: the project's. It runs the
-        // adapter too.
-        let node = config
-            .toolchain
-            .clone()
-            .or_else(|| config.tools.get("node").map(Path::to_path_buf))
-            .ok_or_else(|| ProviderError::Failed("no Node.js is selected or found".into()))?;
+        let node = node_of(config)?;
         let folder = package_folder(program);
         let cwd = config.cwd.clone().unwrap_or_else(|| folder.clone());
         let mut runtime_args = vec!["--enable-source-maps".to_owned()];
@@ -350,18 +341,7 @@ impl NodeDebug {
             arguments["env"] = json!(config.env);
         }
         Ok(LaunchPlan {
-            adapter: Invocation {
-                program: node,
-                // Port 0: an ephemeral port, announced on stdout; loopback
-                // only.
-                args: vec![
-                    server.to_string_lossy().into_owned(),
-                    "0".into(),
-                    "127.0.0.1".into(),
-                ],
-                cwd: folder,
-                env: BTreeMap::new(),
-            },
+            adapter: adapter(node, server, folder),
             adapter_id: "pwa-node".into(),
             adapter_version: None,
             request: config.request.clone(),
@@ -371,6 +351,79 @@ impl NodeDebug {
             locals_without_side_effects: false,
             transport: AdapterTransport::Server,
         })
+    }
+
+    /// Attach to a program the person started with `node --inspect`: the
+    /// adapter connects to the inspector at `host:port`, which the host
+    /// checked (loopback, the person's own program). Ending the session
+    /// leaves the program running.
+    fn attach_with(
+        &self,
+        config: &DebugConfig,
+        server: &Path,
+        host: &str,
+        port: u16,
+    ) -> Result<LaunchPlan, ProviderError> {
+        attach(&format!("ws://{host}:{port}"))?;
+        // The adapter's own folder: a program that runs already keeps its
+        // folder, and breakpoints name files by their full path.
+        let cwd = server.parent().map(Path::to_path_buf).unwrap_or_default();
+        let arguments = json!({
+            "type": "pwa-node",
+            "name": config.name,
+            "request": "attach",
+            "address": host,
+            "port": port,
+            "sourceMaps": true,
+            "skipFiles": ["<node_internals>/**"],
+            // A program waiting in `--inspect-brk` stays paused at its
+            // first line until the person continues it.
+            "continueOnAttach": false,
+            // Following children would change the running program: the
+            // adapter puts its own loader into the environment they get.
+            "autoAttachChildProcesses": false,
+            "attachExistingChildren": false,
+            "restart": false,
+        });
+        Ok(LaunchPlan {
+            adapter: adapter(node_of(config)?, server, cwd.clone()),
+            adapter_id: "pwa-node".into(),
+            adapter_version: None,
+            request: config.request.clone(),
+            arguments,
+            cwd,
+            locals_without_side_effects: false,
+            transport: AdapterTransport::Server,
+        })
+    }
+}
+
+/// Why a process number is not enough: Node.js opens its inspector only
+/// when told to.
+const ATTACH_NEEDS_INSPECTOR: &str = "Node.js accepts a debugger only through its inspector: start the program with `node --inspect=127.0.0.1:9229`, then attach to the endpoint 127.0.0.1:9229 instead of the process";
+
+/// Run and Debug use the same Node: the project's. It runs the adapter
+/// too.
+fn node_of(config: &DebugConfig) -> Result<PathBuf, ProviderError> {
+    config
+        .toolchain
+        .clone()
+        .or_else(|| config.tools.get("node").map(Path::to_path_buf))
+        .ok_or_else(|| ProviderError::Failed("no Node.js is selected or found".into()))
+}
+
+/// js-debug as a server on port 0: an ephemeral port, announced on
+/// stdout; loopback only.
+fn adapter(node: PathBuf, server: &Path, cwd: PathBuf) -> Invocation {
+    Invocation {
+        program: node,
+        args: vec![
+            server.to_string_lossy().into_owned(),
+            "0".into(),
+            "127.0.0.1".into(),
+        ],
+        cwd,
+        env: BTreeMap::new(),
     }
 }
 
@@ -561,7 +614,43 @@ mod tests {
             env: BTreeMap::new(),
             ..no_node
         };
-        assert!(NodeDebug::new().plan_with(&attach, &server).is_err());
+        let err = NodeDebug::new().plan_with(&attach, &server).unwrap_err();
+        assert!(err.to_string().contains("--inspect"), "{err}");
+    }
+
+    #[test]
+    fn a_listening_program_is_attached_to_without_changing_it() {
+        let server = Path::new("/opt/js-debug/src/dapDebugServer.js");
+        let connect = |host: &str| DebugConfig {
+            request: DebugRequest::Connect {
+                host: host.into(),
+                port: 9229,
+            },
+            ..config("/unused".into(), &[])
+        };
+        let plan = NodeDebug::new()
+            .plan_with(&connect("127.0.0.1"), server)
+            .unwrap();
+        assert_eq!(plan.transport, AdapterTransport::Server);
+        assert_eq!(plan.adapter.args[1..], ["0", "127.0.0.1"]);
+        let args = &plan.arguments;
+        assert_eq!(args["request"], "attach");
+        assert_eq!(
+            (&args["address"], &args["port"]),
+            (&json!("127.0.0.1"), &json!(9229))
+        );
+        for off in [
+            "autoAttachChildProcesses",
+            "attachExistingChildren",
+            "continueOnAttach",
+        ] {
+            assert_eq!(args[off], false, "{off}");
+        }
+        assert!(
+            NodeDebug::new()
+                .plan_with(&connect("10.0.0.5"), server)
+                .is_err()
+        );
     }
 
     #[test]

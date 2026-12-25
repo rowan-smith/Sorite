@@ -3916,6 +3916,15 @@ This also closes the limitation tracked since the 013E checkpoint, removing a to
 - [External tools and their licences](../development/external-tools.md): about 60 tools, what was read for each, and what a new downloadable tool needs. Six entries were not re-read and MSVC's was not read; the page says which. No tool was added to the catalogue.
 - [How the Roslyn extension could be provided](../adr/0108-dotnet-intelligence-architecture.md#provisioning): proposed, waits for the owner. Measured: 34 KiB, and the same bytes from two folders once source paths are mapped.
 
+### Part 6: attaching to Node.js {#p4-037-node-attach}
+
+A program started with `node --inspect` is attached to by its address, under the rules of P4-026: this computer only, on Linux only the person's own program, never an agent ([guide](../guides/debugging.md#tracepoints-modules-and-attaching-to-a-listening-program)).
+
+- **Not by process number.** Node.js opens its inspector only when told to. The refusal says how to start the program.
+- **Child processes are not followed:** js-debug would change the environment they get.
+- **Stopping detaches.** js-debug debugs the program in a child session, which could have asked to end it. The core now decides: a child of an attached session never sends `terminate` and always asks to leave the program running (`a_child_of_an_attached_program_never_ends_it`, with the fake adapter).
+- **With js-debug itself:** `js_debug_attaches_to_a_listening_program_and_detaching_leaves_it_running`, in CI only. js-debug is not on the development machine, so it had not run when this was written.
+
 ### Runs on parts 4 and 5 {#p4-037-ci-part-5}
 
 Extended run 51823669446 on `ab69c7cf`:
@@ -3925,6 +3934,8 @@ Extended run 51823669446 on `ab69c7cf`:
 | Rust (Windows) | **Failed**: two C++ task tests. Test defects: one compared a path with `/` where Windows joins with a backslash, the other expected no variables although MSVC's environment is set there. Both now check what they mean |
 | Rust (macOS), WebView candidate (macOS), three macOS development builds | **Cancelled, not verified** |
 | All others | Passed |
+
+Extended run 51828644694 on `208deed0`, read while macOS and Windows still ran: five Linux jobs failed (.NET SDK 10.0 and 11.0, C++, dependencies, tests and coverage) in [the defect above](#p4-037-opening-writes); in the last one the stray `build` folder counted as a second Git change. The .NET, CMake and multi-root tests pass on the fix locally; Conan and vcpkg wait for CI. The corpus comparison passed on Linux.
 
 ### A variable lost while typing {#p4-037-typing}
 

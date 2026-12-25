@@ -2277,8 +2277,10 @@ impl Ide {
             }
         };
         let mut parent_owner = None;
+        let mut attached = request.request == RequestKind::Attach;
         if let Some(parent) = self.debug.sessions.iter().find(|a| a.id == parent) {
-            session.inherit_masks(&parent.session);
+            session.inherit(&parent.session);
+            attached |= parent.attached;
             parent_owner = parent.owner.clone();
         }
         self.debug.sessions.push(Active {
@@ -2291,7 +2293,7 @@ impl Ide {
             adapter_id,
             adapter_version,
             locals_without_side_effects,
-            attached: request.request == RequestKind::Attach,
+            attached,
             parent: Some(parent),
             position: None,
             seen_version: 0,

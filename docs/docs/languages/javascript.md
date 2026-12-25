@@ -36,7 +36,8 @@ Edit, build, run, test and debug Node.js projects with typescript-language-serve
 ## Limits
 
 - The evaluated model reads `tsconfig` files; conditional package exports and bundler settings are not evaluated.
-- No attaching to a running process yet; browser debugging is planned only (launch plans exist).
+- Attaching works for a program started with `node --inspect`, by its [address](../guides/debugging.md#tracepoints-modules-and-attaching-to-a-listening-program). Node.js accepts no debugger by process number alone.
+- Browser debugging is planned only (launch plans exist).
 - ESLint and `tsc` output become problems; rename and code actions come from the server.
 
 Detail: [Language compatibility](../roadmap/language-compatibility.md), [platform matrix](../roadmap/phase-3-acceptance.md#mv-3-matrix).

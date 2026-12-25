@@ -875,6 +875,7 @@ fn serve(args: &[String], input: Box<dyn io::Read + Send>, out: Box<dyn Write + 
                 adapter.event("terminated", json!({}));
             }
             "disconnect" => {
+                adapter.note(&format!("ENDS PROGRAM {}", arguments["terminateDebuggee"]));
                 adapter.respond(seq, &command, Ok(Value::Null));
                 if !flag("--ignore-disconnect") {
                     return;

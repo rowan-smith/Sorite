@@ -634,6 +634,9 @@ pub struct Session {
     target: ExecutionTarget,
     limits: Limits,
     request: RequestKind,
+    /// The program was not ours to start: ending the session detaches,
+    /// whatever the adapter asked for. A child has its parent's answer.
+    keep_program: bool,
     arguments: Value,
     state: SessionState,
     capabilities: Capabilities,
@@ -778,6 +781,7 @@ impl Session {
             supervision,
             target: spec.target.clone(),
             request: spec.request,
+            keep_program: spec.request == RequestKind::Attach,
             arguments: spec.arguments.clone(),
             state: SessionState::Launching,
             capabilities: Capabilities::default(),
@@ -1954,7 +1958,7 @@ impl Session {
         self.state = SessionState::Terminating;
         let started = self.launched && self.configured;
         // An attached process was not ours to start: detach, never end it.
-        if started && self.capabilities.terminate && self.request == RequestKind::Launch {
+        if started && self.capabilities.terminate && !self.keep_program {
             let _ = self.send("terminate", json!({}), Pending::Terminate);
             self.disconnect_at = Some(Instant::now() + self.limits.stop_grace);
         } else {
@@ -1971,7 +1975,7 @@ impl Session {
             "disconnect",
             json!({
                 "restart": false,
-                "terminateDebuggee": self.request == RequestKind::Launch,
+                "terminateDebuggee": !self.keep_program,
             }),
             Pending::Disconnect,
         );
@@ -2973,9 +2977,11 @@ impl Session {
         let _ = events;
     }
 
-    /// Mask what `parent` masks (a child session of the same program).
-    pub fn inherit_masks(&mut self, parent: &Session) {
+    /// What a child session takes from `parent`: the values it masks, and
+    /// that a program the parent attached to is left running.
+    pub fn inherit(&mut self, parent: &Session) {
         self.masked = parent.masked.clone();
+        self.keep_program |= parent.keep_program;
     }
 
     /// Mask these values in console output from now on (every length;

@@ -80,7 +80,14 @@ Closing the dock does not end a session.
 
 - **Tracepoints.** A logpoint writes its message to the Console without stopping. When the debugger says which line wrote the message, **Breakpoints** also counts the logpoint's hits ("set, logged 3 times") and shows its latest three messages under it; the last 50 are kept for the session. debugpy (1.8) does not say which line wrote a message, so Python logpoints show no count.
 - **Python modules.** In a Launch configuration, set **Module** (for example `shop.cli`) instead of a program or target. Run starts `python -m shop.cli` and Debug starts the same module under debugpy, from the project's folder, with `src` on the import path for a src-layout package. Only dotted module names are accepted.
-- **Attach to a program that listens for a debugger.** Start your program with `python -m debugpy --listen 127.0.0.1:5678 --wait-for-client app.py`, then create an **Attach to Process** configuration with **Or endpoint** set to `127.0.0.1:5678` (or `localhost:5678`) and press **Debug**. Stopping the session detaches: the program goes on running.
+- **Attach to a program that listens for a debugger.** Start it so that it listens, create an **Attach to Process** configuration with **Or endpoint** set to the address, and press **Debug**. Stopping the session detaches: the program goes on running.
+
+  | Language | Start the program with | Endpoint |
+  |---|---|---|
+  | Python | `python -m debugpy --listen 127.0.0.1:5678 --wait-for-client app.py` | `127.0.0.1:5678` |
+  | Node.js | `node --inspect=127.0.0.1:9229 app.js` (`--inspect-brk` waits at the first line) | `127.0.0.1:9229` |
+
+  For Node.js, processes the program starts are not followed: that would change the environment they get.
 
 :::warning
 

@@ -243,6 +243,39 @@ fn an_adapter_servers_child_session_is_debugged_and_stopped_with_its_parent() {
     });
 }
 
+/// js-debug's way to attach (P4-037): its server connects to the program
+/// and asks for a child, here one that calls itself a launch. Stopping
+/// must not end a program the person started.
+#[test]
+fn a_child_of_an_attached_program_never_ends_it() {
+    use ide_core::languages::provider::AdapterTransport;
+    let mut f = fixture("a = 1\nb = 2\nc = 3\n");
+    f.ide.toggle_breakpoint(&f.program, 2).unwrap();
+    // The person's program: something of theirs that listens.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let record = f.root.join("record.txt");
+    let flags = ["--server", "--child", "--record", record.to_str().unwrap()];
+    let mut plan = plan(&f, &flags);
+    plan.transport = AdapterTransport::Server;
+    plan.request = DebugRequest::Connect {
+        host: "127.0.0.1".into(),
+        port: listener.local_addr().unwrap().port(),
+    };
+    let parent = f.ide.start_debugging(plan, "fake").unwrap();
+    assert_eq!(next_stop(&mut f.ide).map(|s| s.0), Some(2));
+    let sessions = f.ide.debug_sessions();
+    assert_eq!(sessions.len(), 2);
+    assert!(sessions.iter().all(|s| s.attached), "{sessions:?}");
+    f.ide.debug_stop_session(parent);
+    poll_until(&mut f.ide, "both ended", |ide| {
+        ide.debug_sessions().iter().all(|s| !s.state.is_live())
+    });
+    let record = fs::read_to_string(record).unwrap();
+    assert!(record.contains("ENDS PROGRAM false"), "{record}");
+    assert!(!record.contains("ENDS PROGRAM true"), "{record}");
+    assert!(!record.lines().any(|l| l == "terminate"), "{record}");
+}
+
 #[test]
 fn a_child_that_names_its_own_target_is_refused_and_nothing_starts() {
     use ide_core::languages::provider::AdapterTransport;

@@ -618,6 +618,99 @@ main(process.argv.slice(2));
     assert!(console.contains("answer 42 one two"), "{console}");
 }
 
+/// The person's own `node --inspect` program (P4-037): a breakpoint stops
+/// it, and ending the session leaves it running to its end.
+#[test]
+#[ignore = "requires Node.js 22 and js-debug (the js-debug-dap release) in $JS_DEBUG_HOME"]
+fn js_debug_attaches_to_a_listening_program_and_detaching_leaves_it_running() {
+    use ide_core::debug::{Children, SessionState};
+    use std::io::{BufRead, BufReader, Read};
+    let f = Fixture::new("svc");
+    f.write(
+        "package.json",
+        "{ \"name\": \"svc\", \"type\": \"module\" }\n",
+    );
+    f.write(
+        "svc.mjs",
+        "let n = 0;
+function tick() {
+  const doubled = n * 2;
+  n += 1;
+  return doubled;
+}
+const timer = setInterval(() => {
+  tick();
+  if (n > 400) {
+    clearInterval(timer);
+    console.log(\"svc done\");
+  }
+}, 50);
+",
+    );
+    let script = f.root.join("svc.mjs");
+    let mut program = std::process::Command::new("node")
+        .arg("--inspect=127.0.0.1:0")
+        .arg(&script)
+        .current_dir(&f.root)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Node says where it listens; the rest is read so that it never blocks.
+    let mut said = BufReader::new(program.stderr.take().unwrap());
+    let mut line = String::new();
+    said.read_line(&mut line).unwrap();
+    std::thread::spawn(move || std::io::copy(&mut said, &mut std::io::sink()));
+    let port: u16 = line
+        .split("127.0.0.1:")
+        .nth(1)
+        .and_then(|rest| rest.split('/').next())
+        .and_then(|port| port.parse().ok())
+        .unwrap_or_else(|| panic!("no inspector address in {line:?}"));
+
+    let mut ide = ide(&f, true);
+    ide.toggle_breakpoint(&script, 5).unwrap();
+    let id = ide
+        .debug_attach_endpoint(PROJECT, &format!("127.0.0.1:{port}"))
+        .unwrap();
+    poll_for(&mut ide, "the breakpoint", |ide| {
+        let sessions = ide.debug_sessions();
+        assert!(
+            sessions
+                .iter()
+                .all(|s| !matches!(s.state, SessionState::Failed(_))),
+            "{sessions:?}"
+        );
+        let s = ide.debug_session().unwrap();
+        *s.state() == SessionState::Stopped
+            && s.frames().first().is_some_and(|f| f.line == 5)
+            && !s.scopes().is_empty()
+    });
+    let locals = ide.debug_session().unwrap().scopes()[0].reference;
+    ide.debug_expand(locals).unwrap();
+    poll_for(&mut ide, "the locals", |ide| {
+        matches!(
+            ide.debug_session().unwrap().children(locals),
+            Some(Children::Loaded { items, .. }) if items.iter().any(|v| v.name == "doubled")
+        )
+    });
+    ide.toggle_breakpoint(&script, 5).unwrap();
+    ide.debug_stop_session(id);
+    poll_for(&mut ide, "the detach", |ide| {
+        ide.debug_sessions().iter().all(|s| !s.state.is_live())
+    });
+    assert!(program.try_wait().unwrap().is_none(), "detaching ended it");
+    assert!(program.wait().unwrap().success());
+    let mut out = String::new();
+    program
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut out)
+        .unwrap();
+    assert!(out.contains("svc done"), "{out}");
+}
+
 const JS_PREDICT: &str = "function classify(a, b) {
   const c = a * 2 - b;
   if (c > 10) {
