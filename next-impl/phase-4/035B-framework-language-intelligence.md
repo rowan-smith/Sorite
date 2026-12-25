@@ -21,3 +21,8 @@ P4-035 opened the contribution points these features need. Each feature is langu
 - Each inspector says what the compiler or server answered and what is read from syntax, and never presents the second as the first.
 - Nothing runs workspace code. Optional servers follow the discovery-first tool policy.
 - Precision is measured on real repositories before a feature is on by default.
+
+## Amendment 2026-12-25: carried from P4-037
+
+- **Value layouts contributed as data.** The debugger's value view has built-in layouts only. Let an extension describe others as data: verified fields only, never a getter, formatter, lazy enumerator or expression ([value view](../../docs/docs/roadmap/phase-4-validation.md#p4-037-values)).
+- **Typed settings of a provider**, for example an analyser's own options, with a preview of what changes.

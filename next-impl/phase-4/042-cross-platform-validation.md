@@ -114,3 +114,7 @@ Repeat relevant fast and extended automated suites on Linux, Windows and macOS f
 ## Amendment 2026-12-25: agent, skill and capability management
 
 Include P4-035A source/path scope and hostile metadata tests, shared contract compatibility, registry/adapter parity, native menu/list/detail keyboard/focus and light/dark scenes, lifecycle and disabled-no-work on applicable Linux/Windows/macOS CI. Distinguish actual external connection evidence from configuration, manual/hardware checks remain under FINAL-000.
+
+## Amendment 2026-12-25: carried from P4-037 and P4-037A
+
+Not verified on Windows and macOS: debugging a web page (Edge and Brave on any system, and a bundler's page), attaching to Node.js, Release runs with real tools and a Release build in a real debugger, the names of the functions a blocked thread waits in, the program monitor's figures, and recording a running Java program. On Windows also .NET workloads, the MSVC libraries and the Windows SDK in the health checks. Several Rust jobs on macOS were cancelled for want of a runner; they count as not verified ([record](../../docs/docs/roadmap/phase-4-validation.md#p4-037-close)).

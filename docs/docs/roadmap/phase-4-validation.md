@@ -3800,7 +3800,7 @@ The Resources window lists each task and debug session with its CPU and memory o
 
 The message only said `}`, the last line of Node.js's report. A stopped adapter is now described by the line that names its error (`a_stopped_adapters_error_is_named_not_its_last_line`).
 
-**Not verified yet:** the page test itself, which needs js-debug and so runs in CI only.
+The page test passed on the fix in extended run 51850957076.
 
 ### Threads that wait for another one {#p4-037a-join}
 
@@ -3808,7 +3808,7 @@ Extended run 51841036354 on `de4d3ae1` failed in `debug-acceptance`: two tests w
 
 ## P4-037: toolchain and environment maturity {#p4-037}
 
-In progress since 2026-12-25; delivered in parts. The package file stays until the last one.
+Done 2026-12-25, in parts. [What each requirement rests on, and what stays unavailable](#p4-037-close).
 
 | Part | State |
 |---|---|
@@ -3817,7 +3817,24 @@ In progress since 2026-12-25; delivered in parts. The package file stays until t
 | 3. Run configuration settings that did nothing; environment per project | Done |
 | 4. Runtime selection applied by every consumer, Python first | Done |
 | 5. One summary for an unfamiliar repository, against expectation files | Done |
-| 6. Managed store, dependency and licence inventory, debugger items | Open |
+| 6. Managed store, dependency and licence inventory, debugger items | Done |
+
+### Requirements and what stays open {#p4-037-close}
+
+| Requirement | Result |
+|---|---|
+| Health checks per tool, with repair guidance | [Part 2](#p4-037-health). .NET workloads, MSVC and the Windows SDK are not checked against real installations |
+| Variables per project and configuration, secrets | [Variables per project](#p4-037-environment); `.env` files are not read, by decision |
+| Build systems through one service; Build and Test ask once | [Part 1](#p4-037-tasks) |
+| One runtime per project, used by every consumer | [Per project](#p4-037-toolchain), [.NET](#p4-037-dotnet), [other languages](#p4-037-other-languages) |
+| One summary for an unfamiliar repository | [Part 5](#p4-037-folder), compared with expectation files on Linux, Windows and macOS |
+| Managed store, licences, plan for `Sorite.Roslyn` | [Store](#p4-037-storage), [licences](#p4-037-licences). Shipping the Roslyn file waits for the owner |
+| Run settings that did nothing | [Part 3](#p4-037-run-settings) |
+| Node.js attach, web pages, value view, threads and tasks | [Attach](#p4-037-node-attach), [web page](#p4-037-page), [values](#p4-037-values), [threads](#p4-037-threads). Attach, web pages and threads passed in CI on Linux with real debuggers; the value view was checked with a real debugpy on the development machine |
+
+**Unavailable, because no debugger offers it safely today:** debugging, attaching and hot swap for Java (java-debug up to 0.53.1 listens on every interface without a token), hot reload in any language, following child processes beyond js-debug's own, and who holds a lock. Task lists exist for Python only; .NET, Rust and JavaScript debuggers do not list tasks. These wait in P4E-028.
+
+**Carried:** value layouts that an extension contributes as data, and typed provider settings with a preview, to P4-035B; web pages, Node.js attach and Release runs on Windows and macOS, and the wait functions' names there, to P4-042.
 
 ### Part 1: which task Build and Test start {#p4-037-tasks}
 
@@ -4013,7 +4030,7 @@ A **Web Page** run configuration opens a page of this computer in a Chromium-bas
 
 - **Limits that hold everywhere:** loopback pages only, checked by the core when the configuration is saved and again when the session starts; a new empty profile each time, deleted afterwards; no arguments for the browser; never by an agent, even when its charter names the configuration.
 - **Tests:** `a_page_is_debugged_with_a_profile_that_is_deleted_afterwards` (fake adapter), `an_agent_opens_no_page_in_a_browser`, and four checks of the plan and of finding a browser.
-- **With a real browser:** `js_debug_stops_in_a_page_of_a_real_browser` stops in a served file, reads a local, ends the browser and checks that its profile is gone. It runs in CI only, because js-debug is not on the development machine; **it had not run when this was written**.
+- **With a real browser:** `js_debug_stops_in_a_page_of_a_real_browser` stops in a served file, reads a local, ends the browser and checks that its profile is gone. It runs in CI only, because js-debug is not on the development machine; it passed in extended run 51850957076 on `884efa46`, after [a defect it had found](#p4-037a-xauthority) was fixed.
 - **Not verified:** browsers on Windows and macOS, Edge and Brave, and a page of a bundler such as Vite.
 
 ### Runs on part 6 {#p4-037-ci-part-6}
@@ -4028,6 +4045,8 @@ Extended run 51833709404 on `a155b20d`:
 | All others | Passed, js-debug attaching to Node.js and Rust on Windows among them |
 
 Extended run 51832688975 on `94d8b8ca` was **cancelled, not verified**. The push runs 51837805749 on `47cf2bd5` and 51841037251 on `de4d3ae1` passed. Extended run 51841036354 on `de4d3ae1` is recorded [below its fix](#p4-037a-join).
+
+Extended run 51850957076 on `884efa46`, as far as it had finished when this was written: every Linux job passed except Rust on Linux, still running, the page and waiting-thread tests among them. The WebView and preview host jobs passed on Linux, Windows and macOS. Rust on macOS and the native build for Apple silicon were **cancelled, not verified**. Rust on Windows and four development builds were not finished.
 
 Extended run 51843651080 on `616198c1`:
 

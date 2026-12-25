@@ -90,3 +90,11 @@ Enabled but collection off; initial runtime adapters and instrumentation methods
 ## Amendment 2026-12-23: optional tooling and launched application monitor
 
 Consume P4-037A run identity, monitor and profiling contracts for owned debug runs. Correlate actual observed timestamps/counters and captures only when identities/time bases match; distinguish stop intervals from execution time and sampler observations from instrumentation. No duplicate process sampler, capture state or unrestricted attachment.
+
+## Amendment 2026-12-25: carried from P4-037
+
+These wait for a debugger that offers them ([record](../../docs/docs/roadmap/phase-4-validation.md#p4-037-close)). Loopback-only listening and adapter authentication are never weakened for them.
+
+- Java debugging, attaching and hot swap: a java-debug release after 0.53.1 with the token handshake, a reviewed pinned build, or another adapter with verified containment.
+- Hot reload per runtime, negotiated as a capability; a refused or partial apply is reported as such.
+- Following child processes beyond js-debug's own, task lists for .NET, Rust and JavaScript, and who holds a lock.
