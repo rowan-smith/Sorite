@@ -22,6 +22,7 @@ use ide_language_api::provider::LanguageProvider;
 use ide_language_api::provider::{ProviderId, ProviderRole};
 
 pub mod format;
+pub mod highlight;
 pub mod keywords;
 pub mod lexer;
 
@@ -70,6 +71,10 @@ impl LanguageProvider for SqlAnalysisProvider {
 
     fn roles(&self) -> &[ProviderRole] {
         &[ProviderRole::Analysis]
+    }
+
+    fn highlighter(&self) -> Option<Arc<dyn ide_contracts::decorations::ScanProvider>> {
+        Some(Arc::new(highlight::SqlHighlighter))
     }
 
     fn analyser(&self) -> Option<Arc<dyn Analyser>> {

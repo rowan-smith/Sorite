@@ -216,20 +216,92 @@ impl Cursor<'_> {
     }
 }
 
+/// What is still open where a piece of text ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Open {
+    /// A block comment, this deep.
+    Comment(u32),
+    /// A quoted string or name, and whether a backslash escapes in it.
+    Quoted {
+        kind: Kind,
+        quote: char,
+        backslash: bool,
+    },
+    /// A `[bracketed]` name.
+    Bracket,
+    /// A `$tag$`-quoted string, with its tag.
+    Dollar(String),
+}
+
+/// What lexing the next piece of a text needs from the pieces before it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Carry {
+    /// The statement delimiter in force.
+    pub delimiter: String,
+    pub open: Option<Open>,
+}
+
+impl Default for Carry {
+    fn default() -> Self {
+        Self {
+            delimiter: ";".into(),
+            open: None,
+        }
+    }
+}
+
+/// The tokens of one line of a longer text, after `carry` from the lines
+/// before it, which becomes the carry for the next line. Line by line
+/// gives the tokens of [`lex`], cut at the line breaks.
+pub fn lex_line(line: &str, dialect: Dialect, carry: &mut Carry) -> Vec<Token> {
+    pieces(line, dialect, LexLimits::DEFAULT, carry, || true)
+        .map(|lexed| lexed.tokens)
+        .unwrap_or_default()
+}
+
 /// Lex `text` as `dialect`. `check` is called every few thousand tokens and
 /// stops the lex when it returns `false` (cancellation).
 pub fn lex(
     text: &str,
     dialect: Dialect,
     limits: LexLimits,
+    check: impl FnMut() -> bool,
+) -> Option<Lexed> {
+    let mut out = pieces(text, dialect, limits, &mut Carry::default(), check)?;
+    statements_and_parens(text, dialect, &mut out, limits);
+    Some(out)
+}
+
+/// The tokens and lexical errors of `text`, which starts where `carry`
+/// left off.
+fn pieces(
+    text: &str,
+    dialect: Dialect,
+    limits: LexLimits,
+    carry: &mut Carry,
     mut check: impl FnMut() -> bool,
 ) -> Option<Lexed> {
     let mut out = Lexed::default();
     let mut c = Cursor { text, pos: 0 };
-    let mut delimiter = ";".to_owned();
     // Nothing but blanks since the last newline (kept as we go, so a
     // very long line costs no rescanning).
-    let mut at_line_start = true;
+    let mut at_line_start = carry.open.is_none();
+    let Carry { delimiter, open } = carry;
+    if let Some(was) = open.take() {
+        let kind = match &was {
+            Open::Comment(_) => Kind::BlockComment,
+            Open::Quoted { kind, .. } => *kind,
+            Open::Bracket => Kind::QuotedIdent,
+            Open::Dollar(_) => Kind::String,
+        };
+        *open = rest(&mut c, was, dialect, limits);
+        if c.pos > 0 {
+            out.tokens.push(Token {
+                kind,
+                range: 0..c.pos,
+            });
+        }
+    }
     let error = |out: &mut Lexed, range: Range<usize>, message: String, code: &'static str| {
         if out.errors.len() < limits.max_errors {
             out.errors.push(LexError {
@@ -287,7 +359,7 @@ pub fn lex(
             if dialect.delimiter_command() && upper.starts_with("DELIMITER ") {
                 let new = line["DELIMITER ".len()..].trim();
                 if !new.is_empty() {
-                    delimiter = new.to_owned();
+                    *delimiter = new.to_owned();
                 }
                 out.tokens.push(Token {
                     kind: Kind::Command,
@@ -297,7 +369,7 @@ pub fn lex(
                 continue;
             }
         }
-        if c.starts_with(&delimiter) && delimiter != ";" || ch == ';' && delimiter == ";" {
+        if c.starts_with(delimiter) && *delimiter != ";" || ch == ';' && *delimiter == ";" {
             c.pos += delimiter.len();
             out.tokens.push(Token {
                 kind: Kind::Delimiter,
@@ -310,84 +382,55 @@ pub fn lex(
             Kind::LineComment
         } else if c.starts_with("/*") {
             c.pos += 2;
-            let mut depth: u32 = 1;
-            loop {
-                if c.starts_with("*/") {
-                    c.pos += 2;
-                    depth -= 1;
-                    if depth == 0 {
-                        break;
-                    }
-                } else if dialect.nested_comments() && c.starts_with("/*") {
-                    c.pos += 2;
-                    depth = depth.saturating_add(1).min(limits.max_depth);
-                } else if c.bump().is_none() {
-                    error(
-                        &mut out,
-                        start..start + 2,
-                        "This comment is never closed".into(),
-                        "unterminated-comment",
-                    );
-                    break;
-                }
+            *open = rest(&mut c, Open::Comment(1), dialect, limits);
+            if open.is_some() {
+                error(
+                    &mut out,
+                    start..start + 2,
+                    "This comment is never closed".into(),
+                    "unterminated-comment",
+                );
             }
             Kind::BlockComment
         } else if ch == '\'' {
-            string(
-                &mut c,
-                &mut out,
-                start,
-                '\'',
-                dialect.backslash_strings(),
-                &error,
-            );
+            let backslash = dialect.backslash_strings();
+            *open = string(&mut c, &mut out, Kind::String, '\'', backslash, &error);
             Kind::String
         } else if ch == '"' {
             let backslash = dialect.backslash_strings();
-            string(&mut c, &mut out, start, '"', backslash, &error);
-            if dialect == Dialect::MySql {
+            let kind = if dialect == Dialect::MySql {
                 Kind::String
             } else {
                 Kind::QuotedIdent
-            }
+            };
+            *open = string(&mut c, &mut out, kind, '"', backslash, &error);
+            kind
         } else if ch == '`' && dialect.backtick_identifiers() {
-            string(&mut c, &mut out, start, '`', false, &error);
+            *open = string(&mut c, &mut out, Kind::QuotedIdent, '`', false, &error);
             Kind::QuotedIdent
         } else if ch == '[' && dialect.bracket_identifiers() {
             c.bump();
-            loop {
-                match c.bump() {
-                    Some(']') if c.peek() == Some(']') => {
-                        c.bump();
-                    }
-                    Some(']') => break,
-                    Some(_) => {}
-                    None => {
-                        error(
-                            &mut out,
-                            start..start + 1,
-                            "This bracketed name is never closed".into(),
-                            "unterminated-identifier",
-                        );
-                        break;
-                    }
-                }
+            *open = rest(&mut c, Open::Bracket, dialect, limits);
+            if open.is_some() {
+                error(
+                    &mut out,
+                    start..start + 1,
+                    "This bracketed name is never closed".into(),
+                    "unterminated-identifier",
+                );
             }
             Kind::QuotedIdent
         } else if ch == '$' && dialect.dollar_quotes() && dollar_tag(&c).is_some() {
             let tag = dollar_tag(&c).expect("checked");
             c.pos += tag.len();
-            match text[c.pos..].find(tag.as_str()) {
-                Some(n) => c.pos += n + tag.len(),
-                None => {
-                    error(
-                        &mut out,
-                        start..start + tag.len(),
-                        format!("This {tag}-quoted string is never closed"),
-                        "unterminated-string",
-                    );
-                    c.pos = text.len();
-                }
+            *open = rest(&mut c, Open::Dollar(tag), dialect, limits);
+            if let Some(Open::Dollar(tag)) = open {
+                error(
+                    &mut out,
+                    start..start + tag.len(),
+                    format!("This {tag}-quoted string is never closed"),
+                    "unterminated-string",
+                );
             }
             Kind::String
         } else if ch == '$' && c.peek_at(1).is_some_and(|d| d.is_ascii_digit()) {
@@ -411,7 +454,7 @@ pub fn lex(
             // psql `:'name'` and `:"name"`: the quote must follow at once.
             let quote = c.peek_at(1).expect("checked");
             c.bump();
-            string(&mut c, &mut out, start, quote, false, &error);
+            *open = string(&mut c, &mut out, Kind::Param, quote, false, &error);
             Kind::Param
         } else if ch == '?' && dialect != Dialect::PostgreSql {
             c.bump();
@@ -453,7 +496,7 @@ pub fn lex(
             Kind::Number
         } else if is_word_start(ch) {
             // A client delimiter ends a word (`END$$` with `DELIMITER $$`).
-            while c.peek().is_some_and(is_word) && (delimiter == ";" || !c.starts_with(&delimiter))
+            while c.peek().is_some_and(is_word) && (*delimiter == ";" || !c.starts_with(delimiter))
             {
                 c.bump();
             }
@@ -467,8 +510,7 @@ pub fn lex(
                     c.bump();
                 }
                 let escapes = word.eq_ignore_ascii_case("E") || dialect.backslash_strings();
-                let quote = c.pos;
-                string(&mut c, &mut out, quote, '\'', escapes, &error);
+                *open = string(&mut c, &mut out, Kind::String, '\'', escapes, &error);
                 Kind::String
             } else {
                 Kind::Word
@@ -496,8 +538,63 @@ pub fn lex(
             range: start..c.pos,
         });
     }
-    statements_and_parens(text, dialect, &mut out, limits);
     Some(out)
+}
+
+/// Move past the rest of what is open: `None` once it is closed, what is
+/// still open (at the end of the text) otherwise.
+fn rest(c: &mut Cursor<'_>, open: Open, dialect: Dialect, limits: LexLimits) -> Option<Open> {
+    match open {
+        Open::Comment(mut depth) => loop {
+            if c.starts_with("*/") {
+                c.pos += 2;
+                depth -= 1;
+                if depth == 0 {
+                    return None;
+                }
+            } else if dialect.nested_comments() && c.starts_with("/*") {
+                c.pos += 2;
+                depth = depth.saturating_add(1).min(limits.max_depth);
+            } else if c.bump().is_none() {
+                return Some(Open::Comment(depth));
+            }
+        },
+        Open::Quoted {
+            quote, backslash, ..
+        } => loop {
+            match c.bump() {
+                Some('\\') if backslash => {
+                    c.bump();
+                }
+                Some(q) if q == quote && c.peek() == Some(quote) => {
+                    c.bump();
+                }
+                Some(q) if q == quote => return None,
+                Some(_) => {}
+                None => return Some(open),
+            }
+        },
+        Open::Bracket => loop {
+            match c.bump() {
+                Some(']') if c.peek() == Some(']') => {
+                    c.bump();
+                }
+                Some(']') => return None,
+                Some(_) => {}
+                None => return Some(open),
+            }
+        },
+        Open::Dollar(ref tag) => match c.text[c.pos..].find(tag.as_str()) {
+            Some(n) => {
+                c.pos += n + tag.len();
+                None
+            }
+            None => {
+                c.pos = c.text.len();
+                Some(open)
+            }
+        },
+    }
 }
 
 /// A whole line that is a command of the dialect's client, not SQL:
@@ -563,44 +660,40 @@ fn dollar_tag(c: &Cursor<'_>) -> Option<String> {
     valid.then(|| format!("${tag}$"))
 }
 
+/// The quoted text whose opening quote is at the cursor; what is open
+/// when it never closes, which is reported.
 fn string(
     c: &mut Cursor<'_>,
     out: &mut Lexed,
-    start: usize,
+    kind: Kind,
     quote: char,
     backslash: bool,
     error: &impl Fn(&mut Lexed, Range<usize>, String, &'static str),
-) {
+) -> Option<Open> {
+    // psql's `:'name'` starts at its colon.
+    let start = c.pos - usize::from(kind == Kind::Param);
     c.bump();
-    loop {
-        match c.bump() {
-            Some('\\') if backslash => {
-                c.bump();
-            }
-            Some(q) if q == quote && c.peek() == Some(quote) => {
-                c.bump();
-            }
-            Some(q) if q == quote => return,
-            Some(_) => {}
-            None => {
-                let what = match quote {
-                    '\'' => "string",
-                    _ => "quoted name",
-                };
-                error(
-                    out,
-                    start..start + 1,
-                    format!("This {what} is never closed"),
-                    if quote == '\'' {
-                        "unterminated-string"
-                    } else {
-                        "unterminated-identifier"
-                    },
-                );
-                return;
-            }
-        }
-    }
+    let open = rest(
+        c,
+        Open::Quoted {
+            kind,
+            quote,
+            backslash,
+        },
+        Dialect::Generic,
+        LexLimits::DEFAULT,
+    )?;
+    let (what, code) = match quote {
+        '\'' => ("string", "unterminated-string"),
+        _ => ("quoted name", "unterminated-identifier"),
+    };
+    error(
+        out,
+        start..start + 1,
+        format!("This {what} is never closed"),
+        code,
+    );
+    Some(open)
 }
 
 /// Statement boundaries and parenthesis balance, from the tokens.

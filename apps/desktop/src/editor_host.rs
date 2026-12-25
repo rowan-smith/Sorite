@@ -811,6 +811,13 @@ impl Source for AppSource<'_> {
                         out.spans.push((bytes.clone(), self.role_colour(role)));
                     }
                 }
+                // Lexical highlighting (SQL).
+                DecorationKind::Computed(ComputedKind::Syntax(class)) => {
+                    if bytes.start < bytes.end {
+                        let colour = theme.syntax_color(class.into());
+                        out.spans.push((bytes.clone(), rgba(colour)));
+                    }
+                }
                 DecorationKind::Computed(ComputedKind::Error) => {
                     if bytes.start < bytes.end {
                         out.spans.push((bytes.clone(), rgba(theme.error)));

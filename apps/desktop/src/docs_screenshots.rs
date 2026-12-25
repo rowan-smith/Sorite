@@ -192,6 +192,33 @@ fn sql_problems(theme: &str) {
     shoot(&mut h, "languages/sql/problems", theme);
 }
 
+/// SQL: a query in the colours the lexer gives it.
+fn sql_highlighting(theme: &str) {
+    let ws = example(theme, "sql");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("queries/monthly_sales.sql"));
+    settle(&mut h);
+    shoot(&mut h, "languages/sql/highlighting", theme);
+}
+
+/// SQL and a regular expression in annotated Python strings.
+fn sql_in_strings(theme: &str) {
+    let ws = example(theme, "sql");
+    let path = ws.path("app/reports.py");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &path);
+    wait_until(&mut h, "the colours of the SQL", |app| {
+        let doc = app.active().expect("the file is open");
+        let text = &app.ide.document(doc).expect("open").text;
+        app.ide
+            .syntax_spans(doc, 0..text.len_lines())
+            .into_iter()
+            .any(|(range, _)| text.slice_to_string(range) == "SELECT")
+    });
+    settle(&mut h);
+    shoot(&mut h, "languages/sql/in-strings", theme);
+}
+
 /// SQL: keyword completion after "ord".
 fn sql_completion(theme: &str) {
     let ws = example(theme, "sql");
@@ -3234,6 +3261,8 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("getting-started/running/welcome", welcome, BOTH),
     ("languages/sql/problems", sql_problems, DARK),
     ("languages/sql/completion", sql_completion, DARK),
+    ("languages/sql/highlighting", sql_highlighting, BOTH),
+    ("languages/sql/in-strings", sql_in_strings, BOTH),
     (
         "guides/search-and-problems/command-palette",
         command_palette,

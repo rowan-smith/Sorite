@@ -10,6 +10,7 @@ use std::ops::{ControlFlow, Range};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::lexical::LexicalLanguage;
 use ide_language_api::embedded::{
     self, EmbeddedLimits, EmbeddedRegion, LiteralCodec, Provenance, RegionSource, SegmentKind,
     SourceMap, Target,
@@ -916,22 +917,22 @@ impl SyntaxTree {
 
     /// Classified, non-overlapping spans intersecting `byte_range`.
     pub fn highlights(&self, rope: &Rope, byte_range: Range<usize>) -> Vec<HighlightSpan> {
-        self.highlights_with_regions(rope, byte_range, &[])
+        self.highlights_with_regions(rope, byte_range, &[], &[])
     }
 
     /// [`Self::highlights`], with annotated embedded regions (ADR 0096)
-    /// highlighted in their own language where it has a built-in grammar.
+    /// highlighted in their own language where it has a built-in grammar
+    /// or is one of `lexical`, coloured by a lexer (Markdown's fences too).
     /// Region spans map to the host through each region's source map;
     /// spans that overlap an interpolation placeholder are left out, so
-    /// host code inside a literal keeps the literal's colour. Regions for
-    /// languages without a grammar (SQL, regex) add nothing: their
-    /// lexical highlighting is Phase 4 work (P4-035). Bounded like
+    /// host code inside a literal keeps the literal's colour. Bounded like
     /// Markdown's injections and cached by content.
     pub fn highlights_with_regions(
         &self,
         rope: &Rope,
         byte_range: Range<usize>,
         regions: &[EmbeddedRegion],
+        lexical: &[LexicalLanguage],
     ) -> Vec<HighlightSpan> {
         let Some(tree) = &self.tree else {
             return Vec::new();
@@ -958,7 +959,7 @@ impl SyntaxTree {
             }
         }
         if self.grammar_id == GrammarId::Markdown {
-            self.markdown_injections(tree, rope, start..end, &mut raw);
+            self.markdown_injections(tree, rope, start..end, lexical, &mut raw);
         }
         let visible: Vec<&EmbeddedRegion> = regions
             .iter()
@@ -966,23 +967,32 @@ impl SyntaxTree {
             .take(MAX_INJECTIONS)
             .collect();
         for region in visible {
-            self.region_spans(region, start..end, &mut raw);
+            self.region_spans(region, start..end, lexical, &mut raw);
         }
         flatten(raw)
     }
 
-    /// Spans of one region in its own grammar, mapped to the host and
-    /// clipped to `visible`. Nothing for a language without a grammar,
-    /// a region over the snippet bound, or a span over a placeholder.
+    /// Spans of one region in its own language, mapped to the host and
+    /// clipped to `visible`. Nothing for a language without a grammar
+    /// or a lexer, a region over the snippet bound, or a span over a placeholder.
     fn region_spans(
         &self,
         region: &EmbeddedRegion,
         visible: Range<usize>,
+        lexical: &[LexicalLanguage],
         raw: &mut Vec<HighlightSpan>,
     ) {
         // Language ids and fence tags share their spellings (`csharp`).
-        let Some(grammar) = grammar_for_fence(region.target.language.as_str()) else {
-            return;
+        let language = region.target.language.as_str();
+        let injected = match grammar_for_fence(language) {
+            Some(grammar) => Injected::Grammar(grammar),
+            None => match lexical_for_fence(lexical, language) {
+                Some(found) => Injected::Lexical {
+                    dialect: found.dialect(region.target.dialect.as_deref()),
+                    language: found,
+                },
+                None => return,
+            },
         };
         if region.text.len() > MAX_INJECTION_BYTES {
             return;
@@ -994,10 +1004,7 @@ impl SyntaxTree {
             .filter(|s| s.kind == SegmentKind::Placeholder)
             .map(|s| s.virt.clone())
             .collect();
-        for span in self
-            .injected_spans(Injected::Grammar(grammar), &region.text)
-            .iter()
-        {
+        for span in self.injected_spans(injected, &region.text).iter() {
             if placeholders
                 .iter()
                 .any(|p| span.bytes.start < p.end && p.start < span.bytes.end)
@@ -1020,7 +1027,14 @@ impl SyntaxTree {
     /// What Markdown embeds that intersects `visible`, in document order
     /// and bounded like highlighting: embedded regions (ADR 0096) and the
     /// runs of Markdown's own inline grammar.
-    fn markdown_pieces(&self, tree: &Tree, rope: &Rope, visible: Range<usize>) -> Vec<Piece> {
+    /// Fences naming a language of `lexical` count too.
+    fn markdown_pieces(
+        &self,
+        tree: &Tree,
+        rope: &Rope,
+        visible: Range<usize>,
+        lexical: &[LexicalLanguage],
+    ) -> Vec<Piece> {
         let mut pieces = Vec::new();
         let mut stack = vec![tree.root_node()];
         while let Some(node) = stack.pop() {
@@ -1032,13 +1046,21 @@ impl SyntaxTree {
             }
             let found = match node.kind() {
                 // The fence's info string names the language: an annotation.
-                "fenced_code_block" => fence_injection(node, rope)
-                    .map(|(grammar, range)| (Some((grammar, RegionSource::Annotation)), range)),
+                "fenced_code_block" => fence_injection(node, rope, lexical)
+                    .map(|(language, range)| (Some((language, RegionSource::Annotation)), range)),
                 // Front matter: the core's own syntactic rule.
-                "minus_metadata" => inner_lines(node.byte_range(), rope)
-                    .map(|range| (Some((GrammarId::Yaml, RegionSource::Syntactic)), range)),
-                "plus_metadata" => inner_lines(node.byte_range(), rope)
-                    .map(|range| (Some((GrammarId::Toml, RegionSource::Syntactic)), range)),
+                "minus_metadata" => inner_lines(node.byte_range(), rope).map(|range| {
+                    (
+                        Some((GrammarId::Yaml.name(), RegionSource::Syntactic)),
+                        range,
+                    )
+                }),
+                "plus_metadata" => inner_lines(node.byte_range(), rope).map(|range| {
+                    (
+                        Some((GrammarId::Toml.name(), RegionSource::Syntactic)),
+                        range,
+                    )
+                }),
                 "inline" => Some((None, node.byte_range())),
                 _ => {
                     let mut cursor = node.walk();
@@ -1054,13 +1076,13 @@ impl SyntaxTree {
             }
             pieces.push(match what {
                 None => Piece::Inline(range),
-                Some((grammar, source)) => Piece::Region(EmbeddedRegion {
+                Some((language, source)) => Piece::Region(EmbeddedRegion {
                     text: rope.byte_slice(range.clone()).chunks().collect(),
                     map: SourceMap::identity(range.clone()),
                     literal: range.clone(),
                     host: range,
                     target: Target {
-                        language: crate::LanguageId::new(grammar.name()),
+                        language: crate::LanguageId::new(language),
                         dialect: None,
                     },
                     provenance: Provenance {
@@ -1094,7 +1116,7 @@ impl SyntaxTree {
             return Vec::new();
         }
         let regions = self
-            .markdown_pieces(tree, rope, visible)
+            .markdown_pieces(tree, rope, visible, &[])
             .into_iter()
             .filter_map(|p| match p {
                 Piece::Region(mut r) => {
@@ -1242,6 +1264,7 @@ impl SyntaxTree {
         tree: &Tree,
         rope: &Rope,
         visible: Range<usize>,
+        lexical: &[LexicalLanguage],
         raw: &mut Vec<HighlightSpan>,
     ) {
         let push = |raw: &mut Vec<HighlightSpan>, bytes: Range<usize>, class| {
@@ -1251,7 +1274,7 @@ impl SyntaxTree {
             }
         };
         let mut regions = Vec::new();
-        for piece in self.markdown_pieces(tree, rope, visible.clone()) {
+        for piece in self.markdown_pieces(tree, rope, visible.clone(), lexical) {
             match piece {
                 Piece::Inline(range) => {
                     let text: String = rope.byte_slice(range.clone()).chunks().collect();
@@ -1265,11 +1288,11 @@ impl SyntaxTree {
         }
         let (regions, _) = embedded::select(regions, &HIGHLIGHT_REGION_LIMITS);
         for region in regions {
-            self.region_spans(&region, visible.clone(), raw);
+            self.region_spans(&region, visible.clone(), lexical, raw);
         }
     }
 
-    fn injected_spans(&self, what: Injected, text: &str) -> Arc<Vec<HighlightSpan>> {
+    fn injected_spans(&self, what: Injected<'_>, text: &str) -> Arc<Vec<HighlightSpan>> {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         what.hash(&mut hasher);
@@ -1279,11 +1302,14 @@ impl SyntaxTree {
         if let Some(found) = cache.get(key) {
             return found;
         }
-        let grammar = match what {
-            Injected::Grammar(id) => compiled(id).ok(),
-            Injected::Inline => inline_grammar(),
+        let parsed = |grammar: Option<&CompiledGrammar>| {
+            grammar.map_or_else(Vec::new, |g| snippet_spans(g, text))
         };
-        let spans = Arc::new(grammar.map_or_else(Vec::new, |g| snippet_spans(g, text)));
+        let spans = Arc::new(match what {
+            Injected::Grammar(id) => parsed(compiled(id).ok()),
+            Injected::Inline => parsed(inline_grammar()),
+            Injected::Lexical { language, dialect } => language.spans(text, dialect),
+        });
         cache.put(key, Arc::clone(&spans));
         spans
     }
@@ -1360,10 +1386,40 @@ enum Piece {
 /// Snippet highlights kept per document.
 const INJECTION_CACHE: usize = 256;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Injected {
+#[derive(Debug, Clone, Copy)]
+enum Injected<'a> {
     Grammar(GrammarId),
     Inline,
+    /// A language coloured by a lexer, read as `dialect`.
+    Lexical {
+        language: &'a LexicalLanguage,
+        dialect: Option<&'a str>,
+    },
+}
+
+impl std::hash::Hash for Injected<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        match self {
+            Injected::Grammar(id) => id.hash(state),
+            Injected::Inline => {}
+            Injected::Lexical { language, dialect } => {
+                language.highlighter.id().hash(state);
+                dialect.hash(state);
+                for (key, value) in &language.settings {
+                    key.hash(state);
+                    value.hash(state);
+                }
+            }
+        }
+    }
+}
+
+/// The lexer-coloured language a region or fence names.
+fn lexical_for_fence<'a>(lexical: &'a [LexicalLanguage], tag: &str) -> Option<&'a LexicalLanguage> {
+    lexical
+        .iter()
+        .find(|l| l.language.as_str().eq_ignore_ascii_case(tag))
 }
 
 #[derive(Debug, Default)]
@@ -1396,9 +1452,13 @@ impl InjectionCache {
 
 /// The language and content range of a fenced code block, when the fence
 /// names a known language other than Markdown.
-fn fence_injection(node: Node, rope: &Rope) -> Option<(GrammarId, Range<usize>)> {
+fn fence_injection<'a>(
+    node: Node,
+    rope: &Rope,
+    lexical: &'a [LexicalLanguage],
+) -> Option<(&'a str, Range<usize>)> {
     let mut cursor = node.walk();
-    let mut grammar = None;
+    let mut language = None;
     let mut content = None;
     for child in node.children(&mut cursor) {
         match child.kind() {
@@ -1407,7 +1467,11 @@ fn fence_injection(node: Node, rope: &Rope) -> Option<(GrammarId, Range<usize>)>
                 for part in child.children(&mut inner) {
                     if part.kind() == "language" {
                         let tag: String = rope.byte_slice(part.byte_range()).chunks().collect();
-                        grammar = grammar_for_fence(&tag).filter(|g| *g != GrammarId::Markdown);
+                        language = match grammar_for_fence(&tag) {
+                            Some(GrammarId::Markdown) => None,
+                            Some(grammar) => Some(grammar.name()),
+                            None => lexical_for_fence(lexical, &tag).map(|l| l.language.as_str()),
+                        };
                     }
                 }
             }
@@ -1415,7 +1479,7 @@ fn fence_injection(node: Node, rope: &Rope) -> Option<(GrammarId, Range<usize>)>
             _ => {}
         }
     }
-    Some((grammar?, content?))
+    Some((language?, content?))
 }
 
 /// The lines between a front-matter block's first and last line.

@@ -9,6 +9,7 @@ pub mod contracts;
 pub mod declarations;
 pub mod formats;
 mod language;
+mod lexical;
 pub mod lsp;
 pub mod provider;
 pub mod structural;
@@ -38,6 +39,7 @@ pub use language::{
     CommentSyntax, DefinitionSource, IconTone, LanguageDefinition, LanguageIcon, LanguageId,
     LanguageRegistry, PLAIN_TEXT, RegistrationError,
 };
+pub use lexical::LexicalLanguage;
 pub use syntax::{
     FoldKind, GrammarId, HighlightClass, HighlightSpan, SyntaxEdit, SyntaxError, SyntaxFold,
     SyntaxFolds, SyntaxTree,

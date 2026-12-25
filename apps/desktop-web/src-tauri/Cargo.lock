@@ -2275,6 +2275,7 @@ dependencies = [
 name = "ide-lang-regex"
 version = "0.1.0"
 dependencies = [
+ "ide-contracts",
  "ide-language-api",
  "regex-syntax",
 ]
@@ -2296,6 +2297,7 @@ name = "ide-lang-sql"
 version = "0.1.0"
 dependencies = [
  "ide-artifacts",
+ "ide-contracts",
  "ide-language-api",
  "roxmltree",
  "serde_json",

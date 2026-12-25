@@ -29,6 +29,7 @@ use ide_language_api::embedded::{
 };
 use ide_text::Rope;
 
+use crate::lexical::LexicalLanguage;
 use crate::syntax::{GrammarId, HighlightSpan, MAX_SYNTAX_BYTES, SyntaxEdit, SyntaxTree};
 
 /// Identifies a document to the service. Never reused by the caller.
@@ -146,6 +147,8 @@ struct State {
     results: HashMap<SyntaxDoc, SyntaxUpdate>,
     enclosing: HashMap<SyntaxDoc, Enclosing>,
     folds: HashMap<SyntaxDoc, FoldsAnswer>,
+    /// Languages coloured by a lexer inside other languages.
+    lexical: Arc<Vec<LexicalLanguage>>,
     shutdown: bool,
     busy: bool,
 }
@@ -300,6 +303,22 @@ impl SyntaxService {
         self.shared.work.notify_one();
     }
 
+    /// The languages to colour with a lexer where they stand inside other
+    /// languages (annotated literals, Markdown fences). Documents are
+    /// coloured again when the set or its settings changed.
+    pub fn set_lexical(&self, languages: Vec<LexicalLanguage>) {
+        let mut state = lock(&self.shared);
+        if *state.lexical == languages {
+            return;
+        }
+        state.lexical = Arc::new(languages);
+        for mailbox in state.docs.values_mut() {
+            mailbox.dirty = true;
+        }
+        drop(state);
+        self.shared.work.notify_one();
+    }
+
     /// Ask for the syntax nodes around `ranges` (bytes of `revision`),
     /// answered after the next parse of that revision through
     /// [`Self::take_enclosing`]; a newer revision drops the question.
@@ -416,6 +435,7 @@ struct Job {
     closed: bool,
     latest: Arc<AtomicU64>,
     literals: Option<LiteralsSpec>,
+    lexical: Arc<Vec<LexicalLanguage>>,
     enclosing: Option<(u64, Vec<Range<usize>>)>,
     folds: Option<u64>,
 }
@@ -438,6 +458,7 @@ fn take_job(state: &mut State) -> Option<Job> {
         .filter(|(_, m)| m.dirty)
         .map(|(id, _)| *id)
         .min()?;
+    let lexical = Arc::clone(&state.lexical);
     let mailbox = state.docs.get_mut(&doc)?;
     mailbox.dirty = false;
     let job = Job {
@@ -452,6 +473,7 @@ fn take_job(state: &mut State) -> Option<Job> {
         closed: mailbox.closed,
         latest: Arc::clone(&mailbox.latest),
         literals: mailbox.literals.clone(),
+        lexical,
         enclosing: mailbox.enclosing.take(),
         folds: mailbox.folds.take(),
     };
@@ -642,9 +664,10 @@ fn run_job(
     }
     // Annotated regions are highlighted in their own language (ADR 0096).
     let embedded = regions.as_ref().map_or(&[][..], |set| &set.regions[..]);
-    let mut spans = entry
-        .tree
-        .highlights_with_regions(&job.snapshot, window.clone(), embedded);
+    let mut spans =
+        entry
+            .tree
+            .highlights_with_regions(&job.snapshot, window.clone(), embedded, &job.lexical);
     let truncated = spans.len() > shared.limits.max_spans;
     spans.truncate(shared.limits.max_spans);
     Some(SyntaxUpdate::Highlights {

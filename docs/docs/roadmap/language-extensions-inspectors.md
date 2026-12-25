@@ -197,7 +197,7 @@ Deferred items are recorded in these packages, each in an "Amendment (2026-12-16
 | `sorite.sql` language registration | accepted, subject to CI | `7f2144b0` | `crates/ide-extensions` registry, query and view tests (bundled manifests clean, `.sql` in the `languages` category) | Highlighting (D-2), analysis (D-1), comments (P4-023) |
 | Offline execution plan inspector (PostgreSQL JSON, SQL Server showplan XML) | accepted, subject to CI | `7f2144b0`, `9afbd84b`, this commit | `extensions/languages/sql/tests/plans.rs` (19 tests); `crates/ide-core/tests/artifacts.rs` `a_saved_execution_plan_is_inspected_by_the_sql_module` | MySQL and SQLite formats; graphical plan (P5-011); live plans (P4-029). Disabling `sorite.sql` does not remove the inspector yet, the same gap as every bundled inspector (EM-008, EM-011) |
 | OpenAPI 3.0 validation | accepted, subject to CI | `15112736` | `crates/ide-core/tests/supporting_files.rs` `openapi_documents_are_checked_by_their_declared_version` | 3.1 needs `$dynamicRef` (P4-023); endpoints and contracts (P4-020/021, P4-030) |
-| SQL highlighting | investigating | | size measurement in D-2 | D-2 not accepted as a static increase; packaged or lazy grammars, lexical highlighting or a smaller grammar (P4-035, P4H-012) |
+| SQL highlighting | lexical done (P4-035) | | [ledger](phase-4-validation.md#p4-035-lexical) | Grammar-based highlighting: packaged or lazy grammars, or a smaller one (P4H-012) |
 | Analysis contract and core subsystem (ADR 0095) | done, at checkpoint | `0d85f649` | `crates/ide-core/tests/analysis.rs` (8), contract unit tests; [architecture](../architecture/language-analysers.md) | |
 | SQL analyser: lexical diagnostics, outline, folding, keyword completion, checked formatting, five dialects | done, at checkpoint | `6e7ed565`, `059e623a`, `84d7f6e9`, `831cc8d9`; extended CI 49765906043 | `extensions/languages/sql/src/analysis/tests.rs` (16) on the dialect corpus `tests/fixtures/dialects/`; core end-to-end test; [evidence](#sql-analyser-evidence) | Full syntax diagnostics wait for the parser decision; schema-aware completion on P4-029; MariaDB, Oracle and DuckDB not covered |
 | Embedded languages | accepted, not started | | | ADR 0096 accepted with amendments, P4-023: Markdown migration first, then SQL and regex; after the next checkpoint |
@@ -276,7 +276,7 @@ Before ADR 0096, the owner approved a small provider-neutral amendment to format
   - Spans map to the host through the source map, so an escaped quote is coloured as its escape sequence. A span that overlaps a placeholder is left out, so host code in an f-string keeps the literal's colour.
   - Markdown fences use the same code path, and the golden test is unchanged.
   - The bounds are those of Markdown's injections: regions in the visible window only, at most 512, 64 KiB each, cached by content.
-  - SQL and regex have no grammar, so their literals look as before. Lexical highlighting for SQL stays in P4-035 (decision D-2).
+  - SQL and regex have no grammar, so their literals looked as before; P4-035 added [lexical highlighting](phase-4-validation.md#p4-035-lexical).
   - Tests: `crates/ide-languages/tests/embedded_regions.rs`, `annotated_regions_are_highlighted_in_their_own_language` and `placeholders_keep_the_literal_colour`.
 - **Slice 2g: completion inside regions.** With the caret inside an annotated literal, completion asks the region's analyser (SQL keywords today) instead of the host's.
   - The word being completed is taken in the decoded text, so an escape such as `\n` just before it is not part of it.
@@ -342,7 +342,7 @@ The owner accepted the contract, the Markdown migration and the SQL and regex sl
   | More host-language literal codecs (JavaScript, Java, C#, C++) | P4-023 |
   | Embedded outlines and nested symbols | P4-023 |
   | Expression concatenation (`+`, across variables) | P4-023 with P4-002 |
-  | SQL and regex highlighting | P4-035 (D-2 lexical highlighting) |
+  | SQL and regex highlighting | [delivered lexically](phase-4-validation.md#p4-035-lexical) by P4-035 (D-2) |
   | More regex engines (dialect analysis, authoritative matching) | P4-023, AW-002 (D-6) |
   | Database-aware SQL intelligence | P4-029 (gated) |
   | Extension deactivation coverage (`sorite.sql`, `sorite.regex`, literals providers) | EM-008, EM-011 |

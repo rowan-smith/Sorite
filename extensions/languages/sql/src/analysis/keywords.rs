@@ -249,3 +249,183 @@ pub fn keywords(dialect: Dialect) -> Vec<&'static str> {
     all.dedup();
     all
 }
+
+/// Words coloured as keywords besides the ones completion offers, in
+/// every dialect: colouring a word claims less than offering it.
+const COLOURED: &[&str] = &[
+    "ACTION",
+    "AFTER",
+    "ANALYZE",
+    "AUTHORIZATION",
+    "BEFORE",
+    "CALL",
+    "CLOSE",
+    "COLLATE",
+    "CROSS",
+    "CURRENT",
+    "CURRENT_TIME",
+    "CURRENT_USER",
+    "CURSOR",
+    "DEALLOCATE",
+    "DECLARE",
+    "DEFERRABLE",
+    "DEFERRED",
+    "DO",
+    "EACH",
+    "EXEC",
+    "EXECUTE",
+    "EXPLAIN",
+    "FETCH",
+    "FILTER",
+    "FIRST",
+    "FOLLOWING",
+    "FOR",
+    "FUNCTION",
+    "GRANT",
+    "GROUPING",
+    "IF",
+    "IGNORE",
+    "IMMEDIATE",
+    "INITIALLY",
+    "INSTEAD",
+    "LANGUAGE",
+    "LAST",
+    "LATERAL",
+    "LIMIT",
+    "LOCK",
+    "LOOP",
+    "MERGE",
+    "NATURAL",
+    "NEXT",
+    "NO",
+    "NULLS",
+    "OF",
+    "OFFSET",
+    "ONLY",
+    "OPEN",
+    "PRECEDING",
+    "PREPARE",
+    "PROCEDURE",
+    "RANGE",
+    "RECURSIVE",
+    "RELEASE",
+    "RENAME",
+    "REPLACE",
+    "RESTRICT",
+    "RETURN",
+    "RETURNS",
+    "REVOKE",
+    "ROLE",
+    "ROW",
+    "ROWS",
+    "SAVEPOINT",
+    "SCHEMA",
+    "SEQUENCE",
+    "SETS",
+    "SOME",
+    "TEMP",
+    "TEMPORARY",
+    "TIES",
+    "TO",
+    "TRUNCATE",
+    "UNBOUNDED",
+    "USING",
+    "WHILE",
+    "WINDOW",
+    "WITHIN",
+    "WITHOUT",
+];
+
+/// Words reserved for types, coloured as types.
+const TYPES: &[&str] = &[
+    "BIGINT",
+    "BIGSERIAL",
+    "BINARY",
+    "BIT",
+    "BLOB",
+    "BOOL",
+    "BOOLEAN",
+    "BYTEA",
+    "CHAR",
+    "CHARACTER",
+    "CLOB",
+    "DATE",
+    "DATETIME",
+    "DATETIME2",
+    "DATETIMEOFFSET",
+    "DECIMAL",
+    "DOUBLE",
+    "ENUM",
+    "FLOAT",
+    "IMAGE",
+    "INT",
+    "INT2",
+    "INT4",
+    "INT8",
+    "INTEGER",
+    "INTERVAL",
+    "JSON",
+    "JSONB",
+    "LONGBLOB",
+    "LONGTEXT",
+    "MEDIUMINT",
+    "MEDIUMTEXT",
+    "MONEY",
+    "NCHAR",
+    "NTEXT",
+    "NUMERIC",
+    "NVARCHAR",
+    "PRECISION",
+    "REAL",
+    "ROWVERSION",
+    "SERIAL",
+    "SMALLDATETIME",
+    "SMALLINT",
+    "SMALLSERIAL",
+    "TEXT",
+    "TIME",
+    "TIMESTAMP",
+    "TIMESTAMPTZ",
+    "TIMETZ",
+    "TINYINT",
+    "TINYTEXT",
+    "TSQUERY",
+    "TSVECTOR",
+    "UNIQUEIDENTIFIER",
+    "UNSIGNED",
+    "UUID",
+    "VARBINARY",
+    "VARCHAR",
+    "VARYING",
+    "XML",
+];
+
+/// What a word is coloured as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordClass {
+    Keyword,
+    Type,
+}
+
+/// The class of `word` in `dialect`, whatever its case; `None` for a name.
+pub fn classify(word: &str, dialect: Dialect) -> Option<WordClass> {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+    static WORDS: [OnceLock<HashMap<&str, WordClass>>; 5] = [const { OnceLock::new() }; 5];
+    let words = WORDS[dialect as usize].get_or_init(|| {
+        let mut words: HashMap<&str, WordClass> = keywords(dialect)
+            .into_iter()
+            .chain(COLOURED.iter().copied())
+            .map(|w| (w, WordClass::Keyword))
+            .collect();
+        words.extend(TYPES.iter().map(|w| (*w, WordClass::Type)));
+        words
+    });
+    // Longer than every word listed: a name. Upper-cased on the stack, so
+    // a word costs no allocation.
+    let mut upper = [0u8; 24];
+    let upper = upper.get_mut(..word.len())?;
+    upper.copy_from_slice(word.as_bytes());
+    upper.make_ascii_uppercase();
+    words.get(std::str::from_utf8(upper).ok()?).copied()
+}

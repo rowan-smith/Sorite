@@ -40,6 +40,7 @@ use ide_core::ai::{
 use ide_core::ai_retrieval::{ContextLookup, ContextSuggestion, ContextSuggestions};
 use ide_core::ai_tools::{AgentTools, ToolSession};
 use ide_core::config::ConfigPaths;
+use ide_core::indexing::Priority;
 use ide_core::text::EditCommand;
 use ide_core::{Ide, IdeOptions};
 use serde_json::{Value, json};
@@ -413,6 +414,40 @@ fn index_tools_answer_from_existing_services_and_cancel_cleanly() {
     s.cancel_tool(2);
     assert_eq!(s.tools.pending_calls(), 0);
     assert!(s.poll_tool(2).is_none());
+
+    // While indexing waits, an answer says that it may be incomplete; a
+    // name nobody has indexed yet is not said to be missing.
+    s.ide.set_indexing_paused(true);
+    write(&f.root, "src/late.rs", "pub fn late_arrival() {}\n");
+    s.ide
+        .prioritise_indexing(&f.root.join("src"), Priority::Background);
+    until(s.ide, "the new file to be noticed", |i| {
+        i.indexing_status().is_some_and(|s| s.queued > 0)
+    });
+    let (def, late) = parse(
+        "sorite__indexed_symbols__v1",
+        json!({"query": "late_arrival"}),
+    );
+    let ask = |s: &mut ToolSession<'_>, call: u64| {
+        s.start_tool(call, &late, &def.limits, None).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            s.ide.poll(Instant::now());
+            if let Some(result) = s.poll_tool(call) {
+                break result.unwrap().content;
+            }
+            assert!(Instant::now() < deadline, "the lookup never finished");
+            s.ide.wait_for_background(Duration::from_millis(20));
+        }
+    };
+    let text = ask(&mut s, 4);
+    assert!(text.contains("in the files indexed so far"), "{text}");
+    assert!(text.contains("still being built"), "{text}");
+    s.ide.set_indexing_paused(false);
+    until(s.ide, "indexing", |i| i.indexing_idle());
+    let text = ask(&mut s, 5);
+    assert!(text.contains("late_arrival src/late.rs:1"), "{text}");
+    assert!(!text.contains("still being built"), "{text}");
 
     // Nothing computed yet: each says how to get it, and runs nothing.
     for (name, hint) in [

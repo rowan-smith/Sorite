@@ -1405,6 +1405,8 @@ fn preview_block(ui: &mut egui::Ui, ide: &ide_core::Ide, preview: &ext::Preview)
         let colour = match &d.kind {
             ComputedKind::Foreground(role) => role_colour(&role.name()),
             ComputedKind::Error => Some(c.error),
+            // Settings previews show an extension's own decorations.
+            ComputedKind::Syntax(_) => None,
             ComputedKind::Guide {
                 column,
                 role,

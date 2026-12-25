@@ -223,6 +223,10 @@ pub(crate) struct Decorations {
     available: BTreeMap<String, Arc<dyn ScanProvider>>,
     /// Bound by active extensions, in binding order.
     bound: Vec<Arc<dyn ScanProvider>>,
+    /// The lexical highlighters of languages without a grammar (P4-035),
+    /// from the languages' analysis providers. They draw first, under the
+    /// bound providers' decorations.
+    highlighters: Vec<Arc<dyn ScanProvider>>,
     /// Interior: requests take `&self` and fill caches as they go.
     caches: Mutex<Caches>,
 }
@@ -261,30 +265,52 @@ impl Decorations {
         if before == after {
             return false;
         }
-        let keep: BTreeSet<String> = after.iter().map(|s| (*s).to_owned()).collect();
         self.bound = bound;
+        self.drop_unbound();
+        true
+    }
+
+    /// Use these highlighters. Whether the set changed.
+    pub(crate) fn set_highlighters(&mut self, highlighters: Vec<Arc<dyn ScanProvider>>) -> bool {
+        let same = self
+            .highlighters
+            .iter()
+            .map(|p| p.id())
+            .eq(highlighters.iter().map(|p| p.id()));
+        if same {
+            return false;
+        }
+        self.highlighters = highlighters;
+        self.drop_unbound();
+        true
+    }
+
+    /// The providers that scan documents, in drawing order.
+    fn scanning(&self) -> impl Iterator<Item = &Arc<dyn ScanProvider>> {
+        self.highlighters.iter().chain(&self.bound)
+    }
+
+    /// Forget the caches of providers that no longer scan.
+    fn drop_unbound(&mut self) {
+        let keep: BTreeSet<String> = self.scanning().map(|p| p.id().to_owned()).collect();
         let caches = self.caches.get_mut().unwrap_or_else(|e| e.into_inner());
         caches.entries.retain(|(_, p), _| keep.contains(p));
         caches.pending.retain(|(_, p), _| keep.contains(p));
-        true
     }
 
     /// Whether a bound provider marks an active guide run for a document
     /// of `language` with its current settings, so caret moves change
     /// decorations.
     pub(crate) fn follows_caret(&self, language: &str, settings: SettingsOf) -> bool {
-        self.bound
-            .iter()
-            .filter(|p| p.applies_to(language))
-            .any(|p| {
-                let extension = p.id().split_once('/').map_or("", |(e, _)| e);
-                let lookup = |key: &str| settings(extension, key);
-                p.marks_active(&ScanContext {
-                    language,
-                    tab_size: 4,
-                    settings: &lookup,
-                })
+        self.scanning().filter(|p| p.applies_to(language)).any(|p| {
+            let extension = p.id().split_once('/').map_or("", |(e, _)| e);
+            let lookup = |key: &str| settings(extension, key);
+            p.marks_active(&ScanContext {
+                language,
+                tab_size: 4,
+                settings: &lookup,
             })
+        })
     }
 
     /// A compiled-in provider of `extension` with a preview sample, bound
@@ -332,8 +358,7 @@ impl Decorations {
     pub(crate) fn settings_changed(&mut self, extension: &str, keys: &[String]) {
         let prefix = format!("{extension}/");
         let affected: BTreeSet<String> = self
-            .bound
-            .iter()
+            .scanning()
             .filter(|p| p.id().starts_with(&prefix))
             .filter(|p| {
                 keys.is_empty()
@@ -357,7 +382,7 @@ impl Decorations {
         out: &mut Vec<Decoration>,
     ) {
         let mut caches = self.caches.lock().unwrap_or_else(|e| e.into_inner());
-        for provider in self.bound.iter().filter(|p| p.applies_to(input.language)) {
+        for provider in self.scanning().filter(|p| p.applies_to(input.language)) {
             let extension = provider.id().split_once('/').map_or("", |(e, _)| e);
             let memo = Memo::default();
             let lookup = |key: &str| memo.get(key, || settings(extension, key));
@@ -471,7 +496,7 @@ impl Decorations {
                 break;
             }
             let (document, id) = (key.0, key.1.as_str());
-            let provider = self.bound.iter().find(|p| p.id() == id);
+            let provider = self.scanning().find(|p| p.id() == id);
             let (Some(provider), Some(input)) = (provider, inputs.get(&document)) else {
                 caches.pending.remove(&key);
                 continue;

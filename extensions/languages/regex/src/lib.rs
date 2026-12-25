@@ -11,6 +11,8 @@
 
 use std::sync::Arc;
 
+pub mod highlight;
+
 use ide_language_api::analysis::{
     Analyser, AnalyserInfo, AnalysisDiagnostic, AnalysisError, AnalysisRequest, AnalysisResult,
     DiagnosticSeverity,
@@ -52,6 +54,10 @@ impl LanguageProvider for RegexAnalysisProvider {
 
     fn roles(&self) -> &[ProviderRole] {
         &[ProviderRole::Analysis]
+    }
+
+    fn highlighter(&self) -> Option<Arc<dyn ide_contracts::decorations::ScanProvider>> {
+        Some(Arc::new(highlight::RegexHighlighter))
     }
 
     fn analyser(&self) -> Option<Arc<dyn Analyser>> {

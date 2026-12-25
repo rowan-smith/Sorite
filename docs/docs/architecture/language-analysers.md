@@ -48,11 +48,25 @@ The host language's `literals` provider decodes the literal (escapes, and interp
 | C, C++ | `"…"` with an encoding prefix, raw `R"d(…)d"` | adjacent literals joined by the compiler |
  The analyser then sees the decoded text as a virtual document, and its diagnostics come back to the right characters of the host, with source `sql (embedded)`. Content alone never makes a region, and `language=none` turns a literal off.
 
-A region whose language has a built-in grammar (for example `// language=json`) is also highlighted in that language, through the same source map. Host code inside an f-string keeps the literal's colour. SQL and regex have no grammar, so their literals are not highlighted yet (lexical highlighting is P4-035).
+A region whose language has a built-in grammar (for example `// language=json`) is also highlighted in that language, through the same source map. Host code inside an f-string keeps the literal's colour. A language without a grammar is coloured by its lexer instead ([below](#lexical-highlighting)).
 
 The region's outline (one entry per SQL statement) appears in the Structure view under the innermost host symbol that holds the literal, with the region's language as its detail (`Ide::embedded_outline`, at most 1,000 symbols per document).
 
 Completion inside an annotated literal comes from the region's analyser. Each insertion is written through the host's literal codec and checked before it is offered, so accepting an item never breaks the literal.
+
+## Lexical highlighting {#lexical-highlighting}
+
+A provider with the Analysis role can also have a lexical highlighter (`LanguageProvider::highlighter`, contract 3.32). It is a line scanner of [`sorite.decorations` 2.1](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md) that classifies text as `SyntaxClass` values; the theme's syntax colours draw them. The host uses it only where the language has no grammar, and only for built-in providers.
+
+| Where | How |
+|---|---|
+| A file | The decorations subsystem, for the visible lines, from its checkpoints and within the budget all decorations share. It draws under every other decoration |
+| An annotated literal or a Markdown fence | The syntax worker, over the whole snippet, with the bounds and the cache that grammars have there (64 KiB a snippet). An annotation's `dialect` wins over the setting |
+
+- `sorite.sql/highlight` runs the analyser's own lexer a line at a time. What is open at the end of a line (a comment and its depth, a string, a quoted name, a dollar-quote's tag) and the MySQL client's delimiter carry over. A test compares it with the whole-text lexer on 20,000 generated texts in each dialect.
+- `sorite.regex/highlight` colours the marks that common engines share, whatever the engine. It does not say that a pattern is valid.
+
+Turning the extension off removes its colours in both places. Choosing a server over the analyser does not.
 
 ## Limits
 

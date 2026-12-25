@@ -10,13 +10,11 @@ publish.workspace = true
 
 [dependencies]
 ide-artifacts.workspace = true
+ide-contracts.workspace = true
 ide-language-api.workspace = true
 sqlformat.workspace = true
 serde_json.workspace = true
 roxmltree.workspace = true
-
-[dev-dependencies]
-ide-contracts.workspace = true
 
 [lints]
 workspace = true

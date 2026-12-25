@@ -2,7 +2,8 @@
 //! worker's path: per-keystroke work (incremental parse, then the region
 //! scan the worker runs after each parse) and highlighting of a visible
 //! window with and without regions, for Rust files with 0 to 2,000
-//! annotated literals (alternately SQL and JSON). Run with
+//! annotated literals (alternately SQL, coloured by its lexer, and JSON).
+//! "First" is a window nothing is cached for. Run with
 //! `cargo run --release -p ide-languages --example embedded_cost`.
 //! Figures vary by machine; they are recorded in the plan's ledger with
 //! the machine they came from.
@@ -10,7 +11,8 @@
 use std::time::{Duration, Instant};
 
 use ide_languages::embedded::{EmbeddedLimits, Provenance, RegionSource};
-use ide_languages::{GrammarId, SyntaxTree};
+use ide_languages::provider::LanguageProvider;
+use ide_languages::{GrammarId, LanguageId, LexicalLanguage, SyntaxTree};
 use ide_text::{Document, EditCommand, Selection};
 
 fn source(annotated: usize, lines: usize) -> String {
@@ -53,9 +55,16 @@ fn main() {
         host_revision: 1,
     };
     println!(
-        "| annotated | lines | keystroke parse | region scan | regions | retained bytes | window highlight | with regions |"
+        "| annotated | lines | keystroke parse | region scan | regions | retained bytes | window highlight | first, with regions | with regions |"
     );
-    println!("|---|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|---|");
+    let lexical = [LexicalLanguage {
+        language: LanguageId::new("sql"),
+        highlighter: ide_lang_sql::analysis::SqlAnalysisProvider::new()
+            .highlighter()
+            .expect("SQL has a highlighter"),
+        settings: Vec::new(),
+    }];
     for annotated in [0usize, 64, 512, 2000] {
         let text = source(annotated, 10_000);
         let mut doc = Document::from_text(&text);
@@ -104,21 +113,35 @@ fn main() {
         let end = doc.rope().line_to_byte(100);
         let mut plain = Vec::new();
         let mut with = Vec::new();
+        let started = Instant::now();
+        std::hint::black_box(tree.highlights_with_regions(
+            doc.rope(),
+            start..end,
+            regions,
+            &lexical,
+        ));
+        let first = started.elapsed();
         for _ in 0..41 {
             let started = Instant::now();
             std::hint::black_box(tree.highlights(doc.rope(), start..end));
             plain.push(started.elapsed());
             let started = Instant::now();
-            std::hint::black_box(tree.highlights_with_regions(doc.rope(), start..end, regions));
+            std::hint::black_box(tree.highlights_with_regions(
+                doc.rope(),
+                start..end,
+                regions,
+                &lexical,
+            ));
             with.push(started.elapsed());
         }
         println!(
-            "| {annotated} | 10,000 | {:.2?} | {:.2?} | {} | {} | {:.2?} | {:.2?} |",
+            "| {annotated} | 10,000 | {:.2?} | {:.2?} | {} | {} | {:.2?} | {:.2?} | {:.2?} |",
             median(parse),
             median(scan),
             regions.len(),
             decoded,
             median(plain),
+            first,
             median(with)
         );
     }

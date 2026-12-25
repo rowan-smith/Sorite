@@ -238,6 +238,9 @@ impl Owner {
                                 self.ide.colour_role(&role.name()).map(hex)
                             }
                             ComputedKind::Error => Some(error.clone()),
+                            ComputedKind::Syntax(class) => {
+                                Some(hex(self.ide.theme().editor.syntax_color(class.into())))
+                            }
                             ComputedKind::Guide { .. } => None,
                         };
                         if let Some(colour) = colour

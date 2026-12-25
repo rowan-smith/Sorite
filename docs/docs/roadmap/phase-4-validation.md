@@ -3470,3 +3470,30 @@ Once the server was ready, references took 0.3 to 2.5 s and agreed with a text s
 **Sorite used for this work.** A third session on a copy of `3ae308d4`: 5 calls, 2 refused. The symbol index found where the text size is declared (139 ms). A lookup was refused because the index was still changing, and a references question because I had not opened the file first. For how fonts are loaded I read the code instead.
 
 **Limits.** Checked natively on Linux only. An editor size of exactly 14 cannot override a profile. The frozen WebView workbench does not use the font choices.
+
+### Part E: colours for SQL and regular expressions {#p4-035-lexical}
+
+Decision D-2 asked for lexical highlighting first. SQL files, SQL fences in Markdown, and annotated SQL and regex strings now have colours from the extension's own lexer. The design is in [language analysers](../architecture/language-analysers.md#lexical-highlighting).
+
+| Requirement | Evidence |
+|---|---|
+| The lexer's token kinds through ADR 0073 | `line_by_line_agrees_with_the_whole_text`: 20,000 generated texts in five dialects, and the four dialect fixtures, give the tokens of the whole-text lexer |
+| Correct wherever the view is; follows edits | `an_sql_file_is_coloured_from_its_lexer_wherever_it_is_scrolled` |
+| Setting and extension decide | `the_dialect_and_the_extension_decide` |
+| Embedded, through source maps, same bounds | `sql_and_patterns_inside_other_languages_are_coloured` |
+| State too long to hold is left out, not guessed | `a_state_too_long_to_hold_is_unresolved` |
+
+**Measured** on the development VM (Linux x86_64, 4 cores, release build, one run; advisory). `sorite-perf --decorations` with a 902 KB, 24,794-line SQL file, 60 lines a view:
+
+| Operation | Median | p95 | Longest |
+|---|---|---|---|
+| Scroll one view | 0.22 ms | 0.33 ms | 0.59 ms |
+| Key, view and owner turn | 0.33 ms | 0.50 ms | 0.54 ms |
+| Go to a line, until drawn | 1.8 ms | 2.1 ms | 2.8 ms |
+| Jump to the end after an edit at the top, until drawn | 23 ms, over several owner turns | 23 ms | 23 ms |
+
+One view fits the shared budget of about 2 ms a turn. In a separate debug run, scrolling the whole file added 0.3 MiB to the process. Inside Rust, a 100-line window with 25 annotated literals takes 0.42 to 0.48 ms the first time on the worker and 0.15 ms from the cache (`embedded_cost` example; 0.14 ms without regions).
+
+**Sorite used for this work.** A fourth session on a copy of `47510613`: 11 calls, 1 refused (a path I guessed wrongly), 0.9 s waiting. The symbol index found the highlighting functions and the settings reader. **It also gave a wrong answer:** right after the start it said "no declaration matches" for a function that exists, because its index was still being built. The answer now says so (`sorite.indexed_symbols`; `index_tools_answer_from_existing_services_and_cancel_cleanly` asks while indexing waits). No comparison without Sorite was made.
+
+**Limits.** No grammar: no colour for function or table names, and a column named like a keyword has the keyword's colour unless it follows a dot. Grammar-based highlighting stays with P4H-012, and full dialect-aware syntax analysis stays outstanding. Checked natively on Linux only.

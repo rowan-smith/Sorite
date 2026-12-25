@@ -149,7 +149,8 @@ fn classes_at(
 
 /// Annotated regions are highlighted in their own grammar through the
 /// source map: an escaped quote maps to its host escape, a placeholder
-/// keeps the literal's colour, and SQL (no grammar) adds nothing.
+/// keeps the literal's colour, and a language with neither a grammar nor a
+/// lexer at hand adds nothing.
 #[test]
 fn annotated_regions_are_highlighted_in_their_own_language() {
     use ide_languages::HighlightClass;
@@ -165,7 +166,7 @@ fn annotated_regions_are_highlighted_in_their_own_language() {
     );
     assert_eq!(found.len(), 2);
     let plain = tree.highlights(doc.rope(), 0..rust.len());
-    let spans = tree.highlights_with_regions(doc.rope(), 0..rust.len(), &found);
+    let spans = tree.highlights_with_regions(doc.rope(), 0..rust.len(), &found, &[]);
     // Without regions the whole literal is a string.
     assert_eq!(
         classes_at(&plain, rust, "let j", "true"),
@@ -178,7 +179,7 @@ fn annotated_regions_are_highlighted_in_their_own_language() {
         !json_true.contains(&HighlightClass::String),
         "{json_true:?} {spans:?}"
     );
-    // SQL has no grammar: its literal is unchanged.
+    // No lexer was given for SQL: its literal is unchanged.
     assert_eq!(
         classes_at(&spans, rust, "let q", "true"),
         classes_at(&plain, rust, "let q", "true")
@@ -188,7 +189,7 @@ fn annotated_regions_are_highlighted_in_their_own_language() {
         assert!(pair[0].bytes.end <= pair[1].bytes.start);
     }
     let window = rust.find("let j").unwrap()..rust.find("// language=sql").unwrap();
-    let clipped = tree.highlights_with_regions(doc.rope(), window.clone(), &found);
+    let clipped = tree.highlights_with_regions(doc.rope(), window.clone(), &found, &[]);
     assert!(
         clipped
             .iter()
@@ -210,7 +211,7 @@ fn placeholders_keep_the_literal_colour() {
     );
     assert_eq!(found.len(), 1);
     let plain = tree.highlights(doc.rope(), 0..python.len());
-    let spans = tree.highlights_with_regions(doc.rope(), 0..python.len(), &found);
+    let spans = tree.highlights_with_regions(doc.rope(), 0..python.len(), &found, &[]);
     // `let` is a JavaScript keyword now.
     assert_ne!(
         classes_at(&spans, python, "X =", "let"),

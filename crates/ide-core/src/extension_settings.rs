@@ -258,6 +258,7 @@ impl Ide {
             keys.iter().map(|k| (*k).to_owned()).collect()
         };
         self.decorations.settings_changed(id, &keys);
+        self.bind_highlighters();
         self.mark(Invalidation::ExtensionSettings {
             extension: id.to_owned(),
             keys,

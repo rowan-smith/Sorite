@@ -2911,6 +2911,53 @@ impl Ide {
         }
     }
 
+    /// The lexical highlighters of the languages whose analysis provider
+    /// has one and that have no grammar: for their files as decorations,
+    /// for their snippets in other languages on the syntax worker, both
+    /// with the extension's settings. Follows enablement, like the
+    /// analysis itself (ADR 0095); the choice between analyser and server
+    /// does not change colours.
+    pub(crate) fn bind_highlighters(&mut self) {
+        let mut highlighters: Vec<std::sync::Arc<dyn ide_contracts::decorations::ScanProvider>> =
+            Vec::new();
+        let mut lexical = Vec::new();
+        for language in self.languages.iter() {
+            let id = language.id.as_str();
+            let highlighter = language
+                .providers
+                .get(ProviderRole::Analysis)
+                .filter(|_| language.grammar.is_none())
+                .and_then(|p| self.providers.get(p))
+                .filter(|p| p.origin() == ide_contracts::Origin::BuiltIn)
+                .and_then(|p| p.highlighter())
+                .filter(|h| h.applies_to(id));
+            let Some(highlighter) = highlighter else {
+                continue;
+            };
+            let extension = highlighter.id().split_once('/').map_or("", |(e, _)| e);
+            let settings = highlighter
+                .state_settings()
+                .iter()
+                .filter_map(|key| {
+                    let value = self.decoration_setting(extension, key, id)?;
+                    Some(((*key).to_owned(), value))
+                })
+                .collect();
+            lexical.push(ide_languages::LexicalLanguage {
+                language: language.id.clone(),
+                highlighter: std::sync::Arc::clone(&highlighter),
+                settings,
+            });
+            if !highlighters.iter().any(|h| h.id() == highlighter.id()) {
+                highlighters.push(highlighter);
+            }
+        }
+        self.syntax.set_lexical(lexical);
+        if self.decorations.set_highlighters(highlighters) {
+            self.mark(crate::invalidations::Invalidation::Decorations { doc: None });
+        }
+    }
+
     /// Bound computed decoration providers (`sorite.decorations` 2), in
     /// binding order: only those of active extensions.
     pub fn decoration_providers(&self) -> Vec<String> {
@@ -4967,6 +5014,7 @@ impl Ide {
                 let _ = self.request_projects();
             }
         }
+        self.bind_highlighters();
         self.apply_language_changes();
         // Language badges, ids and classification rules; icon packs.
         self.appearance

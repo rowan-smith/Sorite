@@ -85,7 +85,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// P4-027 checkpoint correction. 3.30 added readiness from a message
 /// ([`crate::ServerReadiness::Message`]), the P4-034 checkpoint condition.
 /// 3.31 added the check a server runs after a save
-/// ([`crate::ServerConfig::save_check`]), P4-034B.
+/// ([`crate::ServerConfig::save_check`]), P4-034B. 3.32 added
+/// lexical highlighting for languages without a grammar
+/// ([`LanguageProvider::highlighter`]), P4-035.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -94,7 +96,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 31);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 32);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
@@ -1003,6 +1005,15 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
     /// (lazy activation). The host owns the work: its worker, budgets,
     /// precedence and stale-result removal.
     fn analyser(&self) -> Option<std::sync::Arc<dyn crate::analysis::Analyser>> {
+        None
+    }
+
+    /// The lexical highlighter of a provider with the
+    /// [`ProviderRole::Analysis`] role, for a language without a grammar
+    /// (contract 3.32): a line scanner the host runs like any computed
+    /// decoration (ADR 0073), over files and over regions of other
+    /// languages. It reads the extension's settings by id.
+    fn highlighter(&self) -> Option<std::sync::Arc<dyn ide_contracts::decorations::ScanProvider>> {
         None
     }
 

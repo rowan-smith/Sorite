@@ -9,6 +9,10 @@
 //! A provider only computes: colours are theme roles ([`RoleRef`]),
 //! frontends draw the result, and nothing here runs extension code.
 //!
+//! Minor version 1 added lexical highlighting ([`ComputedKind::Syntax`]):
+//! a language without a grammar colours its text from its lexer, in the
+//! theme's syntax colours.
+//!
 //! Version 1 (pattern decorations from the manifest) is unchanged.
 
 use std::ops::Range;
@@ -61,6 +65,29 @@ pub enum GuideStyle {
     Band,
 }
 
+/// What a piece of text is to a lexer, drawn in the theme's syntax colour
+/// for it. A lexer knows words and marks, not meanings: it has no class
+/// for a function or a table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SyntaxClass {
+    Comment,
+    Keyword,
+    /// A word the language reserves for a type.
+    Type,
+    String,
+    /// An escape inside text (`\d`, `\n`).
+    Escape,
+    Number,
+    Operator,
+    Punctuation,
+    /// Any other name.
+    Name,
+    /// A placeholder for a value given later (`$1`, `:id`).
+    Parameter,
+    /// A line for the tool that reads the text, not for the language.
+    Directive,
+}
+
 /// What a computed decoration draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ComputedKind {
@@ -69,6 +96,9 @@ pub enum ComputedKind {
     /// Text of the range drawn in the theme's error colour, such as an
     /// unmatched bracket.
     Error,
+    /// Text of the range drawn in a syntax colour (lexical highlighting),
+    /// under every other decoration.
+    Syntax(SyntaxClass),
     /// An indentation guide segment on the range's line.
     Guide {
         /// Display column of the guide (tabs expanded).
@@ -118,7 +148,7 @@ impl ScanState {
 pub struct Unresolved;
 
 /// A setting value as a provider reads it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SettingValue {
     Bool(bool),
     Integer(i64),

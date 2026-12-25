@@ -74,8 +74,9 @@ enum Pending {
     Symbols {
         generation: u64,
     },
-    /// A declaration lookup in the symbol index (dropping it cancels).
-    Indexed(Box<crate::ai_retrieval::ContextLookup>),
+    /// A declaration lookup in the symbol index (dropping it cancels), and
+    /// whether the index had settled when it started.
+    Indexed(Box<crate::ai_retrieval::ContextLookup>, bool),
     /// A registered handler's own pending work.
     Native(crate::capabilities::PollFn),
     /// Answered by its handler once what it waits for has happened.
@@ -1082,8 +1083,8 @@ impl ToolSession<'_> {
                 self.tools.pending.remove(&call);
                 Some(result)
             }
-            Pending::Indexed(lookup) => {
-                let result = indexed_result(self.ide, lookup)?;
+            Pending::Indexed(lookup, settled) => {
+                let result = indexed_result(self.ide, lookup, *settled)?;
                 self.tools.pending.remove(&call);
                 Some(result)
             }
@@ -1167,7 +1168,7 @@ impl ToolSession<'_> {
                 Pending::Proposal(_)
                 | Pending::Outline { .. }
                 | Pending::Native(_)
-                | Pending::Indexed(_)
+                | Pending::Indexed(..)
                 | Pending::Wait(_),
             )
             | None => {}
@@ -2059,19 +2060,23 @@ pub(crate) fn start_indexed_symbols(
 ) -> Result<ToolStart, ToolError> {
     let q: ide_ai::tools::QueryInput = input.typed()?;
     s.root()?;
+    // Asked first: an index that settles during the lookup may still have
+    // been read before it did.
+    let settled = s.ide.indexing_idle();
     let lookup = s
         .ide
         .request_declarations(&q.query)
         .map_err(|e| ToolError::new(ToolErrorKind::Unavailable, e))?;
     s.tools
         .pending
-        .insert(call, Pending::Indexed(Box::new(lookup)));
+        .insert(call, Pending::Indexed(Box::new(lookup), settled));
     Ok(ToolStart::Pending)
 }
 
 fn indexed_result(
     ide: &Ide,
     lookup: &crate::ai_retrieval::ContextLookup,
+    settled: bool,
 ) -> Option<Result<ToolOutput, ToolError>> {
     use crate::ai_retrieval::ContextSuggestions;
     let list = match ide.context_suggestions(lookup) {
@@ -2104,7 +2109,16 @@ fn indexed_result(
         );
     }
     if list.is_empty() {
-        text.push_str("no declaration matches\n");
+        text.push_str(if settled {
+            "no declaration matches\n"
+        } else {
+            "no declaration matches in the files indexed so far\n"
+        });
+    }
+    if !settled {
+        text.push_str(
+            "the index is still being built or updated: declarations may be missing here, ask again later\n",
+        );
     }
     Some(Ok(ToolOutput {
         content: text,
