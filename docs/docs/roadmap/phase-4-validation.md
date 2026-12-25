@@ -3361,6 +3361,53 @@ Decisions: [ADR 0065](../adr/0065-appearance-packs-and-semantic-icons.md) (accep
 
 **Verification (Linux, 2026-12-25).** `ide-core`: every target passes. `writers_are_enumerated_and_agents_only_propose` failed at first because a test helper that writes files stood outside the test module; it was moved, and the list of writers did not change. `ide-extensions`, `ide-contracts`, `ide-svg`, `ide-schemas` and `ide-workbench` pass; desktop 294. Clippy with `-D warnings` for Linux and `x86_64-pc-windows-gnu`. Documentation build without broken links. Not yet run on Windows or macOS.
 
+### Sorite used by the development agent through the CLI {#persistent-cli}
+
+Owner request of 2026-12-25: real use now, from the development session itself, without MCP registration, another Claude process or a sign-in workaround. Design: [persistent CLI](../architecture/platform/external-agent-dogfooding.md#persistent-cli). Code: `tools/dev-mcp/src/session.rs`, `tools/dev-mcp/dogfood.py`. No new dependency, listener, permission or backend.
+
+**Tests.** `sorite-dev-mcp` unit tests (one session per folder, a stranger's folder is left alone, the lock goes with the process, bounded whole requests, short names), `a_session_answers_separate_command_lines_and_closes` against a real Sorite on Linux, `tools/ci/test_dogfood.py` (only tracked files reach the copy, links are not followed, nothing goes back). Not run on Windows or macOS.
+
+**MCP blocker.** Claude Code in this container has no signed-in account for model sessions of its own, and this session's tool list is fixed from outside. All figures below are CLI figures. There are no MCP figures.
+
+#### First session: how colour themes work, before part D's second half
+
+Build `f83eef6e` plus the session code, debug build, Linux, 4 cores, 15 GB, rust-analyzer 1.97.0. Trusted, shared, disposable copy of 2,884 files. The agent chose each call after reading the last answer; its record is `calls.jsonl`.
+
+| Measure | Value |
+|---|---|
+| Copy and start until tools are listed | 0.6 s |
+| First opened file until rust-analyzer was ready | about 103 s |
+| Calls | 37, 1 refused (references asked while the server still loaded, 10 s limit) |
+| Time waiting for answers | 111 s, of which 87 s for the cold start and 10 s for the refusal |
+| Median answer | names 147 ms, references 550 ms, text 540 ms, lines 42 ms |
+| Size of all answers | 64 KiB, half of it one `project_info` |
+| Memory of rust-analyzer | 5.8 GB resident |
+
+What was asked, and an independent check of each answer with `grep` and reading:
+
+| Question | With | Answer | Check |
+|---|---|---|---|
+| Who uses the colours an extension theme inherits (`Theme::app`)? | Sorite, 1 call | One use outside `theme.rs`: `tokens::for_theme`, with three callers. The design for workbench colours follows from it | **Incomplete**: `grep` found two more uses in `apps/desktop-web`, a separate Cargo workspace the language server does not load. The answer did not say so |
+| Where are contrast rules? | Sorite, 1 call | `tokens.rs`, a file the agent did not have in mind | right |
+| Who reads the setting `high_contrast`? | Sorite, 2 calls, 0.7 s | 14 places, all of this field | right; `grep` for the word gave 19 lines, 8 of them other things with that name (the icon pack files, with many more, were filtered out by hand) |
+| Who uses `editor_theme` and `theme_label`? | `grep`, 20 ms | 30 places | the same places from Sorite in 2 calls, 0.8 s |
+| Where are contributed themes built? | Sorite, 3 calls, 0.8 s | `session.rs:4918` | right |
+
+**What this says.** Once warm, reference questions were exact, and best where a name is common. For a unique name `grep` was as right and faster. The cold start costs more than all other calls together, so a session pays off for several questions, not for one. One of five answers was incomplete without saying so.
+
+**What it does not say.** This is one agent, which already knew the code, on questions it chose itself. It is not a controlled comparison, and no productivity gain is claimed. Tokens and cost are not visible to the session and are not estimated. A controlled comparison needs independent agent sessions with and without Sorite; the infrastructure exists ([P4H-018](./agent-effectiveness-benchmark.md)), and its runs wait for the owner's approval of cost and data sharing.
+
+**Defects found by use:**
+
+| Finding | State |
+|---|---|
+| Places in files that are not open came without their source line (most of them), so each cost another read | Fixed for every agent: the lines are read on the scan worker, under the same sharing and exclusion rules, at most 1 MiB a file. `references_in_files_that_are_not_open_come_with_their_line` |
+| Reference answers do not say that code outside the loaded project is not covered | The tool's description says it now. The answer itself cannot name what was left out yet |
+| Text search skipped files over 256 KiB without a word; here that hid this ledger | Fixed: the answer counts them. `a_search_says_that_it_left_large_files_out` |
+| Text search stops at 32 MiB read, reached in this repository, and cannot be limited to a folder | Open, P4H-009 |
+| `project_info` is over 30 KiB here and cannot be narrowed | Open, P4H-018 |
+| A reference question during loading fails after 10 s with a reason that does not mention loading | Open, P4-040 |
+
 ### Extended run on parts A to C {#p4-035-run-1}
 
 Run 51706512195 on `0c318b58` failed. Rust tests on Linux passed. The macOS jobs were cancelled without a runner: **not verified**.

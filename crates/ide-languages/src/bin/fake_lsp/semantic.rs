@@ -772,6 +772,16 @@ pub fn handle(method: &str, params: &Value, docs: &HashMap<String, Open>) -> Opt
                     out.push(json!({ "uri": u, "range": range(&docs[u].doc, s, e) }));
                 }
             }
+            // Real servers read the whole project: `closed.rs` beside the
+            // file stands for what nobody opened.
+            if let Some((folder, _)) = uri.rsplit_once('/') {
+                let closed = format!("{folder}/closed.rs");
+                if let Some(doc) = from_disk(&closed).filter(|_| !docs.contains_key(&closed)) {
+                    for (s, e) in occurrences(&doc, &word) {
+                        out.push(json!({ "uri": closed, "range": range(&doc, s, e) }));
+                    }
+                }
+            }
             Value::Array(out)
         }
         "textDocument/formatting" | "textDocument/rangeFormatting" => {

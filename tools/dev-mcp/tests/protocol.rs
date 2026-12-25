@@ -544,3 +544,83 @@ fn a_trials_folder_is_shared_with_the_agent_and_left_as_it_made_it() {
         .expect("the adapter names its folder");
     assert!(!std::path::Path::new(own).exists(), "{own} removed");
 }
+
+/// One Sorite for separate command lines (P4-035): what one call opened
+/// is there for the next, a short name is enough, refusals are answers,
+/// and closing leaves no process.
+#[test]
+#[ignore = "needs Sorite built with dev-agent-bridge and a display"]
+fn a_session_answers_separate_command_lines_and_closes() {
+    let Some(sorite) = sorite() else {
+        panic!("set SORITE_DEV_MCP_SORITE");
+    };
+    let fixture = fixture();
+    let place = tempfile_lite::Dir::new();
+    let folder = std::fs::canonicalize(place.path()).unwrap().join("session");
+    let folder = folder.to_str().unwrap();
+    let adapter = || Command::new(env!("CARGO_BIN_EXE_sorite-dev-mcp"));
+    let mut session = adapter()
+        .args(["--sorite", &sorite, "--fixture"])
+        .arg(fixture.path())
+        .args(["--share", "--calls", "4", "cli", "session", folder])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // `ask` waits for a session that is starting, not for one that never
+    // took its folder.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !std::path::Path::new(folder).join("session.lock").exists() {
+        assert!(Instant::now() < deadline, "no session");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let ask = |args: &[&str]| {
+        let out = adapter()
+            .args(["cli", "ask", folder])
+            .args(args)
+            .output()
+            .unwrap();
+        let text = |b: &[u8]| String::from_utf8(b.to_vec()).unwrap();
+        (out.status.success(), text(&out.stdout), text(&out.stderr))
+    };
+    // The lock is taken a moment after its file is there.
+    let listed = loop {
+        let (ok, out, err) = ask(&["list"]);
+        if ok {
+            break out;
+        }
+        assert!(Instant::now() < deadline, "{err}");
+    };
+    assert!(listed.contains("sorite__read_range__v1: "), "{listed}");
+    assert!(!listed.contains("run_task"), "{listed}");
+    let range = r#"{"path":"src/lib.rs","start_line":1,"end_line":2}"#;
+    let (ok, out, _) = ask(&["call", "read_range", range]);
+    assert!(ok && out.contains("with_vat"), "{out}");
+    let pid = |text: &str| {
+        let state: Value = serde_json::from_str(text).unwrap();
+        state["sorite"].as_u64().unwrap()
+    };
+    let first = pid(&ask(&["status"]).1);
+    let (ok, _, err) = ask(&["call", "run_task", "{}"]);
+    assert!(!ok && err.contains("unknown tool"), "{err}");
+    let (ok, _, err) = ask(&[
+        "call",
+        "read_range",
+        r#"{"path":"../x","start_line":1,"end_line":2}"#,
+    ]);
+    assert!(!ok && err.contains("refused"), "{err}");
+    let (ok, out, _) = ask(&["call", "indexed_symbols", r#"{"query":"with_vat"}"#]);
+    assert!(ok && out.contains("src/lib.rs:2"), "{out}");
+    let (_, status, _) = ask(&["status"]);
+    assert_eq!(pid(&status), first, "the same Sorite all along");
+    let record = std::fs::read_to_string(format!("{folder}/calls.jsonl")).unwrap();
+    assert_eq!(record.lines().count(), 3, "{record}");
+    let (ok, _, err) = ask(&["close"]);
+    assert!(ok, "{err}");
+    assert!(session.wait().unwrap().success());
+    let (ok, _, err) = ask(&["list"]);
+    assert!(!ok && err.contains("closed on request"), "{err}");
+    #[cfg(target_os = "linux")]
+    assert!(!std::path::Path::new(&format!("/proc/{first}")).exists());
+}

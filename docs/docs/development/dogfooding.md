@@ -98,6 +98,26 @@ target/debug/sorite-dev-mcp --sorite target/debug/sorite \
 
 `cli script <file>` runs several `<tool> <json>` lines in one instance, so language services and indexes warm once.
 
+### Keep one session open between commands {#persistent-cli}
+
+An agent that cannot use MCP runs one shell command at a time and should read an answer before it asks the next question. `tools/dev-mcp/dogfood.py` keeps one Sorite open for that, on a disposable copy of this repository:
+
+```sh
+tools/dev-mcp/dogfood.py start /tmp/sorite-self --trust     # copy the tracked files, start
+tools/dev-mcp/dogfood.py ask /tmp/sorite-self list
+tools/dev-mcp/dogfood.py ask /tmp/sorite-self call indexed_symbols '{"query":"Tokens"}'
+tools/dev-mcp/dogfood.py ask /tmp/sorite-self call open_for_analysis '{"path":"crates/ide-core/src/theme.rs","wait":true}'
+tools/dev-mcp/dogfood.py sync /tmp/sorite-self              # after you edited the checkout
+tools/dev-mcp/dogfood.py stop /tmp/sorite-self              # summary, copy removed
+```
+
+- Only files Git tracks are copied, so a local secret or build output stays out. Nothing is copied back. Links are left out.
+- `--trust` lets language servers run the build scripts of the copy. Leave it out for code you would not build; then there are no definitions, references or language diagnostics.
+- The script starts `sorite-dev-mcp cli session <folder>`, which you can also use directly with any `--fixture`. It holds the one Sorite process and its private pipes. `cli ask` puts a request file into the session's folder and prints the answer. The folder belongs to your user alone; there is no socket or port. Calls run one at a time, at most eight wait, and a request holds at most 60 KiB.
+- The session has the same tools, access checks and limits as MCP: 120 calls and 30 minutes at most. It also ends after 15 minutes without a call. After a crash the folder's lock is free again, so `ask` says that no session is running.
+- `<folder>/session/calls.jsonl` records every call with its time and size; `stop` keeps it.
+- A language server needs time on a large project (about 100 seconds for this repository on the development machine) and builds into a temporary folder that needs several gigabytes.
+
 **Register it with Claude Code**, locally and only on your machine. On Linux without a display, wrap it in `xvfb-run`, and send the adapter's log to a file: `xvfb-run` merges its command's standard error into standard output, which would corrupt the MCP stream. Save as, say, `~/sorite-mcp.sh` and `chmod +x` it:
 
 ```sh

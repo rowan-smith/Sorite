@@ -13,10 +13,13 @@
 //! sorite-dev-mcp --sorite <exe> --fixture <dir> [--share] [--trust]   # MCP server
 //! sorite-dev-mcp --sorite <exe> --fixture <dir> [--share] cli list    # CLI fallback
 //! sorite-dev-mcp --sorite <exe> --fixture <dir> [--share] cli call <tool> '<json>'
+//! sorite-dev-mcp --sorite <exe> --fixture <dir> [--share] cli session <folder>
+//! sorite-dev-mcp cli ask <folder> call <tool> '<json>'
 //! ```
 
 mod instance;
 mod mcp;
+mod session;
 mod workspace;
 
 use std::path::PathBuf;
@@ -44,12 +47,19 @@ pub struct Options {
 }
 
 const USAGE: &str = "\
-Usage: sorite-dev-mcp --sorite <EXE> (--fixture <DIR> | --workspace <DIR> --trial <NAME>) [--share] [--trust] [--calls <N>] [--minutes <N>] [--keep] [cli list | cli call <TOOL> <JSON> | cli script <FILE|->]
+Usage: sorite-dev-mcp --sorite <EXE> (--fixture <DIR> | --workspace <DIR> --trial <NAME>) [--share] [--trust] [--calls <N>] [--minutes <N>] [--keep] [cli list | cli call <TOOL> <JSON> | cli script <FILE|-> | cli session <FOLDER>]
+       sorite-dev-mcp cli ask <FOLDER> (list | describe <TOOL> | call <TOOL> [JSON] | status | close)
 
 Development-only MCP adapter (P4-034A). Starts one disposable Sorite
 instance on a copy of a fixture and serves MCP over standard input and output,
 or runs CLI requests through the same path (a script holds one
 `<TOOL> <JSON>` per line; `#` starts a comment).
+
+`cli session` keeps one instance for many separate command lines: it runs until
+`cli ask <FOLDER> close`, 15 minutes without a request, 30 minutes in all, or
+until Sorite ends the run. FOLDER is new, absolute and outside the workspace;
+only your user can read it. `cli ask` takes a tool's full name or its middle
+part, such as `read_range`. FOLDER/calls.jsonl records every call.
 
   --sorite <EXE>   Sorite built with --features dev-agent-bridge
   --fixture <DIR>  Folder copied into a new temporary workspace
@@ -104,6 +114,13 @@ fn main() -> std::process::ExitCode {
         (None, Some(folder), Some(name)) => Some(Source::Trial { folder, name }),
         _ => None,
     };
+    if let [cli, ask, folder, asked @ ..] = rest.as_slice()
+        && cli == "cli"
+        && ask == "ask"
+    {
+        let asked: Vec<&str> = asked.iter().map(String::as_str).collect();
+        return finish(session::ask(std::path::Path::new(folder), &asked));
+    }
     let (Some(sorite), Some(source)) = (sorite, source) else {
         eprint!("{USAGE}");
         return std::process::ExitCode::from(2);
@@ -122,6 +139,10 @@ fn main() -> std::process::ExitCode {
         Some("cli") => cli(&options, &rest[1..]),
         Some(other) => Err(format!("unknown argument `{other}`")),
     };
+    finish(result)
+}
+
+fn finish(result: Result<(), String>) -> std::process::ExitCode {
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(err) => {
@@ -164,8 +185,14 @@ fn run_script(sorite: &mut instance::Instance, file: &str) -> Result<(), String>
 /// The CLI fallback: one request through the same instance, bridge and
 /// checks as the MCP server.
 fn cli(options: &Options, args: &[String]) -> Result<(), String> {
+    if let [session, folder] = args
+        && session == "session"
+    {
+        return session::serve(options, std::path::Path::new(folder));
+    }
     let mut sorite = instance::Instance::start(options)?;
-    let result = (|| match args {
+    let result = (|| {
+        match args {
         [list] if list == "list" => {
             let tools = sorite.tools(instance::READY)?;
             for tool in tools {
@@ -189,7 +216,8 @@ fn cli(options: &Options, args: &[String]) -> Result<(), String> {
             }
         }
         [script, file] if script == "script" => run_script(&mut sorite, file),
-        _ => Err("cli takes `list`, `call <tool> <json>` or `script <file>`".into()),
+        _ => Err("cli takes `list`, `call <tool> <json>`, `script <file>`, `session <folder>` or `ask <folder> …`".into()),
+    }
     })();
     sorite.stop();
     result

@@ -190,6 +190,43 @@ impl Fixture {
     }
 }
 
+/// P4-035 dogfooding: most uses are in files nobody opened, and a place
+/// without its line cost the agent another read.
+#[test]
+fn references_in_files_that_are_not_open_come_with_their_line() {
+    let mut f = fixture();
+    fs::write(
+        f.root.join("src/closed.rs"),
+        "// other\n\nfn uses() {\n    crate::other(); // here\n    other();\n}\n",
+    )
+    .unwrap();
+    let cx = agent(1);
+    f.open(&cx, "src/lib.rs");
+    let at = json!({"path": "src/lib.rs", "line": 1, "column": 9});
+    let found = f.call(&cx, "sorite.references", at.clone()).unwrap();
+    let closed: Vec<&str> = found.lines().filter(|l| l.contains("closed.rs")).collect();
+    assert_eq!(
+        closed,
+        [
+            "src/closed.rs:1:4: // other",
+            "src/closed.rs:4:12: crate::other(); // here",
+            "src/closed.rs:5:5: other();",
+        ],
+        "{found}"
+    );
+    assert!(
+        found.contains("src/lib.rs:1:8: pub fn other() {}"),
+        "{found}"
+    );
+    assert_eq!(f.ide.documents().count(), 1, "reading opened nothing");
+
+    // Too large to read for a line: the places alone.
+    let big = format!("fn uses() {{ other(); }}\n{}", "// x\n".repeat(250_000));
+    fs::write(f.root.join("src/closed.rs"), big).unwrap();
+    let found = f.call(&cx, "sorite.references", at).unwrap();
+    assert!(found.lines().any(|l| l == "src/closed.rs:1:13"), "{found}");
+}
+
 #[test]
 fn a_leased_file_is_answered_by_the_shared_server_and_shows_no_tab() {
     let mut f = fixture();

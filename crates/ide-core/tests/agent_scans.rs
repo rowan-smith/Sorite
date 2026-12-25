@@ -118,6 +118,29 @@ fn listing_and_search_are_scans_bounded_by_depth_lines_and_output() {
 }
 
 #[test]
+fn a_search_says_that_it_left_large_files_out() {
+    let mut f = fixture(|root| {
+        fs::write(root.join("ledger.md"), "needle\n".repeat(40_000)).unwrap();
+    });
+    let mut tools = AgentTools::new("m");
+    let mut s = ToolSession {
+        ide: &mut f.ide,
+        tools: &mut tools,
+    };
+    for query in ["needle", "absent"] {
+        let found = run(&mut s, 1, SEARCH, json!({"query": query})).unwrap();
+        assert!(
+            found
+                .content
+                .contains("(files larger than 256 KiB, not searched: 1)"),
+            "{}",
+            found.content
+        );
+        assert!(!found.content.contains("ledger.md"));
+    }
+}
+
+#[test]
 fn search_reads_open_documents_as_edited() {
     let mut f = fixture(|_| {});
     let lib = f.ide.open_file(&f.root.join("src/lib.rs")).unwrap();

@@ -103,7 +103,7 @@
   },
   {
     "access": "read",
-    "description": "Find the definition of the symbol at a position, from the language server. The file must be open: in the editor, or with sorite.open_for_analysis. Returns: definition locations as path:line:column.",
+    "description": "Find the definition of the symbol at a position, from the language server. The file must be open: in the editor, or with sorite.open_for_analysis. Returns: definition locations as path:line:column and the source line.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -135,7 +135,7 @@
   },
   {
     "access": "read",
-    "description": "Find references to the symbol at a position, from the language server. The file must be open: in the editor, or with sorite.open_for_analysis. Returns: reference locations as path:line:column.",
+    "description": "Find references to the symbol at a position, from the language server. Covers the project that server loaded: a separate workspace or build elsewhere in the folder is not searched. The file must be open: in the editor, or with sorite.open_for_analysis. Returns: reference locations as path:line:column and the source line.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {

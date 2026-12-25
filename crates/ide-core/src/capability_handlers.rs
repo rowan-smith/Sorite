@@ -228,7 +228,7 @@ fn tools() -> Vec<Capability> {
             id: "sorite.definitions",
             description: "Find the definition of the symbol at a position, from the language server. The file must be open: in the editor, or with sorite.open_for_analysis.",
             input_schema: position.clone(),
-            output: "definition locations as path:line:column.",
+            output: "definition locations as path:line:column and the source line.",
             class: AccessClass::Query(Sensitivity::Content),
             limits: limits(KIB, 16 * KIB, 50, 10),
             cost: CostHints {
@@ -240,9 +240,9 @@ fn tools() -> Vec<Capability> {
         }),
         tool(Tool {
             id: "sorite.references",
-            description: "Find references to the symbol at a position, from the language server. The file must be open: in the editor, or with sorite.open_for_analysis.",
+            description: "Find references to the symbol at a position, from the language server. Covers the project that server loaded: a separate workspace or build elsewhere in the folder is not searched. The file must be open: in the editor, or with sorite.open_for_analysis.",
             input_schema: position,
-            output: "reference locations as path:line:column.",
+            output: "reference locations as path:line:column and the source line.",
             class: AccessClass::Query(Sensitivity::Content),
             limits: limits(KIB, 32 * KIB, 200, 10),
             cost: CostHints {

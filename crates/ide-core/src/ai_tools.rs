@@ -43,6 +43,8 @@ const MAX_WALK_ENTRIES: usize = 50_000;
 const MAX_WALK_DEPTH: usize = 32;
 /// Files larger than this are not searched.
 const MAX_SEARCH_FILE_BYTES: u64 = 256 * 1024;
+/// Largest file read for the lines of locations in it.
+const MAX_LOCATION_FILE_BYTES: u64 = 1024 * 1024;
 /// Bytes read from disk by one search, all files together.
 const MAX_SEARCH_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
 /// Characters of a matching line shown to the model.
@@ -563,7 +565,7 @@ impl ToolSession<'_> {
                         .map(|rel| (rel.display(), d.text.rope().clone()))
                 })
                 .collect(),
-            ScanMode::List => BTreeMap::new(),
+            ScanMode::List | ScanMode::Lines(_) => BTreeMap::new(),
         };
         Ok(ScanJob {
             root,
@@ -658,17 +660,23 @@ impl ToolSession<'_> {
         (!state.settled).then_some(state.text)
     }
 
-    fn format_locations(
+    /// The locations that may be shown, before their lines are read.
+    fn found_locations(
         &self,
         items: Vec<LocationItem>,
         references: bool,
+        partial: Option<String>,
         limits: &ToolLimits,
-    ) -> ToolOutput {
+    ) -> FoundLocations {
         let root = self.ide.workspace().map(|w| w.root().to_path_buf());
-        let mut text = String::new();
-        let mut listed = 0;
-        let mut outside = 0;
-        for item in &items {
+        let mut found = FoundLocations {
+            rows: Vec::new(),
+            references,
+            outside: 0,
+            more: false,
+            partial,
+        };
+        for item in items {
             let shown = root
                 .as_deref()
                 .and_then(|r| item.path.strip_prefix(r).ok())
@@ -681,45 +689,21 @@ impl ToolSession<'_> {
             let Some(shown) = shown.filter(|s| {
                 self.ide.share_path(&item.path).is_ok() && self.ide.ai_exclusion(s).is_none()
             }) else {
-                outside += 1;
+                found.outside += 1;
                 continue;
             };
-            if listed >= limits.max_items {
-                break;
+            if found.rows.len() >= limits.max_items {
+                found.more = true;
+                continue;
             }
-            listed += 1;
-            let _ = writeln!(
-                text,
-                "{shown}:{}:{}{}",
-                item.position.line + 1,
-                item.position.character + 1,
-                item.preview
-                    .as_deref()
-                    .map(|p| format!(": {}", p.trim()))
-                    .unwrap_or_default()
-            );
-        }
-        if listed == 0 {
-            text.push_str(if references {
-                "No references found.\n"
-            } else {
-                "No definition found.\n"
+            found.rows.push(FoundLocation {
+                path: shown,
+                line: item.position.line,
+                column: item.position.character,
+                text: item.preview,
             });
         }
-        if outside > 0 {
-            let _ = writeln!(
-                text,
-                "({outside} outside the workspace or ignored, not shown)"
-            );
-        }
-        let (content, cut) = bounded(text, limits.max_output_bytes);
-        ToolOutput {
-            content,
-            items: listed,
-            truncated: cut || listed < items.len() - outside,
-            files: Vec::new(),
-            debugger: None,
-        }
+        found
     }
 
     fn diagnostics(
@@ -1063,24 +1047,27 @@ impl ToolSession<'_> {
                     .get(id)
                     .map(|c| crate::capabilities::tool_limits(&c.descriptor.limits))
                     .unwrap_or_else(|| ide_ai::tools::limits(1024, 16 * 1024, 50, 10));
-                Some(
-                    result
-                        .map(|items| {
-                            let mut out = self.format_locations(items, references, &limits);
-                            if let Some(why) = partial {
-                                let _ = writeln!(out.content, "(incomplete: {why})");
-                            }
-                            out
-                        })
-                        .map_err(|e| {
-                            let kind = if e.starts_with("stale") || e.starts_with("cancelled") {
-                                ToolErrorKind::Stale
-                            } else {
-                                ToolErrorKind::Failed
-                            };
-                            ToolError::new(kind, e)
-                        }),
-                )
+                let found = match result {
+                    Ok(items) => self.found_locations(items, references, partial, &limits),
+                    Err(e) => {
+                        let kind = if e.starts_with("stale") || e.starts_with("cancelled") {
+                            ToolErrorKind::Stale
+                        } else {
+                            ToolErrorKind::Failed
+                        };
+                        return Some(Err(ToolError::new(kind, e)));
+                    }
+                };
+                // The lines of files that are not open are read on the scan
+                // pool; when it is busy, their places alone are the answer.
+                if found.rows.iter().any(|row| row.text.is_none())
+                    && self
+                        .start_scan(call, None, ScanMode::Lines(found.clone()), &limits)
+                        .is_ok()
+                {
+                    return None;
+                }
+                Some(Ok(found.output(&limits)))
             }
             Pending::Proposal(_) => None,
             Pending::Outline { doc, revision } => {
@@ -1225,7 +1212,73 @@ impl ToolSession<'_> {
 #[derive(Debug, Clone)]
 pub(crate) enum ScanMode {
     List,
-    Search { query: String },
+    Search {
+        query: String,
+    },
+    /// The source lines of locations in files that are not open.
+    Lines(FoundLocations),
+}
+
+/// What a definition or reference question found, as far as it is shared.
+#[derive(Debug, Clone)]
+pub(crate) struct FoundLocations {
+    rows: Vec<FoundLocation>,
+    references: bool,
+    /// Outside the workspace, ignored or not shared.
+    outside: usize,
+    /// More than the tool shows.
+    more: bool,
+    /// Why the language server may have left some out.
+    partial: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct FoundLocation {
+    path: String,
+    /// Both from 0.
+    line: u32,
+    column: u32,
+    /// The line's text, once it is known.
+    text: Option<String>,
+}
+
+impl FoundLocations {
+    fn output(&self, limits: &ToolLimits) -> ToolOutput {
+        let mut text = String::new();
+        for row in &self.rows {
+            let _ = write!(text, "{}:{}:{}", row.path, row.line + 1, row.column + 1);
+            if let Some(line) = &row.text {
+                let line: String = line.trim().chars().take(MAX_PREVIEW_CHARS).collect();
+                let _ = write!(text, ": {line}");
+            }
+            text.push('\n');
+        }
+        if self.rows.is_empty() {
+            text.push_str(if self.references {
+                "No references found.\n"
+            } else {
+                "No definition found.\n"
+            });
+        }
+        if self.outside > 0 {
+            let _ = writeln!(
+                text,
+                "({} outside the workspace or ignored, not shown)",
+                self.outside
+            );
+        }
+        let (mut content, cut) = bounded(text, limits.max_output_bytes);
+        if let Some(why) = &self.partial {
+            let _ = writeln!(content, "(incomplete: {why})");
+        }
+        ToolOutput {
+            content,
+            items: self.rows.len(),
+            truncated: cut || self.more,
+            files: Vec::new(),
+            debugger: None,
+        }
+    }
 }
 
 /// An agent listing or search, run on the background scan pool with
@@ -1268,9 +1321,60 @@ impl ScanJob {
             && self.sharing.allows_path(&files.join(rel)).is_ok()
     }
 
+    /// Read the lines the locations have no text for, each file once. A
+    /// file that cannot be read keeps its places without text.
+    fn add_lines(&self, files: &WorkspaceFs, mut found: FoundLocations) -> ToolOutput {
+        let mut wanted: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (index, row) in found.rows.iter().enumerate() {
+            if row.text.is_none() {
+                wanted.entry(row.path.clone()).or_default().push(index);
+            }
+        }
+        let mut left = MAX_SEARCH_TOTAL_BYTES;
+        for (path, rows) in wanted {
+            if self.stopped() || left == 0 {
+                break;
+            }
+            let Ok(rel) = files.relative(Path::new(&path)) else {
+                continue;
+            };
+            if !self.shareable(files, &rel) {
+                continue;
+            }
+            let limit = usize::try_from(MAX_LOCATION_FILE_BYTES.min(left)).unwrap_or(usize::MAX);
+            let Ok(bytes) = files.read(&rel, limit, &|| self.stopped()) else {
+                continue;
+            };
+            left -= bytes.len() as u64;
+            let text = String::from_utf8_lossy(&bytes);
+            let mut lines = text.lines().enumerate();
+            let mut rows = rows;
+            rows.sort_by_key(|r| found.rows[*r].line);
+            let mut at: Option<(usize, &str)> = None;
+            for row in rows {
+                let line = found.rows[row].line as usize;
+                if at.is_none_or(|(n, _)| n < line) {
+                    at = lines.find(|(n, _)| *n == line);
+                }
+                if let Some((_, text)) = at.filter(|(n, _)| *n == line) {
+                    found.rows[row].text = Some(text.to_owned());
+                }
+            }
+        }
+        found.output(&self.limits)
+    }
+
     pub(crate) fn run(&self) -> Result<ToolOutput, ToolError> {
         let files = WorkspaceFs::open(&self.root)
             .map_err(|e| ToolError::new(ToolErrorKind::Unavailable, e.to_string()))?;
+        if let ScanMode::Lines(found) = &self.mode {
+            let out = self.add_lines(&files, found.clone());
+            return if self.cancel.load(Ordering::Relaxed) {
+                Err(ToolError::new(ToolErrorKind::Stale, "cancelled"))
+            } else {
+                Ok(out)
+            };
+        }
         let budget = WalkBudget {
             max_entries: MAX_WALK_ENTRIES,
             max_depth: MAX_WALK_DEPTH,
@@ -1278,12 +1382,13 @@ impl ScanJob {
         };
         let max_items = match self.mode {
             ScanMode::List => self.limits.max_items.min(MAX_WALK_FILES),
-            ScanMode::Search { .. } => self.limits.max_items,
+            ScanMode::Search { .. } | ScanMode::Lines(_) => self.limits.max_items,
         };
         let mut text = String::new();
         let mut items = 0usize;
         let mut files_seen = 0usize;
         let mut bytes_read = 0u64;
+        let mut too_large = 0usize;
         let mut limited: Option<&'static str> = None;
         let stopped = || self.stopped();
         let stop = files
@@ -1324,6 +1429,7 @@ impl ScanJob {
                             return Visit::Stop;
                         }
                         match &self.mode {
+                            ScanMode::Lines(_) => return Visit::Stop,
                             ScanMode::List => {
                                 if items >= max_items {
                                     limited = Some("more files not listed");
@@ -1372,7 +1478,11 @@ impl ScanJob {
                                                 }
                                             }
                                             Err(AccessError::Cancelled) => Visit::Stop,
-                                            // Too large, binary-sized, unreadable: skipped.
+                                            Err(AccessError::TooLarge { .. }) => {
+                                                too_large += 1;
+                                                Visit::Continue
+                                            }
+                                            // Unreadable: skipped.
                                             Err(_) => Visit::Continue,
                                         }
                                     }
@@ -1406,6 +1516,13 @@ impl ScanJob {
             && items == 0
         {
             text.push_str("No matches.");
+        }
+        if too_large > 0 {
+            let _ = write!(
+                text,
+                "\n(files larger than {} KiB, not searched: {too_large})",
+                MAX_SEARCH_FILE_BYTES >> 10
+            );
         }
         if walked_out {
             let why = if timed_out {

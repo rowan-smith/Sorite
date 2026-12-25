@@ -41,3 +41,7 @@ Source: ledger extension-management-validation.md#em-016-owner.
 ## Amendment 2026-12-25: evaluation readiness
 
 Complete the canonical benchmark specification's readiness requirements before layer 2: shared disposable trial root (P4-034B), deterministic freshness/isolation tests, independent evaluator outside agent container, client-specific usage/cost/tool-call readers, explicit cold/warm and transport conditions, full-tree resources, expanded tasks and paired statistics including failures and uncertainty. Reuse tools/agent-bench and existing perf infrastructure; absent metrics stay unknown. Record unresolved prerequisites rather than start model trials without the existing approval.
+
+## Amendment 2026-12-25: size of answers
+
+Found by using Sorite on its own repository ([ledger](/docs/docs/roadmap/phase-4-validation.md#persistent-cli)): `sorite.project_info` returned over 30 KiB and cannot be narrowed to a project or a summary. Add that before comparative runs, since answer size is one of the measures. Report results of CLI use and MCP use apart.

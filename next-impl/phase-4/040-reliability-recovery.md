@@ -149,3 +149,7 @@ For every new failure: class it as product defect, harness race, environmental o
 ## Amendment 2026-12-25: reliability evidence
 
 Carry the six extended first-attempt failures in EM-016 as evidence, including the three genuine product defects. A successful rerun is not a fix. Use refusal reasons, process completion and workbench generations to diagnose the Windows Git failure; retain the frozen WebView boundary. Audit agent waits, approval-button readiness, citation/suggestion publication, semantic readiness, index recovery and adapter replacement for timing assumptions; exercise delayed/reordered/coalesced events, load, cancellation and shutdown. Record exact jobs, reproduction attempts and unresolved causes. Verify P4-034B shared document ownership, invalidation, wait and teardown regressions and same-workspace trial isolation. Fix relevant product defects before dependent work; independent authorised work may continue.
+
+## Amendment 2026-12-25: questions during loading
+
+A reference or definition question sent while the language server still loads the project fails after its 10 s limit with "the call ran past its time limit" ([ledger](/docs/docs/roadmap/phase-4-validation.md#persistent-cli)). Say that the server is loading and name `sorite.open_for_analysis` with `wait`. Do not raise the limit.
