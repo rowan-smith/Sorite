@@ -485,6 +485,10 @@ impl AiService {
             }));
         }
         let rendered = bundle.render();
+        let guided = bundle
+            .pieces
+            .iter()
+            .any(|p| p.provenance.kind == crate::context::SourceKind::Guidance);
         if rendered.chars().count() > route.limits.max_context_chars {
             return Err(AiError::NoContext(format!(
                 "the context is larger than {} allows",
@@ -530,7 +534,12 @@ impl AiService {
             },
         });
         let request = ModelRequest {
-            system: Some(format!("{system}\n\n{UNTRUSTED_NOTE}")),
+            system: Some(if guided {
+                let note = crate::context::GUIDANCE_NOTE;
+                format!("{system}\n\n{UNTRUSTED_NOTE}\n\n{note}")
+            } else {
+                format!("{system}\n\n{UNTRUSTED_NOTE}")
+            }),
             messages,
             tools: Vec::new(),
             max_output_tokens: if answer == Answer::Inline {

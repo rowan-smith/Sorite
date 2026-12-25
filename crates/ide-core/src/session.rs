@@ -97,6 +97,8 @@ pub mod inspection_registry;
 #[path = "workspace_analysis.rs"]
 pub mod workspace_analysis;
 
+#[path = "guidance/mod.rs"]
+pub mod guidance;
 #[path = "architecture.rs"]
 pub mod architecture;
 #[path = "change_impact.rs"]
@@ -713,6 +715,10 @@ pub struct Ide {
     /// never while AI is off.
     pub(crate) agent_sessions: Option<crate::agent_sessions::AgentSessions>,
     pub(crate) ai_workbench: crate::ai_workbench::AiWorkbench,
+    /// Agent definitions, skills and instructions, while shown (P4-035A).
+    pub(crate) guidance: Option<Box<guidance::Guidance>>,
+    /// The folders' MCP client configuration, once looked at (P4-035A).
+    pub(crate) mcp_inspection: Option<crate::ai_exposure::McpInspection>,
     /// The conversation store (AW-005): opened when the AI workbench is
     /// first used, closed (files kept) when AI is turned off.
     pub(crate) conversations: Option<crate::conversation_store::ConversationStore>,
@@ -1013,6 +1019,8 @@ impl Ide {
             ),
             agent_sessions: None,
             ai_workbench: crate::ai_workbench::AiWorkbench::default(),
+            guidance: None,
+            mcp_inspection: None,
             conversations: None,
             project_model: crate::project_model::ProjectModelState::default(),
             workspace_session: crate::workspace_session::WorkspaceSession::default(),
@@ -3356,6 +3364,8 @@ impl Ide {
         self.unused_declaration_tick();
         self.change_impact_tick();
         self.architecture_tick();
+        self.guidance_tick();
+        self.mcp_tick();
         self.history_context_tick();
         self.structural_tick();
         self.framework_tick();

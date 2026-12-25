@@ -270,6 +270,20 @@ impl AiSession {
         Ok(())
     }
 
+    /// The registered sources: id, whether its list is awaited, its tools.
+    pub(crate) fn tool_sources(&self) -> impl Iterator<Item = (String, bool, Vec<String>)> + '_ {
+        self.interop.sources.iter().map(|s| {
+            let tools = s.tools.iter().map(|t| t.name.clone()).collect();
+            (s.id.clone(), s.listing.is_some(), tools)
+        })
+    }
+
+    /// The names of the tools last offered to a live external run.
+    pub(crate) fn external_offered(&self, run: RunId) -> Option<Vec<String>> {
+        let run = self.interop.runs.get(&run)?;
+        Some(run.offered.iter().map(|t| t.name.clone()).collect())
+    }
+
     /// Tools external sources offer, with their origin.
     pub fn external_tools(&self) -> Vec<ExternalToolInfo> {
         self.interop

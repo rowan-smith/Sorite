@@ -691,6 +691,14 @@ fn context_sources() -> Vec<Capability> {
             Ide::no_estimate,
         ),
         source(
+            "sorite.context.guidance",
+            "Instructions, a skill or an agent definition the person reviewed and chose.",
+            Content,
+            0,
+            Ide::guidance_source,
+            Ide::no_estimate,
+        ),
+        source(
             "sorite.context.dependencies",
             "A project's manifests, lockfiles and dependency graph.",
             Structure,

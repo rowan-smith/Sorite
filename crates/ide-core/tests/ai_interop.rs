@@ -1136,3 +1136,103 @@ fn turning_ai_off_ends_external_runs_and_none_starts_while_off() {
         .unwrap_err();
     assert!(refused.contains("AI is turned off"), "{refused}");
 }
+
+/// P4-035A: the capability explorer shows what the dispatch uses: the
+/// registry, the agent's tools and the exact list a live external agent
+/// was offered. Reading it calls nothing and counts nothing.
+#[test]
+fn the_capability_report_matches_the_registry_and_the_offered_catalogue() {
+    use ide_core::ai_exposure::{CapabilityReport, CapabilityRole, ConnectionState, Offer};
+    let report = |f: &mut Fixture| -> CapabilityReport {
+        f.ide.with_ai(|ai, ide| ai.capability_report(ide))
+    };
+    let mut f = fixture(true);
+    let (script, run) = agent(&mut f, vec![read_main(1)]);
+    pump(&mut f, |_| !script.lock().unwrap().replies.is_empty());
+    let first = report(&mut f);
+    assert_eq!(first.rows.len(), f.ide.capability_registry().len());
+    let listed = |rows: &CapabilityReport, external: bool| -> Vec<String> {
+        let mut names: Vec<String> = rows
+            .rows
+            .iter()
+            .filter_map(|r| match if external { &r.external } else { &r.agent } {
+                Offer::Listed(name) => Some(name.clone()),
+                Offer::Not(why) => {
+                    assert!(!why.is_empty());
+                    None
+                }
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    let offered: Vec<String> = script.lock().unwrap().offered[0]
+        .iter()
+        .map(|t| t.name.clone())
+        .collect();
+    assert_eq!(listed(&first, true), offered, "what the adapter was given");
+    let mut agent_tools: Vec<String> = f
+        .ide
+        .tool_registry()
+        .tools()
+        .iter()
+        .map(|t| t.wire_name())
+        .collect();
+    agent_tools.sort();
+    assert_eq!(listed(&first, false), agent_tools);
+    let context = first
+        .rows
+        .iter()
+        .filter(|r| r.role == CapabilityRole::Context)
+        .count();
+    assert_eq!(context, f.ide.capability_registry().context_sources().len());
+
+    // The call and the context it read are counted; looking is not.
+    let calls = |r: &CapabilityReport| r.by_origin.iter().map(|(_, c)| c.calls).sum::<u64>();
+    let used = calls(&first);
+    assert_eq!(used, 2);
+    assert_eq!(report(&mut f).by_caller, first.by_caller);
+    assert_eq!(calls(&report(&mut f)), used);
+    assert_eq!(f.ide.capabilities_in_flight(), 0);
+
+    // A removed capability is gone from the report, not greyed out.
+    f.ide.unregister_capability("sorite.read_range").unwrap();
+    let after = report(&mut f);
+    assert!(after.rows.iter().all(|r| r.id != "sorite.read_range"));
+
+    let connections = f.ide.with_ai(|ai, ide| ai.connections(ide));
+    assert_eq!(connections[0].state, ConnectionState::Running);
+    assert_eq!(connections[0].runs[0].0, run);
+    f.ide
+        .with_ai(|ai, ide| ai.cancel_external_agent(ide, run, "done"));
+    let connections = f.ide.with_ai(|ai, ide| ai.connections(ide));
+    assert_eq!(connections[0].state, ConnectionState::Idle);
+}
+
+#[test]
+fn the_report_says_what_is_missing_without_claiming_authority() {
+    use ide_core::ai_exposure::CapabilityRole;
+    let mut f = fixture(false);
+    let report = f.ide.with_ai(|ai, ide| ai.capability_report(ide));
+    for row in &report.rows {
+        assert!(!row.authority.is_empty());
+        assert_eq!(
+            row.missing.iter().any(|m| m.contains("shar")),
+            row.role != CapabilityRole::Internal,
+            "{}: {:?}",
+            row.id,
+            row.missing
+        );
+    }
+    assert!(report.agent_model.is_err(), "no model is configured");
+    assert_eq!(report.external_missing.len(), 1);
+    f.ide.set_workspace_sharing(true).unwrap();
+    let report = f.ide.with_ai(|ai, ide| ai.capability_report(ide));
+    assert_eq!(report.external_missing, [] as [String; 0]);
+    let debugger = report
+        .rows
+        .iter()
+        .find(|r| r.id == "sorite.context.debugger")
+        .unwrap();
+    assert!(debugger.missing[0].contains("paused"), "{debugger:?}");
+}

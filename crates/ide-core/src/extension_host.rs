@@ -312,6 +312,7 @@ impl Ide {
         let generation = self.extensions.generation();
         self.extensions.set_workspace(&key);
         self.suggestions_roots_changed();
+        self.guidance_roots_changed();
         // The new workspace's enablement preferences (EM-012).
         self.apply_enablement_scopes();
         let regranted = self.extensions.generation() != generation;

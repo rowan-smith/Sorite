@@ -712,6 +712,17 @@ impl AiSession {
             .iter()
             .map(|a| a.label.clone())
             .collect();
+        // Files chosen for the workspace's conversations. One that changed
+        // since its review is refused by the host and listed as left out.
+        for choice in ide.guidance_choices() {
+            let request = ContextRequest::Guidance {
+                path: choice.path,
+                digest: choice.digest,
+            };
+            if !requests.contains(&request) {
+                requests.push(request);
+            }
+        }
         let shown = if labels.is_empty() {
             text
         } else {
@@ -954,6 +965,20 @@ impl AiSession {
         };
         AiHost::ai_context(ide, &request).map_err(|err| format!("Cannot attach {label}: {err}"))?;
         if !self.chat.attachments.iter().any(|a| a.request == request) {
+            self.chat.attachments.push(Attachment { label, request });
+            self.changed();
+        }
+        Ok(())
+    }
+
+    /// Attach a guidance file to the next message only, with the text the
+    /// person reviewed (`reviewed`, its preview's digest).
+    pub fn attach_guidance(&mut self, ide: &Ide, id: &str, reviewed: &str) -> Result<(), String> {
+        let request = ide.guidance_request(id, reviewed)?;
+        if !self.chat.attachments.iter().any(|a| a.request == request) {
+            let label = ide
+                .guidance_entry(id)
+                .map_or_else(|| "guidance".to_owned(), |e| e.name.clone());
             self.chat.attachments.push(Attachment { label, request });
             self.changed();
         }

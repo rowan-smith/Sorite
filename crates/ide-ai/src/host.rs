@@ -77,6 +77,10 @@ pub enum ContextRequest {
     /// Project documentation (036): a Markdown page of the open folders,
     /// or with no path the list of pages.
     ProjectDocumentation { path: Option<PathBuf> },
+    /// Instructions, a skill or an agent definition the person reviewed
+    /// and chose (P4-035A). The host shares it only while its text has
+    /// this digest; it is data for the model and grants nothing.
+    Guidance { path: PathBuf, digest: String },
     /// A project's manifests, lockfiles and dependency graph (036), as
     /// its language provider read them.
     Dependencies { project: String },
@@ -123,9 +127,13 @@ pub struct ContextSourceInfo {
 /// Ids of the context sources this crate can ask for, with the priority a
 /// host without a registry uses (attachments, then nearby code, then
 /// related information, then search results).
-pub const STANDARD_CONTEXT_SOURCES: [ContextSourceInfo; 24] = [
+pub const STANDARD_CONTEXT_SOURCES: [ContextSourceInfo; 25] = [
     ContextSourceInfo {
         id: std::borrow::Cow::Borrowed("sorite.context.file"),
+        priority: 0,
+    },
+    ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.guidance"),
         priority: 0,
     },
     ContextSourceInfo {
@@ -246,6 +254,7 @@ impl ContextRequest {
             ContextRequest::Locations => "sorite.context.locations",
             ContextRequest::SymbolDocumentation => "sorite.context.symbol_documentation",
             ContextRequest::ProjectDocumentation { .. } => "sorite.context.project_documentation",
+            ContextRequest::Guidance { .. } => "sorite.context.guidance",
             ContextRequest::Dependencies { .. } => "sorite.context.dependencies",
             ContextRequest::Declaration { .. } => "sorite.context.declaration",
             ContextRequest::AffectedTests => "sorite.context.affected_tests",
@@ -303,6 +312,13 @@ impl ContextRequest {
             ContextRequest::ProjectDocumentation { path: None } => {
                 "the project's documentation pages".into()
             }
+            ContextRequest::Guidance { path, .. } => format!(
+                "guidance file {}",
+                path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |n| n.to_string_lossy().into_owned()
+                )
+            ),
             ContextRequest::Dependencies { project } => format!("dependencies of {project}"),
             ContextRequest::Declaration { path, line, name } => format!(
                 "declaration {name} in {} line {line}",

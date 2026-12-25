@@ -90,7 +90,7 @@ pub enum CapabilityHandler {
 }
 
 impl CapabilityHandler {
-    fn kind(&self) -> &'static str {
+    pub(crate) fn kind(&self) -> &'static str {
         match self {
             CapabilityHandler::Native(_) => "native",
             CapabilityHandler::Declarative => "declarative",

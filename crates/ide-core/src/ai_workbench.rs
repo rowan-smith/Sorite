@@ -167,6 +167,8 @@ impl Ide {
             for (id, _) in COMMANDS {
                 self.unregister_command(id, &owner);
             }
+            self.close_guidance();
+            self.forget_mcp_files();
             self.ai_workbench.activation = None;
             // Closed; its files are kept.
             if self.conversations.take().is_some() {

@@ -17,6 +17,7 @@ pub mod agent_sessions;
 pub mod agent_tests;
 pub mod agent_vcs;
 pub mod ai_citations;
+pub mod ai_exposure;
 mod ai_context_index;
 mod ai_context_more;
 mod ai_context_sources;
@@ -90,7 +91,7 @@ pub use session::{
     agent_ownership, agent_revisions, ai_models, ai_providers, analysis, analysis_leases,
     architecture, change_impact, coverage, credentials, debug, dependencies, documentation,
     extension_data, extension_diagnostics, extension_disable, extension_packages, extension_scopes,
-    extension_suggestions, extension_surfaces, feature_owners, fileops, frameworks, history,
+    extension_suggestions, extension_surfaces, feature_owners, fileops, frameworks, guidance, history,
     history_context, hosting, http_client, inspection_registry, package_ops, prediction,
     prediction_insight, profiling, project_model, project_requirements, project_templates, queries,
     recent_projects, recovery, refactoring, replica, resource_monitor, resources, roots, search,

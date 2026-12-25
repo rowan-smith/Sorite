@@ -232,6 +232,31 @@ impl WorkspaceFs {
         Ok(bytes)
     }
 
+    /// The first `max` bytes of the regular file `rel`, and its size.
+    pub(crate) fn read_head(
+        &self,
+        rel: &RelPath,
+        max: usize,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<(Vec<u8>, u64), AccessError> {
+        if rel.is_root() {
+            return Err(AccessError::NotRegular("directory"));
+        }
+        let file = imp::open_file(self, rel, &mut no_hook)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() {
+            return Err(AccessError::NotRegular(kind_name(&meta)));
+        }
+        if cancel() {
+            return Err(AccessError::Cancelled);
+        }
+        let mut bytes = Vec::with_capacity(max.min(16 * 1024));
+        file.take(u64::try_from(max).unwrap_or(u64::MAX))
+            .read_to_end(&mut bytes)?;
+        imp::verify_after_read(self, rel)?;
+        Ok((bytes, meta.len()))
+    }
+
     /// Whether `rel` currently names a regular file reachable without
     /// links (`Ok(false)` when it does not exist).
     pub(crate) fn check_file(&self, rel: &RelPath) -> Result<bool, AccessError> {

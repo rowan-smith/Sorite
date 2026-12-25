@@ -511,6 +511,39 @@ pub struct AiSettings {
     /// `[ai.agent]`: agent sessions' processes.
     #[serde(default, skip_serializing_if = "AiAgentSettings::is_default")]
     pub agent: AiAgentSettings,
+    /// `[ai.guidance]`: agent definitions, skills and instructions.
+    #[serde(default, skip_serializing_if = "AiGuidanceSettings::is_default")]
+    pub guidance: AiGuidanceSettings,
+}
+
+/// `[ai.guidance]` (P4-035A).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct AiGuidanceSettings {
+    /// Personal folders whose `AGENTS.md`, `CLAUDE.md`, `skills` and
+    /// `agents` are listed beside the open folders'. Empty by default:
+    /// nothing outside the open folders is looked at.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub user_folders: Vec<PathBuf>,
+    /// By workspace: the reviewed files each request of its conversations
+    /// includes.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub chosen: BTreeMap<String, Vec<GuidanceChoice>>,
+}
+
+impl AiGuidanceSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// A file the person chose, tied to the text they reviewed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuidanceChoice {
+    pub path: PathBuf,
+    /// SHA-256 of the reviewed text; another text is not used.
+    pub digest: String,
 }
 
 /// `[ai.agent]`.
@@ -784,6 +817,7 @@ impl AiSettings {
             include_ignored: Vec::new(),
             budgets: AiBudgetSettings::default(),
             agent: AiAgentSettings::default(),
+            guidance: AiGuidanceSettings::default(),
         }
     }
 
