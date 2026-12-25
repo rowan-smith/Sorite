@@ -60,6 +60,23 @@ rows = [
     { id = "reports", label = "Reports", cells = ["Data team", "shop-data"] },
 ]
 
+# --- project files --------------------------------------------------------
+
+[[contributes.schemas]]
+id = "release"
+label = "Team release plan"
+files = ["release.yaml", "release.toml"]
+schema = { file = "schemas/release.json" }
+
+[[contributes.run_templates]]
+id = "preview-notes"
+title = "Preview the Release Notes"
+description = "Serves the notes folder on this computer; needs Python."
+type = "custom"
+program = "python3"
+args = ["-m", "http.server", "8400", "--bind", "127.0.0.1"]
+cwd = "notes"
+
 # --- the status bar -------------------------------------------------------
 
 [[contributes.status_items]]

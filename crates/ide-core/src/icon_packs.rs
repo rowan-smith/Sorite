@@ -507,11 +507,11 @@ fn insert_folded(
     }
 }
 
-fn sha256(bytes: &[u8]) -> [u8; 32] {
+pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
-fn parse_digest(text: &str) -> Option<[u8; 32]> {
+pub(crate) fn parse_digest(text: &str) -> Option<[u8; 32]> {
     let text = text.strip_prefix("sha256:").unwrap_or(text).as_bytes();
     if text.len() != 64 {
         return None;
@@ -525,7 +525,7 @@ fn parse_digest(text: &str) -> Option<[u8; 32]> {
 }
 
 /// Read `path` below `folder`, following no link on the way.
-fn read_in(folder: &Path, path: &str, limit: usize) -> Result<Vec<u8>, String> {
+pub(crate) fn read_in(folder: &Path, path: &str, limit: usize) -> Result<Vec<u8>, String> {
     if !is_package_path(path) {
         return Err(format!("{} is not in the extension's folder", short(path)));
     }

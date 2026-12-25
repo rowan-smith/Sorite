@@ -89,7 +89,7 @@ pub use session::{
 pub use session::{
     agent_ownership, agent_revisions, ai_models, ai_providers, analysis, analysis_leases,
     architecture, change_impact, coverage, credentials, debug, dependencies, documentation,
-    extension_diagnostics, extension_disable, extension_packages, extension_scopes,
+    extension_data, extension_diagnostics, extension_disable, extension_packages, extension_scopes,
     extension_suggestions, extension_surfaces, fileops, frameworks, history, history_context,
     hosting, http_client, inspection_registry, package_ops, prediction, prediction_insight,
     profiling, project_model, project_requirements, project_templates, queries, recent_projects,

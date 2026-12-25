@@ -876,10 +876,7 @@ impl Ide {
             self.associations = crate::config::Associations::new(&self.settings.files);
             self.apply_language_changes();
         } else {
-            self.supporting.schema_associations =
-                ide_schemas::Associations::new(&self.settings.schemas.associations);
-            // Every structured document decides its schema again.
-            self.supporting.project_schemas_edited = true;
+            self.rebuild_schema_associations();
         }
         self.mark(Invalidation::Settings {
             keys: vec![key.to_owned()],

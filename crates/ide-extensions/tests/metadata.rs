@@ -567,3 +567,48 @@ fn surfaces_need_format_6_and_are_checked() {
     );
     assert_eq!(errors(&v6(&deep)).len(), 1);
 }
+
+/// Schemas and run templates (P4-035): what an extension may claim about
+/// a project's files, and what it may offer to run.
+#[test]
+fn schemas_and_run_templates_need_format_6_and_are_checked() {
+    let v6 = |tables: &str| v5("", tables).replace("manifest_version = 5", "manifest_version = 6");
+    let schema = "[[contributes.schemas]]\nid = \"release\"\nlabel = \"Release\"\nfiles = [\"release.yaml\", \"**/desk/*.json\", \"*.desk.json\"]\nschema = { file = \"schemas/release.json\" }\n";
+    let run = "[[contributes.run_templates]]\nid = \"serve\"\ntitle = \"Serve\"\ntype = \"custom\"\nprogram = \"npm\"\nargs = [\"start\"]\nenv = [{ name = \"KEY\", secret = \"desk-key\" }]\n";
+    let all = format!("{schema}{run}");
+    assert_eq!(errors(&v6(&all)), []);
+    for field in ["contributes.schemas", "contributes.run_templates"] {
+        assert!(errors(&v5("", &all)).contains(&ManifestError::NeedsFormat6(field)));
+    }
+    for (from, to) in [
+        // A pattern names something of the extension's own.
+        ("release.yaml", "*.yaml"),
+        ("release.yaml", "**/*"),
+        ("release.yaml", "**/*.json"),
+        ("release.yaml", "../release.yaml"),
+        ("release.yaml", "/etc/release.yaml"),
+        ("release.yaml", "desk\\\\release.yaml"),
+        // A schema is a file of the package, never an address.
+        ("schemas/release.json", "https://acme.test/release.json"),
+        ("schemas/release.json", "../release.json"),
+        ("schemas/release.json", "schemas/release.toml"),
+        ("{ file =", "{ url ="),
+        (
+            "{ file = \"schemas/release.json\" }",
+            "{ bundled = \"https://acme.test/x\" }",
+        ),
+        // What a template shows is what it would run.
+        ("\"npm\"", "\"np\\u202Em\""),
+        ("[\"start\"]", "[\"a\\nb\"]"),
+        ("type = \"custom\"", "type = \"compound\""),
+        (
+            "secret = \"desk-key\"",
+            "secret = \"desk-key\", value = \"x\"",
+        ),
+        (", secret = \"desk-key\"", ""),
+        ("title = \"Serve\"", "title = \"Serve\"\nrun = true"),
+    ] {
+        assert!(all.contains(from), "{from}");
+        assert!(!errors(&v6(&all.replacen(from, to, 1))).is_empty(), "{to}");
+    }
+}

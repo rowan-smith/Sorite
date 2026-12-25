@@ -33,6 +33,7 @@ pub mod metadata;
 pub mod package;
 pub mod permissions;
 pub mod profiles;
+pub mod project_data;
 pub mod query;
 pub mod settings;
 mod status;
@@ -261,6 +262,9 @@ pub struct ActiveContributions {
     pub views: Vec<Contributed<surfaces::ViewContribution>>,
     pub tabs: Vec<Contributed<surfaces::TabContribution>>,
     pub status_items: Vec<Contributed<surfaces::StatusItemContribution>>,
+    /// Schemas and run templates (data; enabled extensions).
+    pub schemas: Vec<Contributed<project_data::SchemaContribution>>,
+    pub run_templates: Vec<Contributed<project_data::RunTemplateContribution>>,
 }
 
 impl ActiveContributions {
@@ -283,6 +287,8 @@ impl ActiveContributions {
             || self.views.iter().any(|c| by(&c.extension_id))
             || self.tabs.iter().any(|c| by(&c.extension_id))
             || self.status_items.iter().any(|c| by(&c.extension_id))
+            || self.schemas.iter().any(|c| by(&c.extension_id))
+            || self.run_templates.iter().any(|c| by(&c.extension_id))
     }
 }
 
@@ -1199,6 +1205,16 @@ impl ExtensionRegistry {
                 }));
             out.status_items
                 .extend(c.status_items.iter().cloned().map(|item| Contributed {
+                    extension_id: record.id.clone(),
+                    item,
+                }));
+            out.schemas
+                .extend(c.schemas.iter().cloned().map(|item| Contributed {
+                    extension_id: record.id.clone(),
+                    item,
+                }));
+            out.run_templates
+                .extend(c.run_templates.iter().cloned().map(|item| Contributed {
                     extension_id: record.id.clone(),
                     item,
                 }));

@@ -28,6 +28,8 @@ const DICTIONARY: &[&str] = &[
     "[[contributes.views]]\nid = \"v\"\ntitle = \"V\"\nbadge = \"sorite.problem_counts\"\n[contributes.views.content]\ntree = [{ id = \"a\", label = \"A\" }, { id = \"b\", label = \"B\", parent = \"a\" }]\n",
     "[[contributes.tabs]]\nid = \"t\"\ntitle = \"T\"\n[contributes.tabs.content.table]\ncolumns = [\"A\", \"B\"]\nrows = [{ id = \"r\", label = \"R\", cells = [\"x\"] }]\n",
     "[[contributes.status_items]]\nid = \"s\"\ntext = \"S\"\nquery = \"sorite.problem_counts\"\nrefresh_on = [\"diagnostics\"]\n",
+    "[[contributes.schemas]]\nid = \"r\"\nlabel = \"R\"\nfiles = [\"release.yaml\", \"**/desk/*.json\"]\nschema = { file = \"schemas/r.json\" }\n",
+    "[[contributes.run_templates]]\nid = \"r\"\ntitle = \"R\"\ntype = \"custom\"\nprogram = \"npm\"\nargs = [\"run\"]\nenv = [{ name = \"A\", secret = \"a\" }]\n",
     "[[contributes.appearance_bundles]]\nid = \"b\"\nlabel = \"B\"\ncolor-theme = \"n\"\ntypography = \"a.b/t\"\n",
     "[[contributes.icon_packs]]\nid = \"a\"\nlabel = \"A\"\nslots = [\"file-icons\"]\nmapping = \"icons/a.toml\"\n",
     "slots = [\"file-icons\", \"symbol-icons\", \"file-icons\"]\n",

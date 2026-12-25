@@ -181,6 +181,8 @@ pub mod analysis_leases;
 mod appearance_packs;
 #[path = "declared_adapters.rs"]
 pub(crate) mod declared_adapters;
+#[path = "extension_data.rs"]
+pub mod extension_data;
 #[path = "extension_diagnostics.rs"]
 pub mod extension_diagnostics;
 #[path = "extension_disable.rs"]
@@ -956,6 +958,8 @@ impl Ide {
                 wanted: supporting::Wanted::default(),
                 structured_pending: BTreeSet::new(),
                 schema_associations: ide_schemas::Associations::new(&settings.schemas.associations),
+                contributed_schemas: Vec::new(),
+                contribution_problems: Vec::new(),
                 schema_cache: supporting::SchemaCache::default(),
                 project_schemas: HashMap::new(),
                 project_schemas_edited: false,
@@ -5110,6 +5114,7 @@ impl Ide {
         if self.decorations.bind(&computed) {
             self.mark(crate::invalidations::Invalidation::Decorations { doc: None });
         }
+        self.follow_extension_data(&contributions);
         self.commands.set_extension_commands(&contributions);
         self.rebuild_keymap();
         // After the commands their rows and items name.

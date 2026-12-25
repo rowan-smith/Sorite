@@ -219,7 +219,9 @@ pub fn check_report_with(
                 out.push_str(&format!("error: {problem}\n"));
                 failed = true;
             }
-            for problem in crate::extension_surfaces::check(&package.manifest) {
+            let surfaces = crate::extension_surfaces::check(&package.manifest);
+            let data = crate::extension_data::check(&package.manifest, &files);
+            for problem in surfaces.into_iter().chain(data) {
                 out.push_str(&format!("error: {problem}\n"));
                 failed = true;
             }

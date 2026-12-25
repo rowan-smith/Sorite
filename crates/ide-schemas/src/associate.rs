@@ -23,6 +23,12 @@ pub enum SchemaRef {
     Url(String),
     /// A local file (the core checks it is inside a workspace folder).
     File(PathBuf),
+    /// A file of an installed extension: `path` below its `folder`.
+    Packaged {
+        folder: PathBuf,
+        path: String,
+        label: String,
+    },
 }
 
 /// Why a document uses its schema.
@@ -36,6 +42,8 @@ pub enum Provenance {
     Project(String),
     /// The bundled file pattern.
     Bundled(String),
+    /// An enabled extension's entry with this pattern.
+    Extension { extension: String, glob: String },
     /// The document's content (Kubernetes `apiVersion` and `kind`).
     Content(String),
 }
@@ -47,6 +55,9 @@ impl Provenance {
             Self::User(glob) => format!("your association `{glob}`"),
             Self::Project(glob) => format!("the project's association `{glob}`"),
             Self::Bundled(glob) => format!("built in for `{glob}`"),
+            Self::Extension { extension, glob } => {
+                format!("from the extension {extension} for `{glob}`")
+            }
             Self::Content(what) => format!("detected from {what}"),
         }
     }
@@ -145,8 +156,21 @@ impl ProjectAssociations {
     }
 }
 
-/// Compiled associations: the user's, then the bundled ones.
+/// A schema an enabled extension offers for the files it names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContributedSchema {
+    pub extension: String,
+    pub id: String,
+    pub files: Vec<String>,
+    pub schema: SchemaRef,
+}
+
+/// Compiled associations: the user's, the bundled ones, then those of
+/// extensions.
 pub struct Associations {
+    /// Sorted by extension and id: of two equally specific patterns the
+    /// first one wins, whatever order the extensions loaded in.
+    contributed: Vec<(Pattern, ContributedSchema)>,
     user: Vec<(Pattern, String)>,
     bundled: Vec<(Pattern, &'static Bundled)>,
 }
@@ -174,7 +198,27 @@ impl Associations {
                     .filter_map(move |g| Some((Pattern::new(g)?, b)))
             })
             .collect();
-        Self { user, bundled }
+        Self {
+            contributed: Vec::new(),
+            user,
+            bundled,
+        }
+    }
+
+    /// Replace what extensions offer. They rank after the user's, the
+    /// project's and the bundled associations, so an extension cannot
+    /// change how a file that already has a schema is checked.
+    pub fn set_contributed(&mut self, schemas: &[ContributedSchema]) {
+        self.contributed = schemas
+            .iter()
+            .flat_map(|s| {
+                s.files
+                    .iter()
+                    .filter_map(move |g| Some((Pattern::new(g)?, s.clone())))
+            })
+            .collect();
+        self.contributed
+            .sort_by(|(_, a), (_, b)| (&a.extension, &a.id).cmp(&(&b.extension, &b.id)));
     }
 
     /// The schema of the document at `path` (relative to its workspace
@@ -239,6 +283,23 @@ impl Associations {
                 schema: SchemaRef::Bundled(b.id),
                 provenance: Provenance::Bundled(pattern.glob.clone()),
                 reference: b.id.to_owned(),
+            });
+        }
+        // `max_by_key` keeps the last of equals; the first is wanted.
+        if let Some((pattern, s)) = self
+            .contributed
+            .iter()
+            .rev()
+            .filter(|(p, _)| p.matches(path))
+            .max_by_key(|(p, _)| p.glob.len())
+        {
+            return Some(Association {
+                schema: s.schema.clone(),
+                provenance: Provenance::Extension {
+                    extension: s.extension.clone(),
+                    glob: pattern.glob.clone(),
+                },
+                reference: format!("{}/{}", s.extension, s.id),
             });
         }
         if format == Format::Yaml {
@@ -460,6 +521,26 @@ mod tests {
             Some(SchemaRef::Bundled("kubernetes-service"))
         );
         assert_eq!(pick(&a, "notes.yaml", Format::Yaml, "a: 1\n"), None);
+        // Extensions come after everything a file already has.
+        let mut a = a;
+        let offered = |extension: &str, files: &[&str], schema: &'static str| ContributedSchema {
+            extension: extension.into(),
+            id: "s".into(),
+            files: files.iter().map(|f| (*f).to_owned()).collect(),
+            schema: SchemaRef::Bundled(schema),
+        };
+        a.set_contributed(&[
+            offered("b.desk", &["notes.yaml", "package.json"], "cargo"),
+            offered("a.desk", &["notes.yaml", "team/notes.yaml"], "package"),
+        ]);
+        let (schema, why) = pick(&a, "notes.yaml", Format::Yaml, "a: 1\n").unwrap();
+        assert_eq!(schema, SchemaRef::Bundled("package"), "first by id");
+        assert_eq!(why.describe(), "from the extension a.desk for `notes.yaml`");
+        assert_eq!(
+            pick(&a, "package.json", Format::Json, "{}").map(|x| x.0),
+            Some(SchemaRef::Bundled("package")),
+            "the built-in association stays"
+        );
         assert_eq!(
             pick(&a, "tsconfig.build.json", Format::Jsonc, "{}").map(|x| x.0),
             Some(SchemaRef::Bundled("tsconfig"))

@@ -1,0 +1,12 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Team release plan",
+  "type": "object",
+  "required": ["version", "channel"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "string", "description": "The version being released, such as 2.4.0." },
+    "channel": { "enum": ["preview", "stable"], "description": "Who gets it." },
+    "owner": { "type": "string", "description": "Who answers questions about it." }
+  }
+}

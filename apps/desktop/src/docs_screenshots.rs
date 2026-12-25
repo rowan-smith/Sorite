@@ -921,11 +921,26 @@ fn extension_color_theme(theme: &str) {
 /// beside its tab, and its query in the bottom dock.
 fn extension_surfaces(theme: &str) {
     let ws = example(theme, "rust");
+    let (mut h, _out) = with_team_desk(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    let ctx = h.ctx.clone();
+    for command in ["show-owners", "show-release"] {
+        h.state_mut()
+            .run_command(&format!("example.team-desk/{command}"), &ctx);
+    }
+    h.state_mut().show_view("example.team-desk/tools");
+    settle(&mut h);
+    shoot(&mut h, "guides/extensions/views-and-tabs", theme);
+}
+
+/// The example extension installed and allowed. Keep the folder: the
+/// package is in it.
+fn with_team_desk(ws: &Workspace) -> (Harness<'static, SoriteApp>, tempfile::TempDir) {
     let out = tempfile::tempdir().unwrap();
     let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/docs-workspaces/team-desk");
     let (package, _) = ide_core::extensions::package::build(&example, out.path()).unwrap();
-    let mut h = launch_trusted(&ws);
+    let mut h = launch_trusted(ws);
     h.state_mut().ide.check_extension_package(&package).unwrap();
     wait_long(&mut h, "the package check", |app| {
         !app.ide.extension_package().is_busy()
@@ -942,15 +957,43 @@ fn extension_surfaces(theme: &str) {
         .ide
         .grant_extension("example.team-desk", true)
         .unwrap();
-    open_file(&mut h, &ws.path("src/lib.rs"));
-    let ctx = h.ctx.clone();
-    for command in ["show-owners", "show-release"] {
-        h.state_mut()
-            .run_command(&format!("example.team-desk/{command}"), &ctx);
-    }
-    h.state_mut().show_view("example.team-desk/tools");
+    (h, out)
+}
+
+/// A file checked with an extension's schema.
+fn extension_schema(theme: &str) {
+    let ws = example(theme, "rust");
+    std::fs::write(
+        ws.path("release.yaml"),
+        "# The next release of the shop.\nversion: 2.4.0\nchannel: beta\nowner: Checkout team\nnotes: notes/2.4.0.md\n",
+    )
+    .unwrap();
+    let (mut h, _out) = with_team_desk(&ws);
+    open_file(&mut h, &ws.path("release.yaml"));
+    wait_long(&mut h, "the schema's problems", |app| {
+        app.ide
+            .documents()
+            .any(|d| d.path.ends_with("release.yaml") && d.diagnostics.len() >= 2)
+    });
+    command(&mut h, "view.toggleProblems");
     settle(&mut h);
-    shoot(&mut h, "guides/extensions/views-and-tabs", theme);
+    shoot(&mut h, "guides/extensions/schema", theme);
+}
+
+/// The form of a run configuration, filled from an extension's template.
+fn extension_run_template(theme: &str) {
+    let ws = example(theme, "rust");
+    let (mut h, _out) = with_team_desk(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    command(&mut h, ids::EDIT_CONFIGURATIONS);
+    frames(&mut h, 3);
+    h.get_by_label("Add Configuration").click();
+    frames(&mut h, 3);
+    h.get_by_label("From Extensions").click();
+    frames(&mut h, 3);
+    h.get_by_label_contains("Preview the Release Notes").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/extensions/run-template", theme);
 }
 
 /// The look and the fonts in Settings, with a bundle of an extension.
@@ -3355,6 +3398,12 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/extensions/icon-pack", extension_icon_pack, DARK),
     ("guides/extensions/color-theme", extension_color_theme, BOTH),
     ("guides/extensions/views-and-tabs", extension_surfaces, BOTH),
+    ("guides/extensions/schema", extension_schema, BOTH),
+    (
+        "guides/extensions/run-template",
+        extension_run_template,
+        BOTH,
+    ),
     ("guides/settings/high-contrast", high_contrast, BOTH),
     ("guides/settings/fonts", appearance_fonts, DARK),
     ("guides/extensions/diagnostics", extension_diagnostics, DARK),

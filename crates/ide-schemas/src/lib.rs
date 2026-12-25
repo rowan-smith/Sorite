@@ -18,8 +18,8 @@ pub mod fetch;
 mod associate;
 
 pub use associate::{
-    Association, Associations, MAX_PROJECT_FILE_BYTES, PROJECT_FILE, ProjectAssociations,
-    Provenance, SchemaRef, document_reference,
+    Association, Associations, ContributedSchema, MAX_PROJECT_FILE_BYTES, PROJECT_FILE,
+    ProjectAssociations, Provenance, SchemaRef, document_reference,
 };
 
 /// Characters of a document read for in-document references and content

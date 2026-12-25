@@ -269,6 +269,27 @@ fn list_toolbar(ui: &mut egui::Ui, ide: &Ide, editor: &Editor, rows: &[Row], act
                     ui.close();
                 }
             }
+            let templates = ide.run_configuration_templates();
+            if !templates.is_empty() {
+                ui.separator();
+                ui.menu_button("From Extensions", |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(style::sizes(ui.ctx()).list)
+                        .show(ui, |ui| {
+                            for t in templates {
+                                let text = format!("{}  ·  {}", t.config.name, t.extension);
+                                let mut choice = ui.button(text);
+                                if !t.config.description.is_empty() {
+                                    choice = choice.on_hover_text(&t.config.description);
+                                }
+                                if choice.clicked() {
+                                    acts.push(Act::Suggest(Box::new(t.config)));
+                                    ui.close();
+                                }
+                            }
+                        });
+                });
+            }
             let suggestions = ide.run_configuration_suggestions();
             if !suggestions.is_empty() {
                 ui.separator();
@@ -461,12 +482,15 @@ fn form(
             Field::Endpoint => hinted(ui, label, &mut d.endpoint, field.hint(&kind)),
             Field::Arguments => {
                 labelled(ui, label, |ui| {
-                    ui.add(
-                        egui::TextEdit::multiline(&mut d.args)
-                            .desired_rows(2)
-                            .hint_text(field.hint(&kind))
-                            .desired_width(style::sizes(ui.ctx()).field)
-                            .font(egui::TextStyle::Monospace),
+                    named(
+                        ui.add(
+                            egui::TextEdit::multiline(&mut d.args)
+                                .desired_rows(2)
+                                .hint_text(field.hint(&kind))
+                                .desired_width(style::sizes(ui.ctx()).field)
+                                .font(egui::TextStyle::Monospace),
+                        ),
+                        label,
                     )
                 });
             }

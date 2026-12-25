@@ -416,3 +416,28 @@ fn surfaces_validate_from_format_6_on() {
         );
     }
 }
+
+/// The schema and the host agree on schemas and run templates.
+#[test]
+fn project_data_validates_from_format_6_on() {
+    let v6 = "manifest_version = 6\nid = \"acme.desk\"\nname = \"Desk\"\nversion = \"1.0.0\"\n[host]\napi = \"^0.1\"\n[[contributes.schemas]]\nid = \"release\"\nlabel = \"Release\"\nfiles = [\"release.yaml\"]\nschema = { file = \"schemas/release.json\" }\n[[contributes.run_templates]]\nid = \"serve\"\ntitle = \"Serve\"\ntype = \"custom\"\nprogram = \"npm\"\nenv = [{ name = \"KEY\", secret = \"desk-key\" }]\n";
+    assert_eq!(
+        problems("sorite-extension", Format::Toml, v6),
+        Vec::<String>::new()
+    );
+    for (from, to) in [
+        ("manifest_version = 6", "manifest_version = 5"),
+        ("[\"release.yaml\"]", "[]"),
+        ("{ file =", "{ url ="),
+        ("release.json", "release.toml"),
+        ("\"custom\"", "\"compound\""),
+        ("program = \"npm\"\n", ""),
+        (", secret = \"desk-key\"", ""),
+    ] {
+        let bad = v6.replacen(from, to, 1);
+        assert!(
+            !problems("sorite-extension", Format::Toml, &bad).is_empty(),
+            "{to}"
+        );
+    }
+}

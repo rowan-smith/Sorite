@@ -9,6 +9,7 @@ use ide_core::capabilities::CallTicket;
 use ide_core::commands::{CommandState, MenuLocation};
 use ide_core::config::ConfigPaths;
 use ide_core::contracts::{ExtensionId, Origin};
+use ide_core::documents::DocumentId;
 use ide_core::extension_disable::DisableChoice;
 use ide_core::extension_packages::check_report;
 use ide_core::extension_surfaces::{Opens, opens};
@@ -16,9 +17,11 @@ use ide_core::extensions::{Lifecycle, package};
 use ide_core::presentation::{
     BadgeData, Dock, StatusData, StatusText, TreePage, ViewContent, ViewData, ViewModelKind,
 };
+use ide_core::runconfig::Scope;
 use ide_core::{CommandOutcome, Ide, IdeOptions};
 
 const ID: &str = "example.team-desk";
+const SCHEMA: &str = "schemas/release.json";
 
 fn example() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/docs-workspaces/team-desk")
@@ -72,6 +75,8 @@ impl Fixture {
         let text = std::fs::read_to_string(example().join("extension.toml")).unwrap();
         let text = change(text).replacen("version = \"1.0.0\"", "version = \"1.0.1\"", 1);
         std::fs::write(folder.join("extension.toml"), text).unwrap();
+        std::fs::create_dir_all(folder.join("schemas")).unwrap();
+        std::fs::copy(example().join(SCHEMA), folder.join(SCHEMA)).unwrap();
         folder
     }
 
@@ -328,4 +333,172 @@ fn surfaces_follow_the_extension() {
         "Release List"
     );
     assert_eq!(p.ids_of(&origin()).len(), 3);
+}
+
+/// `doc`'s schema and why it is not used, once its reason contains
+/// `want` (`None`: once it has no schema).
+fn schema_of(f: &mut Fixture, doc: DocumentId, want: Option<&str>) -> (String, Option<String>) {
+    let want = want.map(str::to_owned);
+    f.wait(|ide| {
+        let status = ide.schema_status(doc);
+        match (&want, status) {
+            (None, None) => Some((String::new(), None)),
+            (Some(w), Some(s)) if s.provenance.contains(w.as_str()) => {
+                Some((format!("{} ({})", s.name, s.provenance), s.problem))
+            }
+            _ => None,
+        }
+    })
+}
+
+/// A schema of the package checks the files it names, after everything a
+/// file already has, and is gone with the extension.
+#[test]
+fn a_packaged_schema_checks_the_files_it_names() {
+    let mut f = fixture();
+    let root = f.ide.roots()[0].root().to_path_buf();
+    std::fs::write(root.join("release.yaml"), "version: 2.4.0\nchannel: beta\n").unwrap();
+    std::fs::write(root.join("notes.yaml"), "channel: beta\n").unwrap();
+    let plan = f.ide.open_file(&root.join("release.yaml")).unwrap();
+    let notes = f.ide.open_file(&root.join("notes.yaml")).unwrap();
+    schema_of(&mut f, plan, None);
+
+    // Open files follow an extension that arrives later.
+    f.install(&example());
+    f.ide.grant_extension(ID, true).unwrap();
+    let (name, problem) = schema_of(&mut f, plan, Some(ID));
+    assert_eq!(
+        name,
+        "Team release plan (from the extension example.team-desk for `release.yaml`)"
+    );
+    assert_eq!(problem, None);
+    f.wait(|ide| {
+        ide.document(plan)?
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("\"preview\", \"stable\""))
+            .then_some(())
+    });
+    assert!(f.ide.schema_status(notes).is_none(), "not one of its files");
+
+    // A changed file is not the one that was installed.
+    let folder = f
+        .ide
+        .extensions()
+        .get(ID)
+        .map(|r| match &r.source {
+            ide_core::extensions::ExtensionSource::User(p) => PathBuf::from(p),
+            ide_core::extensions::ExtensionSource::Bundled => panic!("installed"),
+        })
+        .unwrap();
+    std::fs::write(folder.join(SCHEMA), "{}").unwrap();
+    // Another modification time, whatever the file system's resolution.
+    std::fs::File::options()
+        .write(true)
+        .open(folder.join(SCHEMA))
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + Duration::from_secs(10))
+        .unwrap();
+    std::fs::write(root.join("release.toml"), "version = \"1\"\n").unwrap();
+    let other = f.ide.open_file(&root.join("release.toml")).unwrap();
+    let (_, problem) = schema_of(&mut f, other, Some(ID));
+    assert!(
+        problem
+            .as_deref()
+            .is_some_and(|p| p.contains("not the file the package came with")),
+        "{problem:?}"
+    );
+
+    f.ide.set_extension_enabled(ID, false).unwrap();
+    schema_of(&mut f, plan, None);
+}
+
+/// A template is a filled-in form: offered, never saved or run by the
+/// extension.
+#[test]
+fn a_run_template_is_offered_and_saved_only_by_the_person() {
+    let mut f = fixture();
+    assert!(f.ide.run_configuration_templates().is_empty());
+    f.install(&example());
+    f.ide.grant_extension(ID, true).unwrap();
+    let offered = f.ide.run_configuration_templates();
+    assert_eq!(offered.len(), 1);
+    let t = &offered[0];
+    assert_eq!(
+        (t.extension.as_str(), t.config.id.as_str()),
+        (ID, "preview-notes")
+    );
+    assert_eq!(t.config.program.as_deref(), Some("python3"));
+    assert!(f.ide.run_configurations().is_empty(), "nothing is saved");
+
+    let config = t.config.clone();
+    f.ide
+        .save_run_configuration(config.clone(), Scope::Private, None)
+        .unwrap();
+    // The next one has an id of its own.
+    assert_eq!(
+        f.ide.run_configuration_templates()[0].config.id,
+        "preview-notes-2"
+    );
+    f.ide.set_extension_enabled(ID, false).unwrap();
+    assert!(f.ide.run_configuration_templates().is_empty());
+    assert_eq!(
+        f.ide.run_configuration("preview-notes").map(|e| &e.config),
+        Some(&config),
+        "what the person saved is theirs"
+    );
+}
+
+/// One entry that cannot be used is reported; the others stay.
+#[test]
+fn unusable_schemas_and_templates_are_reported_and_left_out() {
+    let mut f = fixture();
+    for (from, to, why) in [
+        (
+            "{ file = \"schemas/release.json\" }",
+            "{ bundled = \"nope\" }",
+            "no built-in schema `nope`",
+        ),
+        (
+            "schemas/release.json",
+            "schemas/other.json",
+            "schemas/other.json is missing",
+        ),
+        ("cwd = \"notes\"", "cwd = \"../notes\"", "must be relative"),
+        (
+            "program = \"python3\"",
+            "program = \"../../tool\"",
+            "a path inside the folder",
+        ),
+        (
+            "program = \"python3\"",
+            "program = \"/bin/sh\"",
+            "a path inside the folder",
+        ),
+        (
+            "cwd = \"notes\"",
+            "env = [{ name = \"API_TOKEN\", value = \"hunter2\" }]",
+            "API_TOKEN",
+        ),
+    ] {
+        let folder = f.changed(|t| {
+            assert!(t.contains(from), "{from}");
+            t.replacen(from, to, 1)
+        });
+        let (report, passed) = check_report(&folder);
+        assert!(!passed && report.contains(why), "{to}: {report}");
+    }
+    // Installed anyway, the rest of the extension works.
+    let folder = f.changed(|t| t.replacen("program = \"python3\"", "program = \"/bin/sh\"", 1));
+    f.install(&folder);
+    f.ide.grant_extension(ID, true).unwrap();
+    assert!(f.ide.run_configuration_templates().is_empty());
+    let history = &f.ide.extensions().get(ID).unwrap().history;
+    assert!(
+        history
+            .iter()
+            .any(|e| format!("{e:?}").contains("run template `preview-notes`")),
+        "{history:?}"
+    );
+    assert!(f.view("example.team-desk/release").is_ok());
 }

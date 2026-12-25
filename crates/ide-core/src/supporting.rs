@@ -43,6 +43,10 @@ pub(crate) struct SupportingState {
     pub(crate) structured_pending: std::collections::BTreeSet<crate::documents::DocumentId>,
     /// Compiled `[schemas]` and built-in associations.
     pub(crate) schema_associations: ide_schemas::Associations,
+    /// What the enabled extensions add to them.
+    pub(crate) contributed_schemas: Vec<ide_schemas::ContributedSchema>,
+    /// The extensions' schemas and run templates that were refused.
+    pub(crate) contribution_problems: Vec<(String, String)>,
     pub(crate) schema_cache: SchemaCache,
     /// Project schema associations per workspace folder.
     pub(crate) project_schemas: ProjectSchemas,
@@ -274,9 +278,22 @@ impl Ide {
         value
     }
 
+    /// Compile the associations again, from the settings and the enabled
+    /// extensions; every structured document decides its schema again.
+    pub(crate) fn rebuild_schema_associations(&mut self) {
+        let mut associations = ide_schemas::Associations::new(&self.settings.schemas.associations);
+        associations.set_contributed(&self.supporting.contributed_schemas);
+        self.supporting.schema_associations = associations;
+        self.supporting.project_schemas_edited = true;
+    }
+
     fn load_schema(&mut self, reference: &SchemaRef) -> Result<Arc<SchemaSet>, String> {
         let stamp = match reference {
             SchemaRef::File(path) => std::fs::metadata(path).and_then(|m| m.modified()).ok(),
+            // Changes only in a folder being developed.
+            SchemaRef::Packaged { folder, path, .. } => std::fs::metadata(folder.join(path))
+                .and_then(|m| m.modified())
+                .ok(),
             _ => None,
         };
         if let Some((seen, loaded)) = self.supporting.schema_cache.sets.get(reference)
@@ -301,26 +318,7 @@ impl Ide {
                 let b = ide_schemas::bundled::find(id)
                     .ok_or_else(|| format!("no built-in schema `{id}`"))?;
                 let root = b.value();
-                // Built-in schemas it references (a selector such as the
-                // OpenAPI one names the upstream schema by URL); built-in
-                // only, nothing is downloaded.
-                let mut others: Vec<SchemaDoc> = Vec::new();
-                for r in schema_refs(&root) {
-                    let absolute = structured::schema::join_url(b.base_url(), &r);
-                    let absolute = absolute.split('#').next().unwrap_or("").to_owned();
-                    if absolute.is_empty()
-                        || absolute == b.base_url()
-                        || others.iter().any(|d| d.id == absolute)
-                    {
-                        continue;
-                    }
-                    if let Some(other) = ide_schemas::bundled::find(&absolute) {
-                        others.push(SchemaDoc {
-                            id: absolute,
-                            root: other.value(),
-                        });
-                    }
-                }
+                let others = built_in_refs(b.base_url(), &root);
                 Ok(SchemaSet {
                     main: SchemaDoc {
                         id: b.base_url().to_owned(),
@@ -357,6 +355,15 @@ impl Ide {
                         root: Arc::new(root),
                     },
                     others: Vec::new(),
+                })
+            }
+            SchemaRef::Packaged { folder, path, .. } => {
+                let root = Arc::new(crate::extension_data::read_schema(folder, path)?);
+                // As for a built-in one: nothing is downloaded for it.
+                let id = format!("extension:/{path}");
+                Ok(SchemaSet {
+                    others: built_in_refs(&id, &root),
+                    main: SchemaDoc { id, root },
                 })
             }
             SchemaRef::Url(url) => {
@@ -1115,6 +1122,7 @@ impl Ide {
             }
             SchemaRef::Url(url) => url.clone(),
             SchemaRef::File(path) => path.display().to_string(),
+            SchemaRef::Packaged { label, .. } => label.clone(),
         };
         let downloadable = match (&association.schema, loaded) {
             (SchemaRef::Url(url), Err(_)) if ide_schemas::fetch::check_url(url).is_ok() => {
@@ -1248,6 +1256,27 @@ impl Ide {
         self.supporting.structured_pending.extend(ids);
         events.push(crate::IdeEvent::Changed);
     }
+}
+
+/// The built-in schemas that `root`, known as `base`, names by address
+/// (a selector such as the OpenAPI one refers to the upstream schema by
+/// URL). Built-in only: nothing is downloaded for them.
+fn built_in_refs(base: &str, root: &serde_json::Value) -> Vec<SchemaDoc> {
+    let mut others: Vec<SchemaDoc> = Vec::new();
+    for r in schema_refs(root) {
+        let absolute = structured::schema::join_url(base, &r);
+        let absolute = absolute.split('#').next().unwrap_or("").to_owned();
+        if absolute.is_empty() || absolute == base || others.iter().any(|d| d.id == absolute) {
+            continue;
+        }
+        if let Some(other) = ide_schemas::bundled::find(&absolute) {
+            others.push(SchemaDoc {
+                id: absolute,
+                root: other.value(),
+            });
+        }
+    }
+    others
 }
 
 /// `$ref` values that point to other documents (bounded walk).

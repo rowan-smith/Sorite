@@ -333,6 +333,12 @@ pub struct Contributes {
     /// Status bar items (format 6, P4-035).
     #[serde(default)]
     pub status_items: Vec<crate::surfaces::StatusItemContribution>,
+    /// Schemas for the files they name (format 6).
+    #[serde(default)]
+    pub schemas: Vec<crate::project_data::SchemaContribution>,
+    /// Run configurations to start from (format 6).
+    #[serde(default)]
+    pub run_templates: Vec<crate::project_data::RunTemplateContribution>,
 }
 
 /// An icon pack (format 6; ADR 0065): data only. The mapping file and its
@@ -1436,7 +1442,7 @@ impl RawManifest {
         }
         if format < 6 {
             let c = &self.contributes;
-            let gates: [(&'static str, bool); 7] = [
+            let gates: [(&'static str, bool); 9] = [
                 ("contributes.icon_packs", !c.icon_packs.is_empty()),
                 ("contributes.color_themes", !c.color_themes.is_empty()),
                 ("contributes.typography", !c.typography.is_empty()),
@@ -1447,6 +1453,8 @@ impl RawManifest {
                 ("contributes.views", !c.views.is_empty()),
                 ("contributes.tabs", !c.tabs.is_empty()),
                 ("contributes.status_items", !c.status_items.is_empty()),
+                ("contributes.schemas", !c.schemas.is_empty()),
+                ("contributes.run_templates", !c.run_templates.is_empty()),
             ];
             for (field, used) in gates {
                 if used {
@@ -1817,7 +1825,22 @@ impl Manifest {
             "status_items",
             c.status_items.iter().map(|s| s.id.as_str()),
         );
-        for (path, kind, id, message) in crate::surfaces::problems(self) {
+        check_ids(
+            p,
+            "schema",
+            "schemas",
+            c.schemas.iter().map(|s| s.id.as_str()),
+        );
+        check_ids(
+            p,
+            "run template",
+            "run_templates",
+            c.run_templates.iter().map(|t| t.id.as_str()),
+        );
+        for (path, kind, id, message) in crate::surfaces::problems(self)
+            .into_iter()
+            .chain(crate::project_data::problems(self))
+        {
             p.error(path, invalid(kind, &id, message));
         }
         check_ids(

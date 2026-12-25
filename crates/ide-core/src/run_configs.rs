@@ -39,6 +39,8 @@ pub(crate) struct RunConfigState {
     /// The primary folder, keying the private entry.
     primary: Option<PathBuf>,
     pub(crate) entries: Vec<Entry>,
+    /// What the enabled extensions offer to start from.
+    pub(crate) templates: Vec<crate::extension_data::RunTemplate>,
     /// Problems with whole files.
     file_issues: Vec<(PathBuf, Issue)>,
     /// Problems with the private files (kept across reloads).
@@ -65,6 +67,7 @@ impl RunConfigState {
             secret_names: None,
             primary: None,
             entries: Vec::new(),
+            templates: Vec::new(),
             file_issues: Vec::new(),
             private_issues: Vec::new(),
             loaded: false,
@@ -605,7 +608,7 @@ impl Ide {
 
     // ---- helpers ------------------------------------------------------------
 
-    fn free_run_id(&self, base: &str) -> String {
+    pub(crate) fn free_run_id(&self, base: &str) -> String {
         let base = if runconfig::is_id(base) {
             base.to_owned()
         } else {

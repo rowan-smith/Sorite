@@ -18,6 +18,7 @@ use ide_core::ai::tools::{
 };
 use ide_core::ai_tools::ToolSession;
 use ide_core::capabilities::{Capability, CapabilityHandler, CostHints, NativeCapability, budget};
+use ide_core::commands::ids;
 use ide_core::commands::{
     CommandAction, CommandContext, CommandDescriptor, CommandHandler, CommandMeta, CommandSource,
     MenuLocation,
@@ -885,4 +886,37 @@ fn a_manifests_view_tab_and_status_item_work_in_the_window() {
     );
     assert!(app.contributed.get("example.team-desk/tools").is_none());
     assert!(!shows_text(&h, "Release blockers: 0"));
+}
+
+/// A template fills the form; the configuration exists once the person
+/// saves it, and stays theirs when the extension goes (P4-035).
+#[test]
+fn a_run_template_fills_the_form_and_saves_nothing_itself() {
+    let (mut h, _ws, _out) = with_team_desk();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(ids::EDIT_CONFIGURATIONS, &ctx);
+    frames(&mut h, 3);
+    h.get_by_label("Add Configuration").click();
+    frames(&mut h, 3);
+    h.get_by_label("From Extensions").click();
+    frames(&mut h, 3);
+    h.get_by_label("Preview the Release Notes  ·  example.team-desk")
+        .click();
+    frames(&mut h, 3);
+    assert_every_control_named(h.root().accesskit_node());
+    assert!(
+        h.state().ide.run_configurations().is_empty(),
+        "only the form is filled"
+    );
+    h.get_by_label("OK").click();
+    frames(&mut h, 3);
+    let saved = h.state().ide.run_configuration("preview-the-release-notes");
+    let saved = saved.or_else(|| h.state().ide.run_configuration("preview-notes"));
+    assert_eq!(
+        saved.map(|e| e.config.args.len()),
+        Some(5),
+        "{:?}",
+        h.state().ide.run_configurations()
+    );
+    assert!(h.state().ide.run_sessions().is_empty(), "nothing started");
 }

@@ -28,10 +28,7 @@ impl Ide {
                     .records()
                     .iter()
                     .find(|r| r.id == contributed.extension_id && r.is_enabled());
-                let folder = record.and_then(|r| match &r.source {
-                    ExtensionSource::User(path) => Some(PathBuf::from(path)),
-                    ExtensionSource::Bundled => None,
-                });
+                let folder = self.extension_folder(&contributed.extension_id);
                 let version = record
                     .and_then(|r| r.manifest.as_ref())
                     .map_or_else(String::new, |m| m.version.clone());
