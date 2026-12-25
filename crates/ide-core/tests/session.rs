@@ -56,16 +56,22 @@ fn fixture() -> Fixture {
 }
 
 fn ide(fixture: &Fixture) -> Ide {
+    ide_with_server(fixture, &[])
+}
+
+/// [`ide`], its Rust server started with `args`.
+fn ide_with_server(fixture: &Fixture, args: &[&str]) -> Ide {
     let mut options = IdeOptions::new(ConfigPaths::at(&fixture.config));
     options.server_overrides = vec![(
         LanguageId::new("rust"),
         Some(ServerConfig {
             id: "rust-analyzer".into(),
             command: fake_server(),
-            args: Vec::new(),
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
             settings: None,
             inherit_env: Vec::new(),
             runtimes: Vec::new(),
+            runtime_gap: None,
             env: Vec::new(),
             initialization_options: None,
             approved: None,
@@ -318,6 +324,7 @@ fn missing_language_server_degrades_gracefully() {
             settings: None,
             inherit_env: Vec::new(),
             runtimes: Vec::new(),
+            runtime_gap: None,
             env: Vec::new(),
             initialization_options: None,
             approved: None,
@@ -1083,7 +1090,9 @@ fn sharing_is_a_separate_permission() {
 #[test]
 fn switching_workspace_stops_services_without_blocking() {
     let f = fixture();
-    let mut ide = ide(&f);
+    // It never ends by itself: a switch that waited for it would return
+    // only once it was killed.
+    let mut ide = ide_with_server(&f, &["--ignore-shutdown"]);
     ide.open_workspace(&f.root).unwrap();
     ide.set_workspace_trust(true).unwrap();
     let main = ide.open_file(&f.root.join("src/main.rs")).unwrap();
@@ -1091,10 +1100,9 @@ fn switching_workspace_stops_services_without_blocking() {
     ide.close_document(main, false).unwrap();
     let other = f.root.parent().unwrap().join("other");
     fs::create_dir_all(&other).unwrap();
-    let started = Instant::now();
     ide.open_workspace(&other).unwrap();
     assert!(
-        started.elapsed() < Duration::from_millis(200),
+        !ide.service_pids().is_empty(),
         "switch returned without waiting for the server"
     );
     poll_until(&mut ide, |ide, _| ide.service_pids().is_empty());
@@ -1182,6 +1190,7 @@ fn expand_selection_takes_the_servers_smaller_step_when_it_offers_one() {
             settings: None,
             inherit_env: Vec::new(),
             runtimes: Vec::new(),
+            runtime_gap: None,
             env: Vec::new(),
             initialization_options: None,
             approved: None,
