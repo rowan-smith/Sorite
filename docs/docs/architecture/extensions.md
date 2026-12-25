@@ -58,7 +58,7 @@ Tier 0 extensions run no code, so today a grant only decides whether the extensi
 ## Manifest reference {#manifest-reference}
 
 ```toml
-manifest_version = 5                # required: 1 to 6 (6 for icon packs)
+manifest_version = 5                # required: 1 to 6
 id = "example.todo"                 # required, publisher.name
 name = "TODO tools"                 # required
 version = "1.0.0"                   # required, semver
@@ -284,6 +284,27 @@ sequenceDiagram
 :::warning
 Consent and supervision are not a sandbox. An approved program runs with your full privileges, as every language server and debugger does today. The prompt says so.
 :::
+
+### Views, tabs and status items {#surfaces}
+
+`[[contributes.views]]`, `[[contributes.tabs]]` and `[[contributes.status_items]]` (format 6) register in the core's presentation registry like the built-in ones ([shapes](./platform/interfaces.md#presentation-in-ide-core), [ADR 0080](../adr/0080-workbench-tab-types-and-generic-surface-contributions.md)). `ide_extensions::surfaces` checks the data, `ide_core::extension_surfaces` registers it while the extension is active and removes it, with its open tabs, when it is not.
+
+| Rule | How |
+|---|---|
+| Content is data | Text, a tree, a table, or a query the host offers. Labels are drawn as text, never as markup |
+| No borrowed authority | A query is called as the extension, through the shared dispatcher and access checks. A row's command is an ordinary command with its own title, checks and prompts |
+| Work only while shown | A query runs when its surface is visible, and again after a change named in `refresh_on`. Nothing polls |
+| Icons | Only names of Sorite's command icons |
+| Not available | Markdown and forms as content, notifications, and menus of the source control, test or debug views |
+
+`menu_group` puts a command under a named submenu in context menus. Two extensions with the same group name share it.
+
+### Schemas and run templates {#project-data}
+
+`[[contributes.schemas]]` and `[[contributes.run_templates]]` (format 6) live in `ide_extensions::project_data` and `ide_core::extension_data`.
+
+- A schema file is at most 1 MiB, inside the package, and read when a matching file is opened. The order is the person's associations, the project's, the built-in ones, then extensions. An unreadable schema is reported on the extension.
+- A template becomes a run configuration only when the person saves it. It then belongs to them and stays when the extension goes. Execution permission and every check of [run configurations](./run-configurations.md) apply unchanged.
 
 ### Colour themes {#colour-themes}
 

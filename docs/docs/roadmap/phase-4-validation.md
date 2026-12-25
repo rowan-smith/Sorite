@@ -3259,7 +3259,8 @@ In progress. The package is delivered in parts; its file in `next-impl/phase-4/`
 | B. Cancelling one model provider's requests; workspace switch lifecycle | delivered below |
 | C. Extension profiles and recommendations | delivered below |
 | D. Appearance and icon packs | delivered below |
-| E. Remaining contribution points | open |
+| E. Contribution points, grouped code actions, feature owners, language versions | delivered below |
+| F. What framework modules contribute (carried from P4-020 to P4-022) | open; see the [requirement list](#p4-035-requirements) |
 
 ### Part A: local packages {#p4-035-packages}
 
@@ -3428,6 +3429,8 @@ Run 51717915808 on `f83eef6e`. Every Linux and Windows job passed except Linux R
 |---|---|---|
 | Linux `turning_a_provider_kind_off_ends_only_its_own_requests` | **Product defect** | A cancelled request keeps its slot until its thread has ended. The scheduler counted the slot as free at once, so a request sent just after was refused ("4 AI requests are already running") instead of waiting. It now waits in the existing queue, and the ending thread frees its slot before it wakes the host. `a_request_after_cancelled_ones_waits_for_them_to_end` fails with that message on the old scheduler every time |
 
+**Run 51724797819** on `3ae308d4`: every job passed, on Linux, Windows and macOS (Apple silicon and Intel), without a re-run of a failed test. This is the first complete macOS verification of parts A to C and the first half of D. Commits after `3ae308d4` are not covered by it.
+
 ### Part D, second half: colour themes {#p4-035-colour-themes}
 
 | Requirement | Evidence |
@@ -3497,3 +3500,87 @@ One view fits the shared budget of about 2 ms a turn. In a separate debug run, s
 **Sorite used for this work.** A fourth session on a copy of `47510613`: 11 calls, 1 refused (a path I guessed wrongly), 0.9 s waiting. The symbol index found the highlighting functions and the settings reader. **It also gave a wrong answer:** right after the start it said "no declaration matches" for a function that exists, because its index was still being built. The answer now says so (`sorite.indexed_symbols`; `index_tools_answer_from_existing_services_and_cancel_cleanly` asks while indexing waits). No comparison without Sorite was made.
 
 **Limits.** No grammar: no colour for function or table names, and a column named like a keyword has the keyword's colour unless it follows a dot. Grammar-based highlighting stays with P4H-012, and full dialect-aware syntax analysis stays outstanding. Checked natively on Linux only.
+
+### Part E: contribution points {#p4-035-points}
+
+Manifest format 6. Design: [views, tabs and status items](../architecture/extensions.md#surfaces), [schemas and run templates](../architecture/extensions.md#project-data). The example is `fixtures/docs-workspaces/team-desk`.
+
+| Requirement | Evidence |
+|---|---|
+| Views, tabs, status items; shown, opened, gone with the extension | `extension_surfaces::written_content_is_shown_and_needs_no_permission`, `…surfaces_follow_the_extension`; native tests in `contributed_tests.rs` |
+| A query runs with the extension's permissions only | `…a_query_is_asked_with_the_extensions_own_permissions` |
+| Menu groups; commands that open surfaces | `…commands_open_surfaces_and_group_in_menus` |
+| Schemas for the files they name, after the person's, the project's and the built-in ones | `…a_packaged_schema_checks_the_files_it_names` |
+| Run templates: offered, saved and started only by the person | `…a_run_template_is_offered_and_saved_only_by_the_person` |
+| Mistakes reported, the rest kept | `…the_example_passes_its_check_and_bad_queries_do_not`, `…unusable_schemas_and_templates_are_reported_and_left_out`; manifest fuzz seeds |
+| **Acceptance:** bundled languages use only public contribution points | `extensions::bundled_languages_use_only_public_contribution_points`: each of the eight manifests passes the author check under another publisher's name, and every compiled-in language provider is named by a manifest. The one exception is the Roslyn server, which the C# experiment puts in place of csharp-ls |
+| **Acceptance:** a broken extension is reported and isolated | `extensions::broken_extensions_are_reported_and_leave_the_others_alone`: nine kinds of damage beside a good one; the good one works and the built-in ones are as without them |
+
+**Unified UI.** The shared tree, table, tab, status item, menu and dialog components and tokens. One command path: rows, items and menus run registered commands. Tool windows start off the activity bar, and the person places them. State is the core's. Tabs come back with the workspace only when they ask to. The frozen WebView workbench draws trees only.
+
+**Defect found and fixed.** In the run configuration form the label "Arguments" was not connected to its field for assistive technology.
+
+### Part E: grouped code actions {#p4-035-action-groups}
+
+The Roslyn server's Introduce Local, Introduce Constant, Introduce Parameter and Fix All now work (contract 3.33, [languages](../architecture/languages.md)).
+
+| Requirement | Evidence |
+|---|---|
+| List, choose, preview, apply | `refactoring_ops::a_grouped_action_lists_what_is_inside_and_proposes_the_chosen_one`; with the real server 5.13.0-1.26514.10 across three projects, `refactoring_real::roslyn_language_server_refactorings_across_three_projects` (opt-in; Linux, .NET SDK 10.0.405) |
+| Unknown shapes refused | `roslyn::grouped_actions_are_listed_as_the_server_sends_them` and its neighbours |
+
+### Part E: who answers, and language versions {#p4-035-owners}
+
+Design: [per feature](../architecture/language-analysers.md#feature-ownership), [language versions](../architecture/languages.md).
+
+| Requirement | Evidence |
+|---|---|
+| Automatic, prefer external, native only, off; per language | `feature_owners` (8 tests); native `who_answers_a_language_is_chosen_on_the_languages_page` |
+| Applied at once; no old answer stays | `…problems_follow_the_choice_at_once_and_come_back`, `…the_outline_changes_hands_and_no_old_answer_stays` |
+| Native only is honest | `…native_without_a_native_form_is_unavailable_and_never_made_up` |
+| Effective state, and what suppression does | `Ide::feature_states`, shown in Settings: *not asked* or *not shown*, never a claim that the server does less |
+| Typed, inherited, resettable, transferable | `…choices_are_checked_saved_and_removed`; `settings_catalogue`, `settings_transfer` |
+| Effective language version | `the_c_sharp_version_is_stated_or_the_frameworks_default_and_never_guessed`; Rust's edition in its provider's tests |
+| Verified constructs and known gaps per grammar | `syntax_versions` tests: about 60 constructs parse, and each recorded gap still fails |
+| No false native syntax errors | Checked in the code: no parser error is ever reported as a problem, and structural replace refuses such files |
+
+**Defects found and fixed.** `analysis = "analyser"` was documented as "the analyser's only" but showed the server's problems too (`…the_analyser_preference_shows_only_its_own_problems`). The setting `analysis` was missing from the settings schema, so the editor marked it as a mistake. The provider contract's version constant had stayed at 3.32 when 3.33 was added; it is 3.34 now.
+
+**Limits.** Java, Python, JavaScript, TypeScript, C and C++ report no version yet. A gap is found by trying constructs, so one that was not tried is not listed. Provider-specific settings (rust-analyzer's cache or Pyright's type-checking mode) have no typed form or preview.
+
+**Sorite used for this work.** Two sessions of the persistent CLI. The fifth: 2 calls, 1 refused (a wrong argument name). The sixth, on a copy of `018a57fe`: 6 calls, none refused, 1.7 s waiting (median text search 319 ms, symbol 103 ms).
+
+| Question | Answer | Used for |
+|---|---|---|
+| Where analyser and server problems are merged | The exact function | Reading it showed the `analyser` defect above |
+| `LangVersion` | Only documentation that says it is not tracked | The list of pages to correct |
+| Who reports parser errors (`parse_errors`, `has_error(`) | None, and one place that refuses | No suppression was needed |
+
+The text search did not read 907 files over 256 KiB and said so. No comparison without Sorite was made, tokens and cost are not visible, and nothing here comes from MCP.
+
+**Verification (Linux, 2026-12-25).** All targets of `ide-core` ran. Two failures were in tests that had not followed the change: `semantics` did not compile (a new field), and one of its lists lacked the fake server's two new entries. `ide-workbench` had one more, which still said that only trees are drawn. All three pass now. Desktop: 299 passed. The language, extension, schema, contract and editor crates pass. Clippy with `-D warnings` for Linux and `x86_64-pc-windows-gnu`, the docs build, and the reference, matrix, tier and unsafe checks pass. The session host compiles; the WebView shell was not built here because this machine has no GTK. Windows and macOS runs come from CI and are not claimed here.
+
+### Requirement list {#p4-035-requirements}
+
+| Requirement | State |
+|---|---|
+| Versioning, ranges, refusals; dependencies and conflicts; local install and removal; validation command; authoring guide | Part A |
+| Enable and disable per workspace; diagnostics view | EM-008, EM-012, EM-014 |
+| Settings, commands, themes, keymaps, icon packs, fonts, bundles, languages, adapters for servers and debuggers | Earlier formats, parts A and D |
+| Tool windows, tabs, status items, menu groups, schemas, run templates | Part E |
+| Settings pages | Settings of an extension form its page (EM-004) |
+| Toolchain probes | An adapter names its tool; the toolchain service finds it and the person approves it. No probe of another kind |
+| Toolchain catalogue entries | **Not delivered.** The owner decided on 2026-12-10 that the download catalogue is reviewed and kept in the repository. Entries from extensions would change that and need a decision |
+| Notification sources | **Not delivered.** A declarative extension has no event of its own to report; belongs with a runtime (P4-036) |
+| Grammars | A manifest can reuse a built-in grammar. A packaged grammar is native code, so its loading waits for the measurements of P4H-012 and the runtime decision |
+| `[[contributes.services]]` | Coordinated with DS-007, as the amendment allows; Services Stage A has not run |
+| SQL: lexical colours, embedded SQL and regex | [Part E](#p4-035-lexical) |
+| SQL: dialect-aware syntax analysis | **Outstanding.** No parser met the bar on 2026-12-16; stays with P4H-012 |
+| Profiles and suggestions | Part C |
+| Provider-specific AI cancellation; workspace switch | Part B |
+| Grouped code actions; feature ownership; language versions | Part E |
+| Typed provider-specific settings with preview | **Not delivered**; carried to P4-037, which owns provider configuration and runtime selection |
+| Contributed server extensions | Out of scope until P4-036 |
+| External agents: capabilities from the shared registry | The dogfooding bridge projects the registry (P4-034A). Declarative extensions add no agent tools |
+| Moving AI code under `/extensions/ai/` | Not done; needs its own approval (decision D10) |
+| Framework completion, run configuration types, configuration-key relations, `framework.*` and `role.*` keys; Angular and Vue; the other framework inspectors; `apply_selection` of other servers | **Open**: part F |

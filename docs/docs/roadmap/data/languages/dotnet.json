@@ -22,9 +22,10 @@
     },
     "language-versions": {
       "status": "partial",
-      "summary": "C# LangVersion is not tracked; the SDK's default applies.",
+      "summary": "LangVersion or the target framework's default is shown per file; it is not checked against the SDK.",
       "evidence": [
-        "test:crates/ide-core/tests/dotnet_real.rs::nested_global_json_is_resolved_by_the_dotnet_that_runs"
+        "test:crates/ide-core/tests/dotnet_real.rs::nested_global_json_is_resolved_by_the_dotnet_that_runs",
+        "test:extensions/languages/dotnet/src/project_facts_tests.rs::the_c_sharp_version_is_stated_or_the_frameworks_default_and_never_guessed"
       ]
     },
     "sdk-versions": {

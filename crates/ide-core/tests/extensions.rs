@@ -383,3 +383,123 @@ fn bundled_theme_and_keymap_packs_are_data_only() {
     }
     assert_eq!(packs, 2, "sorite.solarized and sorite.keymap-intellij");
 }
+
+/// P4-035 acceptance: a bundled language says nothing in its manifest that
+/// another publisher could not say, and no compiled-in provider reaches the
+/// product without a manifest that names it.
+#[test]
+fn bundled_languages_use_only_public_contribution_points() {
+    let languages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions/languages");
+    let dir = tempfile::tempdir().unwrap();
+    let mut named = String::new();
+    let mut checked = 0;
+    for entry in fs::read_dir(&languages).unwrap() {
+        let Ok(text) = fs::read_to_string(entry.unwrap().path().join("extension.toml")) else {
+            continue;
+        };
+        named.push_str(&text);
+        checked += 1;
+        // Only the reserved publisher is taken away.
+        let id = text
+            .lines()
+            .find_map(|l| l.strip_prefix("id = \"sorite."))
+            .and_then(|l| l.strip_suffix('"'))
+            .expect("a bundled language's id");
+        let folder = dir.path().join(id);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("extension.toml"),
+            text.replacen(&format!("\"sorite.{id}\""), &format!("\"example.{id}\""), 1),
+        )
+        .unwrap();
+        let (report, passed) = ide_core::extension_packages::check_report(&folder);
+        assert!(passed, "{id}: {report}");
+    }
+    assert_eq!(checked, 8, "every language folder has a manifest");
+    // The Roslyn server takes the place of the named C# server while its
+    // experiment is on (ADR 0108); a manifest cannot offer two.
+    named.push_str("\"sorite.csharp/roslyn\"");
+    for provider in ide_languages::provider::bundled_providers() {
+        let provider = provider.id().as_str().to_owned();
+        assert!(
+            provider.starts_with("sorite.generic/") || named.contains(&format!("\"{provider}\"")),
+            "{provider} is compiled in but no manifest names it"
+        );
+    }
+}
+
+/// P4-035 acceptance: every way an extension can be broken is reported on
+/// that extension alone.
+#[test]
+fn broken_extensions_are_reported_and_leave_the_others_alone() {
+    let f = fixture();
+    install(&f.config, "good", &zz("acme.good", ""));
+    let broken = [
+        ("syntax", "id = \"acme.syntax\"\nname = [".to_owned()),
+        (
+            "newer",
+            "manifest_version = 99\nid = \"acme.newer\"\n".to_owned(),
+        ),
+        (
+            "pattern",
+            zz("acme.pattern", "").replace("pattern = \"XXX\"", "pattern = \"(\""),
+        ),
+        (
+            "unknown-key",
+            zz("acme.unknown-key", "launch_missiles = true"),
+        ),
+        (
+            "missing",
+            zz("acme.missing", "requires = [\"acme.nowhere\"]"),
+        ),
+        ("ring-a", zz("acme.ring-a", "requires = [\"acme.ring-b\"]")),
+        ("ring-b", zz("acme.ring-b", "requires = [\"acme.ring-a\"]")),
+    ];
+    for (folder, text) in &broken {
+        install(&f.config, folder, text);
+    }
+    // Not a manifest at all, and one that is not text.
+    fs::create_dir_all(f.config.join("extensions/empty")).unwrap();
+    let bytes = f.config.join("extensions/bytes");
+    fs::create_dir_all(&bytes).unwrap();
+    fs::write(bytes.join("extension.toml"), [0xff, 0xfe, 0x00]).unwrap();
+
+    let mut ide = ide(&f);
+    ide.open_workspace(&f.work).unwrap();
+    ide.open_file(&f.work.join("main.zz")).unwrap();
+    assert!(registered(&ide, "acme.good"), "the good one works");
+    let built_in = |ide: &Ide| -> Vec<(String, ExtensionState, Lifecycle)> {
+        let records = ide.extensions().records().iter();
+        records
+            .filter(|r| r.is_built_in())
+            .map(|r| (r.id.clone(), r.state.clone(), r.lifecycle))
+            .collect()
+    };
+    for (folder, _) in &broken {
+        let record = ide
+            .extensions()
+            .records()
+            .iter()
+            .find(|r| r.id.ends_with(folder))
+            .unwrap_or_else(|| panic!("{folder} is not listed"));
+        assert!(
+            !matches!(
+                record.state,
+                ExtensionState::Enabled | ExtensionState::Disabled
+            ),
+            "{folder}: {:?}",
+            record.state
+        );
+        assert!(
+            !registered(&ide, &record.id),
+            "{folder} registered something"
+        );
+    }
+    // The built-in ones are as they are without any of the broken ones.
+    let alone = fixture();
+    install(&alone.config, "good", &zz("acme.good", ""));
+    let mut without = self::ide(&alone);
+    without.open_workspace(&alone.work).unwrap();
+    without.open_file(&alone.work.join("main.zz")).unwrap();
+    assert_eq!(built_in(&ide), built_in(&without));
+}

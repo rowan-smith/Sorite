@@ -1180,6 +1180,9 @@ fn refactorings_and_imports_are_the_servers_code_actions_filtered_by_scope() {
             "Extract into variable",
             "Inline variable",
             "Move to module",
+            // The fake server's two grouped entries (`refactoring_ops`).
+            "Convert number",
+            "Convert oddly",
             "Extract into function",
             "Extract into class"
         ]
@@ -1571,6 +1574,7 @@ fn server_refresh_requests_drop_held_results_so_they_are_asked_again() {
         tokens: 1,
         hints: 1,
         lenses: 1,
+        owners: 0,
     };
     f.ide.request_inlay_hints(main, 0..end).unwrap();
     f.ide.request_code_lenses(main).unwrap();

@@ -168,15 +168,15 @@ The same real-server tests run against both servers (`dotnet_real`, `refactoring
 | | csharp-ls 0.28.0 | Roslyn server 5.13 |
 |---|---|---|
 | Diagnostics | Pushed; compiler rules | Pulled; compiler and IDE rules |
-| Extract Variable, Extract Constant, Introduce Parameter | Extract Variable works | Offered only behind a client-side menu command that Sorite does not run |
-| Fix all occurrences | Not offered | Offered only behind a client-side command |
+| Extract Variable, Extract Constant, Introduce Parameter | Extract Variable works | Offered behind a client-side menu command; Sorite lists the forms and proposes the chosen one (since P4-035) |
+| Fix all occurrences | Not offered | Offered behind a client-side command; Sorite asks for the scope (since P4-035) |
 | Organize Imports | Not offered | Not offered |
 | Change Signature, Safe Delete | Not usable (dialog; not offered) | Not offered |
 | Update references when a file moves | Not offered | Advertised by the protocol but answered with nothing |
 | Folder with several solutions | Left to the server | Sorite opens every project instead of guessing a solution |
 | References, warm | Milliseconds on a small solution | Never under about 500 ms, because the server collects results in half-second batches |
 
-The client-side menu commands carry the inner actions as data, and `codeAction/resolve` answers each with an ordinary edit (checked for introduce local and introduce parameter with its call sites). Supporting them is client work in Sorite and needs no extension in the server.
+The client-side menu commands carry the inner actions as data, and `codeAction/resolve` answers each with an ordinary edit (checked for introduce local and introduce parameter with its call sites). Supporting them was client work in Sorite and needed no extension in the server; P4-035 did it for the tested server's shapes ([languages](../architecture/languages.md)).
 
 ### Project context {#stage-1-context}
 

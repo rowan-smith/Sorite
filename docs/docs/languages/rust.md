@@ -49,7 +49,7 @@ Sorite never runs `rustup` to install anything; the Setup view links to rustup's
 ## Limits
 
 - Host target only: cross-compilation targets are not modelled.
-- Each package's edition and `rust-version` are shown but not checked against the toolchain.
+- Each package's edition and `rust-version` are shown but not checked against the toolchain. The status bar shows the edition of the open file.
 - On Windows, debugging Rust programs needs lldb-dap from LLVM 22 or later. LLVM 20's lldb-dap exits when asked for a Rust frame's variables, also without Sorite; 22.1.8 works ([platform limits](../roadmap/phase-3-acceptance.md#mv-3-limits)). Install a current LLVM and make sure its `bin` folder comes first on PATH.
 
 Detail: [Language compatibility](../roadmap/language-compatibility.md), [platform matrix](../roadmap/phase-3-acceptance.md#mv-3-matrix).

@@ -287,6 +287,12 @@ stateDiagram-v2
   Ready --> [*]: restart or context change (new process, new tracker)
 ```
 
+**Grouped code actions** (contract 3.33). A server may send several actions as one entry with a client-side menu command. A provider declares the commands it knows and how to read them (`LanguageProvider::action_groups`). The core lists the inner actions, resolves the chosen one and proposes its edit for review like any other. An entry of another shape is refused with the reason, never run. Only the Roslyn server's provider has them, for Introduce Local, Introduce Parameter and Fix All.
+
+**Language versions** (contract 3.34). `LanguageProvider::language_version` reports the version a file is written in and where that comes from. Rust reads the package's edition. C# uses the project's `LangVersion` (the evaluated model wins over the project file), else the default of its target framework. The other languages report nothing yet, which is shown as unknown.
+
+`ide_languages::syntax_versions` records for each grammar the newest version whose new constructs were tried, and the constructs it does not understand. Each gap is a snippet the tests parse, so an updated grammar that closes one fails the test until the entry goes. The status bar's language item shows both. Sorite never reports a parser's error as a problem in the code, and structural replace refuses files with such errors, so a gap cannot raise a false problem.
+
 Analysis hosts (Roslyn or JDT workspaces outside their language servers) are not adopted; ADR 0106 records the evaluation and leaves the first slice to an owner decision.
 
 ## Cross-language relations

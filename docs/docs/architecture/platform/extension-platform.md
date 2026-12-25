@@ -59,7 +59,7 @@ Tiers 0 and 1 need no new runtime and cover a large part of the ecosystem: most 
 | External service integrations | Providers (integration), Commands | 2 | Network permission per host |
 
 :::info Presentation registry (PF-010)
-Views, activities, status items and settings sections now register in the core ([shapes](./interfaces.md#presentation-in-ide-core)). A declarative view names a registered query for its data; the core bounds and attributes every page, and frontends draw it as text. The tree kind is drawn by the WebView; the other kinds are specified and come with NF-022 and P4-035. Manifest format 3 has no `[[contributes.views]]` yet, so only in-process registrants (tests today) can add views; isolated views stay refused until an enforceable boundary exists.
+Views, activities, status items and settings sections now register in the core ([shapes](./interfaces.md#presentation-in-ide-core)). A declarative view names a registered query for its data; the core bounds and attributes every page, and frontends draw it as text. Since P4-035, manifests of format 6 add [views, tabs and status items](../extensions.md#surfaces) with text, a tree, a table or a query's answer; Markdown and forms are still open. Isolated views stay refused until an enforceable boundary exists.
 :::
 
 ## Manifest (format 4)
@@ -67,7 +67,7 @@ Views, activities, status items and settings sections now register in the core (
 Format 4 adds what any model beyond pure data needs. Formats 1 to 3 keep loading, upgraded in memory to format 4 with no permissions and start-up activation. Unknown fields stay errors.
 
 :::note[What PF-013 implemented]
-Everything in the example below except `[[contributes.views]]`, which stays an unknown field (an error) until its package, and the `onContract`, `onDebug` and `onTask` events, which need an executable runtime. The [extensions reference](../extensions.md#manifest-reference) is the authoritative field list. The lifecycle below is the target; today an extension moves through Installed, Resolved, Inactive, Activating, Active, Deactivating, Failed and Disabled, and the idle and crash states arrive with a runtime.
+Everything in the example below except the `onContract`, `onDebug` and `onTask` events, which need an executable runtime. The [extensions reference](../extensions.md#manifest-reference) is the authoritative field list. The lifecycle below is the target; today an extension moves through Installed, Resolved, Inactive, Activating, Active, Deactivating, Failed and Disabled, and the idle and crash states arrive with a runtime.
 :::
 
 ```toml
@@ -110,12 +110,11 @@ languages = ["go"]
 tool = "gopls"                   # resolved by the toolchain service, never a path in the package
 args = ["serve"]
 
-[[contributes.views]]
-id = "packages"
-title = "Go Packages"
+[[contributes.views]]            # format 6
+id = "tools"
+title = "Go Tools"
 dock = "left"
-content = "tree"                 # rendered by host components
-source = "example.go/package-tree"   # a capability query
+content = { query = "sorite.toolchain_snapshot" }   # drawn by host components
 ```
 
 Reserved and rejected until the runtime is decided: a `[runtime]` table naming an entry point. Because unknown or unsupported fields fail loudly (Existing rule), a manifest written for a later runtime cannot load with weaker semantics.

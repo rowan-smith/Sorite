@@ -96,6 +96,21 @@ Per language, `[language.<id>] analysis` decides who answers when a language ser
 
 When a server starts or stops, or the extension is disabled, the analyser's results are removed or computed again within one tick.
 
+### Per feature {#feature-ownership}
+
+`[language.<id>.features]` decides for one feature and comes before `analysis` (`ide_core::feature_owners`):
+
+| Keys | Values |
+| --- | --- |
+| `diagnostics`, `completion`, `outline`, `folding`, `formatting` | `auto` (as `analysis` says), `external` (the server, else Sorite), `native` (Sorite only) |
+| `inlay_hints`, `semantic_colors`, `code_lenses`, `symbol_highlights` | `auto`, `off` |
+
+- **`native` never falls back.** Without a native form the feature is unavailable and says so.
+- **What suppression does.** For requests, the server is not asked. Diagnostics are pushed by most servers, so they are kept and not shown, and come back at once when the choice changes. Neither stops the server's own work, and no saving is claimed.
+- **State.** `Ide::feature_states` gives, per feature, who answers now, who else could, and which kind of suppression applies. Settings show that text.
+- **Generations.** A change drops results of the former owner; a late answer is refused.
+- Defaults are unchanged. No feature is moved to Sorite automatically.
+
 ## Regular expressions
 
 `sorite.regex/analysis` (`extensions/languages/regex`) checks patterns in annotated strings (`// language=regex`). The language `regex` has no files of its own, so it is only ever embedded.

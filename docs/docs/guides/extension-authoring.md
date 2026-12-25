@@ -4,7 +4,7 @@ title: Write an extension
 
 # Write an extension
 
-An extension is a folder with one file, `extension.toml`. It can add file types, decorations, commands, settings, [colour themes](#colour-themes), [fonts and bundles](#fonts-and-bundles), keymaps, [icon packs](#icon-packs) and [adapters for tools you installed](../architecture/extensions.md#declared-adapters). It is data: nothing in it runs.
+An extension is a folder with one file, `extension.toml`. It can add file types, decorations, commands, settings, [tool windows, tabs and status items](#surfaces), [schemas](#schemas), [run configurations](#run-templates), [colour themes](#colour-themes), [fonts and bundles](#fonts-and-bundles), keymaps, [icon packs](#icon-packs) and [adapters for tools you installed](../architecture/extensions.md#declared-adapters). It is data: nothing in it runs.
 
 This guide builds a small one that recognises release note files and marks breaking changes. The finished folder is in the repository under `fixtures/docs-workspaces/extension`.
 
@@ -88,6 +88,91 @@ A package holds at most 2,560 files, 4 MiB each and 16 MiB together. File names 
 ## 5. Try it
 
 [Install the package](./extensions.md#installing-from-a-file) in Sorite, open a `.notes` file and look for the mark. To try a change, raise the version, pack and install again. Sorite does not need a restart.
+
+## Tool windows, tabs and status items {#surfaces}
+
+These need format 6. You describe the content; Sorite draws it. The finished example is in the repository under `fixtures/docs-workspaces/team-desk`.
+
+![The Team Desk example: a Release Steps tool window with a tree of steps on the right, an Owners tab with a table in the editor area, and a Release blockers count in the status bar.](/img/docs/guides/extensions/views-and-tabs-dark.png)
+
+```toml
+[[contributes.views]]
+id = "release"
+title = "Release Steps"
+icon = "check"
+dock = "right"                       # left, right, bottom
+
+[contributes.views.content]
+tree = [
+    { id = "before", label = "Before the release" },
+    { id = "save", label = "Save everything", parent = "before", commands = ["file.saveAll"] },
+]
+
+[[contributes.tabs]]
+id = "owners"
+title = "Owners"
+restore = true                       # open it again with the workspace
+
+[contributes.tabs.content.table]
+columns = ["Area", "Owner"]
+rows = [{ id = "basket", label = "Basket", cells = ["Checkout team"] }]
+
+[[contributes.status_items]]
+id = "problems"
+text = "Release blockers"
+query = "sorite.problem_counts"
+refresh_on = ["diagnostics"]
+command = "show-release"
+
+[[contributes.commands]]
+id = "show-release"
+title = "Show Release Steps"
+action = { open_view = "release" }   # or { open_tab = "owners" }
+menus = ["palette", "explorerContext"]
+menu_group = "Team"                  # a submenu in context menus
+```
+
+- **Content** is one of `text`, `tree`, `table`, or `query`, which shows the answer of a question Sorite can answer, such as `sorite.toolchain_snapshot`.
+- **A query uses your permissions**, not Sorite's. Without the one it needs, the view says so.
+- **Rows offer commands** by id: your own, or any command of Sorite's. The button shows the command's own title, so a row cannot call it something else.
+- **A new tool window is not on the activity bar.** People open it from the list of tool windows or with your command, and pin it if they want.
+- **Limits.** 500 rows, 9 columns, 8 levels, 4 commands a row and 64 KiB of text.
+
+## Schemas {#schemas}
+
+With format 6, a JSON Schema in your package checks and completes the JSON, YAML and TOML files you name:
+
+```toml
+[[contributes.schemas]]
+id = "release"
+label = "Team release plan"
+files = ["release.yaml", "release.toml"]
+schema = { file = "schemas/release.json" }   # or { bundled = "…" }, a schema Sorite has
+```
+
+![A release.yaml file: Problems lists a channel value the schema does not accept and a property it does not allow; the status bar names the Team release plan schema.](/img/docs/guides/extensions/schema-dark.png)
+
+- A pattern without `/` matches a file name; with `/`, a path in the workspace folder. It must name something: `*.json` alone is refused.
+- Associations of the person, of the project and Sorite's own come before yours.
+- Sorite downloads nothing for your schema, so put everything it needs in that one file (at most 1 MiB).
+
+## Run configurations {#run-templates}
+
+With format 6, your extension can offer a run configuration to start from:
+
+```toml
+[[contributes.run_templates]]
+id = "preview-notes"
+title = "Preview the Release Notes"
+type = "custom"                      # a command; or launch, a source program
+program = "python3"
+args = ["-m", "http.server", "8400", "--bind", "127.0.0.1"]
+cwd = "notes"
+```
+
+![The Run/Debug Configurations dialog filled in from the template: the command python3, its arguments and the working folder notes, not saved yet.](/img/docs/guides/extensions/run-template-dark.png)
+
+It appears under **Add Configuration**, with your extension's name. Choosing it fills in the form and runs nothing: the person reads it, saves it and starts it, and the workspace must allow running programs. For a password, write `{ name = "TOKEN", secret = "team-token" }` in `env`; the person sets the value on their computer.
 
 ## Colour themes {#colour-themes}
 
@@ -205,7 +290,7 @@ Try a pack by packing and installing it. A folder copied into Sorite's configura
 
 ## Versions
 
-- `manifest_version` is the shape of the file. Sorite reads formats 1 to 6. Format 5 is enough for everything except icon packs, colour themes of the whole window, font profiles and bundles, which need 6. An older Sorite refuses a newer format and says so.
+- `manifest_version` is the shape of the file. Sorite reads formats 1 to 6. Format 5 is enough for everything except tool windows, tabs, status items, menu groups, schemas, run configurations, icon packs, colour themes of the whole window, font profiles and bundles, which need 6. An older Sorite refuses a newer format and says so.
 - `host.api` says which versions of Sorite's extension interface you support. `^0.1` means 0.1 and its fixes. Another range is refused with a message that names both.
 - `version` is yours. Extensions that need yours can ask for a range, such as `requires = [{ id = "example.release-notes", version = "^1" }]`.
 

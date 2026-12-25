@@ -24,7 +24,7 @@ Settings are also found by Search Everywhere: type at least two characters of a 
 
 ### Scopes
 
-Editor settings that differ per language (tab size, insert spaces, format on save) have a scope selector: **All languages** writes the application value, and choosing a language writes `[language.<id>]` for that language only. Other settings have the application scope only.
+Editor settings that differ per language (tab size, insert spaces, format on save) have a scope selector: **All languages** writes the application value, and choosing a language writes `[language.<id>]` for that language only. On **Languages and Frameworks** the scope chooses the language whose [features](#who-answers) you set. Other settings have the application scope only.
 
 ![The Settings dialog on General: profile, On startup set to Welcome, Splash screen and Notifications shown briefly, with each setting showing where its value comes from.](/img/docs/guides/settings/settings-dialog-dark.png)
 
@@ -72,6 +72,29 @@ This page is the development environment:
 - **File associations**: the explicit language associations (`[files] associations`) and schema associations (`[schemas] associations`) from `settings.toml`. They are listed here and edited in the settings file.
 
 The page reads the environment only while it is shown, and again only when something changed.
+
+### Who answers for a language {#who-answers}
+
+For some features both a language server and Sorite itself can answer. Choose a language in **Scope** to decide per feature.
+
+![Languages and Frameworks with Scope set to Rust: problems, completion, outline, folding and formatting are Automatic and answered by rust-analyzer; inlay hints are Off.](/img/docs/guides/settings/language-features-dark.png)
+
+| Choice | Meaning |
+|---|---|
+| **Automatic** | The language server where it offers the feature, else Sorite. The default |
+| **Language server, else Sorite** | The same for this feature, also when **Who answers in general** says otherwise |
+| **Sorite only** | The server is not asked. Where Sorite has nothing for the language, the feature is unavailable |
+| **Off** | For inlay hints, colours by meaning, lenses and symbol highlights |
+
+- **Now:** under each choice names who answers at the moment, once a file of the language is open.
+- A change applies at once to open files. Nothing restarts.
+- **This does not make the server lighter.** Sorite stops asking for or showing something; the server may still compute it. The page says so where it applies.
+
+In `settings.toml` these are `[language.<id>] analysis` and `[language.<id>.features]`; the values are in [language analysers](../architecture/language-analysers.md#precedence).
+
+### Language versions {#language-versions}
+
+Hover over the language in the status bar to see the version of the open file and where it comes from: the edition in `Cargo.toml` for Rust, `LangVersion` or the target framework for C#. It also names syntax of that version which Sorite's own parser does not understand yet. In such code, colours, folding and the symbol index can be wrong; the language server is not affected.
 
 ## Build, execution and deployment
 

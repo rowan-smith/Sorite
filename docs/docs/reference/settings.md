@@ -550,6 +550,106 @@ Show the Sorite splash while starting, with the stages actually running. It is s
 
 ## Languages and Frameworks
 
+### Who answers in general
+
+`language.analysis`
+
+Who answers when Sorite has its own analyser for the language and a language server runs too. Automatic asks the server for what it offers. The choices below decide for one feature.
+
+- **Type:** enum: `auto`, `merge`, `server`, `analyser`
+- **Default:** `auto`
+- **Scopes:** language
+
+### Code lenses
+
+`language.features.code_lenses`
+
+Lines above declarations, such as the number of references.
+
+- **Type:** enum: `auto`, `off`
+- **Default:** `auto`
+- **Scopes:** language
+
+### Completion
+
+`language.features.completion`
+
+Who suggests completions.
+
+- **Type:** enum: `auto`, `external`, `native`
+- **Default:** `auto`
+- **Scopes:** language
+
+### Problems
+
+`language.features.diagnostics`
+
+Whose problems are shown.
+
+- **Type:** enum: `auto`, `external`, `native`
+- **Default:** `auto`
+- **Scopes:** language
+
+### Folding
+
+`language.features.folding`
+
+Who says which blocks fold. Without an answer they fold by indentation.
+
+- **Type:** enum: `auto`, `external`, `native`
+- **Default:** `auto`
+- **Scopes:** language
+
+### Formatting
+
+`language.features.formatting`
+
+Who formats.
+
+- **Type:** enum: `auto`, `external`, `native`
+- **Default:** `auto`
+- **Scopes:** language
+
+### Inlay hints
+
+`language.features.inlay_hints`
+
+Types and parameter names drawn in the text.
+
+- **Type:** enum: `auto`, `off`
+- **Default:** `auto`
+- **Scopes:** language
+
+### Outline
+
+`language.features.outline`
+
+Who lists the symbols of a file.
+
+- **Type:** enum: `auto`, `external`, `native`
+- **Default:** `auto`
+- **Scopes:** language
+
+### Colours by meaning
+
+`language.features.semantic_colors`
+
+Colours from the language server, over those of the syntax.
+
+- **Type:** enum: `auto`, `off`
+- **Default:** `auto`
+- **Scopes:** language
+
+### Symbol highlights
+
+`language.features.symbol_highlights`
+
+Marks the other uses of the symbol at the caret.
+
+- **Type:** enum: `auto`, `off`
+- **Default:** `auto`
+- **Scopes:** language
+
 ### Validate with schemas
 
 `schemas.enabled`

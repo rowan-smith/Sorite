@@ -712,6 +712,183 @@
   },
   {
     "default": "auto",
+    "description": "Who answers when Sorite has its own analyser for the language and a language server runs too. Automatic asks the server for what it offers. The choices below decide for one feature.",
+    "group": "Languages and Frameworks",
+    "key": "language.analysis",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "language"
+    ],
+    "title": "Who answers in general",
+    "type": "enum",
+    "values": [
+      "auto",
+      "merge",
+      "server",
+      "analyser"
+    ]
+  },
+  {
+    "default": "auto",
+    "description": "Lines above declarations, such as the number of references.",
+    "group": "Languages and Frameworks",
+    "key": "language.features.code_lenses",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "language"
+    ],
+    "title": "Code lenses",
+    "type": "enum",
+    "values": [
+      "auto",
+      "off"
+    ]
+  },
+  {
+    "default": "auto",
+    "description": "Who suggests completions.",
+    "group": "Languages and Frameworks",
+    "key": "language.features.completion",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "language"
+    ],
+    "title": "Completion",
+    "type": "enum",
+    "values": [
+      "auto",
+      "external",
+      "native"
+    ]
+  },
+  {
+    "default": "auto",
+    "description": "Whose problems are shown.",
+    "group": "Languages and Frameworks",
+    "key": "language.features.diagnostics",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "language"
+    ],
+    "title": "Problems",
+    "type": "enum",
+    "values": [
+      "auto",
+      "external",
+      "native"
+    ]
+  },
+  {
+    "default": "auto",
+    "description": "Who says which blocks fold. Without an answer they fold by indentation.",
+    "group": "Languages and Frameworks",
+    "key": "language.features.folding",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "language"
+    ],
+    "title": "Folding",
+    "type": "enum",
+    "values": [
+      "auto",
+      "external",
+      "native"
+    ]
+  },
+  {
+    "default": "auto",
+    "description": "Who formats.",
+    "group": "Languages and Frameworks",
+    "key": "language.features.formatting",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "language"
+    ],
+    "title": "Formatting",
+    "type": "enum",
+    "values": [
+      "auto",
+      "external",
+      "native"
+    ]
+  },
+  {
+    "default": "auto",
+    "description": "Types and parameter names drawn in the text.",
+    "group": "Languages and Frameworks",
+    "key": "language.features.inlay_hints",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "language"
+    ],
+    "title": "Inlay hints",
+    "type": "enum",
+    "values": [
+      "auto",
+      "off"
+    ]
+  },
+  {
+    "default": "auto",
+    "description": "Who lists the symbols of a file.",
+    "group": "Languages and Frameworks",
+    "key": "language.features.outline",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "language"
+    ],
+    "title": "Outline",
+    "type": "enum",
+    "values": [
+      "auto",
+      "external",
+      "native"
+    ]
+  },
+  {
+    "default": "auto",
+    "description": "Colours from the language server, over those of the syntax.",
+    "group": "Languages and Frameworks",
+    "key": "language.features.semantic_colors",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "language"
+    ],
+    "title": "Colours by meaning",
+    "type": "enum",
+    "values": [
+      "auto",
+      "off"
+    ]
+  },
+  {
+    "default": "auto",
+    "description": "Marks the other uses of the symbol at the caret.",
+    "group": "Languages and Frameworks",
+    "key": "language.features.symbol_highlights",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "language"
+    ],
+    "title": "Symbol highlights",
+    "type": "enum",
+    "values": [
+      "auto",
+      "off"
+    ]
+  },
+  {
+    "default": "auto",
     "description": "`auto` (blinks for 10 s after input on a GPU, steady on software rendering), `blink`, or `steady`.",
     "group": "Appearance",
     "key": "native.caret",

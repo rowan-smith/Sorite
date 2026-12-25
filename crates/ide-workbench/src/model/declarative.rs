@@ -577,15 +577,16 @@ mod tests {
     }
 
     #[test]
-    fn only_trees_are_drawn() {
-        assert!(drawable(ViewModelKind::Tree));
+    fn forms_and_markdown_are_not_drawn() {
         for k in [
+            ViewModelKind::Tree,
             ViewModelKind::Table,
             ViewModelKind::List,
-            ViewModelKind::Form,
             ViewModelKind::Text,
-            ViewModelKind::Markdown,
         ] {
+            assert!(drawable(k));
+        }
+        for k in [ViewModelKind::Form, ViewModelKind::Markdown] {
             assert!(!drawable(k));
         }
     }

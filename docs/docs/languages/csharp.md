@@ -47,14 +47,14 @@ What differs from csharp-ls:
 
 - Nothing is answered until the whole solution has loaded.
 - It uses more memory and starts slower ([measurements](../adr/0108-dotnet-intelligence-architecture.md#stage-1-results)).
-- **Extract Variable** and **Extract Constant** are unavailable.
+- **Extract Variable**, **Extract Constant** and **Introduce Parameter** ask which form you want (for example *this* occurrence or *all* of them) before the preview. **Fix All** asks for its scope.
 - A folder with several solutions opens all of its projects, not one of the solutions.
 - Sorite turns the server's telemetry off.
 - With Sorite's extension the [LINQ Inspector](../guides/linq-inspector.md) shows compiler facts. This is the only code Sorite adds to the server, and it only reads.
 
 ## Limits
 
-- `LangVersion` is not tracked; the SDK default applies.
+- The language version in the status bar comes from `LangVersion` or the target framework. A `LangVersion` set in `Directory.Build.props` is seen once you run **Evaluate Project Model**. Sorite's own parser does not know `allows ref struct` (C# 13) and `union` types (C# 15), so colours there can be wrong.
 - The project model has one variant per target framework once you run **Evaluate Project Model**; F# and VB projects are not modelled ([Projects](../architecture/projects.md#evaluated-models)).
 - **macOS on Apple silicon: no debugging.** netcoredbg publishes no arm64 macOS build; Sorite says so when you start a .NET debug session there.
 - On Windows CI, csharp-ls takes about 13 s to start on its own; under heavy parallel builds it can miss the 60 s start limit ([known limitation](../roadmap/phase-3-acceptance.md#mv-3-limits)).
