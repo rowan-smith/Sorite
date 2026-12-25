@@ -26,6 +26,7 @@ pub mod components;
 pub mod contributed_tabs;
 pub mod conversation;
 pub mod debug;
+pub mod debug_threads;
 pub mod debug_value;
 pub mod declarative;
 pub mod dependencies_view;

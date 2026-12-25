@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use ide_core::debug::{
     Children, DataAccess, DebugSession, DisassemblyState, FunctionBreakpoint, InstructionStep,
-    MemoryState, SessionState, SourceMatch, SourceText, WatchResult,
+    MemoryState, SessionState, SourceMatch, SourceText, StackState, WatchResult,
 };
 use ide_core::languages::LanguageId;
 use ide_core::languages::predict::{PredictEnd, PredictKind, PredictResult};
@@ -26,6 +26,7 @@ use ide_core::tasks::RunId;
 use ide_core::{Ide, IdeEvent};
 use ide_editor_view::{LineDeco, Rgba, Source};
 
+use super::debug_threads::{self, Concurrency, Place, TaskSection};
 use super::debug_value::{self, ValueView};
 
 /// Prediction notes drawn per document, at most (`MAX_NOTES`).
@@ -569,6 +570,12 @@ pub enum Intent {
     StopSession(u64),
     SelectFrame(i64),
     SelectThread(i64),
+    /// Read where these threads are.
+    ReadStacks(Vec<i64>),
+    /// Ask the paused program for its tasks (runs code in it).
+    ReadTasks,
+    /// Open a task's line in the editor (the frontend does it).
+    OpenTask(PathBuf, u32),
     MoreFrames,
     Expand(i64),
     Collapse(i64),
@@ -756,6 +763,10 @@ pub const TRACE_ROWS: usize = 3;
 pub struct ThreadRow {
     pub id: i64,
     pub text: String,
+    /// Its function and line, once its call stack was read.
+    pub at: String,
+    /// What it waits for, as its call stack suggests.
+    pub waits: Option<String>,
     pub selected: bool,
 }
 
@@ -882,6 +893,8 @@ pub struct DebugView {
     pub agent_breakpoints: Vec<AgentBreakpointRow>,
     pub breakpoint_problems: Vec<String>,
     pub threads: Vec<ThreadRow>,
+    /// Filled while the Threads tab is shown.
+    pub concurrency: Concurrency,
     pub prediction: PredictionSection,
     pub console_dropped: u64,
     pub features: Features,
@@ -1111,19 +1124,57 @@ impl Debugger {
             })
             .collect();
         let stopped_thread = session.stop_info().and_then(|s| s.thread);
+        let shown = paused && self.tab == Tab::Threads;
+        let rules = if shown {
+            ide.debug_thread_waits()
+        } else {
+            Vec::new()
+        };
+        let own = |path: &Path| ide.roots().iter().any(|r| path.starts_with(r.root()));
+        let mut waits = Vec::new();
         view.threads = session
             .threads()
             .iter()
-            .map(|t| ThreadRow {
-                id: t.id,
-                text: if stopped_thread == Some(t.id) {
-                    format!("{} (paused here)", t.name)
-                } else {
-                    t.name.clone()
-                },
-                selected: session.selected_thread() == Some(t.id),
+            .map(|t| {
+                let stack = session.thread_stack(t.id).filter(|_| shown);
+                let place = match stack {
+                    Some(StackState::Loaded(frames)) => debug_threads::place(frames, &rules, own),
+                    other => Place {
+                        at: debug_threads::state_text(other).to_owned(),
+                        wait: None,
+                    },
+                };
+                waits.push(place.wait.as_ref().map(|(w, _)| *w));
+                ThreadRow {
+                    at: place.at,
+                    waits: place
+                        .wait
+                        .map(|(w, function)| format!("waiting for {} ({function})", w.text())),
+                    id: t.id,
+                    text: if stopped_thread == Some(t.id) {
+                        format!("{} (paused here)", t.name)
+                    } else {
+                        t.name.clone()
+                    },
+                    selected: session.selected_thread() == Some(t.id),
+                }
             })
             .collect();
+        if shown {
+            view.concurrency = Concurrency {
+                unread: debug_threads::next_unread(session),
+                notes: debug_threads::notes(&rules, view.threads.len(), &waits),
+                tasks: match (ide.debug_tasks(), ide.debug_task_query()) {
+                    (_, None) => TaskSection::Unavailable,
+                    (None, Some(runs)) => TaskSection::Ask(runs.to_owned()),
+                    (Some(Err(e)), _) => TaskSection::Failed(e),
+                    (Some(Ok(None)), _) => TaskSection::Reading,
+                    (Some(Ok(Some(tasks))), _) => {
+                        TaskSection::Read(debug_threads::task_table(&tasks, own))
+                    }
+                },
+            };
+        }
         view.console_dropped = session.console_dropped();
         view
     }
@@ -1299,6 +1350,13 @@ impl Debugger {
             }
             Intent::SelectFrame(frame) => ide.debug_select_frame(frame),
             Intent::SelectThread(thread) => ide.debug_select_thread(thread),
+            Intent::ReadStacks(threads) => {
+                for thread in threads {
+                    ide.debug_request_thread_stack(thread)?;
+                }
+                Ok(Vec::new())
+            }
+            Intent::ReadTasks => none(ide.debug_request_tasks()),
             Intent::MoreFrames => none(ide.debug_load_more_frames()),
             Intent::Expand(reference) => {
                 self.expanded.insert(reference);
@@ -1433,7 +1491,7 @@ impl Debugger {
                 }
             }
             // The host opens files; nothing for the core.
-            Intent::OpenSource(_) => Ok(Vec::new()),
+            Intent::OpenSource(_) | Intent::OpenTask(..) => Ok(Vec::new()),
             Intent::ShowTab(tab) => {
                 self.tab = tab;
                 Ok(Vec::new())
@@ -1495,6 +1553,9 @@ impl Debugger {
                 (!value.ask && !value.unread.is_empty())
                     .then(|| Intent::ReadRows(value.unread.clone()))
             }
+            // Listing a call stack runs no program code.
+            Tab::Threads => (!view.concurrency.unread.is_empty())
+                .then(|| Intent::ReadStacks(view.concurrency.unread.clone())),
             Tab::Sources if view.features.loaded_sources => {
                 let id = ide.debug_label().map(|(id, _)| id)?;
                 (self.sources_asked != Some(id)).then_some(Intent::RefreshSources)

@@ -19,6 +19,7 @@ pub mod syntax_service;
 pub mod syntax_versions;
 
 pub use ide_language_api::analysis;
+pub use ide_language_api::concurrency;
 pub use ide_language_api::dependencies;
 pub use ide_language_api::embedded;
 pub use ide_language_api::frameworks;

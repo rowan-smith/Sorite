@@ -2744,6 +2744,9 @@ impl SoriteApp {
     /// Hand a debugger intent to the core through the Debugger's model
     /// (the one debugger state); the editor follows frame changes.
     fn debug_action(&mut self, intent: DebugAction) {
+        if let DebugAction::OpenTask(path, line) = &intent {
+            return self.open_at(path, Some(*line as usize));
+        }
         if let DebugAction::OpenSource(path) = &intent {
             self.open_file(&path.clone());
             return;

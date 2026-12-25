@@ -57,6 +57,10 @@ impl LanguageProvider for NativeDebug {
         &["lldb-dap", "gdb"]
     }
 
+    fn thread_waits(&self) -> &[ide_language_api::concurrency::WaitRule] {
+        ide_language_api::concurrency::NATIVE_WAITS
+    }
+
     fn debug_plan(&self, config: &DebugConfig) -> Result<LaunchPlan, ProviderError> {
         let gdb = config
             .tools

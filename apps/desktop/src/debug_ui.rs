@@ -16,6 +16,7 @@ use ide_workbench::model::debug::{
     self as model, BreakpointKind, DebugTarget, DebugView, Debugger, Intent, Tab, TextPanel,
     VarKind,
 };
+use ide_workbench::model::debug_threads::TaskSection;
 use ide_workbench::model::debug_value::Shape;
 use ide_workbench::model::icons::Icon;
 
@@ -1127,21 +1128,106 @@ fn threads_tab(
         ui.weak("Shown while a program is being debugged.");
         return;
     }
-    let tab = view.threads.iter().position(|t| t.selected).unwrap_or(0);
-    for (i, thread) in view.threads.iter().enumerate() {
+    egui::ScrollArea::vertical()
+        .id_salt("debug-threads")
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            let tab = view.threads.iter().position(|t| t.selected).unwrap_or(0);
+            for (i, thread) in view.threads.iter().enumerate() {
+                let waits = thread.waits.as_deref().unwrap_or_default();
+                let r = components::tree_row(
+                    ui,
+                    egui::Id::unique(("sorite-", "debug-thread", thread.id)),
+                    h,
+                    format!("{} {} {waits}", thread.text, thread.at).trim_end(),
+                    1,
+                    None,
+                    thread.selected,
+                    i == tab,
+                );
+                let texts = [
+                    (thread.text.as_str(), c.text),
+                    (thread.at.as_str(), c.muted),
+                    (waits, c.warning),
+                ];
+                paint_texts(ui, labels, r.rect, 0.0, &texts);
+                if r.response.clicked() || r.key == Some(TreeKey::Enter) {
+                    intents.push(Intent::SelectThread(thread.id));
+                }
+            }
+            for note in &view.concurrency.notes {
+                ui.weak(note);
+            }
+            tasks_section(ui, labels, view, intents);
+        });
+}
+
+/// The program's own list of its tasks, read only when asked for.
+fn tasks_section(
+    ui: &mut egui::Ui,
+    labels: &mut Labels,
+    view: &DebugView,
+    intents: &mut Vec<Intent>,
+) {
+    let c = style::colors(ui.ctx());
+    if !view.controls.paused || view.concurrency.tasks == TaskSection::Unavailable {
+        return;
+    }
+    ui.add_space(style::spacing(ui.ctx()).s);
+    ui.horizontal_wrapped(|ui| {
+        ui.strong("Tasks");
+        match &view.concurrency.tasks {
+            TaskSection::Ask(runs) => {
+                if ui.button("Read Tasks").clicked() {
+                    intents.push(Intent::ReadTasks);
+                }
+                ui.weak(runs);
+            }
+            TaskSection::Reading => {
+                ui.weak("Reading…");
+            }
+            TaskSection::Failed(why) => {
+                if ui.button("Read Tasks").clicked() {
+                    intents.push(Intent::ReadTasks);
+                }
+                ui.weak(why);
+            }
+            TaskSection::Read(table) if table.rows.is_empty() => {
+                ui.weak("No unfinished tasks.");
+            }
+            TaskSection::Read(_) | TaskSection::Unavailable => {}
+        }
+    });
+    let TaskSection::Read(table) = &view.concurrency.tasks else {
+        return;
+    };
+    for note in &table.notes {
+        ui.colored_label(c.warning, note);
+    }
+    let h = row_height(ui);
+    for (i, task) in table.rows.iter().enumerate() {
         let r = components::tree_row(
             ui,
-            egui::Id::unique(("sorite-", "debug-thread", thread.id)),
+            egui::Id::unique(("sorite-", "debug-task", i)),
             h,
-            &thread.text,
+            &format!("{} {} {}", task.name, task.at, task.waits),
             1,
             None,
-            thread.selected,
-            i == tab,
+            false,
+            i == 0,
         );
-        paint_texts(ui, labels, r.rect, 0.0, &[(&thread.text, c.text)]);
-        if r.response.clicked() || r.key == Some(TreeKey::Enter) {
-            intents.push(Intent::SelectThread(thread.id));
+        let texts = [
+            (task.name.as_str(), c.text),
+            (task.at.as_str(), c.muted),
+            (task.waits.as_str(), c.muted),
+        ];
+        paint_texts(ui, labels, r.rect, 0.0, &texts);
+        let opened = r.response.clicked() || r.key == Some(TreeKey::Enter);
+        if let Some((path, line)) = task.open.clone().filter(|_| opened) {
+            intents.push(Intent::OpenTask(path, line));
+        }
+        if task.chain.len() > 1 {
+            r.response.on_hover_text(task.chain.join("\n"));
         }
     }
 }

@@ -24,6 +24,6 @@ pub use native::{
 pub use session::{
     Breakpoint, Capabilities, ChildRequest, Children, ConsoleLine, ExceptionInfo, Frame, FrameHint,
     LaunchSpec, Limits, LoadedSource, ObservedValue, ProcessInfo, Provenance, RequestKind, Resume,
-    Scope, Session, SessionError, SessionEvent, SessionState, SourceText, StopInfo, StopSnapshot,
-    Thread, Variable, Watch, WatchResult, check_child_configuration,
+    Scope, Session, SessionError, SessionEvent, SessionState, SourceText, StackState, StopInfo,
+    StopSnapshot, Thread, Variable, Watch, WatchResult, check_child_configuration,
 };

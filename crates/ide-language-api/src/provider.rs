@@ -110,7 +110,10 @@ use crate::task::{TaskAction, TaskPlan};
 /// 3.40 added what a project asks of its build that a provider does not do
 /// ([`LanguageProvider::build_limits`]), P4-037. 3.41 added what a task's
 /// program expects to find ([`crate::TaskPlan::prepare`]), so that resolving
-/// a task changes nothing on disk, P4-037.
+/// a task changes nothing on disk, P4-037. 3.42 added what a debugger can say
+/// about blocked threads and tasks ([`LanguageProvider::thread_waits`],
+/// [`LanguageProvider::task_query`], [`LanguageProvider::read_tasks`]),
+/// P4-037.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -119,7 +122,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 41);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 42);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -806,6 +809,25 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
     /// (`workspace/applyEdit`). Every other server command is never run.
     fn refactor_commands(&self) -> &[crate::refactoring::RefactorCommand] {
         &[]
+    }
+
+    /// The functions a blocked thread of this language's programs is in, as
+    /// its debuggers name them (contract 3.42). Empty: what a thread waits
+    /// for is not known, and the host says so.
+    fn thread_waits(&self) -> &[crate::concurrency::WaitRule] {
+        &[]
+    }
+
+    /// How a paused program lists its own tasks (contract 3.42). Evaluating
+    /// it runs code in the program, so the host asks the person first and
+    /// never does it for an agent.
+    fn task_query(&self) -> Option<crate::concurrency::TaskQuery> {
+        None
+    }
+
+    /// The tasks in the debugger's answer to [`Self::task_query`].
+    fn read_tasks(&self, _answer: &str) -> Result<crate::concurrency::Tasks, String> {
+        Err("This language's tasks cannot be read.".into())
     }
 
     /// The language version (or edition) `file` is compiled as, from the

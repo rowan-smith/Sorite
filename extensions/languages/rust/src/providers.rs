@@ -1366,6 +1366,10 @@ impl LanguageProvider for RustDebug {
     fn roles(&self) -> &[ProviderRole] {
         &[ProviderRole::Debug]
     }
+    fn thread_waits(&self) -> &[ide_language_api::concurrency::WaitRule] {
+        ide_language_api::concurrency::NATIVE_WAITS
+    }
+
     fn debug_plan(&self, config: &DebugConfig) -> Result<LaunchPlan, ProviderError> {
         let adapter = config
             .tools

@@ -226,6 +226,212 @@ fn debugpy_stops_inspects_steps_and_ends() {
     );
 }
 
+const PYTHON_TASKS: &str = "\
+import asyncio
+
+async def fetch(number):
+    if number == 2:
+        found = number
+    await asyncio.sleep(30)
+
+async def main():
+    jobs = [asyncio.create_task(fetch(n), name=f'fetch {n}') for n in range(3)]
+    await asyncio.gather(*jobs)
+
+asyncio.run(main())
+";
+
+/// P4-037: asyncio's own list of its tasks, where each is suspended and
+/// which wait for which, read by one expression the person asks for.
+#[test]
+#[ignore = "requires python3 with debugpy"]
+fn debugpy_lists_the_asyncio_tasks_when_asked() {
+    let mut f = fixture(&[
+        (
+            "pyproject.toml",
+            "[project]\nname = \"calc\"\nversion = \"1.0\"\n",
+        ),
+        ("main.py", PYTHON_TASKS),
+    ]);
+    let main = f.root.join("main.py");
+    f.ide.toggle_breakpoint(&main, 5).unwrap();
+    f.ide
+        .debug_program("sorite.python/project#.", &main)
+        .unwrap();
+    wait(
+        &mut f.ide,
+        "the breakpoint",
+        Duration::from_secs(60),
+        |ide| paused_at(ide, &main, 5) && ide.debug_session().unwrap().selected_frame().is_some(),
+    );
+    assert_eq!(f.ide.debug_tasks(), None);
+    f.ide.debug_request_tasks().unwrap();
+    wait(&mut f.ide, "the tasks", Duration::from_secs(30), |ide| {
+        ide.debug_tasks() != Some(Ok(None))
+    });
+    let tasks = f.ide.debug_tasks().unwrap().unwrap().unwrap().tasks;
+    let of = |name: &str| tasks.iter().position(|t| t.name == name).unwrap();
+    let waiting = &tasks[of("fetch 0")];
+    assert_eq!(waiting.chain[0].function, "fetch");
+    assert_eq!(waiting.chain[0].file.as_deref(), Some(main.as_path()));
+    assert_eq!(waiting.chain[0].line, 6);
+    assert!(tasks[of("fetch 2")].current, "{tasks:?}");
+    // The task of `main` waits for the three it gathered.
+    let gatherer = tasks.iter().find(|t| t.chain[0].function == "main");
+    let mut names: Vec<&str> = (gatherer.unwrap().waits_for.iter())
+        .map(|i| tasks[*i].name.as_str())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["fetch 0", "fetch 1", "fetch 2"]);
+    // Reading them left the program where it was.
+    assert!(paused_at(&f.ide, &main, 5));
+    f.ide.debug_stop();
+}
+
+const CPP_WAITS: &str = "\
+#include <condition_variable>
+#include <cstdlib>
+#include <future>
+#include <mutex>
+#include <thread>
+std::mutex held, other;
+std::condition_variable ready;
+std::promise<int> promise;
+int main() {
+    held.lock();
+    std::thread sleeper([] { std::this_thread::sleep_for(std::chrono::seconds(600)); });
+    std::thread locker([] { held.lock(); });
+    std::thread waiter([] { std::unique_lock<std::mutex> l(other); ready.wait(l); });
+    std::thread joiner([&] { sleeper.join(); });
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    std::_Exit(0);
+}
+";
+
+/// P4-037: the functions a real native debugger names on the call stacks of
+/// blocked threads say what they wait for.
+#[test]
+#[ignore = "requires a C++ compiler, CMake and lldb-dap"]
+fn lldb_dap_call_stacks_say_what_blocked_threads_wait_for() {
+    use ide_core::languages::concurrency::Wait;
+    let mut f = fixture(&[
+        (
+            "CMakeLists.txt",
+            "cmake_minimum_required(VERSION 3.21)\nproject(waits CXX)\nfind_package(Threads REQUIRED)\nset(CMAKE_CXX_STANDARD 17)\nadd_executable(waits main.cpp)\ntarget_link_libraries(waits Threads::Threads)\n",
+        ),
+        ("main.cpp", CPP_WAITS),
+    ]);
+    run_task(&mut f.ide, "cmake:configure:Debug");
+    let build = run_task(&mut f.ide, "cmake:build:Debug");
+    let main = f.root.join("main.cpp");
+    f.ide.toggle_breakpoint(&main, 16).unwrap();
+    f.ide.debug_artifact(build, "waits").unwrap();
+    wait(
+        &mut f.ide,
+        "the breakpoint",
+        Duration::from_secs(60),
+        |ide| paused_at(ide, &main, 16) && ide.debug_session().unwrap().threads().len() >= 5,
+    );
+    expect_waits(
+        &mut f.ide,
+        &[Wait::Time, Wait::Lock, Wait::Condition, Wait::Thread],
+    );
+    f.ide.debug_stop();
+}
+
+/// Read every thread's call stack and check that each of `expected` is
+/// what some thread waits for.
+fn expect_waits(ide: &mut Ide, expected: &[ide_core::languages::concurrency::Wait]) {
+    use ide_core::debug::StackState;
+    use ide_core::languages::concurrency::{Wait, wait_of};
+    let session = ide.debug_session().unwrap();
+    let threads: Vec<i64> = session.threads().iter().map(|t| t.id).collect();
+    for thread in &threads {
+        ide.debug_request_thread_stack(*thread).unwrap();
+    }
+    wait(ide, "the call stacks", Duration::from_secs(30), |ide| {
+        let s = ide.debug_session().unwrap();
+        (threads.iter()).all(|t| s.thread_stack(*t) != Some(&StackState::Loading))
+    });
+    let rules = ide.debug_thread_waits();
+    let session = ide.debug_session().unwrap();
+    let mut names = Vec::new();
+    let mut waits: Vec<Wait> = Vec::new();
+    for thread in &threads {
+        let Some(StackState::Loaded(frames)) = session.thread_stack(*thread) else {
+            panic!("no call stack of {thread}");
+        };
+        names.push(frames.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
+        waits.extend(frames.iter().find_map(|f| wait_of(&rules, &f.name)));
+    }
+    for wait in expected {
+        assert!(waits.contains(wait), "{wait:?}: {names:#?}");
+    }
+}
+
+const RUST_WAITS: &str = "\
+use std::sync::{Arc, Condvar, Mutex, RwLock, mpsc};
+use std::thread::{park, sleep, spawn};
+use std::time::Duration;
+
+fn main() {
+    let held = Arc::new(Mutex::new(0));
+    let _guard = held.lock().unwrap();
+    let read = Arc::new(RwLock::new(0));
+    let _writer = read.write().unwrap();
+    let (_sender, inbox) = mpsc::channel::<i32>();
+    let (again, reader) = (held.clone(), read.clone());
+    spawn(move || drop(again.lock()));
+    spawn(move || drop(reader.read()));
+    spawn(move || drop(inbox.recv()));
+    spawn(|| {
+        let (other, ready) = (Mutex::new(0), Condvar::new());
+        drop(ready.wait(other.lock().unwrap()));
+    });
+    spawn(park);
+    let sleeper = spawn(|| sleep(Duration::from_secs(600)));
+    spawn(|| sleeper.join());
+    sleep(Duration::from_secs(1));
+    println!(\"ready\");
+}
+";
+
+/// The same for Rust, whose locks and channels never enter the C library.
+#[test]
+#[ignore = "requires cargo and lldb-dap"]
+fn lldb_dap_call_stacks_say_what_blocked_rust_threads_wait_for() {
+    use ide_core::languages::concurrency::Wait;
+    let mut f = fixture(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"calc\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        ("src/main.rs", RUST_WAITS),
+    ]);
+    let build = run_task(&mut f.ide, "build");
+    let main = f.root.join("src/main.rs");
+    f.ide.toggle_breakpoint(&main, 23).unwrap();
+    f.ide.debug_artifact(build, "calc").unwrap();
+    wait(
+        &mut f.ide,
+        "the breakpoint",
+        Duration::from_secs(60),
+        |ide| paused_at(ide, &main, 23) && ide.debug_session().unwrap().threads().len() >= 8,
+    );
+    expect_waits(
+        &mut f.ide,
+        &[
+            Wait::Time,
+            Wait::Lock,
+            Wait::Condition,
+            Wait::Thread,
+            Wait::Message,
+            Wait::Wake,
+        ],
+    );
+    f.ide.debug_stop();
+}
+
 #[test]
 #[ignore = "requires python3 with debugpy"]
 fn debugpy_debugs_and_runs_a_module_by_name() {

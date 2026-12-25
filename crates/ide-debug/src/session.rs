@@ -495,6 +495,15 @@ pub enum Children {
     Failed(String),
 }
 
+/// The call stack of one thread, read without selecting it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StackState {
+    Loading,
+    /// The innermost frames, at most [`Limits::frames_page`].
+    Loaded(Vec<Frame>),
+    Failed(String),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExceptionInfo {
     pub id: String,
@@ -592,23 +601,63 @@ pub enum SessionEvent {
 enum Pending {
     Initialize,
     Start,
-    SetBreakpoints { path: PathBuf, lines: Vec<u32> },
-    SetFunctionBreakpoints { names: Vec<String> },
-    DataBreakpointInfo { name: String, access: DataAccess },
-    SetDataBreakpoints { count: usize },
+    SetBreakpoints {
+        path: PathBuf,
+        lines: Vec<u32>,
+    },
+    SetFunctionBreakpoints {
+        names: Vec<String>,
+    },
+    DataBreakpointInfo {
+        name: String,
+        access: DataAccess,
+    },
+    SetDataBreakpoints {
+        count: usize,
+    },
     SetExceptionBreakpoints,
     ConfigurationDone,
     Threads,
-    StackTrace { suspend: u64, start: usize },
-    Scopes { suspend: u64, frame: i64 },
-    Variables { suspend: u64, reference: i64 },
-    Evaluate { suspend: u64, watch: u64 },
-    ConsoleEvaluate { suspend: u64 },
+    StackTrace {
+        suspend: u64,
+        start: usize,
+    },
+    ThreadStack {
+        suspend: u64,
+        thread: i64,
+    },
+    /// The program's own list of its tasks.
+    Tasks {
+        suspend: u64,
+    },
+    Scopes {
+        suspend: u64,
+        frame: i64,
+    },
+    Variables {
+        suspend: u64,
+        reference: i64,
+    },
+    Evaluate {
+        suspend: u64,
+        watch: u64,
+    },
+    ConsoleEvaluate {
+        suspend: u64,
+    },
     LoadedSources,
-    Source { reference: i64 },
-    ReadMemory { suspend: u64 },
-    Disassemble { suspend: u64 },
-    ExceptionInfo { suspend: u64 },
+    Source {
+        reference: i64,
+    },
+    ReadMemory {
+        suspend: u64,
+    },
+    Disassemble {
+        suspend: u64,
+    },
+    ExceptionInfo {
+        suspend: u64,
+    },
     Resume,
     Pause,
     Terminate,
@@ -620,6 +669,11 @@ struct Outstanding {
     what: Pending,
     deadline: Instant,
 }
+
+/// Threads whose call stacks are kept for one stop.
+const MAX_THREAD_STACKS: usize = 256;
+/// Bytes kept of a program's list of its tasks.
+const MAX_TASKS_BYTES: usize = 2 * 1024 * 1024;
 
 /// One debug session.
 #[derive(Debug)]
@@ -658,6 +712,10 @@ pub struct Session {
     threads: Vec<Thread>,
     /// The thread chosen to inspect, when not the one that stopped.
     selected_thread: Option<i64>,
+    /// Call stacks read for the Threads view, of this stop only.
+    stacks: HashMap<i64, StackState>,
+    /// The answer to [`Session::request_tasks`], of this stop only.
+    tasks: Option<WatchResult>,
     stop: Option<StopInfo>,
     frames: Vec<Frame>,
     total_frames: Option<usize>,
@@ -736,6 +794,33 @@ fn parse_source(source: &Value) -> Option<LoadedSource> {
         name: truncate(name, 500),
         path,
         reference,
+    })
+}
+
+/// A frame of a `stackTrace` answer.
+fn frame_of(f: &Value) -> Option<Frame> {
+    let source = f.get("source");
+    Some(Frame {
+        id: f.get("id")?.as_i64()?,
+        name: truncate(s(f, "name").unwrap_or_default(), 500),
+        path: source
+            .and_then(|s| s.get("path"))
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute()),
+        source_name: source.and_then(|src| s(src, "name")),
+        source_reference: source
+            .and_then(|src| src.get("sourceReference"))
+            .and_then(Value::as_i64)
+            .filter(|&r| r > 0),
+        line: u(f, "line").unwrap_or(0),
+        column: u(f, "column").unwrap_or(0),
+        instruction_pointer: s(f, "instructionPointerReference").map(|m| truncate(m, 200)),
+        hint: match f.get("presentationHint").and_then(Value::as_str) {
+            Some("label") => FrameHint::Label,
+            Some("subtle") => FrameHint::Subtle,
+            _ => FrameHint::Normal,
+        },
     })
 }
 
@@ -823,6 +908,8 @@ impl Session {
             limits,
             threads: Vec::new(),
             selected_thread: None,
+            stacks: HashMap::new(),
+            tasks: None,
             stop: None,
             frames: Vec::new(),
             total_frames: None,
@@ -1040,6 +1127,8 @@ impl Session {
         let inspection = matches!(
             what,
             Pending::StackTrace { .. }
+                | Pending::ThreadStack { .. }
+                | Pending::Tasks { .. }
                 | Pending::Scopes { .. }
                 | Pending::Variables { .. }
                 | Pending::Evaluate { .. }
@@ -1596,6 +1685,61 @@ impl Session {
         Ok(vec![SessionEvent::Changed])
     }
 
+    /// Read the innermost frames of `thread` without selecting it. Listing
+    /// a call stack runs no program code. Asked once for a stop.
+    pub fn request_thread_stack(&mut self, thread: i64) -> Result<(), SessionError> {
+        self.require_stopped()?;
+        if !self.threads.iter().any(|t| t.id == thread) {
+            return Err(SessionError::Invalid("that thread is gone".into()));
+        }
+        if self.stacks.contains_key(&thread) {
+            return Ok(());
+        }
+        if self.stacks.len() >= MAX_THREAD_STACKS {
+            return Err(SessionError::Invalid(
+                "too many call stacks were read in this stop".into(),
+            ));
+        }
+        let suspend = self.suspend;
+        self.send(
+            "stackTrace",
+            json!({ "threadId": thread, "startFrame": 0, "levels": self.limits.frames_page }),
+            Pending::ThreadStack { suspend, thread },
+        )?;
+        self.stacks.insert(thread, StackState::Loading);
+        Ok(())
+    }
+
+    /// The call stack read by [`Session::request_thread_stack`] in this stop.
+    pub fn thread_stack(&self, thread: i64) -> Option<&StackState> {
+        self.stacks.get(&thread)
+    }
+
+    /// Evaluate a provider's query for the program's tasks in the selected
+    /// frame. Explicit user action only, like a watch: it runs code in the
+    /// program. The answer is kept for this stop.
+    pub fn request_tasks(&mut self, expression: &str) -> Result<(), SessionError> {
+        self.require_stopped()?;
+        let frame = (self.selected_frame)
+            .ok_or_else(|| SessionError::Invalid("no frame is selected".into()))?;
+        if self.tasks == Some(WatchResult::Pending) {
+            return Ok(());
+        }
+        let suspend = self.suspend;
+        self.send(
+            "evaluate",
+            json!({ "expression": expression, "frameId": frame, "context": "clipboard" }),
+            Pending::Tasks { suspend },
+        )?;
+        self.tasks = Some(WatchResult::Pending);
+        Ok(())
+    }
+
+    /// The answer to [`Session::request_tasks`] in this stop.
+    pub fn tasks_answer(&self) -> Option<&WatchResult> {
+        self.tasks.as_ref()
+    }
+
     /// Evaluate an expression typed in the debug console, in the selected
     /// frame when the program is paused (else as the adapter evaluates
     /// without a frame). Explicit user action only: the expression can run
@@ -2028,6 +2172,8 @@ impl Session {
         self.state = SessionState::Running;
         self.stop = None;
         self.selected_thread = None;
+        self.stacks.clear();
+        self.tasks = None;
         self.memory = None;
         self.disassembly = None;
         self.frames.clear();
@@ -2147,6 +2293,12 @@ impl Session {
                 }
                 Pending::Evaluate { suspend, watch } if suspend == self.suspend => {
                     self.set_watch(watch, WatchResult::Error(message));
+                }
+                Pending::ThreadStack { suspend, thread } if suspend == self.suspend => {
+                    self.stacks.insert(thread, StackState::Failed(message));
+                }
+                Pending::Tasks { suspend } if suspend == self.suspend => {
+                    self.tasks = Some(WatchResult::Error(message));
                 }
                 Pending::ConsoleEvaluate { .. } => self.push_console("error", message),
                 Pending::ReadMemory { suspend } if suspend == self.suspend => {
@@ -2365,32 +2517,7 @@ impl Session {
                     .map(|frames| {
                         frames
                             .iter()
-                            .filter_map(|f| {
-                                let source = f.get("source");
-                                Some(Frame {
-                                    id: f.get("id")?.as_i64()?,
-                                    name: truncate(s(f, "name").unwrap_or_default(), 500),
-                                    path: source
-                                        .and_then(|s| s.get("path"))
-                                        .and_then(Value::as_str)
-                                        .map(PathBuf::from)
-                                        .filter(|p| p.is_absolute()),
-                                    source_name: source.and_then(|src| s(src, "name")),
-                                    source_reference: source
-                                        .and_then(|src| src.get("sourceReference"))
-                                        .and_then(Value::as_i64)
-                                        .filter(|&r| r > 0),
-                                    line: u(f, "line").unwrap_or(0),
-                                    column: u(f, "column").unwrap_or(0),
-                                    instruction_pointer: s(f, "instructionPointerReference")
-                                        .map(|m| truncate(m, 200)),
-                                    hint: match f.get("presentationHint").and_then(Value::as_str) {
-                                        Some("label") => FrameHint::Label,
-                                        Some("subtle") => FrameHint::Subtle,
-                                        _ => FrameHint::Normal,
-                                    },
-                                })
-                            })
+                            .filter_map(frame_of)
                             .take(room.min(self.limits.frames_page))
                             .collect()
                     })
@@ -2509,6 +2636,38 @@ impl Session {
                     },
                 };
                 self.set_watch(watch, result);
+            }
+            Pending::ThreadStack { suspend, thread } => {
+                if suspend != self.suspend || self.state != SessionState::Stopped {
+                    return;
+                }
+                let state = match error {
+                    Some(error) => StackState::Failed(error),
+                    None => StackState::Loaded(
+                        (body.get("stackFrames").and_then(Value::as_array))
+                            .into_iter()
+                            .flatten()
+                            .filter_map(frame_of)
+                            .take(self.limits.frames_page)
+                            .collect(),
+                    ),
+                };
+                self.stacks.insert(thread, state);
+            }
+            Pending::Tasks { suspend } => {
+                if suspend != self.suspend || self.state != SessionState::Stopped {
+                    return;
+                }
+                self.tasks = Some(match error {
+                    Some(error) => WatchResult::Error(error),
+                    // Cut short it would be read as damaged, never as fewer
+                    // tasks.
+                    None => WatchResult::Value {
+                        value: truncate(s(body, "result").unwrap_or_default(), MAX_TASKS_BYTES),
+                        type_name: None,
+                        reference: 0,
+                    },
+                });
             }
             Pending::ConsoleEvaluate { suspend } => match error {
                 Some(error) => self.push_console("error", error),

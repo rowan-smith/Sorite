@@ -852,7 +852,9 @@ jobs:
           DOTNET_NOLOGO: "1"
         # Run straight from the runner's shell, with the descriptors it
         # leaves open: the agent supervisor marks them close-on-exec (E-07).
-        run: cargo test --locked -p ide-core --test debug_real -- --ignored
+        # One at a time, as on Windows and macOS: beside the other tests'
+        # builds `lldb --version` could not answer in discovery's 3 s.
+        run: cargo test --locked -p ide-core --test debug_real -- --ignored --test-threads=1
       - name: Agentic debugging in a product build with a real lldb-dap (Linux)
         # ide-core without `testing`: the verified lldb-dap 18 drives an
         # agent session through the product's own supervisor.

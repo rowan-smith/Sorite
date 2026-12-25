@@ -1457,6 +1457,14 @@ impl LanguageProvider for PythonDebug {
     /// debugpy's adapter speaking DAP over stdio (`python -m
     /// debugpy.adapter`), run by the selected interpreter. The adapter
     /// talks to the program it starts over a loopback connection only.
+    fn task_query(&self) -> Option<ide_language_api::concurrency::TaskQuery> {
+        Some(crate::tasks_query::query())
+    }
+
+    fn read_tasks(&self, answer: &str) -> Result<ide_language_api::concurrency::Tasks, String> {
+        crate::tasks_query::read(answer)
+    }
+
     fn debug_plan(&self, config: &DebugConfig) -> Result<LaunchPlan, ProviderError> {
         // What runs: a script file, or a module by name (`python -m`,
         // contract 3.24) from the project's folder.

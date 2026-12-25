@@ -14,6 +14,7 @@
 pub mod analysis;
 pub mod analysis_host;
 mod capability;
+pub mod concurrency;
 pub mod dependencies;
 pub mod embedded;
 pub mod frameworks;

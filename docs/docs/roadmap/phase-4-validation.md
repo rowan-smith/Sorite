@@ -3934,6 +3934,33 @@ A paused value is laid out as a table, fields, JSON or XML ([guide](../guides/de
 - **A defect found on the way:** the debugger's tabs ran past the dock and under the Agents panel in a narrow window. They now take two lines; the native agent session test checks every tab.
 - **Not done:** layouts contributed by extensions. The table with a real C++, Rust, C# or JavaScript debugger was not looked at.
 
+### Part 6: threads and tasks {#p4-037-threads}
+
+The **Threads** tab says where every thread is and what blocked ones wait for, and lists asyncio tasks when asked ([guide](../guides/debugging.md#threads-and-tasks), [design](../architecture/debugging.md)).
+
+| Requirement | Result |
+|---|---|
+| Threads and their states | Function and line for every language, from the debugger |
+| Locks and synchronisation | C, C++ and Rust, derived from call stacks. Who holds a lock: **unavailable**, no adapter reports it |
+| Tasks, futures and async call chains | Python asyncio, observed. .NET, Rust and JavaScript: **unavailable** |
+| Deadlock evidence | A circle of asyncio tasks. For threads only that several wait for a lock |
+| Nothing run on its own | Call stacks run no code. Tasks are evaluated on a button; agents cannot send `evaluate` |
+
+- **With real debuggers, on Linux:** `lldb_dap_call_stacks_say_what_blocked_threads_wait_for` (C++), `…_blocked_rust_threads_wait_for` and `debugpy_lists_the_asyncio_tasks_when_asked`. The names were also read from GDB by hand.
+- **Found by the screenshot:** Rust's locks do not enter the C library, so its threads had no wait at first. The Rust names and test were added.
+- **Not verified:** the macOS and Windows function names, which come from the systems' documentation.
+
+### Runs on part 6 {#p4-037-ci-part-6}
+
+Extended run 51833709404 on `a155b20d`:
+
+| Jobs | Result |
+|---|---|
+| Rust (macOS) | **Failed**: two tests that [the run on part 5](#p4-037-ci-part-5) had found already, fixed in `47cf2bd5` |
+| Debugger acceptance (Linux) | **Failed**: `lldb --version` could not answer in discovery's 3 s while 18 real debugger tests and their builds ran side by side, so the agent test was refused, as it should be. An environment failure. Linux now runs them one at a time, as Windows and macOS do; the limit is unchanged |
+| Native and WebView builds for Apple silicon, WebView build for Intel Macs | **Cancelled, not verified** |
+| All others | Passed, js-debug attaching to Node.js and Rust on Windows among them |
+
 ### Runs on parts 4 and 5 {#p4-037-ci-part-5}
 
 Extended run 51823669446 on `ab69c7cf`:

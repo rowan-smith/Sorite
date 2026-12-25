@@ -174,6 +174,29 @@ impl LanguageProvider for FakeLang {
             ],
         })
     }
+    fn thread_waits(&self) -> &[ide_core::languages::concurrency::WaitRule] {
+        ide_core::languages::concurrency::NATIVE_WAITS
+    }
+    fn task_query(&self) -> Option<ide_core::languages::concurrency::TaskQuery> {
+        Some(ide_core::languages::concurrency::TaskQuery {
+            expression: "tasks()".into(),
+            runs: "Runs tasks().",
+        })
+    }
+    fn read_tasks(&self, answer: &str) -> Result<ide_core::languages::concurrency::Tasks, String> {
+        use ide_core::languages::concurrency::{Task, Tasks};
+        let task = Task {
+            name: answer.to_owned(),
+            current: true,
+            chain: Vec::new(),
+            awaits: None,
+            waits_for: Vec::new(),
+        };
+        Ok(Tasks {
+            tasks: vec![task],
+            dropped: 0,
+        })
+    }
     fn debug_plan(&self, config: &DebugConfig) -> Result<LaunchPlan, ProviderError> {
         config.check_attach_options()?;
         let (program, cwd, arguments) = match &config.request {
@@ -203,7 +226,9 @@ impl LanguageProvider for FakeLang {
         Ok(LaunchPlan {
             adapter: Invocation {
                 program: self.dap.clone(),
-                args: vec!["--echo-launch".into()],
+                args: ["--echo-launch", "--threads", "--blocked"]
+                    .map(String::from)
+                    .into(),
                 cwd: cwd.clone(),
                 env: BTreeMap::new(),
             },
@@ -1322,4 +1347,44 @@ fn a_projects_own_variables_reach_what_is_started_for_it() {
     assert!(!fs::read_to_string(&file).unwrap().contains("north"));
     // An agent's approval of a configuration covers them: it changed.
     assert_ne!(f.ide.effective_configuration_fingerprint("plain"), approved);
+}
+
+/// P4-037 (contract 3.42): the project's provider names what a blocked
+/// thread waits for and reads the program's tasks, which are asked for only
+/// by the person's own action.
+#[test]
+fn a_provider_says_what_threads_wait_for_and_reads_the_tasks() {
+    use ide_core::debug::StackState;
+    use ide_core::languages::concurrency::{Wait, wait_of};
+    let mut f = fixture();
+    let project = project_of(&f.ide, "apia");
+    let script = project_root(&f.ide, "apia").join("script.apia");
+    f.ide.toggle_breakpoint(&script, 1).unwrap();
+    assert!(f.ide.debug_request_tasks().is_err(), "nothing runs");
+    f.ide.debug_program(&project, &script).unwrap();
+    wait(&mut f.ide, "the stop", |ide| {
+        ide.debug_session()
+            .is_some_and(|s| s.selected_frame().is_some() && s.threads().len() == 2)
+    });
+    f.ide.debug_request_thread_stack(2).unwrap();
+    assert!(f.ide.debug_request_thread_stack(9).is_err());
+    wait(&mut f.ide, "the call stack", |ide| {
+        ide.debug_session().unwrap().thread_stack(2) != Some(&StackState::Loading)
+    });
+    let rules = f.ide.debug_thread_waits();
+    let Some(StackState::Loaded(frames)) = f.ide.debug_session().unwrap().thread_stack(2) else {
+        panic!("no call stack");
+    };
+    assert_eq!(wait_of(&rules, &frames[1].name), Some(Wait::Lock));
+
+    assert_eq!(f.ide.debug_task_query(), Some("Runs tasks()."));
+    assert_eq!(f.ide.debug_tasks(), None, "nobody asked yet");
+    f.ide.debug_request_tasks().unwrap();
+    assert_eq!(f.ide.debug_tasks(), Some(Ok(None)));
+    wait(&mut f.ide, "the tasks", |ide| {
+        ide.debug_tasks() != Some(Ok(None))
+    });
+    let tasks = f.ide.debug_tasks().unwrap().unwrap().unwrap();
+    assert_eq!(tasks.tasks[0].name, "value of tasks()");
+    f.ide.debug_stop();
 }

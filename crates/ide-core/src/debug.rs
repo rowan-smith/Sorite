@@ -32,12 +32,13 @@ pub use ide_debug::{
     DisassemblyState, DisassemblyView, ExceptionInfo, Frame, FrameHint, FunctionBreakpoint,
     FunctionBreakpointStatus, Instruction, InstructionStep, Limits as DebugLimits, LoadedSource,
     MemoryState, MemoryView, ProcessInfo, Scope, Session as DebugSession, SessionState, SourceText,
-    StopInfo, StopSnapshot, Thread, Variable, Watch, WatchResult,
+    StackState, StopInfo, StopSnapshot, Thread, Variable, Watch, WatchResult,
 };
+use ide_languages::concurrency::{Tasks, WaitRule};
 use ide_languages::lsp::{ServerConfig, ServiceKey, ServiceState};
 use ide_languages::provider::{
-    AdapterTransport, DebugRequest, LaunchPlan, ProviderRole, ServerCommand, ServerHandshake,
-    ServerResolve,
+    AdapterTransport, DebugRequest, LanguageProvider, LaunchPlan, ProviderId, ProviderRole,
+    ServerCommand, ServerHandshake, ServerResolve,
 };
 pub use ide_process::Holder;
 use ide_process::{Owner, Supervisor};
@@ -210,6 +211,9 @@ pub(crate) struct Active {
     pub(crate) adapter_version: Option<String>,
     /// The provider says listing locals runs no program code.
     pub(crate) locals_without_side_effects: bool,
+    /// The provider of its project's language, for what it knows about the
+    /// program's threads and tasks.
+    provider: Option<ProviderId>,
     attached: bool,
     /// The session whose adapter asked for this one; stopping that one
     /// stops this one too.
@@ -995,6 +999,7 @@ impl Ide {
                     adapter_id: plan.adapter_id.clone(),
                     adapter_version: plan.adapter_version.clone(),
                     locals_without_side_effects: plan.locals_without_side_effects,
+                    provider: project.and_then(|p| self.debug_provider_of(p)),
                     attached: true,
                     parent: None,
                     position: None,
@@ -1057,6 +1062,7 @@ impl Ide {
             adapter_id: plan.adapter_id.clone(),
             adapter_version: plan.adapter_version.clone(),
             locals_without_side_effects: plan.locals_without_side_effects,
+            provider: project.and_then(|p| self.debug_provider_of(p)),
             attached: false,
             parent: None,
             position: None,
@@ -1624,6 +1630,53 @@ impl Ide {
         self.debug
             .focused()
             .is_some_and(|a| a.locals_without_side_effects)
+    }
+
+    /// Read a thread's call stack without selecting it; it runs no program
+    /// code.
+    pub fn debug_request_thread_stack(&mut self, thread: i64) -> Result<(), String> {
+        self.with_session(|s| s.request_thread_stack(thread))
+    }
+
+    /// The provider that knows the focused session's program.
+    fn debug_focused_provider(&self) -> Option<&dyn LanguageProvider> {
+        let id = self.debug.focused()?.provider.as_ref()?;
+        self.providers.get(id).map(|p| &**p)
+    }
+
+    /// The functions a blocked thread of the focused program is in; empty
+    /// when its language names none.
+    pub fn debug_thread_waits(&self) -> Vec<WaitRule> {
+        self.debug_focused_provider()
+            .map(|p| p.thread_waits().to_vec())
+            .unwrap_or_default()
+    }
+
+    /// What reading the focused program's tasks runs in it, when its
+    /// language can list them.
+    pub fn debug_task_query(&self) -> Option<&'static str> {
+        Some(self.debug_focused_provider()?.task_query()?.runs)
+    }
+
+    /// Ask the paused program for its tasks. The person's own action: it
+    /// runs code in the program.
+    pub fn debug_request_tasks(&mut self) -> Result<(), String> {
+        let query = self
+            .debug_focused_provider()
+            .and_then(|p| p.task_query())
+            .ok_or("this program's tasks cannot be listed")?;
+        self.with_session(|s| s.request_tasks(&query.expression))
+    }
+
+    /// The tasks read in this stop: `None` before they were asked for, and
+    /// `Some(Ok(None))` while the program answers.
+    pub fn debug_tasks(&self) -> Option<Result<Option<Tasks>, String>> {
+        let provider = self.debug_focused_provider()?;
+        Some(match self.debug_session()?.tasks_answer()? {
+            WatchResult::Pending | WatchResult::NotEvaluated => Ok(None),
+            WatchResult::Error(e) => Err(e.clone()),
+            WatchResult::Value { value, .. } => provider.read_tasks(value).map(Some),
+        })
     }
 
     pub fn debug_expand(&mut self, reference: i64) -> Result<(), String> {
@@ -2235,6 +2288,7 @@ impl Ide {
         let adapter_version = active.adapter_version.clone();
         let evidence = Arc::clone(&active.evidence);
         let locals_without_side_effects = active.locals_without_side_effects;
+        let provider = active.provider.clone();
         let built = active.built;
         let target = active.session.target().clone();
         // A child answers to whoever its parent answers to.
@@ -2301,6 +2355,7 @@ impl Ide {
             adapter_id,
             adapter_version,
             locals_without_side_effects,
+            provider,
             attached,
             parent: Some(parent),
             position: None,

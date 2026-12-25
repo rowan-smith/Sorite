@@ -414,6 +414,158 @@ fn debug_at(theme: &str, line: u32, page: &str) {
     frames(&mut h, 10);
 }
 
+/// Make the Debug dock taller with its splitter's keys.
+fn raise_debug_dock(h: &mut Harness<'static, SoriteApp>) {
+    h.get_by_label("Resize Debug").focus();
+    frames(h, 2);
+    for _ in 0..12 {
+        h.key_press(Key::ArrowUp);
+        frames(h, 1);
+    }
+    frames(h, 20);
+}
+
+/// A Rust program (lldb-dap) whose threads wait for each other's locks,
+/// a channel and time: the Threads tab.
+fn rust_threads(theme: &str) {
+    use ide_workbench::model::debug::{DebugTarget, Tab};
+    let ws = example(theme, "rust");
+    let main = ws.path("src/main.rs");
+    std::fs::write(&main, THREADS_RS).unwrap();
+    let mut h = launch_trusted_sized(&ws, egui::vec2(1280.0, 1000.0));
+    open_file(&mut h, &main);
+    run_to_end(&mut h, ids::BUILD_TASK);
+    let build = h.state().ide.task_runs().last().unwrap().id;
+    let line = 1 + THREADS_RS
+        .lines()
+        .position(|l| l.contains("println!"))
+        .unwrap() as u32;
+    h.state_mut().ide.toggle_breakpoint(&main, line).unwrap();
+    let target = h
+        .state()
+        .debug_targets()
+        .into_iter()
+        .find(|t| matches!(t, DebugTarget::Artifact { run, target } if *run == build && target == "shop"))
+        .expect("the shop binary as a debug target");
+    h.state_mut().debug.model.target = Some(target);
+    h.state_mut().debug.model.tab = Tab::Threads;
+    h.key_press(Key::F5);
+    wait_long(&mut h, "the threads' call stacks", |app| {
+        app.ide.debug_position() == Some((main.as_path(), line))
+            && app.ide.debug_session().is_some_and(|s| {
+                let read = |t: &ide_core::debug::Thread| {
+                    matches!(
+                        s.thread_stack(t.id),
+                        Some(ide_core::debug::StackState::Loaded(_))
+                    )
+                };
+                s.threads().len() == 5 && s.threads().iter().all(read)
+            })
+    });
+    raise_debug_dock(&mut h);
+    h.state_mut().toasts.clear();
+    shoot(&mut h, "guides/debugging/threads", theme);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F5);
+    frames(&mut h, 10);
+}
+
+const THREADS_RS: &str = r#"use std::sync::{Mutex, mpsc};
+use std::thread::{Builder, sleep};
+use std::time::Duration;
+
+static STOCK: Mutex<u32> = Mutex::new(12);
+static PRICES: Mutex<u32> = Mutex::new(3);
+
+fn reprice() {
+    let _prices = PRICES.lock().unwrap();
+    sleep(Duration::from_millis(100));
+    let _stock = STOCK.lock().unwrap();
+}
+
+fn restock() {
+    let _stock = STOCK.lock().unwrap();
+    sleep(Duration::from_millis(100));
+    let _prices = PRICES.lock().unwrap();
+}
+
+fn main() {
+    let (_orders, inbox) = mpsc::channel::<u32>();
+    let start = |name: &str, work: Box<dyn FnOnce() + Send>| {
+        Builder::new().name(name.into()).spawn(work).unwrap();
+    };
+    start("reprice", Box::new(reprice));
+    start("restock", Box::new(restock));
+    start("orders", Box::new(move || drop(inbox.recv())));
+    start("cleanup", Box::new(|| sleep(Duration::from_secs(60))));
+    sleep(Duration::from_millis(500));
+    println!("ready");
+}
+"#;
+
+/// Python (debugpy): asyncio's tasks, read from the paused program.
+fn python_tasks(theme: &str) {
+    use ide_workbench::model::debug::{DebugTarget, Tab};
+    let ws = example(theme, "python");
+    let file = ws.path("shop/deliveries.py");
+    std::fs::write(&file, TASKS_PY).unwrap();
+    let line = 1 + TASKS_PY.lines().position(|l| l.contains("late =")).unwrap() as u32;
+    let mut h = launch_trusted_sized(&ws, egui::vec2(1280.0, 1000.0));
+    open_file(&mut h, &file);
+    wait_for_server(&mut h);
+    h.state_mut().ide.toggle_breakpoint(&file, line).unwrap();
+    let is_file = |t: &DebugTarget| matches!(t, DebugTarget::Program { path, .. } if *path == file);
+    wait_long(&mut h, "the debug target", |app| {
+        app.debug_targets().iter().any(is_file)
+    });
+    let target = h.state().debug_targets().into_iter().find(is_file);
+    h.state_mut().debug.model.target = target;
+    h.state_mut().debug.model.tab = Tab::Threads;
+    h.key_press(Key::F5);
+    wait_long(&mut h, "the breakpoint", |app| {
+        app.ide.debug_position() == Some((file.as_path(), line))
+            && app
+                .ide
+                .debug_session()
+                .is_some_and(|s| s.selected_frame().is_some())
+    });
+    wait_for_label_containing(&mut h, "Read Tasks");
+    raise_debug_dock(&mut h);
+    h.get_by_label("Read Tasks").click();
+    wait_long(&mut h, "the tasks", |app| {
+        matches!(app.ide.debug_tasks(), Some(Ok(Some(_))))
+    });
+    frames(&mut h, 10);
+    h.state_mut().toasts.clear();
+    shoot(&mut h, "guides/debugging/tasks", theme);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F5);
+    frames(&mut h, 10);
+}
+
+const TASKS_PY: &str = r#"import asyncio
+
+
+async def deliver(order, days):
+    await asyncio.sleep(days)
+    if order == 1042:
+        late = days > 0
+    return order
+
+
+async def notify(delivery):
+    order = await delivery
+    print("delivered", order)
+
+
+async def main():
+    async with asyncio.TaskGroup() as group:
+        for order, days in [(1041, 30), (1042, 0.1), (1043, 60)]:
+            delivery = group.create_task(deliver(order, days), name=f"deliver {order}")
+            group.create_task(notify(delivery), name=f"notify {order}")
+
+
+asyncio.run(main())
+"#;
+
 /// Python (debugpy): a list of orders as a table in the Value tab.
 fn python_value_table(theme: &str) {
     use ide_workbench::model::debug::{DebugTarget, Intent, Tab};
@@ -3996,6 +4148,8 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         DARK,
     ),
     ("guides/debugging/value-table", python_value_table, DARK),
+    ("guides/debugging/threads", rust_threads, DARK),
+    ("guides/debugging/tasks", python_tasks, DARK),
     ("guides/version-control/merge", vcs_merge, DARK),
     ("guides/editor/multi-caret", multi_caret, DARK),
     ("guides/editor-appearance/rainbow", rainbow, BOTH),

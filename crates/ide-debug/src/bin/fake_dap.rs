@@ -49,7 +49,8 @@
 //!
 //! Inspection (019): `--threads` adds thread 2 `worker`, whose stack is
 //! `worker` (the program, line 1), an async boundary (`presentationHint`
-//! `label`) and `spawn` in `gen.js` (served by reference 7, line 2).
+//! `label`) and `spawn` in `gen.js` (served by reference 7, line 2); with
+//! `--blocked`, `worker(int)` waits for a mutex instead.
 //! `evaluate` with context `repl` answers like a watch, and `obj` has
 //! children (reference 101). `loadedSources` lists the program and
 //! `gen.js` (reference 7); a line containing `load` sends a `loadedSource`
@@ -686,6 +687,19 @@ fn serve(args: &[String], input: Box<dyn io::Read + Send>, out: Box<dyn Write + 
                 );
             }
             "stackTrace" if arguments["threadId"].as_i64() == Some(2) && adapter.threads => {
+                if flag("--blocked") {
+                    let source = json!({ "path": adapter.program_path, "name": "program" });
+                    adapter.respond(
+                        seq,
+                        &command,
+                        Ok(json!({ "stackFrames": [
+                            { "id": 2010, "name": "__lll_lock_wait", "line": 0, "column": 0 },
+                            { "id": 2011, "name": "___pthread_mutex_lock", "line": 0, "column": 0 },
+                            { "id": 2012, "name": "worker(int)", "source": source, "line": 1, "column": 1 }
+                        ], "totalFrames": 3 })),
+                    );
+                    continue;
+                }
                 adapter.respond(
                     seq,
                     &command,

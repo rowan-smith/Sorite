@@ -698,6 +698,59 @@ fn a_list_of_objects_is_a_table_whose_rows_are_read_when_asked() {
     wait(&mut r, "the end", |ide| !debug::live(ide));
 }
 
+/// P4-037: where each thread is and what it waits for come from the call
+/// stacks alone; nothing is evaluated and no thread is selected for it.
+#[test]
+fn the_threads_tab_says_where_every_thread_is() {
+    use ide_workbench::model::debug_threads::TaskSection;
+    let mut r = rig();
+    let p = r.program.clone();
+    r.ide.toggle_breakpoint(&p, 2).unwrap();
+    let mut dock = Debugger::default();
+    start_with(&mut r, &["--threads", "--blocked"]);
+    wait(&mut r, "the stop", |ide| {
+        ide.debug_session()
+            .is_some_and(|s| !s.scopes().is_empty() && s.threads().len() == 2)
+    });
+    // Read only while the tab is shown.
+    assert_eq!(wanted_now(&mut dock, &r), None);
+    dock.apply(&mut r.ide, Intent::ShowTab(Tab::Threads))
+        .unwrap();
+    let wanted = wanted_now(&mut dock, &r);
+    assert_eq!(wanted, Some(Intent::ReadStacks(vec![1, 2])));
+    dock.apply(&mut r.ide, wanted.unwrap()).unwrap();
+    assert_eq!(wanted_now(&mut dock, &r), None, "asked once");
+    wait(&mut r, "the call stacks", |ide| {
+        let s = ide.debug_session().unwrap();
+        [1, 2].iter().all(|t| {
+            matches!(
+                s.thread_stack(*t),
+                Some(ide_core::debug::StackState::Loaded(_))
+            )
+        })
+    });
+    let view = dock.view(&r.ide, Vec::new());
+    let file = p.file_name().unwrap().to_string_lossy().into_owned();
+    assert_eq!(view.threads[0].at, format!("main, {file}:2"));
+    assert_eq!(view.threads[1].at, format!("worker, {file}:1"));
+    assert!(view.threads[0].selected && !view.threads[1].selected);
+    // This program belongs to no project, so no language names its waits
+    // or tasks, and the view says so rather than guess.
+    assert_eq!(view.threads[1].waits, None);
+    assert!(view.concurrency.notes[0].contains("not shown for this language"));
+    assert_eq!(view.concurrency.tasks, TaskSection::Unavailable);
+    assert!(dock.apply(&mut r.ide, Intent::ReadTasks).is_err());
+
+    // The next stop has other call stacks.
+    dock.apply(&mut r.ide, Intent::StepOver).unwrap();
+    wait(&mut r, "the step", |ide| {
+        ide.debug_position().is_some_and(|(_, l)| l == 3)
+    });
+    assert!(r.ide.debug_session().unwrap().thread_stack(2).is_none());
+    dock.apply(&mut r.ide, Intent::Stop).unwrap();
+    wait(&mut r, "the end", |ide| !debug::live(ide));
+}
+
 /// A debugger without the 019 kinds: nothing is offered or fetched.
 #[test]
 fn a_basic_debugger_offers_none_of_them() {

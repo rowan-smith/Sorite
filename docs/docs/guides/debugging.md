@@ -88,6 +88,20 @@ While paused, select a variable and choose **View Value** beside **Variables**, 
 
 Rows are read 40 at a time. A debugger may run your program's code to show an object, for example Python's `__repr__`, so Sorite reads the rows only after you press **Read Rows**. For C, C++ and Rust they are read at once, because those debuggers read memory only. A value the debugger marks as lazy is never opened here. The tab shows the current stop only and closes when the program continues.
 
+### See what threads and tasks wait for {#threads-and-tasks}
+
+The **Threads** tab shows the function and line each thread is in. Click a thread to see its whole call stack.
+
+For C, C++ and Rust it also says what a blocked thread waits for: a lock, a condition, a message, another thread, time or input. Sorite works this out from the functions on the call stack. It cannot say which thread holds a lock, because debuggers don't report it.
+
+![A paused Rust program with the Threads tab open: "reprice" and "restock" wait for a lock, "orders" waits for a message and "cleanup" waits for time to pass.](/img/docs/guides/debugging/threads-dark.png)
+
+For Python programs that use asyncio, press **Read Tasks** to list the unfinished tasks: where each one is suspended and which task it waits for. This runs asyncio's own functions in the paused program, so it happens only when you press the button. Click a task to go to its line. If tasks wait for each other in a circle, the tab says so.
+
+![A paused Python program with its asyncio tasks: "notify 1041" waits for "deliver 1041", which waits for sleep.](/img/docs/guides/debugging/tasks-dark.png)
+
+What a blocked thread waits for is not shown for Python, .NET, JavaScript and Java. Tasks of other languages and runtimes, such as .NET's `Task` and Rust's tokio, are not listed.
+
 ## Tracepoints, modules and attaching to a listening program
 
 - **Tracepoints.** A logpoint writes its message to the Console without stopping. When the debugger says which line wrote the message, **Breakpoints** also counts the logpoint's hits ("set, logged 3 times") and shows its latest three messages under it; the last 50 are kept for the session. debugpy (1.8) does not say which line wrote a message, so Python logpoints show no count.
