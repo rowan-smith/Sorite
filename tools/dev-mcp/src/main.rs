@@ -17,19 +17,22 @@
 
 mod instance;
 mod mcp;
+mod workspace;
 
 use std::path::PathBuf;
+
+use workspace::Source;
 
 /// What the operator asked for on the command line (never the agent).
 #[derive(Debug, Clone)]
 pub struct Options {
     /// The Sorite executable (built with `--features dev-agent-bridge`).
     pub sorite: PathBuf,
-    /// The fixture copied into the disposable workspace.
-    pub fixture: PathBuf,
-    /// Allow sharing the disposable copy with the agent.
+    /// The fixture to copy, or the trial folder to work in.
+    pub source: Source,
+    /// Allow sharing the disposable workspace with the agent.
     pub share: bool,
-    /// Trust the disposable copy (language servers, build scripts).
+    /// Trust the disposable workspace (language servers, build scripts).
     pub trust: bool,
     /// Keep the disposable folder after exit (for inspection).
     pub keep: bool,
@@ -41,17 +44,22 @@ pub struct Options {
 }
 
 const USAGE: &str = "\
-Usage: sorite-dev-mcp --sorite <EXE> --fixture <DIR> [--share] [--trust] [--calls <N>] [--minutes <N>] [--keep] [cli list | cli call <TOOL> <JSON> | cli script <FILE|->]
+Usage: sorite-dev-mcp --sorite <EXE> (--fixture <DIR> | --workspace <DIR> --trial <NAME>) [--share] [--trust] [--calls <N>] [--minutes <N>] [--keep] [cli list | cli call <TOOL> <JSON> | cli script <FILE|->]
 
 Development-only MCP adapter (P4-034A). Starts one disposable Sorite
-instance on a copy of DIR and serves MCP over standard input and output,
+instance on a copy of a fixture and serves MCP over standard input and output,
 or runs CLI requests through the same path (a script holds one
 `<TOOL> <JSON>` per line; `#` starts a comment).
 
   --sorite <EXE>   Sorite built with --features dev-agent-bridge
   --fixture <DIR>  Folder copied into a new temporary workspace
-  --share          Let the agent read the copy (the operator's choice)
-  --trust          Trust the copy (language servers may run its build scripts)
+  --workspace <DIR> --trial <NAME>
+                   Work in the disposable folder of one benchmark trial, the
+                   same one its agent edits, without a copy. DIR must hold a
+                   .sorite-dogfood-fixture file reading `sorite-trial/1 <NAME>`;
+                   its runner owns and removes it
+  --share          Let the agent read the workspace (the operator's choice)
+  --trust          Trust the workspace (language servers may run its build scripts)
   --calls <N>      Tool calls for this session (Sorite's agent limit if absent; at most 120)
   --minutes <N>    Minutes for this session (likewise; at most 30)
   --keep           Keep the temporary folder after exit
@@ -60,6 +68,7 @@ or runs CLI requests through the same path (a script holds one
 fn main() -> std::process::ExitCode {
     let mut args = std::env::args().skip(1);
     let (mut sorite, mut fixture) = (None, None);
+    let (mut workspace, mut trial) = (None, None);
     let (mut share, mut trust, mut keep) = (false, false, false);
     let (mut calls, mut minutes) = (None, None);
     let mut rest = Vec::new();
@@ -67,6 +76,8 @@ fn main() -> std::process::ExitCode {
         match arg.as_str() {
             "--sorite" => sorite = args.next().map(PathBuf::from),
             "--fixture" => fixture = args.next().map(PathBuf::from),
+            "--workspace" => workspace = args.next().map(PathBuf::from),
+            "--trial" => trial = args.next(),
             "--share" => share = true,
             "--trust" => trust = true,
             "--keep" => keep = true,
@@ -88,13 +99,18 @@ fn main() -> std::process::ExitCode {
             _ => rest.push(arg),
         }
     }
-    let (Some(sorite), Some(fixture)) = (sorite, fixture) else {
+    let source = match (fixture, workspace, trial) {
+        (Some(fixture), None, None) => Some(Source::Copy(fixture)),
+        (None, Some(folder), Some(name)) => Some(Source::Trial { folder, name }),
+        _ => None,
+    };
+    let (Some(sorite), Some(source)) = (sorite, source) else {
         eprint!("{USAGE}");
         return std::process::ExitCode::from(2);
     };
     let options = Options {
         sorite,
-        fixture,
+        source,
         share,
         trust,
         keep,

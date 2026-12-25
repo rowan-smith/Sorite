@@ -1114,6 +1114,10 @@ impl ToolSession<'_> {
                 let Some(Pending::Wait(wait)) = self.tools.pending.remove(&call) else {
                     return None;
                 };
+                let mut wait = wait;
+                if let Some(why) = wait.what.unverified(self.ide) {
+                    return Some(Err(ToolError::new(ToolErrorKind::Unavailable, why)));
+                }
                 // The answer is about the documents as they are now.
                 let key = crate::capabilities::caller_key(self.tools.context().origin());
                 self.ide.rebase_capability_call(call, &key, &wait.input);
@@ -1522,20 +1526,22 @@ pub(crate) fn start_diagnostics(
 ) -> Result<ToolStart, ToolError> {
     use crate::tool_waits::WaitFor;
     let d: ide_ai::tools::DiagnosticsInput = input.typed()?;
-    if let Some(full) = d.path.as_deref().and_then(|p| Some(s.root().ok()?.join(p))) {
+    if let Some(full) = d.path.as_deref().and_then(|p| s.one_name(p)) {
         let cx = s.tools.context();
         s.ide.analysis_used(&cx, &full);
         let doc = s.ide.documents().find(|doc| doc.path == full).map(|d| d.id);
         if let Some(doc) = doc.filter(|_| !s.resumed(call)) {
-            let changed = s.ide.refresh_from_disk(doc);
-            let mut what = WaitFor::Diagnosed { doc, asked: false };
-            if d.wait && (changed || !what.arrived(s.ide)) {
-                return Ok(s.wait_for(call, what, input, limits, start_diagnostics));
-            }
-            if changed {
-                let what = WaitFor::Fresh(doc);
-                return Ok(s.wait_for(call, what, input, limits, start_diagnostics));
-            }
+            let refresh = s.ide.refresh_from_disk(doc);
+            let what = if d.wait {
+                WaitFor::Diagnosed {
+                    doc,
+                    refresh,
+                    asked: 0,
+                }
+            } else {
+                WaitFor::Fresh(refresh)
+            };
+            return Ok(s.wait_for(call, what, input, limits, start_diagnostics));
         }
     }
     let out = s.diagnostics(d.path.as_deref(), limits)?;
@@ -1705,7 +1711,8 @@ pub(crate) fn start_open_for_analysis(
     let cx = s.tools.context();
     if a.release {
         // Always allowed: it only gives something up.
-        let had = s.ide.analysis_release(&cx, &s.root()?.join(&a.path));
+        let named = s.one_name(&a.path);
+        let had = named.is_some_and(|path| s.ide.analysis_release(&cx, &path));
         return done(Ok(ToolOutput {
             content: if had {
                 format!("{} is released.\n", a.path)
@@ -2050,7 +2057,15 @@ impl ToolSession<'_> {
             return Err(ToolError::new(ToolErrorKind::Denied, reason));
         }
         self.ide.share_path(&full).map_err(unavailable)?;
-        Ok(full)
+        // One name per file: another spelling of it (letter case, a link in
+        // the folder) is the same document, and never a second one.
+        match crate::workspace::canonicalize(&full) {
+            Ok(real) if real != full => {
+                self.ide.share_path(&real).map_err(unavailable)?;
+                Ok(real)
+            }
+            _ => Ok(full),
+        }
     }
 
     /// The document at workspace-relative `path`, open in the editor or
@@ -2075,9 +2090,17 @@ impl ToolSession<'_> {
         ))
     }
 
-    /// Before an answer about `doc`: pend the call when its file changed on
-    /// disk since it was read (another program's, or the agent's own,
-    /// edit); it is answered from the new text.
+    /// The path of the document that `path` in the open folder names,
+    /// however it is spelled.
+    fn one_name(&self, path: &str) -> Option<PathBuf> {
+        let named = self.root().ok()?.join(path);
+        Some(crate::workspace::canonicalize(&named).unwrap_or(named))
+    }
+
+    /// Before an answer about `doc`: pend the call until the open files it
+    /// depends on have been compared with disk (another program, or the
+    /// agent itself, may have edited them); it is answered from their text
+    /// as it is then.
     fn wait_until_fresh(
         &mut self,
         call: u64,
@@ -2086,10 +2109,10 @@ impl ToolSession<'_> {
         limits: &ToolLimits,
         start: crate::capabilities::StartFn,
     ) -> Option<ToolStart> {
-        if self.resumed(call) || !self.ide.refresh_from_disk(doc) {
+        if self.resumed(call) {
             return None;
         }
-        let what = crate::tool_waits::WaitFor::Fresh(doc);
+        let what = crate::tool_waits::WaitFor::Fresh(self.ide.refresh_from_disk(doc));
         Some(self.wait_for(call, what, input, limits, start))
     }
 

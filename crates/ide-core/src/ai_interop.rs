@@ -422,8 +422,9 @@ impl AiSession {
         self.register_external_agent_with(adapter, title, ide_ai::agent::AgentLimits::default())
     }
 
-    /// [`Self::register_external_agent`] with the agent's own limits; the
-    /// person's budgets still cap them when a run starts.
+    /// [`Self::register_external_agent`] with limits the host chose for
+    /// it, which may be above the built-in agent's; the person's budgets
+    /// still cap them when a run starts.
     pub fn register_external_agent_with(
         &mut self,
         adapter: Box<dyn ExternalAgent>,
@@ -440,15 +441,18 @@ impl AiSession {
             ide_ai::isolation::IsolatedAgent::spawn_waking(adapter, self.wake.clone())?,
         );
         self.agents
-            .register(AgentDescriptor {
-                id: info.id.clone().into(),
-                title: title.chars().take(80).collect::<String>().into(),
-                driver: AgentDriver::External {
-                    adapter: info.id.clone(),
+            .register_within(
+                AgentDescriptor {
+                    id: info.id.clone().into(),
+                    title: title.chars().take(80).collect::<String>().into(),
+                    driver: AgentDriver::External {
+                        adapter: info.id.clone(),
+                    },
+                    origin: adapter_origin(&info.id, "agent"),
+                    limits,
                 },
-                origin: adapter_origin(&info.id, "agent"),
                 limits,
-            })
+            )
             .map_err(|e| e.to_string())?;
         self.interop.agents.push((info.id.clone(), adapter));
         self.changed();

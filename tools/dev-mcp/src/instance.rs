@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::Options;
+use crate::workspace::{MARKER, Source, trial_folder};
 
 /// Prefix of every bridge line (`apps/desktop/src/agent_bridge.rs`).
 pub const PREFIX: &str = "SORITE-BRIDGE/1 ";
@@ -22,8 +23,6 @@ pub const CALL: Duration = Duration::from_secs(120);
 const EXIT: Duration = Duration::from_secs(15);
 /// Most bytes of Sorite's standard error kept in the log file.
 const MAX_LOG: u64 = 1024 * 1024;
-/// The marker Sorite checks before honouring `--bridge-share/--bridge-trust`.
-const FIXTURE_MARKER: &str = ".sorite-dogfood-fixture";
 /// Folders never copied from a fixture.
 const SKIPPED: &[&str] = &[".git", "target", "node_modules", ".venv", "bin", "obj"];
 /// Most files copied from a fixture.
@@ -52,7 +51,10 @@ pub struct Instance {
     pub ended: bool,
     /// Why Sorite ended the run, once it said.
     pub ended_why: Option<String>,
+    /// The adapter's own temporary folder (profile, caches, log, copy).
     folder: PathBuf,
+    /// The workspace Sorite opened: in `folder`, or the trial runner's.
+    work: PathBuf,
     keep: bool,
     next: u64,
     started: Instant,
@@ -86,25 +88,31 @@ fn copy_tree(from: &Path, to: &Path, count: &mut usize) -> Result<(), String> {
 }
 
 impl Instance {
-    /// Copy the fixture, write an isolated profile, start Sorite on it.
+    /// Copy the fixture (or check the trial's folder), write an isolated
+    /// profile, start Sorite on it.
     pub fn start(options: &Options) -> Result<Self, String> {
-        if !options.fixture.is_dir() {
-            return Err(format!("{} is not a folder", options.fixture.display()));
-        }
+        let shared = match &options.source {
+            Source::Copy(fixture) if !fixture.is_dir() => {
+                return Err(format!("{} is not a folder", fixture.display()));
+            }
+            Source::Copy(_) => None,
+            Source::Trial { folder, name } => {
+                let own = std::env::current_exe().map_err(|e| e.to_string())?;
+                Some(trial_folder(folder, name, &[&options.sorite, &own])?)
+            }
+        };
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         let folder =
             std::env::temp_dir().join(format!("sorite-dogfood-{}-{stamp}", std::process::id()));
-        let work = folder.join("work");
+        let work = shared.unwrap_or_else(|| folder.join("work"));
         let config = folder.join("config");
-        let mut count = 0;
-        copy_tree(&options.fixture, &work, &mut count)?;
-        std::fs::write(
-            work.join(FIXTURE_MARKER),
-            "disposable copy (sorite-dev-mcp)\n",
-        )
-        .map_err(|e| e.to_string())?;
+        if let Source::Copy(fixture) = &options.source {
+            copy_tree(fixture, &work, &mut 0)?;
+            std::fs::write(work.join(MARKER), "disposable copy (sorite-dev-mcp)\n")
+                .map_err(|e| e.to_string())?;
+        }
         std::fs::create_dir_all(&config).map_err(|e| e.to_string())?;
         // AI on, no model provider: the external agent brings its own
         // model. Budgets stay at the defaults (24 tool calls, 10 minutes a
@@ -165,6 +173,11 @@ impl Instance {
                 command.env(name, value);
             }
         }
+        if matches!(options.source, Source::Trial { .. }) {
+            // Build output of Sorite's language servers stays out of the
+            // runner's folder.
+            command.env("CARGO_TARGET_DIR", folder.join("target"));
+        }
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -189,10 +202,16 @@ impl Instance {
             ended: false,
             ended_why: None,
             folder,
+            work,
             keep: options.keep,
             next: 0,
             started: Instant::now(),
         })
+    }
+
+    /// The workspace Sorite opened.
+    pub fn work(&self) -> &Path {
+        &self.work
     }
 
     /// The temporary folder (workspace copy, profile, log).
@@ -318,7 +337,8 @@ impl Instance {
     }
 
     /// Close the bridge, wait for Sorite to exit (kill it past the
-    /// bound), and remove the temporary folder unless kept.
+    /// bound), and remove the temporary folder unless kept. A trial's
+    /// folder is its runner's and stays as it is.
     pub fn stop(&mut self) {
         self.stdin = None;
         let deadline = Instant::now() + EXIT;

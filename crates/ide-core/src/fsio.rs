@@ -85,13 +85,6 @@ impl Fingerprint {
         self.len == other.len && self.content == other.content
     }
 
-    /// Whether the metadata at `path` proves this version is still the one
-    /// there. `false` means the content has to be looked at.
-    pub(crate) fn is_current(&self, path: &Path) -> bool {
-        fs::symlink_metadata(path)
-            .is_ok_and(|meta| meta.is_file() && self.same_metadata(&meta) && !self.racy())
-    }
-
     /// Cheap check used while polling: unchanged metadata means unchanged
     /// file for cooperating writers.
     fn same_metadata(&self, meta: &Metadata) -> bool {

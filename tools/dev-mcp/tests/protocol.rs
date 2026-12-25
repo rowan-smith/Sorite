@@ -30,8 +30,13 @@ impl Client {
     }
 
     fn start_with(sorite: &str, fixture: &std::path::Path, extra: &[&str]) -> Self {
+        let fixture = fixture.to_str().unwrap();
+        Self::start_on(sorite, &["--fixture", fixture], extra)
+    }
+
+    fn start_on(sorite: &str, workspace: &[&str], extra: &[&str]) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_sorite-dev-mcp"));
-        command.args(["--sorite", sorite, "--fixture"]).arg(fixture);
+        command.args(["--sorite", sorite]).args(workspace);
         command.args(extra);
         let mut child = command
             .stdin(Stdio::piped())
@@ -101,6 +106,29 @@ impl Client {
     fn request(&mut self, id: u64, method: &str, params: Value) -> Value {
         self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
         self.response(&json!(id))
+    }
+
+    /// One tool call: whether it was answered, and its text.
+    fn call(&mut self, id: u64, tool: &str, arguments: Value) -> (bool, String) {
+        let name = format!("sorite__{tool}__v1");
+        let params = json!({"name": name, "arguments": arguments});
+        let got = self.request(id, "tools/call", params);
+        let text = got["result"]["content"][0]["text"].as_str();
+        (
+            got["result"]["isError"] == false,
+            text.map_or_else(|| got.to_string(), str::to_owned),
+        )
+    }
+
+    /// Close the client's side; the adapter and Sorite end.
+    fn finish(mut self) -> Vec<String> {
+        self.stdin = None;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while self.child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "the adapter exits");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        self.stderr.iter().collect()
     }
 }
 
@@ -348,8 +376,171 @@ fn a_session_ends_at_the_operators_limit_and_none_exceeds_the_ceiling() {
     );
     assert!(third.to_string().contains("limit"), "{third}");
 
+    // More than an agent may otherwise make (24) is really given.
+    let raised = ["--share", "--calls", "26"];
+    let mut c = Client::start_with(&sorite, fixture.path(), &raised);
+    c.request(1, "tools/list", json!({}));
+    for n in 1..=27 {
+        let (ok, text) = c.call(n + 1, "list_files", json!({}));
+        assert_eq!(ok, n <= 26, "call {n}: {text}");
+        assert_eq!(text.contains("tool call limit"), n == 27, "{text}");
+    }
+
     let mut c = Client::start_with(&sorite, fixture.path(), &["--share", "--calls", "121"]);
     let list = c.request(1, "tools/list", json!({"_meta": meta("2026-07-28")}));
     let message = list["error"]["message"].as_str().unwrap_or_default();
     assert!(message.contains("1 to 120 tool calls"), "{list}");
+}
+
+/// Every file under `root` with its text.
+fn files(root: &std::path::Path) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut folders = vec![root.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let name = path.strip_prefix(root).unwrap().to_str().unwrap();
+                let text = std::fs::read_to_string(&path).unwrap();
+                out.insert(name.replace('\\', "/"), text);
+            }
+        }
+    }
+    out
+}
+
+/// P4-034B, for P4H-018: in a benchmark trial the agent edits the very
+/// folder Sorite has open. What it edits, renames, deletes and configures
+/// is what the next question is answered from; the folder stays its
+/// runner's. The "agent" here is this test, writing with ordinary file
+/// operations.
+#[test]
+#[ignore = "needs Sorite built with dev-agent-bridge, a display and rust-analyzer"]
+fn a_trials_folder_is_shared_with_the_agent_and_left_as_it_made_it() {
+    let Some(sorite) = sorite() else {
+        panic!("set SORITE_DEV_MCP_SORITE");
+    };
+    let trial = fixture();
+    let root = std::fs::canonicalize(trial.path()).unwrap();
+    let at = |name: &str| root.join(name);
+    let folder = ["--workspace", root.to_str().unwrap(), "--trial", "t-1"];
+    // Without the runner's marker it is just somebody's folder.
+    let mut c = Client::start_on(&sorite, &folder, &["--share", "--trust"]);
+    assert!(!c.child.wait().unwrap().success());
+    let why: Vec<String> = c.stderr.iter().collect();
+    assert!(why[0].contains("not a trial folder"), "{why:?}");
+
+    let write = |name: &str, text: &str| std::fs::write(at(name), text).unwrap();
+    write(".sorite-dogfood-fixture", "sorite-trial/1 t-1\n");
+    write(
+        "Cargo.lock",
+        "version = 4\n\n[[package]]\nname = \"shop\"\nversion = \"0.1.0\"\n",
+    );
+    write(
+        "src/lib.rs",
+        "pub mod till;\npub fn with_vat(net: i64) -> i64 {\n    net * 12 / 10\n}\n",
+    );
+    write(
+        "src/till.rs",
+        "pub fn total(net: i64) -> i64 {\n    crate::with_vat(net)\n}\n",
+    );
+    let mut c = Client::start_on(&sorite, &folder, &["--share", "--trust"]);
+    c.request(0, "tools/list", json!({}));
+    let lib = json!({"path": "src/lib.rs", "wait": true});
+    let (ok, text) = c.call(1, "open_for_analysis", lib.clone());
+    assert!(ok, "{text}");
+    let uses = json!({"path": "src/lib.rs", "line": 2, "column": 10});
+    let (ok, text) = c.call(2, "references", uses.clone());
+    assert!(ok && text.contains("src/till.rs:2"), "{text}");
+    let (ok, text) = c.call(3, "diagnostics", lib.clone());
+    assert!(ok && text.contains("No problems."), "{text}");
+
+    // An edit that breaks a caller in another file.
+    let lib_text = std::fs::read_to_string(at("src/lib.rs")).unwrap();
+    write("src/lib.rs", &lib_text.replace("with_vat", "add_vat"));
+    // Not analysed is said, never "no problems".
+    let till = json!({"path": "src/till.rs", "wait": true});
+    let (ok, text) = c.call(4, "diagnostics", till.clone());
+    assert!(ok && text.contains("it has not been checked"), "{text}");
+    c.call(20, "open_for_analysis", till.clone());
+    let (ok, text) = c.call(5, "diagnostics", till);
+    assert!(ok && text.contains("with_vat"), "{text}");
+    write(
+        "src/till.rs",
+        "pub fn total(net: i64) -> i64 {\n    crate::add_vat(net)\n}\n",
+    );
+    let (ok, text) = c.call(6, "diagnostics", lib.clone());
+    assert!(ok && text.contains("No problems."), "{text}");
+
+    // A file renamed, another one's text following it.
+    std::fs::rename(at("src/till.rs"), at("src/desk.rs")).unwrap();
+    let lib_text = std::fs::read_to_string(at("src/lib.rs")).unwrap();
+    write("src/lib.rs", &lib_text.replace("mod till", "mod desk"));
+    let (ok, text) = c.call(7, "diagnostics", lib.clone());
+    assert!(ok && text.contains("No problems."), "{text}");
+    let (ok, text) = c.call(8, "references", uses);
+    assert!(ok && text.contains("src/desk.rs:2"), "{text}");
+    assert!(!text.contains("till.rs"), "the old name is gone: {text}");
+
+    // Deleted: no answer from the text that was there.
+    write(
+        "src/lib.rs",
+        "pub fn add_vat(net: i64) -> i64 {\n    net\n}\n",
+    );
+    let desk = json!({"path": "src/desk.rs", "wait": true});
+    let (ok, text) = c.call(9, "open_for_analysis", desk.clone());
+    assert!(ok, "{text}");
+    std::fs::remove_file(at("src/desk.rs")).unwrap();
+    let (ok, text) = c.call(10, "diagnostics", desk);
+    assert!(!text.contains("No problems."), "{ok}: {text}");
+    let at_total = json!({"path": "src/desk.rs", "line": 1, "column": 8});
+    let (ok, text) = c.call(21, "references", at_total);
+    assert!(!ok && text.contains("was deleted"), "{text}");
+    let read = json!({"path": "src/desk.rs", "start_line": 1, "end_line": 1});
+    let (ok, text) = c.call(11, "read_range", read);
+    assert!(!ok, "{text}");
+
+    // The project's configuration.
+    std::fs::create_dir_all(at("tax/src")).unwrap();
+    write("tax/src/lib.rs", "pub fn rate() -> i64 {\n    20\n}\n");
+    write(
+        "tax/Cargo.toml",
+        "[package]\nname = \"tax\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    let manifest = std::fs::read_to_string(at("Cargo.toml")).unwrap();
+    write(
+        "Cargo.toml",
+        &format!("{manifest}\n[dependencies]\ntax = {{ path = \"tax\" }}\n"),
+    );
+    write(
+        "src/lib.rs",
+        "pub fn add_vat(net: i64) -> i64 {\n    net * (100 + tax::rate()) / 100\n}\n",
+    );
+    let (ok, text) = c.call(12, "project_info", json!({"wait": true}));
+    assert!(ok && text.contains("tax"), "{text}");
+    let (ok, text) = c.call(13, "diagnostics", lib);
+    assert!(ok && text.contains("No problems."), "{text}");
+
+    let mut made = files(&root);
+    let log = c.finish();
+    // The folder is what the agent made of it; the adapter's own files
+    // are gone, and there was never a copy among them.
+    let mut left = files(&root);
+    assert!(made.remove("Cargo.lock").is_some() && left.remove("Cargo.lock").is_some());
+    assert_eq!(left, made);
+    let expected = [
+        ".sorite-dogfood-fixture",
+        "Cargo.toml",
+        "src/lib.rs",
+        "tax/Cargo.toml",
+        "tax/src/lib.rs",
+    ];
+    assert_eq!(left.keys().collect::<Vec<_>>(), expected);
+    let own = log
+        .iter()
+        .find_map(|l| l.split_once("its own files are in ").map(|(_, p)| p))
+        .expect("the adapter names its folder");
+    assert!(!std::path::Path::new(own).exists(), "{own} removed");
 }

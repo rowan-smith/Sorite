@@ -63,6 +63,7 @@ No productivity improvement is claimed without comparative evidence from layer 2
 | Proof of a task | `bench.py check --run`: the hidden check must fail on the start state and pass with `reference.patch`, and the repository's tests must pass both times |
 | Trial order | `bench.py plan --trials N --seed S`: pairs of both arms, each in an order drawn from the seed |
 | One trial | `bench.py trial`: a fresh start state, the agent's command, process-tree memory and CPU, its output, the files it changed, then the separate check |
+| Shared folder | In the Sorite arm the adapter opens the agent's own trial folder ([how](../architecture/platform/external-agent-dogfooding.md#p4-034b)). Edits, renames, deletions and project changes are tested end to end with rust-analyzer ([evidence](./phase-4-validation.md#p4-034b-safeguards)). Both arms start from the same files, the marker included |
 | Layer 1 | `bench.py layer1`: four scripted cases with known answers, one of them a refusal, through the development adapter's CLI |
 
 Checks that call no model run with the other tool tests (`tools/ci/test_agent_bench.py`).
@@ -74,7 +75,6 @@ First layer 1 run (2026-12-24, debug build, Linux VM with other builds running, 
 ### Not ready yet
 
 - **Tokens, cost, tool calls and capability use.** A trial records them as absent, because they come from the agent client's own records and no client is signed in here. Each client needs a reader.
-- **What Sorite sees.** The adapter opens a copy of the start state, so it does not see edits that the agent makes in its own folder. A model comparison needs a design for this first; [P4-034B](./phase-4-validation.md#p4-034a-owner) is the related work.
 - **Memory of the arms.** The sampler reads the tree twice a second from `/proc`, so it runs on Linux only and misses shorter peaks and processes that detach.
 - **Isolation.** The agent's folder is separate from the hidden files, but this is not a sandbox. Model trials need a disposable container without this repository in it.
 - **Coverage.** Two small tasks and four cases are enough to test the infrastructure, not to compare agents. Corpus tasks for diagnosis, features and multi-language changes are still to be written.

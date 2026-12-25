@@ -116,10 +116,12 @@ claude mcp remove sorite-dev     # when you are done
 
 With a desktop session, call the adapter directly instead of through `xvfb-run`. Do not commit an MCP configuration that launches it automatically.
 
-**What the flags mean.** `--share` is your decision to let the external agent read the copy: without it Sorite refuses the run, because an external agent's reads have no request preview. `--trust` trusts the copy, so language servers may start and run its build scripts; use it only for fixtures you trust. Both apply only to the copy the adapter made, never to another folder.
+**What the flags mean.** `--share` is your decision to let the external agent read the copy: without it Sorite refuses the run, because an external agent's reads have no request preview. `--trust` trusts the copy, so language servers may start and run its build scripts; use it only for fixtures you trust. Both apply only to the disposable workspace, never to another folder.
 
 **What it can do.** Sorite's Query-class agent tools: project information, file listing, text search, indexed symbols, read ranges, diagnostics, definitions and references (after `open_for_analysis`, which needs `--trust`), framework facts, affected tests, task results and debugger snapshots. It cannot propose or apply changes, run tasks or commands, approve anything or change trust and sharing. A run may make 24 tool calls and last 10 minutes (Sorite's limit for external agents); after that the client gets the reason and the adapter exits. Reconnect for a new run, or start it with `--calls <N>` (at most 120) and `--minutes <N>` (at most 30) for work that needs more. These apply only to the disposable copy of a development session; Sorite's own limits do not change.
 
 **Watching it.** The Sorite window opens the Agents window, where the run's card shows its origin, what it is doing, its tool calls and **Stop**. Closing the client, **Stop**, turning AI off or the run's limit each end the run; the adapter then stops Sorite and deletes the copy.
+
+**Sharing one folder with the agent.** A benchmark trial needs the agent and Sorite to work on the same files. Its runner makes a disposable folder outside any checkout, writes `sorite-trial/1 <name>` into `.sorite-dogfood-fixture` there, and starts the adapter with `--workspace <folder> --trial <name>` instead of `--fixture`. Sorite then answers about what the agent has just written. The runner keeps the folder and removes it. `tools/agent-bench` does this for you.
 
 **After changing files yourself.** Ask with `"wait": true`: `project_info` then reads the project files again, and `diagnostics` answers once the language server and its check (`cargo check` for Rust) have seen the current text.

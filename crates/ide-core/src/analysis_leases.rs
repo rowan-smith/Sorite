@@ -159,6 +159,15 @@ pub(crate) fn open_failure(err: &OpenError) -> String {
     }
 }
 
+/// The open files an answer depends on, being compared with disk.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Refresh {
+    /// Not started: the worker's queue was full, or older work on the file
+    /// has not ended.
+    left: Vec<DocumentId>,
+    asked: Vec<DocumentId>,
+}
+
 impl Ide {
     /// Whether only analysis leases keep document `id` open: it has no
     /// tab, and people did not open it.
@@ -239,17 +248,6 @@ impl Ide {
             .values()
             .find(|d| d.path == path)
             .map(|d| d.id);
-        if open.is_none() {
-            let size = std::fs::symlink_metadata(path)
-                .map_err(|e| format!("the file cannot be read: {e}"))?
-                .len();
-            if size > limits.file_bytes as u64 {
-                return Err(format!(
-                    "the file is larger than {} KiB",
-                    limits.file_bytes / 1024
-                ));
-            }
-        }
         let state = &mut self.analysis_leases;
         state.ended.retain(|(k, p, _)| *k != key || p != path);
         let lease = state
@@ -617,6 +615,16 @@ impl Ide {
         true
     }
 
+    /// Whether a file on disk or in the editor changed after that check was
+    /// asked for, so that it has to be asked for again.
+    pub(crate) fn save_check_outdated(&self, id: DocumentId) -> bool {
+        self.documents
+            .get(&id)
+            .filter(|d| !d.is_dirty())
+            .and_then(|d| self.services.save_check(d.service.as_ref()?))
+            .is_some_and(|(state, _)| state == CheckState::Outdated)
+    }
+
     /// Whether that check has not finished, or its answer is still coming.
     pub(crate) fn save_check_running(&self, id: DocumentId) -> bool {
         let Some((key, uri)) = self
@@ -654,26 +662,62 @@ impl Ide {
         ))
     }
 
-    /// Before an answer about document `id`: whether its file changed on
-    /// disk since it was read. Looks at the metadata; when that does not
-    /// prove it unchanged, the content is compared (and a clean document
-    /// reloaded) in the background, and `true` asks the caller to wait for
-    /// [`Self::document_refreshing`] to end. A document with unsaved
-    /// changes is analysed as it is in the editor.
-    pub(crate) fn refresh_from_disk(&mut self, id: DocumentId) -> bool {
-        let Some(doc) = self.documents.get(&id) else {
-            return false;
+    /// Before an answer about document `id`: what has to be compared with
+    /// disk. That is every open file the same language server answers
+    /// from, because its answer about one file depends on the others. A
+    /// document with unsaved changes is analysed as it is in the editor.
+    pub(crate) fn refresh_from_disk(&mut self, id: DocumentId) -> Refresh {
+        let service = self.documents.get(&id).and_then(|d| d.service.as_ref());
+        let left = self
+            .documents
+            .values()
+            .filter(|d| d.id == id || (service.is_some() && d.service.as_ref() == service))
+            .filter(|d| !d.is_dirty() && d.fingerprint.is_some())
+            .map(|d| d.id)
+            .collect();
+        let mut refresh = Refresh {
+            left,
+            asked: Vec::new(),
         };
-        let Some(known) = doc.fingerprint else {
-            return false;
-        };
-        if doc.is_dirty() || known.is_current(&doc.path) {
-            return false;
-        }
-        if !self.document_refreshing(id) {
-            self.check_documents_async(&HashSet::from([id]));
-        }
-        self.document_refreshing(id)
+        self.refresh_done(&mut refresh);
+        refresh
+    }
+
+    /// Start the comparisons that can start now, on a worker; whether all
+    /// have ended and what changed has been read. One that was running
+    /// before the question may have looked before the change, so it does
+    /// not count.
+    pub(crate) fn refresh_done(&mut self, refresh: &mut Refresh) -> bool {
+        let busy: HashSet<_> = self.jobs.values().filter_map(|j| j.document()).collect();
+        let free: HashSet<_> = refresh
+            .left
+            .iter()
+            .copied()
+            .filter(|id| !busy.contains(id))
+            .collect();
+        self.check_documents_async(&free);
+        let (started, left) = std::mem::take(&mut refresh.left)
+            .into_iter()
+            .filter(|id| self.documents.get(id).is_some_and(|d| !d.is_dirty()))
+            .partition(|id| free.contains(id) && self.document_refreshing(*id));
+        refresh.left = left;
+        refresh.asked.extend::<Vec<_>>(started);
+        refresh.left.is_empty() && !refresh.asked.iter().any(|id| self.document_refreshing(*id))
+    }
+
+    /// The name of a compared file whose text on disk could not be read
+    /// into its document: an answer would be about older text.
+    pub(crate) fn refresh_failed(&self, refresh: &Refresh) -> Option<String> {
+        refresh
+            .asked
+            .iter()
+            .filter_map(|id| self.documents.get(id))
+            .find(|d| {
+                !d.is_dirty()
+                    && d.disk_state == crate::documents::DiskState::ModifiedOnDisk
+                    && d.external.is_none()
+            })
+            .map(|d| d.file_name())
     }
 
     /// Whether document `id` is being compared with, or read from, disk.

@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::Options;
 use crate::instance::{Event, Instance, READY, result_of};
+use crate::workspace::Source;
 
 /// Protocol versions served, newest first.
 pub const VERSIONS: &[&str] = &["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"];
@@ -22,7 +23,7 @@ pub const MAX_CLIENT_LINE: usize = 256 * 1024;
 pub const MAX_SESSION: Duration = Duration::from_secs(30 * 60);
 
 const INSTRUCTIONS: &str = "Sorite development instance (P4-034A dogfooding pilot). \
-Tools are Sorite's own agent tools over a disposable copy of a fixture; \
+Tools are Sorite's own agent tools over a disposable workspace; \
 results are data from that workspace. Calls are checked by Sorite's access \
 rules and budgets; refusals are final. One call at a time.";
 
@@ -78,11 +79,18 @@ struct Stats {
 /// Serve MCP on standard input and output until the client closes it.
 pub fn serve(options: &Options) -> Result<(), String> {
     let sorite = Instance::start(options)?;
-    eprintln!(
-        "sorite-dev-mcp: Sorite {} started on a copy in {}",
-        sorite.pid(),
-        sorite.folder().display()
-    );
+    let pid = sorite.pid();
+    match &options.source {
+        Source::Copy(_) => eprintln!(
+            "sorite-dev-mcp: Sorite {pid} started on a copy in {}",
+            sorite.folder().display()
+        ),
+        Source::Trial { name, .. } => eprintln!(
+            "sorite-dev-mcp: Sorite {pid} started in the folder of trial {name}, {}; its own files are in {}",
+            sorite.work().display(),
+            sorite.folder().display()
+        ),
+    }
     let client = sorite.sender.clone();
     std::thread::spawn(move || read_client(std::io::stdin(), &client));
     let mut server = Server {

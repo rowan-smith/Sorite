@@ -1375,6 +1375,96 @@ fn a_waiting_read_ends_at_its_bound_and_when_cancelled_and_loses_no_report() {
     assert_eq!(got["items"][0]["operation"], operation, "{got}");
 }
 
+/// Each wait is for the stop still owed: one that came before the call is
+/// answered at once, and never again for the next step.
+#[test]
+fn a_stop_reported_before_the_wait_is_delivered_once_and_to_its_own_operation() {
+    let mut f = fixture();
+    f.mode.lock().unwrap().args = vec!["--delay".into(), "stackTrace=60".into()];
+    let cx = approve(&mut f.ide, None);
+    let id = agent_at_3(&mut f, &cx);
+    let stops = json!({"session": id, "what": "stops"});
+    let mut last = 0;
+    for early in [true, false, true, false] {
+        let line = line_of(&f.ide, id);
+        let at = here(&f.ide, id);
+        let operation = f.ide.agent_resume(&cx, at, Resume::StepOver).unwrap();
+        assert!(operation > last);
+        last = operation;
+        if early {
+            // The stop and its location are there before anyone waits.
+            wait(&mut f.ide, "the stop", |ide| {
+                line_of(ide, id).is_some_and(|l| Some(l) != line)
+            });
+        }
+        let ticket = read_waiting(&mut f, &cx, stops.clone());
+        let got = answer(&mut f, ticket).unwrap();
+        assert_eq!(got["items"].as_array().unwrap().len(), 1, "{got}");
+        assert_eq!(got["items"][0]["operation"], operation, "{got}");
+    }
+}
+
+/// A stop whose location is still to come belongs to the operation that
+/// made it: nothing new starts before it is complete, so a late answer
+/// cannot be taken for the next stop.
+#[test]
+fn the_next_step_waits_until_the_last_stops_location_has_arrived() {
+    let mut f = fixture();
+    f.mode.lock().unwrap().args = vec!["--delay".into(), "stackTrace=200".into()];
+    let cx = approve(&mut f.ide, None);
+    let id = agent_at_3(&mut f, &cx);
+    let at = here(&f.ide, id);
+    let first = f.ide.agent_resume(&cx, at, Resume::StepOver).unwrap();
+    let before = stop_of(&f.ide, id);
+    wait(&mut f.ide, "the first stop, not its place", |ide| {
+        stop_of(ide, id) > before
+            && ide
+                .debug_session_by_id(id)
+                .is_some_and(|s| s.stop_info().is_some())
+    });
+    assert_eq!(line_of(&f.ide, id), None, "its place is still to come");
+    let at = here(&f.ide, id);
+    let early = reason(f.ide.agent_resume(&cx, at, Resume::StepOver));
+    assert!(early.contains("StateChangingInFlight"), "{early}");
+
+    let stops = json!({"session": id, "what": "stops"});
+    let mut expected = (first, 4);
+    for _ in 0..2 {
+        let ticket = read_waiting(&mut f, &cx, stops.clone());
+        let got = answer(&mut f, ticket).unwrap();
+        assert_eq!(got["items"].as_array().unwrap().len(), 1, "{got}");
+        assert_eq!(got["items"][0]["operation"], expected.0, "{got}");
+        assert_eq!(got["items"][0]["line"], expected.1, "{got}");
+        if expected.0 == first {
+            let at = here(&f.ide, id);
+            let second = f.ide.agent_resume(&cx, at, Resume::StepOver).unwrap();
+            expected = (second, 5);
+        }
+    }
+}
+
+/// The debugged program is ended while a call waits for its next stop.
+#[test]
+fn a_wait_ends_when_the_debugged_program_does() {
+    let mut f = fixture();
+    f.mode.lock().unwrap().args = vec!["--delay".into(), "next=20000".into()];
+    let cx = approve(&mut f.ide, None);
+    let id = agent_at_3(&mut f, &cx);
+    let at = here(&f.ide, id);
+    f.ide.agent_resume(&cx, at, Resume::StepOver).unwrap();
+    let ticket = read_waiting(&mut f, &cx, json!({"session": id, "what": "stops"}));
+    assert!(f.ide.poll_capability(ticket).is_none(), "still running");
+    let started = Instant::now();
+    f.ide.debug_stop_session(id);
+    let got = answer(&mut f, ticket).unwrap();
+    let last = got["items"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last["reason"], "ended", "{got}");
+    assert!(
+        started.elapsed() < Duration::from_secs(15),
+        "not at the bound"
+    );
+}
+
 /// Nothing of the session reaches a call that waited when the person
 /// interrupted, took over or ended it.
 #[test]

@@ -2623,6 +2623,9 @@ impl Ide {
                 if background {
                     // The notice follows when the reload is applied.
                     if let Err(err) = self.start_reload(id, true) {
+                        if let Some(doc) = self.documents.get_mut(&id) {
+                            doc.disk_state = DiskState::ModifiedOnDisk;
+                        }
                         events.push(IdeEvent::Notice(Notice::Warning(format!(
                             "{name} changed on disk: {err}"
                         ))));

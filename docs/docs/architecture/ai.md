@@ -184,20 +184,21 @@ stateDiagram-v2
 - **Not shown.** A leased file has no tab, raises no notice and changes nobody's read revision. Frontends list `Ide::editor_documents()`, never `documents()`.
 - **Bounded.** 8 files a caller, 32 in all, 256 KiB each, 5 minutes unused and 30 minutes at most.
 - **Permissions.** Each call passes the usual access check (trust and sharing). Withdrawing either closes the file. The language server is the one trust already allows.
-- **Files changed by others.** Before an answer, the file is compared with the disk and read again if it changed, whether or not the watcher noticed it.
+- **One name.** A file reached under another spelling, or through an overlapping open folder, is the same document. A path that goes through a link is refused, as for every other agent read.
+- **Files changed by others.** Before an answer, every open file of the same language server is compared with the disk on a worker, and read again if it changed, whether or not the watcher noticed it. The answer about one file depends on the others. If the comparison cannot be made in time, the call is refused and never answered from older text.
 
-**What "no problems" means.** Some servers leave part of the work to a check on the saved files: rust-analyzer leaves most name and type errors to `cargo check`. A provider names that check (`ServerConfig::save_check`, provider contract 3.31). `sorite.diagnostics` with `wait` has it run and answers when it has finished. Without `wait`, or when unsaved changes keep it from seeing the text, the answer says which check is missing instead of "No problems.".
+**What "no problems" means.** Some servers leave part of the work to a check on the saved files: rust-analyzer leaves most name and type errors to `cargo check`. A provider names that check (`ServerConfig::save_check`, provider contract 3.31). `sorite.diagnostics` with `wait` has it run and answers when it has finished. If a file changes meanwhile, the check is asked for again, at most three times a call. Without `wait`, or when unsaved changes keep it from seeing the text, the answer says which check is missing instead of "No problems.".
 
 #### Waiting instead of asking again {#agent-waits}
 
-A tool call that takes `wait` stays in flight until its result is there (`tool_waits.rs`). It counts as one call and one operation however long it takes. It is cancelled like any other call, and it ends after 45 seconds with the state as it is then, never with an error. If the person interrupts, takes over or ends the agent session meanwhile, nothing of the session is delivered.
+A tool call that takes `wait` stays in flight until its result is there (`tool_waits.rs`). It counts as one call and one operation however long it takes. It is cancelled like any other call, and it ends after 45 seconds with the state as it is then. If the person interrupts, takes over or ends the agent session meanwhile, nothing of the session is delivered.
 
 | Tool | Waits for |
 |---|---|
 | `open_for_analysis` | the file to be read, and its server to have loaded the project |
 | `diagnostics` | the server's report on the current text, and its check on saved files |
 | `project_info` | the project files to be read again |
-| `debug_read` | the stop report, or the stack, scopes or variables asked for |
+| `debug_read` | the stop report, or the stack, scopes or variables asked for. A stop belongs to the operation that caused it, and the next step is refused until that stop's location is known |
 | `tests_results` | the test run and its coverage |
 | `profile_read`, `artifact_read` | the capture or the inspection |
 | `http_approval`, `http_result` | the person's decision, or the answer |

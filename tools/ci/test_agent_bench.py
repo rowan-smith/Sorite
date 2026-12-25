@@ -42,14 +42,14 @@ class Manifest(unittest.TestCase):
 
 @unittest.skipIf(sys.platform == "win32", "the reference solution is applied with patch")
 class Trials(unittest.TestCase):
-    def trial(self, script, seconds=60):
+    def trial(self, script, seconds=60, arm="baseline", adapter=None):
         """One scripted trial of a Python program in the workspace."""
         doc = copy.deepcopy(bench.load())
         doc["tasks"][TASK]["seconds"] = seconds
         with tempfile.TemporaryDirectory() as tmp:
             args = argparse.Namespace(
-                task=TASK, arm="baseline", out=str(Path(tmp) / "out"), cache=tmp, adapter=None, sorite=None,
-                model=None, scripted=True, agent=[sys.executable, "-c", script, "{prompt}", "{workspace}"],
+                task=TASK, arm=arm, out=str(Path(tmp) / "out"), cache=tmp, adapter=adapter, sorite=adapter,
+                model=None, scripted=True, agent=[sys.executable, "-c", script, "{prompt}", "{workspace}", "{mcp}"],
             )
             record = bench.trial(args, doc)
             self.assertEqual(json.loads((Path(tmp) / "out" / "result.json").read_text()), record)
@@ -84,6 +84,20 @@ class Trials(unittest.TestCase):
         self.assertFalse(record["verification"]["correct"])
         self.assertTrue(record["verification"]["regression"]["passed"], "the real tests were put back")
         self.assertEqual(record["verification"]["protected_paths_restored"], ["tests"])
+
+    def test_sorite_is_given_the_agents_own_folder(self):
+        record = self.trial(
+            "import json, os, sys\n"
+            "server = json.load(open(sys.argv[3]))['mcpServers']['sorite-dev']['args']\n"
+            "assert '--fixture' not in server\n"
+            "folder, name = (server[server.index(f) + 1] for f in ('--workspace', '--trial'))\n"
+            "assert folder == os.path.realpath('.') == sys.argv[2]\n"
+            "assert open('.sorite-dogfood-fixture').read() == f'sorite-trial/1 {name}\\n'\n",
+            arm="sorite",
+            adapter=sys.executable,
+        )
+        self.assertEqual(record["run"]["exit"], 0)
+        self.assertEqual(record["changed_files"], [], "the marker is in the start state of both arms")
 
     def test_the_time_limit_ends_the_run_and_is_recorded(self):
         record = self.trial("import time; time.sleep(120)", seconds=1)

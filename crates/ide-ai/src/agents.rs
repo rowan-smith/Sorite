@@ -82,7 +82,18 @@ impl Agents {
     /// Add an entry. Only built-in entries use `sorite.` ids or the
     /// built-in driver; an external entry's limits are capped at the
     /// built-in agent's.
-    pub fn register(&mut self, mut agent: AgentDescriptor) -> Result<(), AgentRegisterError> {
+    pub fn register(&mut self, agent: AgentDescriptor) -> Result<(), AgentRegisterError> {
+        self.register_within(agent, AgentLimits::default())
+    }
+
+    /// [`Self::register`] with another ceiling than the built-in agent's.
+    /// The host's own choice, never the agent's: a development session its
+    /// operator gave more calls (P4-034B).
+    pub fn register_within(
+        &mut self,
+        mut agent: AgentDescriptor,
+        most: AgentLimits,
+    ) -> Result<(), AgentRegisterError> {
         if self.get(&agent.id).is_some() {
             return Err(AgentRegisterError::Duplicate(agent.id.into_owned()));
         }
@@ -95,7 +106,7 @@ impl Agents {
             return Err(AgentRegisterError::Full);
         }
         if agent.origin != Origin::BuiltIn {
-            agent.limits = cap(agent.limits, AgentLimits::default());
+            agent.limits = cap(agent.limits, most);
         }
         self.entries.push(agent);
         Ok(())

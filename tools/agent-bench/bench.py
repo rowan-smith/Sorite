@@ -43,6 +43,7 @@ import os
 import platform
 import random
 import re
+import secrets
 import shutil
 import signal
 import subprocess
@@ -57,6 +58,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 MANIFEST = HERE / "tasks.toml"
 CORPUS = ROOT / "tools" / "perf" / "corpus.toml"
+# Marks a trial's folder for the adapter (tools/dev-mcp/src/workspace.rs).
+MARKER = ".sorite-dogfood-fixture"
 KINDS = {"bug-fix", "refactor", "feature", "diagnosis", "multi-language"}
 ARMS = ("baseline", "sorite")
 TASK_KEYS = {"kind", "source", "statement", "verify", "regression", "protected", "seconds"}
@@ -352,16 +355,24 @@ def trial(args: argparse.Namespace, doc: dict) -> dict:
     out.mkdir(parents=True)
     cache = Path(args.cache)
     with tempfile.TemporaryDirectory(prefix="bench-trial-") as tmp:
-        work, prompt = Path(tmp) / "work", Path(tmp) / "prompt.txt"
+        # The adapter takes the folder only under its real path.
+        tmp = Path(tmp).resolve()
+        work, prompt = tmp / "work", tmp / "prompt.txt"
         start_state(task["source"], work, cache)
+        # In both arms, so that they start from the same files.
+        name = secrets.token_hex(8)
+        (work / MARKER).write_text(f"sorite-trial/1 {name}\n")
         before = digest(work)
         prompt.write_text(task["statement"].strip() + "\n")
         values = {"{workspace}": str(work), "{prompt}": str(prompt)}
         if args.arm == "sorite":
-            mcp = Path(tmp) / "mcp.json"
+            mcp = tmp / "mcp.json"
+            # The agent's own folder, not a copy: Sorite answers about what
+            # the agent has made of it.
+            folder = ["--workspace", str(work), "--trial", name]
             server = {
                 "command": str(Path(args.adapter).resolve()),
-                "args": ["--sorite", str(Path(args.sorite).resolve()), "--fixture", str(work), "--share"],
+                "args": ["--sorite", str(Path(args.sorite).resolve()), *folder, "--share"],
             }
             mcp.write_text(json.dumps({"mcpServers": {"sorite-dev": server}}))
             values["{mcp}"] = str(mcp)
@@ -387,7 +398,7 @@ def trial(args: argparse.Namespace, doc: dict) -> dict:
         "tool_calls": None,
     }
     if args.arm == "sorite":
-        record["sorite_view"] = "a copy of the start state (the adapter does not follow the agent's edits)"
+        record["sorite_view"] = "the agent's own folder"
     (out / "result.json").write_text(json.dumps(record, indent=2) + "\n")
     return record
 

@@ -561,6 +561,36 @@ fn an_external_agent_is_held_to_its_run_limits_and_one_run_at_a_time() {
     }
 }
 
+/// The host may give an external agent more than the built-in agent has (a
+/// development session, P4-034B), but never more than the person's budgets.
+#[test]
+fn a_higher_limit_counts_only_as_far_as_the_persons_budgets_allow() {
+    for (budget, expected) in [("", 24), ("[ai.budgets]\nagent_tool_calls = 40\n", 30)] {
+        let dir = tempfile::tempdir().unwrap();
+        let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+        fs::create_dir_all(base.join("work")).unwrap();
+        fs::create_dir_all(base.join("config")).unwrap();
+        let settings = format!("[ai]\n{budget}");
+        fs::write(base.join("config/settings.toml"), settings).unwrap();
+        let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(base.join("config"))));
+        ide.open_workspace(&base.join("work")).unwrap();
+        ide.set_workspace_sharing(true).unwrap();
+        let limits = ide_core::ai::agent::AgentLimits {
+            max_tool_calls: 30,
+            ..Default::default()
+        };
+        let adapter = Box::new(FakeAgent(Arc::default()));
+        let run = ide
+            .with_ai(|ai, ide| {
+                let id = ai.register_external_agent_with(adapter, "Acme", limits)?;
+                ai.start_external_agent(ide, &id, "look")
+            })
+            .unwrap();
+        let record = ide.ai().runs().get(run).unwrap().clone();
+        assert_eq!(record.limits.max_tool_calls, expected, "{budget}");
+    }
+}
+
 #[test]
 fn a_finished_external_run_completes() {
     let mut f = fixture(true);

@@ -361,7 +361,8 @@ impl super::SoriteApp {
             .workspace()
             .map(|w| w.root().to_path_buf())
             .ok_or("no folder is open")?;
-        let disposable = root.join(FIXTURE_MARKER).is_file();
+        let marker = root.join(FIXTURE_MARKER);
+        let disposable = marker.is_file() && !marker.is_symlink();
         if options.needs_disposable() && !disposable {
             return Err(format!(
                 "the --bridge options apply only to a disposable copy (no {FIXTURE_MARKER} in {})",

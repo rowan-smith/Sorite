@@ -445,7 +445,11 @@ fn leases_are_bounded_in_number_and_size() {
     let refused = f
         .call(&two, OPEN, json!({"path": "src/big.rs"}))
         .unwrap_err();
-    assert!(refused.message.contains("larger than"), "{refused:?}");
+    assert!(refused.message.contains("over 64 bytes"), "{refused:?}");
+    assert!(
+        !refused.message.contains("project"),
+        "no full path: {refused:?}"
+    );
     // One that grows past the limit is let go.
     f.open(&two, "src/f3.rs");
     fs::write(f.at("src/f3.rs"), "y".repeat(65)).unwrap();
@@ -843,4 +847,116 @@ fn a_waiting_project_question_reads_the_project_files_again() {
     f.until("the projects", |ide| {
         matches!(ide.projects(), ide_core::ProjectsState::Ready(_))
     });
+}
+
+/// One document whatever the file is called: a link is refused, another
+/// spelling is the same file, and overlapping folders share it.
+#[test]
+fn a_file_has_one_identity_whatever_it_is_called() {
+    let mut f = fixture();
+    let cx = agent(1);
+    f.open(&cx, "src/lib.rs");
+    f.open(&agent(2), "src/./lib.rs");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(f.at("src/lib.rs"), f.at("src/alias.rs")).unwrap();
+        std::os::unix::fs::symlink(f.at("src"), f.at("other")).unwrap();
+        for link in ["src/alias.rs", "other/lib.rs"] {
+            let refused = f.call(&cx, OPEN, json!({"path": link})).unwrap_err();
+            assert_eq!(refused.kind, ToolErrorKind::Denied, "{refused:?}");
+        }
+    }
+    // The nested folder is opened too: still one document and one lease.
+    f.ide.add_roots(vec![f.at("src")]).unwrap();
+    f.open(&agent(3), "src/lib.rs");
+    assert_eq!(f.ide.documents().count(), 1);
+    assert_eq!(f.ide.analysis_leases().len(), 1);
+}
+
+/// The person has unsaved edits, an agent changes the same file on disk and
+/// gives its lease up: neither version is lost, the document stays open on
+/// the server, and the usual conflict is shown.
+#[test]
+fn releasing_a_lease_leaves_the_persons_document_and_conflict_alone() {
+    let mut f = fixture();
+    let cx = agent(1);
+    f.open(&cx, "src/lib.rs");
+    f.open(&agent(2), "src/lib.rs");
+    let id = f.ide.open_file(&f.at("src/lib.rs")).unwrap();
+    f.ide.edit(id, EditCommand::Type("// mine\n".into()));
+    let closed = f.sent("textDocument/didClose");
+    fs::write(f.at("src/lib.rs"), "// theirs\n").unwrap();
+    let ask = json!({"path": "src/lib.rs"});
+    f.call(&cx, "sorite.diagnostics", ask).unwrap();
+    for run in [1, 2] {
+        let give_up = json!({"path": "src/lib.rs", "release": true});
+        f.call(&agent(run), OPEN, give_up).unwrap();
+    }
+    f.ide.check_external_changes();
+    for _ in 0..20 {
+        f.poll();
+    }
+    let doc = f.ide.document(id).unwrap();
+    assert!(doc.is_dirty() && doc.text.text().starts_with("// mine"));
+    assert_eq!(
+        doc.disk_state,
+        ide_core::documents::DiskState::ModifiedOnDisk
+    );
+    assert_eq!(
+        fs::read_to_string(f.at("src/lib.rs")).unwrap(),
+        "// theirs\n"
+    );
+    assert_eq!(f.sent("textDocument/didClose"), closed);
+}
+
+/// The question is about one file, the change is in another the server also
+/// has: the answer waits for that one too, and for the check of both.
+#[test]
+fn an_answer_waits_for_the_other_files_the_server_has() {
+    let mut f = fixture_with(
+        &["--semantic", "--save-check", "--delay", "save-check=100"],
+        ServerReadiness::Running,
+    );
+    let cx = agent(1);
+    fs::write(f.at("src/other.rs"), "pub fn other() {}\n").unwrap();
+    f.open(&cx, "src/lib.rs");
+    f.open(&cx, "src/other.rs");
+    let text = |f: &Fixture, name: &str| {
+        let path = f.at(name);
+        let doc = f.ide.documents().find(|d| d.path == path).unwrap();
+        doc.text.text()
+    };
+    for (n, wait) in [(1, true), (2, false), (3, true)] {
+        let new = format!("pub fn other{n}() {{}}\n");
+        fs::write(f.at("src/other.rs"), &new).unwrap();
+        let ask = json!({"path": "src/lib.rs", "wait": wait});
+        let answer = f.call(&cx, "sorite.diagnostics", ask).unwrap();
+        assert_eq!(text(&f, "src/other.rs"), new);
+        assert_eq!(answer == "No problems.", wait, "{answer}");
+    }
+}
+
+/// The server dies while a call waits, and comes back: the lease stays and
+/// the next answers are about the current text.
+#[test]
+fn a_lease_survives_its_server_restarting() {
+    let mut f = fixture();
+    let cx = agent(1);
+    f.open(&cx, "src/lib.rs");
+    fs::write(f.at("src/lib.rs"), "// CRASH_NOW\n").unwrap();
+    f.ide.set_tool_wait_bound(Duration::from_millis(300));
+    let ask = json!({"path": "src/lib.rs", "wait": true});
+    let down = f.call(&cx, "sorite.diagnostics", ask.clone()).unwrap();
+    assert!(!down.contains("No problems."), "{down}");
+    fs::write(f.at("src/lib.rs"), "pub fn back() {} // ERROR\n").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let now = f.call(&cx, "sorite.diagnostics", ask.clone()).unwrap();
+        if now.contains("fake error") {
+            break;
+        }
+        assert!(!now.contains("No problems."), "{now}");
+        assert!(Instant::now() < deadline, "{now}");
+    }
+    assert_eq!(f.ide.analysis_leases().len(), 1);
 }

@@ -25,6 +25,7 @@ use ide_contracts::wire::AgentSessionId;
 
 use crate::Ide;
 use crate::ai_tools::ToolSession;
+use crate::analysis_leases::Refresh;
 use crate::capabilities::StartFn;
 use crate::documents::{DiagnosticsFreshness, DocumentId};
 use crate::session::{ProjectsState, SemanticStatus};
@@ -36,15 +37,25 @@ pub(crate) const WAIT_BOUND: Duration = Duration::from_secs(45);
 /// [`WAIT_BOUND`], so a wait ends with an answer rather than an error.
 pub(crate) const WAITING_TOOL_SECONDS: u64 = 60;
 
+/// How often one waiting call asks a server for its check: again when
+/// another file changed under it, but not for as long as somebody types.
+const MAX_CHECKS: u8 = 3;
+
 /// What a call waits for.
 #[derive(Debug, Clone)]
 pub(crate) enum WaitFor {
-    /// The document is compared with, and if needed read again from, disk.
-    Fresh(DocumentId),
+    /// The files the answer depends on are compared with, and if needed
+    /// read again from, disk.
+    Fresh(Refresh),
     /// The document's language server reported on its current text and,
-    /// where it runs a check on saved files, that check (asked for once,
-    /// when the server is ready) has finished.
-    Diagnosed { doc: DocumentId, asked: bool },
+    /// where it runs a check on saved files, that check (asked for when the
+    /// server is ready, and again when a file changed meanwhile) has
+    /// finished.
+    Diagnosed {
+        doc: DocumentId,
+        refresh: Refresh,
+        asked: u8,
+    },
     /// The leased file is read; with `ready`, also until waiting longer
     /// would not improve its analysis.
     Analysis { path: PathBuf, ready: bool },
@@ -102,20 +113,42 @@ impl Wait {
 }
 
 impl WaitFor {
+    /// Why no answer may be given even now that the wait has ended: it
+    /// could be about text that is no longer on disk.
+    pub(crate) fn unverified(&mut self, ide: &mut Ide) -> Option<String> {
+        let (WaitFor::Fresh(refresh) | WaitFor::Diagnosed { refresh, .. }) = self else {
+            return None;
+        };
+        if !ide.refresh_done(refresh) {
+            return Some(
+                "the open files could not be compared with disk in time: ask again".into(),
+            );
+        }
+        let name = ide.refresh_failed(refresh)?;
+        Some(format!(
+            "{name} changed on disk and could not be read: ask again"
+        ))
+    }
+
     /// Whether the awaited state arrived. State that is gone (a closed
     /// file, a session that ended) counts: the handler then says why.
     pub(crate) fn arrived(&mut self, ide: &mut Ide) -> bool {
         match self {
-            WaitFor::Fresh(doc) => !ide.document_refreshing(*doc),
-            WaitFor::Diagnosed { doc, asked } => {
-                if ide.document_refreshing(*doc) || !ide.diagnosed(*doc) {
+            WaitFor::Fresh(refresh) => ide.refresh_done(refresh),
+            WaitFor::Diagnosed {
+                doc,
+                refresh,
+                asked,
+            } => {
+                if !ide.refresh_done(refresh) || !ide.diagnosed(*doc) {
                     return false;
                 }
-                if !*asked && ide.analysis_state(*doc).settled {
-                    *asked = true;
+                let due = *asked == 0 || (*asked < MAX_CHECKS && ide.save_check_outdated(*doc));
+                if due && ide.analysis_state(*doc).settled {
+                    *asked += 1;
                     ide.request_save_check(*doc);
                 }
-                *asked && !ide.save_check_running(*doc)
+                *asked > 0 && !ide.save_check_running(*doc)
             }
             WaitFor::Analysis { path, ready } => {
                 if ide.analysis_loading(path) {

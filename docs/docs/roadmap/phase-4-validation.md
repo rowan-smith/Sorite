@@ -3155,7 +3155,32 @@ Found while writing the tests:
 
 ### Development-session limits {#p4-034b-limits}
 
-The task above used the whole 24-call budget. Adding a test run, a debug session and a second fix would need two to four times as many. The ceiling of 120 calls leaves room for that, and 30 minutes is the adapter's own longest session. This is one workload, so the ceiling is a judgement and not a measured optimum. Production defaults are unchanged; changing them needs a separate decision.
+**Defect found and fixed.** Until this measurement, `--calls` above 24 and `--minutes` above 10 were accepted but had no effect. The agent registry lowered every external agent to the built-in agent's limits. The first version of this section missed it, because its task ended after exactly 24 calls and the test only tried a lower limit. The registry now takes the ceiling from the host for a development session. `ai_interop::a_higher_limit_counts_only_as_far_as_the_persons_budgets_allow` and the adapter's end-to-end test (26 calls allowed, the 27th refused) cover it. An external agent without that choice still gets 24 calls and 10 minutes.
+
+A scripted client then did a cross-file rename again and again in one shared trial folder (the three Sorite crates above, debug build, Linux VM, rust-analyzer). Each round is 8 calls: search, references, read, waiting diagnostics, open a second file, all diagnostics, waiting diagnostics, definition.
+
+| | Default limits | `--calls 120 --minutes 30` |
+|---|---|---|
+| Rounds finished | 2 of 3 planned | 8 of 8 |
+| Calls answered | 24, then refused | 66, none refused |
+| Time spent waiting for answers | 17.4 s | 23.0 s |
+| of which the first file (cold server) | 13.8 s | 13.7 s |
+| Median call | 38 ms | 37 ms |
+| Diagnostics that waited for `cargo check` | 0.3 to 1.6 s | 0.3 to 2.9 s |
+| Text returned | 15 KB | 33 KB |
+
+| Limit | Default | Most a development session gets | When reached |
+|---|---|---|---|
+| Calls | 24 | 120 | "the run reached its tool call limit"; the run ends and the adapter exits |
+| Time | 10 min | 30 min | "the run reached its time limit"; likewise |
+| One answer | 32 KiB | the same | cut, and marked as cut |
+| All answers | calls × the per-call limit | grows with the calls | "the run reached its size limit" |
+| At once | 1 (adapter), 4 a caller (Sorite) | the same | refused at once, never queued |
+| Per minute | 120 calls a caller | the same | refused with the reason |
+
+A cancelled call still counts as a call. A client that reconnects gets a new disposable Sorite and a new run, not more calls in the old one, and only its operator can start it. One workload does not show an optimum, so the ceiling of 120 stays a judgement. Production defaults are unchanged; changing them needs a separate decision.
+
+**MCP and CLI.** Six calls (files, search, a read, a refused path outside the folder, project information, definitions) gave the same text and the same refusals through the MCP server and through `cli script`.
 
 ### Waiting: what was evaluated
 
@@ -3166,12 +3191,28 @@ The task above used the whole 24-call budget. Adding a test run, a debug session
 | Commit proposals | no wait: a person's decision that may never come, and nothing depends on it |
 | Task results | no wait: an agent's own task run already answers when the task ends |
 
+### Safeguards of 2026-12-25 {#p4-034b-safeguards}
+
+| Requirement | What holds, and the test |
+|---|---|
+| One identity per file | another spelling and an overlapping folder give the same document; links are refused: `analysis_leases::a_file_has_one_identity_whatever_it_is_called` |
+| Shared ownership | two leases and the editor on one file with unsaved text, while the file changes on disk: releasing both leases sends no `didClose`, keeps the text and shows the usual conflict: `…releasing_a_lease_leaves_the_persons_document_and_conflict_alone` |
+| No answer from older text | every open file of the server is compared on a worker first: `…an_answer_waits_for_the_other_files_the_server_has`. Refused when that cannot be done in time |
+| Restart | the server dies while a call waits; the lease stays, nothing says "No problems.", and the next answer is current: `…a_lease_survives_its_server_restarting` |
+| Debugger waits | a stop before the call is given once and to its own operation; the next step is refused until the last stop's location has arrived, so a late answer cannot be mixed up; ending the program ends the wait: `agent_observe::a_stop_reported_before_the_wait…`, `…the_next_step_waits_until…`, `…a_wait_ends_when_the_debugged_program_does` |
+| One folder for agent and Sorite | end to end with rust-analyzer: an edit that breaks another file, its fix, a renamed file, a deleted file and a new crate each show in the next answer; afterwards the folder holds exactly what the "agent" wrote (and `Cargo.lock`): `sorite-dev-mcp protocol::a_trials_folder_is_shared…` |
+| Which folder is refused | unmarked, another trial's, relative or linked path, in a checkout (also a worktree), a link that leads outside, Sorite or the adapter inside it: `sorite-dev-mcp` unit tests |
+
+Found by the end-to-end test: a waiting question about one file could end early when another open file changed on disk during the check. That is why all files of the server are compared now.
+
+The lease tests (32 runs, four at once) and the debugger tests (12 runs, three at once) had no failure.
+
 ### Tests {#p4-034b-tests}
 
 | Requirement | Test |
 |---|---|
 | no tab, one document, shared server, equal for two callers | `analysis_leases::a_leased_file_is_answered_by_the_shared_server_and_shows_no_tab` |
-| changes on disk, unsaved text, bounds, expiry, release, cancellation, trust and sharing, external agents | the other `analysis_leases` tests (14 in all) |
+| changes on disk, unsaved text, bounds, expiry, release, cancellation, trust and sharing, external agents | the other `analysis_leases` tests (17 in all) |
 | "No problems." only after the check | `analysis_leases::no_problems_is_only_said_once_the_servers_check_covers_the_text`, `…a_check_still_running_at_the_bound…`; with real tools `rust_real::rust_analyzer_and_cargo_check_answer_for_files_changed_by_an_agent` |
 | project files | `analysis_leases::a_waiting_project_question_reads_the_project_files_again` |
 | leases end with the run, and only that run's | `agent_runs::files_opened_for_analysis_end_with_the_run_that_opened_them` |
@@ -3190,10 +3231,12 @@ The lease tests also ran 36 times with three copies at once, without a failure.
 
 ### Verification {#p4-034b-verification}
 
-Linux, 2026-12-25: `ide-core` 1,274 tests in all its targets, none failed; `ide-ai`, `ide-language-api`, `ide-languages`, `ide-extensions`, `ide-workbench` and `sorite-perf` pass; desktop 291 with the bridge feature; `sorite-dev-mcp` 3 of 3 with a real instance; the tool tests 105. Clippy with `-D warnings` for Linux and `x86_64-pc-windows-gnu`. The waiting tests ran ten more times in four targets at once, without a failure. An earlier full run found one failure, the list of the session's fields (`subsystems`), where the lease table is now recorded with its reason. Windows and macOS runs come from CI and are not claimed here.
+Linux, 2026-12-25, with the safeguards: `ide-core` 1,282 tests in all its targets, none failed; `ide-ai`, `ide-language-api`, `ide-languages`, `ide-extensions`, `ide-workbench` and `sorite-perf` pass; desktop 291 with the bridge feature; `sorite-dev-mcp` 3 unit tests and 4 of 4 with a real instance; the tool tests 106. Clippy with `-D warnings` for Linux and `x86_64-pc-windows-gnu`. The waiting tests ran ten more times in four targets at once, without a failure. An earlier full run found one failure, the list of the session's fields (`subsystems`), where the lease table is now recorded with its reason. Windows and macOS runs come from CI and are not claimed here.
 
 ### Limits
 
+- The comparison with disk runs on a worker. Checking a path's identity (the existing containment check, and resolving its real name) still reads file metadata on the session's thread, as for every other agent tool.
+- The trial folder is not a sandbox: the agent, Sorite and its language servers have the operator's rights. Hidden checks have to stay outside the machine or container the agent runs in.
 - Claude-driven MCP is still unverified (no signed-in client here). The evidence above is from a scripted MCP client and the CLI fallback.
 - `cargo check` progress carries no save number. If a check that was started before a save reports its beginning just after it, that check is taken for the new one. rust-analyzer restarts the check on every save, so the answer could miss problems only in the moment between the two.
 - With `checkOnSave` switched off in rust-analyzer, a waiting `diagnostics` takes the full 45 s and then says that `cargo check` has not finished.
