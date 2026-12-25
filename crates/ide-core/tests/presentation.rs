@@ -269,6 +269,8 @@ fn status_items_have_one_stable_order() {
             priority,
             command: Some("file.saveAll".into()),
             text: StatusText::Capability("sorite.vcs_status".into()),
+            label: None,
+            refresh_on: Vec::new(),
             tooltip: Some("Acme".into()),
             origin: acme(),
         })
@@ -306,6 +308,8 @@ fn a_hostile_registrant_is_refused() {
         priority: -100,
         command: None,
         text: StatusText::Capability("acme.items".into()),
+        label: None,
+        refresh_on: Vec::new(),
         tooltip: None,
         origin: acme(),
     });
@@ -351,6 +355,8 @@ fn a_hostile_registrant_is_refused() {
         priority: 0,
         command: Some("acme.notRegistered".into()),
         text: StatusText::Capability("acme.items".into()),
+        label: None,
+        refresh_on: Vec::new(),
         tooltip: None,
         origin: acme(),
     });
@@ -574,6 +580,8 @@ fn status_item(id: &str, source: &str, origin: Origin) -> Presentation {
         priority: 0,
         command: None,
         text: StatusText::Capability(source.into()),
+        label: None,
+        refresh_on: Vec::new(),
         tooltip: Some("Fallback".into()),
         origin,
     })

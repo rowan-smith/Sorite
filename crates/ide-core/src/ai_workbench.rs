@@ -112,6 +112,8 @@ fn entries() -> Vec<Presentation> {
             priority: 50,
             command: Some("sorite.ai.showAgents".into()),
             text: StatusText::BuiltIn,
+            label: None,
+            refresh_on: Vec::new(),
             tooltip: Some("Active agent runs".into()),
             origin: Origin::BuiltIn,
         }),

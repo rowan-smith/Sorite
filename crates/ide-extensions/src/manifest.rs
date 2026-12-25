@@ -1,4 +1,4 @@
-//! The extension manifest (`extension.toml`), formats 1 to 4.
+//! The extension manifest (`extension.toml`), formats 1 to 6.
 //!
 //! Extensions are *declarative*: they contribute data (themes, language
 //! associations, decoration rules, commands with built-in actions, settings)
@@ -324,6 +324,15 @@ pub struct Contributes {
     /// Choices for several appearance slots at once (format 6, P4-035).
     #[serde(default)]
     pub appearance_bundles: Vec<AppearanceBundleContribution>,
+    /// Tool windows (format 6, P4-035).
+    #[serde(default)]
+    pub views: Vec<crate::surfaces::ViewContribution>,
+    /// Editor-area tabs (format 6, P4-035).
+    #[serde(default)]
+    pub tabs: Vec<crate::surfaces::TabContribution>,
+    /// Status bar items (format 6, P4-035).
+    #[serde(default)]
+    pub status_items: Vec<crate::surfaces::StatusItemContribution>,
 }
 
 /// An icon pack (format 6; ADR 0065): data only. The mapping file and its
@@ -362,7 +371,7 @@ const MAX_ATTRIBUTION: usize = 1024;
 
 /// Text a person reads as the pack's: one line without control characters
 /// or characters that change the direction of what follows.
-fn plain(text: &str, max: usize) -> bool {
+pub(crate) fn plain(text: &str, max: usize) -> bool {
     !text.trim().is_empty()
         && text.chars().count() <= max
         && !text.chars().any(|c| {
@@ -1058,6 +1067,10 @@ pub struct CommandContribution {
     /// default: the palette.
     #[serde(default)]
     pub menus: Vec<MenuLocation>,
+    /// Commands of this extension with the same group stand together in a
+    /// context menu, after the built-in groups (format 6).
+    #[serde(default)]
+    pub menu_group: Option<String>,
 }
 
 /// A condition for a command to be available.
@@ -1136,9 +1149,14 @@ pub enum CommandAction {
     InsertText(String),
     /// Switch the editor theme to a theme id (qualified or from the same extension).
     SetEditorTheme(String),
+    /// Show a view of the same extension (format 6).
+    OpenView(String),
+    /// Open a tab of the same extension, or show it where it is open
+    /// (format 6).
+    OpenTab(String),
 }
 
-fn valid_local_id(id: &str) -> bool {
+pub(crate) fn valid_local_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
         && id.split(['-', '_']).all(|part| {
@@ -1416,29 +1434,38 @@ impl RawManifest {
                 }
             }
         }
-        if format < 6 && !self.contributes.icon_packs.is_empty() {
-            p.error(
-                "contributes.icon_packs",
-                ManifestError::NeedsFormat6("contributes.icon_packs"),
-            );
-        }
-        if format < 6 && !self.contributes.color_themes.is_empty() {
-            p.error(
-                "contributes.color_themes",
-                ManifestError::NeedsFormat6("contributes.color_themes"),
-            );
-        }
-        if format < 6 && !self.contributes.typography.is_empty() {
-            p.error(
-                "contributes.typography",
-                ManifestError::NeedsFormat6("contributes.typography"),
-            );
-        }
-        if format < 6 && !self.contributes.appearance_bundles.is_empty() {
-            p.error(
-                "contributes.appearance_bundles",
-                ManifestError::NeedsFormat6("contributes.appearance_bundles"),
-            );
+        if format < 6 {
+            let c = &self.contributes;
+            let gates: [(&'static str, bool); 7] = [
+                ("contributes.icon_packs", !c.icon_packs.is_empty()),
+                ("contributes.color_themes", !c.color_themes.is_empty()),
+                ("contributes.typography", !c.typography.is_empty()),
+                (
+                    "contributes.appearance_bundles",
+                    !c.appearance_bundles.is_empty(),
+                ),
+                ("contributes.views", !c.views.is_empty()),
+                ("contributes.tabs", !c.tabs.is_empty()),
+                ("contributes.status_items", !c.status_items.is_empty()),
+            ];
+            for (field, used) in gates {
+                if used {
+                    p.error(field, ManifestError::NeedsFormat6(field));
+                }
+            }
+            for (i, command) in c.commands.iter().enumerate() {
+                if command.menu_group.is_some()
+                    || matches!(
+                        command.action,
+                        CommandAction::OpenView(_) | CommandAction::OpenTab(_)
+                    )
+                {
+                    p.error(
+                        format!("contributes.commands.{i}"),
+                        ManifestError::NeedsFormat6("menu_group, open_view and open_tab"),
+                    );
+                }
+            }
         }
         let metadata = metadata.validate(p);
 
@@ -1581,6 +1608,14 @@ impl Manifest {
         }
         for command in &self.contributes.commands {
             events.insert(ActivationEvent::Command(command.id.clone()));
+        }
+        // A surface wakes its extension when it is asked for data.
+        let c = &self.contributes;
+        for id in (c.views.iter().map(|v| &v.id))
+            .chain(c.tabs.iter().map(|t| &t.id))
+            .chain(c.status_items.iter().map(|s| &s.id))
+        {
+            events.insert(ActivationEvent::View(format!("{}/{id}", self.id)));
         }
         events
     }
@@ -1774,6 +1809,17 @@ impl Manifest {
             "commands",
             c.commands.iter().map(|d| d.id.as_str()),
         );
+        check_ids(p, "view", "views", c.views.iter().map(|v| v.id.as_str()));
+        check_ids(p, "tab", "tabs", c.tabs.iter().map(|t| t.id.as_str()));
+        check_ids(
+            p,
+            "status item",
+            "status_items",
+            c.status_items.iter().map(|s| s.id.as_str()),
+        );
+        for (path, kind, id, message) in crate::surfaces::problems(self) {
+            p.error(path, invalid(kind, &id, message));
+        }
         check_ids(
             p,
             "setting",
@@ -2119,6 +2165,20 @@ impl Manifest {
             {
                 bad("action", "the action's text is too long");
             }
+            match &command.action {
+                CommandAction::OpenView(id) if !c.views.iter().any(|v| v.id == *id) => {
+                    bad("action", &format!("this extension has no view `{id}`"));
+                }
+                CommandAction::OpenTab(id) if !c.tabs.iter().any(|t| t.id == *id) => {
+                    bad("action", &format!("this extension has no tab `{id}`"));
+                }
+                _ => {}
+            }
+            if let Some(group) = &command.menu_group
+                && !plain(group, crate::surfaces::MAX_MENU_GROUP)
+            {
+                bad("menu_group", "a group is one short line");
+            }
             if let Some(icon) = &command.icon
                 && !COMMAND_ICONS.contains(&icon.as_str())
             {
@@ -2133,7 +2193,10 @@ impl Manifest {
                 bad("when", "a context or menu is listed twice");
             }
             if command.menus.iter().any(|m| m.is_subject_menu()) {
-                bad("menus", "subject menus list only built-in commands for now");
+                bad(
+                    "menus",
+                    "subject menus list only built-in commands: a declarative action cannot take a subject",
+                );
             }
             if command.when.contains(&CommandContext::ExplorerFile)
                 && command.when.contains(&CommandContext::ExplorerFolder)

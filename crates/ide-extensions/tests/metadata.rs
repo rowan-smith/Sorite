@@ -500,3 +500,70 @@ fn font_profiles_and_bundles_need_format_6_and_stay_in_range() {
         assert!(!errors(&v6(&bundle.replace(from, to))).is_empty(), "{to}");
     }
 }
+
+/// Views, tabs and status items (P4-035): the surface tables are checked
+/// before anything is shown.
+#[test]
+fn surfaces_need_format_6_and_are_checked() {
+    let v6 = |tables: &str| v5("", tables).replace("manifest_version = 5", "manifest_version = 6");
+    let command = "[[contributes.commands]]\nid = \"open-steps\"\ntitle = \"Steps\"\naction = { open_view = \"steps\" }\nmenu_group = \"Desk\"\n";
+    let view = "[[contributes.views]]\nid = \"steps\"\ntitle = \"Steps\"\nicon = \"list\"\ndock = \"bottom\"\nbadge = \"sorite.problem_counts\"\nrefresh_on = [\"diagnostics\"]\n[contributes.views.content]\ntree = [{ id = \"a\", label = \"A\" }, { id = \"b\", label = \"B\", parent = \"a\", cells = [\"x\"], commands = [\"open-steps\", \"file.saveAll\"] }]\n";
+    let tab = "[[contributes.tabs]]\nid = \"owners\"\ntitle = \"Owners\"\n[contributes.tabs.content.table]\ncolumns = [\"Area\", \"Owner\"]\nrows = [{ id = \"ui\", label = \"UI\", cells = [\"Kim\"] }]\n";
+    let status = "[[contributes.status_items]]\nid = \"count\"\ntext = \"Problems\"\nquery = \"sorite.problem_counts\"\ncommand = \"open-steps\"\n";
+    let all = format!("{command}{view}{tab}{status}");
+    assert_eq!(errors(&v6(&all)), []);
+    for field in [
+        "contributes.views",
+        "contributes.tabs",
+        "contributes.status_items",
+        "menu_group, open_view and open_tab",
+    ] {
+        assert!(errors(&v5("", &all)).contains(&ManifestError::NeedsFormat6(field)));
+    }
+    for (from, to) in [
+        // Rows: order, depth of trust in names, and what they may run.
+        ("parent = \"a\"", "parent = \"b\""),
+        ("parent = \"a\"", "parent = \"later\""),
+        ("id = \"b\"", "id = \"a\""),
+        ("commands = [\"open-steps\"", "commands = [\"gone\""),
+        ("label = \"A\"", "label = \"a\\u202Eb\""),
+        ("cells = [\"Kim\"]", "cells = [\"Kim\", \"Lee\"]"),
+        ("cells = [\"Kim\"]", "parent = \"ui\""),
+        // Surfaces.
+        ("open_view = \"steps\"", "open_view = \"owners\""),
+        ("icon = \"list\"", "icon = \"../x.svg\""),
+        ("tree = [", "html = ["),
+        ("sorite.problem_counts", "acme.other/run"),
+        ("[\"diagnostics\"]", "[\"everySecond\"]"),
+        ("id = \"owners\"", "id = \"steps\""),
+        ("command = \"open-steps\"\n", "command = \"gone\"\n"),
+        (
+            "text = \"Problems\"\nquery = \"sorite.problem_counts\"\n",
+            "",
+        ),
+        ("text = \"Problems\"", "text = \"two\\nlines\""),
+    ] {
+        assert!(all.contains(from), "{from}");
+        assert!(!errors(&v6(&all.replacen(from, to, 1))).is_empty(), "{to}");
+    }
+    // A subject menu needs an action that can take its subject.
+    let subject = all.replace("menu_group = \"Desk\"\n", "menus = [\"symbolContext\"]\n");
+    assert!(!errors(&v6(&subject)).is_empty());
+    // Depth is bounded.
+    let deep: String = (0..9)
+        .map(|i| {
+            if i == 0 {
+                "{ id = \"r0\", label = \"r\" }".to_owned()
+            } else {
+                format!(
+                    ", {{ id = \"r{i}\", label = \"r\", parent = \"r{}\" }}",
+                    i - 1
+                )
+            }
+        })
+        .collect();
+    let deep = format!(
+        "[[contributes.views]]\nid = \"d\"\ntitle = \"D\"\ncontent = {{ tree = [{deep}] }}\n"
+    );
+    assert_eq!(errors(&v6(&deep)).len(), 1);
+}

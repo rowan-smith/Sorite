@@ -205,9 +205,15 @@ pub fn action_button(
     response.on_hover_text(name)
 }
 
-/// The icon of a built-in view.
-pub fn of_view(id: &str) -> Icon {
-    match id {
+/// The icon of a view: a contributed one names its own.
+pub fn of_view(view: &ide_workbench::model::views::ViewDef) -> Icon {
+    if let Some(icon) = view
+        .icon
+        .and_then(ide_workbench::model::icons::of_contributed)
+    {
+        return icon;
+    }
+    match view.id {
         "explorer" => Icon::Folder,
         "search" => Icon::Search,
         "debug" => Icon::Bug,

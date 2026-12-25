@@ -36,6 +36,7 @@ pub mod profiles;
 pub mod query;
 pub mod settings;
 mod status;
+pub mod surfaces;
 pub mod view;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -255,6 +256,11 @@ pub struct ActiveContributions {
     pub typography: Vec<Contributed<crate::manifest::TypographyContribution>>,
     /// Appearance bundles (data; enabled extensions).
     pub appearance_bundles: Vec<Contributed<crate::manifest::AppearanceBundleContribution>>,
+    /// Tool windows, editor tabs and status items (data; enabled
+    /// extensions).
+    pub views: Vec<Contributed<surfaces::ViewContribution>>,
+    pub tabs: Vec<Contributed<surfaces::TabContribution>>,
+    pub status_items: Vec<Contributed<surfaces::StatusItemContribution>>,
 }
 
 impl ActiveContributions {
@@ -274,6 +280,9 @@ impl ActiveContributions {
             || self.color_themes.iter().any(|c| by(&c.extension_id))
             || self.typography.iter().any(|c| by(&c.extension_id))
             || self.appearance_bundles.iter().any(|c| by(&c.extension_id))
+            || self.views.iter().any(|c| by(&c.extension_id))
+            || self.tabs.iter().any(|c| by(&c.extension_id))
+            || self.status_items.iter().any(|c| by(&c.extension_id))
     }
 }
 
@@ -1175,6 +1184,21 @@ impl ExtensionRegistry {
                 }));
             out.keymaps
                 .extend(c.keymaps.iter().cloned().map(|item| Contributed {
+                    extension_id: record.id.clone(),
+                    item,
+                }));
+            out.views
+                .extend(c.views.iter().cloned().map(|item| Contributed {
+                    extension_id: record.id.clone(),
+                    item,
+                }));
+            out.tabs
+                .extend(c.tabs.iter().cloned().map(|item| Contributed {
+                    extension_id: record.id.clone(),
+                    item,
+                }));
+            out.status_items
+                .extend(c.status_items.iter().cloned().map(|item| Contributed {
                     extension_id: record.id.clone(),
                     item,
                 }));

@@ -175,7 +175,7 @@ fn dock(d: Dock) -> WireDock {
 
 fn kind(content: &ViewContent) -> WireViewKind {
     match content {
-        ViewContent::Declarative { model, .. } => match model {
+        ViewContent::Declarative { model, .. } | ViewContent::Packaged { model } => match model {
             ViewModelKind::Tree => WireViewKind::Tree,
             ViewModelKind::Table => WireViewKind::Table,
             ViewModelKind::List => WireViewKind::List,

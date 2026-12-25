@@ -917,6 +917,42 @@ fn extension_color_theme(theme: &str) {
     shoot(&mut h, "guides/extensions/color-theme-question", theme);
 }
 
+/// The example of views, tabs and status items (P4-035): its tool window
+/// beside its tab, and its query in the bottom dock.
+fn extension_surfaces(theme: &str) {
+    let ws = example(theme, "rust");
+    let out = tempfile::tempdir().unwrap();
+    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/docs-workspaces/team-desk");
+    let (package, _) = ide_core::extensions::package::build(&example, out.path()).unwrap();
+    let mut h = launch_trusted(&ws);
+    h.state_mut().ide.check_extension_package(&package).unwrap();
+    wait_long(&mut h, "the package check", |app| {
+        !app.ide.extension_package().is_busy()
+    });
+    h.state_mut()
+        .ide
+        .install_extension_package(Default::default())
+        .unwrap();
+    wait_long(&mut h, "the package", |app| {
+        !app.ide.extension_package().is_busy()
+    });
+    h.state_mut().ide.dismiss_extension_package();
+    h.state_mut()
+        .ide
+        .grant_extension("example.team-desk", true)
+        .unwrap();
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    let ctx = h.ctx.clone();
+    for command in ["show-owners", "show-release"] {
+        h.state_mut()
+            .run_command(&format!("example.team-desk/{command}"), &ctx);
+    }
+    h.state_mut().show_view("example.team-desk/tools");
+    settle(&mut h);
+    shoot(&mut h, "guides/extensions/views-and-tabs", theme);
+}
+
 /// The look and the fonts in Settings, with a bundle of an extension.
 fn appearance_fonts(theme: &str) {
     let ws = example(theme, "rust");
@@ -3318,6 +3354,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/extensions/profiles", extension_profiles, DARK),
     ("guides/extensions/icon-pack", extension_icon_pack, DARK),
     ("guides/extensions/color-theme", extension_color_theme, BOTH),
+    ("guides/extensions/views-and-tabs", extension_surfaces, BOTH),
     ("guides/settings/high-contrast", high_contrast, BOTH),
     ("guides/settings/fonts", appearance_fonts, DARK),
     ("guides/extensions/diagnostics", extension_diagnostics, DARK),

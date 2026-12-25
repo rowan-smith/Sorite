@@ -1,0 +1,99 @@
+manifest_version = 6
+id = "example.team-desk"
+name = "Team Desk"
+version = "1.0.0"
+publisher = "example"
+description = "A team's release steps, owners and tools inside the window, as an example."
+categories = ["productivity"]
+tags = ["team", "example"]
+license = "MIT"
+
+[host]
+api = "^0.1"
+
+# Only the two queries below need it: the views written here need nothing.
+[[permissions]]
+name = "workspace.structure"
+reason = "Counts the problems in the workspace and lists its resolved tools."
+
+# --- a tool window --------------------------------------------------------
+
+[[contributes.views]]
+id = "release"
+title = "Release Steps"
+icon = "check"
+dock = "right"
+badge = "sorite.problem_counts"
+refresh_on = ["diagnostics"]
+
+[contributes.views.content]
+tree = [
+    { id = "before", label = "Before the release" },
+    { id = "save", label = "Save everything", parent = "before", commands = ["file.saveAll"] },
+    { id = "problems", label = "Read the problems", parent = "before", commands = ["view.toggleProblems"] },
+    { id = "notes", label = "Write the notes", parent = "before", cells = ["CHANGELOG.md"], commands = ["insert-entry"] },
+    { id = "after", label = "After the release" },
+    { id = "owners", label = "Tell the owners", parent = "after", commands = ["show-owners"] },
+]
+
+[[contributes.views]]
+id = "tools"
+title = "Team Tools"
+icon = "gear"
+dock = "bottom"
+when = ["workspace"]
+content = { query = "sorite.toolchain_snapshot" }
+
+# --- a tab in the editor area ---------------------------------------------
+
+[[contributes.tabs]]
+id = "owners"
+title = "Owners"
+icon = "list"
+restore = true
+
+[contributes.tabs.content.table]
+columns = ["Area", "Owner", "Channel"]
+rows = [
+    { id = "basket", label = "Basket", cells = ["Checkout team", "shop-basket"] },
+    { id = "prices", label = "Prices and VAT", cells = ["Finance team", "shop-prices"] },
+    { id = "reports", label = "Reports", cells = ["Data team", "shop-data"] },
+]
+
+# --- the status bar -------------------------------------------------------
+
+[[contributes.status_items]]
+id = "problems"
+side = "right"
+text = "Release blockers"
+query = "sorite.problem_counts"
+refresh_on = ["diagnostics"]
+command = "show-release"
+tooltip = "Errors and warnings to look at before a release"
+
+# --- what opens them ------------------------------------------------------
+
+[[contributes.commands]]
+id = "show-release"
+title = "Show Release Steps"
+category = "Team"
+icon = "check"
+action = { open_view = "release" }
+
+[[contributes.commands]]
+id = "show-owners"
+title = "Show Owners"
+category = "Team"
+icon = "list"
+action = { open_tab = "owners" }
+menus = ["palette", "explorerContext"]
+menu_group = "Team"
+
+[[contributes.commands]]
+id = "insert-entry"
+title = "Insert Changelog Entry"
+category = "Team"
+icon = "edit"
+action = { insert_text = "- " }
+menus = ["palette", "editorContext"]
+menu_group = "Team"

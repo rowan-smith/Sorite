@@ -624,8 +624,8 @@ pub struct CommandMeta {
     pub when: Vec<CommandContext>,
     /// Where it is listed besides key bindings.
     pub menus: Vec<MenuLocation>,
-    /// Its group in context menus, one of [`MENU_GROUPS`] (`other` for
-    /// contributed commands).
+    /// Its group in context menus, one of [`MENU_GROUPS`]; a contributed
+    /// command has `other` or its extension's own `<extension>/<group>`.
     pub group: String,
     pub permission: CommandPermission,
     /// Capability contracts it needs (`sorite.language.tasks`, ...).
@@ -1651,13 +1651,14 @@ impl CommandRegistry {
     /// through the one dispatch path ([`crate::Ide::execute_command_in`]),
     /// so a menu entry, the palette, the toolbar and a key do the same.
     pub fn context_menu(&self, location: MenuLocation, state: &CommandState) -> Vec<MenuItem> {
-        let rank = |group: &str| {
-            MENU_GROUPS
-                .iter()
-                .position(|g| *g == group)
-                .unwrap_or(MENU_GROUPS.len() - 1)
+        // An extension's own groups (`<extension>/<group>`) follow the
+        // built-in ones, by extension and name.
+        let rank = |group: &str| match MENU_GROUPS.iter().position(|g| *g == group) {
+            Some(at) => (at, String::new()),
+            None if group.contains('/') => (MENU_GROUPS.len(), group.to_owned()),
+            None => (MENU_GROUPS.len() - 1, String::new()),
         };
-        let mut items: Vec<(usize, MenuItem)> = self
+        let mut items: Vec<((usize, String), MenuItem)> = self
             .iter()
             .filter(|d| d.meta.menus.contains(&location))
             .map(|d| {
@@ -1679,7 +1680,7 @@ impl CommandRegistry {
                 )
             })
             .collect();
-        items.sort_by_key(|(rank, _)| *rank);
+        items.sort_by(|(a, _), (b, _)| a.cmp(b));
         items.into_iter().map(|(_, item)| item).collect()
     }
 
@@ -1906,11 +1907,16 @@ impl CommandRegistry {
                     permission: CommandPermission::None,
                     // An extension's command is never an agent operation.
                     agent: None,
-                    // Nor a subject command (subject menus are refused in
-                    // manifests until P4-035).
+                    // Nor a subject command: a declarative action cannot
+                    // take one, so manifests may not name subject menus.
                     subject: None,
                     capabilities: Vec::new(),
-                    group: "other".into(),
+                    // Its own groups come after every built-in one, each
+                    // extension's together.
+                    group: match &item.menu_group {
+                        Some(group) => format!("{}/{group}", contributed.extension_id),
+                        None => "other".into(),
+                    },
                 },
             };
             // A repeated id (two copies of an extension) keeps the first.
@@ -1965,6 +1971,7 @@ mod tests {
             commands: vec![Contributed {
                 extension_id: "ex.one".into(),
                 item: CommandContribution {
+                    menu_group: None,
                     id: "hi".into(),
                     title: "Say Hi".into(),
                     action: CommandAction::InsertText("hi".into()),

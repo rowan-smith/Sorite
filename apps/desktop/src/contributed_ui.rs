@@ -13,7 +13,8 @@ use std::collections::BTreeSet;
 
 use eframe::egui::{self, Role, WidgetInfo};
 use ide_workbench::model::declarative::{
-    self, Data, TreeKey as Key, TreeMove, accessible_name, cell_text, truncation_note, visible_rows,
+    self, Data, TreeKey as Key, TreeMove, accessible_name, accessible_table_name, cell_text,
+    truncation_note, visible_rows,
 };
 use ide_workbench::model::icons::Icon;
 use ide_workbench::model::views;
@@ -85,7 +86,7 @@ impl SoriteApp {
         // Contributed status items: asked when registered and again when
         // the registry or a presentation invalidation says they changed.
         let before = self.status_texts.requests;
-        let waiting = self.status_texts.follow(&mut self.ide, presentation);
+        let waiting = self.status_texts.follow(&mut self.ide, presentation, kinds);
         if waiting {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         } else if self.status_texts.requests != before {
@@ -152,7 +153,23 @@ impl SoriteApp {
                 }
             }
         }
+        if let Data::Ready(page) = &panel.data
+            && let Some(text) = &page.text
+        {
+            egui::ScrollArea::vertical()
+                .id_salt(("contributed-text", id))
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    ui.add(egui::Label::new(text).wrap().selectable(true));
+                });
+            return;
+        }
+        let columns = match &panel.data {
+            Data::Ready(page) => page.columns.clone(),
+            _ => Vec::new(),
+        };
         let rows = panel.rows();
+        let nested = rows.iter().any(|r| !r.children.is_empty());
         let expanded = panel.expanded.clone();
         let focused = panel.focused.clone();
         let more = panel.next_page().is_some();
@@ -174,6 +191,21 @@ impl SoriteApp {
             b.set_role(Role::Tree);
             b.set_label(title);
         });
+        // A table's columns share the width; the headings stay in place.
+        let column_w = |width: f32| (width - t.spacing.s) / columns.len().max(1) as f32;
+        if !columns.is_empty() {
+            let (rect, _) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width(), row_h),
+                egui::Sense::hover(),
+            );
+            let w = column_w(rect.width());
+            for (i, heading) in columns.iter().enumerate() {
+                let l = self.labels.lay(ui.ctx(), heading, c.muted, w - t.spacing.m);
+                let y = rect.center().y - Labels::size(ui.ctx(), &l).y / 2.0;
+                let x = rect.left() + t.spacing.s + w * i as f32;
+                self.labels.paint(ui.painter(), egui::pos2(x, y), &l);
+            }
+        }
         // Room below the rows for Load More.
         let reserve = if more {
             row_h + t.spacing.s
@@ -187,7 +219,11 @@ impl SoriteApp {
             .show_rows(ui, row_h, shown.len(), |ui, range| {
                 for i in range {
                     let r = &shown[i];
-                    let name = accessible_name(r.row);
+                    let name = if columns.is_empty() {
+                        accessible_name(r.row)
+                    } else {
+                        accessible_table_name(r.row, &columns)
+                    };
                     let row_id = tree.with(&r.key);
                     let is_current = current.as_deref() == Some(r.key.as_str());
                     let out = components::tree_row(
@@ -226,17 +262,25 @@ impl SoriteApp {
                             });
                         }
                     }
-                    x += icon + t.spacing.s;
+                    if nested {
+                        x += icon + t.spacing.s;
+                    }
+                    let start = x;
                     let texts = std::iter::once((r.row.label.clone(), c.text)).chain(
                         r.row
                             .cells
                             .iter()
                             .map(cell_text)
-                            .filter(|s| !s.is_empty())
-                            .map(|s| (s, c.muted)),
+                            .filter(|s| !columns.is_empty() || !s.is_empty())
+                            .map(|s| (s, if columns.is_empty() { c.muted } else { c.text })),
                     );
-                    for (text, color) in texts {
-                        let room = out.rect.right() - x - t.spacing.s;
+                    for (at, (text, color)) in texts.enumerate() {
+                        let mut room = out.rect.right() - x - t.spacing.s;
+                        if !columns.is_empty() {
+                            let w = column_w(out.rect.width());
+                            x = start + w * at as f32;
+                            room = w - t.spacing.m;
+                        }
                         if room < t.spacing.m {
                             break;
                         }
@@ -326,6 +370,31 @@ fn user_text(ui: &mut egui::Ui, labels: &mut Labels, text: &str, color: egui::Co
 }
 
 impl SoriteApp {
+    /// Show the view or tab contributed command `id` opens; false when it
+    /// opens none.
+    pub(super) fn open_contributed(&mut self, id: &str) -> bool {
+        use ide_core::extension_surfaces::{Opens, opens};
+        match opens(self.ide.commands(), id) {
+            Some(Opens::View(view)) if self.available_views().contains(view.as_str()) => {
+                self.show_view(&view);
+            }
+            Some(Opens::View(view)) => {
+                let title = self.ide.presentation().view(&view).map(|v| v.title.clone());
+                self.notify(super::Notice::Warning(match title {
+                    Some(title) => format!("Open a folder to use {title}."),
+                    None => format!("`{view}` is not available."),
+                }));
+            }
+            Some(Opens::Tab(tab)) => {
+                if let Err(why) = self.open_contributed_tab(&tab, "") {
+                    self.notify(super::Notice::Warning(why));
+                }
+            }
+            None => return false,
+        }
+        true
+    }
+
     /// Run a command an extension contributed to a surface through the
     /// one command path: the core judges it for the surface's `scene` and
     /// runs it as its contributor; a frontend command comes back here.

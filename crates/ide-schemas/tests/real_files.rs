@@ -388,3 +388,31 @@ fn font_profiles_and_bundles_validate_from_format_6_on() {
         );
     }
 }
+
+/// The schema and the host agree on views, tabs and status items.
+#[test]
+fn surfaces_validate_from_format_6_on() {
+    let v6 = "manifest_version = 6\nid = \"acme.desk\"\nname = \"Desk\"\nversion = \"1.0.0\"\n[host]\napi = \"^0.1\"\n[[contributes.commands]]\nid = \"open-steps\"\ntitle = \"Steps\"\naction = { open_view = \"steps\" }\nmenu_group = \"Desk\"\nmenus = [\"editorContext\"]\n[[contributes.views]]\nid = \"steps\"\ntitle = \"Steps\"\nicon = \"list\"\ndock = \"bottom\"\n[contributes.views.content]\ntree = [{ id = \"a\", label = \"A\" }, { id = \"b\", label = \"B\", parent = \"a\", cells = [\"x\"], commands = [\"open-steps\"] }]\n[[contributes.tabs]]\nid = \"tools\"\ntitle = \"Tools\"\ncontent = { query = \"sorite.toolchain_snapshot\" }\n[[contributes.status_items]]\nid = \"count\"\ntext = \"Problems\"\nquery = \"sorite.problem_counts\"\nrefresh_on = [\"diagnostics\"]\n";
+    assert_eq!(
+        problems("sorite-extension", Format::Toml, v6),
+        Vec::<String>::new()
+    );
+    for (from, to) in [
+        ("manifest_version = 6", "manifest_version = 5"),
+        ("\"bottom\"", "\"top\""),
+        ("icon = \"list\"", "icon = \"skull\""),
+        ("tree = ", "webview = "),
+        ("\"sorite.problem_counts\"", "\"rm -rf\""),
+        ("\"diagnostics\"", "\"always\""),
+        (
+            "text = \"Problems\"\nquery = \"sorite.problem_counts\"\n",
+            "",
+        ),
+    ] {
+        let bad = v6.replacen(from, to, 1);
+        assert!(
+            !problems("sorite-extension", Format::Toml, &bad).is_empty(),
+            "{to}"
+        );
+    }
+}

@@ -122,6 +122,19 @@ pub fn entries(registry: &CommandRegistry, menu: MenuLocation, scene: &Scene) ->
         .collect()
 }
 
+/// Commands a manifest names that neither the core nor this window has
+/// (`sorite --check-extension`): the rows and items still show, without
+/// them.
+pub fn unknown_commands(m: &ide_core::extensions::Manifest) -> Vec<String> {
+    let core = CommandRegistry::with_builtins();
+    let shell = super::shell::SHELL_COMMANDS;
+    ide_core::extension_surfaces::named_commands(m)
+        .into_iter()
+        .filter(|(_, id)| core.get(id).is_none() && !shell.iter().any(|(s, ..)| s == id))
+        .map(|(what, id)| format!("{what}: there is no command `{id}`, so it is not offered"))
+        .collect()
+}
+
 /// Commands extensions contribute to `menu` (the toolbar, the Explorer's
 /// and a tab's context menus), as the WebView workbench adds them after
 /// its own entries; enabled by the surface's `scene` (NF-022).

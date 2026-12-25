@@ -2133,7 +2133,7 @@ fn rail_button(
     badge: Option<(&str, components::BadgeTone)>,
 ) -> Option<ViewAction> {
     let response =
-        components::activity_button_toned(ui, icons::of_view(v.id), v.title, shown, badge, right);
+        components::activity_button_toned(ui, icons::of_view(&v), v.title, shown, badge, right);
     let mut action = None;
     if response.clicked() {
         action = Some(ViewAction::Toggle(v.id));

@@ -577,6 +577,31 @@ impl<'a> Tokens<'a> {
     }
 }
 
+/// The icon a contributed view names (`ide_extensions::COMMAND_ICONS`).
+pub fn of_contributed(name: &str) -> Option<Icon> {
+    Some(match name {
+        "file" => Icon::File,
+        "folder" => Icon::Folder,
+        "search" => Icon::Search,
+        "play" => Icon::Play,
+        "debug" => Icon::Bug,
+        "stop" => Icon::Stop,
+        "gear" => Icon::Settings,
+        "history" => Icon::Clock,
+        "terminal" => Icon::Terminal,
+        "sparkle" => Icon::Sparkle,
+        "check" => Icon::Check,
+        "close" => Icon::Close,
+        "edit" => Icon::Code,
+        "copy" => Icon::Files,
+        "link" => Icon::External,
+        "list" => Icon::Tasks,
+        "tag" => Icon::Pin,
+        "beaker" => Icon::Filter,
+        _ => return None,
+    })
+}
+
 /// The icon drawn beside a provenance label (AW-011): never the only sign.
 pub fn of_provenance(p: ide_core::ai_references::Provenance) -> Icon {
     use ide_core::ai_references::Provenance;

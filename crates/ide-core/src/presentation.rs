@@ -37,31 +37,19 @@ pub const MAX_DEPTH: usize = 8;
 pub const MAX_CELLS: usize = 8;
 /// Most actions on one row.
 pub const MAX_ACTIONS: usize = 4;
+/// Longest text of a text view, in bytes.
+pub const MAX_VIEW_TEXT: usize = 64 * 1024;
 /// Largest declarative result accepted from a capability, in bytes.
 pub const MAX_DATA_BYTES: usize = 256 * 1024;
 /// Most entries of each kind a single origin other than the built-ins may
 /// register.
 pub const MAX_PER_ORIGIN: usize = 64;
 
+/// Invalidation kinds a declarative view may refresh on.
+pub use ide_extensions::surfaces::REFRESH_KINDS;
+
 /// Ids only built-ins may hold: the chrome that shows trust, sharing, AI
 /// approval and who contributed what.
-/// Invalidation kinds a declarative view may refresh on.
-pub const REFRESH_KINDS: &[&str] = &[
-    "diagnostics",
-    "explorer",
-    "roots",
-    "tasks",
-    "debug",
-    "terminals",
-    "search",
-    "history",
-    "vcs",
-    "ai",
-    "extensions",
-    "tests",
-    "dependencies",
-];
-
 pub const RESERVED_IDS: &[&str] = &[
     "sorite.status.trust",
     "sorite.status.sharing",
@@ -109,6 +97,9 @@ pub enum ViewContent {
         model: ViewModelKind,
         source: String,
     },
+    /// Content written in the extension's manifest (P4-035), read from
+    /// there when a frontend shows it.
+    Packaged { model: ViewModelKind },
     /// An extension's own surface. Refused until an enforceable boundary
     /// exists (security model).
     Isolated,
@@ -220,8 +211,11 @@ pub enum Side {
 pub enum StatusText {
     /// Computed by first-party frontend code.
     BuiltIn,
-    /// The result of a registered capability query.
+    /// The result of a registered capability query, after the item's
+    /// `label` when it has one.
     Capability(String),
+    /// The item's `label` alone.
+    Fixed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -235,6 +229,13 @@ pub struct StatusItemDescriptor {
     /// Run when the item is clicked; must be registered.
     pub command: Option<String>,
     pub text: StatusText,
+    /// Plain text: what the item says, or what comes before its answer.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// Kinds of invalidation after which a shown item asks again, as for
+    /// [`ViewDescriptor::refresh_on`].
+    #[serde(default)]
+    pub refresh_on: Vec<String>,
     /// Plain text shown on hover.
     #[serde(default)]
     pub tooltip: Option<String>,
@@ -462,6 +463,10 @@ fn valid_id(id: &str, origin: &Origin) -> bool {
     }
 }
 
+fn known_kinds(kinds: &[String]) -> bool {
+    kinds.len() <= REFRESH_KINDS.len() && kinds.iter().all(|k| REFRESH_KINDS.contains(&k.as_str()))
+}
+
 fn status_order(item: &StatusItemDescriptor) -> (Side, i32, &str) {
     (item.side, item.priority, &item.id)
 }
@@ -480,6 +485,21 @@ pub fn plain_text(text: &str) -> String {
         .filter(|c| !c.is_control())
         .take(MAX_TEXT)
         .collect()
+}
+
+/// Plain text that keeps its line breaks and tabs: other control
+/// characters removed, at most [`MAX_VIEW_TEXT`] bytes.
+pub fn plain_lines(text: &str) -> String {
+    let mut out = String::with_capacity(text.len().min(MAX_VIEW_TEXT));
+    for c in text.chars() {
+        if out.len() + c.len_utf8() > MAX_VIEW_TEXT {
+            break;
+        }
+        if !c.is_control() || matches!(c, '\n' | '\t') {
+            out.push(c);
+        }
+    }
+    out
 }
 
 impl PresentationRegistry {
@@ -608,6 +628,21 @@ impl PresentationRegistry {
         self.views.iter().find(|v| v.id == id)
     }
 
+    /// The entry registered as `id`, whatever its kind.
+    pub fn entry(&self, id: &str) -> Option<Presentation> {
+        (self.view(id).cloned().map(Presentation::View))
+            .or_else(|| self.tab_type(id).cloned().map(Presentation::TabType))
+            .or_else(|| self.status_item(id).cloned().map(Presentation::StatusItem))
+            .or_else(|| {
+                let a = self.activities.iter().find(|a| a.id == id)?;
+                Some(Presentation::Activity(a.clone()))
+            })
+            .or_else(|| {
+                let s = self.settings.iter().find(|s| s.id == id)?;
+                Some(Presentation::SettingsSection(s.clone()))
+            })
+    }
+
     /// Validate and add one entry. `command` and `capability` say whether
     /// a named command or query capability is registered.
     pub(crate) fn add(
@@ -659,11 +694,7 @@ impl PresentationRegistry {
                 if !title_ok(&v.title) {
                     return Err(invalid("a title is plain text of at most 256 characters"));
                 }
-                if v.refresh_on.len() > REFRESH_KINDS.len()
-                    || v.refresh_on
-                        .iter()
-                        .any(|k| !REFRESH_KINDS.contains(&k.as_str()))
-                {
+                if !known_kinds(&v.refresh_on) {
                     return Err(invalid("it refreshes on an unknown invalidation"));
                 }
                 if v.icon.as_deref().is_some_and(|i| !valid_icon(i)) {
@@ -729,12 +760,21 @@ impl PresentationRegistry {
                 if s.tooltip.as_deref().is_some_and(|t| plain_text(t) != t) {
                     return Err(invalid("a tooltip is plain text of at most 256 characters"));
                 }
+                if s.label.as_deref().is_some_and(|l| !title_ok(l)) {
+                    return Err(invalid("a label is plain text of at most 256 characters"));
+                }
+                if !known_kinds(&s.refresh_on) {
+                    return Err(invalid("it refreshes on an unknown invalidation"));
+                }
                 if s.command.as_deref().is_some_and(|c| !command(c)) {
                     return Err(invalid("its command is not registered"));
                 }
                 match &s.text {
                     StatusText::BuiltIn if origin != Origin::BuiltIn => {
                         return Err(invalid("only Sorite computes built-in status text"));
+                    }
+                    StatusText::Fixed if s.label.is_none() => {
+                        return Err(invalid("it has no text"));
                     }
                     StatusText::Capability(source) if !capability(source) => {
                         return Err(invalid("its text source is not a registered query"));
@@ -953,6 +993,8 @@ fn builtin_entries() -> Vec<Presentation> {
             priority,
             command: command.map(str::to_owned),
             text: StatusText::BuiltIn,
+            label: None,
+            refresh_on: Vec::new(),
             tooltip: None,
             origin: Origin::BuiltIn,
         })
@@ -976,6 +1018,8 @@ fn builtin_entries() -> Vec<Presentation> {
         priority: 40,
         command: Some(crate::commands::ids::SELECT_CONFIGURATION.into()),
         text: StatusText::BuiltIn,
+        label: None,
+        refresh_on: Vec::new(),
         tooltip: None,
         origin: Origin::BuiltIn,
     }));
@@ -987,6 +1031,8 @@ fn builtin_entries() -> Vec<Presentation> {
         priority: 50,
         command: Some(crate::commands::ids::TEST_PAUSE_CONTINUOUS.into()),
         text: StatusText::BuiltIn,
+        label: None,
+        refresh_on: Vec::new(),
         tooltip: None,
         origin: Origin::BuiltIn,
     }));
@@ -1063,6 +1109,12 @@ pub struct TreePage {
     /// The cursor for the next page, when there is one.
     #[serde(default)]
     pub next: Option<String>,
+    /// A table's headings, the label's column first.
+    #[serde(default)]
+    pub columns: Vec<String>,
+    /// The content of a text view; line breaks are kept.
+    #[serde(default)]
+    pub text: Option<String>,
     /// Something was cut or dropped to fit the bounds.
     #[serde(default)]
     pub truncated: bool,
@@ -1149,6 +1201,20 @@ pub fn sanitize_tree(mut page: TreePage, command: &dyn Fn(&str) -> bool) -> Tree
         }
         page.rows.push(row(r, 1, &mut budget, &mut cut, command));
     }
+    if page.columns.len() > MAX_CELLS + 1 {
+        page.columns.truncate(MAX_CELLS + 1);
+        cut = true;
+    }
+    for column in &mut page.columns {
+        let clean = plain_text(column);
+        cut |= clean != *column;
+        *column = clean;
+    }
+    if let Some(text) = &page.text {
+        let clean = plain_lines(text);
+        cut |= clean != *text;
+        page.text = Some(clean);
+    }
     if let Some(next) = &page.next {
         let clean = plain_text(next);
         cut |= clean != *next;
@@ -1191,6 +1257,14 @@ pub fn contributor_caller(
 /// no grants).
 pub const NOT_INSTALLED: &str = "not-installed";
 
+/// How a query's answer is read; `None` for content that is a page already.
+fn query_model(content: &ViewContent) -> Option<ViewModelKind> {
+    match content {
+        ViewContent::Declarative { model, .. } => Some(*model),
+        _ => None,
+    }
+}
+
 /// Largest status item answer accepted, in bytes.
 pub const MAX_STATUS_BYTES: usize = 4 * 1024;
 
@@ -1206,9 +1280,15 @@ pub fn status_from_result(content: &str) -> Result<(String, Option<String>), Str
     }
     match serde_json::from_str::<Value>(content) {
         Ok(Value::Object(map)) => {
+            // A badge query's `{count, level}` reads as its count.
+            let count = map
+                .get("count")
+                .and_then(Value::as_u64)
+                .map(|c| c.to_string());
             let text = map
                 .get("text")
                 .and_then(Value::as_str)
+                .or(count.as_deref())
                 .ok_or("the status answer has no `text`")?;
             let tooltip = match map.get("tooltip") {
                 None | Some(Value::Null) => None,
@@ -1221,6 +1301,19 @@ pub fn status_from_result(content: &str) -> Result<(String, Option<String>), Str
         Ok(_) => Err("the status answer is not text".into()),
         Err(_) => Ok((plain_text(content), None)),
     }
+}
+
+/// A query's answer as a text page.
+pub fn text_page(content: &str, attribution: String) -> TreePage {
+    let page = TreePage {
+        rows: Vec::new(),
+        next: None,
+        columns: Vec::new(),
+        text: Some(content.to_owned()),
+        truncated: false,
+        attribution,
+    };
+    sanitize_tree(page, &|_| false)
 }
 
 /// Parse a capability result as a tree page and bound it.
@@ -1412,6 +1505,10 @@ impl Ide {
             .presentation
             .tab_type(tab_type)
             .ok_or_else(|| format!("no tab type `{tab_type}` is registered"))?;
+        if matches!(descriptor.content, ViewContent::Packaged { .. }) {
+            let origin = descriptor.origin.clone();
+            return self.packaged_page(tab_type, &origin);
+        }
         let ViewContent::Declarative { source, .. } = &descriptor.content else {
             return Err(format!("`{tab_type}` is not a declarative tab"));
         };
@@ -1434,11 +1531,11 @@ impl Ide {
         tab_type: &str,
         ticket: crate::capabilities::CallTicket,
     ) -> ViewData {
-        let origin = self
-            .presentation
-            .tab_type(tab_type)
-            .map_or_else(|| "unknown".to_owned(), |t| origin_label(&t.origin));
-        self.page_of(origin, ticket)
+        let (origin, model) = match self.presentation.tab_type(tab_type) {
+            Some(t) => (origin_label(&t.origin), query_model(&t.content)),
+            None => ("unknown".to_owned(), None),
+        };
+        self.page_of(origin, model, ticket)
     }
 
     /// Ask for a page of a declarative view's data, as its contributor
@@ -1453,6 +1550,10 @@ impl Ide {
             .presentation
             .view(view)
             .ok_or_else(|| format!("no view `{view}` is registered"))?;
+        if matches!(descriptor.content, ViewContent::Packaged { .. }) {
+            let origin = descriptor.origin.clone();
+            return self.packaged_page(view, &origin);
+        }
         let ViewContent::Declarative { source, .. } = &descriptor.content else {
             return Err(format!("`{view}` is not a declarative view"));
         };
@@ -1468,7 +1569,7 @@ impl Ide {
     /// Call `source` for the surface `surface` (a view or status item) as
     /// its contributor. The surface becoming visible wakes the extensions
     /// waiting for it (`onView`, one namespace for both kinds).
-    fn ask_as_contributor(
+    pub(crate) fn ask_as_contributor(
         &mut self,
         surface: &str,
         origin: &Origin,
@@ -1495,8 +1596,18 @@ impl Ide {
             ide_contracts::CancelToken::new(),
             ide_contracts::Deadline::NONE,
         );
-        self.call_capability(&cx, source, args)
-            .map_err(|e| e.message)
+        self.call_capability(&cx, source, args).map_err(|e| {
+            let missing = (e.kind == crate::ai::tools::ToolErrorKind::Denied)
+                .then(|| self.capabilities.registry.get(source))
+                .flatten()
+                .and_then(|c| ide_extensions::Permission::for_query(c.descriptor.class));
+            match (missing, origin) {
+                (Some(p), Origin::Extension { .. }) => {
+                    format!("{} (`{}`)", e.message, p.name())
+                }
+                _ => e.message,
+            }
+        })
     }
 
     /// The state of the page asked for by [`Ide::request_view_data`]:
@@ -1504,14 +1615,19 @@ impl Ide {
     /// origin), or failed. A view draws its pending state from this and
     /// redraws when the next poll reports a change.
     pub fn view_data(&mut self, view: &str, ticket: crate::capabilities::CallTicket) -> ViewData {
-        let origin = self
-            .presentation
-            .view(view)
-            .map_or_else(|| "unknown".to_owned(), |v| origin_label(&v.origin));
-        self.page_of(origin, ticket)
+        let (origin, model) = match self.presentation.view(view) {
+            Some(v) => (origin_label(&v.origin), query_model(&v.content)),
+            None => ("unknown".to_owned(), None),
+        };
+        self.page_of(origin, model, ticket)
     }
 
-    fn page_of(&mut self, origin: String, ticket: crate::capabilities::CallTicket) -> ViewData {
+    fn page_of(
+        &mut self,
+        origin: String,
+        model: Option<ViewModelKind>,
+        ticket: crate::capabilities::CallTicket,
+    ) -> ViewData {
         let Some(result) = self.poll_capability(ticket) else {
             return if self.capability_call_pending(ticket) {
                 ViewData::Pending
@@ -1521,10 +1637,15 @@ impl Ide {
         };
         let commands = self.commands();
         let command = |id: &str| commands.get(id).is_some();
-        match result
-            .map_err(|e| e.message)
-            .and_then(|output| tree_from_result(&output.content, origin, &command))
-        {
+        match result.map_err(|e| e.message).and_then(|output| {
+            // A text view shows any query's answer as it is.
+            if model == Some(ViewModelKind::Text) {
+                let mut page = text_page(&output.content, origin);
+                page.truncated |= output.truncated;
+                return Ok(page);
+            }
+            tree_from_result(&output.content, origin, &command)
+        }) {
             Ok(page) => ViewData::Ready(page),
             Err(why) => ViewData::Failed(why),
         }
@@ -1545,7 +1666,7 @@ impl Ide {
             .status_item(item)
             .ok_or_else(|| format!("no status item `{item}` is registered"))?;
         let StatusText::Capability(source) = &descriptor.text else {
-            return Err(format!("`{item}` is drawn by Sorite itself"));
+            return Err(format!("`{item}` asks no query"));
         };
         let source = source.clone();
         let origin = descriptor.origin.clone();
@@ -1567,16 +1688,20 @@ impl Ide {
                 StatusData::Failed("the request is unknown or has already been answered".into())
             };
         };
-        let fallback = self
-            .presentation
-            .status_item(item)
-            .and_then(|s| s.tooltip.clone());
+        let (label, fallback) = match self.presentation.status_item(item) {
+            Some(s) => (s.label.clone(), s.tooltip.clone()),
+            None => (None, None),
+        };
         match result
             .map_err(|e| e.message)
             .and_then(|output| status_from_result(&output.content))
         {
             Ok((text, tooltip)) => StatusData::Ready {
-                text,
+                // An empty answer hides the item, label and all.
+                text: match label {
+                    Some(label) if !text.is_empty() => format!("{label}: {text}"),
+                    _ => text,
+                },
                 tooltip: tooltip.or(fallback),
             },
             Err(why) => StatusData::Failed(why),

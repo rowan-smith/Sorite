@@ -403,6 +403,8 @@ fn a_contributed_status_item_shows_its_capabilitys_text_as_plain_text() {
         priority: 90,
         command: None,
         text: StatusText::Capability("test.status".into()),
+        label: None,
+        refresh_on: Vec::new(),
         tooltip: None,
         origin: Origin::BuiltIn,
     }))
@@ -452,6 +454,8 @@ fn a_contributed_status_item_shows_its_capabilitys_text_as_plain_text() {
             priority: 90,
             command: None,
             text: StatusText::Capability("test.status".into()),
+            label: None,
+            refresh_on: Vec::new(),
             tooltip: None,
             origin,
         })
@@ -779,4 +783,106 @@ fn a_contributed_tab_whose_type_is_gone_draws_a_placeholder_with_the_reason() {
         "the reason is shown"
     );
     assert_every_control_named(h.root().accesskit_node());
+}
+
+/// Install the example of the authoring guide (`team-desk`) and agree to
+/// its permission.
+fn with_team_desk() -> (Harness<'static, SoriteApp>, Workspace, tempfile::TempDir) {
+    let (mut h, ws) = launch();
+    let out = tempfile::tempdir().unwrap();
+    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/docs-workspaces/team-desk");
+    let (package, _) = ide_core::extensions::package::build(&example, out.path()).unwrap();
+    let idle = |app: &SoriteApp| !app.ide.extension_package().is_busy();
+    h.state_mut().ide.check_extension_package(&package).unwrap();
+    wait_until(&mut h, "the package check", idle);
+    h.state_mut()
+        .ide
+        .install_extension_package(Default::default())
+        .unwrap();
+    wait_until(&mut h, "the package", idle);
+    h.state_mut().ide.dismiss_extension_package();
+    h.state_mut()
+        .ide
+        .grant_extension("example.team-desk", true)
+        .unwrap();
+    frames(&mut h, 4);
+    (h, ws, out)
+}
+
+/// What a manifest describes, in the window (P4-035): its status item
+/// opens its view, a row's command opens its tab, the table's cells are
+/// read with their headings, and all of it leaves with the extension.
+#[test]
+fn a_manifests_view_tab_and_status_item_work_in_the_window() {
+    let (mut h, _ws, _out) = with_team_desk();
+    let ctx = h.ctx.clone();
+    let asked = h.state().contributed.requests;
+    wait_until(&mut h, "the status item", |app| {
+        status::shown_entries(
+            &app.ide,
+            None,
+            &app.shell.layout().options,
+            &app.status_texts,
+        )
+        .iter()
+        .any(|e| e.text == "Release blockers: 0")
+    });
+    frames(&mut h, 2);
+    assert_eq!(
+        h.state().contributed.requests,
+        asked,
+        "nothing is shown yet"
+    );
+    h.get_by_label_contains("Release blockers: 0").click();
+    wait_until(&mut h, "the view", |app| {
+        ready(app, "example.team-desk/release")
+    });
+    frames(&mut h, 3);
+    assert!(shows_text(&h, "From extension example.team-desk"));
+    assert_every_control_named(h.root().accesskit_node());
+
+    // Written trees start open; a row offers its command by its title.
+    h.get_by_label("Tell the owners").click_secondary();
+    frames(&mut h, 4);
+    h.get_by_label("Show Owners").click();
+    wait_until(&mut h, "the tab", |app| {
+        ready(app, "tab:example.team-desk/owners:")
+            || app.contributed.views().any(|v| v.starts_with("tab:"))
+    });
+    frames(&mut h, 4);
+    assert!(
+        h.query_by_label("Basket, Owner: Checkout team, Channel: shop-basket")
+            .is_some(),
+        "a cell is read after its heading"
+    );
+    assert_every_control_named(h.root().accesskit_node());
+    // The command shows the open tab again instead of a second one.
+    let tabs = |h: &Harness<'static, SoriteApp>| h.state().contributed_tabs.open_tabs().count();
+    assert_eq!(tabs(&h), 1);
+    h.state_mut()
+        .run_command("example.team-desk/show-owners", &ctx);
+    frames(&mut h, 3);
+    assert_eq!(tabs(&h), 1);
+
+    // Text a query answers, with the extension's permission.
+    h.state_mut().show_view("example.team-desk/tools");
+    wait_until(&mut h, "the tools", |app| {
+        ready(app, "example.team-desk/tools")
+    });
+    frames(&mut h, 3);
+
+    h.state_mut()
+        .ide
+        .set_extension_enabled("example.team-desk", false)
+        .unwrap();
+    frames(&mut h, 4);
+    let app = h.state();
+    assert!(
+        !app.available_views()
+            .iter()
+            .any(|v| v.starts_with("example."))
+    );
+    assert!(app.contributed.get("example.team-desk/tools").is_none());
+    assert!(!shows_text(&h, "Release blockers: 0"));
 }

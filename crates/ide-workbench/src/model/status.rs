@@ -4,7 +4,7 @@
 //! status bar, `languageStatus.ts` and `repositorySummary`; the host only
 //! draws the entries and runs their command when clicked.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use ide_core::capabilities::CallTicket;
@@ -53,6 +53,7 @@ pub fn entries_with(ide: &Ide, active: Option<DocumentId>, texts: &Texts) -> Vec
             let mut e = match &item.text {
                 StatusText::BuiltIn => built_in(ide, active, &item.id)?,
                 StatusText::Capability(_) => texts.entry(item)?,
+                StatusText::Fixed => fixed(item)?,
             };
             e.side = item.side;
             if e.command.is_none() {
@@ -79,6 +80,8 @@ pub struct Texts {
 #[derive(Debug, Default)]
 struct Text {
     ticket: Option<CallTicket>,
+    /// Something changed since the request in flight was made.
+    stale: bool,
     /// The last answer: text and tooltip.
     shown: Option<(String, Option<String>)>,
     /// Why the last request failed.
@@ -87,28 +90,34 @@ struct Text {
 
 impl Texts {
     /// Ask again for every contributed item when `changed` (the registry
-    /// or a presentation invalidation), ask for new items, forget items
-    /// no longer registered, and take answers. Returns whether any answer
-    /// is still awaited.
-    pub fn follow(&mut self, ide: &mut Ide, changed: bool) -> bool {
-        let ids: Vec<String> = ide
+    /// or a presentation invalidation) and for the ones that refresh on
+    /// one of `kinds`, ask for new items, forget items no longer
+    /// registered, and take answers. Returns whether any answer is still
+    /// awaited.
+    pub fn follow(&mut self, ide: &mut Ide, changed: bool, kinds: &BTreeSet<String>) -> bool {
+        let ids: Vec<(String, bool)> = ide
             .presentation()
             .status_items()
             .iter()
             .filter(|i| matches!(i.text, StatusText::Capability(_)))
-            .map(|i| i.id.clone())
+            .map(|i| {
+                let again = changed || i.refresh_on.iter().any(|k| kinds.contains(k));
+                (i.id.clone(), again)
+            })
             .collect();
         self.items.retain(|id, text| {
-            let keep = ids.contains(id);
+            let keep = ids.iter().any(|(i, _)| i == id);
             if !keep && let Some(ticket) = text.ticket {
                 ide.cancel_capability(ticket);
             }
             keep
         });
-        for id in ids {
+        for (id, again) in ids {
             let fresh = !self.items.contains_key(&id);
             let text = self.items.entry(id.clone()).or_default();
-            if (fresh || changed) && text.ticket.is_none() {
+            text.stale |= again || fresh;
+            if text.stale && text.ticket.is_none() {
+                text.stale = false;
                 self.requests += 1;
                 match ide.request_status_text(&id) {
                     Ok(ticket) => text.ticket = Some(ticket),
@@ -163,6 +172,22 @@ impl Texts {
             problem: text.failed.is_some(),
         })
     }
+}
+
+/// The entry of a contributed item whose text its manifest gives.
+fn fixed(item: &ide_core::presentation::StatusItemDescriptor) -> Option<Entry> {
+    let from = ide_core::capabilities::origin_label(&item.origin);
+    Some(Entry {
+        id: item.id.clone(),
+        side: item.side,
+        text: item.label.clone()?,
+        tooltip: match &item.tooltip {
+            Some(tip) => format!("{tip}\nFrom {from}"),
+            None => format!("From {from}"),
+        },
+        command: None,
+        problem: false,
+    })
 }
 
 /// Items off the bar until the person shows them: the Git item repeats
@@ -221,7 +246,7 @@ pub fn choices(ide: &Ide) -> Vec<(String, String)> {
         .filter_map(|i| match &i.text {
             StatusText::BuiltIn => title(&i.id).map(|t| (i.id.clone(), t.to_owned())),
             // A contributed item: its id, which names its contributor.
-            StatusText::Capability(_) => Some((i.id.clone(), i.id.clone())),
+            StatusText::Capability(_) | StatusText::Fixed => Some((i.id.clone(), i.id.clone())),
         })
         .collect()
 }

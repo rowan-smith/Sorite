@@ -485,6 +485,54 @@ impl CapabilityState {
         state
     }
 
+    /// The query `id` with its checked arguments.
+    fn query_input(
+        &self,
+        id: &str,
+        args: &serde_json::Value,
+    ) -> Result<(ToolDef, ToolInput), ToolError> {
+        let entry = self.registry.get(id).ok_or_else(|| {
+            ToolError::new(
+                ToolErrorKind::UnknownTool,
+                format!("no capability `{id}` is registered"),
+            )
+        })?;
+        if !matches!(entry.descriptor.class, AccessClass::Query(_)) {
+            return Err(ToolError::new(
+                ToolErrorKind::Denied,
+                format!("`{id}` proposes or acts; it is not callable as a query"),
+            ));
+        }
+        let def = entry.tool_def_any().ok_or_else(|| {
+            ToolError::new(ToolErrorKind::Unavailable, format!("`{id}` is not a query"))
+        })?;
+        let input = ide_ai::tools::check_call(&def, args)?;
+        Ok((def, input))
+    }
+
+    /// Whether `id` is a query that can be asked without arguments, as a
+    /// view or status item asks it.
+    pub(crate) fn answers_without_arguments(&self, id: &str) -> Result<(), String> {
+        self.query_input(id, &serde_json::json!({}))
+            .map(|_| ())
+            .map_err(|e| e.message)
+    }
+
+    /// A ticket whose answer is `content`, for data the host has at hand
+    /// and serves the way a query's answer arrives.
+    pub(crate) fn answered(&mut self, content: String) -> CallTicket {
+        self.next += 1;
+        let output = ToolOutput {
+            content,
+            items: 1,
+            truncated: false,
+            files: Vec::new(),
+            debugger: None,
+        };
+        self.done.insert(self.next, Ok(output));
+        CallTicket(self.next)
+    }
+
     /// Answer a context request from its registered source.
     pub(crate) fn fetch_context(
         &self,
@@ -811,23 +859,7 @@ impl Ide {
         id: &str,
         args: &serde_json::Value,
     ) -> Result<(ToolDef, ToolInput), ToolError> {
-        let entry = self.capabilities.registry.get(id).ok_or_else(|| {
-            ToolError::new(
-                ToolErrorKind::UnknownTool,
-                format!("no capability `{id}` is registered"),
-            )
-        })?;
-        if !matches!(entry.descriptor.class, AccessClass::Query(_)) {
-            return Err(ToolError::new(
-                ToolErrorKind::Denied,
-                format!("`{id}` proposes or acts; it is not callable as a query"),
-            ));
-        }
-        let def = entry.tool_def_any().ok_or_else(|| {
-            ToolError::new(ToolErrorKind::Unavailable, format!("`{id}` is not a query"))
-        })?;
-        let input = ide_ai::tools::check_call(&def, args)?;
-        Ok((def, input))
+        self.capabilities.query_input(id, args)
     }
 
     /// Call `ticket` of caller `key` answers from the documents as they

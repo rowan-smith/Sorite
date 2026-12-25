@@ -168,7 +168,7 @@ impl SoriteApp {
                     ui.weak(format!("This build cannot show {}.", descriptor.title));
                 }
             },
-            ViewContent::Declarative { model, .. } => {
+            ViewContent::Declarative { model, .. } | ViewContent::Packaged { model } => {
                 if !ide_workbench::model::declarative::drawable(*model) {
                     ui.weak(ide_workbench::model::declarative::NOT_AVAILABLE);
                     return;

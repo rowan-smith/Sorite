@@ -195,6 +195,8 @@ pub mod extension_scopes;
 pub(crate) mod extension_settings;
 #[path = "extension_suggestions.rs"]
 pub mod extension_suggestions;
+#[path = "extension_surfaces.rs"]
+pub mod extension_surfaces;
 
 #[path = "linefiles.rs"]
 pub(crate) mod linefiles;
@@ -4595,6 +4597,10 @@ impl Ide {
                 };
                 self.set_theme(&qualified)?;
             }
+            // The window shows it: [`extension_surfaces::opens`].
+            CommandAction::OpenView(_) | CommandAction::OpenTab(_) => {
+                return Ok(CommandOutcome::NotHandledByCore);
+            }
         }
         Ok(CommandOutcome::Done)
     }
@@ -4649,6 +4655,19 @@ impl Ide {
         self.mark(crate::invalidations::Invalidation::Registry {
             registry: crate::invalidations::RegistryKind::Commands,
         });
+        // A contributed status item may have been waiting for its command.
+        if (self.extensions.records().iter())
+            .filter_map(|r| r.manifest.as_ref())
+            .any(|m| {
+                m.contributes
+                    .status_items
+                    .iter()
+                    .any(|s| s.command.is_some())
+            })
+        {
+            let contributions = self.extensions.active_contributions();
+            self.sync_extension_surfaces(&contributions);
+        }
     }
 
     fn use_theme(&mut self, theme: Theme) {
@@ -5093,6 +5112,8 @@ impl Ide {
         }
         self.commands.set_extension_commands(&contributions);
         self.rebuild_keymap();
+        // After the commands their rows and items name.
+        self.sync_extension_surfaces(&contributions);
         self.mark(crate::invalidations::Invalidation::Registry {
             registry: crate::invalidations::RegistryKind::Commands,
         });

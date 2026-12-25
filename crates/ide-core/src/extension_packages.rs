@@ -219,6 +219,10 @@ pub fn check_report_with(
                 out.push_str(&format!("error: {problem}\n"));
                 failed = true;
             }
+            for problem in crate::extension_surfaces::check(&package.manifest) {
+                out.push_str(&format!("error: {problem}\n"));
+                failed = true;
+            }
             if let Err(reason) = usable(&package) {
                 out.push_str(&format!("error: {reason}\n"));
                 failed = true;

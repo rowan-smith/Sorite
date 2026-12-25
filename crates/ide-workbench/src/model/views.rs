@@ -58,6 +58,8 @@ pub struct ViewDef {
     /// `Some` for a view an extension contributed: drawn by the window's
     /// own components from the data of the core's capability (PF-010).
     pub declarative: Option<ViewModelKind>,
+    /// The icon a contributed view names, from the host's set.
+    pub icon: Option<&'static str>,
 }
 
 const fn view(id: &'static str, title: &'static str, dock: Dock, bar: bool) -> ViewDef {
@@ -67,6 +69,7 @@ const fn view(id: &'static str, title: &'static str, dock: Dock, bar: bool) -> V
         dock,
         bar,
         declarative: None,
+        icon: None,
     }
 }
 
@@ -114,7 +117,9 @@ pub fn contributed_views(registry: &PresentationRegistry) -> Vec<ViewDef> {
             // contribution (the AI workbench's, AW-004): the window draws
             // it with a renderer chosen by its id, or says it cannot.
             let declarative = match &v.content {
-                ViewContent::Declarative { model, .. } => Some(*model),
+                ViewContent::Declarative { model, .. } | ViewContent::Packaged { model } => {
+                    Some(*model)
+                }
                 ViewContent::BuiltIn if v.origin == ide_core::contracts::Origin::BuiltIn => None,
                 _ => return None,
             };
@@ -128,6 +133,7 @@ pub fn contributed_views(registry: &PresentationRegistry) -> Vec<ViewDef> {
                 },
                 bar: false,
                 declarative,
+                icon: v.icon.as_deref().and_then(intern),
             })
         })
         .collect()

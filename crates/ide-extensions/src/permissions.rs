@@ -140,6 +140,20 @@ impl Permission {
         })
     }
 
+    /// The permission that allows a query of `class`, for telling an
+    /// author or a person what is missing.
+    pub fn for_query(class: AccessClass) -> Option<Self> {
+        [
+            Self::WorkspaceRead,
+            Self::WorkspaceStructure,
+            Self::VcsRead,
+            Self::DebugRead,
+            Self::TasksRead,
+        ]
+        .into_iter()
+        .find(|p| p.class() == Some(class))
+    }
+
     /// Starts a program (consent must name it; a change asks again).
     pub fn is_executable(&self) -> bool {
         matches!(

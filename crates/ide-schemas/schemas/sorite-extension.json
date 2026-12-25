@@ -186,13 +186,14 @@
             "properties": {
               "id": {"$ref": "#/definitions/localId"},
               "title": {"type": "string", "minLength": 1, "maxLength": 300},
-              "action": {"type": "object", "additionalProperties": false, "minProperties": 1, "maxProperties": 1, "properties": {"insert_text": {"type": "string"}, "set_editor_theme": {"type": "string"}}},
+              "action": {"type": "object", "additionalProperties": false, "minProperties": 1, "maxProperties": 1, "properties": {"insert_text": {"type": "string"}, "set_editor_theme": {"type": "string"}, "open_view": {"$ref": "#/definitions/localId", "description": "Format 6: show a view of this extension."}, "open_tab": {"$ref": "#/definitions/localId", "description": "Format 6: open a tab of this extension."}}},
               "description": {"type": "string", "maxLength": 300},
               "category": {"type": "string", "maxLength": 32},
               "icon": {"enum": ["file", "folder", "search", "play", "debug", "stop", "gear", "history", "terminal", "sparkle", "check", "close", "edit", "copy", "link", "list", "tag", "beaker"]},
               "key": {"type": "string", "minLength": 1, "maxLength": 64},
               "when": {"type": "array", "uniqueItems": true, "items": {"enum": ["workspace", "trusted", "editor", "selection", "explorerFile", "explorerFolder"]}},
-              "menus": {"type": "array", "uniqueItems": true, "items": {"enum": ["palette", "mainMenu", "toolbar", "editorContext", "explorerContext", "tabContext"]}}
+              "menus": {"type": "array", "uniqueItems": true, "items": {"enum": ["palette", "mainMenu", "toolbar", "editorContext", "explorerContext", "tabContext", "recentProjectContext"]}},
+              "menu_group": {"type": "string", "minLength": 1, "maxLength": 32, "description": "Format 6: commands of this extension with the same group stand together in a context menu."}
             }
           }
         },
@@ -354,6 +355,64 @@
             }
           }
         },
+        "views": {
+          "type": "array",
+          "maxItems": 64,
+          "description": "Format 6: tool windows. Data only: content written here, or the answer of a query Sorite offers, asked with this extension's permissions.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "title", "content"],
+            "properties": {
+              "id": {"$ref": "#/definitions/localId"},
+              "title": {"type": "string", "minLength": 1, "maxLength": 256},
+              "icon": {"enum": ["file", "folder", "search", "play", "debug", "stop", "gear", "history", "terminal", "sparkle", "check", "close", "edit", "copy", "link", "list", "tag", "beaker"]},
+              "dock": {"enum": ["left", "right", "bottom"], "description": "Where it opens until the person moves it (right when left out)."},
+              "when": {"type": "array", "uniqueItems": true, "items": {"enum": ["workspace"]}},
+              "content": {"$ref": "#/definitions/surfaceContent"},
+              "badge": {"$ref": "#/definitions/queryId", "description": "A query answering a count, shown on the view's entry."},
+              "refresh_on": {"$ref": "#/definitions/refreshOn"}
+            }
+          }
+        },
+        "tabs": {
+          "type": "array",
+          "maxItems": 64,
+          "description": "Format 6: tabs in the editor area, opened by a command with the `open_tab` action.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "title", "content"],
+            "properties": {
+              "id": {"$ref": "#/definitions/localId"},
+              "title": {"type": "string", "minLength": 1, "maxLength": 256},
+              "icon": {"enum": ["file", "folder", "search", "play", "debug", "stop", "gear", "history", "terminal", "sparkle", "check", "close", "edit", "copy", "link", "list", "tag", "beaker"]},
+              "content": {"$ref": "#/definitions/surfaceContent"},
+              "restore": {"type": "boolean", "description": "Open it again with the workspace."}
+            }
+          }
+        },
+        "status_items": {
+          "type": "array",
+          "maxItems": 64,
+          "description": "Format 6: items of the status bar. The person can hide each one.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id"],
+            "anyOf": [{"required": ["text"]}, {"required": ["query"]}],
+            "properties": {
+              "id": {"$ref": "#/definitions/localId"},
+              "side": {"enum": ["left", "right"]},
+              "order": {"type": "integer", "minimum": 0, "maximum": 100, "description": "Order among extensions' items on its side; lower comes first."},
+              "text": {"type": "string", "minLength": 1, "maxLength": 48, "description": "What it says; with a query, what comes before the answer."},
+              "query": {"$ref": "#/definitions/queryId", "description": "A query answering text or a count."},
+              "refresh_on": {"$ref": "#/definitions/refreshOn"},
+              "command": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Run when it is clicked: a command of this extension by its id, or another by its full id."},
+              "tooltip": {"type": "string", "minLength": 1, "maxLength": 256}
+            }
+          }
+        },
         "icon_packs": {
           "type": "array",
           "maxItems": 64,
@@ -387,7 +446,7 @@
   "allOf": [
     {
       "if": {"properties": {"manifest_version": {"maximum": 5}}},
-      "then": {"properties": {"contributes": {"properties": {"icon_packs": {"not": {}}, "color_themes": {"not": {}}, "typography": {"not": {}}, "appearance_bundles": {"not": {}}}}}}
+      "then": {"properties": {"contributes": {"properties": {"icon_packs": {"not": {}}, "color_themes": {"not": {}}, "typography": {"not": {}}, "appearance_bundles": {"not": {}}, "views": {"not": {}}, "tabs": {"not": {}}, "status_items": {"not": {}}, "commands": {"items": {"properties": {"menu_group": {"not": {}}, "action": {"properties": {"open_view": {"not": {}}, "open_tab": {"not": {}}}}}}}}}}}
     },
     {
       "if": {"properties": {"manifest_version": {"minimum": 4}}},
@@ -446,6 +505,41 @@
     }
   ],
   "definitions": {
+    "queryId": {"type": "string", "pattern": "^sorite(\\.[a-z0-9_]+)+$", "maxLength": 128},
+    "refreshOn": {"type": "array", "uniqueItems": true, "description": "Changes after which a shown query is asked again.", "items": {"enum": ["diagnostics", "explorer", "roots", "tasks", "debug", "terminals", "search", "history", "vcs", "ai", "extensions", "tests", "dependencies"]}},
+    "surfaceRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label"],
+      "properties": {
+        "id": {"$ref": "#/definitions/localId"},
+        "label": {"type": "string", "minLength": 1, "maxLength": 256},
+        "parent": {"$ref": "#/definitions/localId", "description": "The row it is under, which comes before it (trees only)."},
+        "cells": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 256}},
+        "commands": {"type": "array", "maxItems": 4, "description": "Commands the row offers, shown with their own titles.", "items": {"type": "string", "minLength": 1, "maxLength": 256}}
+      }
+    },
+    "surfaceContent": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1,
+      "properties": {
+        "text": {"type": "string", "minLength": 1, "maxLength": 65536, "description": "Plain text; line breaks are kept."},
+        "list": {"type": "array", "maxItems": 500, "items": {"$ref": "#/definitions/surfaceRow"}},
+        "tree": {"type": "array", "maxItems": 500, "items": {"$ref": "#/definitions/surfaceRow"}},
+        "table": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["columns", "rows"],
+          "properties": {
+            "columns": {"type": "array", "minItems": 1, "maxItems": 9, "description": "Headings, the label's column first.", "items": {"type": "string", "minLength": 1, "maxLength": 256}},
+            "rows": {"type": "array", "maxItems": 500, "items": {"$ref": "#/definitions/surfaceRow"}}
+          }
+        },
+        "query": {"$ref": "#/definitions/queryId", "description": "A query Sorite offers; its answer is shown as text."}
+      }
+    },
     "httpsUrl": {"type": "string", "maxLength": 512, "pattern": "^https://[^/?#@\\s]+([/?#][!-~]*)?$"},
     "extensionId": {"type": "string", "maxLength": 64, "pattern": "^[a-z0-9]+([_-][a-z0-9]+)*(\\.[a-z0-9]+([_-][a-z0-9]+)*)+$"},
     "localId": {"type": "string", "maxLength": 64, "pattern": "^[a-z0-9]+([_-][a-z0-9]+)*$"},

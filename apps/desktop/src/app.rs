@@ -1857,6 +1857,7 @@ impl SoriteApp {
                         self.dialog = prepared.map(|id| Dialog::AiPreview { id });
                     }
                 }
+                Ok(CommandOutcome::NotHandledByCore) if self.open_contributed(id) => {}
                 Ok(CommandOutcome::NotHandledByCore) => {
                     self.notify(Notice::Warning(format!(
                         "command `{id}` is not available here"

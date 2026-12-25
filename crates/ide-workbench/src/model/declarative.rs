@@ -5,14 +5,15 @@
 //!
 //! A view asks for data only while it is shown and releases it when
 //! hidden; every string a contributor sent is plain text, drawn as text
-//! with the contributor named beside it. Only the tree kind is drawn, as
-//! in the WebView workbench; the other kinds say they are not available.
+//! with the contributor named beside it. Trees, lists, tables and plain
+//! text are drawn; forms and Markdown say they are not available, and so
+//! does the WebView workbench for everything but trees.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use ide_core::Ide;
 use ide_core::capabilities::CallTicket;
-use ide_core::presentation::{Cell, TreePage, TreeRow, ViewData, ViewModelKind};
+use ide_core::presentation::{Cell, TreePage, TreeRow, ViewContent, ViewData, ViewModelKind};
 
 /// A row as drawn: its path of ids, depth (1-based) and place among its
 /// siblings.
@@ -62,6 +63,20 @@ pub fn visible_rows<'a>(rows: &'a [TreeRow], expanded: &BTreeSet<String>) -> Vec
     out
 }
 
+/// The keys of every row that has rows under it.
+fn parents(rows: &[TreeRow]) -> BTreeSet<String> {
+    fn walk(rows: &[TreeRow], prefix: &str, out: &mut BTreeSet<String>) {
+        for r in rows.iter().filter(|r| !r.children.is_empty()) {
+            let key = format!("{prefix}{}", r.id);
+            walk(&r.children, &format!("{key}/"), out);
+            out.insert(key);
+        }
+    }
+    let mut out = BTreeSet::new();
+    walk(rows, "", &mut out);
+    out
+}
+
 /// A cell as text (icons draw nothing).
 pub fn cell_text(cell: &Cell) -> String {
     match cell {
@@ -102,6 +117,22 @@ pub fn accessible_name(row: &TreeRow) -> String {
     std::iter::once(row.label.clone())
         .chain(row.cells.iter().map(cell_text))
         .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// [`accessible_name`] of a table's row: each cell after its heading.
+pub fn accessible_table_name(row: &TreeRow, columns: &[String]) -> String {
+    let cells = row.cells.iter().enumerate().filter_map(|(i, cell)| {
+        let text = cell_text(cell);
+        match columns.get(i + 1) {
+            _ if text.is_empty() => None,
+            Some(heading) => Some(format!("{heading}: {text}")),
+            None => Some(text),
+        }
+    });
+    std::iter::once(row.label.clone())
+        .chain(cells)
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -346,6 +377,11 @@ impl Panels {
         let Some(ticket) = panel.ticket else {
             return false;
         };
+        let content = match &panel.tab {
+            Some((tab_type, _)) => ide.presentation().tab_type(tab_type).map(|t| &t.content),
+            None => ide.presentation().view(view).map(|v| &v.content),
+        };
+        let written = matches!(content, Some(ViewContent::Packaged { .. }));
         let answer = match &panel.tab {
             Some((tab_type, _)) => ide.tab_data(tab_type, ticket),
             None => ide.view_data(view, ticket),
@@ -360,6 +396,11 @@ impl Panels {
                     }
                 } else {
                     panel.earlier.clear();
+                }
+                // What an author wrote out is short and starts open; a
+                // query's tree starts folded.
+                if written && !matches!(panel.data, Data::Ready(_)) {
+                    panel.expanded = parents(&page.rows);
                 }
                 panel.data = Data::Ready(page);
                 true
@@ -390,7 +431,10 @@ impl Panels {
 
 /// What a contributed view of `kind` can show here.
 pub fn drawable(kind: ViewModelKind) -> bool {
-    kind == ViewModelKind::Tree
+    matches!(
+        kind,
+        ViewModelKind::Tree | ViewModelKind::List | ViewModelKind::Table | ViewModelKind::Text
+    )
 }
 
 /// The text shown for a kind this window does not draw (the WebView's).
@@ -432,6 +476,8 @@ mod tests {
     fn page(rows: Vec<TreeRow>, truncated: bool) -> TreePage {
         TreePage {
             rows,
+            columns: Vec::new(),
+            text: None,
             next: None,
             truncated,
             attribution: "extension acme.views".into(),
@@ -519,6 +565,8 @@ mod tests {
     fn says_when_data_was_cut() {
         let mut page = TreePage {
             rows: sample(),
+            columns: Vec::new(),
+            text: None,
             next: Some("2".into()),
             truncated: false,
             attribution: String::new(),
