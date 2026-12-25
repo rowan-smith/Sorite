@@ -593,3 +593,67 @@ fn the_last_edit_is_backed_up_without_another_event() {
             .starts_with("one two notes")
     );
 }
+
+/// A file operation re-reads the explorer's tree. Until the new listings
+/// are there, the old ones stay: the tree used to go empty for a moment,
+/// and open folders had to be read again (found by a window test on CI).
+#[test]
+fn the_tree_never_goes_empty_while_it_is_read_again() {
+    let f = fixture();
+    let sub = f.root.join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    std::fs::write(sub.join("inside.txt"), "").unwrap();
+    std::fs::write(f.root.join("first.txt"), "").unwrap();
+    let mut ide = ide(&f);
+    settle(&mut ide);
+    let names = |ide: &Ide, folder: Option<&str>| -> Vec<String> {
+        let tree = &ide.workspace().unwrap().tree;
+        let children = |id| tree.node(id).children.clone().unwrap_or_default();
+        let mut at = tree.root();
+        if let Some(name) = folder {
+            let found = children(at)
+                .into_iter()
+                .find(|c| tree.node(*c).name == name);
+            match found {
+                Some(id) => at = id,
+                None => return Vec::new(),
+            }
+        }
+        children(at)
+            .into_iter()
+            .map(|c| tree.node(c).name.clone())
+            .collect()
+    };
+    let tree = &ide.workspace().unwrap().tree;
+    let id = tree
+        .node(tree.root())
+        .children
+        .as_ref()
+        .unwrap()
+        .iter()
+        .copied()
+        .find(|c| tree.node(*c).name == "sub")
+        .unwrap();
+    ide.expand_directory(id).unwrap();
+    settle(&mut ide);
+    assert_eq!(names(&ide, Some("sub")), ["inside.txt"]);
+
+    ide.create_file(&f.root, "second.txt").unwrap();
+    let begun = std::time::Instant::now();
+    while !names(&ide, None).contains(&"second.txt".to_owned()) {
+        assert!(begun.elapsed().as_secs() < 20, "never listed");
+        ide.poll(std::time::Instant::now());
+        assert!(names(&ide, None).contains(&"first.txt".to_owned()));
+        assert_eq!(names(&ide, Some("sub")), ["inside.txt"]);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    // Asked for by the person, too.
+    ide.refresh_tree().unwrap();
+    assert!(names(&ide, None).contains(&"first.txt".to_owned()));
+    settle(&mut ide);
+    std::fs::write(f.root.join("third.txt"), "").unwrap();
+    ide.refresh_tree().unwrap();
+    settle(&mut ide);
+    assert!(names(&ide, None).contains(&"third.txt".to_owned()));
+    assert_eq!(names(&ide, Some("sub")), ["inside.txt"]);
+}

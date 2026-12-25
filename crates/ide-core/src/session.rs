@@ -3952,15 +3952,43 @@ impl Ide {
         }
     }
 
-    /// Re-read every root's explorer tree, in the background.
+    /// Re-read every root's explorer tree, in the background. What was
+    /// read stays until the new listing is there, so the tree never goes
+    /// empty in between and open folders stay open.
     pub fn refresh_tree(&mut self) -> Result<(), Busy> {
-        self.cancel_jobs(|job| matches!(job, PendingJob::List { .. }));
-        let mut nodes = Vec::new();
-        for workspace in &mut self.roots {
-            workspace.tree.reset();
-            nodes.push((workspace.id(), workspace.tree.root()));
+        // A listing that is on its way may be from before the change that
+        // asks for this.
+        let mut again = Vec::new();
+        for job in self.jobs.values() {
+            if let PendingJob::List { root, job } = job {
+                again.push((*root, job.clone()));
+            }
         }
-        for (root, node) in nodes {
+        self.cancel_jobs(|job| matches!(job, PendingJob::List { .. }));
+        for (root, job) in &again {
+            if let Some(workspace) = self.root_mut(*root) {
+                workspace.tree.cancel_expand(job);
+            }
+        }
+        let mut loaded = Vec::new();
+        for workspace in &self.roots {
+            loaded.extend(
+                workspace
+                    .tree
+                    .loaded_folders()
+                    .map(|(node, _)| (workspace.id(), node)),
+            );
+        }
+        for (root, node) in &loaded {
+            self.refresh_folder(*root, *node);
+        }
+        let roots: Vec<_> = self.roots.iter().map(|w| (w.id(), w.tree.root())).collect();
+        for (root, node) in again
+            .iter()
+            .map(|(root, job)| (*root, job.node()))
+            .chain(roots)
+        {
+            // Nothing happens for one that is loaded or being read.
             self.expand_root_directory(root, node)?;
         }
         Ok(())

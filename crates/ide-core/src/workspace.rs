@@ -90,6 +90,11 @@ pub struct ExpandJob {
 pub type Listing = Result<(Vec<FileNode>, usize), String>;
 
 impl ExpandJob {
+    /// The folder it reads.
+    pub fn node(&self) -> NodeId {
+        self.node
+    }
+
     pub fn run(&self) -> Listing {
         list_directory(
             &self.path,
@@ -195,7 +200,12 @@ impl FileTree {
     /// already loaded or loading.
     pub fn begin_expand(&mut self, id: NodeId) -> Option<ExpandJob> {
         let node = self.nodes.get_mut(id.0)?;
-        if node.kind != NodeKind::Directory || node.children.is_some() || node.loading {
+        if node.kind != NodeKind::Directory
+            || node.children.is_some()
+            || node.loading
+            // No longer part of the tree.
+            || node.path.as_os_str().is_empty()
+        {
             return None;
         }
         node.loading = true;
