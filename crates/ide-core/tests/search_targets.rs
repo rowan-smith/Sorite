@@ -423,6 +423,8 @@ fn results_follow_edits_and_file_changes() {
 
     // A new file on disk in the project is reported by the watcher and
     // joins the results; one outside the project does not.
+    // (Folders someone looks at are checked: a file of each is open.)
+    f.ide.open_file(&f.work.join("other/src/other.s")).unwrap();
     write(&f.work.join("app/src/added.s"), "needle added\n");
     write(&f.work.join("other/src/more.s"), "needle elsewhere\n");
     wait(
@@ -438,6 +440,34 @@ fn results_follow_edits_and_file_changes() {
     let paths: HashSet<&Path> = r.hits.iter().map(|h| h.path.as_path()).collect();
     assert!(paths.contains(f.work.join("app/src/added.s").as_path()));
     assert!(!paths.contains(f.work.join("other/src/more.s").as_path()));
+}
+
+/// A folder that polling only starts to check (a file in it was opened)
+/// has not changed: the results stay current. A later change counts.
+#[test]
+fn starting_to_check_a_folder_is_not_a_change() {
+    let mut f = fixture();
+    f.ide
+        .search_in(
+            &SearchQuery::literal("needle"),
+            &SearchTarget::Workspace,
+            SearchLimits::default(),
+        )
+        .unwrap();
+    done(&mut f.ide);
+    let folder = f.work.join("app/src/skip");
+    f.ide.open_file(&folder.join("old.s")).unwrap();
+    let polls = f.ide.watch_status().polls;
+    // Its first check, and the batch that check started.
+    wait(&mut f.ide, "the folder's first checks", |ide| {
+        ide.watch_status().polls >= polls + 3
+    });
+    assert_eq!(f.ide.search_freshness(), SearchFreshness::Current);
+
+    write(&folder.join("new.s"), "needle\n");
+    wait(&mut f.ide, "the change", |ide| {
+        matches!(ide.search_freshness(), SearchFreshness::Changed(_))
+    });
 }
 
 #[test]

@@ -104,6 +104,10 @@ pub(crate) struct WatchState {
     watched: BTreeSet<PathBuf>,
     polled: BTreeMap<PathBuf, Option<Stamp>>,
     pending: BTreeSet<PathBuf>,
+    /// Those of `pending` that are read again without being known to have
+    /// changed: a folder polling checks for the first time, or whose
+    /// stamped files became others, and open documents.
+    rechecked: BTreeSet<PathBuf>,
     /// Folders newly watched: a change between their listing and the
     /// subscription had no event, so they are read once more.
     relist: BTreeSet<PathBuf>,
@@ -143,6 +147,7 @@ impl WatchState {
             watched: BTreeSet::new(),
             polled: BTreeMap::new(),
             pending: BTreeSet::new(),
+            rechecked: BTreeSet::new(),
             relist: BTreeSet::new(),
             rescan: false,
             deadline: None,
@@ -275,6 +280,7 @@ impl WatchState {
                                 self.rescan = true;
                                 break;
                             }
+                            self.rechecked.remove(&path);
                             self.pending.insert(path);
                         }
                     }
@@ -568,9 +574,16 @@ impl Ide {
             // last listing (or native event) and this baseline: read it
             // once more.
             if previous.flatten().is_none_or(|p| p != stamp) {
-                self.watch.pending.insert(dir.clone());
+                let changed = previous.flatten().is_some_and(|p| p.0 != stamp.0);
+                if self.watch.pending.insert(dir.clone()) && !changed {
+                    self.watch.rechecked.insert(dir.clone());
+                } else if changed {
+                    self.watch.rechecked.remove(&dir);
+                }
                 for doc in docs.iter().filter(|d| d.parent() == Some(&dir)) {
-                    self.watch.pending.insert(doc.clone());
+                    if self.watch.pending.insert(doc.clone()) {
+                        self.watch.rechecked.insert(doc.clone());
+                    }
                 }
                 // Only a change, never the first baseline, counts as a
                 // manifest edit.
@@ -587,6 +600,7 @@ impl Ide {
     fn apply_watch_batch(&mut self, events: &mut Vec<IdeEvent>) {
         let rescan = std::mem::take(&mut self.watch.rescan);
         let paths = std::mem::take(&mut self.watch.pending);
+        let rechecked = std::mem::take(&mut self.watch.rechecked);
         if !rescan && paths.is_empty() {
             return;
         }
@@ -661,7 +675,7 @@ impl Ide {
         self.suggestions_paths_changed(&changed, rescan);
         self.workspace_analysis_paths_changed(&changed);
         self.project_model_paths_changed(&changed);
-        self.search_paths_changed(&changed, rescan);
+        self.search_paths_changed(&changed, &rechecked, rescan);
         for path in &changed {
             self.coverage_file_changed(path);
             self.dependency_file_changed(path, true);

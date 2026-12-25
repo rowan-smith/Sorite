@@ -9,7 +9,7 @@
 //! Nothing is indexed; each search reads the files again (a persistent
 //! index is not justified yet: see the search page in the docs).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -1186,6 +1186,7 @@ impl Ide {
         let plan = self.search_plan(target, &mut user_scope)?;
         let scope = ScopeFilter::compile(&user_scope)?;
         let index = self.text_query(query);
+        let at = std::time::SystemTime::now();
         self.start_walk(Some(regex), &user_scope, scope, limits, index, plan)
             .map_err(|e| e.to_string())?;
         self.search.asked = Some(Asked {
@@ -1193,6 +1194,7 @@ impl Ide {
             target: target.clone(),
             limits,
             revisions: self.document_revisions(),
+            at,
         });
         self.search.changed.clear();
         self.search.overflow = false;
@@ -1215,7 +1217,15 @@ impl Ide {
 
     /// Files the watcher reported changed: kept for a refresh while
     /// results are shown (bookkeeping only; nothing is read).
-    pub(crate) fn search_paths_changed(&mut self, paths: &[PathBuf], rescan: bool) {
+    ///
+    /// `rechecked` are paths polling reads again without knowing that they
+    /// changed: they count when modified after the search was asked.
+    pub(crate) fn search_paths_changed(
+        &mut self,
+        paths: &[PathBuf],
+        rechecked: &BTreeSet<PathBuf>,
+        rescan: bool,
+    ) {
         if self.search.asked.is_none() || self.search.overflow {
             return;
         }
@@ -1224,8 +1234,18 @@ impl Ide {
             self.mark(crate::invalidations::Invalidation::Search);
             return;
         }
+        let asked_at = self.search.asked.as_ref().map(|a| a.at);
+        let unchanged = |path: &PathBuf| {
+            rechecked.contains(path)
+                && std::fs::metadata(path)
+                    .and_then(|m| m.modified())
+                    .is_ok_and(|t| asked_at.is_some_and(|at| t < at))
+        };
         let before = self.search.changed.len();
         for path in paths {
+            if unchanged(path) {
+                continue;
+            }
             self.search.changed.insert(path.clone());
             if self.search.changed.len() > MAX_REFRESH_FILES {
                 self.search.changed.clear();
@@ -1920,6 +1940,8 @@ struct Asked {
     /// Open documents' revisions when the results were last brought up to
     /// date.
     revisions: HashMap<PathBuf, ide_text::Revision>,
+    /// Before its files were read.
+    at: std::time::SystemTime,
 }
 
 /// Changed files a refresh reads one by one; more searches again.
