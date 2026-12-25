@@ -1674,7 +1674,7 @@ impl ResolveJob {
                     failed(format!(
                         "the tool wrote no graph ({}): {}",
                         report.status,
-                        first_line(&report.stderr_tail)
+                        reason(&report.stderr_tail, &report.stdout)
                     ))
                 })?;
                 if meta.len() as usize > MAX_RESOLVE_OUTPUT {
@@ -1729,6 +1729,9 @@ impl ResolveJob {
     }
 }
 
+/// Longest reason taken from a tool's output, in characters.
+const MAX_REASON: usize = 500;
+
 fn first_line(lines: &[String]) -> String {
     lines
         .iter()
@@ -1736,6 +1739,30 @@ fn first_line(lines: &[String]) -> String {
         .find(|l| !l.is_empty())
         .unwrap_or("no message")
         .to_owned()
+}
+
+/// Why a tool that answers with a file wrote none. Some, Maven among
+/// them, say it on standard output between other lines.
+fn reason(errors: &[String], output: &[u8]) -> String {
+    if errors.iter().any(|l| !l.trim().is_empty()) {
+        return first_line(errors);
+    }
+    let output = String::from_utf8_lossy(output);
+    output
+        .lines()
+        .map(str::trim)
+        .find(|l| {
+            let bare = l.trim_start_matches('[');
+            bare.get(..5)
+                .is_some_and(|w| w.eq_ignore_ascii_case("error"))
+        })
+        .map_or_else(
+            || first_line(&[]),
+            |l| {
+                let line = ide_process::redaction::redact_log_line(l);
+                line.chars().take(MAX_REASON).collect()
+            },
+        )
 }
 
 #[cfg(test)]
@@ -1761,6 +1788,19 @@ mod tests {
             b.edge(a, c, DependencyKind::Normal, None, None);
         }
         b.finish()
+    }
+
+    #[test]
+    fn a_reason_on_standard_output_is_not_lost() {
+        let maven = b"[INFO] Scanning for projects...\n[ERROR] Failed to execute goal: status code: 429\n[ERROR] \n";
+        assert_eq!(
+            reason(&[], maven),
+            "[ERROR] Failed to execute goal: status code: 429"
+        );
+        assert_eq!(reason(&["".into(), "bad".into()], maven), "bad");
+        assert_eq!(reason(&[], b"[INFO] nothing wrong\n"), "no message");
+        let long = format!("Error: {}", "x".repeat(5000));
+        assert_eq!(reason(&[], long.as_bytes()).chars().count(), MAX_REASON);
     }
 
     #[test]
