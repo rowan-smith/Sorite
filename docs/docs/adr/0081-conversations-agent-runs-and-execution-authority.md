@@ -43,6 +43,7 @@ AW-005 and AW-006: store tests (bounds, corruption, retention, owner-only permis
 - `[ai] keep_history` now defaults to on (decision D5) and is the off switch: off keeps conversations in memory.
 - A conversation's record has no field for authority; a test checks that no grant, charter or token is stored and that a conversation from another workspace is history only.
 - Writes are synchronous and bounded (one chunk of at most 512 KiB and one small record per turn) on the owner thread; AW-013 measures them.
+- AW-013 moved them (`ide_core::conversation_writer`): the store hands a change to one writer thread, which keeps the same files, order and flushes. At most 8 MiB waits; past it the caller waits for the disk. A message that cannot be written is no longer refused: it stays in the conversation, the person is told, and it is tried again with the next change and when Sorite closes. A crash or a power cut can lose the messages that were still waiting, normally a few milliseconds' worth. Text search has a thread of its own, which ends when the search is replaced or closed.
 
 ## Implementation notes (AW-006)
 

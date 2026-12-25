@@ -239,10 +239,13 @@ impl SoriteApp {
         if let Some(problem) = &self.sessions.problem {
             ui.colored_label(style::colors(ui.ctx()).warning, problem);
         }
+        if self.sessions.searching {
+            ui.weak("Searching…");
+        }
         if self.sessions.partial {
             ui.weak("Not every conversation was searched; narrow the search.");
         }
-        if self.sessions.rows.is_empty() {
+        if self.sessions.rows.is_empty() && !self.sessions.searching {
             ui.add_space(style::spacing(ui.ctx()).l);
             ui.vertical_centered(|ui| {
                 ui.weak(if self.sessions.query.is_empty() {
@@ -326,6 +329,19 @@ impl SoriteApp {
     pub(super) fn delete_conversation(&mut self, id: &ConversationId) {
         if let Err(err) = self.ide.conversation_delete(id) {
             self.notify(Notice::Warning(err));
+        }
+    }
+
+    /// Show the open conversation's text from `at` thousandths of its
+    /// lines (the `conversations` workload).
+    pub(super) fn show_conversation_at(&mut self, at: usize) {
+        let Some(id) = self.focused_conversation() else {
+            return;
+        };
+        let lines = self.conversations.tab(&id).transcript.lines();
+        if let Some((view, follow)) = self.conversation_texts.get_mut(id.as_str()) {
+            *follow = false;
+            view.scroll_to_line(lines * at / 1000);
         }
     }
 

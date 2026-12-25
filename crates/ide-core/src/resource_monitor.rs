@@ -1900,6 +1900,7 @@ mod tests {
         ide_process::TreeUsage {
             pid,
             serial,
+            program: Some("java.exe".into()),
             active: Some(members.as_ref().map_or(1, |m| m.len() as u32)),
             members,
             cpu_ns: Some(cpu_ms * 1_000_000),
@@ -1946,6 +1947,9 @@ mod tests {
         assert!((lsp.cpu_percent.unwrap() - 25.0).abs() < 1e-6);
         let task = row(&rows, "task:1");
         assert_eq!(task.processes, 3);
+        // The profilers tell a program they can record by its name.
+        let names: Vec<&str> = task.members.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["java.exe", "", ""]);
         // 3 s of CPU over 2 s for the whole job: counted once.
         assert!((task.cpu_percent.unwrap() - 150.0).abs() < 1e-6);
         assert_eq!(task.memory.working_set_kib, None, "no working-set sum");

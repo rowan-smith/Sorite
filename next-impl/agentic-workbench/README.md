@@ -20,7 +20,6 @@ Stage A — generic workbench mechanisms (no AI)
 Stage B — conversations, runs and views
 
 Stage C — integration and validation
-- 013 Performance and resource validation
 - 014 Final checkpoint (STOP)
 
 ## Placement (approved, D1)

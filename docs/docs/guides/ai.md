@@ -164,7 +164,11 @@ Sessions lists the conversations of the open workspace, newest first. Each row s
 | Rename, archive, reopen, export, delete | Right-click it, or focus it and press Shift+F10 (or the menu key). Rename edits the title in place: Enter keeps it, Escape cancels |
 | Delete | **Delete…** in the menu, or Delete on a focused row; you are asked first |
 
-Export writes Markdown, JSON or redacted Markdown (no folder, repository or model details) to a new file you choose; an existing file is never replaced. The window only reads the store while it is shown, and draws only the rows on screen, so long lists stay fast. Search reads at most a bounded amount of text and says when results are partial.
+Export writes Markdown, JSON or redacted Markdown (no folder, repository or model details) to a new file you choose; an existing file is never replaced. The window only reads the store while it is shown, and draws only the rows on screen, so long lists stay fast. Search reads at most a bounded amount of text and says when results are partial. While it reads, the list says **Searching…** and you can go on typing.
+
+Messages are saved in the background, normally within a few milliseconds. When one cannot be saved, for example because the disk is full, it stays in the conversation, Sorite tells you and marks the conversation in Sessions, and saving is tried again with the next message and when you close Sorite.
+
+![The Sessions window saying that the conversation "Why does the VAT test fail?" is not saved, with the system's reason, above the list that still shows its four messages.](/img/docs/guides/ai/unsaved-dark.png)
 
 ### Conversation tabs
 

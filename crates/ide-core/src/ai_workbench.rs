@@ -222,11 +222,14 @@ impl Ide {
         let dir = persist.then(|| self.config_paths().conversations());
         let legacy = persist.then(|| crate::config::load_ai_history(self.config_paths()));
         let workspace = self.extension_workspace_key();
+        // The one open now writes what it has first.
+        self.conversations = None;
         self.conversations = Some(ConversationStore::open(
             dir,
             legacy,
             &workspace,
             conversation_store::now(),
+            Some(self.waker_handle()),
         ));
         self.mark(Invalidation::Conversations);
     }
@@ -480,6 +483,25 @@ impl Ide {
             .unwrap_or_default()
     }
 
+    /// Conversations whose newest messages are not on disk, and why. They
+    /// stay readable; saving is tried again with the next change and when
+    /// AI is turned off or Sorite closes.
+    pub fn conversations_unsaved(&self) -> Vec<String> {
+        self.conversations
+            .as_ref()
+            .map(ConversationStore::unsaved)
+            .unwrap_or_default()
+    }
+
+    /// Wait until every conversation is on disk, or could not be written
+    /// (tests that read the files).
+    #[cfg(any(test, feature = "testing"))]
+    pub fn conversations_flush(&self) {
+        if let Some(store) = &self.conversations {
+            store.flush();
+        }
+    }
+
     /// Bytes of turns held in the chunk cache, and in the whole store.
     pub fn conversation_memory(&self) -> (usize, u64) {
         self.conversations
@@ -507,6 +529,13 @@ impl Ide {
     /// turn each). A conversation that is gone or a store that is closed
     /// drops the summary; nothing else depends on it.
     pub(crate) fn write_run_endings(&mut self) {
+        // Said once, however many messages wait: the disk is what is wrong.
+        let unsaved = (self.conversations.as_mut()).and_then(ConversationStore::take_warning);
+        if let Some(why) = unsaved {
+            self.notices.push(crate::Notice::Warning(format!(
+                "Conversation {why}. It stays open here; Sorite tries again with your next message."
+            )));
+        }
         let Some(endings) = self.ai.as_deref_mut().map(AiSession::take_run_endings) else {
             return;
         };

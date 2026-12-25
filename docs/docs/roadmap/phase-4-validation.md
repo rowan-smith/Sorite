@@ -3786,7 +3786,7 @@ The Resources window lists each task and debug session with its CPU and memory o
 - **Window:** `a_running_program_is_shown_over_time` checks the named buttons and that a refusal is shown.
 - **Three defects found while building it.** The buttons were missing for a Maven project, because the run's folder is not one of its source folders; the guide's screenshot showed it, and the real test now uses that layout. Cancelling during the start cut the start command short and left the recording on in the program. The Profiler's tabs did not wrap, so in a narrow window its table ran past the edge and lost its last column.
 - **Unavailable, recorded:** live recording for .NET, Python, Node.js and native programs ([reasons](../architecture/profiling.md#running-program)), live runtime counters, .NET allocations and GC events, retained heap sizes. A collector that runs for as long as it records needs a further addition to the contract.
-- **Not verified:** recording on Windows and macOS, and what a recording costs the program (P4H-010).
+- **Not verified:** a real Java recording on Windows and macOS ([a defect found on Windows](#p4-037a-windows)), and what a recording costs the program (P4H-010).
 
 **Sorite used on this change**, session 18 of the [persistent CLI](#persistent-cli), by the development agent: 6 calls, one refused (the file had not been opened), 110.0 s waiting, of which 103.7 s for rust-analyzer to load. The question was which code treats every running profile as a program to stop. The 22 references to `ProfileState::Running` took 6.2 s and named the places to read. Reading `cancel_profile` among them led to the cancelling defect above, which the tests until then had missed. A text search for `ProfileState::Running` finds the same places in this case; no general gain is claimed.
 
@@ -4170,7 +4170,19 @@ In that run the Linux and macOS Rust jobs passed. Both native macOS builds were 
 | Linux jobs, with the debugger acceptance and the real browser test; WebView candidate and preview host on three systems | Passed |
 | Rust (Windows) | **Failed**: `the_branch_selector_follows_the_repository`. The test's own `git checkout` was refused, reason not recorded. **Unresolved**, listed in P4-040; the test now prints Git's message |
 | Rust (macOS), WebView and native development builds for Apple silicon | **Cancelled, not verified** |
-| Native development build for Intel Macs | Still running when this was written |
+| Native and WebView development builds for Intel Macs | Passed |
+
+### CI: run 51855299547 (extended, `8e62eea4`) {#p4-037a-windows}
+
+| Jobs | Result |
+|---|---|
+| Rust (Linux and macOS), WebView candidate on three systems, preview host on Linux and Windows, all development builds, all real toolchain slices, kernel limits, .NET SDK 10 and 11 | Passed |
+| Rust (Windows) | **Failed**: `a_running_program_is_recorded_and_goes_on`, `a_cancelled_recording_is_ended_in_the_program_and_its_file_deleted`, `a_recording_is_refused_with_the_tools_reason_and_never_leaves_its_folder` |
+| Preview host (macOS) | **Cancelled, not verified** |
+
+**Product defect, Windows only, since P4-037A part 3.** Windows reports the processes of a job by number, without a name, and Sorite left the name empty. A profiler is offered for a program it recognises by name, so **Record CPU** and **Record Allocations** never appeared there. The first process of each tree now carries the name of the program it was started with (`ide_process::TreeUsage::program`), checked on every system by `job_trees_count_cpu_once_and_never_sum_partial_memory`. Before a recording starts, the process is still read again and refused when it is not that program. The three tests pass on Windows only once CI has run them there.
+
+**What stays open:** the processes below the first have no name on Windows, so a Java program that Maven or Gradle started is not offered. Reading their names needs one more Windows call in `ide-sys`, which the [unsafe policy](../adr/0064-unsafe-rust-exception-policy.md) leaves to the owner.
 
 ## P4-039: remote development, contract and assessment {#p4-039}
 

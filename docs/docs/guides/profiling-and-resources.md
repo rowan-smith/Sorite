@@ -117,6 +117,7 @@ Let it work for a while, then choose **Stop Recording**. The program goes on, an
 ![The Profiler with the recording: half of the time in the random number generator and half in ImportOrders.price, while the program is still running.](/img/docs/guides/profiling-and-resources/recorded-dark.png)
 
 - It needs a JDK 11 or later (`jcmd` and `jfr`), and the program must run as you.
+- On Windows only the program Sorite started itself is recognised as Java. One that a build tool started, such as `mvn exec:java`, is not offered; run its main class instead.
 - The recording keeps the last 10 minutes, at most 100 MB. A program that ends first writes its recording as it closes, and Sorite shows that.
 - **Cancel** in the Profiler ends the recording and deletes it.
 - With several Java processes, for example Maven and the program it starts, each has its own buttons.

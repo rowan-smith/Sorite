@@ -6,8 +6,9 @@
 //! Storage is private, per user and outside every workspace:
 //! `<config>/conversations/<id>/meta.json` and append-only turn chunks
 //! `<id>/<n>.jsonl` (a closed chunk is never written again; the open one
-//! is replaced atomically on each append, so a crash leaves the previous
-//! chunk). Files are owner-only on Unix (`0700` folders, `0600` files);
+//! is replaced atomically, so a crash leaves the previous chunk). A thread
+//! writes them ([`crate::conversation_writer`]): a crash can lose what was
+//! said in the moment before it, never what was saved. Files are owner-only on Unix (`0700` folders, `0600` files);
 //! on Windows they inherit the per-user profile folder's access list.
 //! Everything read back is untrusted: bounded reads, unknown fields
 //! refused, and a damaged conversation is reported and skipped without
@@ -26,12 +27,14 @@
 //! [`CACHE_BYTES_PER_CONVERSATION`] per conversation and
 //! [`CACHE_BYTES`] in all [least recently used chunk dropped].
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
+use crate::conversation_writer::{Waiting, Writer};
 use crate::subsystem::{Cx, Subsystem};
 
 /// Most conversations, archived ones included.
@@ -185,10 +188,10 @@ struct ChunkInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Meta {
+pub(crate) struct Meta {
     format: u32,
-    id: ConversationId,
-    title: String,
+    pub(crate) id: ConversationId,
+    pub(crate) title: String,
     created: u64,
     last_activity: u64,
     archived: bool,
@@ -201,6 +204,21 @@ struct Meta {
 }
 
 impl Meta {
+    pub(crate) fn new(id: ConversationId, title: &str, workspace: &str, now: u64) -> Self {
+        Self {
+            format: FORMAT,
+            id,
+            title: clean_title(title),
+            created: now,
+            last_activity: now,
+            archived: false,
+            workspace: workspace.chars().take(4096).collect(),
+            model: None,
+            associations: Vec::new(),
+            chunks: Vec::new(),
+        }
+    }
+
     fn turns(&self) -> u32 {
         self.chunks.iter().map(|c| c.turns).sum()
     }
@@ -281,6 +299,9 @@ pub struct SearchResult {
     /// The text search stopped at its read budget or the hit limit, so
     /// some matches may be missing.
     pub partial: bool,
+    /// The text is still being read: `conversations` is marked when there
+    /// is more.
+    pub searching: bool,
 }
 
 /// Export formats.
@@ -390,7 +411,6 @@ impl ChunkCache {
 }
 
 /// The store. Memory-only when `dir` is `None`.
-#[derive(Debug)]
 pub(crate) struct ConversationStore {
     dir: Option<PathBuf>,
     metas: BTreeMap<ConversationId, Meta>,
@@ -400,6 +420,16 @@ pub(crate) struct ConversationStore {
     problems: Vec<String>,
     total_bytes: u64,
     counter: u32,
+    /// Writes the files, away from the caller; none in memory.
+    writer: Option<Writer>,
+    /// Saving failed: the person has not been told, or has been.
+    warning: Option<String>,
+    warned: bool,
+    /// The search of the text, running or done.
+    finder: Option<Finder>,
+    /// Counts the changes, so that an old search is not taken for new.
+    revision: u64,
+    waker: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 fn now_secs() -> u64 {
@@ -512,6 +542,166 @@ fn serialise_chunk(turns: &[StoredTurn]) -> String {
     text
 }
 
+/// Write what changed of one conversation: its chunks, then the record
+/// that says how many turns count. A failure between them leaves the
+/// conversation as it was.
+pub(crate) fn write_conversation(
+    dir: &Path,
+    meta: &Meta,
+    chunks: &BTreeMap<u32, Arc<Vec<StoredTurn>>>,
+) -> std::io::Result<()> {
+    let folder = dir.join(meta.id.as_str());
+    private_dir(dir)?;
+    private_dir(&folder)?;
+    for (n, turns) in chunks {
+        let path = chunk_path(dir, &meta.id, *n);
+        write_private(&path, serialise_chunk(turns).as_bytes())?;
+    }
+    let bytes = serde_json::to_vec_pretty(meta).map_err(std::io::Error::other)?;
+    write_private(&folder.join("meta.json"), &bytes)
+}
+
+/// The chunks of a store: its folder, and what is not there yet.
+struct Files {
+    dir: PathBuf,
+    waiting: Waiting,
+}
+
+impl Files {
+    fn read(
+        &self,
+        id: &ConversationId,
+        meta: &Meta,
+        chunk: u32,
+    ) -> Result<Vec<StoredTurn>, StoreError> {
+        let info = meta
+            .chunks
+            .get(chunk as usize)
+            .copied()
+            .ok_or_else(|| StoreError::Damaged(format!("chunk {chunk} is missing")))?;
+        // Not on disk yet, or not in this state.
+        if let Some(turns) = self.waiting.get(id, chunk) {
+            return Ok(turns.iter().take(info.turns as usize).cloned().collect());
+        }
+        // Turns are JSON lines: allow for escaping and the interrupted
+        // append past the counted turns.
+        let limit = (CHUNK_BYTES as usize + MAX_TURN_BYTES) * 2 + 64 * 1024;
+        let (bytes, _) = crate::fsio::read_bounded(&chunk_path(&self.dir, id, chunk), limit)
+            .map_err(|e| StoreError::Damaged(format!("chunk {chunk}: {e}")))?;
+        parse_chunk(&bytes, info.turns)
+            .map_err(|e| StoreError::Damaged(format!("chunk {chunk}: {e}")))
+    }
+}
+
+/// The conversations of `candidates` whose title holds `needle`, or, when
+/// `text`, one of whose turns does.
+fn find(
+    candidates: &[Meta],
+    needle: &str,
+    text: bool,
+    read: impl Fn(&Meta, u32) -> Option<Vec<StoredTurn>>,
+    stop: &AtomicBool,
+) -> SearchResult {
+    let mut result = SearchResult::default();
+    let mut bytes = 0u64;
+    for meta in candidates {
+        if result.hits.len() >= MAX_SEARCH_HITS {
+            result.partial = true;
+            break;
+        }
+        let mut hit = meta.title.to_lowercase().contains(needle);
+        if !hit && text {
+            for (n, info) in meta.chunks.iter().enumerate() {
+                if stop.load(Ordering::Relaxed) {
+                    return result;
+                }
+                if bytes + info.bytes > SEARCH_READ_BYTES {
+                    result.partial = true;
+                    break;
+                }
+                bytes += info.bytes;
+                let turns = read(meta, n as u32).unwrap_or_default();
+                if turns.iter().any(|t| t.text.to_lowercase().contains(needle)) {
+                    hit = true;
+                    break;
+                }
+            }
+        }
+        if hit {
+            result.hits.push(ConversationSummary::from(meta));
+        }
+    }
+    result
+}
+
+/// A search of the text on its own thread; dropping it ends it.
+#[derive(Debug)]
+struct Finder {
+    /// What was asked, and of which state of the store.
+    key: (String, Option<String>),
+    revision: u64,
+    /// What the same search found before the store changed.
+    before: Vec<ConversationSummary>,
+    stop: Arc<AtomicBool>,
+    found: Arc<Mutex<Option<SearchResult>>>,
+    news: Arc<AtomicBool>,
+}
+
+impl Finder {
+    fn start(
+        key: (String, Option<String>),
+        revision: u64,
+        before: Vec<ConversationSummary>,
+        waker: Option<Arc<dyn Fn() + Send + Sync>>,
+        work: impl FnOnce(&AtomicBool) -> SearchResult + Send + 'static,
+    ) -> Self {
+        let finder = Self {
+            key,
+            revision,
+            before,
+            stop: Arc::default(),
+            found: Arc::default(),
+            news: Arc::default(),
+        };
+        let (stop, found, news) = (
+            Arc::clone(&finder.stop),
+            Arc::clone(&finder.found),
+            Arc::clone(&finder.news),
+        );
+        let run = move || {
+            let result = work(&stop);
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            *found.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+            news.store(true, Ordering::Release);
+            if let Some(waker) = waker {
+                waker();
+            }
+        };
+        let thread = std::thread::Builder::new().name("conversation-search".into());
+        if thread.spawn(run).is_err() {
+            // Nothing will be found; the titles are, and it says so.
+            *finder.found.lock().unwrap_or_else(|e| e.into_inner()) = Some(SearchResult {
+                hits: finder.before.clone(),
+                partial: true,
+                searching: false,
+            });
+        }
+        finder
+    }
+
+    fn result(&self) -> Option<SearchResult> {
+        self.found.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+impl Drop for Finder {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
 impl ConversationStore {
     /// Open the store: read every conversation's metadata (bounded),
     /// report damaged ones, apply retention at `now` and move the legacy
@@ -521,8 +711,11 @@ impl ConversationStore {
         legacy: Option<ide_ai::conversation::Conversation>,
         workspace: &str,
         now: u64,
+        waker: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Self {
         let mut store = Self {
+            writer: dir.clone().map(|dir| Writer::new(dir, waker.clone())),
+            waker,
             dir,
             metas: BTreeMap::new(),
             memory: BTreeMap::new(),
@@ -530,6 +723,10 @@ impl ConversationStore {
             problems: Vec::new(),
             total_bytes: 0,
             counter: 0,
+            warning: None,
+            warned: false,
+            finder: None,
+            revision: 0,
         };
         if let Some(dir) = store.dir.clone() {
             store.load(&dir);
@@ -653,6 +850,14 @@ impl ConversationStore {
                 return;
             }
         }
+        // The marker only once the history is on disk.
+        if let Some(writer) = &self.writer {
+            writer.flush();
+            if !writer.is_clean() {
+                let _ = self.delete(&id);
+                return;
+            }
+        }
         let file = StoreFile {
             format: FORMAT,
             migrated_history: true,
@@ -701,16 +906,25 @@ impl ConversationStore {
         }
     }
 
-    fn save_meta(&self, meta: &Meta) -> Result<(), StoreError> {
-        let Some(dir) = &self.dir else { return Ok(()) };
-        let folder = dir.join(meta.id.as_str());
-        private_dir(dir)
-            .and_then(|()| private_dir(&folder))
-            .map_err(|e| StoreError::Write(e.to_string()))?;
-        let bytes =
-            serde_json::to_vec_pretty(meta).map_err(|e| StoreError::Write(e.to_string()))?;
-        write_private(&folder.join("meta.json"), &bytes)
-            .map_err(|e| StoreError::Write(e.to_string()))
+    /// What to tell the person about saving, once for each time it stops
+    /// working.
+    pub(crate) fn take_warning(&mut self) -> Option<String> {
+        self.warning.take()
+    }
+
+    /// Why conversations are not saved, one line each.
+    pub(crate) fn unsaved(&self) -> Vec<String> {
+        self.writer
+            .as_ref()
+            .map(Writer::failures)
+            .unwrap_or_default()
+    }
+
+    /// Wait until everything is on disk, or could not be written.
+    pub(crate) fn flush(&self) {
+        if let Some(writer) = &self.writer {
+            writer.flush();
+        }
     }
 
     /// A new, empty conversation.
@@ -726,22 +940,14 @@ impl ConversationStore {
             )));
         }
         let id = self.new_id(now);
-        let meta = Meta {
-            format: FORMAT,
-            id: id.clone(),
-            title: clean_title(title),
-            created: now,
-            last_activity: now,
-            archived: false,
-            workspace: workspace.chars().take(4096).collect(),
-            model: None,
-            associations: Vec::new(),
-            chunks: Vec::new(),
-        };
-        self.save_meta(&meta)?;
-        if self.dir.is_none() {
-            self.memory.insert(id.clone(), Vec::new());
+        let meta = Meta::new(id.clone(), title, workspace, now);
+        match &mut self.writer {
+            Some(writer) => writer.save(&meta, None),
+            None => {
+                self.memory.insert(id.clone(), Vec::new());
+            }
         }
+        self.revision += 1;
         self.metas.insert(id.clone(), meta);
         Ok(id)
     }
@@ -787,36 +993,26 @@ impl ConversationStore {
             next.chunks.push(ChunkInfo::default());
         }
         let chunk = (next.chunks.len() - 1) as u32;
-        if let Some(dir) = self.dir.clone() {
-            let mut turns = if open {
-                self.chunk(id, &meta, chunk)?.as_ref().clone()
-            } else {
-                Vec::new()
-            };
+        // Read before the writer is asked: what is damaged is not added to.
+        let turns = match (self.writer.is_some(), open) {
+            (true, true) => Some(self.chunk(id, &meta, chunk)?.as_ref().clone()),
+            (true, false) => Some(Vec::new()),
+            (false, _) => None,
+        };
+        if let Some(info) = next.chunks.last_mut() {
+            info.turns += 1;
+            info.bytes += size;
+        }
+        if let (Some(mut turns), Some(writer)) = (turns, &mut self.writer) {
             turns.push(turn);
-            let folder = dir.join(id.as_str());
-            private_dir(&folder).map_err(|e| StoreError::Write(e.to_string()))?;
-            write_private(
-                &chunk_path(&dir, id, chunk),
-                serialise_chunk(&turns).as_bytes(),
-            )
-            .map_err(|e| StoreError::Write(e.to_string()))?;
-            if let Some(info) = next.chunks.last_mut() {
-                info.turns += 1;
-                info.bytes += size;
-            }
-            // The chunk holds the turn; the record says how many count,
-            // so a failure here leaves the conversation as it was.
-            self.save_meta(&next)?;
-            self.cache.put((id.clone(), chunk), Arc::new(turns));
+            let turns = Arc::new(turns);
+            writer.save(&next, Some((chunk, Arc::clone(&turns))));
+            self.cache.put((id.clone(), chunk), turns);
         } else {
-            if let Some(info) = next.chunks.last_mut() {
-                info.turns += 1;
-                info.bytes += size;
-            }
             self.memory.entry(id.clone()).or_default().push(turn);
         }
         self.total_bytes += size;
+        self.revision += 1;
         self.metas.insert(id.clone(), next);
         Ok(())
     }
@@ -847,7 +1043,7 @@ impl ConversationStore {
             .get(chunk as usize)
             .copied()
             .ok_or_else(|| StoreError::Damaged(format!("chunk {chunk} is missing")))?;
-        let Some(dir) = &self.dir else {
+        let Some(files) = self.files() else {
             let all = self.memory.get(id).map(Vec::as_slice).unwrap_or_default();
             let start: u32 = meta.chunks[..chunk as usize].iter().map(|c| c.turns).sum();
             return Ok(all
@@ -857,13 +1053,7 @@ impl ConversationStore {
                 .cloned()
                 .collect());
         };
-        // Turns are JSON lines: allow for escaping and the interrupted
-        // append past the counted turns.
-        let limit = (CHUNK_BYTES as usize + MAX_TURN_BYTES) * 2 + 64 * 1024;
-        let (bytes, _) = crate::fsio::read_bounded(&chunk_path(dir, id, chunk), limit)
-            .map_err(|e| StoreError::Damaged(format!("chunk {chunk}: {e}")))?;
-        parse_chunk(&bytes, info.turns)
-            .map_err(|e| StoreError::Damaged(format!("chunk {chunk}: {e}")))
+        files.read(id, meta, chunk)
     }
 
     /// Turns `start..start + count` (at most [`MAX_PAGE`]); only the
@@ -927,7 +1117,10 @@ impl ConversationStore {
     ) -> Result<(), StoreError> {
         let mut next = self.meta(id)?.clone();
         change(&mut next);
-        self.save_meta(&next)?;
+        if let Some(writer) = &mut self.writer {
+            writer.save(&next, None);
+        }
+        self.revision += 1;
         self.metas.insert(id.clone(), next);
         Ok(())
     }
@@ -986,6 +1179,9 @@ impl ConversationStore {
     /// Delete a conversation and its files.
     pub(crate) fn delete(&mut self, id: &ConversationId) -> Result<(), StoreError> {
         let meta = self.meta(id)?.clone();
+        if let Some(writer) = &self.writer {
+            writer.forget(id);
+        }
         if let Some(dir) = &self.dir {
             let folder = dir.join(id.as_str());
             // Only a real folder of the store is removed, never a link.
@@ -1006,55 +1202,83 @@ impl ConversationStore {
         self.cache.forget_conversation(id);
         self.memory.remove(id);
         self.total_bytes = self.total_bytes.saturating_sub(meta.bytes());
+        self.revision += 1;
         self.metas.remove(id);
         Ok(())
     }
 
     /// Titles always; turn text too when `text` is set, reading at most
-    /// [`SEARCH_READ_BYTES`] (without filling the cache).
-    pub(crate) fn search(&self, query: &str, text: bool, workspace: Option<&str>) -> SearchResult {
+    /// [`SEARCH_READ_BYTES`] (without filling the cache). Text on disk is
+    /// read by a thread: until it ends the answer holds the titles, and
+    /// what the same search found before, and says `searching`. Asking
+    /// again gives the newest state; another search ends the running one.
+    pub(crate) fn search(
+        &mut self,
+        query: &str,
+        text: bool,
+        workspace: Option<&str>,
+    ) -> SearchResult {
         let needle = query.trim().to_lowercase();
-        let mut result = SearchResult::default();
         if needle.is_empty() || needle.len() > 512 {
-            return result;
+            return SearchResult::default();
         }
-        let mut read = 0u64;
-        let mut candidates: Vec<&Meta> = self
+        let mut candidates: Vec<Meta> = self
             .metas
             .values()
             .filter(|m| workspace.is_none_or(|w| m.workspace == w))
+            .filter(|m| text || m.title.to_lowercase().contains(&needle))
+            .cloned()
             .collect();
         candidates.sort_by_key(|m| std::cmp::Reverse(m.last_activity));
-        for meta in candidates {
-            if result.hits.len() >= MAX_SEARCH_HITS {
-                result.partial = true;
-                break;
-            }
-            let mut hit = meta.title.to_lowercase().contains(&needle);
-            if !hit && text {
-                for n in 0..meta.chunks.len() as u32 {
-                    if read + meta.chunks[n as usize].bytes > SEARCH_READ_BYTES {
-                        result.partial = true;
-                        break;
-                    }
-                    read += meta.chunks[n as usize].bytes;
-                    let Ok(turns) = self.read_chunk(&meta.id, meta, n) else {
-                        continue;
-                    };
-                    if turns
-                        .iter()
-                        .any(|t| t.text.to_lowercase().contains(&needle))
-                    {
-                        hit = true;
-                        break;
-                    }
+        let Some(files) = self.files().filter(|_| text) else {
+            let read = |m: &Meta, n: u32| self.read_chunk(&m.id, m, n).ok();
+            return find(&candidates, &needle, text, read, &AtomicBool::new(false));
+        };
+        let key = (needle.clone(), workspace.map(str::to_owned));
+        let mut before = Vec::new();
+        if let Some(last) = self.finder.take_if(|f| f.key == key) {
+            let result = last.result();
+            if last.revision == self.revision {
+                self.finder = Some(last);
+                if let Some(result) = result {
+                    return result;
                 }
-            }
-            if hit {
-                result.hits.push(ConversationSummary::from(meta));
+            } else if let Some(result) = result {
+                before = result.hits;
+            } else {
+                before.clone_from(&last.before);
             }
         }
-        result
+        if self.finder.is_none() || self.finder.as_ref().is_some_and(|f| f.key != key) {
+            let (metas, needle) = (candidates.clone(), needle.clone());
+            let work = move |stop: &AtomicBool| {
+                let read = |m: &Meta, n: u32| files.read(&m.id, m, n).ok();
+                find(&metas, &needle, true, read, stop)
+            };
+            let finder = Finder::start(key, self.revision, before, self.waker.clone(), work);
+            self.finder = Some(finder);
+        }
+        let before = self.finder.as_ref().map(|f| f.before.as_slice());
+        let kept: BTreeSet<&ConversationId> =
+            before.unwrap_or_default().iter().map(|h| &h.id).collect();
+        SearchResult {
+            hits: candidates
+                .iter()
+                .filter(|m| kept.contains(&m.id) || m.title.to_lowercase().contains(&needle))
+                .take(MAX_SEARCH_HITS)
+                .map(ConversationSummary::from)
+                .collect(),
+            partial: false,
+            searching: true,
+        }
+    }
+
+    /// Reads chunks from disk, for another thread too.
+    fn files(&self) -> Option<Files> {
+        Some(Files {
+            dir: self.dir.clone()?,
+            waiting: self.writer.as_ref()?.waiting_chunks(),
+        })
     }
 
     /// The whole conversation in `format`. Bounded by the conversation's
@@ -1137,9 +1361,22 @@ impl ConversationStore {
 }
 
 impl Subsystem for ConversationStore {
-    // Every write finishes before its call returns; nothing runs between
-    // turns, so there is nothing to poll or stop.
-    fn poll(&mut self, _cx: &mut Cx<'_>) {}
+    // The writer's thread wakes the session when a conversation could not
+    // be saved, or could at last.
+    fn poll(&mut self, cx: &mut Cx<'_>) {
+        let found = (self.finder.as_ref()).is_some_and(|f| f.news.swap(false, Ordering::Acquire));
+        if found {
+            cx.mark(crate::invalidations::Invalidation::Conversations);
+        }
+        if self.writer.as_ref().is_some_and(Writer::news) {
+            cx.mark(crate::invalidations::Invalidation::Conversations);
+            let first = self.unsaved().into_iter().next();
+            if !self.warned {
+                self.warning.clone_from(&first);
+            }
+            self.warned = first.is_some();
+        }
+    }
 }
 
 /// The time the store uses (seconds since the Unix epoch).

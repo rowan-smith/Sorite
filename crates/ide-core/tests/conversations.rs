@@ -140,6 +140,8 @@ fn turns_are_redacted_bounded_and_secrets_never_reach_disk_or_exports() {
     let page = ide.conversation_turns(&id, 0, 2).unwrap();
     assert!(!page.turns[0].text.contains(secret));
     assert!(page.turns[1].text.len() <= conversation_store::MAX_TURN_BYTES);
+    ide.conversations_flush();
+    assert!(walk(&store(&e)).len() >= 2, "a chunk and its record");
     for entry in walk(&store(&e)) {
         let bytes = fs::read(&entry).unwrap();
         assert!(
@@ -187,12 +189,68 @@ fn the_store_is_owner_only_on_unix() {
     let e = env();
     let mut ide = active(&e.config, Some(&e.root));
     let id = ide.conversation_start("hello").unwrap();
+    ide.conversations_flush();
     let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&store(&e)), 0o700);
     assert_eq!(mode(&store(&e).join(id.as_str())), 0o700);
     for file in walk(&store(&e)) {
         assert_eq!(mode(&file), 0o600, "{}", file.display());
     }
+}
+
+/// The result of a search of the text, once it ended.
+fn found(ide: &mut Ide, query: &str) -> ide_core::conversation_store::SearchResult {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let result = ide.conversation_search(query, true, false).unwrap();
+        if !result.searching {
+            return result;
+        }
+        assert!(std::time::Instant::now() < end, "{query} did not end");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        ide.poll(std::time::Instant::now());
+    }
+}
+
+/// AW-013: the text is read by a thread. Titles are there at once, what was
+/// found stays while a changed conversation is read again, and the session
+/// is told when there is more.
+#[test]
+fn a_search_of_the_text_answers_at_once_and_tells_when_it_ended() {
+    use ide_core::invalidations::Invalidation;
+    let e = env();
+    let mut ide = active(&e.config, Some(&e.root));
+    let title = ide.conversation_start("Lexer notes").unwrap();
+    let text = ide.conversation_start("Parser crash").unwrap();
+    ide.conversation_append(&text, TurnKind::Answer, "the lexer overflows")
+        .unwrap();
+    let first = ide.conversation_search("lexer", true, false).unwrap();
+    assert!(first.searching);
+    assert_eq!(
+        first.hits.iter().map(|h| &h.id).collect::<Vec<_>>(),
+        [&title]
+    );
+    ide.take_invalidations();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        ide.poll(std::time::Instant::now());
+        let told = ide.take_invalidations();
+        if told.contains(&Invalidation::Conversations) {
+            break;
+        }
+        assert!(std::time::Instant::now() < end, "never told");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let done = ide.conversation_search("lexer", true, false).unwrap();
+    assert!(!done.searching && done.hits.len() == 2, "{done:?}");
+    // A new message: read again, and nothing disappears meanwhile.
+    ide.conversation_append(&title, TurnKind::Answer, "more")
+        .unwrap();
+    let again = ide.conversation_search("lexer", true, false).unwrap();
+    assert!(again.searching && again.hits.len() == 2, "{again:?}");
+    assert_eq!(found(&mut ide, "lexer").hits.len(), 2);
+    ide.conversation_delete(&text).unwrap();
+    assert_eq!(found(&mut ide, "lexer").hits.len(), 1);
 }
 
 #[test]
@@ -212,13 +270,10 @@ fn search_finds_titles_and_text_of_this_workspace() {
             .is_empty(),
         "text only when asked"
     );
-    let text = ide.conversation_search("LEXER", true, false).unwrap();
+    let text = found(&mut ide, "LEXER");
     assert_eq!(text.hits.len(), 1);
     assert!(!text.partial);
-    assert_eq!(
-        ide.conversation_search("notes", true, false).unwrap().hits[0].id,
-        b
-    );
+    assert_eq!(found(&mut ide, "notes").hits[0].id, b);
 }
 
 #[test]
@@ -334,29 +389,84 @@ fn damaged_files_affect_only_their_conversation() {
     ide.conversation_delete(&broken_chunk).unwrap();
 }
 
-#[cfg(unix)]
+/// AW-013: messages are written away from the session's thread. One that
+/// cannot be saved stays in the window, the person is told once, and it is
+/// saved with the next message once that is possible.
 #[test]
-fn a_failed_write_leaves_the_conversation_as_it_was() {
-    use std::os::unix::fs::PermissionsExt;
+fn a_message_that_cannot_be_saved_is_kept_reported_and_saved_later() {
     let e = env();
     let mut ide = active(&e.config, None);
     let id = ide.conversation_start("first").unwrap();
+    ide.conversations_flush();
+    // Its folder is replaced by a file: nothing can be written there.
     let folder = store(&e).join(id.as_str());
-    fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
-    let failed = ide.conversation_append(&id, TurnKind::Answer, "lost");
-    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
-    if failed.is_ok() {
-        // Running as root: permissions do not stop the write.
-        return;
+    let aside = e.config.join("aside");
+    fs::rename(&folder, &aside).unwrap();
+    fs::write(&folder, "in the way").unwrap();
+    let mut warnings = 0;
+    for text in ["second", "third"] {
+        ide.conversation_append(&id, TurnKind::Answer, text)
+            .unwrap();
+        ide.conversations_flush();
+        for event in ide.poll(std::time::Instant::now()) {
+            if let ide_core::IdeEvent::Notice(notice) = event {
+                assert!(notice.text().contains("is not saved"), "{notice:?}");
+                warnings += 1;
+            }
+        }
     }
-    assert!(failed.unwrap_err().contains("could not write"));
-    assert_eq!(ide.conversation(&id).unwrap().turns, 1);
+    assert_eq!(warnings, 1, "said once");
+    assert_eq!(ide.conversations_unsaved().len(), 1);
+    assert_eq!(ide.conversation_turns(&id, 0, 5).unwrap().total, 3);
+    assert_eq!(fs::read_to_string(&folder).unwrap(), "in the way");
+
+    fs::remove_file(&folder).unwrap();
+    fs::rename(&aside, &folder).unwrap();
+    ide.conversation_append(&id, TurnKind::Prompt, "fourth")
+        .unwrap();
+    ide.conversations_flush();
+    assert!(ide.conversations_unsaved().is_empty());
     drop(ide);
     let mut ide = active(&e.config, None);
-    assert_eq!(ide.conversation_turns(&id, 0, 5).unwrap().total, 1);
-    ide.conversation_append(&id, TurnKind::Answer, "kept")
+    let texts: Vec<String> = ide
+        .conversation_turns(&id, 0, 5)
+        .unwrap()
+        .turns
+        .into_iter()
+        .map(|t| t.text)
+        .collect();
+    assert_eq!(texts, ["first", "second", "third", "fourth"]);
+}
+
+/// Turning AI off, or closing Sorite, right after a message keeps it, and
+/// what was deleted does not come back.
+#[test]
+fn closing_right_after_a_message_keeps_it() {
+    let e = env();
+    let mut ide = active(&e.config, None);
+    let id = ide.conversation_start("first").unwrap();
+    let gone = ide.conversation_start("not this one").unwrap();
+    for i in 0..300 {
+        ide.conversation_append(&id, TurnKind::Answer, &format!("answer {i}"))
+            .unwrap();
+        ide.conversation_append(&gone, TurnKind::Answer, "more")
+            .unwrap();
+    }
+    ide.conversation_delete(&gone).unwrap();
+    ide.set_ai_enabled(false);
+    ide.set_ai_enabled(true);
+    ide.activate_ai_workbench(ActivationCause::ConversationTab)
         .unwrap();
-    assert_eq!(ide.conversation_turns(&id, 0, 5).unwrap().total, 2);
+    let page = ide.conversation_turns(&id, 200, 200).unwrap();
+    assert_eq!(page.total, 301);
+    assert_eq!(page.turns.last().unwrap().text, "answer 299");
+    ide.conversation_append(&id, TurnKind::Answer, "last")
+        .unwrap();
+    drop(ide);
+    let ide = active(&e.config, None);
+    assert_eq!(ide.conversation(&id).unwrap().turns, 302);
+    assert!(ide.conversation(&gone).is_none());
+    assert!(!store(&e).join(gone.as_str()).exists());
 }
 
 #[test]

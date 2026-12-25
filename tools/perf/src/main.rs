@@ -23,6 +23,7 @@ use ide_core::text::{EditCommand, Movement, Selection, TextPosition};
 use ide_core::{Ide, IdeOptions, SemanticStatus};
 use serde_json::{Value, json};
 
+mod conversation_workload;
 mod corpus;
 mod decoration_workload;
 mod extension_baseline;
@@ -46,6 +47,8 @@ struct Options {
     /// Agent and skill files of this repository (P4-035A,
     /// `guidance_workload.rs`).
     guidance: Option<PathBuf>,
+    /// The AI workbench (AW-013; see `conversation_workload.rs`).
+    conversations: bool,
     /// Print what this repository needs (P4-037, `setup_summary.rs`).
     setup: Option<PathBuf>,
     /// Run the dogfooding corpus workflows on this repository instead
@@ -63,6 +66,7 @@ fn parse_options() -> Result<Options, String> {
         extension_baseline: false,
         decorations: false,
         guidance: None,
+        conversations: false,
         setup: None,
         corpus: None,
     };
@@ -79,6 +83,7 @@ fn parse_options() -> Result<Options, String> {
             "--json" => options.json = true,
             "--extension-baseline" => options.extension_baseline = true,
             "--decorations" => options.decorations = true,
+            "--conversations" => options.conversations = true,
             "--guidance" => {
                 options.guidance = Some(
                     args.next()
@@ -145,7 +150,7 @@ fn parse_options() -> Result<Options, String> {
             }
             "-h" | "--help" => {
                 println!(
-                    "sorite-perf [--iterations N] [--json] [--rust-analyzer] [--polyglot fixtures/polyglot] [--extensions N] [--extension-baseline] [--decorations] [--guidance DIR] [--corpus DIR [--corpus-root DIR]... [--open FILE]... [--search TEXT] [--file-query Q] [--symbol NAME] [--idle-seconds N] [--semantic-limit S] [--trust]]"
+                    "sorite-perf [--iterations N] [--json] [--rust-analyzer] [--polyglot fixtures/polyglot] [--extensions N] [--extension-baseline] [--decorations] [--guidance DIR] [--conversations] [--corpus DIR [--corpus-root DIR]... [--open FILE]... [--search TEXT] [--file-query Q] [--symbol NAME] [--idle-seconds N] [--semantic-limit S] [--trust]]"
                 );
                 std::process::exit(0);
             }
@@ -385,6 +390,10 @@ fn main() -> Result<(), String> {
     }
     if options.decorations {
         let (results, memory, notes) = decoration_workload::run(n)?;
+        return report(&options, results, memory, notes);
+    }
+    if options.conversations {
+        let (results, memory, notes) = conversation_workload::run(n)?;
         return report(&options, results, memory, notes);
     }
     if let Some(repository) = &options.guidance {

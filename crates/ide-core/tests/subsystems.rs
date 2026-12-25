@@ -268,7 +268,10 @@ const SUBSYSTEMS: &[(&str, &[&str])] = &[
     ("artifacts", &["artifacts.rs", "artifact_listings.rs"]),
     ("breakpoints", &["breakpoints.rs"]),
     ("capabilities", &["capabilities.rs"]),
-    ("conversations", &["conversation_store.rs"]),
+    (
+        "conversations",
+        &["conversation_store.rs", "conversation_writer.rs"],
+    ),
     ("coverage", &["coverage.rs"]),
     ("credentials", &["credentials.rs"]),
     ("decorations", &["decorations.rs"]),

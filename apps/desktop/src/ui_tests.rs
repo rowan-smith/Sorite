@@ -5319,8 +5319,10 @@ fn the_sessions_window_lists_and_manages_conversations() {
     h.get_by_label("Search conversations").type_text("lexer");
     frames(&mut h, 2);
     assert!(h.state().sessions.rows.is_empty(), "titles only");
+    // The text is read on a thread of its own; its end wakes the window.
     h.get_by_label("Search text").click();
     frames(&mut h, 2);
+    wait_until(&mut h, "the search to end", |app| !app.sessions.searching);
     assert_eq!(h.state().sessions.rows.len(), 1);
     assert_eq!(h.state().sessions.rows[0].id, parser);
 

@@ -354,6 +354,8 @@ struct Shared {
     /// Unique among every tree this process has started: tells a tree from
     /// a later one whose root got the same pid.
     serial: u64,
+    /// File name of the program the tree was started with.
+    program: Option<String>,
     owner: Owner,
     /// Who answers for the tree; changes only when the person takes over
     /// an agent session's tree.
@@ -466,6 +468,9 @@ pub struct TreeUsage {
     pub pid: u32,
     /// Unique per tree for the life of this process.
     pub serial: u64,
+    /// File name of the program the root was started with, as it was named
+    /// then (`java` or `java.exe`).
+    pub program: Option<String>,
     /// Every process in the tree (Windows: the job's process list).
     pub members: Option<Vec<u32>>,
     /// CPU time (user and kernel) of every process that has been in the
@@ -1018,6 +1023,7 @@ impl Supervisor {
         let shared = Arc::new(Shared {
             pid,
             serial: TREE_SERIAL.fetch_add(1, Ordering::Relaxed),
+            program: (spec.program.file_name()).map(|n| n.to_string_lossy().into_owned()),
             owner: spec.owner.clone(),
             holder: Mutex::new(spec.holder),
             state: Mutex::new(State {
@@ -1232,6 +1238,7 @@ impl Supervisor {
                 TreeUsage {
                     pid: s.pid,
                     serial: s.serial,
+                    program: s.program.clone(),
                     ..usage
                 }
             })

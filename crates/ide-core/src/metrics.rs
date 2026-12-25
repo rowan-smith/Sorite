@@ -97,9 +97,10 @@ pub fn thread_cpu_ns() -> Option<u64> {
 
 /// Samples built from what the supervisors' job objects report (Windows):
 /// this process first (memory only; its CPU time has no safe source), then
-/// each tree's first process carrying the tree's CPU time and its own
+/// each tree's first process, named by the program it was started with,
+/// carrying the tree's CPU time and its own
 /// memory, then the tree's other processes, whose CPU is counted with the
-/// first and whose memory is unavailable. At most `limit` processes;
+/// first and whose names and memory are unavailable. At most `limit` processes;
 /// `truncated` says whether more were reported.
 pub fn samples_from_jobs(
     own: u32,
@@ -126,6 +127,7 @@ pub fn samples_from_jobs(
         out.push(ProcessSample {
             pid: tree.pid,
             parent: Some(own),
+            name: tree.program.clone().unwrap_or_default(),
             start: Some(tree.serial),
             working_set_kib: tree.root_working_set_kib,
             private_commit_kib: tree.root_private_commit_kib,

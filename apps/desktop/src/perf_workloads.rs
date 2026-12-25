@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use ide_ai::commands::AiCommand;
+use ide_core::conversation_store::{ConversationId, TurnKind};
 use ide_core::text::{EditCommand, Selection};
 
 use super::{Dialog, SoriteApp};
@@ -66,8 +67,6 @@ enum Action {
     Type(&'static str),
     NewTerminal,
     TerminalWrite(&'static str),
-    /// Show the chat panel (where the answer streams).
-    ShowChat,
     /// Select line 2 and ask for an explanation (opens the preview).
     ExplainLine2,
     CloseActive,
@@ -98,7 +97,20 @@ enum Action {
     /// Caret to this many thousandths of the active document's lines, as
     /// Go to Line would.
     GotoLine(usize),
+    /// AW-013: keep this many conversations of this many messages each,
+    /// as chats and runs do.
+    KeepConversations(usize, usize),
+    /// AW-013: open the n-th conversation kept, as the Sessions view does.
+    OpenConversation(usize),
+    /// AW-013: show this many thousandths of the open conversation's text.
+    ConversationAt(usize),
+    /// AW-013: type while a message is added to the first conversation.
+    TypeAndKeep(&'static str),
 }
+
+/// The text of the messages of the `conversations` workload: a line of
+/// prose and a line of code.
+const MESSAGE: &str = "The parser reads one token at a time and keeps the last good state.\n    let token = lexer.next().ok_or(ParseError::End)?;\n";
 
 /// Go-to-line targets of the `decorations` workload, in thousandths of
 /// the file: spread over it, never in order.
@@ -525,6 +537,59 @@ fn script(name: &str) -> Option<VecDeque<Op>> {
             ops.push_back(op(Action::Frames(false), Until::Drawn, None));
             ops.push_back(mark("end"));
         }
+        "conversations" => {
+            // AW-013: long conversations, 20 conversation tabs, and typing
+            // while messages are kept. The conversations are left in the
+            // configuration folder, so that a second start restores them.
+            ops.push_back(op(Action::Open("main.rs"), Until::Active("main.rs"), None));
+            ops.push_back(op(Action::CaretDown(3), Until::Drawn, None));
+            typing(&mut ops, 100, "typing");
+            // The first use of Sorite AI, which activates it.
+            ops.push_back(op(
+                Action::ShowView(ide_core::ai_workbench::SESSIONS_VIEW),
+                Until::Drawn,
+                Some("first_use"),
+            ));
+            ops.push_back(op(Action::KeepConversations(1, 300), Until::Drawn, None));
+            ops.push_back(op(Action::KeepConversations(1, 10_000), Until::Drawn, None));
+            ops.push_back(op(Action::KeepConversations(18, 40), Until::Drawn, None));
+            for ch in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"].repeat(10) {
+                ops.push_back(op(
+                    Action::TypeAndKeep(ch),
+                    Until::Drawn,
+                    Some("typing_while_keeping"),
+                ));
+            }
+            // What was kept is on the disk before the memory is read.
+            ops.push_back(op(
+                Action::None,
+                Until::Elapsed(Duration::from_secs(5)),
+                None,
+            ));
+            ops.push_back(mark("start"));
+            for (at, open, scroll) in [
+                (0, "open_300_messages", "scroll_300_messages"),
+                (1, "open_10000_messages", "scroll_10000_messages"),
+            ] {
+                ops.push_back(op(Action::OpenConversation(at), Until::Drawn, Some(open)));
+                for i in 0..100 {
+                    ops.push_back(op(
+                        Action::ConversationAt(1000 - i * 10),
+                        Until::Drawn,
+                        Some(scroll),
+                    ));
+                }
+            }
+            ops.push_back(mark("long"));
+            for at in 2..20 {
+                ops.push_back(op(
+                    Action::OpenConversation(at),
+                    Until::Drawn,
+                    Some("open_40_messages"),
+                ));
+            }
+            ops.push_back(mark("end"));
+        }
         "preview" => {
             // NF-021: reclamation. The preview of a Markdown file is opened
             // and closed 100 times; the driver
@@ -603,7 +668,8 @@ fn script(name: &str) -> Option<VecDeque<Op>> {
         }
         "ai" => {
             ops.push_back(op(Action::Open("main.rs"), Until::Active("main.rs"), None));
-            ops.push_back(op(Action::ShowChat, Until::Drawn, None));
+            // The question is about the open file, so its tab stays in
+            // front: the conversation's tab opens when it is sent.
             ops.push_back(op(Action::ExplainLine2, Until::PreviewOpen, None));
             ops.push_back(mark("start"));
             // The driver presses Send in the preview.
@@ -657,6 +723,8 @@ pub(super) struct Workload {
     started: Instant,
     error: Option<String>,
     finished: bool,
+    /// AW-013: the conversations this workload keeps, oldest first.
+    conversations: Vec<ConversationId>,
     /// The AI preview's Send button in window pixels, for the driver.
     pub(super) send_button: Option<egui::Pos2>,
 }
@@ -691,6 +759,7 @@ impl Workload {
             started: Instant::now(),
             error,
             finished: false,
+            conversations: Vec::new(),
             send_button: None,
         }
     }
@@ -850,7 +919,6 @@ impl SoriteApp {
                 }
             }
             Action::NewTerminal => self.new_terminal(),
-            Action::ShowChat => self.open_chat(),
             Action::TerminalWrite(text) => {
                 match self
                     .terminal
@@ -930,6 +998,39 @@ impl SoriteApp {
                 }
             }
             Action::ShowView(view) => self.show_view(view),
+            Action::KeepConversations(count, messages) => {
+                for _ in 0..*count {
+                    match self.keep_conversation(*messages) {
+                        Ok(id) => {
+                            let w = self.perf.workload.as_mut().expect("checked");
+                            w.conversations.push(id);
+                        }
+                        Err(err) => error = Some(err),
+                    }
+                }
+            }
+            Action::OpenConversation(at) => {
+                let w = self.perf.workload.as_ref().expect("checked");
+                error = match w.conversations.get(*at).cloned() {
+                    Some(id) => self
+                        .open_contributed_tab(ide_core::ai_workbench::CONVERSATION_TAB, id.as_str())
+                        .err(),
+                    None => Some(format!("no conversation {at}")),
+                };
+            }
+            Action::ConversationAt(at) => self.show_conversation_at(*at),
+            Action::TypeAndKeep(text) => {
+                if let Some(id) = self.active() {
+                    self.ide.edit(id, EditCommand::Type((*text).into()));
+                }
+                let w = self.perf.workload.as_ref().expect("checked");
+                if let Some(id) = w.conversations.first().cloned() {
+                    error = self
+                        .ide
+                        .conversation_append(&id, TurnKind::Answer, &MESSAGE.repeat(4))
+                        .err();
+                }
+            }
             Action::Notify(count) => {
                 use ide_core::notifications::{
                     NotificationLevel, NotificationSource, NotificationSpec,
@@ -989,6 +1090,20 @@ impl SoriteApp {
             active_before,
             diagnostics_before,
         });
+    }
+
+    /// AW-013: one conversation of `messages` messages of about 1 KiB.
+    fn keep_conversation(&mut self, messages: usize) -> Result<ConversationId, String> {
+        let text = MESSAGE.repeat(8);
+        let id = self.ide.conversation_start(&text)?;
+        for i in 1..messages {
+            let kind = match i % 2 {
+                0 => TurnKind::Prompt,
+                _ => TurnKind::Answer,
+            };
+            self.ide.conversation_append(&id, kind, &text)?;
+        }
+        Ok(id)
     }
 
     /// Whether the lines around the caret carry each bound provider's
@@ -1228,6 +1343,7 @@ mod tests {
             "search",
             "notifications",
             "decorations",
+            "conversations",
             "preview",
         ] {
             let ops = script(name).unwrap_or_else(|| panic!("{name}"));

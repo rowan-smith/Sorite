@@ -2602,6 +2602,31 @@ fn ai_references(theme: &str) {
 /// provider is a local endpoint nothing listens on: listing conversations
 /// sends nothing.
 fn ai_sessions(theme: &str) {
+    let (mut h, _ws) = sessions(theme);
+    shoot(&mut h, "guides/ai/sessions", theme);
+}
+
+/// A message that could not be saved stays, and Sessions says so
+/// (AW-013): the conversation's folder is replaced by a file.
+fn ai_unsaved(theme: &str) {
+    let (mut h, ws) = sessions(theme);
+    let id = h.state().ide.conversation_list(false, true)[0].id.clone();
+    let folder = ws.config.join("conversations").join(id.as_str());
+    wait_until(&mut h, "the conversation on disk", |_| folder.is_dir());
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::write(&folder, "in the way").unwrap();
+    let ide = &mut h.state_mut().ide;
+    let kind = ide_core::conversation_store::TurnKind::Prompt;
+    ide.conversation_append(&id, kind, "Which test covers it?")
+        .unwrap();
+    wait_until(&mut h, "the failure", |app| {
+        !app.ide.conversations_unsaved().is_empty()
+    });
+    frames(&mut h, 4);
+    shoot(&mut h, "guides/ai/unsaved", theme);
+}
+
+fn sessions(theme: &str) -> (Harness<'static, SoriteApp>, Workspace) {
     use ide_core::conversation_store::TurnKind;
     let ws = example(theme, "rust").settings(&format!(
         "theme = \"builtin.{theme}\"\n[ai]\n[[ai.providers]]\nid = \"local\"\nkind = \"local\"\nbase_url = \"http://127.0.0.1:9\"\nmodels = [\"m\"]\n\n[ai.routes]\nchat = \"local/m\"\n"
@@ -2628,7 +2653,7 @@ fn ai_sessions(theme: &str) {
     }
     frames(&mut h, 4);
     h.state_mut().toasts.clear();
-    shoot(&mut h, "guides/ai/sessions", theme);
+    (h, ws)
 }
 
 /// A conversation tab with an answer that names a file of the example
@@ -4387,6 +4412,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/ai/context", ai_context, BOTH),
     ("guides/ai/citations", ai_citations, BOTH),
     ("guides/ai/sessions", ai_sessions, BOTH),
+    ("guides/ai/unsaved", ai_unsaved, DARK),
     ("guides/ai/conversation", ai_conversation, BOTH),
     (
         "guides/notifications/notifications",

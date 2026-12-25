@@ -5600,6 +5600,10 @@ impl Ide {
             ai.shutdown();
         }
         self.write_run_endings();
+        // What was said last is on disk before the process ends.
+        if let Some(store) = &self.conversations {
+            store.flush();
+        }
         self.debug.shutdown();
         self.prediction.shutdown();
         self.subsystems_shutdown();

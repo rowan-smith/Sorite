@@ -295,7 +295,7 @@ Local VM, debug build, advisory: opening the store and reading the last 50 turns
 
 ### Limits
 
-- Writes and text search run on the owner thread, bounded as above; AW-013 measures them and moves them to a worker if needed.
+- Writes and text search run on the owner thread, bounded as above; AW-013 measured them and moved both off it ([AW-013](#aw-013)).
 - Windows relies on the inherited access list of the per-user configuration folder (as `ai-history.json` did); no Windows ACL is set.
 - The assistant's existing chat still uses `ai-history.json` until the conversation tab replaces it (AW-008); its history is moved in only once.
 - Switching `keep_history` off while the store is open hides stored conversations until it is switched on again (their files stay).
@@ -744,3 +744,79 @@ No baseline without tracking was built, so the per-read overhead is not separate
 - Proposal approval still relies on per-file base checks, not on the run's whole vector.
 - After a watcher rescan the vector cannot name files and reports "may be out of date".
 - Builds, tests and package operations can touch shared caches outside the folders (for example `~/.cargo`); ownership does not claim to isolate them.
+
+## AW-013: Performance and resource validation {#aw-013}
+
+Date: 2026-12-25, on `acb2c886`. Two regressions were found and fixed; the rest of the [measurement plan](./agentic-workbench-assessment.md#5-measurement-plan-advisory) needed no change to the product.
+
+### What was slow, and what changed
+
+| Finding | Before | After | Change |
+|---|---|---|---|
+| Every message was written and flushed to disk on the owner thread | 0.58 ms median, 3.1 ms at most for 1 KiB on this VM's fast disk (1.0 ms into a full chunk); a durable write took 60 ms on a Windows CI runner | 0.02 ms (0.04 ms into a full chunk) | One writer thread (`ide_core::conversation_writer`), same files, order and flushes; at most 8 MiB waits |
+| Searching the text of conversations read them on the owner thread, for each key typed | 12.5 ms for 10 MB of text | 0.01 ms; the result after 13 ms | A search thread, stopped when the search is replaced or closed; "Searching…" in the list |
+
+Adding 10,000 messages without a pause meets the 8 MiB limit: the slowest call then waits for the disk (50 ms). That is the bound at work; no person or model writes that fast.
+
+**A decision to know about.** A message that could not be saved used to be refused. It is now kept in the conversation and reported, and saving is tried again with the next change and at the end. The test that asserted the refusal was replaced for this reason, not weakened: it now checks that the message is still there, that the person is told once, and that it is on disk after the fault is gone. The cost: a crash or power cut can lose messages that were still waiting.
+
+### Conditions
+
+Linux x86_64 VM (4 cores, software rendering, Xvfb 1400×900), release profile without link-time optimisation and with 16 code generation units, no other load. Advisory. Core figures: `sorite-perf --conversations --iterations 20`. Window figures: `workloads.py` and the `conversations`, `ai` and `idle` workloads, `--perf-startup` (10 starts) and `--perf-idle-memory 8`; memory is PSS of the whole process tree, which was one process throughout.
+
+### Results
+
+| Scenario | Result |
+|---|---|
+| Start until usable, median (slowest) of 10 | AI off 99.8 ms (100.8), AI on and unused 100.4 ms (147.8), AI on with 20 conversation tabs to restore 100.2 ms (103.3) |
+| Memory after 8 s idle, one run each | AI off 167.8 MiB, on and unused 163.9 MiB, 20 restored tabs 166.1 MiB: no difference beyond noise |
+| Threads and open files, idle | 22 and 16, AI off or on |
+| CPU over 10.5 s idle | 0.16 s off, 0.17 s on (caret steady) |
+| First use of Sorite AI (Sessions opens) | 6.7 ms, one frame; 9.3 ms in the core with 1,980 conversations stored |
+| Open a conversation in a tab, to its frame drawn | 300 messages 11.2 ms, 10,000 messages 8.8 ms, 40 messages 7.7 ms median (18 tabs) |
+| Scroll a conversation, per step | 300 messages 6.0 ms (p95 7.2), 10,000 messages 6.0 ms (p95 7.0) |
+| Memory with 20 conversation tabs shown | 225.8 MiB, against 221.8 MiB before the first was opened (after 11,000 messages were added in the same run) |
+| Network requests when 20 tabs are restored | 0 |
+| Typing in a file, 100 keys | 5.8 ms median, p95 6.8 ms |
+| Typing while a 0.5 KiB message is saved with each key | 6.2 ms median, p95 7.2 ms |
+| A 230 KB answer streamed in 8,000 parts | 0.93 s; frame interval 7.4 ms median, p95 8.7 ms, slowest 14.4 ms; 32 MiB more memory at the end |
+| Owner turn while a 200 KiB answer arrives | 0.024 ms median, p95 0.075 ms, slowest 6.1 ms (the finished answer is redacted and stored) |
+| Owner turn with two runs working | 0.015 ms median, p95 0.06 ms, slowest 0.2 ms |
+| Stop two working runs | 0.03 ms on the owner thread |
+| Turn AI off with runs and conversations open | 2.9 ms median, 4.6 ms slowest |
+| Ten times off and on | 9 threads and 11 open files before and after (10 threads in use); no process |
+| A turn with AI off | 0.002 ms |
+| Core memory | 30.5 MiB unused, 41.6 MiB after 10,300 messages, 42.0 MiB after ten times off and on: the allocator keeps it, it does not grow with each round |
+| A conversation filled to its limit | 326 answers of 200 KiB (64 MiB), each kept in 2.6 ms (3.1 at most); the next is refused with "this conversation is as long as Sorite keeps; start a new one"; opened in 1.0 ms; 53.2 MiB core memory |
+| On disk | 11,000 messages of about 1 KiB take 12 MB; the bounds stay 256 KiB a message, 64 MiB a conversation and 1 GiB in all |
+
+The slowest turn (6 ms) is the end of a 200 KiB answer. It happens once per answer and is under a frame at 60 Hz, so it was left as it is.
+
+The older `ai` workload no longer reached its preview: it opened the chat first, which since AW-009 is a tab, so no file was active to ask about. This was a fault of the measurement, not of the product; the step is gone.
+
+### Amendments of 2026-12-24 and 2026-12-25
+
+- **Development adapter (P4-034A):** its [measurements](./phase-4-validation.md#p4-034a-measurements) stand: 1.2 MiB and 4 threads for the adapter, 2 more threads and 0.1% idle CPU in Sorite, tool calls 15 ms median, no second language service, clean end in 66 ms. A default build contains no part of it. Nothing in this package touches it, so it was not measured again.
+- **Management views (P4-035A):** its [measurements](./phase-4-validation.md#p4-035a) cover discovery, the first view, previews, the size limits, 20 openings and AI off or on. The start-up and idle figures above include it: AI on and unused costs nothing measurable.
+
+### Regression tests
+
+| Requirement | Test |
+|---|---|
+| A slow disk holds nobody up; waiting changes are written once | `conversation_writer.rs` `a_slow_disk_holds_nobody_up_and_later_changes_are_written_once` |
+| A message that cannot be saved is kept, reported and saved later | `conversations.rs` `a_message_that_cannot_be_saved_is_kept_reported_and_saved_later` |
+| Closing at once loses nothing | `conversations.rs` `closing_right_after_a_message_keeps_it` |
+| Text search answers at once and says when it ended | `conversations.rs` `a_search_of_the_text_answers_at_once_and_tells_when_it_ended` |
+| The workload has a script | `perf_workloads.rs` `every_workload_has_a_script_and_unknown_names_are_refused` |
+
+### Not measured
+
+- Windows, macOS, Wayland, a GPU, a slow disk and physical machines. The tests run there in CI; the figures are from one VM.
+- A build of Sorite without any AI code: there is none. "AI off" is the comparison.
+- Typing in the window while two runs work; the owner's turns with two runs are in the table.
+- A cold start (file cache emptied).
+- A store at 1 GiB. Its refusal is the same check as the one for a full conversation; no test fills it.
+
+### Checks {#aw-013-checks}
+
+Linux VM: the CI lint, feature and product build steps; 66 core test programs; the language, contract, workbench, extension and schema suites; the desktop suite with the development features (323 tests) and without (319); clippy for the Windows target; the documentation build. One desktop test failed in the full run, `the_sessions_window_lists_and_manages_conversations`: it read the result of a text search two frames after asking. It now waits until the search has ended and checks the same result; it and the other Sessions tests passed three times after that, and the whole desktop suite was not run again. Windows and macOS: CI, recorded with the next run.

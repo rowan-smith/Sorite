@@ -69,6 +69,8 @@ pub struct Sessions {
     pub archived: bool,
     /// The text search stopped at its budget.
     pub partial: bool,
+    /// The text is still being searched; the rows are what is known.
+    pub searching: bool,
     /// The store did not open (AI off or not active) or failed to read.
     pub problem: Option<String>,
     stale: bool,
@@ -113,6 +115,7 @@ impl Sessions {
     fn read(&mut self, ide: &mut Ide) {
         self.reads += 1;
         self.partial = false;
+        self.searching = false;
         self.problem = None;
         if ide.conversations_open().is_none() {
             self.rows.clear();
@@ -125,6 +128,7 @@ impl Sessions {
             match ide.conversation_search(&self.query, self.search_text, self.all_workspaces) {
                 Ok(found) => {
                     self.partial = found.partial;
+                    self.searching = found.searching;
                     found
                         .hits
                         .into_iter()
@@ -144,6 +148,14 @@ impl Sessions {
             .take(MAX_ROWS)
             .map(|c| row(ide, &c, &here, now))
             .collect();
+        // What may still be lost comes before what is lost already.
+        if let Some(unsaved) = ide.conversations_unsaved().first()
+            && self.problem.is_none()
+        {
+            self.problem = Some(format!(
+                "{unsaved}. Sorite tries again with your next message"
+            ));
+        }
         let damaged = ide.conversation_problems().len();
         if damaged > 0 && self.problem.is_none() {
             self.problem = Some(format!(

@@ -41,6 +41,7 @@ mod command_handlers;
 pub mod commands;
 pub mod config;
 pub mod conversation_store;
+mod conversation_writer;
 pub mod decorations;
 pub mod documents;
 pub mod editorconfig;
