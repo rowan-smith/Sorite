@@ -1,6 +1,9 @@
 //! The font families installed on this machine.
 
+use std::path::PathBuf;
+
 use parley::FontContext;
+use parley::fontique::{FontInfo, SourceKind};
 use swash::FontRef;
 
 /// The regular face of an installed family.
@@ -33,14 +36,37 @@ pub struct Family {
 
 pub(crate) fn find(fonts: &mut FontContext, name: &str) -> Option<Font> {
     let family = fonts.collection.family_by_name(name)?;
-    let face = family.default_font()?;
-    let data = face.load(Some(&mut fonts.source_cache))?;
-    let fixed_width = fixed_width(&data, face.index())?;
-    Some(Font {
-        data,
-        index: face.index(),
-        fixed_width,
+    // Several files can hold the regular face of one family, and one of
+    // them may have no letters. The order they were found in differs from
+    // one look at the machine to the next, so it must not decide.
+    let regular = family.default_font()?;
+    let regular = (regular.width(), regular.style(), regular.weight());
+    let mut faces: Vec<&FontInfo> = family.fonts().iter().collect();
+    faces.sort_by_cached_key(|f| {
+        (
+            (f.width(), f.style(), f.weight()) != regular,
+            place(f.source().kind()),
+            f.index(),
+        )
+    });
+    faces.into_iter().find_map(|face| {
+        let data = face.load(Some(&mut fonts.source_cache))?;
+        let fixed_width = fixed_width(&data, face.index())?;
+        Some(Font {
+            data,
+            index: face.index(),
+            fixed_width,
+        })
     })
+}
+
+/// Where a face is kept, to order faces by.
+fn place(source: &SourceKind) -> (Option<PathBuf>, Vec<u8>) {
+    match source {
+        SourceKind::Path(path) => (Some(path.to_path_buf()), Vec::new()),
+        // Given to Sorite, not found: only a few, told apart by content.
+        SourceKind::Memory(data) => (None, data.as_ref().to_vec()),
+    }
 }
 
 /// Whether narrow and wide letters advance alike, measured: the flag some
@@ -83,4 +109,55 @@ pub fn installed() -> Vec<Family> {
     out.sort_by_key(|f| f.name.to_lowercase());
     out.dedup_by(|a, b| a.name == b.name);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use parley::fontique::{Blob, FontInfoOverride, FontWeight};
+
+    /// A family whose regular face exists twice, once without letters: the
+    /// answer is the same whichever was found first (macOS, run
+    /// 51803266062: a listed family was not found when asked for).
+    #[test]
+    fn a_family_with_two_regular_faces_does_not_depend_on_their_order() {
+        let mut fonts = FontContext::new();
+        let names: Vec<String> = fonts.collection.family_names().map(str::to_owned).collect();
+        let (mut letters, mut symbols) = (None, None);
+        for name in names {
+            let Some(family) = fonts.collection.family_by_name(&name) else {
+                continue;
+            };
+            let Some(face) = family.default_font().filter(|f| f.index() == 0) else {
+                continue;
+            };
+            let Some(data) = face.load(Some(&mut fonts.source_cache)) else {
+                continue;
+            };
+            match fixed_width(&data, 0) {
+                Some(_) => letters = letters.or(Some(data)),
+                None => symbols = symbols.or(Some(data)),
+            }
+        }
+        let (Some(letters), Some(symbols)) = (letters, symbols) else {
+            eprintln!("skipped: this machine lacks a text font or a symbol font");
+            return;
+        };
+        let found = |order: [&Blob<u8>; 2]| {
+            let mut fonts = FontContext::new();
+            for data in order {
+                fonts.collection.register_fonts(
+                    data.clone(),
+                    Some(FontInfoOverride {
+                        family_name: Some("Two Faces 7f3a"),
+                        weight: Some(FontWeight::NORMAL),
+                        ..Default::default()
+                    }),
+                );
+            }
+            find(&mut fonts, "Two Faces 7f3a").map(|f| f.data.id())
+        };
+        assert_eq!(found([&letters, &symbols]), Some(letters.id()));
+        assert_eq!(found([&symbols, &letters]), Some(letters.id()));
+    }
 }
