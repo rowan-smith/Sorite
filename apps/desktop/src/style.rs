@@ -140,11 +140,30 @@ pub fn protected<R>(ctx: &egui::Context, draw: impl FnOnce() -> R) -> R {
     r
 }
 
+/// The sizes a person chose for the look.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LookSizes {
+    pub icons: ide_core::appearance::IconSize,
+    /// Interface text, in points.
+    pub interface_text: f32,
+}
+
+impl Default for LookSizes {
+    fn default() -> Self {
+        Self {
+            icons: Default::default(),
+            interface_text: ide_core::fonts::INTERFACE_SIZE,
+        }
+    }
+}
+
 /// Apply a theme: its tokens become egui's visuals and text sizes. The
 /// editor colours are read by the editor host (`editor_theme`).
-pub fn apply(ctx: &egui::Context, theme: &Theme, icon_size: ide_core::appearance::IconSize) {
-    let own = tokens::with_icon_size(tokens::for_theme(theme), icon_size);
-    let built_in = tokens::with_icon_size(tokens::protected(theme), icon_size);
+pub fn apply(ctx: &egui::Context, theme: &Theme, sizes: LookSizes) {
+    let sized =
+        |t| tokens::with_icon_size(tokens::with_text_size(t, sizes.interface_text), sizes.icons);
+    let own = sized(tokens::for_theme(theme));
+    let built_in = sized(tokens::protected(theme));
     if own == built_in {
         ctx.data_mut(|d| d.remove::<Protected>(protected_id()));
     } else {
@@ -230,22 +249,58 @@ fn apply_tokens(ctx: &egui::Context, t: Tokens) {
     });
 }
 
-/// Add a system symbol font (`bytes`, from [`crate::symbol_font`]) as the
-/// last fallback of both egui font families, so key titles written the
-/// platform's way (⌘ ⌥ ⇧ ⌃ ⎋ ⌫ ⌦ ⇥ ↩ on macOS) are drawn rather than shown
-/// as missing glyphs: egui's bundled interface font lacks them.
-pub fn install_symbol_fallback(ctx: &egui::Context, bytes: Vec<u8>) {
+/// The fonts egui's own text is drawn with, beside its bundled ones.
+#[derive(Default, Clone)]
+pub struct InstalledFonts {
+    /// A system symbol font (from [`crate::symbol_font`]), the last
+    /// fallback, so key titles written the platform's way (⌘ ⌥ ⇧ ⌃ ⎋ ⌫ ⌦ ⇥
+    /// ↩ on macOS) are drawn rather than shown as missing glyphs: egui's
+    /// bundled interface font lacks them.
+    pub symbols: Option<std::sync::Arc<egui::FontData>>,
+    /// The chosen interface font, before the bundled one.
+    pub interface: Option<std::sync::Arc<egui::FontData>>,
+    /// The chosen editor font, for code shown outside the editor.
+    pub code: Option<std::sync::Arc<egui::FontData>>,
+}
+
+pub fn install_fonts(ctx: &egui::Context, installed: &InstalledFonts) {
+    use egui::FontFamily::{Monospace, Proportional};
     let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert(
-        "system-symbols".into(),
-        std::sync::Arc::new(egui::FontData::from_owned(bytes)),
-    );
-    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+    let first = [
+        ("interface", &installed.interface, Proportional),
+        ("code", &installed.code, Monospace),
+    ];
+    for (name, data, family) in first {
+        if let Some(data) = data {
+            fonts.font_data.insert(name.into(), data.clone());
+            let list = fonts.families.entry(family).or_default();
+            list.insert(0, name.into());
+        }
+    }
+    if let Some(data) = &installed.symbols {
         fonts
-            .families
-            .entry(family)
-            .or_default()
-            .push("system-symbols".into());
+            .font_data
+            .insert("system-symbols".into(), data.clone());
+        for family in [Proportional, Monospace] {
+            let list = fonts.families.entry(family).or_default();
+            list.push("system-symbols".into());
+        }
     }
     ctx.set_fonts(fonts);
+}
+
+/// The family user text in the shell is drawn with ([`crate::labels`]),
+/// before the system's.
+pub fn interface_family(ctx: &egui::Context) -> Option<std::sync::Arc<str>> {
+    ctx.data(|d| d.get_temp(egui::Id::unique("sorite-interface-family")))
+}
+
+pub fn set_interface_family(ctx: &egui::Context, family: Option<&str>) {
+    let id = egui::Id::unique("sorite-interface-family");
+    ctx.data_mut(|d| match family {
+        Some(name) => {
+            d.insert_temp::<std::sync::Arc<str>>(id, name.into());
+        }
+        None => d.remove::<std::sync::Arc<str>>(id),
+    });
 }

@@ -12,8 +12,8 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use parley::{
-    Affinity, Cluster, Cursor, FontContext, FontFamily, Layout, LayoutContext, LineHeight,
-    OverflowWrap, PositionedLayoutItem, Selection, StyleProperty,
+    Affinity, Cluster, Cursor, FontContext, FontFamily, FontFeatures, Layout, LayoutContext,
+    LineHeight, OverflowWrap, PositionedLayoutItem, Selection, StyleProperty,
 };
 
 use crate::atlas::{Atlas, GlyphKey, Slot};
@@ -28,13 +28,18 @@ pub struct Style {
     /// CSS-style family list.
     pub family: String,
     pub tab_width: usize,
+    /// Draw a font's ligatures (`=>` as one arrow).
+    pub ligatures: bool,
 }
+
+/// Row height as a multiple of the font size, unless another is asked for.
+pub const LINE_HEIGHT: f32 = 1.45;
 
 impl Style {
     pub fn new(font_px: f32) -> Self {
         Self {
             font_px,
-            row_h: (font_px * 1.45).round(),
+            row_h: (font_px * LINE_HEIGHT).round(),
             // Named monospace fonts of each system first: an emoji font
             // can cover digits, `#`, `*` and the space (Apple Color Emoji
             // does), so it must not come before the text font. Emoji before
@@ -45,7 +50,13 @@ impl Style {
             family: "JetBrains Mono, Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, emoji, Segoe UI Emoji, Apple Color Emoji, monospace"
                 .into(),
             tab_width: 4,
+            ligatures: true,
         }
+    }
+
+    /// Try the family `name` before the others. It has no quotes in it.
+    pub fn prefer(&mut self, name: &str) {
+        self.family = format!("\"{name}\", {}", self.family);
     }
 }
 
@@ -526,6 +537,11 @@ impl Shared {
         }
     }
 
+    /// The installed font family `name`, if there is one.
+    pub fn font(&mut self, name: &str) -> Option<crate::fonts::Font> {
+        crate::fonts::find(&mut self.fonts, name)
+    }
+
     /// Start of a frame: age the cache and keep it within its bound.
     pub fn begin_frame(&mut self) {
         self.frame += 1;
@@ -647,6 +663,7 @@ impl Shared {
             self.style.row_h.to_bits(),
             &self.style.family,
             self.style.tab_width,
+            self.style.ligatures,
         )
             .hash(&mut h);
         for (kind, list) in [
@@ -852,6 +869,13 @@ impl Shared {
             self.style.row_h,
         )));
         b.push_default(StyleProperty::Brush(self.colors.fg));
+        if !self.style.ligatures {
+            // Those a font may leave out; the joining forms scripts need
+            // (`rlig`, `init`, …) stay.
+            b.push_default(StyleProperty::FontFeatures(FontFeatures::from(
+                "\"liga\" 0, \"clig\" 0, \"calt\" 0",
+            )));
+        }
         b.push_default(StyleProperty::OverflowWrap(OverflowWrap::Anywhere));
         for (r, color) in &deco.spans {
             if r.start < end && r.end > base {

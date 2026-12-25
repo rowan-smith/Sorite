@@ -66,6 +66,14 @@ impl SoriteApp {
         let sizes = style::sizes(ctx);
         let spacing = style::spacing(ctx);
         let acts = std::cell::RefCell::new(Vec::<Act>::new());
+        if s.category == Category::Appearance && s.installed_fonts.is_empty() {
+            s.installed_fonts = self
+                .font_list
+                .get(ctx)
+                .iter()
+                .map(|f| (f.name.clone(), f.fixed_width))
+                .collect();
+        }
         let categories = s.categories(&self.ide);
         let page = s.page(&self.ide);
         // The development environment pages read the core only while

@@ -462,3 +462,41 @@ fn colour_themes_need_format_6_and_name_colours() {
         "[[contributes.themes]]\nid = \"night\"\nlabel = \"Night\"\nkind = \"dark\"\n";
     assert!(!errors(&v6(&format!("{good}{editor_only}"))).is_empty());
 }
+
+#[test]
+fn font_profiles_and_bundles_need_format_6_and_stay_in_range() {
+    let v6 = |tables: &str| v5("", tables).replace("manifest_version = 5", "manifest_version = 6");
+    let font = "[[contributes.typography]]\nid = \"deck\"\nlabel = \"Deck\"\ninterface = { family = \"Inter\", size = 12 }\neditor = { family = \"JetBrains Mono\", size = 13, line_height = 1.4, ligatures = true }\n";
+    let bundle = "[[contributes.appearance_bundles]]\nid = \"all\"\nlabel = \"All\"\ncolor-theme = \"acme.other/night\"\ntypography = \"deck\"\n";
+    assert_eq!(errors(&v6(&format!("{font}{bundle}"))), []);
+    assert!(errors(&v5("", font)).contains(&ManifestError::NeedsFormat6("contributes.typography")));
+    assert!(
+        errors(&v5("", bundle)).contains(&ManifestError::NeedsFormat6(
+            "contributes.appearance_bundles"
+        ))
+    );
+    for (from, to) in [
+        // A list would bring in fonts the person did not choose.
+        ("\"Inter\"", "\"Inter, Arial\""),
+        ("\"Inter\"", "\"\""),
+        ("\"Inter\"", "\"fonts/inter.ttf\""),
+        ("size = 12", "size = 40"),
+        ("size = 12", "size = nan"),
+        ("size = 13", "size = 1"),
+        ("line_height = 1.4", "line_height = 0.2"),
+        ("ligatures = true", "ligatures = 1"),
+        ("\"Deck\"", "\"a\\u202Eb\""),
+    ] {
+        assert!(!errors(&v6(&font.replace(from, to))).is_empty(), "{to}");
+    }
+    for (from, to) in [
+        ("color-theme", "colour-theme"),
+        ("acme.other/night", "../night me"),
+        (
+            "color-theme = \"acme.other/night\"\ntypography = \"deck\"\n",
+            "",
+        ),
+    ] {
+        assert!(!errors(&v6(&bundle.replace(from, to))).is_empty(), "{to}");
+    }
+}

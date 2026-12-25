@@ -197,7 +197,7 @@ impl Limits {
 }
 
 /// A validated manifest in the format 4 model.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Manifest {
     /// The format as written (older formats are upgraded in memory).
     pub manifest_version: u32,
@@ -286,7 +286,7 @@ struct RawPermission {
     reason: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Contributes {
     #[serde(default)]
@@ -318,6 +318,12 @@ pub struct Contributes {
     /// Colour themes of the whole window (format 6, P4-035).
     #[serde(default)]
     pub color_themes: Vec<ColorThemeContribution>,
+    /// Font profiles (format 6, P4-035).
+    #[serde(default)]
+    pub typography: Vec<TypographyContribution>,
+    /// Choices for several appearance slots at once (format 6, P4-035).
+    #[serde(default)]
+    pub appearance_bundles: Vec<AppearanceBundleContribution>,
 }
 
 /// An icon pack (format 6; ADR 0065): data only. The mapping file and its
@@ -553,6 +559,136 @@ impl ColorThemeContribution {
         colours()
             .find(|(_, value)| !valid_color(value))
             .map(|(key, value)| format!("`{key}` = `{value}` is not #rrggbb or #rrggbbaa"))
+    }
+}
+
+/// Text sizes of the interface that its rows and controls have room for.
+pub const INTERFACE_SIZES: std::ops::RangeInclusive<f64> = 11.0..=18.0;
+/// Text sizes of the editor.
+pub const EDITOR_SIZES: std::ops::RangeInclusive<f64> = 6.0..=72.0;
+/// Line heights of the editor, as multiples of the text size.
+pub const LINE_HEIGHTS: std::ops::RangeInclusive<f64> = 1.0..=2.5;
+/// Longest name of a font family.
+pub const MAX_FONT_FAMILY: usize = 64;
+
+/// Whether `name` can be the name of one font family: it goes into a
+/// comma-separated list, so it has no separators and no quotes.
+pub fn is_font_family(name: &str) -> bool {
+    plain(name, MAX_FONT_FAMILY)
+        && name.trim() == name
+        && !name.chars().any(|c| ",;:\"'`\\/{}()<>".contains(c))
+}
+
+/// Fonts of the window and the editor (format 6; ADR 0065). It names
+/// families, never files: a family that is not installed is not used.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TypographyContribution {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub interface: InterfaceFont,
+    #[serde(default)]
+    pub editor: EditorFont,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct InterfaceFont {
+    pub family: Option<String>,
+    pub size: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct EditorFont {
+    pub family: Option<String>,
+    pub size: Option<f64>,
+    /// A multiple of the size.
+    pub line_height: Option<f64>,
+    pub ligatures: Option<bool>,
+}
+
+impl TypographyContribution {
+    fn problem(&self) -> Option<String> {
+        if !plain(&self.label, MAX_PACK_LABEL) {
+            return Some(format!(
+                "`label` is one line of at most {MAX_PACK_LABEL} characters"
+            ));
+        }
+        for family in self.interface.family.iter().chain(&self.editor.family) {
+            if !is_font_family(family) {
+                return Some(format!(
+                    "`family` names one font family in at most {MAX_FONT_FAMILY} characters"
+                ));
+            }
+        }
+        [
+            ("interface.size", self.interface.size, INTERFACE_SIZES),
+            ("editor.size", self.editor.size, EDITOR_SIZES),
+            ("editor.line_height", self.editor.line_height, LINE_HEIGHTS),
+        ]
+        .into_iter()
+        .find(|(_, value, range)| value.is_some_and(|v| !range.contains(&v)))
+        .map(|(name, _, range)| format!("`{name}` is from {} to {}", range.start(), range.end()))
+    }
+}
+
+/// A choice for several appearance slots at once (format 6; ADR 0065).
+/// Each names a contribution as `publisher.extension/id`, or by its id
+/// alone in the same extension.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct AppearanceBundleContribution {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub file_icons: Option<String>,
+    #[serde(default)]
+    pub project_icons: Option<String>,
+    #[serde(default)]
+    pub workbench_icons: Option<String>,
+    #[serde(default)]
+    pub symbol_icons: Option<String>,
+    #[serde(default)]
+    pub color_theme: Option<String>,
+    #[serde(default)]
+    pub typography: Option<String>,
+}
+
+impl AppearanceBundleContribution {
+    /// What it names, by the slot's name.
+    pub fn choices(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [
+            ("file-icons", &self.file_icons),
+            ("project-icons", &self.project_icons),
+            ("workbench-icons", &self.workbench_icons),
+            ("symbol-icons", &self.symbol_icons),
+            ("color-theme", &self.color_theme),
+            ("typography", &self.typography),
+        ]
+        .into_iter()
+        .filter_map(|(slot, id)| Some((slot, id.as_deref()?)))
+    }
+
+    fn problem(&self) -> Option<String> {
+        if !plain(&self.label, MAX_PACK_LABEL) {
+            return Some(format!(
+                "`label` is one line of at most {MAX_PACK_LABEL} characters"
+            ));
+        }
+        if self.choices().next().is_none() {
+            return Some("it names nothing to choose".into());
+        }
+        self.choices()
+            .find(|(_, id)| {
+                id.is_empty()
+                    || id.len() > MAX_PACK_LABEL
+                    || !id
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "._-/".contains(c))
+            })
+            .map(|(slot, _)| format!("`{slot}` is not an id such as `publisher.extension/id`"))
     }
 }
 
@@ -1292,6 +1428,18 @@ impl RawManifest {
                 ManifestError::NeedsFormat6("contributes.color_themes"),
             );
         }
+        if format < 6 && !self.contributes.typography.is_empty() {
+            p.error(
+                "contributes.typography",
+                ManifestError::NeedsFormat6("contributes.typography"),
+            );
+        }
+        if format < 6 && !self.contributes.appearance_bundles.is_empty() {
+            p.error(
+                "contributes.appearance_bundles",
+                ManifestError::NeedsFormat6("contributes.appearance_bundles"),
+            );
+        }
         let metadata = metadata.validate(p);
 
         let host = match (format, self.host, self.engine) {
@@ -1723,6 +1871,35 @@ impl Manifest {
                 p.error(
                     format!("contributes.color_themes.{i}"),
                     invalid("colour theme", &theme.id, message),
+                );
+            }
+        }
+
+        check_ids(
+            p,
+            "font profile",
+            "typography",
+            c.typography.iter().map(|t| t.id.as_str()),
+        );
+        for (i, profile) in c.typography.iter().enumerate() {
+            if let Some(message) = profile.problem() {
+                p.error(
+                    format!("contributes.typography.{i}"),
+                    invalid("font profile", &profile.id, message),
+                );
+            }
+        }
+        check_ids(
+            p,
+            "appearance bundle",
+            "appearance_bundles",
+            c.appearance_bundles.iter().map(|b| b.id.as_str()),
+        );
+        for (i, bundle) in c.appearance_bundles.iter().enumerate() {
+            if let Some(message) = bundle.problem() {
+                p.error(
+                    format!("contributes.appearance_bundles.{i}"),
+                    invalid("appearance bundle", &bundle.id, message),
                 );
             }
         }

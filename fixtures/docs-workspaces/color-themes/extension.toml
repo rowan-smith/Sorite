@@ -3,7 +3,7 @@ id = "example.harbour-themes"
 name = "Harbour Themes"
 version = "1.0.0"
 publisher = "example"
-description = "Two colour themes for the whole window, as an example."
+description = "Two colour themes for the whole window, a font profile and a bundle, as an example."
 categories = ["themes"]
 tags = ["themes", "example"]
 license = "MIT"
@@ -85,3 +85,15 @@ pressed = "#eccca2"
 focus_ring = "#a34a00"
 badge = "#e8d8bd"
 input = "#fffdf8"
+
+[[contributes.typography]]
+id = "deck"
+label = "Harbour Deck"
+interface = { family = "Inter", size = 14 }
+editor = { family = "DejaVu Sans Mono", size = 15, line_height = 1.6, ligatures = false }
+
+[[contributes.appearance_bundles]]
+id = "harbour"
+label = "Harbour"
+color-theme = "night"
+typography = "deck"

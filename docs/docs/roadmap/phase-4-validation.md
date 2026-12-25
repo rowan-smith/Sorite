@@ -3258,7 +3258,7 @@ In progress. The package is delivered in parts; its file in `next-impl/phase-4/`
 | A. Local packages, author commands, authoring guide, versioning policy | delivered below |
 | B. Cancelling one model provider's requests; workspace switch lifecycle | delivered below |
 | C. Extension profiles and recommendations | delivered below |
-| D. Appearance and icon packs | icon packs, colour themes and high contrast themes delivered below; typography and bundles open |
+| D. Appearance and icon packs | delivered below |
 | E. Remaining contribution points | open |
 
 ### Part A: local packages {#p4-035-packages}
@@ -3452,3 +3452,21 @@ Once the server was ready, references took 0.3 to 2.5 s and agreed with a text s
 **Finding for the owner.** Sorite Dark draws quiet text on a selected row at 3.5:1, and on a hovered row at 4.4:1, below WCAG AA's 4.5:1. The colours are the owner's reference and were not changed.
 
 **Limits.** Checked natively on Linux only. The frozen WebView workbench lists the themes but draws their editor colours only. Sorite does not follow the system's high contrast setting.
+
+### Part D, last piece: fonts and bundles {#p4-035-fonts}
+
+| Requirement | Evidence |
+|---|---|
+| Installed families only, format 6, values in range | `font_profiles_and_bundles_need_format_6_and_stay_in_range`, `font_profiles_and_bundles_validate_from_format_6_on`; manifest fuzz seeds |
+| Own choice over profile over default; hand-written nonsense left out | `own_choices_win_over_the_profile_and_the_profile_over_the_defaults`, `a_value_written_by_hand_that_cannot_be_drawn_is_left_out` |
+| Bundle, disable, return, Sorite's own look | `a_bundle_chooses_theme_and_fonts_and_gives_way_when_its_extension_is_off` |
+| Drawn in both text engines; missing and uneven fonts said once | `chosen_fonts_are_drawn_and_unusable_ones_are_said_once`, `installed_fonts_are_found_and_measured`, `an_unknown_font_changes_nothing_and_ligatures_can_be_off` |
+| Settings preview and cancel | `fonts_preview_follow_the_profile_and_go_back_with_the_look` |
+
+**Defect found and fixed.** While the extension of the chosen colour theme was off, every other appearance change was refused ("theme is not available"). A kept choice no longer blocks other changes; a new choice of a missing theme is still refused.
+
+**Defect found by the core suite and fixed.** `the_history_follows_activation_errors_and_toggles` failed once. A missing language server is given up on a thread of its own. When that came before the first message was sent, the service was dropped together with its failure: nothing was reported, and every file opened later tried again. The service is kept now and reports once. The old order fails every time with the pause that forces it; `a_server_that_ends_before_the_first_message_is_reported_once` forces it with an event.
+
+**Sorite used for this work.** A third session on a copy of `3ae308d4`: 5 calls, 2 refused. The symbol index found where the text size is declared (139 ms). A lookup was refused because the index was still changing, and a references question because I had not opened the file first. For how fonts are loaded I read the code instead.
+
+**Limits.** Checked natively on Linux only. An editor size of exactly 14 cannot override a profile. The frozen WebView workbench does not use the font choices.

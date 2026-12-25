@@ -187,6 +187,36 @@ Colour theme id; unset uses the profile's default theme.
 - **Default:** none
 - **Scopes:** application
 
+### Editor font
+
+`appearance.editor_font`
+
+An installed font family of fixed width for the editor and the terminal; unset uses the font profile's.
+
+- **Type:** string
+- **Default:** none
+- **Scopes:** application
+
+### Ligatures
+
+`appearance.editor_ligatures`
+
+Draw ligatures in the editor; unset uses the font profile's (on without one).
+
+- **Type:** boolean
+- **Default:** none
+- **Scopes:** application
+
+### Line height
+
+`appearance.editor_line_height`
+
+Line height of the editor as a multiple of the text size; unset uses the font profile's (1.45 without one).
+
+- **Type:** number (1.0 to 2.5)
+- **Default:** none
+- **Scopes:** application
+
 ### File icons
 
 `appearance.file_icons`
@@ -217,6 +247,26 @@ Icon size, scaled with the interface scale.
 - **Default:** `medium`
 - **Scopes:** application
 
+### Interface font
+
+`appearance.interface_font`
+
+An installed font family for the window; unset uses the font profile's.
+
+- **Type:** string
+- **Default:** none
+- **Scopes:** application
+
+### Interface text size
+
+`appearance.interface_font_size`
+
+Text size of the window in points; unset uses the font profile's (13 without one).
+
+- **Type:** number (11.0 to 18.0)
+- **Default:** none
+- **Scopes:** application
+
 ### Project icons
 
 `appearance.project_icons`
@@ -232,6 +282,16 @@ Project icon pack id.
 `appearance.symbol_icons`
 
 Symbol icon pack id.
+
+- **Type:** string
+- **Default:** none
+- **Scopes:** application
+
+### Font profile
+
+`appearance.typography`
+
+Font profile id; unset uses Sorite's own fonts.
 
 - **Type:** string
 - **Default:** none

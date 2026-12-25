@@ -71,6 +71,18 @@ impl Labels {
         }
     }
 
+    /// The installed font family `name`, if there is one.
+    pub fn font(
+        &mut self,
+        ctx: &egui::Context,
+        name: &str,
+    ) -> Option<ide_editor_view::fonts::Font> {
+        if self.text.is_none() {
+            self.follow(ctx);
+        }
+        self.text.as_ref()?.borrow_mut().shared.font(name)
+    }
+
     /// This size's style from the current tokens and scale.
     fn follow(&mut self, ctx: &egui::Context) {
         let ppp = ctx.pixels_per_point();
@@ -80,11 +92,14 @@ impl Labels {
             points *= size / crate::style::tokens(ctx).text.ui;
         }
         let px = (points * ppp).round().max(1.0);
-        let style = Style {
+        let mut style = Style {
             family: FAMILY.into(),
             row_h: (px * crate::style::tokens(ctx).text.line_height).round(),
             ..Style::new(px)
         };
+        if let Some(name) = crate::style::interface_family(ctx) {
+            style.prefer(&name);
+        }
         if self.size.is_none() {
             let text = self.text.get_or_insert_with(|| {
                 Rc::new(RefCell::new(Text {

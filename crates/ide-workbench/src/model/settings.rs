@@ -223,7 +223,7 @@ pub fn planned() -> Vec<Planned> {
 }
 
 /// The values the dialog edits.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Values {
     pub appearance: AppearanceSettings,
     pub keymap: Option<String>,
@@ -292,6 +292,9 @@ pub struct Settings {
     pub scoped: std::collections::BTreeSet<&'static str>,
     /// The scopes offered (read when the dialog opens).
     pub languages: Vec<(SettingScope, String)>,
+    /// The installed font families and whether each has a fixed width,
+    /// from the frontend (none until it has read them).
+    pub installed_fonts: Vec<(String, bool)>,
 }
 
 /// Longest comma-separated line a list field takes.
@@ -300,6 +303,12 @@ pub const MAX_LIST_TEXT: usize = 4096;
 /// Settings with their own fields in this dialog, left out of the
 /// catalogue's.
 const OWN_FIELDS: &[&str] = &[
+    "appearance.typography",
+    "appearance.interface_font",
+    "appearance.interface_font_size",
+    "appearance.editor_font",
+    "appearance.editor_line_height",
+    "appearance.editor_ligatures",
     "appearance.color_theme",
     "appearance.file_icons",
     "appearance.project_icons",
@@ -473,6 +482,15 @@ const ICON_PACKS: [(&str, Slot, &str, &str); 4] = [
         "Icons of classes, methods and other symbols. No view shows them yet.",
     ),
 ];
+const BUNDLE: &str = "appearance.bundle";
+const TYPOGRAPHY: &str = "appearance.typography";
+const INTERFACE_FONT: &str = "appearance.interfaceFont";
+const INTERFACE_SIZE: &str = "appearance.interfaceFontSize";
+const EDITOR_FONT: &str = "appearance.editorFont";
+const LINE_HEIGHT: &str = "appearance.editorLineHeight";
+const LIGATURES: &str = "appearance.editorLigatures";
+const INTERFACE_SIZES: [f64; 8] = [11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0];
+const LINE_HEIGHTS: [f64; 8] = [1.0, 1.15, 1.3, 1.45, 1.6, 1.75, 2.0, 2.5];
 const ICON_SIZE: &str = "appearance.iconSize";
 const HIGH_CONTRAST: &str = "appearance.highContrast";
 const KEYMAP: &str = "keymap";
@@ -492,6 +510,7 @@ impl Settings {
     pub fn open(ide: &Ide, category: Option<Category>) -> Self {
         let values = Values::read(ide);
         let mut s = Self {
+            installed_fonts: Vec::new(),
             query: String::new(),
             category: Category::Appearance,
             original: values.clone(),
@@ -613,6 +632,147 @@ impl Settings {
         }
     }
 
+    /// The font profile and the person's own fonts. A choice left empty
+    /// follows the profile.
+    fn font_fields(&self, ide: &Ide) -> Vec<Field> {
+        let (d, o) = (&self.draft.appearance, &self.original.appearance);
+        let builtin = builtin_pack(Slot::Typography);
+        let now = ide.fonts();
+        let named = |name: &Option<String>| name.clone().unwrap_or_else(|| "Sorite's own".into());
+        // What the profile alone gives, shown beside "From the profile".
+        let profile = |own: bool, shown: String| {
+            if own {
+                "From the font profile".to_owned()
+            } else {
+                format!("From the font profile ({shown})")
+            }
+        };
+        let mut profiles = vec![(builtin.to_owned(), "Sorite".to_owned())];
+        profiles.extend(
+            ide.appearance()
+                .font_profiles()
+                .iter()
+                .map(|p| (p.id.clone(), p.font.label.clone())),
+        );
+        let selected = d.typography.clone().unwrap_or_else(|| builtin.to_owned());
+        if !profiles.iter().any(|(id, _)| *id == selected) {
+            profiles.push((selected.clone(), format!("{selected} (missing)")));
+        }
+        let families = |chosen: &Option<String>, fixed: bool, shown: String| {
+            let mut options = vec![(String::new(), profile(chosen.is_some(), shown))];
+            options.extend(
+                self.installed_fonts
+                    .iter()
+                    .filter(|(_, f)| *f || !fixed)
+                    .map(|(name, _)| (name.clone(), name.clone())),
+            );
+            if let Some(name) = chosen
+                && !options.iter().any(|(id, _)| id == name)
+            {
+                options.push((name.clone(), name.clone()));
+            }
+            Value::Choice {
+                selected: chosen.clone().unwrap_or_default(),
+                options,
+            }
+        };
+        let numbers = |chosen: Option<f64>, steps: &[f64], shown: f32| {
+            let mut options = vec![(String::new(), profile(chosen.is_some(), shown.to_string()))];
+            options.extend(steps.iter().map(|v| (v.to_string(), v.to_string())));
+            let selected = chosen.map(|v| v.to_string()).unwrap_or_default();
+            if !options.iter().any(|(id, _)| *id == selected) {
+                options.push((selected.clone(), selected.clone()));
+            }
+            Value::Choice { selected, options }
+        };
+        let field = |id, title, description: &str, value, default: bool, changed| Field {
+            id,
+            category: Category::Appearance,
+            title,
+            description: description.into(),
+            value,
+            origin: if default {
+                "Default"
+            } else {
+                "Application settings"
+            }
+            .into(),
+            changed,
+            live: true,
+            restart: false,
+            scoped: false,
+        };
+        vec![
+            field(
+                TYPOGRAPHY,
+                "Font profile",
+                "Fonts and sizes from an extension. Choosing one clears your own choices below.",
+                Value::Choice {
+                    selected,
+                    options: profiles,
+                },
+                d.typography.is_none(),
+                d.typography != o.typography,
+            ),
+            field(
+                INTERFACE_FONT,
+                "Interface font",
+                "Any installed font.",
+                families(&d.interface_font, false, named(&now.interface_family)),
+                d.interface_font.is_none(),
+                d.interface_font != o.interface_font,
+            ),
+            field(
+                INTERFACE_SIZE,
+                "Interface text size",
+                "In points. The editor's is Font size under Editor.",
+                numbers(d.interface_font_size, &INTERFACE_SIZES, now.interface_size),
+                d.interface_font_size.is_none(),
+                d.interface_font_size != o.interface_font_size,
+            ),
+            field(
+                EDITOR_FONT,
+                "Editor font",
+                "Installed fonts of fixed width, for the editor and the terminal.",
+                families(&d.editor_font, true, named(&now.editor_family)),
+                d.editor_font.is_none(),
+                d.editor_font != o.editor_font,
+            ),
+            field(
+                LINE_HEIGHT,
+                "Line height",
+                "Of the editor, as a multiple of the text size.",
+                numbers(d.editor_line_height, &LINE_HEIGHTS, now.line_height),
+                d.editor_line_height.is_none(),
+                d.editor_line_height != o.editor_line_height,
+            ),
+            field(
+                LIGATURES,
+                "Ligatures",
+                "Draw signs such as => as one, where the editor font can.",
+                Value::Choice {
+                    selected: match d.editor_ligatures {
+                        None => String::new(),
+                        Some(on) => if on { "on" } else { "off" }.into(),
+                    },
+                    options: vec![
+                        (
+                            String::new(),
+                            profile(
+                                d.editor_ligatures.is_some(),
+                                if now.ligatures { "on" } else { "off" }.into(),
+                            ),
+                        ),
+                        ("on".into(), "On".into()),
+                        ("off".into(), "Off".into()),
+                    ],
+                },
+                d.editor_ligatures.is_none(),
+                d.editor_ligatures != o.editor_ligatures,
+            ),
+        ]
+    }
+
     /// Every field, drafts included, in page order.
     pub fn fields(&self, ide: &Ide) -> Vec<Field> {
         let d = &self.draft;
@@ -646,7 +806,38 @@ impl Settings {
             .keymap
             .as_ref()
             .is_some_and(|k| !ide.keymaps().iter().any(|m| &m.id == k));
+        let mut bundles: Vec<(String, String)> = ide
+            .appearance()
+            .bundles()
+            .iter()
+            .map(|b| (b.id.clone(), b.label.clone()))
+            .collect();
+        let bundle = ide
+            .appearance()
+            .bundles()
+            .iter()
+            .find(|b| b.is_chosen(&d.appearance))
+            .map_or(String::new(), |b| b.id.clone());
+        if bundle.is_empty() {
+            bundles.push((String::new(), "Own mix".into()));
+        }
         let mut out = vec![Field {
+            id: BUNDLE,
+            category: Category::Appearance,
+            title: "Look",
+            description: "Sets the colour theme, icons and fonts below in one go. Change any of them afterwards."
+                .into(),
+            origin: origin(bundle == ide_core::fonts::SORITE_BUNDLE).into(),
+            value: Value::Choice {
+                selected: bundle,
+                options: bundles,
+            },
+            changed: false,
+            live: true,
+            restart: false,
+            scoped: false,
+        }];
+        out.push(Field {
             id: THEME,
             category: Category::Appearance,
             title: "Colour theme",
@@ -660,7 +851,7 @@ impl Settings {
             live: true,
             restart: false,
             scoped: false,
-        }];
+        });
         for (id, slot, title, description) in ICON_PACKS {
             let chosen = d.appearance.selected(slot).unwrap_or_default();
             let builtin = builtin_pack(slot);
@@ -702,6 +893,7 @@ impl Settings {
                 scoped: false,
             });
         }
+        out.extend(self.font_fields(ide));
         out.extend([
             Field {
                 id: ICON_SIZE,
@@ -959,6 +1151,33 @@ impl Settings {
                 a.color_theme = Some(theme);
                 self.preview(ide, a);
             }
+            (BUNDLE, Set::Choice(bundle)) => {
+                match ide.with_appearance_bundle(&bundle, &d.appearance) {
+                    Ok((a, missing)) => {
+                        self.preview(ide, a);
+                        self.errors.extend(missing);
+                    }
+                    Err(e) => self.errors.push(e),
+                }
+            }
+            (
+                TYPOGRAPHY | INTERFACE_FONT | INTERFACE_SIZE | EDITOR_FONT | LINE_HEIGHT
+                | LIGATURES,
+                Set::Choice(value),
+            ) => {
+                let mut a = d.appearance.clone();
+                let own = Some(value.clone()).filter(|v| !v.is_empty());
+                let number = value.parse::<f64>().ok();
+                match id {
+                    TYPOGRAPHY => a.select(Slot::Typography, value),
+                    INTERFACE_FONT => a.interface_font = own,
+                    INTERFACE_SIZE => a.interface_font_size = number,
+                    EDITOR_FONT => a.editor_font = own,
+                    LINE_HEIGHT => a.editor_line_height = number,
+                    _ => a.editor_ligatures = own.map(|v| v == "on"),
+                }
+                self.preview(ide, a);
+            }
             (id, Set::Choice(pack)) if ICON_PACKS.iter().any(|p| p.0 == id) => {
                 let mut a = d.appearance.clone();
                 for (known, slot, ..) in ICON_PACKS {
@@ -1018,11 +1237,7 @@ impl Settings {
         match self.category {
             Category::Appearance => {
                 let a = AppearanceSettings {
-                    // Packs and overrides are not edited here: keep them.
-                    file_icons: self.draft.appearance.file_icons.clone(),
-                    project_icons: self.draft.appearance.project_icons.clone(),
-                    workbench_icons: self.draft.appearance.workbench_icons.clone(),
-                    symbol_icons: self.draft.appearance.symbol_icons.clone(),
+                    // Overrides are not edited here: keep them.
                     overrides: self.draft.appearance.overrides.clone(),
                     ..AppearanceSettings::default()
                 };
@@ -1170,6 +1385,7 @@ pub fn search(ide: &Ide, text: &str, limit: usize) -> Vec<Found> {
     };
     let values = Values::read(ide);
     let probe = Settings {
+        installed_fonts: Vec::new(),
         query: String::new(),
         category: Category::Appearance,
         original: values.clone(),
@@ -1213,6 +1429,8 @@ pub fn search(ide: &Ide, text: &str, limit: usize) -> Vec<Found> {
             });
         }
     }
+    // What is named so comes before what only mentions it.
+    out.sort_by_key(|f| !matches(&f.title));
     out.truncate(limit);
     out
 }
@@ -1304,6 +1522,60 @@ mod tests {
         s.cancel(&mut ide);
         assert_eq!(ide.theme().id, before);
         assert!(!s.changed());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fonts_preview_follow_the_profile_and_go_back_with_the_look() {
+        let (mut ide, dir) = ide("fonts");
+        let mut s = Settings::open(&ide, Some(Category::Appearance));
+        s.installed_fonts = vec![("Inter".into(), false), ("Hack".into(), true)];
+        let field = |s: &Settings, ide: &Ide, id: &str| {
+            s.page(ide).into_iter().find(|f| f.id == id).unwrap()
+        };
+        let options = |f: &Field| match &f.value {
+            Value::Choice { options, .. } => {
+                options.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>()
+            }
+            _ => Vec::new(),
+        };
+        // Only fonts of fixed width are offered for the editor.
+        assert_eq!(options(&field(&s, &ide, EDITOR_FONT)), ["", "Hack"]);
+        assert_eq!(
+            options(&field(&s, &ide, INTERFACE_FONT)),
+            ["", "Inter", "Hack"]
+        );
+        s.set(&mut ide, EDITOR_FONT, Set::Choice("Hack".into()));
+        s.set(&mut ide, LINE_HEIGHT, Set::Choice("1.6".into()));
+        s.set(&mut ide, INTERFACE_SIZE, Set::Choice("15".into()));
+        s.set(&mut ide, LIGATURES, Set::Choice("off".into()));
+        let fonts = ide.fonts();
+        assert_eq!(fonts.editor_family.as_deref(), Some("Hack"));
+        assert_eq!((fonts.line_height, fonts.interface_size), (1.6, 15.0));
+        assert!(!fonts.ligatures);
+        assert!(s.errors.is_empty(), "{:?}", s.errors);
+        assert!(field(&s, &ide, EDITOR_FONT).changed);
+        let look = |f: Field| match f.value {
+            Value::Choice { selected, .. } => selected,
+            _ => unreachable!(),
+        };
+        assert_eq!(look(field(&s, &ide, BUNDLE)), "", "an own mix");
+        s.set(&mut ide, INTERFACE_SIZE, Set::Choice("99".into()));
+        assert!(s.errors[0].contains("from 11 to 18"), "{:?}", s.errors);
+        assert_eq!(ide.fonts().interface_size, 15.0);
+
+        s.set(
+            &mut ide,
+            BUNDLE,
+            Set::Choice(ide_core::fonts::SORITE_BUNDLE.into()),
+        );
+        assert_eq!(ide.fonts().editor_family, None);
+        assert!(ide.fonts().ligatures);
+        assert_eq!(
+            look(field(&s, &ide, BUNDLE)),
+            ide_core::fonts::SORITE_BUNDLE
+        );
+        s.cancel(&mut ide);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1409,7 +1681,9 @@ mod tests {
         );
         assert!(search(&ide, "zzzz", 8).is_empty());
         let s = Settings::open_at(&ide, Category::Appearance, "theme");
-        assert_eq!(s.page(&ide).len(), 1);
+        // The look sets the theme too.
+        let titles: Vec<_> = s.page(&ide).iter().map(|f| f.title).collect();
+        assert_eq!(titles, ["Look", "Colour theme"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

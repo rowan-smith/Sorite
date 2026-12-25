@@ -754,7 +754,7 @@ impl SoriteApp {
         short: bool,
     ) -> (bool, bool) {
         let theme = self.ide.theme().clone();
-        let font_size = self.ide.settings().font_size;
+        let font_size = self.ide.fonts().editor_size;
         let fresh = self.ai_texts.dialog.as_ref().is_none_or(|(k, _)| *k != key);
         if fresh {
             let mut v = text_view::new_view();
@@ -846,7 +846,7 @@ impl SoriteApp {
             ));
         }
         let theme = self.ide.theme().clone();
-        let font_size = self.ide.settings().font_size;
+        let font_size = self.ide.fonts().editor_size;
         let host = &mut self.editor;
         let labels = &mut self.labels;
         let mut action = None;

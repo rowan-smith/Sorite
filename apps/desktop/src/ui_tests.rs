@@ -6601,3 +6601,54 @@ fn a_colour_theme_never_restyles_trust_or_questions() {
     assert!(!crate::style::is_restyled(&h.ctx));
     assert!(!fills(&h).iter().any(|(_, c)| *c == quiet));
 }
+
+/// P4-035: chosen fonts reach the editor, the shell's labels and egui; one
+/// that is missing or of uneven width is not used, and that is said once.
+#[test]
+fn chosen_fonts_are_drawn_and_unusable_ones_are_said_once() {
+    let f = fixture();
+    let mut h = launch(&f);
+    frames(&mut h, 3);
+    let families = ide_editor_view::fonts::installed();
+    let choose = |h: &mut Harness<'static, SoriteApp>, interface: &str, editor: &str| {
+        let mut a = h.state().ide.appearance().settings().clone();
+        a.interface_font = Some(interface.to_owned());
+        a.editor_font = Some(editor.to_owned());
+        a.interface_font_size = Some(16.0);
+        a.editor_line_height = Some(2.0);
+        h.state_mut().ide.set_appearance(a).unwrap();
+        frames(h, 3);
+    };
+    let warned = |h: &Harness<'static, SoriteApp>, text: &str| {
+        h.state()
+            .notifications
+            .rows()
+            .filter(|n| format!("{n:?}").contains(text))
+            .count()
+    };
+    choose(&mut h, "No Such Font 7f3a", "No Such Font 7f3b");
+    assert_eq!(h.state().editor.look.family, None);
+    assert_eq!(crate::style::interface_family(&h.ctx), None);
+    assert_eq!(h.state().editor.look.line_height, 2.0);
+    assert_eq!(crate::style::tokens(&h.ctx).text.ui, 16.0);
+    frames(&mut h, 5);
+    assert_eq!(warned(&h, "No Such Font 7f3a"), 1);
+    assert_eq!(warned(&h, "No Such Font 7f3b"), 1);
+
+    // What is installed differs from machine to machine.
+    let uneven = families.iter().find(|f| !f.fixed_width);
+    let fixed = families.iter().find(|f| f.fixed_width);
+    if let Some(uneven) = uneven {
+        choose(&mut h, &uneven.name, &uneven.name);
+        assert_eq!(
+            crate::style::interface_family(&h.ctx).as_deref(),
+            Some(uneven.name.as_str())
+        );
+        assert_eq!(h.state().editor.look.family, None, "uneven letters");
+        assert_eq!(warned(&h, "differ in width"), 1);
+    }
+    if let Some(fixed) = fixed {
+        choose(&mut h, &fixed.name, &fixed.name);
+        assert_eq!(h.state().editor.look.family.as_ref(), Some(&fixed.name));
+    }
+}

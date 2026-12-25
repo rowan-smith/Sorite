@@ -233,3 +233,45 @@ fn the_label_cache_is_bounded_without_frames() {
     sh.begin_frame();
     assert!(sh.cached() <= sh.capacity, "{} after frames", sh.cached());
 }
+
+/// Which fonts there are depends on the machine; what is said about them
+/// does not.
+#[test]
+fn installed_fonts_are_found_and_measured() {
+    let all = ide_editor_view::fonts::installed();
+    assert!(!all.is_empty());
+    let mut s = shared();
+    for family in &all {
+        let font = s.font(&family.name).unwrap();
+        assert_eq!(font.fixed_width, family.fixed_width, "{}", family.name);
+        // The layout agrees with the measurement.
+        if family.fixed_width {
+            let mut style = Style::new(20.0);
+            style.prefer(&family.name);
+            style.ligatures = false;
+            let mut wide = |t: &str| s.label_in(&style, t, [255; 4], 1e6).width;
+            let (narrow, broad) = (wide("iiiiiiii"), wide("MMMMMMMM"));
+            assert!((narrow - broad).abs() < 1.0, "{}", family.name);
+        }
+    }
+    assert!(s.font("No Such Font 7f3a").is_none());
+}
+
+#[test]
+fn an_unknown_font_changes_nothing_and_ligatures_can_be_off() {
+    let mut s = shared();
+    let plain = Style::new(20.0);
+    let mut unknown = plain.clone();
+    unknown.prefer("No Such Font 7f3a");
+    let white = [255; 4];
+    let text = "a => b != c";
+    let as_is = s.label_in(&plain, text, white, 1e6);
+    assert_eq!(s.label_in(&unknown, text, white, 1e6), as_is);
+    if s.font("JetBrains Mono").is_some() {
+        let mut off = plain.clone();
+        off.ligatures = false;
+        let apart = s.label_in(&off, text, white, 1e6);
+        assert_ne!(apart.glyphs, as_is.glyphs);
+        assert!((apart.width - as_is.width).abs() < 0.01);
+    }
+}

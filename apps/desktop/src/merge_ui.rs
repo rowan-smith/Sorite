@@ -409,7 +409,7 @@ impl SoriteApp {
                 .insert(path.to_path_buf(), Sides { generation, views });
         }
         let ppp = ui.ctx().pixels_per_point();
-        let font_size = self.ide.settings().font_size;
+        let font_size = self.ide.fonts().editor_size;
         self.editor.prepare(ppp, font_size, &theme);
         let sides = model::shown_sides(view);
         let n = sides.len().max(1);

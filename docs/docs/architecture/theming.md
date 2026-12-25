@@ -32,6 +32,17 @@ The choice is saved in `settings.toml`; **Toggle Light/Dark Theme** switches bet
 
 Sorite Light, Sorite Dark and their high contrast versions are core and always available. Other first-party themes ship as bundled, data-only packs (today `sorite.solarized`), and so do keymaps other than Sorite's own (`sorite.keymap-intellij`); both can be disabled in the Extensions view. Disabling the pack that holds the selected theme or keymap makes Sorite use the core one at once, with one appearance invalidation and no restart, and keeps the choice in `settings.toml` so it returns when the pack is enabled again. The built-in icon packs stay core as the fallback of every slot; other icon packs come from extensions ([ADR 0065](../adr/0065-appearance-packs-and-semantic-icons.md), P4-035).
 
+## Fonts {#fonts}
+
+`ide_core::fonts::Fonts::resolve` gives one answer for each of family, size, line height and ligatures: the person's own `[appearance]` choice, else the chosen font profile's, else Sorite's. The core knows names and numbers only; it cannot tell whether a family is installed.
+
+`apps/desktop/src/fonts_ui.rs` follows that answer and feeds both text engines:
+
+- **The editor view's layout** (Parley) draws the editor, the terminal and the shell's user text. The chosen family goes before Sorite's own list, so font fallback still covers what it lacks.
+- **egui** draws controls and needs the font file itself. It gets a copy of the family's regular face, up to 8 MiB; for a larger file, controls keep the bundled font.
+
+A family for the editor must have a fixed width. That is measured on five letters, because the flag in font files is unreliable. The list for Settings is read once, on a thread of its own, when the Appearance page first opens. `tokens::with_text_size` scales the type sizes together and grows rows; `every_interface_text_size_has_room` checks each size from 11 to 18.
+
 ## Design tokens (native workbench)
 
 The native workbench draws its chrome from design tokens (UI-002): `ide_workbench::model::tokens`, toolkit-free data with colour roles, type sizes, spacing, default sizes, shape and motion. The full list is on the [design tokens](../development/design-tokens.md) page.

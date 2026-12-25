@@ -32,13 +32,26 @@ Editor settings that differ per language (tab size, insert spaces, format on sav
 
 | Setting | Effect |
 |---|---|
+| Look | Sets the colour theme, icons and fonts in one go: **Sorite**, or a [bundle from an extension](./extensions.md#bundles). It shows **Own mix** once you change one of them. |
 | Colour theme | Sorite Dark, Sorite Light, their [high contrast](#high-contrast) versions, or a [theme from an extension](./extensions.md#colour-themes). The window previews a theme as soon as you choose it; Cancel puts the previous one back. |
+| Font profile | Sorite's fonts, or a profile from an extension. Choosing one clears your own font choices below it. |
+| Interface font, Interface text size | The window's font and its size, 11 to 18 points. |
+| Editor font, Line height, Ligatures | For the editor and the terminal. The size is **Font size** on the **Editor** page. |
 | Icon size | Small (14 points), Medium (16, the default) or Large (20). Rows grow with large icons so that nothing overlaps. |
 | High-contrast icons | Icon tones are drawn in the text colour. The high contrast themes do this by themselves. |
 
 The colours of the rainbow extensions are edited in their own settings under **Extensions**, with a contrast check against the editor background ([editor appearance extensions](./editor-appearance.md)).
 
 The workbench's colours come from theme tokens: every view takes its colours, sizes and icons from them, never its own. Every built-in theme is tested for WCAG AA contrast: 4.5:1 for text and 3:1 for icons. Quiet text on a selected or hovered row is held to 3:1 only ([the figures](../development/design-tokens.md#contrast)).
+
+### Fonts {#fonts}
+
+![The Settings dialog on Appearance, scrolled to the fonts: each choice says what the font profile gives, such as DejaVu Sans Mono for the editor.](/img/docs/guides/settings/fonts-dark.png)
+
+- You can choose any font that is installed. For the editor, the list holds only fonts whose letters all have the same width, because the terminal needs even columns.
+- Your own choice wins over the font profile, and the profile over Sorite's defaults. **Font size** works the same way, but 14, its default, always means "as the profile says".
+- If a font is not installed, Sorite says so once and uses its own.
+- Signs a font does not have, such as emoji or Chinese characters, still come from the system's fonts.
 
 ### High contrast {#high-contrast}
 

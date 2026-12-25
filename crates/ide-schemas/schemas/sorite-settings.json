@@ -18,6 +18,12 @@
         "workbench_icons": {"type": "string", "description": "Workbench icon pack id."},
         "symbol_icons": {"type": "string", "description": "Symbol icon pack id."},
         "color_theme": {"type": "string", "description": "Colour theme id; unset uses the profile's default theme."},
+        "typography": {"type": "string", "description": "Font profile id; unset uses Sorite's own fonts."},
+        "interface_font": {"type": "string", "maxLength": 64, "description": "An installed font family for the window; unset uses the font profile's."},
+        "interface_font_size": {"type": "number", "minimum": 11, "maximum": 18, "description": "Text size of the window in points; unset uses the font profile's (13 without one)."},
+        "editor_font": {"type": "string", "maxLength": 64, "description": "An installed font family of fixed width for the editor and the terminal; unset uses the font profile's."},
+        "editor_line_height": {"type": "number", "minimum": 1, "maximum": 2.5, "description": "Line height of the editor as a multiple of the text size; unset uses the font profile's (1.45 without one)."},
+        "editor_ligatures": {"type": "boolean", "description": "Draw ligatures in the editor; unset uses the font profile's (on without one)."},
         "icon_size": {"enum": ["small", "medium", "large"], "description": "Icon size, scaled with the interface scale.", "default": "medium"},
         "high_contrast": {"type": "boolean", "description": "Draw tones in the text colour and coloured assets as built-ins.", "default": false},
         "overrides": {

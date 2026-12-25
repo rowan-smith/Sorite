@@ -190,6 +190,44 @@
     "type": "string"
   },
   {
+    "description": "An installed font family of fixed width for the editor and the terminal; unset uses the font profile's.",
+    "group": "Appearance",
+    "key": "appearance.editor_font",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Editor font",
+    "type": "string"
+  },
+  {
+    "description": "Draw ligatures in the editor; unset uses the font profile's (on without one).",
+    "group": "Appearance",
+    "key": "appearance.editor_ligatures",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Ligatures",
+    "type": "boolean"
+  },
+  {
+    "description": "Line height of the editor as a multiple of the text size; unset uses the font profile's (1.45 without one).",
+    "group": "Appearance",
+    "key": "appearance.editor_line_height",
+    "max": 2.5,
+    "min": 1.0,
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Line height",
+    "type": "number"
+  },
+  {
     "description": "File icon pack id.",
     "group": "Appearance",
     "key": "appearance.file_icons",
@@ -233,6 +271,32 @@
     ]
   },
   {
+    "description": "An installed font family for the window; unset uses the font profile's.",
+    "group": "Appearance",
+    "key": "appearance.interface_font",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Interface font",
+    "type": "string"
+  },
+  {
+    "description": "Text size of the window in points; unset uses the font profile's (13 without one).",
+    "group": "Appearance",
+    "key": "appearance.interface_font_size",
+    "max": 18.0,
+    "min": 11.0,
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Interface text size",
+    "type": "number"
+  },
+  {
     "description": "Project icon pack id.",
     "group": "Appearance",
     "key": "appearance.project_icons",
@@ -254,6 +318,18 @@
       "application"
     ],
     "title": "Symbol icons",
+    "type": "string"
+  },
+  {
+    "description": "Font profile id; unset uses Sorite's own fonts.",
+    "group": "Appearance",
+    "key": "appearance.typography",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Font profile",
     "type": "string"
   },
   {

@@ -427,7 +427,7 @@ impl SoriteApp {
             });
         }
         let theme = self.ide.theme().clone();
-        let font_size = self.ide.settings().font_size;
+        let font_size = self.ide.fonts().editor_size;
         let (view, follow) = self
             .conversation_texts
             .entry(token.to_owned())

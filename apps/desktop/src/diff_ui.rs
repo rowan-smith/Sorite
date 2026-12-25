@@ -832,7 +832,7 @@ impl SoriteApp {
             self.diff_tabs.slot_taken = id + 1;
         }
         let ppp = ui.ctx().pixels_per_point();
-        let font_size = self.ide.settings().font_size;
+        let font_size = self.ide.fonts().editor_size;
         self.editor.prepare(ppp, font_size, &theme);
         let shown = self.diff_tabs.shown.get_mut(&id).expect("inserted above");
         if shown.cut {
@@ -978,7 +978,7 @@ impl SoriteApp {
             );
         }
         let ppp = ui.ctx().pixels_per_point();
-        let font_size = self.ide.settings().font_size;
+        let font_size = self.ide.fonts().editor_size;
         let rect = ui.available_rect_before_wrap();
         let gap = t.shape.border;
         let width = ((rect.width() - gap) / 2.0).max(0.0);

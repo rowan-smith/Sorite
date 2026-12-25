@@ -422,8 +422,12 @@ pub struct SoriteApp {
     applied_theme: Option<(
         String,
         Option<std::sync::Arc<ide_core::theme::OwnColours>>,
-        ide_core::appearance::IconSize,
+        style::LookSizes,
     )>,
+    /// The fonts last applied, and those egui draws its own text with.
+    applied_fonts: Option<ide_core::fonts::Fonts>,
+    installed_fonts: style::InstalledFonts,
+    font_list: fonts_ui::InstalledList,
     was_focused: bool,
     allow_close: bool,
     perf: Perf,
@@ -435,9 +439,12 @@ pub struct SoriteApp {
 impl SoriteApp {
     pub fn new(cc: &eframe::CreationContext<'_>, args: Args, process_start: Instant) -> Self {
         let ctx = cc.egui_ctx.clone();
+        let mut installed_fonts = style::InstalledFonts::default();
         match crate::symbol_font() {
             Some((font, bytes)) => {
-                style::install_symbol_fallback(&ctx, bytes);
+                installed_fonts.symbols =
+                    Some(std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+                style::install_fonts(&ctx, &installed_fonts);
                 log::debug!("key symbols drawn with {font}");
             }
             None if cfg!(target_os = "macos") => {
@@ -573,6 +580,9 @@ impl SoriteApp {
             change_preview: None,
             test_menu: None,
             applied_theme: None,
+            applied_fonts: None,
+            installed_fonts,
+            font_list: Default::default(),
             was_focused: true,
             allow_close: false,
             perf: Perf {
@@ -2601,7 +2611,7 @@ impl SoriteApp {
     }
 
     fn tasks_panel(&mut self, ui: &mut egui::Ui) {
-        let font_size = self.ide.settings().font_size;
+        let font_size = self.ide.fonts().editor_size;
         let actions = tasks_ui::tasks_panel(
             ui,
             &self.ide,
@@ -2655,7 +2665,7 @@ impl SoriteApp {
 
     fn debug_panel(&mut self, ui: &mut egui::Ui) {
         let targets = self.debug_targets();
-        let font_size = self.ide.settings().font_size;
+        let font_size = self.ide.fonts().editor_size;
         let intents = crate::debug_ui::show(
             ui,
             &self.ide,
@@ -2699,7 +2709,7 @@ impl SoriteApp {
 
     fn terminal_panel(&mut self, ui: &mut egui::Ui) {
         use crate::terminal_ui::Action;
-        let font_size = self.ide.settings().font_size;
+        let font_size = self.ide.fonts().editor_size;
         let actions = crate::terminal_ui::show(
             ui,
             &self.ide,
@@ -3102,7 +3112,7 @@ impl SoriteApp {
                 ui.separator();
             }
         }
-        let font_size = self.ide.settings().font_size;
+        let font_size = self.ide.fonts().editor_size;
         let ghost = self.ghost_view();
         // Editor groups side by side; each shows its active document with
         // its own view (scroll position and carets) of that document.
@@ -4840,17 +4850,18 @@ impl eframe::App for SoriteApp {
             );
         }
         // An update of its extension may change a theme's colours.
+        self.apply_fonts(&ctx);
+        let sizes = style::LookSizes {
+            icons: self.ide.appearance().settings().icon_size,
+            interface_text: self.ide.fonts().interface_size,
+        };
         let look = (
             self.ide.theme().id.clone(),
             self.ide.theme().own.clone(),
-            self.ide.appearance().settings().icon_size,
+            sizes,
         );
         if self.applied_theme.as_ref() != Some(&look) {
-            style::apply(
-                &ctx,
-                self.ide.theme(),
-                self.ide.appearance().settings().icon_size,
-            );
+            style::apply(&ctx, self.ide.theme(), sizes);
             self.applied_theme = Some(look);
         }
         self.process_events(&ctx);
@@ -4932,7 +4943,6 @@ mod tests {
     }
 }
 
-#[cfg(feature = "dev-agent-bridge")]
 #[path = "agent_bridge.rs"]
 pub(crate) mod agent_bridge;
 #[path = "agent_session_ui.rs"]
@@ -4941,6 +4951,9 @@ mod agent_session_ui;
 mod ai_ui;
 #[path = "ai_workbench_ui.rs"]
 mod ai_workbench_ui;
+#[cfg(feature = "dev-agent-bridge")]
+#[path = "fonts_ui.rs"]
+pub(crate) mod fonts_ui;
 
 #[path = "shell_ui.rs"]
 mod shell_ui;

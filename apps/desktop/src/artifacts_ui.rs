@@ -458,7 +458,7 @@ impl SoriteApp {
                 }
                 let ppp = right_ui.ctx().pixels_per_point();
                 let theme = ide_workbench::model::tokens::editor_theme(self.ide.theme());
-                let font_size = self.ide.settings().font_size;
+                let font_size = self.ide.fonts().editor_size;
                 self.editor.prepare(ppp, font_size, &theme);
                 let text_rect = right_ui.available_rect_before_wrap();
                 let source = &shown.source;

@@ -4646,7 +4646,11 @@ impl Ide {
         settings: crate::appearance::AppearanceSettings,
     ) -> Result<(), String> {
         settings.overrides.check_colours()?;
+        crate::fonts::check(&settings)?;
+        // A choice kept while its extension is off stands in nobody's way.
+        let kept = settings.color_theme == self.settings.appearance.color_theme;
         let theme = match &settings.color_theme {
+            Some(id) if kept && !self.themes.iter().any(|t| t.id == *id) => None,
             Some(id) => {
                 let id = id.to_owned();
                 Some(
@@ -4677,6 +4681,55 @@ impl Ide {
             self.mark(crate::invalidations::Invalidation::Appearance { slot });
         }
         Ok(())
+    }
+
+    /// The fonts to draw with.
+    pub fn fonts(&self) -> crate::fonts::Fonts {
+        crate::fonts::Fonts::resolve(&self.settings, self.appearance.font_profile())
+    }
+
+    /// `settings` with everything the bundle `id` chooses, and what of it
+    /// is not there: those slots stay as they are.
+    pub fn with_appearance_bundle(
+        &self,
+        id: &str,
+        settings: &crate::appearance::AppearanceSettings,
+    ) -> Result<(crate::appearance::AppearanceSettings, Vec<String>), String> {
+        use crate::appearance::builtin_pack;
+        use ide_contracts::appearance::Slot;
+        let bundle = self
+            .appearance
+            .bundles()
+            .iter()
+            .find(|b| b.id == id)
+            .ok_or_else(|| format!("appearance bundle `{id}` is not available"))?;
+        let mut settings = settings.clone();
+        let mut missing = Vec::new();
+        for (slot, choice) in &bundle.choices {
+            let there = choice == builtin_pack(*slot)
+                || match slot {
+                    Slot::ColorTheme => self.themes.iter().any(|t| t.id == *choice),
+                    Slot::Typography => self
+                        .appearance
+                        .font_profiles()
+                        .iter()
+                        .any(|p| p.id == *choice),
+                    _ => self
+                        .appearance
+                        .icon_packs()
+                        .iter()
+                        .any(|p| p.id == *choice && p.slots.contains(slot)),
+                };
+            if there {
+                settings.select(*slot, choice.clone());
+            } else {
+                missing.push(format!(
+                    "{}: `{choice}` is not installed or its extension is off",
+                    slot.as_str()
+                ));
+            }
+        }
+        Ok((settings, missing))
     }
 
     /// Clear `[appearance]`: built-in packs and the profile's theme.
@@ -4918,6 +4971,18 @@ impl Ide {
         // Language badges, ids and classification rules; icon packs.
         self.appearance
             .set_offers(self.icon_pack_offers(&contributions));
+        self.appearance.set_profiles(
+            contributions
+                .typography
+                .iter()
+                .map(crate::fonts::FontProfile::from_contribution)
+                .collect(),
+            contributions
+                .appearance_bundles
+                .iter()
+                .map(crate::fonts::Bundle::from_contribution)
+                .collect(),
+        );
         self.appearance.rebuild(&self.languages);
         self.icon_packs_tick();
         self.mark(crate::invalidations::Invalidation::Appearance { slot: None });

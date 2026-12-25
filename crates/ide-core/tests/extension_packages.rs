@@ -447,3 +447,77 @@ fn a_colour_theme_is_chosen_and_gives_way_when_its_extension_is_off() {
         .unwrap();
     assert_eq!(ide.theme().id, "example.harbour-themes/night");
 }
+
+#[test]
+fn a_bundle_chooses_theme_and_fonts_and_gives_way_when_its_extension_is_off() {
+    let f = Fixture::new();
+    let example =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/docs-workspaces/color-themes");
+    let (report, passed) = pack_report(&example, f.dir.path());
+    assert!(passed, "{report}");
+    let mut ide = f.ide();
+    install(
+        &mut ide,
+        &f.dir
+            .path()
+            .join("example.harbour-themes-1.0.0.sorite-extension"),
+    );
+    let plain = ide.fonts();
+    let mut settings = ide.appearance().settings().clone();
+    settings.editor_font = Some("Hack".into());
+    ide.set_appearance(settings.clone()).unwrap();
+    assert_eq!(ide.fonts().editor_family.as_deref(), Some("Hack"));
+
+    let id = "example.harbour-themes/harbour";
+    let (settings, missing) = ide.with_appearance_bundle(id, &settings).unwrap();
+    assert_eq!(missing, Vec::<String>::new());
+    ide.set_appearance(settings.clone()).unwrap();
+    assert_eq!(ide.theme().id, "example.harbour-themes/night");
+    let deck = ide.fonts();
+    // The profile's font is seen: choosing it cleared the person's own.
+    assert_eq!(deck.editor_family.as_deref(), Some("DejaVu Sans Mono"));
+    assert_eq!((deck.editor_size, deck.line_height), (15.0, 1.6));
+    let chosen = |ide: &ide_core::Ide| {
+        let a = ide.appearance();
+        a.bundles()
+            .iter()
+            .find(|b| b.is_chosen(a.settings()))
+            .map(|b| b.id.clone())
+    };
+    assert_eq!(chosen(&ide).as_deref(), Some(id));
+
+    // Off: Sorite's fonts and theme, said once, and the choice is kept.
+    ide.take_notices();
+    ide.set_extension_enabled("example.harbour-themes", false)
+        .unwrap();
+    assert_eq!(ide.fonts(), plain);
+    let told = |ide: &mut ide_core::Ide| {
+        ide.poll(std::time::Instant::now())
+            .iter()
+            .filter(|n| format!("{n:?}").contains("Font profile"))
+            .count()
+    };
+    assert_eq!(told(&mut ide), 1);
+    // Another change is not refused because the kept theme is away.
+    let mut other = settings.clone();
+    other.icon_size = ide_core::appearance::IconSize::Large;
+    ide.set_appearance(other).unwrap();
+    assert_eq!(told(&mut ide), 0);
+    // Choosing a theme that is not there is still refused.
+    let mut wrong = settings.clone();
+    wrong.color_theme = Some("acme.gone/night".into());
+    assert!(ide.set_appearance(wrong).is_err());
+
+    ide.set_extension_enabled("example.harbour-themes", true)
+        .unwrap();
+    assert_eq!(ide.theme().id, "example.harbour-themes/night");
+    assert_eq!(ide.fonts(), deck);
+
+    // Sorite's own bundle undoes all of it.
+    let (settings, _) = ide
+        .with_appearance_bundle(ide_core::fonts::SORITE_BUNDLE, ide.appearance().settings())
+        .unwrap();
+    ide.set_appearance(settings).unwrap();
+    assert_eq!(ide.fonts(), plain);
+    assert!(ide.theme().own.is_none());
+}

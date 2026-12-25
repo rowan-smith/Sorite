@@ -50,6 +50,10 @@ Tab "Advanced"
 Tab "Experiments"
 Heading "Appearance"
 Label "Changes here are shown at once; Cancel puts the previous look back."
+Label "Look"
+ComboBox "Look: Sorite"
+Label "Sets the colour theme, icons and fonts below in one go. Change any of them afterwards."
+Label "Set by: Default"
 Label "Colour theme"
 ComboBox "Colour theme: Sorite Dark"
 Label "The colours of the workbench and the editor."
@@ -69,6 +73,30 @@ Label "Set by: Default"
 Label "Symbol icons"
 ComboBox "Symbol icons: Sorite"
 Label "Icons of classes, methods and other symbols. No view shows them yet."
+Label "Set by: Default"
+Label "Font profile"
+ComboBox "Font profile: Sorite"
+Label "Fonts and sizes from an extension. Choosing one clears your own choices below."
+Label "Set by: Default"
+Label "Interface font"
+ComboBox "Interface font: From the font profile"
+Label "Any installed font."
+Label "Set by: Default"
+Label "Interface text size"
+ComboBox "Interface text size: From the font profile"
+Label "In points. The editor's is Font size under Editor."
+Label "Set by: Default"
+Label "Editor font"
+ComboBox "Editor font: From the font profile"
+Label "Installed fonts of fixed width, for the editor and the terminal."
+Label "Set by: Default"
+Label "Line height"
+ComboBox "Line height: From the font profile"
+Label "Of the editor, as a multiple of the text size."
+Label "Set by: Default"
+Label "Ligatures"
+ComboBox "Ligatures: From the font profile"
+Label "Draw signs such as => as one, where the editor font can."
 Label "Set by: Default"
 Label "Icon size"
 ComboBox "Icon size: Medium"
@@ -101,10 +129,13 @@ Button "OK"
 0 0 1280 800 #00000064
 184 76 912 648 #1c2027ff
 192 164 tab 24 #273953ff
-480 152 320 24 #30353fff
-456 220 320 24 #30353fff
-476 292 320 24 #30353fff
-500 360 320 24 #30353fff
-476 432 320 24 #30353fff
-452 500 320 24 #30353fff
-432 640 320 24 #161920ff
+432 152 320 24 #30353fff
+480 220 320 24 #30353fff
+456 292 320 24 #30353fff
+476 360 320 24 #30353fff
+500 432 320 24 #30353fff
+476 500 320 24 #30353fff
+472 572 320 24 #30353fff
+484 640 320 24 #30353fff
+504 712 320 24 #30353fff
+464 780 320 20 #30353fff

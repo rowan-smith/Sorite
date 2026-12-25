@@ -5,7 +5,7 @@ title: Appearance packs and semantic icons
 # Appearance packs and semantic icons
 
 :::info Accepted with conditions
-This specification goes with [ADR 0065](../adr/0065-appearance-packs-and-semantic-icons.md), accepted by the owner on 2026-12-11 with conditions that are written into the sections below. The classification contract, the built-in resolver and the `[appearance]` settings are implemented (NF-R13), and so are icon packs and colour themes from extensions and the high contrast themes (P4-035); see [Implemented so far](#implemented-so-far). Typography and bundles as packs are not done yet. The audit, the third-party evaluation, the order of work in the queues and the decision record are in the [appearance packs plan](../roadmap/appearance-packs.md).
+This specification goes with [ADR 0065](../adr/0065-appearance-packs-and-semantic-icons.md), accepted by the owner on 2026-12-11 with conditions that are written into the sections below. The classification contract, the built-in resolver and the `[appearance]` settings are implemented (NF-R13), and so are icon packs, colour themes, font profiles and bundles from extensions, and the high contrast themes (P4-035); see [Implemented so far](#implemented-so-far). The audit, the third-party evaluation, the order of work in the queues and the decision record are in the [appearance packs plan](../roadmap/appearance-packs.md).
 :::
 
 Sorite lets a person choose, independently, how files, projects, workbench actions and code symbols are drawn, which colours the editor and the workbench use, and which typography profile applies. Each choice is an **appearance pack** contributed as data through the existing extension platform (ADR 0055, Tier 0) and the presentation registry (ADR 0051). Built-in and third-party packs use the same contracts. No code from a pack ever runs.
@@ -40,6 +40,7 @@ Where the implementation differs from the sections below, this list applies.
 - **Slow icons.** An icon that takes more than 50 ms of processor time is tried once more, because one slow run on a busy machine says little. The second time it is given up. The two-second watchdog also counts processor time where the platform tells it (Linux); elsewhere it allows fifteen times as much elapsed time.
 - **Priority.** The icon thread lowers its own priority on Linux only. It ends after ten idle seconds.
 - **Colour themes.** Ids are local to the extension, as for icon packs. Themes for the editor alone and for the window share one set of ids. The window's `editor`, `current_line` and `gutter_text` roles follow the theme's editor colours. Hints on a hovered or selected row need 3.0, because Sorite Dark itself has 3.5 there. Syntax colours are not checked. The protected areas are listed in [theming](./theming.md#two-theme-layers).
+- **Font profiles and bundles.** Choosing a profile clears the person's own font choices, which would hide it. `font_size` stays the editor's text size: its default, 14, leaves the size to the profile. A bundle is applied once and not remembered; Settings shows the bundle whose choices are all in place. **Restore defaults** also puts the packs back, and keeps `[appearance.overrides]`.
 - **Not used yet.** No view draws `symbol-icons`, and buttons ask for their glyph's key and not for `command.*` keys. Overlays keep their own colours.
 
 ## 1. Model
@@ -201,13 +202,13 @@ syntax = { keyword = "#cf8e6d" }
 workbench = { panel = "#2b2d30", accent = "#3574f0" }   # themeable roles only
 
 [[contributes.typography]]
-id = "acme.icons/acme-compact"
+id = "acme-compact"
 label = "Acme Compact"
 interface = { family = "Inter", size = 12 }
 editor = { family = "JetBrains Mono", size = 13, line_height = 1.4, ligatures = true }
 
 [[contributes.appearance_bundles]]
-id = "acme.icons/acme"
+id = "acme"
 label = "Acme"
 file-icons = "acme.icons/acme-files"
 color-theme = "acme.icons/acme-dark"

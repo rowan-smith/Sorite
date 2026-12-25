@@ -762,6 +762,24 @@ pub fn with_icon_size(mut t: Tokens, size: ide_core::appearance::IconSize) -> To
     t
 }
 
+/// The tokens with interface text of `points` ([`ide_core::fonts`]): the
+/// other type sizes keep their proportion, and rows keep room for it.
+pub fn with_text_size(mut t: Tokens, points: f32) -> Tokens {
+    let scale = points / t.text.ui;
+    let room = t.sizes.row - t.text.ui * t.text.line_height;
+    t.text.ui = points;
+    t.text.small *= scale;
+    t.text.heading *= scale;
+    t.text.brand *= scale;
+    t.text.badge *= scale;
+    // Smaller text keeps the row: icons and the pointer need it.
+    t.sizes.row = t
+        .sizes
+        .row
+        .max((points * t.text.line_height + room).round());
+    t
+}
+
 /// The label a theme is shown with: the built-ins are Sorite Dark and
 /// Sorite Light.
 pub fn theme_label(theme: &Theme) -> &str {
@@ -1171,6 +1189,28 @@ mod tests {
         assert_eq!(large.sizes.icon, 20.0);
         assert!(large.sizes.file_icon > base.sizes.file_icon);
         assert!(large.sizes.row >= large.sizes.icon);
+    }
+
+    #[test]
+    fn every_interface_text_size_has_room() {
+        let base = sorite_dark();
+        assert_eq!(base.text.ui, ide_core::fonts::INTERFACE_SIZE);
+        assert_eq!(with_text_size(base, base.text.ui), base);
+        for points in 11..=18 {
+            let t = with_text_size(base, points as f32);
+            let line = |size: f32| size * t.text.line_height;
+            for (place, room, text) in [
+                ("row", t.sizes.row, t.text.ui),
+                ("tab", t.sizes.editor_tabs, t.text.ui),
+                ("panel header", t.sizes.panel_header, t.text.heading),
+                ("breadcrumbs", t.sizes.breadcrumbs, t.text.small),
+                ("status bar", t.sizes.status_bar, t.text.small),
+                ("toolbar", t.sizes.toolbar, t.text.brand),
+            ] {
+                assert!(room >= line(text), "{place} at {points}");
+            }
+            assert!(t.sizes.row >= base.sizes.row);
+        }
     }
 
     #[test]

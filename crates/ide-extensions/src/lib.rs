@@ -55,14 +55,15 @@ pub use install::{
 };
 pub use lifecycle::{Lifecycle, TransitionError};
 pub use manifest::{
-    COMMAND_ICONS, CapabilityContribution, ColorThemeContribution, ColorThemeKind, CommandAction,
-    CommandContext, CommandContribution, Contributes, DecorationContribution, DecorationStyle,
-    Dependency, EXTENSION_API_VERSION, HOST_LIMITS, Host, IconPackContribution,
-    LanguageContribution, Limits, MANIFEST_FORMAT, MAX_COMMAND_CATEGORY, MAX_COMMAND_DESCRIPTION,
-    MAX_CONTRIBUTIONS_PER_KIND, MAX_REQUIRES, MIN_MANIFEST_FORMAT, Manifest, ManifestError,
-    MenuLocation, PermissionRequest, Problem, ProviderRefs, RunsOn, SettingContribution,
-    SettingGroup, SettingLiteral, SettingScope, SettingValue, ThemeContribution, ThemeKind,
-    VisibleWhen, check,
+    AppearanceBundleContribution, COMMAND_ICONS, CapabilityContribution, ColorThemeContribution,
+    ColorThemeKind, CommandAction, CommandContext, CommandContribution, Contributes,
+    DecorationContribution, DecorationStyle, Dependency, EDITOR_SIZES, EXTENSION_API_VERSION,
+    EditorFont, HOST_LIMITS, Host, INTERFACE_SIZES, IconPackContribution, InterfaceFont,
+    LINE_HEIGHTS, LanguageContribution, Limits, MANIFEST_FORMAT, MAX_COMMAND_CATEGORY,
+    MAX_COMMAND_DESCRIPTION, MAX_CONTRIBUTIONS_PER_KIND, MAX_REQUIRES, MIN_MANIFEST_FORMAT,
+    Manifest, ManifestError, MenuLocation, PermissionRequest, Problem, ProviderRefs, RunsOn,
+    SettingContribution, SettingGroup, SettingLiteral, SettingScope, SettingValue,
+    ThemeContribution, ThemeKind, TypographyContribution, VisibleWhen, check, is_font_family,
 };
 pub use permissions::Permission;
 pub use query::ExtensionQuery;
@@ -250,6 +251,10 @@ pub struct ActiveContributions {
     pub icon_packs: Vec<Contributed<crate::manifest::IconPackContribution>>,
     /// Colour themes of the whole window (data; enabled extensions).
     pub color_themes: Vec<Contributed<crate::manifest::ColorThemeContribution>>,
+    /// Font profiles (data; enabled extensions).
+    pub typography: Vec<Contributed<crate::manifest::TypographyContribution>>,
+    /// Appearance bundles (data; enabled extensions).
+    pub appearance_bundles: Vec<Contributed<crate::manifest::AppearanceBundleContribution>>,
 }
 
 impl ActiveContributions {
@@ -267,6 +272,8 @@ impl ActiveContributions {
             || self.keymaps.iter().any(|c| by(&c.extension_id))
             || self.icon_packs.iter().any(|c| by(&c.extension_id))
             || self.color_themes.iter().any(|c| by(&c.extension_id))
+            || self.typography.iter().any(|c| by(&c.extension_id))
+            || self.appearance_bundles.iter().any(|c| by(&c.extension_id))
     }
 }
 
@@ -1176,6 +1183,21 @@ impl ExtensionRegistry {
                     extension_id: record.id.clone(),
                     item,
                 }));
+            out.typography
+                .extend(c.typography.iter().cloned().map(|item| Contributed {
+                    extension_id: record.id.clone(),
+                    item,
+                }));
+            out.appearance_bundles
+                .extend(
+                    c.appearance_bundles
+                        .iter()
+                        .cloned()
+                        .map(|item| Contributed {
+                            extension_id: record.id.clone(),
+                            item,
+                        }),
+                );
             out.color_themes
                 .extend(c.color_themes.iter().cloned().map(|item| Contributed {
                     extension_id: record.id.clone(),

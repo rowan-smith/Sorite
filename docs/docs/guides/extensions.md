@@ -134,6 +134,16 @@ An extension can bring colours for the code only, or for the whole window. Choos
 
 To make a theme, see [Write an extension](./extension-authoring.md#colour-themes).
 
+## Fonts and bundles {#bundles}
+
+An extension can bring a **font profile**, which names fonts and sizes, and a **bundle**, which chooses a theme, icons and fonts together. Choose them in **Settings > Appearance** as **Font profile** and **Look**.
+
+![The Harbour example bundle: a dark blue theme, another font in the window, and an editor font without ligatures.](/img/docs/guides/extensions/appearance-bundle-dark.png)
+
+- A bundle is a one-time choice. Change any part of it afterwards, or choose the look **Sorite** to put everything back.
+- Extensions cannot bring font files. A font that is not installed is not used, and Sorite says so.
+- If a bundle names something from an extension you do not have, that part stays as it was and Settings tells you.
+
 ## Icon packs {#icon-packs}
 
 An extension can bring its own icons for files and folders, for project items or for Sorite's buttons. Installing it changes nothing yet: you choose the pack in **Settings > Appearance**, separately for **File icons**, **Project icons**, **Workbench icons** and **Symbol icons**.

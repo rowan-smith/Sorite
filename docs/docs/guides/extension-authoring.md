@@ -4,7 +4,7 @@ title: Write an extension
 
 # Write an extension
 
-An extension is a folder with one file, `extension.toml`. It can add file types, decorations, commands, settings, [colour themes](#colour-themes), keymaps, [icon packs](#icon-packs) and [adapters for tools you installed](../architecture/extensions.md#declared-adapters). It is data: nothing in it runs.
+An extension is a folder with one file, `extension.toml`. It can add file types, decorations, commands, settings, [colour themes](#colour-themes), [fonts and bundles](#fonts-and-bundles), keymaps, [icon packs](#icon-packs) and [adapters for tools you installed](../architecture/extensions.md#declared-adapters). It is data: nothing in it runs.
 
 This guide builds a small one that recognises release note files and marks breaking changes. The finished folder is in the repository under `fixtures/docs-workspaces/extension`.
 
@@ -121,6 +121,30 @@ on_accent = "#1c1206"
 
 `sorite --check-extension` lists the colours that would be replaced as warnings, with the contrast they have and need. A complete example is in `fixtures/docs-workspaces/color-themes` in Sorite's source.
 
+## Fonts and bundles {#fonts-and-bundles}
+
+Both need format 6:
+
+```toml
+[[contributes.typography]]
+id = "deck"
+label = "Harbour Deck"
+interface = { family = "Inter", size = 14 }
+editor = { family = "DejaVu Sans Mono", size = 15, line_height = 1.6, ligatures = false }
+
+[[contributes.appearance_bundles]]
+id = "harbour"
+label = "Harbour"
+color-theme = "night"          # your own, by its id
+typography = "deck"
+file-icons = "example.paper-icons/files"   # another extension's
+```
+
+- Everything but `id` and `label` is optional. What you leave out stays Sorite's own in a font profile, and as it was in a bundle.
+- `family` is one installed family, not a list and not a file. The editor's must have a fixed width.
+- Sizes: `interface.size` 11 to 18, `editor.size` 6 to 72, `line_height` 1 to 2.5.
+- A bundle may also set `project-icons`, `workbench-icons` and `symbol-icons`. If it needs another extension, name that one in `requires`.
+
 ## Icon packs {#icon-packs}
 
 An icon pack is SVG files and one mapping file that says what each icon stands for. The finished example is in the repository under `fixtures/docs-workspaces/icon-pack`.
@@ -181,7 +205,7 @@ Try a pack by packing and installing it. A folder copied into Sorite's configura
 
 ## Versions
 
-- `manifest_version` is the shape of the file. Sorite reads formats 1 to 6. Format 5 is enough for everything except icon packs and colour themes of the whole window, which need 6. An older Sorite refuses a newer format and says so.
+- `manifest_version` is the shape of the file. Sorite reads formats 1 to 6. Format 5 is enough for everything except icon packs, colour themes of the whole window, font profiles and bundles, which need 6. An older Sorite refuses a newer format and says so.
 - `host.api` says which versions of Sorite's extension interface you support. `^0.1` means 0.1 and its fixes. Another range is refused with a message that names both.
 - `version` is yours. Extensions that need yours can ask for a range, such as `requires = [{ id = "example.release-notes", version = "^1" }]`.
 

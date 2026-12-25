@@ -258,6 +258,32 @@ const META: &[Meta] = &[
         C::Appearance,
         Live,
     ),
+    meta("appearance.typography", "Font profile", C::Appearance, Live),
+    meta(
+        "appearance.interface_font",
+        "Interface font",
+        C::Appearance,
+        Live,
+    ),
+    meta(
+        "appearance.interface_font_size",
+        "Interface text size",
+        C::Appearance,
+        Live,
+    ),
+    meta("appearance.editor_font", "Editor font", C::Appearance, Live),
+    meta(
+        "appearance.editor_line_height",
+        "Line height",
+        C::Appearance,
+        Live,
+    ),
+    meta(
+        "appearance.editor_ligatures",
+        "Ligatures",
+        C::Appearance,
+        Live,
+    ),
     meta("font_size", "Font size", C::Editor, Live),
     meta("editor.auto_indent", "Auto-indent", C::Editor, Live),
     meta(

@@ -24,6 +24,8 @@ const DICTIONARY: &[&str] = &[
     "manifest_version = 6\n",
     "manifest_version = 5\n",
     "[[contributes.color_themes]]\nid = \"n\"\nlabel = \"N\"\nkind = \"dark\"\nworkbench = { panel = \"#101010\" }\n",
+    "[[contributes.typography]]\nid = \"t\"\nlabel = \"T\"\neditor = { family = \"Mono\", size = 13.5, line_height = 1.4, ligatures = true }\n",
+    "[[contributes.appearance_bundles]]\nid = \"b\"\nlabel = \"B\"\ncolor-theme = \"n\"\ntypography = \"a.b/t\"\n",
     "[[contributes.icon_packs]]\nid = \"a\"\nlabel = \"A\"\nslots = [\"file-icons\"]\nmapping = \"icons/a.toml\"\n",
     "slots = [\"file-icons\", \"symbol-icons\", \"file-icons\"]\n",
     "mapping = \"../../a.toml\"\nregistry = 4294967295\n",

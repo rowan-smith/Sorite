@@ -30,6 +30,7 @@ use ide_languages::lsp::lsp_types::{CompletionItemKind, SymbolKind};
 use ide_languages::provider::TargetKind;
 use serde::{Deserialize, Serialize};
 
+use crate::fonts::{Bundle, FontProfile};
 use crate::icon_packs::{
     Entry, IconPackOffer, LoadJob, LoadOutcome, LoadedPack, Pack, fold, short,
 };
@@ -141,7 +142,7 @@ impl Overrides {
 
 /// `[appearance]` user settings. Workspace and project settings cannot set
 /// appearance.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct AppearanceSettings {
     pub file_icons: String,
@@ -151,6 +152,21 @@ pub struct AppearanceSettings {
     /// Colour theme id; `None` uses the profile's default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color_theme: Option<String>,
+    /// Font profile id; `None` is Sorite's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typography: Option<String>,
+    /// The person's own fonts, over the profile's ([`crate::fonts`]). The
+    /// editor's text size is `font_size`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interface_font: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interface_font_size: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub editor_font: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub editor_line_height: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub editor_ligatures: Option<bool>,
     pub icon_size: IconSize,
     /// Draw tones in the text role, and colour assets as built-ins.
     pub high_contrast: bool,
@@ -166,6 +182,12 @@ impl Default for AppearanceSettings {
             workbench_icons: builtin_pack(Slot::WorkbenchIcons).into(),
             symbol_icons: builtin_pack(Slot::SymbolIcons).into(),
             color_theme: None,
+            typography: None,
+            interface_font: None,
+            interface_font_size: None,
+            editor_font: None,
+            editor_line_height: None,
+            editor_ligatures: None,
             icon_size: IconSize::Medium,
             high_contrast: false,
             overrides: Overrides::default(),
@@ -182,20 +204,40 @@ impl AppearanceSettings {
             Slot::WorkbenchIcons => Some(&self.workbench_icons),
             Slot::SymbolIcons => Some(&self.symbol_icons),
             Slot::ColorTheme => self.color_theme.as_deref(),
-            Slot::Typography => None,
+            Slot::Typography => self.typography.as_deref(),
         }
     }
 
-    /// Choose the pack of an icon slot. The colour theme and typography
-    /// are not packs of icons and stay as they are.
+    /// Choose what a slot shows. The built-in id of the colour theme and
+    /// of the typography clears the choice; choosing typography also
+    /// clears the person's own fonts, which would hide it.
     pub fn select(&mut self, slot: Slot, pack: String) {
         match slot {
             Slot::FileIcons => self.file_icons = pack,
             Slot::ProjectIcons => self.project_icons = pack,
             Slot::WorkbenchIcons => self.workbench_icons = pack,
             Slot::SymbolIcons => self.symbol_icons = pack,
-            Slot::ColorTheme | Slot::Typography => {}
+            Slot::ColorTheme => {
+                self.color_theme = Some(pack).filter(|p| p != builtin_pack(slot));
+            }
+            Slot::Typography => {
+                self.typography = Some(pack).filter(|p| p != builtin_pack(slot));
+                self.interface_font = None;
+                self.interface_font_size = None;
+                self.editor_font = None;
+                self.editor_line_height = None;
+                self.editor_ligatures = None;
+            }
         }
+    }
+
+    /// Whether the person chose any font setting besides the profile.
+    pub fn has_own_fonts(&self) -> bool {
+        self.interface_font.is_some()
+            || self.interface_font_size.is_some()
+            || self.editor_font.is_some()
+            || self.editor_line_height.is_some()
+            || self.editor_ligatures.is_some()
     }
 
     /// Whether this is the default (written as an empty table).
@@ -435,6 +477,9 @@ pub struct Appearance {
     diagnostics: Vec<String>,
     /// The packs of the enabled extensions.
     offers: Vec<IconPackOffer>,
+    /// The font profiles and bundles of the enabled extensions.
+    profiles: Vec<FontProfile>,
+    bundles: Vec<Bundle>,
     /// The extensions were read: a choice without an offer is missing.
     offers_known: bool,
     /// The chosen ones and those they extend, by id.
@@ -469,6 +514,8 @@ impl Appearance {
             }),
             diagnostics: Vec::new(),
             offers: Vec::new(),
+            profiles: Vec::new(),
+            bundles: vec![Bundle::sorite()],
             offers_known: false,
             chosen: BTreeMap::new(),
             next_serial: 0,
@@ -689,6 +736,44 @@ impl Appearance {
         self.offers_known = true;
     }
 
+    /// The font profiles and bundles the enabled extensions contribute.
+    pub(crate) fn set_profiles(&mut self, profiles: Vec<FontProfile>, bundles: Vec<Bundle>) {
+        self.profiles = profiles;
+        self.bundles = std::iter::once(Bundle::sorite()).chain(bundles).collect();
+        self.tell_missing_profile();
+    }
+
+    /// Say once that the chosen font profile is not there.
+    fn tell_missing_profile(&mut self) {
+        let Some(id) = self.settings.typography.clone() else {
+            return;
+        };
+        if self.font_profile().is_some() {
+            self.told.remove(&id);
+        } else if self.offers_known && self.told.insert(id.clone()) {
+            self.notices.push(format!(
+                "Font profile `{}` is not installed or its extension is off. Sorite's own fonts are used; the choice is kept.",
+                short(&id)
+            ));
+        }
+    }
+
+    /// The font profiles that can be chosen, besides Sorite's own.
+    pub fn font_profiles(&self) -> &[FontProfile] {
+        &self.profiles
+    }
+
+    /// The chosen font profile, if its extension is there.
+    pub fn font_profile(&self) -> Option<&FontProfile> {
+        let id = self.settings.typography.as_ref()?;
+        self.profiles.iter().find(|p| p.id == *id)
+    }
+
+    /// The bundles that can be chosen; the first is Sorite's own.
+    pub fn bundles(&self) -> &[Bundle] {
+        &self.bundles
+    }
+
     /// The icon packs that can be chosen, besides the built-in ones.
     pub fn icon_packs(&self) -> &[IconPackOffer] {
         &self.offers
@@ -816,8 +901,23 @@ impl Appearance {
         if old.color_theme != self.settings.color_theme {
             changed.push(Some(Slot::ColorTheme));
         }
+        // Fonts are in no table of icons.
         if !changed.is_empty() {
             self.rebuild(languages);
+        }
+        let fonts = |s: &AppearanceSettings| {
+            (
+                s.typography.clone(),
+                s.interface_font.clone(),
+                s.interface_font_size,
+                s.editor_font.clone(),
+                s.editor_line_height,
+                s.editor_ligatures,
+            )
+        };
+        if fonts(&old) != fonts(&self.settings) {
+            changed.push(Some(Slot::Typography));
+            self.tell_missing_profile();
         }
         changed
     }

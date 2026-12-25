@@ -890,6 +890,47 @@ fn extension_color_theme(theme: &str) {
     shoot(&mut h, "guides/extensions/color-theme-question", theme);
 }
 
+/// The look and the fonts in Settings, with a bundle of an extension.
+fn appearance_fonts(theme: &str) {
+    let ws = example(theme, "rust");
+    let out = tempfile::tempdir().unwrap();
+    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/docs-workspaces/color-themes");
+    let (package, _) = ide_core::extensions::package::build(&example, out.path()).unwrap();
+    let mut h = launch_trusted(&ws);
+    h.state_mut().ide.check_extension_package(&package).unwrap();
+    wait_long(&mut h, "the package check", |app| {
+        !app.ide.extension_package().is_busy()
+    });
+    h.state_mut()
+        .ide
+        .install_extension_package(Default::default())
+        .unwrap();
+    wait_long(&mut h, "the package", |app| {
+        !app.ide.extension_package().is_busy()
+    });
+    h.state_mut().ide.dismiss_extension_package();
+    open_file(&mut h, &ws.path("Cargo.toml"));
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    let (look, _) = {
+        let ide = &h.state().ide;
+        ide.with_appearance_bundle(
+            "example.harbour-themes/harbour",
+            ide.appearance().settings(),
+        )
+        .unwrap()
+    };
+    h.state_mut().ide.set_appearance(look).unwrap();
+    settle(&mut h);
+    shoot(&mut h, "guides/extensions/appearance-bundle", theme);
+    h.state_mut()
+        .open_settings(Some(ide_workbench::model::settings::Category::Appearance));
+    settle(&mut h);
+    h.get_by_label_contains("Ligatures:").scroll_to_me();
+    settle(&mut h);
+    shoot(&mut h, "guides/settings/fonts", theme);
+}
+
 /// The built-in high contrast themes.
 fn high_contrast(theme: &str) {
     let ws = example(theme, "rust");
@@ -3249,6 +3290,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/extensions/icon-pack", extension_icon_pack, DARK),
     ("guides/extensions/color-theme", extension_color_theme, BOTH),
     ("guides/settings/high-contrast", high_contrast, BOTH),
+    ("guides/settings/fonts", appearance_fonts, DARK),
     ("guides/extensions/diagnostics", extension_diagnostics, DARK),
 ];
 

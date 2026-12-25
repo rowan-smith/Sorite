@@ -755,7 +755,7 @@ impl SoriteApp {
                 let theme = ide_workbench::model::tokens::editor_theme(self.ide.theme());
                 let ppp = ui.ctx().pixels_per_point();
                 self.editor
-                    .prepare(ppp, self.ide.settings().font_size, &theme);
+                    .prepare(ppp, self.ide.fonts().editor_size, &theme);
                 let line_text = |l: usize| text.line(l).to_owned();
                 let mut follow = false;
                 let _ = text_view::show(

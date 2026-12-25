@@ -15,6 +15,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::app::fonts_ui::TextLook;
 use eframe::egui::{
     self, Align2, Event, FontId, Key, Modifiers, Pos2, Rect, Sense, Stroke, TextFormat, Vec2,
     text::LayoutJob,
@@ -26,7 +27,7 @@ use ide_core::theme::EditorTheme;
 use ide_core::{Ide, Notice};
 use ide_editor_view::{
     A11yLimits, A11yTree, Action, Colors, Guides, Inlay, LineDeco, LineMarks, Mark, MarkShape,
-    Motion, PlacedGuide, Rgba, Scene, Sel, Shared, Source, Style, View,
+    Motion, PlacedGuide, Rgba, Scene, Sel, Shared, Source, View,
 };
 use ide_workbench::doc::{self, CoreSource, DecoCache};
 use ide_workbench::model::changes::{ChangeKind, ChangeMark, Changes};
@@ -80,6 +81,8 @@ fn run_id(editor: egui::Id, run: &ide_editor_view::A11yLine) -> egui::Id {
 /// atlas and its texture, the scene being built. Created on first use.
 pub struct Host {
     pub(crate) shared: Option<Shared>,
+    /// How text is set, besides its size.
+    pub(crate) look: TextLook,
     /// Sticky scroll in every editor (View > Toggle Sticky Scroll; on, as
     /// in the WebView editor).
     pub sticky: bool,
@@ -118,6 +121,7 @@ impl Host {
         Self {
             shared: None,
             sticky: true,
+            look: TextLook::default(),
             presenter: present::new(kind),
             caret: crate::caret::Caret::new(caret),
             scene: Scene::default(),
@@ -156,7 +160,7 @@ impl Host {
     /// The shared layout at this zoom, font size and editor theme, made on
     /// first use (a terminal shown before any editor).
     pub(crate) fn prepare(&mut self, ppp: f32, font_size: f32, theme: &EditorTheme) -> &mut Shared {
-        let style = Style::new((font_size * ppp).round());
+        let style = self.look.style((font_size * ppp).round());
         let shared = self
             .shared
             .get_or_insert_with(|| Shared::new(style.clone(), Colors::default()));
@@ -1172,7 +1176,7 @@ pub fn show(
     let accessible_name = format!("Editor: {}", doc.file_name());
 
     // Shared state follows the zoom, the font size and the theme.
-    let style = Style::new((font_size * ppp).round());
+    let style = host.look.style((font_size * ppp).round());
     let shared = host
         .shared
         .get_or_insert_with(|| Shared::new(style.clone(), Colors::default()));

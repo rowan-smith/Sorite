@@ -10,6 +10,7 @@
 
 mod atlas;
 mod comments;
+pub mod fonts;
 mod layout;
 mod lines;
 pub mod raster;
@@ -19,7 +20,7 @@ mod view;
 
 pub use atlas::Atlas;
 pub use comments::{CommentKind, CommentTokens, comment_op};
-pub use layout::{Colors, LABEL_MAX_CHARS, Label, Shared, Style};
+pub use layout::{Colors, LABEL_MAX_CHARS, LINE_HEIGHT, Label, Shared, Style};
 pub use lines::{LineOp, line_op};
 pub use view::{
     A11Y_BLOCK, A11Y_RUN_CHARS, A11yLimits, A11yLine, A11yTree, Action, Motion, PaintStats, View,

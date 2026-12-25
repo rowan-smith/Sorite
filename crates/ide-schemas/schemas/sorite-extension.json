@@ -301,6 +301,59 @@
             }
           }
         },
+        "typography": {
+          "type": "array",
+          "maxItems": 64,
+          "description": "Format 6: fonts of the window and the editor, chosen in Settings under Appearance (`publisher.extension/id`). Names of installed families; font files cannot be shipped.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "label"],
+            "properties": {
+              "id": {"$ref": "#/definitions/localId"},
+              "label": {"type": "string", "minLength": 1, "maxLength": 256},
+              "interface": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "family": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[^,;:\"'`\\\\/{}()<>]+$", "description": "One installed font family."},
+                  "size": {"type": "number", "minimum": 11, "maximum": 18, "description": "Text size in points."}
+                }
+              },
+              "editor": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "family": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[^,;:\"'`\\\\/{}()<>]+$", "description": "One installed font family of fixed width."},
+                  "size": {"type": "number", "minimum": 6, "maximum": 72, "description": "Text size in points."},
+                  "line_height": {"type": "number", "minimum": 1, "maximum": 2.5, "description": "A multiple of the text size."},
+                  "ligatures": {"type": "boolean"}
+                }
+              }
+            }
+          }
+        },
+        "appearance_bundles": {
+          "type": "array",
+          "maxItems": 64,
+          "description": "Format 6: a choice for several appearance slots at once. Each names a contribution as `publisher.extension/id`, or by its id alone in the same extension.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "label"],
+            "minProperties": 3,
+            "properties": {
+              "id": {"$ref": "#/definitions/localId"},
+              "label": {"type": "string", "minLength": 1, "maxLength": 256},
+              "file-icons": {"type": "string", "pattern": "^[A-Za-z0-9._/-]{1,256}$"},
+              "project-icons": {"type": "string", "pattern": "^[A-Za-z0-9._/-]{1,256}$"},
+              "workbench-icons": {"type": "string", "pattern": "^[A-Za-z0-9._/-]{1,256}$"},
+              "symbol-icons": {"type": "string", "pattern": "^[A-Za-z0-9._/-]{1,256}$"},
+              "color-theme": {"type": "string", "pattern": "^[A-Za-z0-9._/-]{1,256}$"},
+              "typography": {"type": "string", "pattern": "^[A-Za-z0-9._/-]{1,256}$"}
+            }
+          }
+        },
         "icon_packs": {
           "type": "array",
           "maxItems": 64,
@@ -334,7 +387,7 @@
   "allOf": [
     {
       "if": {"properties": {"manifest_version": {"maximum": 5}}},
-      "then": {"properties": {"contributes": {"properties": {"icon_packs": {"not": {}}, "color_themes": {"not": {}}}}}}
+      "then": {"properties": {"contributes": {"properties": {"icon_packs": {"not": {}}, "color_themes": {"not": {}}, "typography": {"not": {}}, "appearance_bundles": {"not": {}}}}}}
     },
     {
       "if": {"properties": {"manifest_version": {"minimum": 4}}},

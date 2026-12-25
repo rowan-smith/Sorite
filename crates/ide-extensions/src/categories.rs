@@ -59,7 +59,13 @@ pub fn derived(manifest: &Manifest) -> Vec<&'static str> {
     };
     add("languages", !c.languages.is_empty());
     add("version-control", bound("sorite.vcs."));
-    add("themes", !c.themes.is_empty() || !c.color_themes.is_empty());
+    add(
+        "themes",
+        !c.themes.is_empty()
+            || !c.color_themes.is_empty()
+            || !c.typography.is_empty()
+            || !c.appearance_bundles.is_empty(),
+    );
     add("icon-packs", !c.icon_packs.is_empty());
     add(
         "debuggers",
