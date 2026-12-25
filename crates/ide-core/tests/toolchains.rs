@@ -103,6 +103,7 @@ impl Fixture {
             approved: None,
             client_commands: Vec::new(),
             startup: None,
+            save_check: None,
             readiness: ide_core::languages::lsp::ServerReadiness::Running,
         };
         options.server_overrides = vec![

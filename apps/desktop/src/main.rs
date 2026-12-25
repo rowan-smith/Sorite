@@ -180,6 +180,19 @@ fn parse_args() -> Result<Args, String> {
             Some("--bridge-share") => args.agent_bridge.get_or_insert_default().share = true,
             #[cfg(feature = "dev-agent-bridge")]
             Some("--bridge-trust") => args.agent_bridge.get_or_insert_default().trust = true,
+            #[cfg(feature = "dev-agent-bridge")]
+            Some(flag @ ("--bridge-calls" | "--bridge-minutes")) => {
+                let number = iter
+                    .next()
+                    .and_then(|v| v.to_str().and_then(|v| v.parse::<u32>().ok()))
+                    .ok_or_else(|| format!("{flag} takes a number"))?;
+                let bridge = args.agent_bridge.get_or_insert_default();
+                if flag == "--bridge-calls" {
+                    bridge.calls = Some(number);
+                } else {
+                    bridge.minutes = Some(number);
+                }
+            }
             Some("--perf-startup") => args.perf_startup = true,
             Some("--splash") => args.splash = Some(true),
             Some("--no-splash") => args.splash = Some(false),

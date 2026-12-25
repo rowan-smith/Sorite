@@ -345,6 +345,16 @@ impl AiSession {
         self.agent_runs.slots.get(&run)
     }
 
+    /// The callers of the runs that have not ended.
+    pub(crate) fn live_run_contexts(&self) -> Vec<crate::access::CallContext> {
+        self.agent_runs
+            .slots
+            .values()
+            .filter(|s| s.live())
+            .map(|s| s.agent.tools.context())
+            .collect()
+    }
+
     /// The live writer (other than `except`) whose ownership overlaps
     /// `wanted`, with why (AW-012).
     pub(crate) fn agent_writer_overlap(

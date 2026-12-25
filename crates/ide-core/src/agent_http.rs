@@ -394,6 +394,15 @@ impl Ide {
             Request::new(AccessClass::Query(ide_contracts::Sensitivity::Structure)),
             "http.approvalState",
         )?;
+        self.agent_http_approval_now(session, id)
+    }
+
+    /// The approval's state, for an admitted call.
+    pub(crate) fn agent_http_approval_now(
+        &mut self,
+        session: AgentSessionId,
+        id: u64,
+    ) -> Result<HttpApprovalState, ContractError> {
         self.agent_session(session)
             .and_then(|s| s.http.into_iter().find(|a| a.id == id))
             .map(|a| a.state)
@@ -414,6 +423,30 @@ impl Ide {
             Request::new(AccessClass::Query(ide_contracts::Sensitivity::Runtime)),
             "http.result",
         )?;
+        self.agent_http_result_now(session, exchange)
+    }
+
+    /// Whether the person decided on approval `id` (or it is gone).
+    pub(crate) fn agent_http_decided(&self, session: AgentSessionId, id: u64) -> bool {
+        self.agent_session(session)
+            .and_then(|s| s.http.into_iter().find(|a| a.id == id))
+            .is_none_or(|a| a.state != HttpApprovalState::Waiting)
+    }
+
+    /// Whether exchange `id` of `session` ended (or is gone).
+    pub(crate) fn agent_http_finished(&self, _: AgentSessionId, id: u64) -> bool {
+        self.http_history()
+            .into_iter()
+            .find(|e| e.id.0 == id)
+            .is_none_or(|e| e.state != HttpState::Sending)
+    }
+
+    /// The exchange's result, for an admitted call.
+    pub(crate) fn agent_http_result_now(
+        &mut self,
+        session: AgentSessionId,
+        exchange: u64,
+    ) -> Result<AgentHttpResult, ContractError> {
         let kept = self
             .with_agent_sessions(|a, _| {
                 a.http_mut(session).and_then(|h| {

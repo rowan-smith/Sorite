@@ -43,6 +43,7 @@ fn fake_server(args: &[&str]) -> ServerConfig {
         approved: None,
         client_commands: Vec::new(),
         startup: None,
+        save_check: None,
         readiness: ide_languages::lsp::ServerReadiness::Running,
     }
 }
@@ -326,6 +327,7 @@ fn missing_server_is_reported_once_and_not_retried() {
         approved: None,
         client_commands: Vec::new(),
         startup: None,
+        save_check: None,
         readiness: ide_languages::lsp::ServerReadiness::Running,
     };
     let mut manager = LanguageServiceManager::new(policy(100), || {});

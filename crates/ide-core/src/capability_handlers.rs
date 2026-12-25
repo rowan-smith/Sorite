@@ -202,8 +202,31 @@ fn tools() -> Vec<Capability> {
             start: ai_tools::start_search_text,
         }),
         tool(Tool {
+            id: "sorite.open_for_analysis",
+            description: "Open a file for analysis without an editor tab, so definitions, references, outline and diagnostics can answer about it. Uses the language server the editor uses. With `wait`, answers once that server has read the project. `release` gives the file up; it is also given up when your run ends or it is not used for a while. A few files at a time.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": path_schema(),
+                    "wait": {"type": "boolean"},
+                    "release": {"type": "boolean"}
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            }),
+            output: "whether the file is open, and what its language server can answer now.",
+            class: AccessClass::Query(Sensitivity::Content),
+            limits: limits(KIB, 4 * KIB, 1, crate::tool_waits::WAITING_TOOL_SECONDS),
+            cost: CostHints {
+                may_block: true,
+                expected_bytes: 512,
+            },
+            validate: validate::analysis,
+            start: ai_tools::start_open_for_analysis,
+        }),
+        tool(Tool {
             id: "sorite.definitions",
-            description: "Find the definition of the symbol at a position, from the language server. The file must be open in the editor.",
+            description: "Find the definition of the symbol at a position, from the language server. The file must be open: in the editor, or with sorite.open_for_analysis.",
             input_schema: position.clone(),
             output: "definition locations as path:line:column.",
             class: AccessClass::Query(Sensitivity::Content),
@@ -217,7 +240,7 @@ fn tools() -> Vec<Capability> {
         }),
         tool(Tool {
             id: "sorite.references",
-            description: "Find references to the symbol at a position, from the language server. The file must be open in the editor.",
+            description: "Find references to the symbol at a position, from the language server. The file must be open: in the editor, or with sorite.open_for_analysis.",
             input_schema: position,
             output: "reference locations as path:line:column.",
             class: AccessClass::Query(Sensitivity::Content),
@@ -231,17 +254,17 @@ fn tools() -> Vec<Capability> {
         }),
         tool(Tool {
             id: "sorite.diagnostics",
-            description: "Current problems for one file or the whole folder.",
+            description: "Current problems for one file or the whole folder. With `wait` and a `path`, answers once the language server has checked the file's current text.",
             input_schema: json!({
                 "type": "object",
-                "properties": {"path": path_schema()},
+                "properties": {"path": path_schema(), "wait": {"type": "boolean"}},
                 "additionalProperties": false
             }),
             output: "problems with severity, location and message.",
             class: AccessClass::Query(Sensitivity::Content),
-            limits: limits(KIB, 32 * KIB, 200, 5),
+            limits: limits(KIB, 32 * KIB, 200, crate::tool_waits::WAITING_TOOL_SECONDS),
             cost: CostHints {
-                may_block: false,
+                may_block: true,
                 expected_bytes: (4 * KIB) as u64,
             },
             validate: validate::optional_path,
@@ -249,16 +272,20 @@ fn tools() -> Vec<Capability> {
         }),
         tool(Tool {
             id: "sorite.project_info",
-            description: "The discovered projects, their targets and the configured tasks with their ids.",
-            input_schema: json!({"type": "object", "additionalProperties": false}),
+            description: "The discovered projects, their targets and the configured tasks with their ids. After changing a project file, ask with `wait`: the project files are then read again first.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {"wait": {"type": "boolean"}},
+                "additionalProperties": false
+            }),
             output: "projects, targets and task ids.",
             class: AccessClass::Query(Sensitivity::Structure),
-            limits: limits(KIB, 32 * KIB, 200, 5),
+            limits: limits(KIB, 32 * KIB, 200, crate::tool_waits::WAITING_TOOL_SECONDS),
             cost: CostHints {
-                may_block: false,
+                may_block: true,
                 expected_bytes: (4 * KIB) as u64,
             },
-            validate: |d, a| validate::none(d, a, "projects and tasks"),
+            validate: validate::projects,
             start: ai_tools::start_project_info,
         }),
         tool(Tool {
@@ -371,7 +398,7 @@ fn queries() -> Vec<Capability> {
     vec![
         query(Tool {
             id: "sorite.outline",
-            description: "The outline (symbols and their nesting) of an open document.",
+            description: "The outline (symbols and their nesting) of an open document (in the editor, or with sorite.open_for_analysis).",
             input_schema: path.clone(),
             output: "symbols with kind and line, indented by nesting.",
             class: AccessClass::Query(Sensitivity::Structure),

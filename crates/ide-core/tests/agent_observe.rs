@@ -1192,6 +1192,10 @@ fn the_agent_tools_exist_only_while_a_session_is_active_and_answer_through_the_c
             ide_ai::tools::ToolAccess::Charter
         };
         assert_eq!(def.access, expected, "{id}");
+        // A call that may wait has the time to: a wait ends with an answer
+        // at its bound, never as an error at the tool's limit (P4-034B).
+        let waits = def.input_schema["properties"].get("wait").is_some();
+        assert_eq!(waits, def.limits.timeout > Duration::from_secs(45), "{id}");
     }
     let call = |ide: &mut Ide,
                 tools: &mut AgentTools,
@@ -1256,6 +1260,147 @@ fn the_agent_tools_exist_only_while_a_session_is_active_and_answer_through_the_c
     assert_eq!(has(&f.ide), AGENT_TOOLS.len());
     f.ide.set_ai_enabled(false);
     assert_eq!(has(&f.ide), 0);
+}
+
+// ---- waiting for the program (P4-034B) ------------------------------------------
+
+/// Start `sorite.debug_read` with `wait`.
+fn read_waiting(
+    f: &mut Fixture,
+    cx: &CallContext,
+    args: Value,
+) -> ide_core::capabilities::CallTicket {
+    let mut args = args;
+    args["wait"] = json!(true);
+    f.ide
+        .call_capability(cx, "sorite.debug_read", args)
+        .unwrap()
+}
+
+fn answer(
+    f: &mut Fixture,
+    ticket: ide_core::capabilities::CallTicket,
+) -> Result<Value, ide_ai::tools::ToolError> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(result) = f.ide.poll_capability(ticket) {
+            return result.map(|o| serde_json::from_str(&o.content).unwrap());
+        }
+        assert!(Instant::now() < deadline, "the waiting read never answered");
+        f.ide.poll(Instant::now());
+        f.ide.wait_for_background(Duration::from_millis(5));
+    }
+}
+
+fn operations(ide: &Ide, cx: &CallContext) -> u32 {
+    ide.agent_session(binding(cx).session)
+        .unwrap()
+        .counters
+        .operations
+}
+
+/// The gap EM-016 recorded: after a resume the agent asked again and again
+/// until the stop had its location, each ask an operation. With `wait` it
+/// is one, however slowly the debugger answers.
+#[test]
+fn waiting_for_a_stop_is_one_operation_answered_when_it_is_reported() {
+    let mut f = fixture();
+    // Every stack answer is late: a stop is known long before its place.
+    f.mode.lock().unwrap().args = vec!["--delay".into(), "stackTrace=150".into()];
+    let cx = approve(&mut f.ide, None);
+    let id = agent_at_3(&mut f, &cx);
+    let stops = json!({"session": id, "what": "stops"});
+    // Nothing owed: answered at once.
+    let ticket = read_waiting(&mut f, &cx, stops.clone());
+    let none = f.ide.poll_capability(ticket).expect("at once").unwrap();
+    assert!(!none.content.contains("ask_again"), "{}", none.content);
+
+    let at = here(&f.ide, id);
+    let operation = f.ide.agent_resume(&cx, at, Resume::StepOver).unwrap();
+    let before = operations(&f.ide, &cx);
+    let ticket = read_waiting(&mut f, &cx, stops.clone());
+    assert!(f.ide.poll_capability(ticket).is_none(), "not stopped yet");
+    let got = answer(&mut f, ticket).unwrap();
+    assert_eq!(got["items"][0]["operation"], operation, "{got}");
+    assert_eq!(got["items"][0]["line"], 4, "{got}");
+    assert_eq!(operations(&f.ide, &cx), before + 1, "one operation");
+
+    // Other reads wait for their data the same way.
+    let stop = stop_of(&f.ide, id);
+    let before = operations(&f.ide, &cx);
+    let frames = json!({"session": id, "what": "stack", "stop": stop});
+    let ticket = read_waiting(&mut f, &cx, frames);
+    let got = answer(&mut f, ticket).unwrap();
+    let frame = got["items"][0]["id"].as_i64().unwrap();
+    let ticket = read_waiting(
+        &mut f,
+        &cx,
+        json!({"session": id, "what": "scopes", "stop": stop, "frame": frame}),
+    );
+    let got = answer(&mut f, ticket).unwrap();
+    assert!(got["items"][0].is_object(), "{got}");
+    assert!(got.get("ask_again").is_none(), "{got}");
+    assert_eq!(operations(&f.ide, &cx), before + 2);
+
+    // To the end of the program.
+    let at = here(&f.ide, id);
+    f.ide.agent_resume(&cx, at, Resume::Continue).unwrap();
+    let ticket = read_waiting(&mut f, &cx, stops);
+    let got = answer(&mut f, ticket).unwrap();
+    assert_eq!(got["items"][0]["reason"], "ended", "{got}");
+}
+
+#[test]
+fn a_waiting_read_ends_at_its_bound_and_when_cancelled_and_loses_no_report() {
+    let mut f = fixture();
+    f.mode.lock().unwrap().args = vec!["--delay".into(), "stackTrace=400".into()];
+    let cx = approve(&mut f.ide, None);
+    let id = agent_at_3(&mut f, &cx);
+    let stops = json!({"session": id, "what": "stops"});
+    let at = here(&f.ide, id);
+    let operation = f.ide.agent_resume(&cx, at, Resume::StepOver).unwrap();
+    // Cancelled while it waits: dropped, and the report stays.
+    let cancelled = read_waiting(&mut f, &cx, stops.clone());
+    f.ide.cancel_capability(cancelled);
+    assert!(f.ide.poll_capability(cancelled).is_none());
+    // Past the bound it says what it knows: ask again.
+    f.ide.set_tool_wait_bound(Duration::from_millis(20));
+    let ticket = read_waiting(&mut f, &cx, stops.clone());
+    let got = answer(&mut f, ticket).unwrap();
+    assert_eq!(got["items"], json!([]), "{got}");
+    assert_eq!(got["ask_again"], true, "{got}");
+    f.ide.set_tool_wait_bound(Duration::from_secs(20));
+    let ticket = read_waiting(&mut f, &cx, stops);
+    let got = answer(&mut f, ticket).unwrap();
+    assert_eq!(got["items"][0]["operation"], operation, "{got}");
+}
+
+/// Nothing of the session reaches a call that waited when the person
+/// interrupted, took over or ended it.
+#[test]
+fn a_waiting_read_is_refused_once_the_person_steps_in() {
+    for how in ["interrupt", "take over", "end"] {
+        let mut f = fixture();
+        f.mode.lock().unwrap().args = vec!["--delay".into(), "stackTrace=150".into()];
+        let cx = approve(&mut f.ide, None);
+        let session = binding(&cx).session;
+        let id = agent_at_3(&mut f, &cx);
+        let at = here(&f.ide, id);
+        f.ide.agent_resume(&cx, at, Resume::StepOver).unwrap();
+        let ticket = read_waiting(&mut f, &cx, json!({"session": id, "what": "stops"}));
+        match how {
+            "interrupt" => f.ide.interrupt_agent_session(session, false).unwrap(),
+            "take over" => f.ide.take_over_agent_session(session).unwrap(),
+            _ => f.ide.end_agent_session(session),
+        }
+        let refused = answer(&mut f, ticket).unwrap_err();
+        // By its generation, or because the session's tools went with it.
+        assert!(
+            refused.message.contains("interrupted or ended")
+                || refused.message.contains("unregistered"),
+            "{how}: {refused:?}"
+        );
+    }
 }
 
 /// AG-011: a debuggee that floods output while an agent session waits for

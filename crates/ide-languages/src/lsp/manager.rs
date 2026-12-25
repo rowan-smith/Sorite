@@ -350,6 +350,8 @@ struct Service {
     extension: super::extension::State,
     /// Whether the server's answers cover its project (contract 3.29).
     readiness: super::readiness::Tracker,
+    /// The check it runs after a save (contract 3.31).
+    save_check: super::save_check::Tracker,
     stop_deadline: Option<Instant>,
     capabilities: Option<ServerCapabilities>,
     /// The `serverInfo` name and version from `initialize`, when sent.
@@ -927,6 +929,7 @@ impl LanguageServiceManager {
             return Ok(());
         };
         document.version = version;
+        service.save_check.text_changed();
         if !document.opened_on_server || sync == TextDocumentSyncKind::NONE {
             // The pending didOpen will carry the latest text.
             return Ok(());
@@ -968,19 +971,41 @@ impl LanguageServiceManager {
     }
 
     pub fn save_document(&mut self, key: &ServiceKey, uri: &Uri) {
-        if let Some(service) = self.services.get(key)
+        if let Some(service) = self.services.get_mut(key)
             && let (Some(client), Some(doc)) =
                 (&service.client, service.documents.get(uri.as_str()))
             && doc.opened_on_server
+            && client
+                .notify(
+                    "textDocument/didSave",
+                    DidSaveTextDocumentParams {
+                        text_document: TextDocumentIdentifier { uri: uri.clone() },
+                        text: None,
+                    },
+                )
+                .is_ok()
         {
-            let _ = client.notify(
-                "textDocument/didSave",
-                DidSaveTextDocumentParams {
-                    text_document: TextDocumentIdentifier { uri: uri.clone() },
-                    text: None,
-                },
-            );
+            service.save_check.saved();
         }
+    }
+
+    /// Whether the check the server at `key` runs after a save covers its
+    /// documents as they are, and what it is called (contract 3.31).
+    /// `None` for a server without one, or not running.
+    pub fn save_check(&self, key: &ServiceKey) -> Option<(super::CheckState, &str)> {
+        let service = self.services.get(key)?;
+        (service.state == ServiceState::Running)
+            .then(|| service.save_check.state())
+            .flatten()
+    }
+
+    /// Whether diagnostics asked for from the server are still to come for
+    /// document `uri` of `key`.
+    pub fn awaits_diagnostics(&self, key: &ServiceKey, uri: &Uri) -> bool {
+        self.services
+            .get(key)
+            .and_then(|s| s.documents.get(uri.as_str()))
+            .is_some_and(|d| d.pulling.is_some_and(|at| at.elapsed() < PULL_STALE))
     }
 
     /// The server's name and version as `initialize` reported them.
@@ -1656,6 +1681,7 @@ impl LanguageServiceManager {
                         loading_since: None,
                         extension: Default::default(),
                         readiness: super::readiness::Tracker::new(&config.readiness, &config.id),
+                        save_check: super::save_check::Tracker::new(&config.save_check),
                         stop_deadline: None,
                         capabilities: None,
                         server_info: None,
@@ -1705,6 +1731,7 @@ impl LanguageServiceManager {
             loading_since: None,
             extension: Default::default(),
             readiness: super::readiness::Tracker::new(&config.readiness, &config.id),
+            save_check: super::save_check::Tracker::new(&config.save_check),
             stop_deadline: None,
             capabilities: None,
             server_info: None,
@@ -1933,6 +1960,12 @@ impl LanguageServiceManager {
                 });
             }
             TransportEvent::Notification(notification) => {
+                if service
+                    .save_check
+                    .notification(&notification.method, &notification.params)
+                {
+                    return;
+                }
                 let signal = service
                     .readiness
                     .notification(&notification.method, &notification.params);

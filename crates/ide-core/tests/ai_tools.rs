@@ -90,21 +90,25 @@ fn call(
         arguments: args,
     })?;
     let started = session.start_tool(id, &input, &def.limits, None);
-    // Listings and searches run on the scan pool: wait for them here.
+    // Listings and searches run on the scan pool, and an open file written
+    // a moment ago is compared with the disk first: wait for them here.
     if matches!(started, Ok(ToolStart::Pending))
-        && (input.is("sorite.list_files") || input.is("sorite.search_text"))
+        && (input.is("sorite.list_files")
+            || input.is("sorite.search_text")
+            || input.is("sorite.diagnostics"))
     {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
             session
                 .ide
                 .wait_for_background(std::time::Duration::from_millis(20));
+            session.ide.poll(std::time::Instant::now());
             if let Some(result) = session.poll_tool(id) {
                 return result.map(ToolStart::Done);
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "the scan never finished"
+                "the call never finished"
             );
         }
     }
@@ -773,11 +777,15 @@ fn diagnostics_of_an_unchecked_file_say_it_was_not_checked() {
         ide: &mut f.ide,
         tools: &mut tools,
     };
-    let checked = done(call(
+    // Open, but nothing has checked it: its server may not run here, and the
+    // answer says so rather than that there are no problems.
+    let open = done(call(
         &mut s,
         2,
         "sorite__diagnostics__v1",
         json!({"path": "src/lib.rs"}),
     ));
-    assert!(!checked.contains("has not been checked"), "{checked}");
+    assert!(open.contains("has not been checked"), "{open}");
+    assert!(open.contains("the folder is not trusted"), "{open}");
+    assert!(!open.contains("No problems."), "{open}");
 }

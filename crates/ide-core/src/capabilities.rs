@@ -830,6 +830,17 @@ impl Ide {
         Ok((def, input))
     }
 
+    /// Call `ticket` of caller `key` answers from the documents as they
+    /// are now, not as they were when it was made (its wait ended).
+    pub(crate) fn rebase_capability_call(&mut self, ticket: u64, key: &str, input: &ToolInput) {
+        let basis = self.call_basis(input);
+        if let Some(call) = self.capabilities.calls.get_mut(&ticket)
+            && call.caller == key
+        {
+            call.basis = basis;
+        }
+    }
+
     /// The open document a call names, with its revision now.
     fn call_basis(&self, input: &ToolInput) -> Option<(crate::documents::DocumentId, u64)> {
         let root = self.workspace()?.root().to_path_buf();

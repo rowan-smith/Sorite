@@ -1285,7 +1285,7 @@ impl Explorer {
         let node = root.tree.node(node);
         let is_root = key.rel.is_empty();
         let folder = node.kind == NodeKind::Directory;
-        let open_doc = ide.documents().find(|d| d.path == node.path);
+        let open_doc = ide.editor_documents().find(|d| d.path == node.path);
         let vcs = if ide.vcs_active() {
             ide.vcs_path_status(&node.path).map(|s| {
                 let change = s.change.id();

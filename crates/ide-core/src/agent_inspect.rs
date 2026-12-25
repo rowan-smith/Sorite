@@ -322,6 +322,29 @@ impl Ide {
             AccessClass::Query(ide_contracts::Sensitivity::Runtime),
             "profile.read",
         )?;
+        self.agent_profile_now(session, capture)
+    }
+
+    /// Whether capture `capture` ended (or is gone).
+    pub(crate) fn agent_profile_finished(&self, _: AgentSessionId, capture: u64) -> bool {
+        self.performance_profiles()
+            .into_iter()
+            .find(|p| p.id.0 == capture)
+            .is_none_or(|p| p.state.is_finished())
+    }
+
+    /// Whether artifact `artifact` is inspected (or gone).
+    pub(crate) fn agent_artifact_finished(&self, _: AgentSessionId, artifact: u64) -> bool {
+        self.artifact(ArtifactId(artifact))
+            .is_none_or(|e| !matches!(e.view, ArtifactView::Queued | ArtifactView::Inspecting))
+    }
+
+    /// The capture's summary, for an admitted call.
+    pub(crate) fn agent_profile_now(
+        &mut self,
+        session: AgentSessionId,
+        capture: u64,
+    ) -> Result<AgentProfileReport, ContractError> {
         let kept = self
             .agent_sessions
             .as_ref()
@@ -661,6 +684,15 @@ impl Ide {
             request = request.at(path);
         }
         self.agent_call(cx, request, "artifacts.read")?;
+        self.agent_artifact_now(session, artifact)
+    }
+
+    /// The artifact's summary, for an admitted call.
+    pub(crate) fn agent_artifact_now(
+        &mut self,
+        session: AgentSessionId,
+        artifact: u64,
+    ) -> Result<AgentArtifactReport, ContractError> {
         let kept = self
             .agent_sessions
             .as_ref()

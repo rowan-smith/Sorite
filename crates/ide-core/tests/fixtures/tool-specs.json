@@ -75,7 +75,35 @@
   },
   {
     "access": "read",
-    "description": "Find the definition of the symbol at a position, from the language server. The file must be open in the editor. Returns: definition locations as path:line:column.",
+    "description": "Open a file for analysis without an editor tab, so definitions, references, outline and diagnostics can answer about it. Uses the language server the editor uses. With `wait`, answers once that server has read the project. `release` gives the file up; it is also given up when your run ends or it is not used for a while. A few files at a time. Returns: whether the file is open, and what its language server can answer now.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "Workspace-relative path with `/` separators",
+          "type": "string"
+        },
+        "release": {
+          "type": "boolean"
+        },
+        "wait": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "max_input_bytes": 1024,
+    "max_items": 1,
+    "max_output_bytes": 4096,
+    "name": "sorite__open_for_analysis__v1",
+    "timeout_secs": 60
+  },
+  {
+    "access": "read",
+    "description": "Find the definition of the symbol at a position, from the language server. The file must be open: in the editor, or with sorite.open_for_analysis. Returns: definition locations as path:line:column.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -107,7 +135,7 @@
   },
   {
     "access": "read",
-    "description": "Find references to the symbol at a position, from the language server. The file must be open in the editor. Returns: reference locations as path:line:column.",
+    "description": "Find references to the symbol at a position, from the language server. The file must be open: in the editor, or with sorite.open_for_analysis. Returns: reference locations as path:line:column.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -139,13 +167,16 @@
   },
   {
     "access": "read",
-    "description": "Current problems for one file or the whole folder. Returns: problems with severity, location and message.",
+    "description": "Current problems for one file or the whole folder. With `wait` and a `path`, answers once the language server has checked the file's current text. Returns: problems with severity, location and message.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
         "path": {
           "description": "Workspace-relative path with `/` separators",
           "type": "string"
+        },
+        "wait": {
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -154,20 +185,25 @@
     "max_items": 200,
     "max_output_bytes": 32768,
     "name": "sorite__diagnostics__v1",
-    "timeout_secs": 5
+    "timeout_secs": 60
   },
   {
     "access": "read",
-    "description": "The discovered projects, their targets and the configured tasks with their ids. Returns: projects, targets and task ids.",
+    "description": "The discovered projects, their targets and the configured tasks with their ids. After changing a project file, ask with `wait`: the project files are then read again first. Returns: projects, targets and task ids.",
     "input_schema": {
       "additionalProperties": false,
+      "properties": {
+        "wait": {
+          "type": "boolean"
+        }
+      },
       "type": "object"
     },
     "max_input_bytes": 1024,
     "max_items": 200,
     "max_output_bytes": 32768,
     "name": "sorite__project_info__v1",
-    "timeout_secs": 5
+    "timeout_secs": 60
   },
   {
     "access": "read",

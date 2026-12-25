@@ -439,6 +439,51 @@ fn the_persons_captures_are_never_touched_and_cleanup_stops_the_sessions() {
     f.ide.cancel_profile(person).unwrap();
 }
 
+/// `wait` on a capture and on an artifact: one operation each, answered
+/// when it has ended (P4-034B).
+#[test]
+fn waiting_for_a_capture_and_an_artifact_is_one_operation_each() {
+    let mut f = fixture();
+    let cx = approve(
+        &mut f,
+        &["profa"],
+        &["profile.capture", "artifacts.inspect"],
+    );
+    let session = session_of(&cx);
+    let capture = f.ide.agent_profile_run(&cx, "profa", 30).unwrap();
+    let artifact = f.ide.agent_inspect_output(&cx, "profa").unwrap();
+    for (tool, args, done) in [
+        (
+            "sorite.profile_read",
+            serde_json::json!({"capture": capture, "wait": true}),
+            "\"total\":10",
+        ),
+        (
+            "sorite.artifact_read",
+            serde_json::json!({"artifact": artifact, "wait": true}),
+            "\"state\":\"ready\"",
+        ),
+    ] {
+        let before = f.ide.agent_session(session).unwrap().counters.operations;
+        let ticket = f.ide.call_capability(&cx, tool, args).unwrap();
+        let mut answer = None;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while answer.is_none() {
+            assert!(Instant::now() < deadline, "{tool} never answered");
+            f.ide.poll(Instant::now());
+            f.ide.wait_for_background(Duration::from_millis(5));
+            answer = f.ide.poll_capability(ticket);
+        }
+        let text = answer.unwrap().unwrap().content;
+        assert!(text.contains(done), "{text}");
+        assert_eq!(
+            f.ide.agent_session(session).unwrap().counters.operations,
+            before + 1,
+            "{tool}"
+        );
+    }
+}
+
 #[test]
 fn a_configurations_output_is_inspected_read_only() {
     let mut f = fixture();

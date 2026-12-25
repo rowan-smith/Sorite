@@ -77,6 +77,7 @@ fn fixture(args: &[&str], readiness: ServerReadiness) -> Fixture {
             approved: None,
             client_commands: Vec::new(),
             startup: None,
+            save_check: None,
             readiness,
         }),
     )];

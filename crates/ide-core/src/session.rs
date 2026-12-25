@@ -175,6 +175,8 @@ pub mod agent_ownership;
 pub mod agent_revisions;
 #[path = "ai_providers.rs"]
 pub mod ai_providers;
+#[path = "analysis_leases.rs"]
+pub mod analysis_leases;
 #[path = "declared_adapters.rs"]
 pub(crate) mod declared_adapters;
 #[path = "extension_diagnostics.rs"]
@@ -530,6 +532,11 @@ enum PendingJob {
         call: u64,
         epoch: u64,
     },
+    /// A file an analysis lease opens (P4-034B).
+    Analyse {
+        epoch: u64,
+        path: PathBuf,
+    },
     /// A local history job; reads name the entry they read.
     History {
         read: Option<String>,
@@ -559,6 +566,7 @@ impl PendingJob {
             | PendingJob::Recovery { .. }
             | PendingJob::Search { .. }
             | PendingJob::AgentScan { .. }
+            | PendingJob::Analyse { .. }
             | PendingJob::History { .. }
             | PendingJob::Resources { .. }
             | PendingJob::SaveSet(_) => None,
@@ -718,6 +726,8 @@ pub struct Ide {
     permission_epoch: u64,
     /// Bumped only when another folder is opened.
     workspace_epoch: u64,
+    /// Files open for analysis without a tab (P4-034B).
+    analysis_leases: analysis_leases::AnalysisLeases,
     next_tag: u64,
     pub(crate) notices: Vec<Notice>,
     /// EditorConfig properties per open document (read on open, again on
@@ -1048,6 +1058,7 @@ impl Ide {
             semantic: SemanticState::default(),
             permission_epoch: 0,
             workspace_epoch: 0,
+            analysis_leases: Default::default(),
             next_tag: 0,
             notices,
             editorconfigs: std::sync::Mutex::default(),
@@ -1475,6 +1486,13 @@ impl Ide {
         // Agent sessions bound to the old epoch end (sharing as well as
         // trust: the charter was approved under both).
         self.agent_sessions_check_roots();
+        if !granted {
+            // A file opened for analysis was opened under both permissions.
+            self.analysis_end_paths(
+                |p| p.starts_with(&root),
+                "a permission of its folder was withdrawn",
+            );
+        }
         let persisted = result.map_err(|err| {
             if granted {
                 format!("{err}; {} was not granted", permission.label())
@@ -1504,8 +1522,9 @@ impl Ide {
             path: path.to_path_buf(),
             message: err.to_string(),
         })?;
-        if let Some(doc) = self.documents.values().find(|d| d.path == canonical) {
-            return Ok(doc.id);
+        if let Some(id) = self.open_document_id(&canonical) {
+            self.analysis_adopt(id);
+            return Ok(id);
         }
         let (text, fingerprint) = read_document(&canonical, self.max_document_bytes)?;
         Ok(self.insert_document(canonical, text, Some(fingerprint)))
@@ -1523,11 +1542,19 @@ impl Ide {
     }
 
     pub fn open_file_async(&mut self, path: &Path) -> Result<OpenRequest, Busy> {
-        if let Some(doc) = self.documents.values().find(|d| d.path == path) {
-            return Ok(OpenRequest::Existing(doc.id));
+        if let Some(id) = self.open_document_id(path) {
+            self.analysis_adopt(id);
+            return Ok(OpenRequest::Existing(id));
         }
         self.start_open(path, None)?;
         Ok(OpenRequest::Started)
+    }
+
+    fn open_document_id(&self, path: &Path) -> Option<DocumentId> {
+        self.documents
+            .values()
+            .find(|d| d.path == path)
+            .map(|d| d.id)
     }
 
     fn start_open(&mut self, path: &Path, reveal: Option<Utf16Position>) -> Result<(), Busy> {
@@ -1586,6 +1613,46 @@ impl Ide {
         text: ide_text::Document,
         fingerprint: Option<Fingerprint>,
     ) -> DocumentId {
+        self.insert_document_for(canonical, text, fingerprint, true)
+    }
+
+    /// A document an analysis lease opens (P4-034B): the same document,
+    /// without what is for a person opening a file.
+    fn insert_analysis_document(
+        &mut self,
+        canonical: PathBuf,
+        text: ide_text::Document,
+        fingerprint: Fingerprint,
+    ) -> DocumentId {
+        self.insert_document_for(canonical, text, Some(fingerprint), false)
+    }
+
+    /// What a person's open adds to a document: a warning about mixed line
+    /// endings, and a restore point for what was on disk before any edit.
+    fn document_opened_by_person(&mut self, id: DocumentId) {
+        let Some(document) = self.documents.get(&id) else {
+            return;
+        };
+        if document.text.had_mixed_line_endings() {
+            self.notices.push(Notice::Warning(format!(
+                "{} has mixed line endings; saving will normalise them to {}",
+                document.file_name(),
+                document.text.line_ending().label()
+            )));
+        }
+        // Text someone already changed is not what was on disk.
+        if document.fingerprint.is_some() && !document.is_dirty() {
+            self.history_capture_document(id, "Opened");
+        }
+    }
+
+    fn insert_document_for(
+        &mut self,
+        canonical: PathBuf,
+        text: ide_text::Document,
+        fingerprint: Option<Fingerprint>,
+        person: bool,
+    ) -> DocumentId {
         let mut language = self.detect_language(&canonical, Some(&text)).clone();
         // Opening a document of a language wakes the extensions waiting
         // for it (PF-013), before the document picks its providers.
@@ -1624,21 +1691,12 @@ impl Ide {
             detected_indent: None,
         };
         document.detected_indent = crate::documents::detect_indent_of(&document.text);
-        if document.text.had_mixed_line_endings() {
-            self.notices.push(Notice::Warning(format!(
-                "{} has mixed line endings; saving will normalise them to {}",
-                document.file_name(),
-                document.text.line_ending().label()
-            )));
-        }
         let grammar = language.grammar;
-        let from_disk = document.fingerprint.is_some();
         self.documents.insert(id, document);
         self.debug_document_touched();
         self.reconcile_watches();
-        if from_disk {
-            // A restore point for what was on disk before any edit.
-            self.history_capture_document(id, "Opened");
+        if person {
+            self.document_opened_by_person(id);
         }
         self.start_syntax(id, grammar);
         self.attach_service(id);
@@ -1708,6 +1766,7 @@ impl Ide {
         self.resave.remove(&id);
         self.semantics_document_changed(id, true);
         self.cancel_jobs(|job| job.document() == Some(id));
+        self.analysis_document_closed(id);
         // Every close (the person's, a deleted file, a removed folder)
         // comes through here.
         self.mark(crate::invalidations::Invalidation::DocumentClosed {
@@ -1873,6 +1932,10 @@ impl Ide {
         // Any edit makes outstanding answers about this document stale.
         self.semantics_document_changed(id, false);
         self.debug_document_touched();
+        if self.documents.get(&id).is_some_and(OpenDocument::is_dirty) {
+            // An edit (a reload leaves it clean): the text is someone's.
+            self.analysis_adopt(id);
+        }
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };
@@ -2377,9 +2440,14 @@ impl Ide {
         {
             return Ok(());
         }
+        let limit = if self.is_analysis_only(id) {
+            self.analysis_lease_limits().file_bytes
+        } else {
+            self.max_document_bytes
+        };
         let job = self.background.submit(Job::Reload {
             path: doc.path.clone(),
-            limit: self.max_document_bytes,
+            limit,
         })?;
         self.jobs.insert(
             job,
@@ -2404,7 +2472,10 @@ impl Ide {
             } else {
                 "Before reload"
             };
-            self.history_capture_document(id, label);
+            // Local history is for what people had open.
+            if !self.is_analysis_only(id) {
+                self.history_capture_document(id, label);
+            }
         }
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
@@ -2520,6 +2591,18 @@ impl Ide {
         let Some(doc) = self.documents.get(&id) else {
             return;
         };
+        if self.is_analysis_only(id) {
+            let lost = match &probe {
+                Probe::Deleted => Some("the file was deleted".to_owned()),
+                Probe::Replaced => Some("the file was replaced by a link or folder".to_owned()),
+                Probe::Modified(None) => Some("the file grew past the size limit".to_owned()),
+                Probe::Inaccessible(why) => Some(format!("the file cannot be read ({why})")),
+                Probe::Unchanged | Probe::Refreshed(_) | Probe::Modified(Some(_)) => None,
+            };
+            if let Some(why) = lost {
+                return self.analysis_file_lost(id, &why);
+            }
+        }
         let name = doc.file_name();
         let dirty = doc.is_dirty();
         let previous = doc.disk_state;
@@ -3137,6 +3220,12 @@ impl Ide {
     /// Process language-service events and timers.
     pub fn poll(&mut self, now: Instant) -> Vec<IdeEvent> {
         let events = self.poll_events(now);
+        for event in &events {
+            // Shown to the person: no longer only a lease's (P4-034B).
+            if let IdeEvent::Navigate(id) = event {
+                self.analysis_adopt(*id);
+            }
+        }
         self.log_notice_events(&events);
         events
     }
@@ -3155,6 +3244,7 @@ impl Ide {
         self.subsystems_poll(now);
         self.project_model_tick();
         self.agent_sessions_tick();
+        self.analysis_leases_tick(now);
         self.credentials_tick();
         self.hosting_tick();
         self.resources_tick();
@@ -3515,6 +3605,12 @@ impl Ide {
                         Err(err) => events.push(IdeEvent::Notice(Notice::Error(err.to_string()))),
                     }
                 }
+                (PendingJob::Analyse { epoch, path }, Outcome::Opened(result)) => {
+                    if epoch == self.workspace_epoch {
+                        self.analysis_loaded(&path, result);
+                        events.push(IdeEvent::Changed);
+                    }
+                }
                 (
                     PendingJob::Reload {
                         doc,
@@ -3543,10 +3639,14 @@ impl Ide {
                         }
                         continue;
                     }
+                    let quiet = self.is_analysis_only(doc);
                     match result {
+                        Err(err) if quiet => {
+                            self.analysis_file_lost(doc, &analysis_leases::open_failure(&err))
+                        }
                         Ok((fresh, fingerprint)) => {
                             self.apply_reload(doc, fresh, fingerprint);
-                            if automatic {
+                            if automatic && !quiet {
                                 events.push(IdeEvent::Notice(Notice::Info(format!(
                                     "{name} changed on disk and was reloaded"
                                 ))));
@@ -4060,6 +4160,7 @@ impl Ide {
                 .as_ref()
                 .and_then(|ai| ai.next_deadline(Instant::now())),
             self.agent_sessions_deadline(),
+            self.analysis_deadline(),
         ]
         .into_iter()
         .flatten()
@@ -4137,6 +4238,7 @@ impl Ide {
             ("recovery", self.recovery_deadline()),
             ("vcs", self.vcs.next_deadline()),
             ("agent sessions", self.agent_sessions_deadline()),
+            ("analysis leases", self.analysis_deadline()),
         ] {
             if let Some(due) = due {
                 reasons.push(format!(

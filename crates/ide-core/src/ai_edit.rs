@@ -163,7 +163,8 @@ impl Ide {
                 file.revision
             ));
         }
-        let open = self.documents().find(|d| d.path == canonical);
+        // The same view of open files as the read it was shared by.
+        let open = self.editor_documents().find(|d| d.path == canonical);
         let (target, text) = match open {
             Some(doc) => {
                 if doc.revision().0 != shared_revision {

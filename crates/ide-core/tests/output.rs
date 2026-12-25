@@ -104,6 +104,7 @@ fn language_server_logs_and_stderr_are_kept() {
             approved: None,
             client_commands: Vec::new(),
             startup: None,
+            save_check: None,
             readiness: ide_core::languages::lsp::ServerReadiness::Running,
         }),
     )];

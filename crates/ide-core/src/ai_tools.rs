@@ -52,6 +52,9 @@ const MAX_PREVIEW_CHARS: usize = 200;
 enum Pending {
     Locations {
         references: bool,
+        doc: crate::documents::DocumentId,
+        /// The server was still loading when it was asked.
+        partial: Option<String>,
     },
     /// Waiting for the user's review.
     Proposal(Box<EditProposal>),
@@ -73,12 +76,8 @@ enum Pending {
     Indexed(Box<crate::ai_retrieval::ContextLookup>),
     /// A registered handler's own pending work.
     Native(crate::capabilities::PollFn),
-    /// `sorite.tests_results` with `wait`: answered once the agent
-    /// session's run has settled, admitted (one operation) at the start.
-    TestRun {
-        session: ide_contracts::wire::AgentSessionId,
-        run: u64,
-    },
+    /// Answered by its handler once what it waits for has happened.
+    Wait(Box<crate::tool_waits::Wait>),
 }
 
 /// Host-side state of one agent run's tools: what was read (and at which
@@ -98,6 +97,8 @@ pub struct AgentTools {
     /// The agent session this run works in, and the generation its
     /// current turn was issued under (set by the AI host, ADR 0076).
     session: Option<crate::access::AgentBinding>,
+    /// The call whose handler runs again because its wait ended.
+    resumed: Option<u64>,
     /// Pending calls: the entry and when each started (counters).
     started: BTreeMap<u64, (String, Instant)>,
     /// A read-only run (AW-006): every class but queries and events is
@@ -215,6 +216,10 @@ impl AgentTools {
                 ide.agent_note_file(&mut self.revisions, &full);
             }
         }
+    }
+
+    pub(crate) fn pend_wait(&mut self, call: u64, wait: crate::tool_waits::Wait) {
+        self.pending.insert(call, Pending::Wait(Box::new(wait)));
     }
 
     pub fn write_scope(&self) -> Option<&[std::path::PathBuf]> {
@@ -358,16 +363,10 @@ impl ToolSession<'_> {
         self.tools.pending.insert(call, Pending::Native(poll));
     }
 
-    /// Answer call `call` once `run` of `session` has settled.
-    pub(crate) fn pend_test_run(
-        &mut self,
-        call: u64,
-        session: ide_contracts::wire::AgentSessionId,
-        run: u64,
-    ) {
-        self.tools
-            .pending
-            .insert(call, Pending::TestRun { session, run });
+    /// Whether this is call `call`'s handler running again after its wait:
+    /// the call is admitted, and it answers now.
+    pub(crate) fn resumed(&self, call: u64) -> bool {
+        self.tools.resumed == Some(call)
     }
 }
 
@@ -606,27 +605,24 @@ impl ToolSession<'_> {
     fn locations(
         &mut self,
         call: u64,
-        path: &str,
-        line: u32,
-        column: u32,
+        input: &ToolInput,
+        limits: &ToolLimits,
         references: bool,
     ) -> Result<ToolStart, ToolError> {
-        let root = self.root()?;
-        if let Some(reason) = self.ide.ai_exclusion(path) {
-            return Err(ToolError::new(ToolErrorKind::Denied, reason));
+        let SymbolPosition { path, line, column } = input.typed()?;
+        let id = self.open_document(&path)?;
+        let start: crate::capabilities::StartFn = if references {
+            start_references
+        } else {
+            start_definitions
+        };
+        if let Some(waiting) = self.wait_until_fresh(call, id, input, limits, start) {
+            return Ok(waiting);
         }
-        let full = root.join(path);
-        self.ide.share_path(&full).map_err(unavailable)?;
         let doc = self
             .ide
-            .documents()
-            .find(|d| d.path == full)
-            .ok_or_else(|| {
-                ToolError::new(
-                    ToolErrorKind::Unavailable,
-                    "the file is not open in the editor; definitions and references need its language server",
-                )
-            })?;
+            .document(id)
+            .ok_or_else(|| ToolError::new(ToolErrorKind::Unavailable, "the document closed"))?;
         let line_index = usize::try_from(line - 1).unwrap_or(usize::MAX);
         if line_index >= doc.text.len_lines() {
             return Err(ToolError::new(
@@ -640,14 +636,26 @@ impl ToolSession<'_> {
             .unwrap_or(usize::MAX)
             .min(length);
         let position = doc.text.char_to_utf16(start + column);
-        let id = doc.id;
+        let partial = self.still_loading(id);
         self.ide
             .request_tool_locations(id, position, references, call)
             .map_err(|e| ToolError::new(ToolErrorKind::Unavailable, e))?;
-        self.tools
-            .pending
-            .insert(call, Pending::Locations { references });
+        self.tools.pending.insert(
+            call,
+            Pending::Locations {
+                references,
+                doc: id,
+                partial,
+            },
+        );
         Ok(ToolStart::Pending)
+    }
+
+    /// Why an answer about `doc` could leave things out now: its language
+    /// server is starting or still reads the project.
+    fn still_loading(&self, doc: crate::documents::DocumentId) -> Option<String> {
+        let state = self.ide.analysis_state(doc);
+        (!state.settled).then_some(state.text)
     }
 
     fn format_locations(
@@ -738,18 +746,33 @@ impl ToolSession<'_> {
         // "No problems" only where something checked: a file that is not
         // open has not been checked by its language server (P4-034A
         // dogfooding found this answer misleading).
-        let open = path.is_none_or(|p| {
-            self.root()
-                .ok()
-                .map(|root| root.join(p))
-                .is_some_and(|full| self.ide.documents().any(|d| d.path == full))
+        let open = path.and_then(|p| {
+            let full = self.root().ok()?.join(p);
+            self.ide.documents().find(|d| d.path == full)
         });
+        let unchecked = open.is_some_and(|d| {
+            d.diagnostics_freshness == crate::documents::DiagnosticsFreshness::None
+        });
+        let gap = open.and_then(|d| self.ide.save_check_gap(d.id));
         let body = match (lines.is_empty(), unavailable_reason, path) {
-            (false, _, _) => lines.join("\n"),
+            (false, _, _) => match gap {
+                Some(gap) => format!("{}\nNote: {gap}", lines.join("\n")),
+                None => lines.join("\n"),
+            },
             (true, Some(reason), _) => format!("Diagnostics are not available: {reason}"),
-            (true, None, Some(p)) if !open => format!(
-                "No problems are known for {p}, but it has not been checked: it is not open in the editor, so its language server has not analysed it. Only task and analysis results would show here."
+            (true, None, Some(p)) if open.is_none() => format!(
+                "No problems are known for {p}, but it has not been checked: it is not open, so its language server has not analysed it (open it with sorite.open_for_analysis). Only task and analysis results would show here."
             ),
+            (true, None, Some(p)) if unchecked => format!(
+                "No problems are known for {p}, but its current text has not been checked yet: {}.",
+                open.map_or_else(String::new, |d| self.ide.analysis_state(d.id).text)
+            ),
+            (true, None, Some(p)) if gap.is_some() => {
+                format!(
+                    "No problems are known for {p}, but {}",
+                    gap.unwrap_or_default()
+                )
+            }
             (true, None, _) => "No problems.".to_owned(),
         };
         let (content, cut) = bounded(body, limits.max_output_bytes);
@@ -1018,11 +1041,16 @@ impl ToolSession<'_> {
         if let Some(result) = self.tools.finished.remove(&call) {
             return Some(result);
         }
-        match self.tools.pending.get(&call)? {
-            Pending::Locations { references } => {
-                let references = *references;
+        match self.tools.pending.get_mut(&call)? {
+            Pending::Locations {
+                references,
+                doc,
+                partial,
+            } => {
+                let (references, doc, partial) = (*references, *doc, partial.clone());
                 let result = self.ide.take_tool_locations(call)?;
                 self.tools.pending.remove(&call);
+                let partial = partial.or_else(|| self.still_loading(doc));
                 let id = if references {
                     "sorite.references"
                 } else {
@@ -1037,7 +1065,13 @@ impl ToolSession<'_> {
                     .unwrap_or_else(|| ide_ai::tools::limits(1024, 16 * 1024, 50, 10));
                 Some(
                     result
-                        .map(|items| self.format_locations(items, references, &limits))
+                        .map(|items| {
+                            let mut out = self.format_locations(items, references, &limits);
+                            if let Some(why) = partial {
+                                let _ = writeln!(out.content, "(incomplete: {why})");
+                            }
+                            out
+                        })
                         .map_err(|e| {
                             let kind = if e.starts_with("stale") || e.starts_with("cancelled") {
                                 ToolErrorKind::Stale
@@ -1066,15 +1100,31 @@ impl ToolSession<'_> {
                 self.tools.pending.remove(&call);
                 Some(result)
             }
-            Pending::TestRun { session, run } => {
-                let (session, run) = (*session, *run);
-                if !self.ide.agent_test_settled(session, run) {
+            Pending::Wait(wait) => {
+                if wait.revoked(self.ide) {
+                    self.tools.pending.remove(&call);
+                    return Some(Err(ToolError::new(
+                        ToolErrorKind::Denied,
+                        "the agent session was interrupted or ended while the call waited",
+                    )));
+                }
+                if Instant::now() < wait.until && !wait.what.arrived(self.ide) {
                     return None;
                 }
-                self.tools.pending.remove(&call);
-                Some(crate::agent_debug_tools::tests_report_output(
-                    self.ide.agent_test_report(session, run),
-                ))
+                let Some(Pending::Wait(wait)) = self.tools.pending.remove(&call) else {
+                    return None;
+                };
+                // The answer is about the documents as they are now.
+                let key = crate::capabilities::caller_key(self.tools.context().origin());
+                self.ide.rebase_capability_call(call, &key, &wait.input);
+                self.tools.resumed = Some(call);
+                let answer = (wait.start)(self, call, &wait.input, &wait.limits, None);
+                self.tools.resumed = None;
+                match answer {
+                    Ok(ToolStart::Pending) => None,
+                    Ok(ToolStart::Done(output)) => Some(Ok(output)),
+                    Err(err) => Some(Err(err)),
+                }
             }
             Pending::Native(poll) => {
                 let poll = *poll;
@@ -1127,7 +1177,7 @@ impl ToolSession<'_> {
                 | Pending::Outline { .. }
                 | Pending::Native(_)
                 | Pending::Indexed(_)
-                | Pending::TestRun { .. },
+                | Pending::Wait(_),
             )
             | None => {}
         }
@@ -1447,32 +1497,47 @@ pub(crate) fn start_definitions(
     s: &mut ToolSession<'_>,
     call: u64,
     input: &ToolInput,
-    _: &ToolLimits,
+    limits: &ToolLimits,
     _: Option<&ExecutionPlan>,
 ) -> Result<ToolStart, ToolError> {
-    let p: SymbolPosition = input.typed()?;
-    s.locations(call, &p.path, p.line, p.column, false)
+    s.locations(call, input, limits, false)
 }
 
 pub(crate) fn start_references(
     s: &mut ToolSession<'_>,
     call: u64,
     input: &ToolInput,
-    _: &ToolLimits,
+    limits: &ToolLimits,
     _: Option<&ExecutionPlan>,
 ) -> Result<ToolStart, ToolError> {
-    let p: SymbolPosition = input.typed()?;
-    s.locations(call, &p.path, p.line, p.column, true)
+    s.locations(call, input, limits, true)
 }
 
 pub(crate) fn start_diagnostics(
     s: &mut ToolSession<'_>,
-    _: u64,
+    call: u64,
     input: &ToolInput,
     limits: &ToolLimits,
     _: Option<&ExecutionPlan>,
 ) -> Result<ToolStart, ToolError> {
+    use crate::tool_waits::WaitFor;
     let d: ide_ai::tools::DiagnosticsInput = input.typed()?;
+    if let Some(full) = d.path.as_deref().and_then(|p| Some(s.root().ok()?.join(p))) {
+        let cx = s.tools.context();
+        s.ide.analysis_used(&cx, &full);
+        let doc = s.ide.documents().find(|doc| doc.path == full).map(|d| d.id);
+        if let Some(doc) = doc.filter(|_| !s.resumed(call)) {
+            let changed = s.ide.refresh_from_disk(doc);
+            let mut what = WaitFor::Diagnosed { doc, asked: false };
+            if d.wait && (changed || !what.arrived(s.ide)) {
+                return Ok(s.wait_for(call, what, input, limits, start_diagnostics));
+            }
+            if changed {
+                let what = WaitFor::Fresh(doc);
+                return Ok(s.wait_for(call, what, input, limits, start_diagnostics));
+            }
+        }
+    }
     let out = s.diagnostics(d.path.as_deref(), limits)?;
     let file = d
         .path
@@ -1485,11 +1550,25 @@ pub(crate) fn start_diagnostics(
 
 pub(crate) fn start_project_info(
     s: &mut ToolSession<'_>,
-    _: u64,
-    _: &ToolInput,
+    call: u64,
+    input: &ToolInput,
     limits: &ToolLimits,
     _: Option<&ExecutionPlan>,
 ) -> Result<ToolStart, ToolError> {
+    let asked: ide_ai::tools::ProjectsInput = input.typed()?;
+    if asked.wait && !s.resumed(call) {
+        // A change made a moment ago may not have been noticed yet, so the
+        // report at hand cannot be told from a current one: read again.
+        s.ide.rediscover_projects();
+        s.ide.request_projects().map_err(|e| {
+            ToolError::new(
+                ToolErrorKind::Unavailable,
+                format!("the projects cannot be read now: {e}"),
+            )
+        })?;
+        let what = crate::tool_waits::WaitFor::Projects;
+        return Ok(s.wait_for(call, what, input, limits, start_project_info));
+    }
     let out = s.project_info(limits)?;
     s.note_evidence(EvidenceKind::Project, None, None);
     done(Ok(out))
@@ -1588,11 +1667,14 @@ pub(crate) fn start_outline(
     s: &mut ToolSession<'_>,
     call: u64,
     input: &ToolInput,
-    _: &ToolLimits,
+    limits: &ToolLimits,
     _: Option<&ExecutionPlan>,
 ) -> Result<ToolStart, ToolError> {
     let p: ide_ai::tools::PathInput = input.typed()?;
     let doc = s.open_document(&p.path)?;
+    if let Some(waiting) = s.wait_until_fresh(call, doc, input, limits, start_outline) {
+        return Ok(waiting);
+    }
     let revision = s
         .ide
         .document(doc)
@@ -1607,6 +1689,75 @@ pub(crate) fn start_outline(
         .pending
         .insert(call, Pending::Outline { doc, revision });
     Ok(ToolStart::Pending)
+}
+
+/// `sorite.open_for_analysis`: take (or end) a lease on a file, so the
+/// language server the editor uses can answer about it (P4-034B).
+pub(crate) fn start_open_for_analysis(
+    s: &mut ToolSession<'_>,
+    call: u64,
+    input: &ToolInput,
+    limits: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    use crate::tool_waits::WaitFor;
+    let a: ide_ai::tools::AnalysisInput = input.typed()?;
+    let cx = s.tools.context();
+    if a.release {
+        // Always allowed: it only gives something up.
+        let had = s.ide.analysis_release(&cx, &s.root()?.join(&a.path));
+        return done(Ok(ToolOutput {
+            content: if had {
+                format!("{} is released.\n", a.path)
+            } else {
+                format!("You did not have {} open for analysis.\n", a.path)
+            },
+            ..ToolOutput::default()
+        }));
+    }
+    let full = s.shared_file(&a.path)?;
+    if s.resumed(call) {
+        if let Some(why) = s.ide.analysis_ended(&cx, &full) {
+            return Err(ToolError::new(
+                ToolErrorKind::Unavailable,
+                format!("the file was not kept open for analysis: {why}"),
+            ));
+        }
+        return done(Ok(s.analysis_report(&a.path, &full)));
+    }
+    // The same reader agents' file reads use: inside the folder, no link
+    // followed, a regular file.
+    let files = WorkspaceFs::open(&s.root()?)
+        .map_err(|e| ToolError::new(ToolErrorKind::Unavailable, e.to_string()))?;
+    let checked = files
+        .relative(Path::new(&a.path))
+        .and_then(|rel| files.check_file(&rel));
+    match checked {
+        Ok(true) => {}
+        Ok(false) => {
+            return Err(ToolError::new(
+                ToolErrorKind::Unavailable,
+                "the file does not exist",
+            ));
+        }
+        Err(e) => {
+            return Err(ToolError::new(
+                ToolErrorKind::Denied,
+                format!("the file cannot be opened: {e}"),
+            ));
+        }
+    }
+    s.ide
+        .analysis_lease(&cx, &full, Instant::now())
+        .map_err(|e| ToolError::new(ToolErrorKind::Denied, e))?;
+    let mut what = WaitFor::Analysis {
+        path: full.clone(),
+        ready: a.wait,
+    };
+    if what.arrived(s.ide) {
+        return done(Ok(s.analysis_report(&a.path, &full)));
+    }
+    Ok(s.wait_for(call, what, input, limits, start_open_for_analysis))
 }
 
 pub(crate) fn start_workspace_symbols(
@@ -1892,23 +2043,90 @@ pub(crate) fn start_framework_facts(
 }
 
 impl ToolSession<'_> {
-    /// The open document at workspace-relative `path`, if sharing allows.
-    fn open_document(&self, path: &str) -> Result<crate::documents::DocumentId, ToolError> {
-        let root = self.root()?;
+    /// The full path of workspace-relative `path`, if it may be shared.
+    fn shared_file(&self, path: &str) -> Result<PathBuf, ToolError> {
+        let full = self.root()?.join(path);
         if let Some(reason) = self.ide.ai_exclusion(path) {
             return Err(ToolError::new(ToolErrorKind::Denied, reason));
         }
-        let full = root.join(path);
-        self.ide
-            .documents()
-            .find(|d| d.path == full)
-            .map(|d| d.id)
-            .ok_or_else(|| {
-                ToolError::new(
-                    ToolErrorKind::Unavailable,
-                    "the file is not open in the editor",
-                )
-            })
+        self.ide.share_path(&full).map_err(unavailable)?;
+        Ok(full)
+    }
+
+    /// The document at workspace-relative `path`, open in the editor or
+    /// for analysis, if sharing allows. Uses the caller's lease on it.
+    fn open_document(&mut self, path: &str) -> Result<crate::documents::DocumentId, ToolError> {
+        let full = self.shared_file(path)?;
+        let cx = self.tools.context();
+        self.ide.analysis_used(&cx, &full);
+        if let Some(doc) = self.ide.documents().find(|d| d.path == full) {
+            return Ok(doc.id);
+        }
+        let ended = self
+            .ide
+            .analysis_ended(&cx, &full)
+            .map(|why| format!(" (its analysis ended: {why})"))
+            .unwrap_or_default();
+        Err(ToolError::new(
+            ToolErrorKind::Unavailable,
+            format!(
+                "the file is not open{ended}: open it with sorite.open_for_analysis first, so its language server can answer"
+            ),
+        ))
+    }
+
+    /// Before an answer about `doc`: pend the call when its file changed on
+    /// disk since it was read (another program's, or the agent's own,
+    /// edit); it is answered from the new text.
+    fn wait_until_fresh(
+        &mut self,
+        call: u64,
+        doc: crate::documents::DocumentId,
+        input: &ToolInput,
+        limits: &ToolLimits,
+        start: crate::capabilities::StartFn,
+    ) -> Option<ToolStart> {
+        if self.resumed(call) || !self.ide.refresh_from_disk(doc) {
+            return None;
+        }
+        let what = crate::tool_waits::WaitFor::Fresh(doc);
+        Some(self.wait_for(call, what, input, limits, start))
+    }
+
+    /// What `sorite.open_for_analysis` says about the open file.
+    fn analysis_report(&self, path: &str, full: &Path) -> ToolOutput {
+        let limits = self.ide.analysis_lease_limits();
+        let mut text = String::new();
+        if let Some(doc) = self.ide.documents().find(|d| d.path == full) {
+            let state = self.ide.analysis_state(doc.id);
+            let _ = writeln!(
+                text,
+                "{path} is open for analysis ({}).",
+                self.ide.language_status(doc.id).language
+            );
+            let _ = writeln!(text, "Language server: {}.", state.text);
+            if !state.settled {
+                text.push_str("Call this again with `wait` to be told when that changes.\n");
+            }
+            if doc.is_dirty() {
+                text.push_str(
+                    "It has unsaved changes in the editor: answers are about that text, not the file on disk.\n",
+                );
+            }
+        } else {
+            let _ = writeln!(text, "{path} is still being read.");
+        }
+        let _ = writeln!(
+            text,
+            "It stays open until you release it, your run ends, it is not used for {} minutes, or {} minutes have passed.",
+            limits.idle.as_secs().div_ceil(60),
+            limits.lifetime.as_secs().div_ceil(60)
+        );
+        ToolOutput {
+            content: text,
+            items: 1,
+            ..ToolOutput::default()
+        }
     }
 
     fn outline_result(

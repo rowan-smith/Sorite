@@ -80,6 +80,11 @@
 //!   `START_LOADING` starts it again; `--loading-on-rename` starts it again
 //!   just before answering a rename (a project change the server noticed
 //!   while computing it).
+//! - `--save-check` runs a check once after `initialized` and after every
+//!   `textDocument/didSave`, as rust-analyzer runs `cargo check` (contract
+//!   3.31): a work-done progress `fake/check/0`, after its `--delay
+//!   save-check=<ms>`, during which each `UNBUILDABLE` in the saved
+//!   document is published as a problem. Nothing else reports those.
 //!
 //! It is not a general-purpose server and is never shipped to users.
 
@@ -96,6 +101,8 @@ use lsp_server::{Message, Notification, Response};
 use serde_json::{Value, json};
 
 static UNVERSIONED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+/// Publishing what `--save-check` found.
+static CHECKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PULL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 fn main() {
@@ -165,6 +172,7 @@ fn main() {
     let loading_mode = value_of("--loading");
     let mut loading = loading_mode.is_some();
     let loading_on_rename = args.iter().any(|a| a == "--loading-on-rename");
+    let save_check = args.iter().any(|a| a == "--save-check");
     let _ = UNVERSIONED.set(args.iter().any(|a| a == "--unversioned"));
     // `--stderr TEXT`: write a line to the error output first (as a server
     // reporting why it is slow to start).
@@ -424,6 +432,10 @@ fn main() {
                     if loading {
                         loading_signal(&mut stdout, loading_mode.as_deref(), true);
                     }
+                    if save_check {
+                        check_progress(&mut stdout, true);
+                        check_progress(&mut stdout, false);
+                    }
                     if let Some(action) = &after_init {
                         misbehave(action, &mut stdout, &mut reader);
                     }
@@ -481,6 +493,21 @@ fn main() {
                         loading_signal(&mut stdout, loading_mode.as_deref(), next);
                     }
                 }
+                "textDocument/didSave" if save_check => {
+                    let uri = notification.params["textDocument"]["uri"]
+                        .as_str()
+                        .unwrap_or_default();
+                    check_progress(&mut stdout, true);
+                    if let Some(delay) = delays.get("save-check") {
+                        std::thread::sleep(*delay);
+                    }
+                    if let Some(open) = documents.get(uri) {
+                        CHECKING.store(true, std::sync::atomic::Ordering::SeqCst);
+                        publish(&mut stdout, &documents, uri, open.version);
+                        CHECKING.store(false, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    check_progress(&mut stdout, false);
+                }
                 "textDocument/didClose" => {
                     let uri = notification.params["textDocument"]["uri"]
                         .as_str()
@@ -499,6 +526,20 @@ fn main() {
             Message::Response(_) => {}
         }
     }
+}
+
+/// Report the start or the end of the check after a save.
+fn check_progress(out: &mut impl io::Write, begin: bool) {
+    let value = if begin {
+        json!({ "kind": "begin", "title": "fake check" })
+    } else {
+        json!({ "kind": "end" })
+    };
+    let _ = Message::Notification(Notification::new(
+        "$/progress".into(),
+        json!({ "token": "fake/check/0", "value": value }),
+    ))
+    .write(out);
 }
 
 /// The loading state a document's markers ask for, when it changes.
@@ -704,6 +745,21 @@ fn publish(stdout: &mut io::Stdout, documents: &HashMap<String, Open>, uri: &str
         })
         .collect();
     let mut diagnostics = diagnostics;
+    if CHECKING.load(std::sync::atomic::Ordering::SeqCst) {
+        for (byte, marker) in text.match_indices("UNBUILDABLE") {
+            let start = doc.char_to_utf16(doc.byte_to_char(byte));
+            let end = doc.char_to_utf16(doc.byte_to_char(byte + marker.len()));
+            diagnostics.push(json!({
+                "range": {
+                    "start": { "line": start.line, "character": start.character },
+                    "end": { "line": end.line, "character": end.character },
+                },
+                "severity": 1,
+                "source": "fake-check",
+                "message": "does not build",
+            }));
+        }
+    }
     // A linter's warning with a numeric code (inspection settings tests).
     for (byte, _) in text.match_indices("LINT") {
         let start = doc.char_to_utf16(doc.byte_to_char(byte));

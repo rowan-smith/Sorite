@@ -37,7 +37,7 @@ Requests the server sends to the client are answered by the reader thread so the
 | Topic | Behaviour |
 |---|---|
 | Position encoding | Only UTF-16 is offered; a server that answers with another encoding is refused. Incoming positions are converted strictly and invalid ones dropped. |
-| Document sync | Incremental when the server supports it, otherwise full text; `didSave` is sent so rust-analyzer runs `cargo check`. |
+| Document sync | Incremental when the server supports it, otherwise full text; `didSave` is sent so rust-analyzer runs `cargo check`. Its progress (`ServerConfig::save_check`, provider contract 3.31) tells whether that check covers the current text. |
 | Versions | Derived from the document revision; diagnostics for an older version are dropped; unversioned diagnostics are cleared on the next edit; near `i32::MAX` the document is reopened at 0. |
 | Semantic results | Carry the service generation; applied only if the [request ticket](./lifecycle.md#background-work-and-stale-results) still matches. A newer request of the same kind cancels the older one with `$/cancelRequest`. |
 | File URIs | Sent with an uppercase Windows drive letter. A URI a server sends back is given one spelling before it is compared (rust-analyzer lowercases the drive letter; some servers encode its colon as `%3A`). |

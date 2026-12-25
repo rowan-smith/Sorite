@@ -89,6 +89,7 @@ fn session_with(files: &[(&str, &str)], setup: impl FnOnce(&Path)) -> Session {
                 approved: None,
                 client_commands: Vec::new(),
                 startup: None,
+                save_check: None,
                 readiness: ide_core::languages::lsp::ServerReadiness::Running,
             }),
         )],

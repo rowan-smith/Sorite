@@ -165,6 +165,45 @@ stateDiagram-v2
 - The panel shows the plan, each tool call and its outcome, files, steps, tool calls and usage against the limits, and the actual task results. The final summary is labelled as the model's words.
 - Each tool call is audited (tool, paths or ids, decision, outcome, duration) without file contents or secrets.
 
+#### Files open for analysis {#open-for-analysis}
+
+Definitions, references and diagnostics need a file that is open on its language server. An agent opens one without an editor tab with `sorite.open_for_analysis` (P4-034B), and so holds an *analysis lease* on it. Sorite's own agent and external agents get it from the same registry.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Reading: open_for_analysis
+  Reading --> Leased: read on a worker
+  Reading --> [*]: refused, missing or too large
+  Leased --> Leased: used, or changed on disk and read again
+  Leased --> [*]: released, run ended, unused, too old, deleted, trust or sharing withdrawn
+  Leased --> Editor: the person opens or edits the file
+  Editor --> [*]: closed by the person
+```
+
+- **One document.** A lease owns no text. The file is one of the session's documents, on the language server the editor uses. Two callers share it, and a second server is never started. If the person opens the file, it becomes their document. A file they have open with unsaved changes is analysed as it is in the editor, and the answer says so.
+- **Not shown.** A leased file has no tab, raises no notice and changes nobody's read revision. Frontends list `Ide::editor_documents()`, never `documents()`.
+- **Bounded.** 8 files a caller, 32 in all, 256 KiB each, 5 minutes unused and 30 minutes at most.
+- **Permissions.** Each call passes the usual access check (trust and sharing). Withdrawing either closes the file. The language server is the one trust already allows.
+- **Files changed by others.** Before an answer, the file is compared with the disk and read again if it changed, whether or not the watcher noticed it.
+
+**What "no problems" means.** Some servers leave part of the work to a check on the saved files: rust-analyzer leaves most name and type errors to `cargo check`. A provider names that check (`ServerConfig::save_check`, provider contract 3.31). `sorite.diagnostics` with `wait` has it run and answers when it has finished. Without `wait`, or when unsaved changes keep it from seeing the text, the answer says which check is missing instead of "No problems.".
+
+#### Waiting instead of asking again {#agent-waits}
+
+A tool call that takes `wait` stays in flight until its result is there (`tool_waits.rs`). It counts as one call and one operation however long it takes. It is cancelled like any other call, and it ends after 45 seconds with the state as it is then, never with an error. If the person interrupts, takes over or ends the agent session meanwhile, nothing of the session is delivered.
+
+| Tool | Waits for |
+|---|---|
+| `open_for_analysis` | the file to be read, and its server to have loaded the project |
+| `diagnostics` | the server's report on the current text, and its check on saved files |
+| `project_info` | the project files to be read again |
+| `debug_read` | the stop report, or the stack, scopes or variables asked for |
+| `tests_results` | the test run and its coverage |
+| `profile_read`, `artifact_read` | the capture or the inspection |
+| `http_approval`, `http_result` | the person's decision, or the answer |
+
+`definitions` and `references` always wait for the server's answer. `commit_proposal_state` does not take `wait`: a person may use a proposed commit hours later or never, and nothing the agent does next depends on it.
+
 ## Turning AI off
 
 **View → AI Enabled** is the global switch, saved in `settings.toml` as `[ai] enabled`. Turning it off cancels running requests and refuses new ones before any network use. Everything else behaves the same: a regression test runs every non-AI command with AI off and on and compares the outcomes.

@@ -761,6 +761,18 @@ impl Ide {
         asked: ObserveRequest,
     ) -> Result<Observation, ContractError> {
         let session = Self::observe_session(cx)?;
+        let relation = self.agent_observe_admit(cx, &asked)?;
+        self.agent_observe_admitted(session, relation, asked)
+    }
+
+    /// Admit a debugger read: one operation, however long the caller then
+    /// waits for its data. `None` for the last reports of an ended session.
+    pub(crate) fn agent_observe_admit(
+        &mut self,
+        cx: &CallContext,
+        asked: &ObserveRequest,
+    ) -> Result<Option<Relation>, ContractError> {
+        let session = Self::observe_session(cx)?;
         let debug = asked.session();
         // The last reports of a debug session that ended (and so left the
         // ledger), and the report still owed for an operation on it, are
@@ -783,8 +795,7 @@ impl Ide {
             let request = Request::new(AccessClass::Privileged(Privilege::DebuggerControl))
                 .agent_operation(OperationClass::DebugLaunch);
             self.agent_call(cx, request, asked.name())?;
-            let observed = self.agent_read_reports(session, debug);
-            return self.agent_fit(session, observed);
+            return Ok(None);
         }
         let class = match asked {
             ObserveRequest::Disassembly { .. } => OperationClass::DebugDisassembly,
@@ -800,6 +811,75 @@ impl Ide {
                 policy.adapter_id
             )));
         }
+        Ok(Some(relation))
+    }
+
+    /// What `session` is to debug session `debug` now, for a read already
+    /// admitted: a waiting read ends when the person takes the session or
+    /// withdraws it.
+    pub(crate) fn agent_observe_relation(
+        &self,
+        session: AgentSessionId,
+        asked: &ObserveRequest,
+    ) -> Result<Option<Relation>, ContractError> {
+        let debug = asked.session();
+        let state = self
+            .agent_sessions
+            .as_ref()
+            .and_then(|a| a.observe_state(session))
+            .ok_or_else(|| agent_refusal_error(&AgentRefusal::NoSession))?;
+        let holder = self.debug_holder(debug);
+        let live = self.debug_session_by_id(debug).is_some();
+        if live && holder == Some(Holder::AgentSession(session.0)) {
+            Ok(Some(Relation::Own))
+        } else if matches!(asked, ObserveRequest::Stops { .. }) {
+            Ok(None)
+        } else if live && holder == Some(Holder::Person) && state.grants.contains(&debug) {
+            Ok(Some(Relation::Granted))
+        } else {
+            Err(refused(
+                "the agent session may no longer read this debug session",
+            ))
+        }
+    }
+
+    /// Whether an admitted read has something to answer: for `stops`, a
+    /// report (or none is owed); otherwise its data, or a refusal.
+    pub(crate) fn agent_observe_arrived(
+        &mut self,
+        session: AgentSessionId,
+        asked: &ObserveRequest,
+    ) -> bool {
+        if let ObserveRequest::Stops { session: debug } = *asked {
+            return self
+                .agent_sessions
+                .as_ref()
+                .and_then(|a| a.observe_state(session))
+                .is_none_or(|o| {
+                    o.reports.iter().any(|r| r.session == debug)
+                        || !o.awaiting.iter().any(|w| w.session == debug)
+                });
+        }
+        match self.agent_observe_relation(session, asked) {
+            Ok(Some(relation)) => self
+                .agent_read(session, relation, asked)
+                .map_or(true, |o| o.complete),
+            _ => true,
+        }
+    }
+
+    /// The answer to an admitted read.
+    pub(crate) fn agent_observe_admitted(
+        &mut self,
+        session: AgentSessionId,
+        relation: Option<Relation>,
+        asked: ObserveRequest,
+    ) -> Result<Observation, ContractError> {
+        let debug = asked.session();
+        let Some(relation) = relation else {
+            let observed = self.agent_read_reports(session, debug);
+            return self.agent_fit(session, observed);
+        };
         let observed = self.agent_read(session, relation, &asked)?;
         if !observed.complete {
             return Ok(observed);

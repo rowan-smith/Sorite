@@ -557,6 +557,7 @@ impl LanguageProvider for SharedSemantic {
                 approved: None,
                 client_commands: Vec::new(),
                 startup: None,
+                save_check: None,
                 readiness: ide_core::languages::lsp::ServerReadiness::Running,
             },
             capabilities: ide_core::languages::CapabilitySet::empty(),

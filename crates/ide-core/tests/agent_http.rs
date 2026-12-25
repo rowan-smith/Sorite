@@ -417,6 +417,52 @@ fn edit_file(f: &Fixture, from: &str, to: &str) {
     fs::write(&path, text.replacen(from, to, 1)).unwrap();
 }
 
+/// `wait` on the person's decision and on the answer (P4-034B): one
+/// operation each, and waiting approves nothing.
+#[test]
+fn waiting_for_an_approval_and_a_result_is_one_operation_each() {
+    let mut f = fixture();
+    let cx = approve(&mut f, CLASSES);
+    let session = cx.agent_session().unwrap().session;
+    launched(&mut f, &cx);
+    let approval = waiting(f.ide.agent_http_send(&cx, "api.http", "Echo").unwrap());
+    let operations = |ide: &ide_core::Ide| ide.agent_session(session).unwrap().counters.operations;
+    let before = operations(&f.ide);
+    let ask = serde_json::json!({"approval": approval, "wait": true});
+    let ticket = f
+        .ide
+        .call_capability(&cx, "sorite.http_approval", ask)
+        .unwrap();
+    for _ in 0..10 {
+        f.ide.poll(Instant::now());
+        assert!(f.ide.poll_capability(ticket).is_none(), "not decided");
+    }
+    assert_eq!(f.server.hits.load(Ordering::SeqCst), 0);
+    assert!(f.ide.approve_agent_http(session, approval));
+    let decided = f.ide.poll_capability(ticket).unwrap().unwrap().content;
+    assert!(decided.to_lowercase().contains("approved"), "{decided}");
+    assert_eq!(operations(&f.ide), before + 1);
+
+    let exchange = sent(f.ide.agent_http_send(&cx, "api.http", "Echo").unwrap());
+    let before = operations(&f.ide);
+    let ask = serde_json::json!({"exchange": exchange, "wait": true});
+    let ticket = f
+        .ide
+        .call_capability(&cx, "sorite.http_result", ask)
+        .unwrap();
+    let mut answer = None;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while answer.is_none() {
+        assert!(Instant::now() < deadline, "the result never arrived");
+        f.ide.poll(Instant::now());
+        f.ide.wait_for_background(Duration::from_millis(5));
+        answer = f.ide.poll_capability(ticket);
+    }
+    let result = answer.unwrap().unwrap().content;
+    assert!(result.contains("\"status\":200"), "{result}");
+    assert_eq!(operations(&f.ide), before + 1);
+}
+
 #[test]
 fn approval_binds_destination_method_content_and_credentials() {
     let mut f = fixture();

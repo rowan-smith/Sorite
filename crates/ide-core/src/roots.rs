@@ -590,6 +590,13 @@ impl Ide {
             }
             _ => false,
         });
+        self.analysis_end_paths(
+            |path| {
+                path.starts_with(&removed)
+                    && owner_index(remaining.iter().map(PathBuf::as_path), path).is_none()
+            },
+            "its folder was closed",
+        );
         for (doc, _, _) in orphaned {
             let _ = self.close_document(doc, true);
         }
@@ -658,6 +665,7 @@ impl Ide {
     /// or are discarded by the caller's decision): services, tasks,
     /// terminals, debugger, listings and opens. Roots are removed.
     pub(super) fn close_workspace_state(&mut self, why: &str) {
+        self.analysis_end_paths(|_| true, "its folder was closed");
         let ids: Vec<_> = self.documents.keys().copied().collect();
         for id in ids {
             let _ = self.close_document(id, true);

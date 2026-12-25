@@ -596,7 +596,10 @@ impl Ide {
         // path it was opened with (documents hold canonical paths), and
         // only while that path is still reachable without links: a buffer
         // is never shared under an alias, nor once its file became a link.
-        if let Some(doc) = self.documents().find(|d| d.path == inside) {
+        // One only an analysis lease holds has no edits: it is read as the
+        // closed file it is, so a lease that starts or ends between a read
+        // and a proposal changes no revision (P4-034B).
+        if let Some(doc) = self.editor_documents().find(|d| d.path == inside) {
             files.check_file(&rel).map_err(unavailable)?;
             // The same bound as a file read from disk, checked before the
             // buffer is copied.

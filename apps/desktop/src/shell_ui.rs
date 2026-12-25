@@ -315,7 +315,11 @@ impl SoriteApp {
             return true;
         }
         let available = self.available_views();
-        let open: HashSet<PathBuf> = self.ide.documents().map(|d| d.path.clone()).collect();
+        let open: HashSet<PathBuf> = self
+            .ide
+            .editor_documents()
+            .map(|d| d.path.clone())
+            .collect();
         let before = self.active();
         let run = self
             .shell

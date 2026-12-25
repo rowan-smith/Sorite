@@ -164,6 +164,30 @@ pub struct SymbolPosition {
 pub struct DiagnosticsInput {
     #[serde(default)]
     pub path: Option<String>,
+    /// Answer once the language server reported on the file's current text.
+    #[serde(default)]
+    pub wait: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectsInput {
+    /// Read the project files again and answer from them.
+    #[serde(default)]
+    pub wait: bool,
+}
+
+/// A file to open for analysis without an editor tab, or to release.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnalysisInput {
+    pub path: String,
+    /// Answer once the language server has read the project, or is not
+    /// going to.
+    #[serde(default)]
+    pub wait: bool,
+    #[serde(default)]
+    pub release: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -299,6 +323,24 @@ pub mod validate {
         let d: DiagnosticsInput = typed(args)?;
         let summary = d.path.clone().unwrap_or_else(|| "folder".into());
         Ok(input(def, args, summary, d.path.into_iter().collect()))
+    }
+
+    pub fn projects(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let _: ProjectsInput = typed(args)?;
+        Ok(input(def, args, "projects and tasks".into(), Vec::new()))
+    }
+
+    pub fn analysis(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
+        let a: AnalysisInput = typed(args)?;
+        if a.wait && a.release {
+            return Err(invalid("give `wait` or `release`, not both"));
+        }
+        let summary = if a.release {
+            format!("release {}", a.path)
+        } else {
+            a.path.clone()
+        };
+        Ok(input(def, args, summary, vec![a.path]))
     }
 
     pub fn required_path(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {

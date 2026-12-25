@@ -360,6 +360,7 @@ fn language_servers_follow_their_target_without_restart_loops() {
             approved: None,
             client_commands: Vec::new(),
             startup: None,
+            save_check: None,
             readiness: ide_core::languages::lsp::ServerReadiness::Running,
         }),
     )];

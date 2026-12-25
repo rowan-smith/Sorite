@@ -71,6 +71,7 @@ pub mod testing;
 pub mod theme;
 pub mod tickets;
 mod tool_runs;
+mod tool_waits;
 pub mod trust;
 pub mod workspace;
 mod workspace_fs;
@@ -83,8 +84,8 @@ pub use session::{
     SemanticStatus,
 };
 pub use session::{
-    agent_ownership, agent_revisions, ai_models, ai_providers, analysis, architecture,
-    change_impact, coverage, credentials, debug, dependencies, documentation,
+    agent_ownership, agent_revisions, ai_models, ai_providers, analysis, analysis_leases,
+    architecture, change_impact, coverage, credentials, debug, dependencies, documentation,
     extension_diagnostics, extension_disable, extension_scopes, fileops, frameworks, history,
     history_context, hosting, http_client, inspection_registry, package_ops, prediction,
     prediction_insight, profiling, project_model, project_requirements, project_templates, queries,

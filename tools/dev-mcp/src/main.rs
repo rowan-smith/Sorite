@@ -33,10 +33,15 @@ pub struct Options {
     pub trust: bool,
     /// Keep the disposable folder after exit (for inspection).
     pub keep: bool,
+    /// Tool calls and minutes for this development session (P4-034B);
+    /// `None` keeps Sorite's limits for an agent. Sorite enforces its own
+    /// ceiling on both.
+    pub calls: Option<u32>,
+    pub minutes: Option<u32>,
 }
 
 const USAGE: &str = "\
-Usage: sorite-dev-mcp --sorite <EXE> --fixture <DIR> [--share] [--trust] [--keep] [cli list | cli call <TOOL> <JSON> | cli script <FILE|->]
+Usage: sorite-dev-mcp --sorite <EXE> --fixture <DIR> [--share] [--trust] [--calls <N>] [--minutes <N>] [--keep] [cli list | cli call <TOOL> <JSON> | cli script <FILE|->]
 
 Development-only MCP adapter (P4-034A). Starts one disposable Sorite
 instance on a copy of DIR and serves MCP over standard input and output,
@@ -47,6 +52,8 @@ or runs CLI requests through the same path (a script holds one
   --fixture <DIR>  Folder copied into a new temporary workspace
   --share          Let the agent read the copy (the operator's choice)
   --trust          Trust the copy (language servers may run its build scripts)
+  --calls <N>      Tool calls for this session (Sorite's agent limit if absent; at most 120)
+  --minutes <N>    Minutes for this session (likewise; at most 30)
   --keep           Keep the temporary folder after exit
 ";
 
@@ -54,6 +61,7 @@ fn main() -> std::process::ExitCode {
     let mut args = std::env::args().skip(1);
     let (mut sorite, mut fixture) = (None, None);
     let (mut share, mut trust, mut keep) = (false, false, false);
+    let (mut calls, mut minutes) = (None, None);
     let mut rest = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -62,6 +70,17 @@ fn main() -> std::process::ExitCode {
             "--share" => share = true,
             "--trust" => trust = true,
             "--keep" => keep = true,
+            "--calls" | "--minutes" => {
+                let Some(number) = args.next().and_then(|n| n.parse::<u32>().ok()) else {
+                    eprint!("{arg} takes a number\n\n{USAGE}");
+                    return std::process::ExitCode::from(2);
+                };
+                if arg == "--calls" {
+                    calls = Some(number);
+                } else {
+                    minutes = Some(number);
+                }
+            }
             "-h" | "--help" => {
                 eprint!("{USAGE}");
                 return std::process::ExitCode::SUCCESS;
@@ -79,6 +98,8 @@ fn main() -> std::process::ExitCode {
         share,
         trust,
         keep,
+        calls,
+        minutes,
     };
     let result = match rest.first().map(String::as_str) {
         None => mcp::serve(&options),

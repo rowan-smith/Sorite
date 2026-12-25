@@ -273,6 +273,7 @@ tool sorite.diagnostics Query(Content)
 tool sorite.framework_facts Query(Structure)
 tool sorite.indexed_symbols Query(Structure)
 tool sorite.list_files Query(Structure)
+tool sorite.open_for_analysis Query(Content)
 tool sorite.project_info Query(Structure)
 tool sorite.propose_edit Proposal
 tool sorite.read_range Query(Content)

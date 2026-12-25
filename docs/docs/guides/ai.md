@@ -227,7 +227,7 @@ Conversations are kept by default, in a private folder of your configuration (`c
 The agent works towards an objective you type, in steps you can see:
 
 1. It proposes a plan without seeing your files. You approve it, or not.
-2. It reads files, searches and looks at problems and task results through [typed tools](../architecture/ai.md#agent). It can also look names up in the symbol index, and read the latest affected-tests answer and framework facts, without starting a language server. Ignored and secret files (such as `.env`) and paths outside the folder are refused.
+2. It reads files, searches and looks at problems and task results through [typed tools](../architecture/ai.md#agent). It can also look names up in the symbol index, and read the latest affected-tests answer and framework facts, without starting a language server. Ignored and secret files (such as `.env`) and paths outside the folder are refused. To look up definitions, references and problems in a file you do not have open, it opens the file in the background, without a tab. That needs a trusted folder that you share with AI. Such files close by themselves when the run ends or stops using them, and a file you have open is never closed or changed by this.
 3. Changes come back as one proposal that opens in the normal review. Nothing is saved for you.
 4. Running a build, check or test task needs a second approval that shows the exact command.
 5. It stops at its limits (steps, tool calls, tokens, time, files, cost) or when you press **Stop**.
@@ -258,7 +258,7 @@ On Linux and Windows an agent can also run tests to check a fix you applied. It 
 - It names only tests Sorite discovered, never command-line arguments, filters or environment. Sorite builds the command exactly as for your own runs.
 - It runs one test run at a time, with or without coverage, and can cancel only its own runs. Your runs in the Tests window are never touched.
 - It reads the counts, the failing test names (up to 32) and coverage totals, not the output. A finished run becomes evidence it can cite; a run started after you applied its proposed fix says which proposal it verifies.
-- It can wait for a run to finish in one request instead of asking again and again, so a long run does not use up the session's operations budget.
+- It can wait for a run to finish in one request instead of asking again and again, so a long run does not use up the session's operations budget. The same goes for the debugger's next stop, profiles, saved requests and problems.
 - **End** or **Take Over** stops a run that is still going; finished results stay in the Tests window.
 
 ### Profiling and compiler listings

@@ -45,8 +45,6 @@ pub const AGENT_TOOLS: &[&str] = &[
     "sorite.http_result",
 ];
 
-pub(crate) use tools::tests_report_output;
-
 /// Whether `id` is one of [`AGENT_TOOLS`] (their handlers check access).
 pub fn is_agent_tool(id: &str) -> bool {
     AGENT_TOOLS.contains(&id)
@@ -60,6 +58,7 @@ mod tools {
     use crate::agent_observe::*;
     use crate::ai_tools::ToolSession;
     use crate::capabilities::{Capability, CapabilityHandler, NativeCapability, StartFn, budget};
+    use crate::tool_waits::{WAITING_TOOL_SECONDS, WaitFor};
     use ide_ai::tools::{
         ExecutionPlan, ToolDef, ToolError, ToolErrorKind, ToolInput, ToolLimits, ToolOutput,
         ToolStart,
@@ -113,6 +112,8 @@ mod tools {
         start: Option<usize>,
         count: Option<usize>,
         offset: Option<i64>,
+        #[serde(default)]
+        wait: bool,
     }
 
     #[derive(Deserialize)]
@@ -188,6 +189,8 @@ mod tools {
     #[serde(deny_unknown_fields)]
     struct CaptureRef {
         capture: u64,
+        #[serde(default)]
+        wait: bool,
     }
 
     #[derive(Deserialize)]
@@ -204,6 +207,8 @@ mod tools {
     #[serde(deny_unknown_fields)]
     struct ArtifactRef {
         artifact: u64,
+        #[serde(default)]
+        wait: bool,
     }
 
     #[derive(Deserialize)]
@@ -230,12 +235,16 @@ mod tools {
     #[serde(deny_unknown_fields)]
     struct HttpApprovalRef {
         approval: u64,
+        #[serde(default)]
+        wait: bool,
     }
 
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct HttpExchangeRef {
         exchange: u64,
+        #[serde(default)]
+        wait: bool,
     }
 
     fn typed<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, ToolError> {
@@ -261,27 +270,54 @@ mod tools {
         }))
     }
 
-    /// A test report as a tool output (pending or not).
-    pub(crate) fn tests_report_output(
-        report: Result<crate::agent_tests::AgentTestReport, ContractError>,
-    ) -> Result<ToolOutput, ToolError> {
-        let report = report.map_err(denied)?;
-        let truncated = report.failing.len() < report.failing_total;
-        Ok(ToolOutput {
-            content: serde_json::to_value(&report)
-                .unwrap_or(Value::Null)
-                .to_string(),
-            items: 1,
-            truncated,
-            files: Vec::new(),
-            debugger: None,
-        })
+    /// The agent session the call is made in.
+    fn session_of(s: &ToolSession<'_>) -> Result<ide_contracts::wire::AgentSessionId, ToolError> {
+        s.tools
+            .context()
+            .agent_session()
+            .map(|b| b.session)
+            .ok_or_else(|| {
+                ToolError::new(
+                    ToolErrorKind::Denied,
+                    "this is made only in an agent session",
+                )
+            })
+    }
+
+    /// The call a handler answers, for [`Asked::now_or_when`].
+    struct Asked<'a> {
+        call: u64,
+        input: &'a ToolInput,
+        limits: &'a ToolLimits,
+        wait: bool,
+        start: StartFn,
+    }
+
+    impl Asked<'_> {
+        /// Answer `now`, or, for a call that asked to wait, once `what`
+        /// has happened: one admitted operation either way.
+        fn now_or_when(
+            self,
+            s: &mut ToolSession<'_>,
+            mut what: WaitFor,
+            now: Result<ToolStart, ToolError>,
+        ) -> Result<ToolStart, ToolError> {
+            if now.is_ok() && self.wait && !s.resumed(self.call) && !what.arrived(s.ide) {
+                return Ok(s.wait_for(self.call, what, self.input, self.limits, self.start));
+            }
+            now
+        }
     }
 
     fn tests_report_start(
         report: crate::agent_tests::AgentTestReport,
     ) -> Result<ToolStart, ToolError> {
-        tests_report_output(Ok(report)).map(ToolStart::Done)
+        let truncated = report.failing.len() < report.failing_total;
+        output(
+            serde_json::to_value(&report).unwrap_or(Value::Null),
+            1,
+            truncated,
+        )
     }
 
     fn validate_launch(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
@@ -459,9 +495,9 @@ mod tools {
 
     fn start_read(
         s: &mut ToolSession<'_>,
-        _: u64,
+        call: u64,
         input: &ToolInput,
-        _: &ToolLimits,
+        limits: &ToolLimits,
         _: Option<&ExecutionPlan>,
     ) -> Result<ToolStart, ToolError> {
         let r: Read = input.typed()?;
@@ -526,14 +562,36 @@ mod tools {
             }
         };
         let cx = s.tools.context();
-        let observed = s.ide.agent_observe(&cx, asked).map_err(denied)?;
+        let session = session_of(s)?;
+        let relation = if s.resumed(call) {
+            s.ide.agent_observe_relation(session, &asked)
+        } else {
+            s.ide.agent_observe_admit(&cx, &asked)
+        }
+        .map_err(denied)?;
+        if r.wait && !s.resumed(call) {
+            let mut what = WaitFor::Debugger {
+                session,
+                asked: asked.clone(),
+            };
+            if !what.arrived(s.ide) {
+                return Ok(s.wait_for(call, what, input, limits, start_read));
+            }
+        }
+        // Reports still owed when the answer has none: the wait ended first.
+        let owed = matches!(asked, ObserveRequest::Stops { .. })
+            && !s.ide.agent_observe_arrived(session, &asked);
+        let observed = s
+            .ide
+            .agent_observe_admitted(session, relation, asked)
+            .map_err(denied)?;
         let items = observed
             .value
             .get("items")
             .and_then(Value::as_array)
             .map_or(1, Vec::len);
         let mut value = observed.value;
-        if !observed.complete {
+        if !observed.complete || owed {
             value["ask_again"] = Value::Bool(true);
         }
         output(value, items, observed.truncated)
@@ -763,22 +821,30 @@ mod tools {
         s: &mut ToolSession<'_>,
         call: u64,
         input: &ToolInput,
-        _: &ToolLimits,
+        limits: &ToolLimits,
         _: Option<&ExecutionPlan>,
     ) -> Result<ToolStart, ToolError> {
         let t: TestResultsRef = input.typed()?;
-        let cx = s.tools.context();
-        let report = s.ide.agent_test_results(&cx, t.run).map_err(denied)?;
-        if t.wait
-            && let Some(session) = cx.agent_session().map(|b| b.session)
-            && !s.ide.agent_test_settled(session, t.run)
-        {
-            // Event-driven: the host answers when the run settles; the
-            // call is cancelled with the agent run like any pending call.
-            s.pend_test_run(call, session, t.run);
-            return Ok(ToolStart::Pending);
+        let session = session_of(s)?;
+        let report = if s.resumed(call) {
+            s.ide.agent_test_report(session, t.run)
+        } else {
+            let cx = s.tools.context();
+            s.ide.agent_test_results(&cx, t.run)
+        };
+        let now = report.map_err(denied).and_then(tests_report_start);
+        let what = WaitFor::TestRun {
+            session,
+            run: t.run,
+        };
+        Asked {
+            call,
+            input,
+            limits,
+            wait: t.wait,
+            start: start_tests_results,
         }
-        tests_report_start(report)
+        .now_or_when(s, what, now)
     }
 
     fn start_tests_cancel(
@@ -945,18 +1011,34 @@ mod tools {
 
     fn start_http_approval(
         s: &mut ToolSession<'_>,
-        _: u64,
+        call: u64,
         input: &ToolInput,
-        _: &ToolLimits,
+        limits: &ToolLimits,
         _: Option<&ExecutionPlan>,
     ) -> Result<ToolStart, ToolError> {
         let h: HttpApprovalRef = input.typed()?;
-        let cx = s.tools.context();
-        let state = s
-            .ide
-            .agent_http_approval_state(&cx, h.approval)
-            .map_err(denied)?;
-        output(json!({ "approval": h.approval, "state": state }), 1, false)
+        let session = session_of(s)?;
+        let state = if s.resumed(call) {
+            s.ide.agent_http_approval_now(session, h.approval)
+        } else {
+            let cx = s.tools.context();
+            s.ide.agent_http_approval_state(&cx, h.approval)
+        };
+        let now = state
+            .map_err(denied)
+            .and_then(|state| output(json!({ "approval": h.approval, "state": state }), 1, false));
+        let what = WaitFor::HttpApproval {
+            session,
+            approval: h.approval,
+        };
+        Asked {
+            call,
+            input,
+            limits,
+            wait: h.wait,
+            start: start_http_approval,
+        }
+        .now_or_when(s, what, now)
     }
 
     fn validate_http_result(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
@@ -971,20 +1053,38 @@ mod tools {
 
     fn start_http_result(
         s: &mut ToolSession<'_>,
-        _: u64,
+        call: u64,
         input: &ToolInput,
-        _: &ToolLimits,
+        limits: &ToolLimits,
         _: Option<&ExecutionPlan>,
     ) -> Result<ToolStart, ToolError> {
         let h: HttpExchangeRef = input.typed()?;
-        let cx = s.tools.context();
-        let result = s.ide.agent_http_result(&cx, h.exchange).map_err(denied)?;
-        let truncated = result.truncated;
-        output(
-            serde_json::to_value(&result).unwrap_or(Value::Null),
-            1,
-            truncated,
-        )
+        let session = session_of(s)?;
+        let result = if s.resumed(call) {
+            s.ide.agent_http_result_now(session, h.exchange)
+        } else {
+            let cx = s.tools.context();
+            s.ide.agent_http_result(&cx, h.exchange)
+        };
+        let now = result.map_err(denied).and_then(|result| {
+            output(
+                serde_json::to_value(&result).unwrap_or(Value::Null),
+                1,
+                result.truncated,
+            )
+        });
+        let what = WaitFor::HttpResult {
+            session,
+            exchange: h.exchange,
+        };
+        Asked {
+            call,
+            input,
+            limits,
+            wait: h.wait,
+            start: start_http_result,
+        }
+        .now_or_when(s, what, now)
     }
 
     fn validate_artifact(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
@@ -1023,14 +1123,32 @@ mod tools {
 
     fn start_profile_read(
         s: &mut ToolSession<'_>,
-        _: u64,
+        call: u64,
         input: &ToolInput,
-        _: &ToolLimits,
+        limits: &ToolLimits,
         _: Option<&ExecutionPlan>,
     ) -> Result<ToolStart, ToolError> {
         let c: CaptureRef = input.typed()?;
-        let cx = s.tools.context();
-        json_of(&s.ide.agent_profile_read(&cx, c.capture).map_err(denied)?)
+        let session = session_of(s)?;
+        let report = if s.resumed(call) {
+            s.ide.agent_profile_now(session, c.capture)
+        } else {
+            let cx = s.tools.context();
+            s.ide.agent_profile_read(&cx, c.capture)
+        };
+        let now = report.map_err(denied).and_then(|r| json_of(&r));
+        let what = WaitFor::Profile {
+            session,
+            capture: c.capture,
+        };
+        Asked {
+            call,
+            input,
+            limits,
+            wait: c.wait,
+            start: start_profile_read,
+        }
+        .now_or_when(s, what, now)
     }
 
     fn start_profile_stop(
@@ -1080,14 +1198,32 @@ mod tools {
 
     fn start_artifact_read(
         s: &mut ToolSession<'_>,
-        _: u64,
+        call: u64,
         input: &ToolInput,
-        _: &ToolLimits,
+        limits: &ToolLimits,
         _: Option<&ExecutionPlan>,
     ) -> Result<ToolStart, ToolError> {
         let a: ArtifactRef = input.typed()?;
-        let cx = s.tools.context();
-        json_of(&s.ide.agent_artifact_read(&cx, a.artifact).map_err(denied)?)
+        let session = session_of(s)?;
+        let report = if s.resumed(call) {
+            s.ide.agent_artifact_now(session, a.artifact)
+        } else {
+            let cx = s.tools.context();
+            s.ide.agent_artifact_read(&cx, a.artifact)
+        };
+        let now = report.map_err(denied).and_then(|r| json_of(&r));
+        let what = WaitFor::Artifact {
+            session,
+            artifact: a.artifact,
+        };
+        Asked {
+            call,
+            input,
+            limits,
+            wait: a.wait,
+            start: start_artifact_read,
+        }
+        .now_or_when(s, what, now)
     }
 
     type Validator = fn(&ToolDef, &Value) -> Result<ToolInput, ToolError>;
@@ -1125,6 +1261,14 @@ mod tools {
                 start,
             }),
         }
+    }
+
+    /// Give an entry whose calls may wait the time to.
+    fn waiting(mut entry: Capability) -> Capability {
+        entry.descriptor.cost.may_block = true;
+        entry.descriptor.limits.time =
+            ide_contracts::TimeBudget::from_duration(Duration::from_secs(WAITING_TOOL_SECONDS));
+        entry
     }
 
     pub(super) fn capabilities() -> Vec<Capability> {
@@ -1177,20 +1321,20 @@ mod tools {
                 validate_control,
                 start_control,
             ),
-            entry(
+            waiting(entry(
                 "sorite.debug_read",
-                "Read the agent session's debug session (or a session of the user's they shared): capabilities, stops, threads, stack, scopes, variables, loaded_sources, source, output or disassembly. Paged and bounded; values that need code to run are not read.",
+                "Read the agent session's debug session (or a session of the user's they shared): capabilities, stops, threads, stack, scopes, variables, loaded_sources, source, output or disassembly. Paged and bounded; values that need code to run are not read. With `wait`, answers once the data (for `stops`, the next stop report) is there, as one call: use it after continuing or stepping rather than asking repeatedly.",
                 json!({"type": "object", "additionalProperties": false, "required": ["session", "what"],
                        "properties": {"session": {"type": "integer"},
                                       "what": {"enum": ["capabilities", "stops", "threads", "stack", "scopes", "variables", "loaded_sources", "source", "output", "disassembly"]},
                                       "stop": {"type": "integer"}, "frame": {"type": "integer"},
                                       "reference": {"type": "integer"}, "start": {"type": "integer", "minimum": 0},
                                       "count": {"type": "integer", "minimum": 1, "maximum": MAX_PAGE},
-                                      "offset": {"type": "integer"}}}),
+                                      "offset": {"type": "integer"}, "wait": {"type": "boolean"}}}),
                 read,
                 validate_read,
                 start_read,
-            ),
+            )),
             entry(
                 "sorite.debug_terminate",
                 "End the agent session's debug session and its program.",
@@ -1254,7 +1398,7 @@ mod tools {
                 validate_tests_run,
                 start_tests_run,
             ),
-            entry(
+            waiting(entry(
                 "sorite.tests_results",
                 "The results of the agent session's own test run: state, counts, failing test ids (bounded), coverage totals, and the applied proposals it verifies. A finished run's results become observed evidence (an id to cite in a diagnosis). With `wait`, answers once the run (and its coverage step) has finished, as one call: use it rather than asking repeatedly.",
                 json!({"type": "object", "additionalProperties": false, "required": ["run"],
@@ -1262,7 +1406,7 @@ mod tools {
                 AccessClass::Query(Sensitivity::Runtime),
                 validate_test_results,
                 start_tests_results,
-            ),
+            )),
             entry(
                 "sorite.tests_cancel",
                 "Cancel the agent session's own test run (and its coverage report step).",
@@ -1282,15 +1426,15 @@ mod tools {
                 validate_profile_run,
                 start_profile_run,
             ),
-            entry(
+            waiting(entry(
                 "sorite.profile_read",
-                "The summary of the agent session's own capture: state, totals and the hottest functions (bounded). A finished capture becomes observed evidence.",
+                "The summary of the agent session's own capture: state, totals and the hottest functions (bounded). A finished capture becomes observed evidence. With `wait`, answers once the capture has ended.",
                 json!({"type": "object", "additionalProperties": false, "required": ["capture"],
-                       "properties": {"capture": {"type": "integer"}}}),
+                       "properties": {"capture": {"type": "integer"}, "wait": {"type": "boolean"}}}),
                 AccessClass::Query(Sensitivity::Runtime),
                 validate_capture,
                 start_profile_read,
-            ),
+            )),
             entry(
                 "sorite.profile_stop",
                 "Stop the agent session's own capture; what the profiler wrote is read.",
@@ -1321,15 +1465,15 @@ mod tools {
                 validate_listing,
                 start_listing,
             ),
-            entry(
+            waiting(entry(
                 "sorite.artifact_read",
-                "A bounded summary of an artifact or listing the agent session opened: kind, summary, symbols and documents, without document text. A finished one becomes observed evidence.",
+                "A bounded summary of an artifact or listing the agent session opened: kind, summary, symbols and documents, without document text. A finished one becomes observed evidence. With `wait`, answers once it is inspected.",
                 json!({"type": "object", "additionalProperties": false, "required": ["artifact"],
-                       "properties": {"artifact": {"type": "integer"}}}),
+                       "properties": {"artifact": {"type": "integer"}, "wait": {"type": "boolean"}}}),
                 AccessClass::Query(Sensitivity::Content),
                 validate_artifact,
                 start_artifact_read,
-            ),
+            )),
             entry(
                 "sorite.propose_commit",
                 "Propose a change set for the person: changed files to stage (workspace-relative paths of one repository) and a commit message. The person reviews it; using it stages those files and fills in the message, and the person commits. Nothing is committed, pushed or staged by this call.",
@@ -1358,24 +1502,24 @@ mod tools {
                 validate_http_send,
                 start_http_send,
             ),
-            entry(
+            waiting(entry(
                 "sorite.http_approval",
-                "Whether the person approved, declined or has yet to decide on an HTTP request the agent asked to send.",
+                "Whether the person approved, declined or has yet to decide on an HTTP request the agent asked to send. With `wait`, answers once they decided.",
                 json!({"type": "object", "additionalProperties": false, "required": ["approval"],
-                       "properties": {"approval": {"type": "integer"}}}),
+                       "properties": {"approval": {"type": "integer"}, "wait": {"type": "boolean"}}}),
                 AccessClass::Query(Sensitivity::Structure),
                 validate_http_approval,
                 start_http_approval,
-            ),
-            entry(
+            )),
+            waiting(entry(
                 "sorite.http_result",
-                "The result of the session's own HTTP exchange: status, headers and body, secrets masked and bounded. A finished one becomes observed evidence.",
+                "The result of the session's own HTTP exchange: status, headers and body, secrets masked and bounded. A finished one becomes observed evidence. With `wait`, answers once it has ended.",
                 json!({"type": "object", "additionalProperties": false, "required": ["exchange"],
-                       "properties": {"exchange": {"type": "integer"}}}),
+                       "properties": {"exchange": {"type": "integer"}, "wait": {"type": "boolean"}}}),
                 AccessClass::Query(Sensitivity::Runtime),
                 validate_http_result,
                 start_http_result,
-            ),
+            )),
         ]
     }
 }

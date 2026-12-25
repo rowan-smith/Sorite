@@ -26,11 +26,13 @@ struct Client {
 
 impl Client {
     fn start(sorite: &str, fixture: &std::path::Path, share: bool) -> Self {
+        Self::start_with(sorite, fixture, if share { &["--share"] } else { &[] })
+    }
+
+    fn start_with(sorite: &str, fixture: &std::path::Path, extra: &[&str]) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_sorite-dev-mcp"));
         command.args(["--sorite", sorite, "--fixture"]).arg(fixture);
-        if share {
-            command.arg("--share");
-        }
+        command.args(extra);
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -309,4 +311,45 @@ fn without_the_operators_sharing_grant_nothing_is_served() {
     let list = c.request(1, "tools/list", json!({"_meta": meta("2026-07-28")}));
     let message = list["error"]["message"].as_str().unwrap_or_default();
     assert!(message.contains("allow sharing"), "{list}");
+}
+
+/// P4-034B: the operator may give a development session more (or fewer)
+/// calls than the built-in agent has, up to Sorite's own ceiling. The new
+/// analysis tool arrives over MCP from the shared registry.
+#[test]
+#[ignore = "needs Sorite built with dev-agent-bridge and a display"]
+fn a_session_ends_at_the_operators_limit_and_none_exceeds_the_ceiling() {
+    let Some(sorite) = sorite() else {
+        panic!("set SORITE_DEV_MCP_SORITE");
+    };
+    let fixture = fixture();
+    let limited = ["--share", "--calls", "2", "--minutes", "5"];
+    let mut c = Client::start_with(&sorite, fixture.path(), &limited);
+    c.request(1, "tools/list", json!({"_meta": meta("2026-07-28")}));
+    let open = c.request(
+        2,
+        "tools/call",
+        json!({"name": "sorite__open_for_analysis__v1",
+               "arguments": {"path": "src/lib.rs", "wait": true}}),
+    );
+    let text = open["result"]["content"][0]["text"].as_str().unwrap();
+    // Offered, and held to the same trust as everywhere: this copy was not
+    // trusted by the operator.
+    assert_eq!(open["result"]["isError"], true, "{open}");
+    assert!(text.contains("is restricted"), "{open}");
+    let read = json!({"name": "sorite__read_range__v1",
+                      "arguments": {"path": "src/lib.rs", "start_line": 1, "end_line": 1}});
+    let second = c.request(3, "tools/call", read.clone());
+    assert_eq!(second["result"]["isError"], false, "{second}");
+    let third = c.request(4, "tools/call", read);
+    assert!(
+        third["result"]["isError"] == true || third["error"].is_object(),
+        "{third}"
+    );
+    assert!(third.to_string().contains("limit"), "{third}");
+
+    let mut c = Client::start_with(&sorite, fixture.path(), &["--share", "--calls", "121"]);
+    let list = c.request(1, "tools/list", json!({"_meta": meta("2026-07-28")}));
+    let message = list["error"]["message"].as_str().unwrap_or_default();
+    assert!(message.contains("1 to 120 tool calls"), "{list}");
 }

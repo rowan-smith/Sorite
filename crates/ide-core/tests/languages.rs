@@ -57,6 +57,7 @@ impl LanguageProvider for FakeSemantic {
                 approved: None,
                 client_commands: Vec::new(),
                 startup: None,
+                save_check: None,
                 readiness: ide_core::languages::lsp::ServerReadiness::Running,
             },
             capabilities: CapabilitySet::empty(),
@@ -142,6 +143,7 @@ fn ide_with(f: &Fixture, extra: Vec<String>, providers: Vec<Arc<dyn LanguageProv
             approved: None,
             client_commands: Vec::new(),
             startup: None,
+            save_check: None,
             readiness: ide_core::languages::lsp::ServerReadiness::Running,
         }),
     )];

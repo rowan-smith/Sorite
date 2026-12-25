@@ -189,7 +189,7 @@ impl SoriteApp {
         let accepted = |c: usize, e: usize| session.is_included(c, e);
         match self.ide.proposed_text(&session.proposal, &accepted, change) {
             Ok((path, text)) => {
-                let left = if self.ide.documents().any(|d| d.path == path) {
+                let left = if self.ide.editor_documents().any(|d| d.path == path) {
                     DiffSide::Buffer
                 } else {
                     DiffSide::Disk

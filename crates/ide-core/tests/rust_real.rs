@@ -1205,3 +1205,67 @@ fn rust_analyzer_postfix_completion_rewrites_the_receiver() {
     assert!(text.contains("    if ready {"), "{text}");
     assert!(!text.contains("ready.if"), "{text}");
 }
+
+/// P4-034B, found by using Sorite on its own crates: another program (an
+/// agent) renames a function on disk, and the waiting question must not be
+/// answered "No problems." before `cargo check` has seen it. No editor has
+/// any of the files open.
+#[test]
+#[ignore = "requires cargo and rust-analyzer on PATH"]
+fn rust_analyzer_and_cargo_check_answer_for_files_changed_by_an_agent() {
+    use ide_core::access::{CallContext, Caller, CancelToken, Deadline};
+    use serde_json::{Value, json};
+    let f = fixture();
+    let mut ide = ide(&f, true);
+    ide.set_workspace_sharing(true).unwrap();
+    let cx = CallContext::new(
+        Caller::Agent {
+            run: 1,
+            provider: "p".into(),
+            model: "m".into(),
+        },
+        CancelToken::new(),
+        Deadline::NONE,
+    );
+    let ask = |ide: &mut Ide, tool: &str, args: Value| -> String {
+        let ticket = ide.call_capability(&cx, tool, args).unwrap();
+        let mut answer = None;
+        poll_for(ide, tool, |ide| {
+            answer = ide.poll_capability(ticket);
+            answer.is_some()
+        });
+        answer.unwrap().unwrap().content
+    };
+    let lib = json!({"path": "calc/src/lib.rs", "wait": true});
+    let main = json!({"path": "app/src/main.rs", "wait": true});
+    let mut open = ask(&mut ide, "sorite.open_for_analysis", lib.clone());
+    for _ in 0..5 {
+        if open.contains("is ready") {
+            break;
+        }
+        open = ask(&mut ide, "sorite.open_for_analysis", lib.clone());
+    }
+    assert!(open.contains("rust-analyzer is ready"), "{open}");
+    ask(&mut ide, "sorite.open_for_analysis", main.clone());
+    assert_eq!(
+        ask(&mut ide, "sorite.diagnostics", main.clone()),
+        "No problems."
+    );
+
+    f.write(
+        "calc/src/lib.rs",
+        &CALC_LIB.replace("pub fn add(", "pub fn plus("),
+    );
+    ask(&mut ide, "sorite.diagnostics", lib);
+    let broken = ask(&mut ide, "sorite.diagnostics", main.clone());
+    assert!(
+        broken.contains("add") && broken.contains("Error"),
+        "{broken}"
+    );
+    f.write(
+        "app/src/main.rs",
+        "fn main() {\n    println!(\"sum={}\", calc::plus(2, 3));\n}\n",
+    );
+    assert_eq!(ask(&mut ide, "sorite.diagnostics", main), "No problems.");
+    assert_eq!(ide.editor_documents().count(), 0);
+}

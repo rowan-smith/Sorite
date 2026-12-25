@@ -33,13 +33,56 @@ pub const ADAPTER_ID: &str = "dogfood.bridge/external";
 /// folder that has it.
 pub const FIXTURE_MARKER: &str = ".sorite-dogfood-fixture";
 
+/// The most tool calls and minutes a development session may ask for
+/// (P4-034B), whatever the command line says. Both are below what the
+/// person's own budgets allow at most, and the minutes match the adapter's
+/// longest session.
+pub const MAX_CALLS: u32 = 120;
+pub const MAX_MINUTES: u32 = 30;
+
 /// What the operator asked for on the command line.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Options {
+    /// Tool calls for this development session instead of the built-in
+    /// agent's limit; `None` keeps that limit.
+    pub calls: Option<u32>,
+    /// Minutes for this development session, likewise.
+    pub minutes: Option<u32>,
     /// Allow sharing the disposable fixture with agents.
     pub share: bool,
     /// Trust the disposable fixture (language servers, build scripts).
     pub trust: bool,
+}
+
+impl Options {
+    /// Whether anything here applies only to a disposable copy.
+    fn needs_disposable(&self) -> bool {
+        self.share || self.trust || self.calls.is_some() || self.minutes.is_some()
+    }
+
+    /// The limits to register the external agent with. The person's
+    /// budgets still cap them when the run starts, and every per-call
+    /// limit stays as it is.
+    fn limits(&self) -> Result<ide_ai::agent::AgentLimits, String> {
+        let mut limits = ide_ai::agent::AgentLimits::default();
+        if let Some(calls) = self.calls {
+            if !(1..=MAX_CALLS).contains(&calls) {
+                return Err(format!(
+                    "a development session makes 1 to {MAX_CALLS} tool calls"
+                ));
+            }
+            limits.max_tool_calls = calls;
+        }
+        if let Some(minutes) = self.minutes {
+            if !(1..=MAX_MINUTES).contains(&minutes) {
+                return Err(format!(
+                    "a development session lasts 1 to {MAX_MINUTES} minutes"
+                ));
+            }
+            limits.max_wall = std::time::Duration::from_secs(u64::from(minutes) * 60);
+        }
+        Ok(limits)
+    }
 }
 
 #[derive(Debug)]
@@ -319,12 +362,13 @@ impl super::SoriteApp {
             .map(|w| w.root().to_path_buf())
             .ok_or("no folder is open")?;
         let disposable = root.join(FIXTURE_MARKER).is_file();
-        if (options.share || options.trust) && !disposable {
+        if options.needs_disposable() && !disposable {
             return Err(format!(
-                "--bridge-share and --bridge-trust apply only to a disposable copy (no {FIXTURE_MARKER} in {})",
+                "the --bridge options apply only to a disposable copy (no {FIXTURE_MARKER} in {})",
                 root.display()
             ));
         }
+        let limits = options.limits()?;
         // The operator's own choices for this disposable copy, made on the
         // command line before any agent connects (never by the agent).
         if options.trust {
@@ -342,9 +386,6 @@ impl super::SoriteApp {
             move || ctx.request_repaint()
         };
         let agent = BridgeAgent::over_stdio(wake)?;
-        // Sorite caps an external agent at its built-in agent's limits;
-        // the bridge asks for nothing more.
-        let limits = ide_ai::agent::AgentLimits::default();
         let run = self.ide.with_ai(|ai, ide| {
             let id = ai.register_external_agent_with(
                 Box::new(agent),
@@ -362,6 +403,44 @@ impl super::SoriteApp {
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn session_limits_have_a_ceiling_and_default_to_the_built_in_agents() {
+        let default = ide_ai::agent::AgentLimits::default();
+        assert_eq!(Options::default().limits().unwrap(), default);
+        assert!(!Options::default().needs_disposable());
+        let asked = Options {
+            calls: Some(MAX_CALLS),
+            minutes: Some(MAX_MINUTES),
+            ..Options::default()
+        };
+        assert!(asked.needs_disposable());
+        let limits = asked.limits().unwrap();
+        assert_eq!(limits.max_tool_calls, MAX_CALLS);
+        assert_eq!(limits.max_wall.as_secs(), u64::from(MAX_MINUTES) * 60);
+        // Nothing else grows with them.
+        assert_eq!(
+            ide_ai::agent::AgentLimits {
+                max_tool_calls: default.max_tool_calls,
+                max_wall: default.max_wall,
+                ..limits
+            },
+            default
+        );
+        for (calls, minutes) in [
+            (Some(0), None),
+            (Some(MAX_CALLS + 1), None),
+            (None, Some(0)),
+            (None, Some(MAX_MINUTES + 1)),
+        ] {
+            let refused = Options {
+                calls,
+                minutes,
+                ..Options::default()
+            };
+            assert!(refused.limits().is_err(), "{refused:?}");
+        }
+    }
 
     #[derive(Clone, Default)]
     struct Out(Arc<Mutex<Vec<u8>>>);

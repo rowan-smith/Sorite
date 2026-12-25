@@ -225,7 +225,7 @@ fn no_tool_runs_commands_or_controls_the_debugger() {
     }
     // Queries and context sources are never offered as tools.
     let ids: Vec<String> = f.ide.ai_tools().into_iter().map(|t| t.id).collect();
-    assert_eq!(ids.len(), 14);
+    assert_eq!(ids.len(), 15);
     let queries = [
         "sorite.outline",
         "sorite.workspace_symbols",
@@ -350,7 +350,9 @@ fn valid_args(id: &str) -> Value {
         "sorite.definitions" | "sorite.references" => {
             json!({"path": "main.rs", "line": 1, "column": 1})
         }
-        "sorite.outline" | "sorite.vcs_diff" => json!({"path": "main.rs"}),
+        "sorite.outline" | "sorite.vcs_diff" | "sorite.open_for_analysis" => {
+            json!({"path": "main.rs"})
+        }
         "sorite.workspace_symbols" | "sorite.indexed_symbols" => json!({"query": "m"}),
         _ => json!({}),
     }

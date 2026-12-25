@@ -31,6 +31,7 @@ fn fake_server(args: &[&str]) -> ServerConfig {
         approved: None,
         client_commands: Vec::new(),
         startup: None,
+        save_check: None,
         readiness: ide_languages::lsp::ServerReadiness::Running,
     }
 }

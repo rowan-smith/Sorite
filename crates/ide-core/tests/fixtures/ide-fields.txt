@@ -158,3 +158,6 @@ workspace_session
 # Launch configuration, not feature state: the folders language-server
 # extensions are installed in, as given in `IdeOptions` (ADR 0108 stage 2).
 server_extensions
+# Subsystem: files open for analysis without a tab: who asked, limits and
+# expiry (P4-034B). It owns no text: the documents stay in `documents`.
+analysis_leases

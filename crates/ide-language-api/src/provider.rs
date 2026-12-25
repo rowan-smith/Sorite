@@ -84,6 +84,8 @@ use crate::task::{TaskAction, TaskPlan};
 /// readiness ([`crate::ServerReadiness`] in [`crate::ServerConfig`]), the
 /// P4-027 checkpoint correction. 3.30 added readiness from a message
 /// ([`crate::ServerReadiness::Message`]), the P4-034 checkpoint condition.
+/// 3.31 added the check a server runs after a save
+/// ([`crate::ServerConfig::save_check`]), P4-034B.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -92,7 +94,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 30);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 31);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.

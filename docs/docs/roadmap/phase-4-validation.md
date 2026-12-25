@@ -3119,3 +3119,82 @@ Accepted by the owner (Rowan, 2026-12-24 07:58Z) as a bounded development-only p
 - The shared open-for-analysis capability is approved: analysis leases without editor tabs on the existing document, language-service and readiness architecture, with trust and sharing preserved, cancellation, expiry and reclamation, and no AI-specific store. Configurable bounded development-session limits are to be evaluated, keeping hard ceilings, deadlines, cancellation and budgets. Both are queued as P4-034B.
 - An Agent Effectiveness Benchmark specification is added to Phase 4H (P4H-018).
 - Production MCP exposure and expanded execution authority stay separately gated.
+
+## P4-034B: Open for analysis, waiting, and development-session limits {#p4-034b}
+
+Owner requirements: [EM-016 decision](./extension-management-validation.md#em-016-owner). Design: [files open for analysis](../architecture/ai.md#open-for-analysis), [waiting](../architecture/ai.md#agent-waits), [development sessions](../architecture/platform/external-agent-dogfooding.md#p4-034b).
+
+### What was built
+
+- `analysis_leases.rs`: leases on the session's own documents, behind the shared Query-class tool `sorite.open_for_analysis`. No document store, index or server of its own.
+- `tool_waits.rs`: one mechanism for every call that waits, replacing the one made for test results. It now covers debugger stops, stacks, scopes and variables, analysis, diagnostics, project files, profiles, artifacts and HTTP. Waiting tools have a 60 s limit; the wait itself ends at 45 s with an answer.
+- `lsp/save_check.rs` and provider contract 3.31 (`ServerConfig::save_check`): whether the check a server runs after a save covers the current text.
+- `sorite-dev-mcp --calls/--minutes`, with Sorite's ceilings of 120 calls and 30 minutes.
+
+### Dogfooding {#p4-034b-dogfooding}
+
+Debug build of this package on Linux (Xvfb), rust-analyzer 1.97.0, through the adapter's MCP server with a scripted client. The workspace was a disposable copy of three Sorite crates (`ide-text`, `ide-contracts`, `ide-language-api`), shared and trusted by the operator. No model was involved, so this says nothing about AI productivity.
+
+The work: rename a public function in one file on disk, see what breaks, fix it, add a module, move it, add a crate that uses it. Files were changed by another program (a shell), as an external agent would.
+
+| Observed | Result |
+|---|---|
+| First `open_for_analysis` with `wait` (cold server) | 14 to 16 s, one call |
+| References and symbols after the file changed on disk | current text, 20 to 50 ms |
+| `diagnostics` after the rename | "No problems.": **defect, fixed**. rust-analyzer only finds these errors through `cargo check`, which nobody had asked for. Now the five uses and the broken import are listed, 0.4 s |
+| `project_info` right after adding a crate | the project list from before the change: **defect, fixed** with `wait` |
+| A file that was moved away | refused: "its analysis ended: the file was deleted" |
+| Definition and references across the new crate | correct |
+| Calls for the whole task | 24, exactly the production limit, before any test or debugger work |
+
+Found while writing the tests:
+
+- `tests_results` with `wait` was cut off with an error at the tool's 5 s limit. Fixed by the 60 s limit.
+- The error for a leased file that cannot be read contained its absolute path. Fixed.
+- A call that waited would have been answered after the person interrupted or took over the session. Now refused.
+
+### Development-session limits {#p4-034b-limits}
+
+The task above used the whole 24-call budget. Adding a test run, a debug session and a second fix would need two to four times as many. The ceiling of 120 calls leaves room for that, and 30 minutes is the adapter's own longest session. This is one workload, so the ceiling is a judgement and not a measured optimum. Production defaults are unchanged; changing them needs a separate decision.
+
+### Waiting: what was evaluated
+
+| Operation | Decision |
+|---|---|
+| Debugger stops and reads, profiles, artifacts, HTTP approval and result, tests, analysis, diagnostics, project files | wait through the shared mechanism |
+| Definitions and references | already answer when the server does; now say when the server was still loading |
+| Commit proposals | no wait: a person's decision that may never come, and nothing depends on it |
+| Task results | no wait: an agent's own task run already answers when the task ends |
+
+### Tests {#p4-034b-tests}
+
+| Requirement | Test |
+|---|---|
+| no tab, one document, shared server, equal for two callers | `analysis_leases::a_leased_file_is_answered_by_the_shared_server_and_shows_no_tab` |
+| changes on disk, unsaved text, bounds, expiry, release, cancellation, trust and sharing, external agents | the other `analysis_leases` tests (14 in all) |
+| "No problems." only after the check | `analysis_leases::no_problems_is_only_said_once_the_servers_check_covers_the_text`, `…a_check_still_running_at_the_bound…`; with real tools `rust_real::rust_analyzer_and_cargo_check_answer_for_files_changed_by_an_agent` |
+| project files | `analysis_leases::a_waiting_project_question_reads_the_project_files_again` |
+| leases end with the run, and only that run's | `agent_runs::files_opened_for_analysis_end_with_the_run_that_opened_them` |
+| stop reports in one operation, bound, cancellation, no lost report | `agent_observe::waiting_for_a_stop_is_one_operation…`, `…ends_at_its_bound_and_when_cancelled…` |
+| nothing delivered after interrupt, take-over or end | `agent_observe::a_waiting_read_is_refused_once_the_person_steps_in` |
+| profiles, artifacts, HTTP | `agent_inspect::waiting_for_a_capture…`, `agent_http::waiting_for_an_approval…` |
+| session limits | desktop `session_limits_have_a_ceiling…`; `sorite-dev-mcp protocol::a_session_ends_at_the_operators_limit…` |
+
+The lease tests also ran 36 times with three copies at once, without a failure.
+
+### Security
+
+- Reads only: the tool is Query class, with trust and sharing checked on every call, and withdrawn permissions close the files.
+- Asking for diagnostics with `wait` makes the language server run its check, which can run build scripts. It is the same process and the same check that a save starts, and only where the folder's trust already lets that server run. An agent with only Sorite's tools cannot change a file first: its proposals still need the person.
+- No new process, listener or authority. The bridge feature is still absent from default builds.
+
+### Verification {#p4-034b-verification}
+
+Linux, 2026-12-25: `ide-core` 1,274 tests in all its targets, none failed; `ide-ai`, `ide-language-api`, `ide-languages`, `ide-extensions`, `ide-workbench` and `sorite-perf` pass; desktop 291 with the bridge feature; `sorite-dev-mcp` 3 of 3 with a real instance; the tool tests 105. Clippy with `-D warnings` for Linux and `x86_64-pc-windows-gnu`. The waiting tests ran ten more times in four targets at once, without a failure. An earlier full run found one failure, the list of the session's fields (`subsystems`), where the lease table is now recorded with its reason. Windows and macOS runs come from CI and are not claimed here.
+
+### Limits
+
+- Claude-driven MCP is still unverified (no signed-in client here). The evidence above is from a scripted MCP client and the CLI fallback.
+- `cargo check` progress carries no save number. If a check that was started before a save reports its beginning just after it, that check is taken for the new one. rust-analyzer restarts the check on every save, so the answer could miss problems only in the moment between the two.
+- With `checkOnSave` switched off in rust-analyzer, a waiting `diagnostics` takes the full 45 s and then says that `cargo check` has not finished.
+- Without `wait`, a change in a file that is not open is not known to make the last check outdated.

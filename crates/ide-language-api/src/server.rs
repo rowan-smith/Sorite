@@ -57,6 +57,24 @@ pub struct ServerConfig {
     /// while the server was ready; [`ServerReadiness::Unknown`] refuses
     /// them.
     pub readiness: ServerReadiness,
+    /// The check this server starts when a document is saved and leaves
+    /// some problems to (contract 3.31). `None`: it reports everything it
+    /// finds from the text it was sent.
+    pub save_check: Option<SaveCheck>,
+}
+
+/// A check a language server runs on the saved files, apart from its own
+/// analysis: rust-analyzer leaves most type and name errors to `cargo
+/// check`. Until it has run on the current text, an absence of problems
+/// says little (contract 3.31).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveCheck {
+    /// What it is called, for a person or an agent: `cargo check`.
+    pub name: String,
+    /// How the tokens of the work-done progress (`$/progress`) it is
+    /// reported with start. It covers a save once it began after the save
+    /// and has ended.
+    pub progress: String,
 }
 
 /// How a server says that its project is loaded and indexed, so that its
@@ -163,6 +181,7 @@ impl ServerConfig {
             approved: None,
             client_commands: Vec::new(),
             startup: None,
+            save_check: None,
             readiness: ServerReadiness::Unknown,
         }
     }
@@ -176,6 +195,16 @@ impl ServerConfig {
     /// The same server, with this readiness ([`Self::readiness`]).
     pub fn ready_when(mut self, readiness: ServerReadiness) -> Self {
         self.readiness = readiness;
+        self
+    }
+
+    /// The same server, with the check it runs after a save
+    /// ([`Self::save_check`]).
+    pub fn checking_saves(mut self, name: &str, progress: &str) -> Self {
+        self.save_check = Some(SaveCheck {
+            name: name.to_owned(),
+            progress: progress.to_owned(),
+        });
         self
     }
 

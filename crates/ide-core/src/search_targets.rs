@@ -219,7 +219,8 @@ impl Ide {
                 self.project_plan(&ids, &mut plan, scope)?;
             }
             SearchTarget::OpenEditors => {
-                let mut files: Vec<PathBuf> = self.documents().map(|d| d.path.clone()).collect();
+                let mut files: Vec<PathBuf> =
+                    self.editor_documents().map(|d| d.path.clone()).collect();
                 files.sort();
                 files.dedup();
                 files.truncate(MAX_NAMED_FILES);

@@ -169,7 +169,7 @@ impl Ide {
     fn open_document_diffs(&self, text: &mut String) {
         let mut budget = MAX_DIFF_LINES;
         let mut cut = 0usize;
-        let mut docs: Vec<_> = self.documents().collect();
+        let mut docs: Vec<_> = self.editor_documents().collect();
         docs.sort_by(|a, b| a.path.cmp(&b.path));
         let mut header = false;
         for doc in docs {

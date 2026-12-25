@@ -54,6 +54,7 @@ fn config(args: &[String]) -> ServerConfig {
         approved: None,
         client_commands: Vec::new(),
         startup: None,
+        save_check: None,
         // `--loading status` simulates a server that reports indexing the
         // way rust-analyzer does; otherwise the fake answers completely.
         readiness: if args.iter().any(|a| a == "--loading") {

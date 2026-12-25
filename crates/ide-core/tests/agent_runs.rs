@@ -619,3 +619,39 @@ fn a_run_asks_for_an_agent_session_and_the_person_decides() {
     f.ide.set_ai_enabled(false);
     assert!(f.ide.agent_request_charter(run, &request).is_err());
 }
+
+/// P4-034B: files a run opened for analysis are given up when the run
+/// ends, and only that run's.
+#[test]
+fn files_opened_for_analysis_end_with_the_run_that_opened_them() {
+    let mut f = fixture(&["a"]);
+    let writer = start(&mut f, "fix it", true).unwrap();
+    let reader = start(&mut f, "explain it", false).unwrap();
+    fs::write(f.roots[0].join("src/two.rs"), "pub fn two() {}\n").unwrap();
+    for (run, paths) in [
+        (writer, &["src/lib.rs", "src/two.rs"][..]),
+        (reader, &["src/lib.rs"]),
+    ] {
+        let cx = f.ide.ai().agent_slot(run).unwrap().agent.tools.context();
+        for path in paths {
+            f.ide
+                .call_capability(
+                    &cx,
+                    "sorite.open_for_analysis",
+                    serde_json::json!({"path": path}),
+                )
+                .unwrap();
+        }
+    }
+    let open = |ide: &Ide| ide.documents().count();
+    wait(&mut f.ide, "the files to be read", |ide| open(ide) == 2);
+    assert_eq!(f.ide.editor_documents().count(), 0);
+    f.ide.with_ai(|ai, ide| ai.agent_end(ide, writer, "enough"));
+    wait(&mut f.ide, "the writer's file to close", |ide| {
+        open(ide) == 1
+    });
+    assert_eq!(f.ide.analysis_leases()[0].holders.len(), 1);
+    f.ide.with_ai(|ai, ide| ai.agent_end(ide, reader, "done"));
+    wait(&mut f.ide, "the last file to close", |ide| open(ide) == 0);
+    assert!(f.ide.analysis_leases().is_empty());
+}

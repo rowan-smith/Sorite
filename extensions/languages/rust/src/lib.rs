@@ -36,6 +36,10 @@ pub fn rust_analyzer() -> ServerConfig {
     ServerConfig::new("rust-analyzer", "rust-analyzer", &[])
         .inheriting(&["CARGO_", "RUSTUP_", "RUST"])
         .ready_when(readiness())
+        // Name and type errors come from `cargo check`, started by a save
+        // and once after loading (seen with 1.97: one token per workspace,
+        // its problems published before the progress ends).
+        .checking_saves("cargo check", "rust-analyzer/flycheck/")
 }
 
 /// rust-analyzer answers while it is still loading and indexing, from the

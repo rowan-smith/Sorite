@@ -107,10 +107,21 @@ impl Instance {
         .map_err(|e| e.to_string())?;
         std::fs::create_dir_all(&config).map_err(|e| e.to_string())?;
         // AI on, no model provider: the external agent brings its own
-        // model. Budgets stay at the defaults: Sorite caps an external
-        // agent at its built-in agent's limits (24 tool calls, 10 minutes
-        // a run) and the adapter does not ask for more.
-        std::fs::write(config.join("settings.toml"), "[ai]\n").map_err(|e| e.to_string())?;
+        // model. Budgets stay at the defaults (24 tool calls, 10 minutes a
+        // run) unless the operator asked for more for this session: then
+        // this private configuration allows it, and Sorite's ceiling for a
+        // development session applies (P4-034B).
+        let mut settings = String::from("[ai]\n");
+        if options.calls.is_some() || options.minutes.is_some() {
+            settings.push_str("[ai.budgets]\n");
+            if let Some(calls) = options.calls {
+                settings.push_str(&format!("agent_tool_calls = {calls}\n"));
+            }
+            if let Some(minutes) = options.minutes {
+                settings.push_str(&format!("agent_minutes = {minutes}\n"));
+            }
+        }
+        std::fs::write(config.join("settings.toml"), settings).map_err(|e| e.to_string())?;
         let log = std::fs::File::create(folder.join("sorite.log")).map_err(|e| e.to_string())?;
         let mut command = Command::new(&options.sorite);
         command.arg("--agent-bridge");
@@ -119,6 +130,12 @@ impl Instance {
         }
         if options.trust {
             command.arg("--bridge-trust");
+        }
+        if let Some(calls) = options.calls {
+            command.arg("--bridge-calls").arg(calls.to_string());
+        }
+        if let Some(minutes) = options.minutes {
+            command.arg("--bridge-minutes").arg(minutes.to_string());
         }
         command
             .arg(&work)

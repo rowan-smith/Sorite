@@ -246,7 +246,7 @@ fn push_bounded(list: &mut Vec<PathBuf>, more: &mut usize, path: &Path) {
 
 impl Ide {
     fn open_document_at(&self, path: &Path) -> Option<&crate::documents::OpenDocument> {
-        self.documents.values().find(|d| d.path == path)
+        self.editor_documents().find(|d| d.path == path)
     }
 
     /// The run read `path` (canonical, inside an open folder): remember
